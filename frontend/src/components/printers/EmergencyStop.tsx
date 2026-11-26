@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { StopCircle, X, AlertTriangle } from 'lucide-react'
 import PageState from '../ui/PageState'
-import { isOnline, isPrintingState, isPausedState } from '../../utils/shared'
+import { controlActivity } from '../../utils/printControl'
+import { isOnline } from '../../utils/shared'
 import { PrintControls, PrintControlsProvider, mayControlPrint, usePrintControls } from './PrintControls'
 
 export default function EmergencyStop() {
@@ -10,7 +11,7 @@ export default function EmergencyStop() {
   if (!controls) return <PrintControlsProvider><EmergencyStop /></PrintControlsProvider>
   if (!mayControlPrint()) return null
   const { printers, listError, outcome } = controls
-  const activePrinting = printers.filter(p => isPrintingState(p.gcode_state)).length
+  const activePrinting = printers.filter(p => controlActivity(p) === 'printing').length
 
   return (
     <>
@@ -47,7 +48,7 @@ export default function EmergencyStop() {
           <div className="p-3 space-y-2 max-h-80 overflow-y-auto">
             {!listError && printers.length === 0 && <p>No active prints</p>}
             {printers.map(printer => {
-              const isPaused = isPausedState(printer.gcode_state)
+              const isPaused = controlActivity(printer) === 'paused'
               return (
                 <div key={printer.id} className="p-3 bg-[var(--brand-card-border)] rounded-md">
                   <div className="flex items-center justify-between mb-2">
@@ -55,7 +56,7 @@ export default function EmergencyStop() {
                     <span className={`text-xs px-2 py-0.5 rounded-md ${
                       isPaused ? 'bg-yellow-900/50 text-yellow-400' : 'bg-green-900/50 text-green-400'
                     }`}>
-                      {!isOnline(printer) ? 'Offline' : isPaused ? 'Paused' : isPrintingState(printer.gcode_state) ? 'Printing' : printer.print_stage || 'Idle'}
+                      {!isOnline(printer) ? 'Offline' : isPaused ? 'Paused' : controlActivity(printer) === 'printing' ? 'Printing' : printer.print_stage || 'Idle'}
                     </span>
                   </div>
 

@@ -147,6 +147,7 @@ export default function useWebSocket() {
                   gcode_state: d.state ?? p.gcode_state,
                   ...(d.state != null && {
                     state_needs_attention: d.state_needs_attention,
+                    display_state: d.display_state,
                   }),
                   ...(d.gcode_file != null && { gcode_file: d.gcode_file }),
                   ...(d.h2d_nozzles != null && { h2d_nozzles: d.h2d_nozzles }),

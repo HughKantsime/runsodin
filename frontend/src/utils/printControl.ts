@@ -9,6 +9,14 @@ export type ControlReceipt = {
   pending_control?: Printer['pending_control']
 }
 
+/** Preserve the raw active states used to offer pause, resume, stop and speed commands. */
+export function controlActivity(printer: { gcode_state?: string | null }) {
+  const word = printer.gcode_state?.trim().toUpperCase()
+  if (word === 'RUNNING' || word === 'PRINTING') return 'printing'
+  if (word === 'PAUSE' || word === 'PAUSED') return 'paused'
+  return null
+}
+
 export function actionName(action: PrintControlAction) {
   return action.charAt(0).toUpperCase() + action.slice(1)
 }

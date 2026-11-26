@@ -1,5 +1,5 @@
-import { idleAfterFailure, needsYou } from '../../utils/fleetCounts'
-import { isPrintingState } from '../../utils/shared'
+import { badgeState } from '../../utils/fleetCounts'
+import { isOnline, type ReportedState } from '../../utils/shared'
 import clsx from 'clsx'
 import type { ReactNode } from 'react'
 import { useFoundry } from '../../hooks/themePreferences'
@@ -14,6 +14,7 @@ interface StatusBadgeProps {
   status: string
   /** Preserve the exact pre-Foundry printer presentation in Classic. */
   classic?: ReactNode
+  rawLabel?: string
   testId?: string
   size?: 'sm' | 'md'
   variant?: 'inline' | 'badge'
@@ -50,7 +51,7 @@ const foundryStates: Record<string, [string, string]> = {
   needsyou: ['needsYou', 'Needs you'], paused: ['needsYou', 'Needs you'], pause: ['needsYou', 'Needs you'],
   failed: ['needsYou', 'Needs you'], failedprint: ['needsYou', 'Needs you'], error: ['needsYou', 'Needs you'], rejected: ['needsYou', 'Needs you'],
   attention: ['needsYou', 'Needs you'],
-  offline: ['neutral', 'Offline'], unknown: ['neutral', 'Unknown'],
+  offline: ['neutral', 'Offline'], unknown: ['neutral', 'Unknown'], busy: ['neutral', 'Busy'],
   cancelled: ['neutral', 'Cancelled'], canceled: ['neutral', 'Cancelled'],
   queued: ['queued', 'Queued'], scheduled: ['queued', 'Queued'], pending: ['queued', 'Queued'],
   waitingonyou: ['waitingOnYou', 'Waiting on you'], waiting: ['waitingOnYou', 'Waiting on you'],
@@ -64,21 +65,29 @@ const jobFinishedStates: Record<string, [string, string]> = {
   cancelled: ['neutral', 'Cancelled'], canceled: ['neutral', 'Cancelled'],
 }
 
-/** Connectivity is authoritative; never show an offline printer as ready/printing. */
-export function printerBadgeStatus(printer: { gcode_state?: string | null; state_needs_attention?: boolean; hms_errors?: unknown }, online: boolean) {
-  if (!online) return 'offline'
-  if (needsYou(printer)) return 'needs you'
-  if (isPrintingState(printer.gcode_state)) return 'printing'
-  if (idleAfterFailure(printer)) return 'ready'
-  return printer.gcode_state || 'unknown'
+type BadgePrinter = ReportedState & { hms_errors?: unknown }
+
+function firmwareLabel(printer: BadgePrinter) {
+  const raw = printer.gcode_state?.trim()
+  return raw && raw.toUpperCase() !== 'UNKNOWN' ? raw : undefined
 }
 
-export default function StatusBadge({ status, size = 'sm', variant = 'inline', classic, testId, kind }: StatusBadgeProps) {
+export function printerBadgeStatus(printer: BadgePrinter, online: boolean) {
+  const status = badgeState(printer, online)
+  return status === 'unknown' ? firmwareLabel(printer) ?? 'unknown' : status
+}
+
+export function PrinterStatusBadge({ printer, classic, testId }: Pick<StatusBadgeProps, 'classic' | 'testId'> & { printer: BadgePrinter & { last_seen?: string | null } }) {
+  const status = badgeState(printer, isOnline(printer))
+  return <StatusBadge status={status} rawLabel={status === 'unknown' ? firmwareLabel(printer) : undefined} classic={classic} testId={testId} />
+}
+
+export default function StatusBadge({ status, size = 'sm', variant = 'inline', classic, testId, kind, rawLabel }: StatusBadgeProps) {
   const foundry = useFoundry()
   if (foundry) {
     const key = normalizeStatus(status || 'unknown')
     const [category, label] = (kind === 'job' && jobFinishedStates[key]) || foundryStates[key] || ['neutral', status.trim() || 'Unknown']
-    return <span className="foundry-status" data-status={category} data-testid={testId}>{label}</span>
+    return <span className="foundry-status" data-status={category} data-testid={testId}>{rawLabel ?? label}</span>
   }
   if (classic !== undefined) return <>{classic}</>
 

@@ -8,12 +8,14 @@ from datetime import datetime
 from typing import List, Optional
 from sqlalchemy import (
     Column, Integer, String, Float, DateTime, Boolean,
-    ForeignKey, Enum as SQLEnum, Text, JSON
+    ForeignKey, Enum as SQLEnum, Text, JSON, cast, select
 )
-from sqlalchemy.orm import query_expression, relationship
+from sqlalchemy.orm import column_property, relationship
 from sqlalchemy.sql import func, false
 
 from core.base import Base, FilamentType, _ENUM_VALUES
+from core.models import SystemConfig
+from core.printer_display_facts import ATTENTION_PREFIX, attention_print_error
 
 
 class Printer(Base):
@@ -54,7 +56,10 @@ class Printer(Base):
     nozzle_1_target_temp = Column(Float, nullable=True)
     nozzle_1_temp_observed_at = Column(DateTime(timezone=True), nullable=True)
     nozzle_1_target_observed_at = Column(DateTime(timezone=True), nullable=True)
-    _attention_evidence = query_expression()
+    _attention_evidence = column_property(
+        select(cast(SystemConfig.value, Text)).where(SystemConfig.key == ATTENTION_PREFIX + cast(id, String))
+        .correlate_except(SystemConfig).scalar_subquery(), deferred=True,
+    )
     gcode_state = Column(String(20), nullable=True)
     print_stage = Column(String(50), nullable=True)
     hms_errors = Column(Text, nullable=True)
@@ -116,6 +121,13 @@ class Printer(Base):
 
     filament_slots = relationship("FilamentSlot", back_populates="printer", cascade="all, delete-orphan", order_by="FilamentSlot.slot_number")
     jobs = relationship("Job", back_populates="printer", passive_deletes=True)
+
+    @property
+    def state_needs_attention(self) -> bool:
+        from modules.printers.dispatch_readiness import state_needs_attention
+        error = (attention_print_error(self._attention_evidence)
+                 if self.api_type == 'bambu' and (self.gcode_state or '').upper() == 'FAILED' else None)
+        return state_needs_attention(self.gcode_state, self.api_type, error)
 
     @property
     def has_api_key(self) -> bool:

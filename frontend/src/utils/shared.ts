@@ -2,34 +2,60 @@ import type { Printer, FilamentSlot, FilamentType } from '../types'
 
 export const ONLINE_THRESHOLD_MS = 90_000
 
-// ---- Print state vocabulary (one place for every protocol) ----
-// Bambu reports RUNNING / PAUSE; Moonraker, PrusaLink and Elegoo monitors
-// persist PRINTING / PAUSED. UI code must use these helpers, never compare
-// gcode_state strings directly.
-const PRINTING_STATES = new Set(['RUNNING', 'PRINTING'])
-const PAUSED_STATES = new Set(['PAUSE', 'PAUSED'])
-
-/** Protocol-neutral activity of a gcode_state: 'printing', 'paused' or null. */
-export function printActivity(state: string | null | undefined): 'printing' | 'paused' | null {
-  const normalized = (state || '').trim().toUpperCase()
-  if (PRINTING_STATES.has(normalized)) return 'printing'
-  if (PAUSED_STATES.has(normalized)) return 'paused'
-  return null
+export type ReportedState = {
+  gcode_state?: string | null
+  api_type?: string | null
+  state_needs_attention?: boolean
+  display_state?: Printer['display_state']
 }
 
-/** True while a print is running or paused, for any protocol. */
-export function isActivePrintState(state: string | null | undefined): boolean {
-  return printActivity(state) !== null
+// Fallback for older servers. Both implementations run the same firmware cases.
+export const DISPLAY_STATES: Readonly<Record<string, NonNullable<Printer['display_state']>>> = {
+  OFFLINE: 'offline', ATTENTION: 'needs_attention',
+  ERROR: 'needs_attention', FAILED: 'needs_attention', RUNOUT: 'needs_attention',
+  PAUSE: 'paused', PAUSED: 'paused', ONPAUSE: 'paused',
+  RUNNING: 'printing', PRINTING: 'printing', PREPARE: 'printing', HEATING: 'printing', LEVELING: 'printing',
+  BUSY: 'busy', STOPPING: 'busy', HOMING: 'busy',
+  IDLE: 'ready', READY: 'ready', STANDBY: 'ready', FINISH: 'ready', FINISHED: 'ready',
+  COMPLETE: 'ready', CANCELLED: 'ready', STOPPED: 'ready',
 }
 
-/** True while a print is running (not paused), for any protocol. */
-export function isPrintingState(state: string | null | undefined): boolean {
-  return printActivity(state) === 'printing'
+export function stateNeedsAttention(printer: ReportedState) {
+  if (typeof printer.state_needs_attention === 'boolean') return printer.state_needs_attention
+  const word = printer.gcode_state?.toUpperCase() || ''
+  return word !== 'ATTENTION' && DISPLAY_STATES[word] === 'needs_attention'
 }
 
-/** True while a print is paused, for any protocol. */
-export function isPausedState(state: string | null | undefined): boolean {
-  return printActivity(state) === 'paused'
+export function displayState(printer: ReportedState): NonNullable<Printer['display_state']> {
+  if (printer.display_state != null) return printer.display_state
+  const word = (printer.gcode_state || '').trim().toUpperCase()
+  const mapped = DISPLAY_STATES[word] ?? 'unknown'
+  if (mapped === 'offline') return 'offline'
+  if (stateNeedsAttention(printer) || word === 'ATTENTION') return 'needs_attention'
+  if (word === 'FAILED') return 'ready'
+  if (mapped === 'needs_attention') return 'unknown'
+  if (printer.api_type === 'elegoo' && (word === 'HEATING' || word === 'LEVELING')) return 'busy'
+  return mapped
+}
+
+type PrintReport = ReportedState | string | null | undefined
+
+/** String-only callers can classify the firmware word. Printer callers also have server facts. */
+export function printActivity(report: PrintReport): 'printing' | 'paused' | null {
+  const state = displayState(typeof report === 'string' ? { gcode_state: report } : report ?? {})
+  return state === 'printing' || state === 'paused' ? state : null
+}
+
+export function isActivePrintState(report: PrintReport): boolean {
+  return printActivity(report) !== null
+}
+
+export function isPrintingState(report: PrintReport): boolean {
+  return printActivity(report) === 'printing'
+}
+
+export function isPausedState(report: PrintReport): boolean {
+  return printActivity(report) === 'paused'
 }
 
 // ---- Fan speed units ----
@@ -225,8 +251,8 @@ export function formatMMSS(sec: number): string {
 }
 
 /** Check whether a printer is online based on its last_seen timestamp. */
-export function isOnline(printer: Printer): boolean {
-  if (printer.gcode_state?.trim().toUpperCase() === 'OFFLINE') return false
+export function isOnline(printer: ReportedState & { last_seen?: string | null }): boolean {
+  if ((printer.display_state ?? printer.gcode_state?.trim().toLowerCase()) === 'offline') return false
   if (!printer.last_seen) return false
   // Server timestamps without a zone are UTC; preserve explicit zones.
   const timestamp = printer.last_seen.trim()

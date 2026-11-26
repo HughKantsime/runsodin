@@ -1,12 +1,12 @@
 import ActiveHms from '../../components/printers/ActiveHms'
 import { hmsFaults } from '../../utils/hms'
-import { stateNeedsAttention } from '../../utils/fleetCounts'
+import { displayState } from '../../utils/fleetCounts'
 import PrinterNumber from '../../components/ui/PrinterNumber'
 import { useFoundry } from '../../hooks/themePreferences'
 import UnaccountedFilament from '../../components/foundry/UnaccountedFilament'
 import Floor from '../../components/foundry/Floor'
 import { useFleet } from '../../components/foundry/data'
-import StatusBadge, { printerBadgeStatus } from '../../components/ui/StatusBadge'
+import { PrinterStatusBadge } from '../../components/ui/StatusBadge'
 import { displayName } from '../../utils/displayName'
 import { useTranslation } from '../../contexts/I18nContext'
 import useCameraList from '../../hooks/useCameraList'
@@ -62,8 +62,8 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
   const isHeating = (bedTarget && bedTarget > 0) || (nozTarget && nozTarget > 0)
   const stage = printer.print_stage && printer.print_stage !== 'Idle' ? printer.print_stage : null
   
-  const isPrinting = online && isActivePrintState(printer.gcode_state)
-  const hasError = hmsFaults(printer.hms_errors).length > 0 || (online && stateNeedsAttention(printer))
+  const isPrinting = online && isActivePrintState(printer)
+  const hasError = hmsFaults(printer.hms_errors).length > 0 || (online && displayState(printer) === 'needs_attention')
   const statusColor = hasError ? 'bg-red-500' : isPrinting ? 'bg-[var(--status-completed)]' : online ? 'bg-yellow-500' : 'bg-[var(--brand-text-muted)]'
   const statusLabel = hasError ? 'Error' : isPrinting ? 'Printing' : online ? 'Idle' : 'Offline'
 
@@ -76,7 +76,7 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
         <div className="flex items-center justify-between mb-3">
           <h3 className="font-display font-semibold text-base md:text-lg truncate mr-2">{printer.nickname || printer.name}</h3>
           <div className="flex items-center gap-2 shrink-0">
-            <StatusBadge status={printerBadgeStatus(printer, online)} classic={
+            <PrinterStatusBadge printer={printer} classic={
               <span className="flex items-center gap-1.5 text-[10px] md:text-xs font-medium">
               <span className={clsx('w-1.5 h-1.5 rounded-full', statusColor)} />
               <span className={hasError ? 'text-[var(--status-failed)]' : isPrinting ? 'text-[var(--status-completed)]' : online ? 'text-yellow-400' : 'text-[var(--brand-text-muted)]'}>{statusLabel}</span>
@@ -90,7 +90,7 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
           </div>
         </div>
         <ActiveHms printer={printer} noticesOnly />
-        {isActivePrintState(printer.gcode_state) && (
+        {isActivePrintState(printer) && (
           <div className="mb-3 bg-[var(--brand-input-bg)] rounded-md p-3">
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2 min-w-0">

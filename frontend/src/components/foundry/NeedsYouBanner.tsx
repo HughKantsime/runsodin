@@ -9,11 +9,11 @@ import type { Printer, PrintJob, Alert } from '../../types'
 import { activePrint, needsYou, number, utc } from './data'
 import { formatMinutesAgo } from '../../utils/relativeTime'
 
-import { activeControl, useControlDeadlines, controlLabel, pendingMessage, unavailableMessage, type ControlReceipt } from '../../utils/printControl'
+import { activeControl, controlActivity, useControlDeadlines, controlLabel, pendingMessage, unavailableMessage, type ControlReceipt } from '../../utils/printControl'
 
 export function mayResume(printer: Printer) {
   const user = getCurrentUser()
-  return !!user && ['operator', 'admin'].includes(user.role) && canDo('printers.edit') && isPausedState(printer.gcode_state) && isOnline(printer)
+  return !!user && ['operator', 'admin'].includes(user.role) && canDo('printers.edit') && controlActivity(printer) === 'paused' && isOnline(printer)
     && printer.org_id !== undefined && ((user.role === 'admin' && !user.group_id) || printer.org_id === null || printer.org_id === user.group_id)
     && !!printer.api_host && ['bambu', 'moonraker', 'prusalink', 'octoprint', 'elegoo'].includes(printer.api_type || '')
     && (printer.api_type === 'moonraker' || printer.api_type === 'elegoo' || printer.has_api_key)
@@ -49,7 +49,7 @@ export default function NeedsYouBanner({ printers, prints = [], alerts = [], cam
         .sort((a, b) => utc(b.created_at) - utc(a.created_at))[0]
       const age = alert ? Math.floor((now - utc(alert.created_at)) / 60000) : null
       const name = printer.nickname || printer.name
-      const status = isPausedState(printer.gcode_state) ? 'Paused' : 'Needs you'
+      const status = isPausedState(printer) ? 'Paused' : 'Needs you'
       const title = `${name}${name.toLowerCase().includes(status.toLowerCase()) ? '' : ` · ${status}`}: ${alert?.message || 'Check the printer. No current cause was reported.'}`
       const detail = [job ? displayName(job) : printer.current_print_display_name,
         job?.awaiting_confirmation ? 'Waiting for print confirmation in Dispatch Recovery.' : job && number(job.progress_percent) ? `${job.progress_percent}%` : '',

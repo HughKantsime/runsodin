@@ -69,7 +69,7 @@ export default function CameraModal({ printer, onClose }: CameraModalProps) {
       ? 'bg-amber-500'
       : 'bg-red-500'
 
-  const isPrinting = isActivePrintState(p.gcode_state)
+  const isPrinting = isActivePrintState(p)
   const nozTemp = p.nozzle_temp != null ? Math.round(p.nozzle_temp) : null
   const bedTemp = p.bed_temp != null ? Math.round(p.bed_temp) : null
 

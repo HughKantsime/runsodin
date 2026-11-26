@@ -283,9 +283,13 @@ it('density remains usable when browser storage is unavailable', () => {
   expect(screen.getByText('Preset: Generic PLA')).toBeInTheDocument()
 })
 it.each([null, 'UNKNOWN', 'unknown'])('unknown printer state %s has its own neutral badge', gcode_state => {
-  mount(<PrinterCard printer={printer({ gcode_state, last_seen: null })} />)
+  mount(<PrinterCard printer={printer({ gcode_state })} />)
   expect(screen.getByText('Unknown')).toHaveAttribute('data-status', 'neutral')
   expect(screen.queryByText('Offline')).toBeNull()
+})
+it('shows Offline when an unknown printer has no heartbeat', () => {
+  mount(<PrinterCard printer={printer({ gcode_state: 'UNKNOWN', last_seen: null })} />)
+  expect(screen.getByText('Offline')).toHaveAttribute('data-status', 'neutral')
 })
 it('explicit offline is still offline', () => {
   mount(<PrinterCard printer={printer({ gcode_state: 'OFFLINE' })} />)

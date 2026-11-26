@@ -11,7 +11,7 @@ import ActiveHms from '../../components/printers/ActiveHms'
 import PrinterDetectionLink from '../../components/printers/PrinterDetectionLink'
 import PrinterNumber from '../../components/ui/PrinterNumber'
 import { useFoundry } from '../../hooks/themePreferences'
-import { state } from '../../components/foundry/data'
+import { PrinterStatusBadge } from '../../components/ui/StatusBadge'
 import { PrinterDetailOverview } from '../../components/foundry/PrinterSurfaces'
 import { displayName } from '../../utils/displayName'
 import MaintenanceBanner from '../../components/printers/MaintenanceBanner'
@@ -107,7 +107,7 @@ export default function PrinterDetail() {
 
   const rack = isH3C(printer)
   const online = isOnline(printer)
-  const activePrint = isActivePrintState(printer.gcode_state)
+  const activePrint = isActivePrintState(printer)
   // Only a running job has a name; an idle printer shows no Current Job block.
   const reportedJob = printer.current_job || printer.job_name
   const currentJobName = printer.current_print_display_name || reportedJob
@@ -129,7 +129,7 @@ export default function PrinterDetail() {
       {/* Header */}
       <PageHeader icon={Printer} title={printer.name} subtitle={`${printer.type || 'Printer'} ${printer.ip ? '@ ' + printer.ip : ''}`}>
         <SupportLevelBadge printer={printer} />
-        {foundry ? <StatusBadge status={state(printer)} /> : <StatusBadge status={online ? (currentJobName ? 'printing' : 'active') : 'error'} />}
+        {foundry ? <PrinterStatusBadge printer={printer} /> : <StatusBadge status={online ? (currentJobName ? 'printing' : 'active') : 'error'} />}
       </PageHeader>
 
       {!foundry && <PlateCleared printer={printer} />}
@@ -141,7 +141,7 @@ export default function PrinterDetail() {
       {!printer.unidentified_rack && printer.api_type === 'bambu' && <TraySettings key={`${printer.id}-${rack}`} printerId={printer.id} rack={rack} />}
       {foundry && <PrinterDetailOverview printer={printer} />}
       {(!foundry || rack) && <div className="mb-6"><FilamentSlotsPanel printer={printer} rackDetail={rack} /></div>}
-      {!printer.unidentified_rack && online && isActivePrintState(printer.gcode_state) && printer.api_type === 'bambu'
+      {!printer.unidentified_rack && online && isActivePrintState(printer) && printer.api_type === 'bambu'
         && canDo('printers.edit') && ['operator', 'admin'].includes(getCurrentUser()?.role || '') && (
         <div className="mb-4"><Button variant="secondary" className="min-h-11" onClick={() => setSkipOpen(true)}>Skip objects</Button></div>
       )}

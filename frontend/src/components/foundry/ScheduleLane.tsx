@@ -19,8 +19,8 @@ export function laneBlocks(printer: Printer, slots: TimelineSlot[], prints: Prin
     const held = queue.find(j => j.id === slot.job_id)?.hold
     blocks.push({ key: `slot-${slot.job_id}-${slot.mqtt_job_id}-${slot.start}`, name: displayName(slot), start: utc(slot.start), end: utc(slot.end), kind: held || slot.status === 'paused' ? 'waiting' : slot.status === 'printing' ? 'printing' : 'queued', slot })
   }
-  if (live && (isPrintingState(printer.gcode_state) || isPausedState(printer.gcode_state))) {
-    const waiting = isPausedState(printer.gcode_state)
+  if (live && (isPrintingState(printer) || isPausedState(printer))) {
+    const waiting = isPausedState(printer)
     // Pauses have no known finish. Do not give the waiting period a made-up width.
     blocks.push({ key: `live-${live.id}`, name: displayName(live), kind: waiting ? 'waiting' : 'printing', start: now,
       end: !waiting && number(live.remaining_minutes) && live.remaining_minutes > 0 ? now + live.remaining_minutes * 60000 : undefined })

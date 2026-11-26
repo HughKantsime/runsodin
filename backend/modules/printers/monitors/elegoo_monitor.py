@@ -47,6 +47,7 @@ try:
 except ImportError:
     _mqtt_republish = None
 
+from modules.printers.dispatch_readiness import display_state, state_needs_attention
 from modules.printers.adapters.elegoo import ElegooPrinter, ElegooStatus, SDCPCurrentStatus, SDCPPrintStatus
 
 log = logging.getLogger(__name__)
@@ -56,6 +57,8 @@ RECONNECT_INTERVAL = 30  # seconds between reconnect attempts
 
 class ElegooMonitorThread(threading.Thread):
     """Monitor thread for a single Elegoo SDCP printer."""
+
+    api_type = 'elegoo'
 
     def __init__(self, printer_id: int, name: str, host: str,
                  port: int = 3030, mainboard_id: str = ""):
@@ -328,7 +331,9 @@ class ElegooMonitorThread(threading.Thread):
                     'fan_speed': fan_speed_val,
                 }
                 try:
-                    ws_push('printer_telemetry', payload)
+                    attention = state_needs_attention(gstate)
+                    ws_push('printer_telemetry', {**payload, 'state_needs_attention': attention,
+                                                 'display_state': display_state(gstate, attention, self.api_type)})
                 except Exception:
                     log.warning("Committed telemetry WebSocket delivery failed")
                 if _mqtt_republish:

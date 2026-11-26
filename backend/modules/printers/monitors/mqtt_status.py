@@ -41,7 +41,7 @@ def handle_status(self, status, generation, runtime):
     import modules.notifications.event_dispatcher as printer_events
     from modules.printers.hms_codes import printer_reports_no_error
     from core.printer_display_facts import AttentionUpdateFailed, persist_attention
-    from modules.printers.dispatch_readiness import state_needs_attention
+    from modules.printers.dispatch_readiness import display_state, state_needs_attention
     with self._lock:
         if self._connection_retired or (generation is not None and generation != self._connection_generation):
             return
@@ -609,6 +609,7 @@ def handle_status(self, status, generation, runtime):
                     external_spools = runtime.parse_h2d_external_spools(self._state)
 
                 # Push telemetry to WebSocket clients
+                needs_attention = state_needs_attention(gstate, 'bambu', error)
                 ws_payload = {
                     'printer_id': self.printer_id,
                     'bed_temp': bed_t,
@@ -616,7 +617,8 @@ def handle_status(self, status, generation, runtime):
                     'nozzle_temp': noz_t,
                     'nozzle_target': noz_tt,
                     'state': gstate,
-                    'state_needs_attention': state_needs_attention(gstate, 'bambu', error),
+                    'state_needs_attention': needs_attention,
+                    'display_state': display_state(gstate, needs_attention),
                     'progress': self._state.get('mc_percent'),
                     'remaining_min': self._state.get('mc_remaining_time'),
                     'current_layer': self._state.get('layer_num'),

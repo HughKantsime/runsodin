@@ -122,6 +122,7 @@ export interface Printer {
   nozzle_target_temp: number | null;
   gcode_state: string | null;
   state_needs_attention?: boolean;
+  display_state?: 'offline' | 'needs_attention' | 'paused' | 'printing' | 'busy' | 'ready' | 'unknown';
   print_stage: string | null;
   hms_errors: string | null;
   lights_on: boolean | null;

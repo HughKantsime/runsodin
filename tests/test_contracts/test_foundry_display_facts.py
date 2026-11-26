@@ -1,10 +1,22 @@
 """Foundry display facts from real monitor ingestion and scoped HTTP responses."""
 import json
+from pathlib import Path
 from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
 from tests.test_contracts.test_printer_offline_behavior import offline_store, review_db, v2_offline_monitor
 from tests.test_contracts.test_api_token_delegation_behavior import token_client
+
+
+CASES = json.loads((Path(__file__).parents[1] / 'fixtures/display_state_cases.json').read_text())
+
+
+@pytest.mark.parametrize('case', CASES)
+def test_firmware_display_state(case):
+    from modules.printers.dispatch_readiness import display_state, state_needs_attention
+    word = case['gcode_state']
+    attention = case.get('state_needs_attention', state_needs_attention(word))
+    assert display_state(word, attention, case.get('api_type')) == case['expected']
 
 
 @pytest.fixture
@@ -57,8 +69,25 @@ def test_attention_matches_dispatch_evidence_on_list_detail_and_push(board, monk
     live = next(data for kind, data in frames if kind == 'printer_telemetry')
     assert detail['gcode_state'] == listed['gcode_state'] == live['state'] == state
     for row in (detail, listed, live):
+        expected = 'needs_attention' if attention else {'RUNNING': 'printing', 'PAUSE': 'paused'}.get(state, 'ready')
+        assert row['display_state'] == expected
         assert row['state_needs_attention'] is attention
         assert 'print_error' not in row
+
+
+@pytest.mark.parametrize('error,expected', [(0, 'ready'), (42, 'needs_attention')])
+def test_unenriched_schema_and_edit_return_same_state_as_get(board, offline_store, error, expected):
+    from modules.printers.models import Printer
+    from modules.printers.schemas import PrinterResponse
+    monitor, client, issue = board
+    report(monitor, gcode_state='FAILED', print_error=error)
+    row = offline_store.get(Printer, 199)
+    assert PrinterResponse.model_validate(row).display_state == expected
+    headers = issue(['read:printers', 'write:printers'])
+    assert get_printer(client, headers)['display_state'] == expected
+    edited = client.patch('/printers/199', headers=headers, json={'nickname': 'Test printer'})
+    assert edited.status_code == 200
+    assert edited.json()['display_state'] == expected
 
 
 def test_missing_print_section_is_ignored(board):

@@ -325,7 +325,7 @@ def update_printer(
     log_audit(db, "printer.updated", "printer", printer_id,
               {"fields": changed_fields, "fields_mean": "changed"})
     db.commit()
-    db.refresh(printer)
+    printer = printer_status_query(db).populate_existing().filter(Printer.id == printer_id).one()
 
     printer.training_warnings = training_warnings
     if 'camera_url' in update_data:

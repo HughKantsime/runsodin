@@ -9,6 +9,7 @@ import json
 import math
 import re
 import time
+from typing import Literal
 
 import requests
 from requests.auth import HTTPDigestAuth
@@ -236,5 +237,52 @@ def state_needs_attention(state, protocol=None, print_error=None) -> bool:
     if not isinstance(state, str):
         return False
     if state.upper() == 'FAILED' and protocol == 'bambu':
-        return not raw_status_is_idle(protocol, {'gcode_state': state, 'print_error': print_error})
+        return not raw_status_is_idle(protocol, {'gcode_state': state.upper(), 'print_error': print_error})
     return state.upper() in ('FAILED', 'ERROR', 'RUNOUT')
+
+
+DisplayState = Literal['offline', 'needs_attention', 'paused', 'printing', 'busy', 'ready', 'unknown']
+
+
+def display_state(state, needs_attention: bool, protocol=None) -> DisplayState:
+    """Operator-facing state. Evidence paths below are relative to modules/printers/.
+
+    Stored word                 | Brand         | Evidence file:line                 | Display state
+    OFFLINE                     | Elegoo        | monitors/elegoo_monitor.py:134     | offline
+    ERROR, ATTENTION            | PrusaLink     | parsing/prusalink.py:10-11,29      | needs_attention
+    FAILED                      | Bambu         | telemetry/bambu/enums.py:24        | needs_attention or ready (error evidence)
+    PAUSE                       | Bambu         | telemetry/bambu/enums.py:23        | paused
+    PAUSED                      | PrusaLink     | parsing/prusalink.py:10,29         | paused
+    ONPAUSE                     | Kobra S1      | kobra_s1.py:53                     | paused
+    RUNNING, PREPARE            | Bambu         | telemetry/bambu/enums.py:21-22     | printing
+    PRINTING                    | Elegoo        | parsing/elegoo.py:19-20            | printing
+    HEATING, LEVELING           | Kobra S1      | kobra_s1.py:50-53                  | printing (print stats)
+    HEATING, LEVELING           | Anycubic LAN  | parsing/anycubic_lan.py:7-9,105-109| printing (live project)
+    HEATING, HOMING, LEVELING   | Elegoo        | parsing/elegoo.py:15-32            | busy (also manual)
+    BUSY                        | PrusaLink     | parsing/prusalink.py:11,29         | busy
+    STOPPING                    | Anycubic LAN  | parsing/anycubic_lan.py:10,115-117 | busy
+    IDLE, READY, FINISHED, STOPPED | PrusaLink  | parsing/prusalink.py:9-11,29       | ready
+    STANDBY, COMPLETE, CANCELLED| Klipper       | adapters/moonraker.py:71; monitors/moonraker_monitor.py:376 | ready
+    FINISH                      | Bambu         | telemetry/bambu/enums.py:26        | ready
+    UNKNOWN                     | Elegoo        | parsing/elegoo.py:35-36            | unknown
+
+    RUNOUT is covered by the existing attention fact. The display mapping does
+    not need a protocol-specific RUNOUT state. SDCP PrintInfo.Status is not
+    persisted alongside gcode_state, so a filename or progress cannot prove a job.
+    """
+    word = state.strip().upper() if isinstance(state, str) else ''
+    if word == 'OFFLINE':
+        return 'offline'
+    if needs_attention or word == 'ATTENTION':
+        return 'needs_attention'
+    if word in ('PAUSE', 'PAUSED', 'ONPAUSE'):
+        return 'paused'
+    if word in ('HEATING', 'LEVELING'):
+        return 'busy' if protocol == 'elegoo' else 'printing'
+    if word in ('RUNNING', 'PRINTING', 'PREPARE'):
+        return 'printing'
+    if word in ('BUSY', 'STOPPING', 'HOMING'):
+        return 'busy'
+    if word in ('IDLE', 'READY', 'STANDBY', 'FINISH', 'FINISHED', 'COMPLETE', 'CANCELLED', 'STOPPED', 'FAILED'):
+        return 'ready'
+    return 'unknown'

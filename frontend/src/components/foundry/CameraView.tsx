@@ -62,7 +62,7 @@ export default function CameraView({ cameras, printers = [], prints = [], initia
   }
   if (!cameras.length) return <p>No cameras available.</p>
   return <section ref={root} className="f-camera-view" aria-label="Cameras">
-    <div className="f-camera-toolbar"><div ref={tabs} className="f-camera-tabs" role="group" aria-label="Choose camera">{cameras.map(camera => <button type="button" key={camera.id} aria-pressed={selected === camera.id} onClick={() => select(camera.id)}>{camera.name}{isPausedState(printers.find(p => p.id === camera.id)?.gcode_state) ? ' · paused' : ''}</button>)}<button type="button" aria-pressed={selected === 'wall'} onClick={() => select('wall')}>Wall</button></div><button type="button" onClick={fullscreen}>Full screen</button></div>
+    <div className="f-camera-toolbar"><div ref={tabs} className="f-camera-tabs" role="group" aria-label="Choose camera">{cameras.map(camera => <button type="button" key={camera.id} aria-pressed={selected === camera.id} onClick={() => select(camera.id)}>{camera.name}{isPausedState(printers.find(p => p.id === camera.id)) ? ' · paused' : ''}</button>)}<button type="button" aria-pressed={selected === 'wall'} onClick={() => select('wall')}>Wall</button></div><button type="button" onClick={fullscreen}>Full screen</button></div>
     {error && <p role="status">{error}</p>}
     <div className={selected === 'wall' ? 'f-camera-wall' : ''}>{cameras.filter(camera => selected === 'wall' || camera.id === selected).map(camera => {
       const printer = printers.find(p => p.id === camera.id)

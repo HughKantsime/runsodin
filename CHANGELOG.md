@@ -4,6 +4,10 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Printer cards and the fleet counts now agree for every printer brand: a Bambu printer preparing a job or a Kobra S1 heating or levelling for one shows Printing, an idle Klipper printer shows Ready, and a paused Kobra S1 or a Prusa printer asking for attention shows Needs you. An Elegoo printer that reports heating, homing or levelling shows Busy because it can also do these tasks between prints. Before, these showed the printer's own status word and some were left out of the counts.
+
 ## [2.8.0] - 2026-11-26
 
 

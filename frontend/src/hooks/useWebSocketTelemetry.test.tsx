@@ -42,7 +42,7 @@ it('updates list and detail attention with the state and falls back for older fr
  renderHook(() => useWebSocket(), { wrapper })
  await waitFor(() => expect(socket?.onmessage).toBeTypeOf('function'))
  for (const [patch, expected] of [
-   [{ state: 'FAILED', state_needs_attention: false }, false], [{ bed_temp: 30 }, false],
+   [{ state: 'FAILED', state_needs_attention: false, display_state: 'ready' }, false], [{ bed_temp: 30 }, false],
    [{ state: 'FAILED' }, undefined], [{ state: 'FAILED', state_needs_attention: true }, true],
    [{ state: 'FAILED' }, undefined], [{ state: 'FAILED', state_needs_attention: false }, false],
    [{ state: 'RUNNING' }, undefined], [{ state: 'FAILED' }, undefined],
@@ -51,6 +51,8 @@ it('updates list and detail attention with the state and falls back for older fr
    const listed = (client.getQueryData(['printers']) as any)[0]
    const detail = client.getQueryData(['printer', 199]) as any
    for (const cached of [listed, detail]) {
+     const display = 'display_state' in patch || 'bed_temp' in patch ? 'ready' : undefined
+     expect(cached.display_state).toBe(display)
      expect(cached.state_needs_attention).toBe(expected)
      expect(needsYou(cached)).toBe(expected ?? (cached.gcode_state === 'FAILED'))
    }

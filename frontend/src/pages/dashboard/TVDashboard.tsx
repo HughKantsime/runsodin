@@ -42,7 +42,7 @@ function TVCameraStream({ cameraId }: { cameraId: number }) {
 
 function TVPrinterCard({ printer }: { printer: any }) {
   const online = isOnline(printer)
-  const isPrinting = isActivePrintState(printer.gcode_state)
+  const isPrinting = isActivePrintState(printer)
   const hasError = hmsFaults(printer.hms_errors).length > 0
   const hasCamera = printer.camera_url && printer.camera_enabled !== false
   const progress = printer.mc_percent || 0
@@ -151,7 +151,7 @@ export default function TVDashboard() {
 
   const allPrinters = printerList || []
   const totalPages = Math.max(1, Math.ceil(allPrinters.length / CARDS_PER_PAGE))
-  const printingCount = allPrinters.filter(p => isActivePrintState(p.gcode_state)).length
+  const printingCount = allPrinters.filter(p => isActivePrintState(p)).length
   const errorCount = allPrinters.filter(p => hmsFaults(p.hms_errors).length > 0).length
   const unreadAlerts = alertSummary?.total ?? 0
 
