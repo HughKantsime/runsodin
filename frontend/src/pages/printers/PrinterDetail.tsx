@@ -1,4 +1,5 @@
 import LivePrintValues, { useTelemetryAge } from '../../components/printers/LivePrintValues'
+import { controlActivity } from '../../utils/printControl'
 import { PrintControls } from '../../components/printers/PrintControls'
 import PlateCleared from '../../components/printers/PlateCleared'
 import { FilamentSlotsPanel } from '../../components/printers/PrinterPanels'
@@ -141,7 +142,7 @@ export default function PrinterDetail() {
       {!printer.unidentified_rack && printer.api_type === 'bambu' && <TraySettings key={`${printer.id}-${rack}`} printerId={printer.id} rack={rack} />}
       {foundry && <PrinterDetailOverview printer={printer} />}
       {(!foundry || rack) && <div className="mb-6"><FilamentSlotsPanel printer={printer} rackDetail={rack} /></div>}
-      {!printer.unidentified_rack && online && isActivePrintState(printer) && printer.api_type === 'bambu'
+      {!printer.unidentified_rack && online && controlActivity(printer) && printer.api_type === 'bambu'
         && canDo('printers.edit') && ['operator', 'admin'].includes(getCurrentUser()?.role || '') && (
         <div className="mb-4"><Button variant="secondary" className="min-h-11" onClick={() => setSkipOpen(true)}>Skip objects</Button></div>
       )}
@@ -187,13 +188,14 @@ export default function PrinterDetail() {
         {activePrint ? (
           <div>
             {currentJobName && <p className="mb-2 text-sm font-medium">{currentJobName}</p>}
-            {!foundry && <><LivePrintValues printer={printer} /><PrintControls printerId={printer.id} inline /></>}
+            {!foundry && <LivePrintValues printer={printer} />}
           </div>
         ) : (
           <p className="text-sm" style={{ color: 'var(--brand-text-muted)' }}>
             No job currently running.
           </p>
         )}
+        {!foundry && controlActivity(printer) && <PrintControls printerId={printer.id} inline />}
       </Card>
 
       </DetailPresentation>

@@ -58,7 +58,7 @@ class Printer(Base):
     nozzle_1_target_observed_at = Column(DateTime(timezone=True), nullable=True)
     _attention_evidence = column_property(
         select(cast(SystemConfig.value, Text)).where(SystemConfig.key == ATTENTION_PREFIX + cast(id, String))
-        .correlate_except(SystemConfig).scalar_subquery(), deferred=True,
+        .correlate_except(SystemConfig).scalar_subquery(),
     )
     gcode_state = Column(String(20), nullable=True)
     print_stage = Column(String(50), nullable=True)

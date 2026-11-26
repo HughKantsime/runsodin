@@ -158,9 +158,8 @@ def persist_attention(conn, printer_id, state, error):
 
 def printer_status_query(db):
     """Fetch evidence with the printer row, even under READ COMMITTED isolation."""
-    from sqlalchemy.orm import undefer
     from modules.printers.models import Printer
-    return db.query(Printer).options(undefer(Printer._attention_evidence))
+    return db.query(Printer)
 
 
 def reported_ht_slots(db, printer_id):

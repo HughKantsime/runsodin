@@ -32,6 +32,7 @@ import clsx from 'clsx'
 import toast from 'react-hot-toast'
 import CameraModal from '../../components/printers/CameraModal'
 import SpoolRing from '../../components/ui/SpoolRing'
+import { controlActivity } from '../../utils/printControl'
 import { PrintControls } from '../../components/printers/PrintControls'
 import LivePrintValues, { showPrinterReadings } from '../../components/printers/LivePrintValues'
 import PrintProgress from '../../components/printers/PrintProgress'
@@ -62,6 +63,7 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
   const isHeating = (bedTarget && bedTarget > 0) || (nozTarget && nozTarget > 0)
   const stage = printer.print_stage && printer.print_stage !== 'Idle' ? printer.print_stage : null
   
+  const inlineControls = controlActivity(printer) && <PrintControls printerId={printer.id} inline />
   const isPrinting = online && isActivePrintState(printer)
   const hasError = hmsFaults(printer.hms_errors).length > 0 || (online && displayState(printer) === 'needs_attention')
   const statusColor = hasError ? 'bg-red-500' : isPrinting ? 'bg-[var(--status-completed)]' : online ? 'bg-yellow-500' : 'bg-[var(--brand-text-muted)]'
@@ -90,7 +92,7 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
           </div>
         </div>
         <ActiveHms printer={printer} noticesOnly />
-        {isActivePrintState(printer) && (
+        {isActivePrintState(printer) ? (
           <div className="mb-3 bg-[var(--brand-input-bg)] rounded-md p-3">
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -111,10 +113,10 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
 
             </div>
             </>}
-            <PrintControls printerId={printer.id} inline />
+            {inlineControls}
             {activeJob?.recording_note && <p className="text-xs">{activeJob.recording_note}</p>}
           </div>
-        )}
+        ) : inlineControls}
 
         <div className="grid grid-cols-4 gap-1.5 md:gap-2">
           {slots.map((slot, idx) => (

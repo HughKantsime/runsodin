@@ -1,6 +1,7 @@
 import ActiveHms from '../printers/ActiveHms'
 import InstalledNozzles from '../printers/InstalledNozzles'
 import LivePrintValues, { showPrinterReadings } from '../printers/LivePrintValues'
+import { controlActivity } from '../../utils/printControl'
 import { PrintControls } from '../printers/PrintControls'
 import PlateCleared from '../printers/PlateCleared'
 import { useState, type ReactNode } from 'react'
@@ -59,7 +60,7 @@ export default function PrinterCard({ printer, job, next, now, children, selecti
     {isActivePrintState(printer) && !job?.awaiting_confirmation && showPrinterReadings(printer, job)
       ? <LivePrintValues printer={printer} foundry />
       : <PrintTelemetry job={job} now={now} printing={isPrintingState(printer)} />}
-    {isActivePrintState(printer) && <PrintControls printerId={printer.id} inline />}
+    {controlActivity(printer) && <PrintControls printerId={printer.id} inline />}
     {job?.recording_note && <p>{job.recording_note}</p>}
     {next && <div className="f-next"><p>Next: {displayName(next)}</p>
       {next.hold && <p>Waiting on you · job held</p>}

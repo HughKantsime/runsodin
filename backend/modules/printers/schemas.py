@@ -2,6 +2,7 @@
 modules/printers/schemas.py — Pydantic schemas for the printers domain.
 """
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Literal, Optional, List
 from pydantic import StrictBool, StrictInt, BaseModel, Field, ConfigDict, computed_field, field_validator, field_serializer, model_serializer, model_validator
@@ -354,9 +355,16 @@ class PrinterResponse(PrinterBase):
 
     @model_validator(mode='before')
     @classmethod
-    def _effective_camera(cls, data):
-        """From a Printer row: report the effective camera and where it comes from."""
-        if isinstance(data, dict) or not hasattr(data, 'api_type'):
+    def _printer_facts(cls, data):
+        if isinstance(data, Mapping):
+            state = data.get('gcode_state')
+            if (data.get('api_type') == 'bambu' and isinstance(state, str) and state.upper() == 'FAILED'
+                    and 'state_needs_attention' not in data):
+                if 'print_error' not in data:
+                    raise ValueError('Bambu FAILED requires state_needs_attention or print_error')
+                return {**data, 'state_needs_attention': state_needs_attention(state, 'bambu', data['print_error'])}
+            return data
+        if not hasattr(data, 'api_type'):
             return data
         from modules.printers.route_utils import effective_camera_url
         values = {name: getattr(data, name) for name in cls.model_fields if name != 'camera_source' and hasattr(data, name)}

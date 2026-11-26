@@ -277,11 +277,11 @@ def display_state(state, needs_attention: bool, protocol=None) -> DisplayState:
         return 'needs_attention'
     if word in ('PAUSE', 'PAUSED', 'ONPAUSE'):
         return 'paused'
-    if word in ('HEATING', 'LEVELING'):
+    if word in ('HEATING', 'HOMING', 'LEVELING'):
         return 'busy' if protocol == 'elegoo' else 'printing'
     if word in ('RUNNING', 'PRINTING', 'PREPARE'):
         return 'printing'
-    if word in ('BUSY', 'STOPPING', 'HOMING'):
+    if word in ('BUSY', 'STOPPING'):
         return 'busy'
     if word in ('IDLE', 'READY', 'STANDBY', 'FINISH', 'FINISHED', 'COMPLETE', 'CANCELLED', 'STOPPED', 'FAILED'):
         return 'ready'

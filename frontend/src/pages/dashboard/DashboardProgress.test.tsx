@@ -98,7 +98,7 @@ it('shows the last printer reading and its age even when the jobs list is behind
 })
 
 it.each(cases)('agrees across the old-server fallback, header, and both themes for $api_type $gcode_state', row => {
- const { expected, ...report } = row
+ const { expected, classic_footer: _footer, ...report } = row
  const current = { ...printer, ...report } as Printer
  expect(displayState(current)).toBe(expected)
  expect(fleetCounts([current])).toEqual({

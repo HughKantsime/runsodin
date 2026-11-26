@@ -4,9 +4,10 @@ import { materialLabel } from '../../utils/shared'
 import PrinterNumber from '../ui/PrinterNumber'
 import { useFoundry } from '../../hooks/themePreferences'
 import { controlActivity } from '../../utils/printControl'
-import { displayState } from '../../utils/fleetCounts'
+import { displayState, stateNeedsAttention } from '../../utils/fleetCounts'
+import { hmsFaults } from '../../utils/hms'
 import SlotTile from '../foundry/SlotTile'
-import { PrinterStatusBadge, printerBadgeStatus } from '../ui/StatusBadge'
+import { PrinterStatusBadge } from '../ui/StatusBadge'
 import SlotLabel from './SlotLabel'
 import MaintenanceBanner from './MaintenanceBanner'
 import { SupportLevelBadge, ExperimentalOptIn } from './SupportLevel'
@@ -60,6 +61,16 @@ interface PrinterLike {
 }
 
 type PanelType = 'ams' | 'telemetry' | 'nozzle' | 'hms' | null
+
+// Classic and Fjord themes use this attribute, including the original firmware spelling.
+function classicFooterState(printer: PrinterLike, online: boolean) {
+  if (!online) return 'offline'
+  const activity = controlActivity(printer)
+  if (activity === 'paused' || stateNeedsAttention(printer) || hmsFaults(printer.hms_errors).length) return 'needs you'
+  if (activity === 'printing') return 'printing'
+  if (printer.gcode_state?.toUpperCase() === 'FAILED' && printer.state_needs_attention === false) return 'ready'
+  return printer.gcode_state || 'unknown'
+}
 
 interface PrinterCardProps {
   printer: PrinterLike
@@ -135,6 +146,7 @@ async function copyOverlayUrl(printer: { id: number; name: string; nickname?: st
 export default function PrinterCard({ printer, allFilaments, spools, onDelete, onToggleActive, onUpdateSlot, onEdit, onSyncAms, isDragging, onDragStart, onDragOver, onDragEnd, hasCamera, onCameraClick, onScanSpool, onPlugToggle, plugStates, plugPending, plugOutcome, showPlatePicture }: PrinterCardProps) {
   const foundry = useFoundry()
   const rack = isH3C(printer)
+  const inlineControls = !foundry && controlActivity(printer) && <PrintControls printerId={printer.id} inline />
   const externallyManagedFilament = printer.filament_source === 'filament-ledger'
 
   const [syncing, setSyncing] = useState(false)
@@ -360,14 +372,11 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
           const nozTarget = printer.nozzle_target_temp != null ? Math.round(printer.nozzle_target_temp) : null
           const isHeating = (bedTarget && bedTarget > 0) || (nozTarget && nozTarget > 0)
           const stage = !isPausedState(printer) && printer.print_stage && printer.print_stage !== 'Idle' ? printer.print_stage : null
-          const badge = printerBadgeStatus(printer, online)
-          // Fjord styles the existing IDLE data attribute.
-          const footerState = badge === 'ready' && printer.gcode_state?.toUpperCase() === 'IDLE' ? 'IDLE' : badge
           return (
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2">
                 <PrinterStatusBadge printer={printer} testId="printer-status" classic={
-                  <div data-printer-state={footerState} className="flex items-center gap-1.5">
+                  <div data-printer-state={classicFooterState(printer, online)} className="flex items-center gap-1.5">
                     <div className={`w-1.5 h-1.5 rounded-full ${stateError ? "bg-[var(--status-failed)]" : online ? "bg-[var(--status-completed)]" : "bg-[var(--brand-text-muted)]"}`}></div>
                     <span
                       data-testid="printer-status"
@@ -432,14 +441,14 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
           )
         })()}
       </div>
-      {!foundry && isActivePrintState(printer) && (
+      {!foundry && isActivePrintState(printer) ? (
         <div className={clsx("px-3 md:px-4 py-2 border-t border-[var(--brand-border)]", platePictureUrl && "relative pr-[76px] md:pr-[84px] min-h-[72px]")}>
           {platePictureUrl && <img data-testid="plate-picture" src={platePictureUrl} alt="Plate preview of the running print" width={56} height={56} className="absolute top-2 right-3 md:right-4 w-14 h-14 object-contain rounded bg-[var(--brand-content-bg)]" />}
           <p className="text-sm font-medium truncate mb-1">{displayName({ display_name: printer.current_print_display_name, filename: printer.gcode_file })}</p>
           <LivePrintValues printer={printer} />
-          <PrintControls printerId={printer.id} inline />
+          {inlineControls}
         </div>
-      )}
+      ) : inlineControls}
       {/* Bambu speed control — active prints only */}
       {mayControl(printer, true) && (
         <div className="px-3 md:px-4 py-2 space-y-2 border-t border-[var(--brand-border)]">

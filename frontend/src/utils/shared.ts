@@ -14,8 +14,8 @@ export const DISPLAY_STATES: Readonly<Record<string, NonNullable<Printer['displa
   OFFLINE: 'offline', ATTENTION: 'needs_attention',
   ERROR: 'needs_attention', FAILED: 'needs_attention', RUNOUT: 'needs_attention',
   PAUSE: 'paused', PAUSED: 'paused', ONPAUSE: 'paused',
-  RUNNING: 'printing', PRINTING: 'printing', PREPARE: 'printing', HEATING: 'printing', LEVELING: 'printing',
-  BUSY: 'busy', STOPPING: 'busy', HOMING: 'busy',
+  RUNNING: 'printing', PRINTING: 'printing', PREPARE: 'printing', HEATING: 'printing', HOMING: 'printing', LEVELING: 'printing',
+  BUSY: 'busy', STOPPING: 'busy',
   IDLE: 'ready', READY: 'ready', STANDBY: 'ready', FINISH: 'ready', FINISHED: 'ready',
   COMPLETE: 'ready', CANCELLED: 'ready', STOPPED: 'ready',
 }
@@ -34,7 +34,7 @@ export function displayState(printer: ReportedState): NonNullable<Printer['displ
   if (stateNeedsAttention(printer) || word === 'ATTENTION') return 'needs_attention'
   if (word === 'FAILED') return 'ready'
   if (mapped === 'needs_attention') return 'unknown'
-  if (printer.api_type === 'elegoo' && (word === 'HEATING' || word === 'LEVELING')) return 'busy'
+  if (printer.api_type === 'elegoo' && (word === 'HEATING' || word === 'HOMING' || word === 'LEVELING')) return 'busy'
   return mapped
 }
 
