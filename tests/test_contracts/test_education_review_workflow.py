@@ -63,7 +63,7 @@ def review_session(engine):
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.close()
 
-    bootstrap_database(engine, BACKEND)
+    bootstrap_database(engine)
     with engine.begin() as connection:
         connection.execute(
             text("INSERT INTO groups (id,name,is_org) VALUES (1,'school',TRUE),(2,'other',TRUE)")
