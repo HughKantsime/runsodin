@@ -8,6 +8,9 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { chromium, type Browser } from 'playwright'
 import postcss from 'postcss'
 import tailwind from '@tailwindcss/postcss'
+import AttendedHoursSetting from '../components/admin/AttendedHoursSetting'
+import DoneBeforeWindowCard from '../components/foundry/DoneBeforeWindowCard'
+import { emptyAttendedHours } from '../utils/attendedHours'
 import SpoolGrid from '../components/inventory/SpoolGrid'
 import PrinterCard from '../components/foundry/PrinterCard'
 import SlotTile from '../components/foundry/SlotTile'
@@ -15,7 +18,7 @@ import Modal from '../components/ui/Modal'
 const theme = vi.hoisted(() => ({ foundry: false, phone: false }))
 vi.mock('../hooks/themePreferences', () => ({ useFoundry: () => theme.foundry }))
 vi.mock('../hooks/useMediaQuery', () => ({ useMediaQuery: () => theme.phone }))
-vi.mock('../permissions', () => ({ canDo: () => true }))
+vi.mock('../permissions', () => ({ canDo: () => true, getCurrentUser: () => ({ role: 'admin', group_id: null }) }))
 vi.mock('../components/inventory/PurchaseEvidenceModal', () => ({ default: () => null }))
 let browser: Browser, css: string
 const noop = () => {}
@@ -136,5 +139,30 @@ it.each(['classic', 'foundry'].flatMap(family => [390, 1440].flatMap(width => [f
     if (family === 'foundry' || (width < 640 && !alert)) {
       expect(geometry.current).toEqual(geometry.original)
     }
+  } finally { await page.close() }
+})
+
+it.each(['classic', 'foundry'])('%s attended-hours cards and controls fit at 390px', async family => {
+  const hours = emptyAttendedHours()
+  hours.enabled = true
+  hours.weekly.mon = [['09:00', '24:00']]
+  const now = Date.UTC(2099, 0, 1, 12)
+  const cfg = { farm_timezone_effective: { zone: 'America/New_York' }, attended_hours: hours,
+    attended_hours_window: { start: new Date(now).toISOString(), end: new Date(now + 3600000).toISOString(), active: true } }
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+  client.setQueryData(['config'], cfg)
+  const page = await pageFor(<div className={family === 'foundry' ? 'f-page' : undefined}>
+    <QueryClientProvider client={client}>
+      <AttendedHoursSetting config={cfg} />
+      {family === 'foundry' && <DoneBeforeWindowCard printers={[]} now={now} />}
+    </QueryClientProvider>
+  </div>, 390, family)
+  try {
+    expect(await page.getByLabel('Until midnight').isChecked()).toBe(true)
+    if (family === 'foundry') expect(await page.getByTestId('done-before-window-card').count()).toBe(1)
+    const overflow = await page.locator('fieldset,fieldset input,fieldset button,.f-done-window,.f-done-window-trigger').evaluateAll(nodes => nodes
+      .filter(n => n.getBoundingClientRect().left < 0 || n.getBoundingClientRect().right > innerWidth ||
+        n.scrollWidth > n.clientWidth + 1).map(n => n.getAttribute('aria-label') || n.tagName))
+    expect(overflow).toEqual([])
   } finally { await page.close() }
 })

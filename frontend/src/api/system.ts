@@ -6,9 +6,37 @@ const API_BASE = '/api'
 
 // ---- System types ----
 
+export type AttendedHoursDay = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+
+export interface AttendedOneOffWindow {
+  start: string;
+  end: string;
+}
+
+export interface AttendedHoursConfig {
+  enabled: boolean;
+  weekly: Record<AttendedHoursDay, [string, string][]>;
+  visits: AttendedOneOffWindow[];
+  away: AttendedOneOffWindow[];
+  bed_clear_minutes: number;
+}
+
+export type AttendedHoursPatch = Omit<Partial<AttendedHoursConfig>, 'weekly'> & {
+  weekly?: Partial<AttendedHoursConfig['weekly']>;
+}
+
+export interface AttendedHoursWindowSummary {
+  start: string;
+  end: string | null;
+  active: boolean;
+}
+
 export interface AppConfig {
   currency?: string | null;
   currency_basis?: "organization" | "global" | null;
+  farm_timezone_effective?: { zone: string; source?: string };
+  attended_hours?: AttendedHoursConfig;
+  attended_hours_window?: AttendedHoursWindowSummary | null;
   [key: string]: unknown;
 }
 
@@ -113,7 +141,11 @@ export interface LanguageConfig {
 // Config
 export const config = {
   get: (): Promise<AppConfig> => fetchAPI('/config'),
-  update: (data: Partial<AppConfig>): Promise<AppConfig> => fetchAPI('/config', { method: 'PUT', body: JSON.stringify(data) }),
+  update: (data: Omit<Partial<AppConfig>, 'attended_hours'> & { attended_hours?: AttendedHoursPatch }): Promise<AppConfig> => fetchAPI('/config', { method: 'PUT', body: JSON.stringify(data) }),
+  addException: (kind: 'visits' | 'away', entry: AttendedOneOffWindow): Promise<AttendedHoursConfig> =>
+    fetchAPI(kind === 'visits' ? '/config/attended-hours/visits' : '/config/attended-hours/absences', { method: 'POST', body: JSON.stringify(entry) }),
+  removeException: (kind: 'visits' | 'away', entry: AttendedOneOffWindow): Promise<AttendedHoursConfig> =>
+    fetchAPI(kind === 'visits' ? '/config/attended-hours/visits/remove' : '/config/attended-hours/absences/remove', { method: 'POST', body: JSON.stringify(entry) }),
   getRemoteAccess: (signal?: AbortSignal): Promise<RemoteAccess> => fetchAPI('/settings/remote-access', { signal, quiet: true }),
   getNetwork: (): Promise<NetworkConfig> => fetchAPI('/setup/network'),
   saveNetwork: (data: NetworkConfig): Promise<NetworkConfig> => fetchAPI('/setup/network', { method: 'POST', body: JSON.stringify(data) }),

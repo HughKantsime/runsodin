@@ -120,7 +120,8 @@ it('F12-12.7-03 census: at least 50 icon-only buttons carry aria-label (exact co
   // 2.2.0 phone pass: four more named icon-only buttons (header search, phone sheet and stray pop-up close buttons).
   // Design pass: two became labelled buttons (Schedule print on the model card, Dispatch on the job row).
   // 2.2.0 release merge: two more named icon-only buttons come in with the other 2.2.0 branches.
-  expect(summary.icon_only_with_aria_label).toBe(114)
+  // Attended hours adds three labeled removal buttons and the quick-visit close button.
+  expect(summary.icon_only_with_aria_label).toBe(118)
 })
 
 it('F12-12.7-03 census: every icon-only button has an accessible name (aria-label, aria-labelledby or title)', () => {

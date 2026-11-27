@@ -14,7 +14,7 @@ beforeEach(() => {
     return { ...realResolved.call(this), timeZone: 'America/Chicago' }
   })
 })
-afterEach(() => { cleanup(); vi.clearAllMocks(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); api.config = {}; vi.clearAllMocks(); vi.restoreAllMocks() })
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(['stats'], { printers: { total: 1 } })
@@ -81,4 +81,11 @@ it('quiet hours that are off show no notice; a window set now is saved in the br
   fireEvent.change(screen.getByLabelText('Quiet hours end (America/Chicago)'), { target: { value: '06:00' } })
   save()
   await waitFor(() => expect(api.update).toHaveBeenCalledWith({ spoolman_url: '', blackout_start: '22:00', blackout_end: '06:00', blackout_timezone: 'America/Chicago' }))
+})
+
+it('shows the effective no-row default returned by GET /config', async () => {
+  api.config = { blackout_start: '22:30', blackout_end: '05:30', blackout_timezone: null }
+  mount()
+  await waitFor(() => expect(screen.getByLabelText('Quiet hours start (UTC)')).toHaveValue('22:30'))
+  expect(screen.getByLabelText('Quiet hours end (UTC)')).toHaveValue('05:30')
 })

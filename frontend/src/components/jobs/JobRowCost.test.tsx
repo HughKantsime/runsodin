@@ -46,3 +46,17 @@ it('a completed row has no cost control until pricing is configured', () => {
   mount(job(), { configured: false })
   expect(screen.queryByRole('button', { name: 'Cost' })).toBeNull()
 })
+
+it.each(['late', 'tight'])('shows the live finish and %s deadline on a printing job', mark => {
+  const expected = new Date(2099, 0, 1, 5, 45).toISOString()
+  mount(job({ status: 'printing', expected_end: expected, scheduled_end: '2099-01-01T16:00:00Z',
+    finish_attended: false, ready_at: null, deadline_state: mark }))
+  expect(screen.getByTestId('job-finish-line')).toHaveTextContent('05:45 · nobody is scheduled in the next 14 days')
+  expect(screen.getByTestId('job-deadline-badge')).toHaveTextContent(new RegExp(mark, 'i'))
+})
+
+it.each(['late', 'tight'])('keeps the %s mark with attendance off', mark => {
+  mount(job({ finish_attended: null, deadline_state: mark }))
+  expect(screen.getByTestId('job-deadline-badge')).toHaveTextContent(new RegExp(mark, 'i'))
+  expect(screen.queryByTestId('job-finish-line')).toBeNull()
+})

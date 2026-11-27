@@ -21,10 +21,12 @@ from core.dependencies import log_audit
 from core.rbac import require_role, require_superadmin, get_org_scope, should_filter_org
 import core.crypto as crypto
 from core.spoolman_settings import get_spoolman_url, set_spoolman_url, managed_by_environment
+from modules.system.routes_attendance import router as attendance_router, save_attendance
 from modules.system.schemas import ConfigUpdate
 
 log = logging.getLogger("odin.api")
 router = APIRouter()
+router.include_router(attendance_router)
 
 
 # ============== IP Allowlist ==============
@@ -610,6 +612,7 @@ def get_config(current_user: dict = Depends(require_role("viewer")), db: Session
     from core.scheduler_settings import get_blackout, get_blackout_timezone
     from modules.jobs.services import scheduler_material_mode as get_mode
     from core.farm_time import farm_zone_source, get_farm_timezone
+    from core.attended_hours import get_attended_hours, get_attended_window_summary
     blackout_start, blackout_end = get_blackout(db)
     from core.display_currency import display_currency
     currency, basis = display_currency(db, current_user)
@@ -627,6 +630,8 @@ def get_config(current_user: dict = Depends(require_role("viewer")), db: Session
         # (setting, quiet_hours, server = the TZ environment variable, utc).
         "farm_timezone": get_farm_timezone(db),
         "farm_timezone_effective": {"zone": effective_zone, "source": effective_source},
+        "attended_hours": get_attended_hours(db),
+        "attended_hours_window": get_attended_window_summary(db),
     }
 
 
@@ -655,10 +660,15 @@ def update_config(config: ConfigUpdate, current_user: dict = Depends(require_sup
     if config.scheduler_material_mode is not None:
         from modules.jobs.services import scheduler_material_mode as get_mode, set_scheduler_material_mode as set_mode
         mode_change["scheduler_material_mode"] = {"from": get_mode(db), "to": set_mode(db, config.scheduler_material_mode)}
+    if config.attended_hours is not None:
+        attended = save_attendance(db, config.attended_hours)
 
-    log_audit(db, "config.updated", "system", details={"keys": [k for k in ["spoolman_url", "blackout_start", "blackout_end", "blackout_timezone", "scheduler_material_mode", "farm_timezone"] if getattr(config, k) is not None], **mode_change})
+    log_audit(db, "config.updated", "system", details={"keys": [k for k in ["spoolman_url", "blackout_start", "blackout_end", "blackout_timezone", "scheduler_material_mode", "farm_timezone", "attended_hours"] if getattr(config, k) is not None], **mode_change})
     db.commit()
-    return {"success": True, "message": "Config updated."}
+    result = {"success": True, "message": "Config updated."}
+    if config.attended_hours is not None:
+        result["attended_hours"] = attended
+    return result
 
 
 @router.get("/spoolman/test", tags=["Spoolman"])

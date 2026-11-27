@@ -22,7 +22,7 @@ from modules.jobs.models import Job, SchedulerRun
 from modules.printers.models import Printer
 from modules.jobs.schemas import (
     SchedulerConfig as SchedulerConfigSchema, ScheduleResult, SchedulerRunResponse,
-    JobSummary, TimelineResponse, TimelineSlot,
+    JobSummary, TimelineResponse, TimelineSlot, TimelineWindow,
 )
 from modules.printers.schemas import PrinterSummary
 from modules.jobs.scheduler import Scheduler, SchedulerConfig, run_scheduler
@@ -44,11 +44,19 @@ def run_scheduler_endpoint(
     """Run the scheduler to assign pending jobs to printers."""
     scheduler_config = None
     if config:
+        from core.scheduler_settings import get_blackout, get_blackout_timezone
+        from core.attended_hours import get_attended_hours
+        from core.farm_time import farm_zone_source
+        saved_start, saved_end = get_blackout(db)
+        fields = config.model_fields_set
         scheduler_config = SchedulerConfig.from_time_strings(
-            blackout_start=config.blackout_start,
-            blackout_end=config.blackout_end,
+            blackout_start=config.blackout_start if "blackout_start" in fields else saved_start,
+            blackout_end=config.blackout_end if "blackout_end" in fields else saved_end,
+            blackout_timezone=get_blackout_timezone(db),
             setup_duration_slots=config.setup_duration_slots,
-            horizon_days=config.horizon_days
+            horizon_days=config.horizon_days,
+            attended_hours=get_attended_hours(db),
+            attended_timezone=farm_zone_source(db)[0],
         )
 
     result = run_scheduler(db, scheduler_config)
@@ -63,11 +71,19 @@ def run_scheduler_endpoint(
         jq = jq.filter((Job.charged_to_org_id == org) | (Job.charged_to_org_id == None))
     scheduled_jobs = jq.order_by(Job.scheduled_start).all()
 
+    from core.attended_hours import compute_finish_facts, get_attended_hours
+    from core.farm_time import farm_zone_source
+    attended_cfg = get_attended_hours(db)
+    zone_name = farm_zone_source(db)[0]
+
     job_summaries = []
     for job in name_jobs(db, scheduled_jobs, current_user):
         printer_name = None
         if job.printer:
             printer_name = job.printer.name
+        finish_info = compute_finish_facts(
+            job.scheduled_end, job.due_date, job.effective_duration, attended_cfg, zone_name
+        )
         job_summaries.append(JobSummary(
             id=job.id,
             item_name=job.item_name,
@@ -80,7 +96,10 @@ def run_scheduler_endpoint(
             scheduled_end=job.scheduled_end,
             duration_hours=job.effective_duration,
             colors_list=job.colors_list,
-            match_score=job.match_score
+            match_score=job.match_score,
+            finish_attended=finish_info["finish_attended"],
+            ready_at=finish_info["ready_at"],
+            deadline_state=finish_info["deadline_state"],
         ))
 
     return ScheduleResult(
@@ -114,7 +133,7 @@ def list_scheduler_runs(
 @router.get("/timeline", response_model=TimelineResponse, tags=["Timeline"])
 def get_timeline(
     start_date: Optional[datetime] = None,
-    days: int = Query(default=7, ge=1, le=30),
+    days: float = Query(default=7, ge=0.5, le=30),
     current_user: dict = Depends(require_page("timeline", scope="read:jobs")),
     db: Session = Depends(get_db)
 ):
@@ -154,6 +173,16 @@ def get_timeline(
         jq = jq.filter((Job.charged_to_org_id == org) | (Job.charged_to_org_id == None))
     jobs = jq.all()
 
+    from core.attended_hours import attended_intervals, completed_deadline, compute_finish_facts, get_attended_hours
+    from core.farm_time import farm_zone_source
+    from modules.printers.services import running_job_ends
+
+    attended_cfg = get_attended_hours(db)
+    zone_name = farm_zone_source(db)[0]
+    now_utc = datetime.now(timezone.utc)
+    printing_pairs = [(j.id, j.printer_id) for j in jobs if j.status == JobStatus.PRINTING]
+    live_ends = running_job_ends(db, printing_pairs, now=now_utc) if printing_pairs else {}
+
     # Build timeline slots
     slots = []
     for job in name_jobs(db, jobs, current_user):
@@ -163,6 +192,17 @@ def get_timeline(
         printer = next((p for p in printers if p.id == job.printer_id), None)
         if not printer:
             continue
+
+        if job.status in (JobStatus.SCHEDULED, JobStatus.PRINTING, JobStatus.PAUSED, JobStatus.PENDING):
+            expected_end = live_ends.get(job.id) if job.status == JobStatus.PRINTING else None
+            if expected_end is None:
+                expected_end = job.scheduled_end
+            finish_info = compute_finish_facts(
+                expected_end, job.due_date, job.effective_duration, attended_cfg, zone_name
+            )
+        else:
+            finish_info = {"finish_attended": None, "ready_at": None,
+                           "deadline_state": completed_deadline(job.status, job.actual_end, job.due_date)}
 
         slots.append(TimelineSlot(
             start=job.scheduled_start,
@@ -174,7 +214,10 @@ def get_timeline(
             display_name=job.display_name,
             status=job.status,
             is_setup=False,
-            colors=job.colors_list
+            colors=job.colors_list,
+            finish_attended=finish_info["finish_attended"],
+            ready_at=finish_info["ready_at"],
+            deadline_state=finish_info["deadline_state"],
         ))
 
 
@@ -212,6 +255,16 @@ def get_timeline(
             job_status = JobStatus.FAILED
         else:
             job_status = JobStatus.COMPLETED
+        mqtt_finish = {"finish_attended": None, "ready_at": None, "deadline_state": None}
+        if mqtt_status == "running" and row.get("remaining_minutes") is not None:
+            try:
+                rem = float(row["remaining_minutes"])
+                if 0 <= rem <= 60 * 24 * 30:
+                    mqtt_finish = compute_finish_facts(
+                        now_utc + timedelta(minutes=rem), None, None, attended_cfg, zone_name
+                    )
+            except (TypeError, ValueError):
+                pass
         slots.append(TimelineSlot(
             start=start_time,
             end=end_time,
@@ -223,12 +276,26 @@ def get_timeline(
             display_name=physical_names[row["id"]],
             status=job_status,
             is_setup=False,
-            colors=[]
+            colors=[],
+            finish_attended=mqtt_finish["finish_attended"],
+            ready_at=mqtt_finish["ready_at"],
+            deadline_state=None,
         ))
+    attended_enabled = bool(attended_cfg.get("enabled"))
+    windows = (
+        [
+            TimelineWindow(start=s, end=e)
+            for s, e in attended_intervals(start_date, end_date, attended_cfg, zone_name)
+        ]
+        if attended_enabled
+        else []
+    )
     return TimelineResponse(
         start_date=start_date,
         end_date=end_date,
         slot_duration_minutes=slot_duration,
         printers=printer_summaries,
-        slots=slots
+        slots=slots,
+        attended_hours_enabled=attended_enabled,
+        attended_windows=windows,
     )

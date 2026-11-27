@@ -119,8 +119,8 @@ class PrusaLinkMonitorThread(threading.Thread):
         """Attempt auto-dispatch of next scheduled job after print completes."""
         try:
             time.sleep(5)
-            from modules.printers import dispatch as printer_dispatch
-            printer_dispatch.attempt_dispatch(self.printer_id)
+            from modules.printers.quiet_dispatch import dispatch_after_idle
+            dispatch_after_idle(self.printer_id)
         except Exception as e:
             log.warning(f"[{self.name}] Dispatch attempt error: {e}")
 

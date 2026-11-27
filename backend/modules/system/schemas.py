@@ -4,7 +4,6 @@ modules/system/schemas.py — Pydantic schemas for the system domain.
 
 from datetime import datetime
 from typing import Optional, List, Any
-import re
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
@@ -109,6 +108,7 @@ class ConfigUpdate(BaseModel):
     blackout_timezone: Optional[str] = None  # IANA name; the quiet-hours clock times are in it
     scheduler_material_mode: Optional[str] = None
     farm_timezone: Optional[str] = None  # IANA name; where the farm's "today" starts. "" clears it
+    attended_hours: Optional[dict] = None  # When someone is at the printers + farm bed-clear default
 
     @field_validator('spoolman_url')
     @classmethod
@@ -126,10 +126,8 @@ class ConfigUpdate(BaseModel):
     def validate_time(cls, v):
         if v is None:
             return v
-        time_pattern = re.compile(r'^([01]?[0-9]|2[0-3]):[0-5][0-9]$')
-        if not time_pattern.match(v):
-            raise ValueError('Invalid time format. Use HH:MM (e.g., 22:30)')
-        return v
+        from core.scheduler_settings import check_blackout_clock
+        return check_blackout_clock(v)
 
     @field_validator('blackout_timezone', 'farm_timezone')
     @classmethod
@@ -147,3 +145,29 @@ class ConfigUpdate(BaseModel):
         if v is not None and v not in MODES:
             raise ValueError("scheduler_material_mode must be 'require', 'prefer' or 'off'")
         return v
+
+    @field_validator('attended_hours')
+    @classmethod
+    def validate_attended_hours_patch(cls, value):
+        from fastapi import HTTPException
+        from core.attended_hours import MissingTimeOffset, validate_attended_hours
+        if value is not None:
+            try:
+                validate_attended_hours(value)
+            except MissingTimeOffset as exc:
+                raise HTTPException(400, str(exc)) from exc
+        # Keep omitted days and fields absent for the conditional merge.
+        return value
+
+
+class AttendedException(BaseModel):
+    start: str
+    end: str
+
+
+class AttendedHoursResponse(BaseModel):
+    enabled: bool
+    weekly: dict[str, list[tuple[str, str]]]
+    visits: list[AttendedException]
+    away: list[AttendedException]
+    bed_clear_minutes: int

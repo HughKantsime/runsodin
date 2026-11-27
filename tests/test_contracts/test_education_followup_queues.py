@@ -226,8 +226,11 @@ def test_explicit_dispatch_rechecks_head_under_lock(queued, monkeypatch):
     assert not result[0] and 'head must start first' in result[1]
 
 
-def test_auto_education_refusal_does_not_starve_generic(monkeypatch):
+def test_auto_education_refusal_does_not_starve_generic(queued, monkeypatch):
+    from core.scheduler_settings import disable_blackout
     from modules.printers import dispatch
+    disable_blackout(queued)
+    queued.commit()
     monkeypatch.setenv('AUTO_DISPATCH','true')
     calls=[]
     monkeypatch.setattr(dispatch,'_get_next_scheduled_job',lambda pid,**kw:

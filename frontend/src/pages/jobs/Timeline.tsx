@@ -3,6 +3,8 @@ import { useFoundry } from '../../hooks/themePreferences'
 import { FoundryTimeline } from '../../components/foundry/ScheduleLane'
 import { displayName } from '../../utils/displayName'
 import BlockDetail from '../../components/jobs/TimelineJobDetail'
+import AddVisitControl from '../../components/jobs/AddVisitControl'
+import { unattendedRanges } from '../../utils/attendedHours'
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
@@ -143,7 +145,7 @@ function NowIndicator({ startDate, slotWidth }) {
   )
 }
 
-function MobileTimelineList({ slots, printersData, onSelectBlock }) {
+function MobileTimelineList({ slots, printersData, onSelectBlock, attendedEnabled }) {
   // Build a printer lookup map
   const printerMap = {}
   printersData?.forEach((p) => {
@@ -216,7 +218,13 @@ function MobileTimelineList({ slots, printersData, onSelectBlock }) {
                     <span>{item._durationLabel}</span>
                   </div>
                 </div>
-                <div className="shrink-0 pt-0.5">
+                <div className={clsx('shrink-0 pt-0.5', (attendedEnabled || item.deadline_state) && 'flex items-center gap-1.5')}>
+                  {item.deadline_state === 'late' && (
+                    <span data-deadline-state="late" className="px-1.5 py-0.5 rounded text-xs font-medium bg-red-900/60 text-red-300">Late</span>
+                  )}
+                  {item.deadline_state === 'tight' && (
+                    <span data-deadline-state="tight" className="px-1.5 py-0.5 rounded text-xs font-medium bg-amber-900/50 text-amber-300">Tight</span>
+                  )}
                   <StatusBadge status={item.status} size="sm" kind="job" />
                 </div>
               </div>
@@ -418,6 +426,15 @@ function ClassicTimeline() {
   })
 
   const totalSlots = days * (24 * 60 / SLOT_MINUTES)
+  const rangeStartMs = startDate.getTime()
+  const rangeEndMs = rangeStartMs + days * 24 * 60 * 60 * 1000
+  const attendedEnabled = timelineData?.attended_hours_enabled === true
+  const unattendedBands = attendedEnabled
+    ? unattendedRanges(rangeStartMs, rangeEndMs, timelineData.attended_windows || []).map(({ startMs, endMs }) => ({
+        left: ((startMs - rangeStartMs) / (SLOT_MINUTES * 60 * 1000)) * slotWidth,
+        width: ((endMs - startMs) / (SLOT_MINUTES * 60 * 1000)) * slotWidth,
+      }))
+    : []
 
   return (
     <div 
@@ -445,8 +462,9 @@ function ClassicTimeline() {
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className={clsx('flex items-center gap-2', attendedEnabled && 'flex-wrap')}>
           {dragUI.active && <span className="text-xs text-[var(--brand-primary)] mr-2 hidden md:inline">{dragUI.label}</span>}
+          {attendedEnabled && <AddVisitControl />}
           <div className="hidden md:flex items-center gap-2">
             <button aria-label="Zoom out"
               onClick={() => setSlotWidth(w => Math.max(ZOOM_MIN, w - 5))}
@@ -478,6 +496,7 @@ function ClassicTimeline() {
           <PageState kind="loading" className="flex items-center justify-center h-64 text-[var(--brand-text-muted)] text-sm">Loading...</PageState>
         ) : (
           <MobileTimelineList
+            attendedEnabled={attendedEnabled}
             slots={timelineData?.slots}
             printersData={printersData}
             onSelectBlock={setSelectedBlock}
@@ -540,6 +559,16 @@ function ClassicTimeline() {
                         ))}
                       </div>
 
+                      {unattendedBands.map((band, idx) => (
+                        <div
+                          key={`unattended-${idx}`}
+                          data-testid="unattended-band"
+                          aria-hidden="true"
+                          className="absolute top-0 bottom-0 pointer-events-none bg-black/25 border-x border-[var(--brand-card-border)]/40"
+                          style={{ left: band.left, width: band.width, zIndex: 2 }}
+                        />
+                      ))}
+
                       {showPreview && (
                         <div
                           className="absolute top-1 bottom-1 rounded-md bg-[var(--brand-primary)]/50 border-2 border-[var(--brand-primary)] z-30 flex items-center justify-center"
@@ -556,12 +585,15 @@ function ClassicTimeline() {
                         return (
                           <div
                             key={block.job_id || block.mqtt_job_id || `${block.printer_id}-${block.start}`}
+                            data-deadline-state={block.deadline_state || undefined}
                             onMouseDown={canDrag ? (e) => handleJobMouseDown(e, block) : undefined}
                             onTouchStart={canDrag ? (e) => handleJobTouchStart(e, block) : undefined}
                             onClick={!canDrag && !block.is_setup ? () => setSelectedBlock(block) : undefined}
                             className={clsx(
                               'absolute top-1 bottom-1 rounded-md px-2 py-1 overflow-hidden select-none',
                               block.is_setup ? 'bg-amber-700/50' : statusColors[block.status],
+                              block.deadline_state === 'late' && 'ring-2 ring-red-400',
+                              block.deadline_state === 'tight' && 'ring-2 ring-amber-300',
                               canDrag ? 'cursor-grab' : !block.is_setup ? 'cursor-pointer' : '',
                               isDragging && 'opacity-30'
                             )}
@@ -572,6 +604,12 @@ function ClassicTimeline() {
                               <span className="text-xs font-medium truncate text-white/90">
                                 {block.is_setup ? 'Setup' : displayName(block)}
                               </span>
+                              {block.deadline_state === 'late' && (
+                                <span className="ml-auto shrink-0 rounded bg-red-900/80 px-1 text-[10px] font-semibold text-red-200">Late</span>
+                              )}
+                              {block.deadline_state === 'tight' && (
+                                <span className="ml-auto shrink-0 rounded bg-amber-900/50 px-1 text-[10px] font-semibold text-amber-200">Tight</span>
+                              )}
                             </div>
                           </div>
                         )
@@ -594,6 +632,12 @@ function ClassicTimeline() {
             <span className="text-xs md:text-sm text-[var(--brand-text-secondary)] capitalize">{status}</span>
           </div>
         ))}
+        {attendedEnabled && (
+          <div className="flex items-center gap-1.5">
+            <div className="w-2.5 h-2.5 md:w-3 md:h-3 rounded-md bg-black/35 border border-[var(--brand-card-border)]" />
+            <span className="text-xs md:text-sm text-[var(--brand-text-secondary)]">Unattended</span>
+          </div>
+        )}
       </div>
 
       {/* Detail Drawer */}
@@ -602,7 +646,7 @@ function ClassicTimeline() {
         onClose={() => setSelectedBlock(null)}
         title={selectedBlock ? displayName(selectedBlock) : 'Job Details'}
       >
-        {selectedBlock && <BlockDetail block={selectedBlock} />}
+        {selectedBlock && <BlockDetail block={selectedBlock} attendedEnabled={attendedEnabled} />}
       </DetailDrawer>
     </div>
   )

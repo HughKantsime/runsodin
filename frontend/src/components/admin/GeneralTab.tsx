@@ -13,6 +13,7 @@ import { getApprovalSetting, setApprovalSetting } from '../../api'
 import { getEducationMode, setEducationMode } from '../../api'
 import { Button, Input } from '../ui'
 import FarmTimeZoneSetting from './FarmTimeZoneSetting'
+import AttendedHoursSetting from './AttendedHoursSetting'
 import { browserTimeZone, timeZoneChoices } from '../../utils/farmTime'
 
 function ApprovalToggle() {
@@ -314,7 +315,7 @@ export default function GeneralTab() {
           this install does not show simply do nothing. */}
       <nav aria-label="On this page" className="mb-4 flex flex-wrap gap-x-4 gap-y-1 text-sm text-[var(--brand-text-muted)]">
         <span>On this page:</span>
-        {[['interface-language', 'Language'], ['settings-spoolman', 'Spoolman'], ['settings-farm-timezone', 'Farm time zone'], ['settings-scheduler', 'Quiet hours'], ['settings-interface', 'Interface mode'], ['settings-education', 'Education mode'], ['settings-camera-network', 'Camera network']].map(([id, label]) => (
+        {[['interface-language', 'Language'], ['settings-spoolman', 'Spoolman'], ['settings-farm-timezone', 'Farm time zone'], ['settings-scheduler', 'Quiet hours'], ['settings-attended-hours', 'Attended hours'], ['settings-interface', 'Interface mode'], ['settings-education', 'Education mode'], ['settings-camera-network', 'Camera network']].map(([id, label]) => (
           <a key={id} href={`#${id}`} className="underline hover:text-[var(--brand-text-primary)]"
             onClick={e => { const target = document.getElementById(id); if (target) { e.preventDefault(); target.scrollIntoView({ behavior: 'smooth', block: 'start' }) } }}>{label}</a>
         ))}
@@ -489,6 +490,9 @@ export default function GeneralTab() {
         )}
         <MaterialRoutingSetting saved={configData?.scheduler_material_mode as string | undefined} />
       </div>
+
+      {/* Attended hours: when someone is at the printers */}
+      <AttendedHoursSetting config={configData} />
 
       {/* Job Approval Workflow */}
       {lic.hasFeature('job_approval') && <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4 md:p-6 mb-4 md:mb-6">

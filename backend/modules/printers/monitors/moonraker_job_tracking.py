@@ -326,8 +326,8 @@ class MoonrakerJobTracking:
         from modules.printers.monitors.moonraker_monitor import (log, time)
         try:
             time.sleep(5)
-            from modules.printers import dispatch
-            dispatch.attempt_dispatch(self.printer_id)
+            from modules.printers.quiet_dispatch import dispatch_after_idle
+            dispatch_after_idle(self.printer_id)
         except Exception as e:
             log.warning(f"[{self.name}] Dispatch attempt error: {e}")
 

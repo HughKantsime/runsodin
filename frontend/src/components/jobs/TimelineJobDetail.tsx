@@ -14,6 +14,7 @@ import JobAmsMapping from './JobAmsMapping'
 import JobCost from './JobCost'
 import JobNoStart from './JobNoStart'
 import { parseServerDay } from '../../utils/shared'
+import { formatExpectedFinish } from '../../utils/attendedHours'
 
 function parseUTC(dateStr) {
   if (!dateStr) return null
@@ -31,13 +32,13 @@ const statusColors = {
   failed: 'bg-status-failed',
 }
 
-export default function BlockDetail({ block }) {
-  if (block.job_id) return <ScheduledJobDetail block={block} />
+export default function BlockDetail({ block, attendedEnabled = false }) {
+  if (block.job_id) return <ScheduledJobDetail block={block} attendedEnabled={attendedEnabled} />
   if (block.mqtt_job_id) return <MqttJobDetail block={block} />
   return <p className="text-[var(--brand-text-muted)] text-sm">No details available.</p>
 }
 
-function ScheduledJobDetail({ block }) {
+function ScheduledJobDetail({ block, attendedEnabled }) {
   const money = useMoney()
   const foundry = useFoundry()
   const { data: job, isLoading } = useQuery({
@@ -50,6 +51,7 @@ function ScheduledJobDetail({ block }) {
   if (isLoading) return <p className="text-[var(--brand-text-muted)] text-sm">Loading...</p>
   if (!job) return <p className="text-[var(--brand-text-muted)] text-sm">Job not found.</p>
 
+  const finishLine = attendedEnabled ? formatExpectedFinish(job) : null
   const durationMin = differenceInMinutes(parseUTC(block.end), parseUTC(block.start))
   const hours = Math.floor(durationMin / 60)
   const mins = durationMin % 60
@@ -88,6 +90,18 @@ function ScheduledJobDetail({ block }) {
           <Row icon={<Clock size={14} />} label="Start" value={format(parseUTC(block.start), 'MMM d, HH:mm')} />
           <Row icon={<Clock size={14} />} label="End" value={format(parseUTC(block.end), 'MMM d, HH:mm')} />
           <Row label="Duration" value={hours > 0 ? `${hours}h ${mins}m` : `${mins}m`} />
+          {finishLine && (
+            <Row
+              label="Attendance"
+              value={<span data-testid="job-detail-finish-line" className={job.finish_attended === false ? 'text-amber-400' : ''}>{finishLine}</span>}
+            />
+          )}
+          {job.deadline_state === 'late' && (
+            <Row label="Deadline" value={<span data-testid="job-detail-deadline" className="text-red-400 font-medium">Late — finishes after due date</span>} />
+          )}
+          {job.deadline_state === 'tight' && (
+            <Row label="Deadline" value={<span data-testid="job-detail-deadline" className="text-amber-400 font-medium">Tight — close to due date</span>} />
+          )}
         </div>
       </div>
 
