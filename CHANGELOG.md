@@ -4,6 +4,10 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Foundry on a phone: the header shows the full product name; before, narrow phones cut it to 'O.D....'.
+
 ## [2.8.0] - 2026-11-26
 
 

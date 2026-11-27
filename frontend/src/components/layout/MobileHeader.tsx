@@ -39,6 +39,15 @@ export default function MobileHeader({ onMenuClick }) {
     }
   }, [searchOpen])
 
+  let brandClass = 'flex items-center gap-3'
+  let actionsClass = 'flex items-center gap-2'
+  if (foundry) {
+    const collapsed = phone && !expanded
+    brandClass += collapsed ? ' min-w-0 flex-1' : ' min-w-0 shrink-0 max-w-[28%]'
+    // mobile-header-actions reserves space for an input in its first child.
+    actionsClass = collapsed ? 'flex flex-none items-center gap-2' : 'mobile-header-actions flex flex-1 min-w-0 items-center justify-end gap-2'
+  }
+
   return (
     <header
       className={foundry ? 'mobile-header md:hidden flex items-center justify-between gap-2 p-4 shrink-0' : 'mobile-header md:hidden flex items-center justify-between p-4 shrink-0'}
@@ -48,7 +57,7 @@ export default function MobileHeader({ onMenuClick }) {
       }}
     >
       {inRouter && <OnRouteChange onChange={() => setSearchOpen(false)} />}
-      <div className={(foundry ? 'flex items-center gap-3 min-w-0 shrink-0 max-w-[28%]' : 'flex items-center gap-3') + (expanded ? ' hidden' : '')}>
+      <div className={brandClass + (expanded ? ' hidden' : '')}>
         {branding.logo_url && (
           <img src={branding.logo_url} alt={branding.app_name} className={foundry ? 'h-6 max-w-8 object-contain shrink-0' : 'h-6 object-contain'} />
         )}
@@ -57,7 +66,7 @@ export default function MobileHeader({ onMenuClick }) {
           {branding.app_name}
         </h1>
       </div>
-      <div className={(foundry ? 'mobile-header-actions flex flex-1 min-w-0 items-center justify-end gap-2' : 'flex items-center gap-2') + (expanded ? ' w-full' : '')}>
+      <div className={actionsClass + (expanded ? ' w-full' : '')}>
         {!phone ? (
           <GlobalSearch id="global-search-mobile" />
         ) : expanded ? (

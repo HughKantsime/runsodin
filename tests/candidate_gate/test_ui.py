@@ -122,6 +122,38 @@ def test_mobile_navigation_and_horizontal_layout(role_page_factory):
     assert dimensions["scroll"] <= dimensions["client"] + 1, dimensions
 
 
+@pytest.mark.parametrize(("width", "app_name"), [
+    (360, "O.D.I.N."), (390, "O.D.I.N."), (430, "O.D.I.N."), (360, "Community Print Studio North Workshop 01"),
+])
+def test_foundry_phone_header_name(role_page_factory, width, app_name):
+    page = role_page_factory("admin", mobile=True)
+    page.set_viewport_size({"width": width, "height": 844})
+    page.evaluate("localStorage.setItem('odin-theme-family', 'foundry')")
+    custom = app_name != "O.D.I.N."
+    if custom:
+        page.route("**/api/branding", lambda route: route.fulfill(json={"app_name": app_name}))
+    page.reload()
+    expect(page.locator("html")).to_have_attribute("data-theme-family", "foundry")
+    header = page.locator("header.mobile-header")
+    title = header.get_by_role("heading", name=app_name, exact=True)
+    expect(title).to_be_visible()
+    if not custom:
+        expect(header.get_by_test_id("odin-mark")).to_be_visible()
+    page.evaluate("document.fonts.ready")
+    content, available = title.evaluate("el => [el.scrollWidth, el.clientWidth]")
+    if custom:
+        assert content > available > 0
+        assert title.evaluate("el => getComputedStyle(el).textOverflow") == "ellipsis"
+    else:
+        assert 0 < content <= available
+    assert page.evaluate("document.documentElement.scrollWidth") <= width
+    buttons = header.get_by_role("button")
+    expect(buttons).to_have_count(4)
+    for button in buttons.all():
+        box = button.bounding_box()
+        assert box and box["width"] >= 44 and 0 <= box["x"] <= width - box["width"], box
+
+
 @pytest.mark.parametrize("family", ["classic", "fjord"])
 def test_viewer_account_in_phone_menu(role_page_factory, family):
     page = role_page_factory("viewer", mobile=True)
