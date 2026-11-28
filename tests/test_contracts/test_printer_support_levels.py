@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 import pytest
-from fastapi import Depends
+from fastapi import Depends, HTTPException
 from sqlalchemy import text
 
 from modules.printers import support_levels
@@ -59,6 +59,12 @@ def test_unknown_manual_and_case_handling():
     assert support_levels.support_level(None) is None and support_levels.support_level('  ') is None
     assert support_levels.support_level('Bambu') == 'supported'
     assert support_levels.support_level('made_up') == 'unsupported'
+
+
+def test_non_string_unknown_printer_type_returns_422():
+    with pytest.raises(HTTPException) as refusal:
+        support_levels.printer_type_for_write(42)
+    assert (refusal.value.status_code, refusal.value.detail) == (422, "Unknown printer type '42'.")
 
 
 def test_frontend_table_matches_backend():

@@ -143,15 +143,25 @@ def test_model_target_only_schedules_on_matching_machine_type(fleet, target_filt
     assert rows(fleet, [901])[901][:2] == ('scheduled', 11)
 
 
-def test_protocol_target_only_schedules_on_matching_api_type(fleet):
+@pytest.mark.parametrize('target', ['moonraker', '  mOoNrAkEr '])
+def test_protocol_target_only_schedules_on_matching_api_type(fleet, target):
     fleet.execute(text("UPDATE printers SET api_type=' Moonraker ' WHERE id=12"))
-    add_job(fleet, 901, target_type='protocol', target_filter='moonraker')
+    add_job(fleet, 901, target_type='protocol', target_filter=target)
     add_job(fleet, 902, target_type='protocol', target_filter='bambu')
     result = run(fleet)
     assigned = rows(fleet, [901, 902])
     assert result.scheduled_count == 2
     assert assigned[901][:2] == ('scheduled', 12)
     assert assigned[902][1] in {9, 10, 11}
+
+
+@pytest.mark.parametrize('target', ['moonraker', '  '])
+def test_manual_printer_cannot_take_protocol_target(fleet, target):
+    only_active(fleet, [12])
+    fleet.execute(text("UPDATE printers SET api_type=NULL WHERE id=12"))
+    add_job(fleet, 901, target_type='protocol', target_filter=target)
+    assert run(fleet).scheduled_count == 0
+    assert rows(fleet, [901])[901][:2] == ('pending', None)
 
 
 @pytest.mark.parametrize('target_type,target_filter', [('model', 'MK4'), ('protocol', 'prusalink')])

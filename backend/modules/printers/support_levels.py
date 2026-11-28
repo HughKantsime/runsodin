@@ -90,11 +90,16 @@ def normalize(api_type) -> str:
     return str(api_type or '').strip().lower()
 
 
+def matches_protocol_target(api_type, target) -> bool:
+    kind = normalize(api_type)
+    return bool(kind) and kind == normalize(target)
+
+
 def printer_type_for_write(value, *, current=None) -> Optional[str]:
     kind = normalize(value)
     if kind and kind not in SUPPORT_TABLE and kind != normalize(current):
         from fastapi import HTTPException
-        raise HTTPException(422, f"Unknown printer type '{value.strip()}'.")
+        raise HTTPException(422, f"Unknown printer type '{str(value).strip()}'.")
     return kind or None
 
 
