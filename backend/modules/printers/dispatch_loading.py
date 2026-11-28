@@ -11,6 +11,7 @@ def _get_printer_info(printer_id: int, *, connection=None) -> Optional[dict]:
     Returns None if the printer can't be loaded.
     """
     import core.crypto as crypto
+    from modules.printers.support_levels import normalize
     from core.db import engine
     from sqlalchemy import text
 
@@ -56,7 +57,7 @@ def _get_printer_info(printer_id: int, *, connection=None) -> Optional[dict]:
         else:
             log.warning('Printer permission flags could not be verified')
             return None
-    api_type = (r["api_type"] or "").lower()
+    api_type = normalize(r["api_type"])
     api_host = r["api_host"] or ""
     api_key_raw = r["api_key"] or ""
 

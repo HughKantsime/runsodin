@@ -144,6 +144,7 @@ def test_model_target_only_schedules_on_matching_machine_type(fleet, target_filt
 
 
 def test_protocol_target_only_schedules_on_matching_api_type(fleet):
+    fleet.execute(text("UPDATE printers SET api_type=' Moonraker ' WHERE id=12"))
     add_job(fleet, 901, target_type='protocol', target_filter='moonraker')
     add_job(fleet, 902, target_type='protocol', target_filter='bambu')
     result = run(fleet)

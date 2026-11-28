@@ -164,6 +164,14 @@ def test_printer_list_and_detail_report_level_and_opt_in(graph, monkeypatch):
 
 # ---- dispatch ----
 
+@pytest.mark.parametrize('stored_type', ['Moonraker', ' Moonraker '])
+def test_legacy_printer_type_reaches_dispatch_preparation(review_db, tmp_path, monkeypatch, stored_type):
+    from modules.printers import dispatch, dispatch_orchestration
+    configure_dispatch(review_db, tmp_path, monkeypatch, protocol=stored_type)
+    monkeypatch.setattr(dispatch_orchestration, 'dispatch_prepared',
+                        lambda job, creds, *args: (True, creds['api_type']))
+    assert dispatch.dispatch_job(59, 53) == (True, 'moonraker')
+
 def test_dispatch_job_refuses_before_any_device_step_then_proceeds_after_opt_in(review_db, tmp_path, monkeypatch):
     from modules.printers import dispatch, dispatch_acquisition, smart_plug, dispatch_orchestration
     configure_dispatch(review_db, tmp_path, monkeypatch)

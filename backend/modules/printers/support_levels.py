@@ -90,6 +90,14 @@ def normalize(api_type) -> str:
     return str(api_type or '').strip().lower()
 
 
+def printer_type_for_write(value, *, current=None) -> Optional[str]:
+    kind = normalize(value)
+    if kind and kind not in SUPPORT_TABLE and kind != normalize(current):
+        from fastapi import HTTPException
+        raise HTTPException(422, f"Unknown printer type '{value.strip()}'.")
+    return kind or None
+
+
 def support_level(api_type) -> Optional[str]:
     """None for a manual printer (no connection); 'unsupported' for a type not in the table."""
     key = normalize(api_type)

@@ -19,7 +19,7 @@ from core.dependencies import get_current_user
 from core.rbac import require_role, require_superadmin, require_interactive_session, require_action
 from core.auth_helpers import _validate_password
 from core.base import FilamentType
-from modules.printers.services import bambu_tray_counts, check_bambu_create_count
+from modules.printers.services import bambu_tray_counts, prepare_printer_create
 from modules.printers.models import Printer, FilamentSlot
 from core.models import SystemConfig
 from core.auth import hash_password, create_access_token
@@ -108,7 +108,7 @@ class SetupAdminRequest(PydanticBaseModel):
 
 
 class SetupPrinterRequest(PydanticBaseModel):
-    _check_bambu_count = model_validator(mode='before')(check_bambu_create_count)
+    _prepare_create = model_validator(mode='before')(prepare_printer_create)
 
     name: str
     model: Optional[str] = None
