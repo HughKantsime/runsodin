@@ -128,6 +128,9 @@ def reconcile_unknown(db, user, row, *, statement=None, reserved=None):
     enabled = store.writes_enabled(doc)
     items = []
     if not matched:
+        from core.education_mode import education_mode_enabled
+        if statement is not None and education_mode_enabled(db):
+            raise HTTPException(403, 'Square stock settlement is unavailable in Education mode.')
         quantities = defaultdict(int)
         for output in posted_outputs(db, owner, current):
             pid = output['product_id']
@@ -136,7 +139,6 @@ def reconcile_unknown(db, user, row, *, statement=None, reserved=None):
         items = [{'product': name, 'quantity': quantity, 'location': locations[location], 'location_id': location}
                  for (_, name, location), quantity in quantities.items()]
         if statement is None:
-            from core.education_mode import education_mode_enabled
             available = not education_mode_enabled(db)
             db.rollback()
             return {**result(current, 'manual_review', 'The outcome is still unknown. Retain this receipt and review Square history; do not create another addition.', enabled=enabled),
@@ -255,5 +257,8 @@ def execute_prepared(db,user,addition_id):
     current = operation(db, owner, addition_id)
     if current['state'] in SETTLED:
         return settled_result(db, owner, current, enabled=enabled)
-    return result(current,'confirmed' if confirmed else 'manual_review',
-        'Square acknowledged this addition.' if confirmed else 'Outcome unknown. Use read-only reconciliation; do not resend.',enabled=enabled)
+    if current['state'] == 'confirmed':
+        return result(current, 'confirmed',
+            'Square acknowledged this addition.' if confirmed else 'Square confirmed this addition. Do not send it again.',
+            enabled=enabled)
+    return result(current, 'manual_review', 'Outcome unknown. Use read-only reconciliation; do not resend.', enabled=enabled)

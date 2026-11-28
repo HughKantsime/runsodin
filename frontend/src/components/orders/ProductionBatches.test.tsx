@@ -4,7 +4,7 @@ import ProductionBatches from './ProductionBatches'
 import {production} from '../../api/production'
 import {square} from '../../api/square'
 const identity=vi.hoisted(()=>({role:'admin'}))
-vi.mock('../../permissions',()=>({getCurrentUser:()=>identity}))
+vi.mock('../../permissions',()=>({canDo:()=>true,getCurrentUser:()=>identity}))
 vi.mock('../../api/production',()=>({production:{state:vi.fn(),jobs:vi.fn(),recipe:vi.fn(),inspect:vi.fn()}}))
 vi.mock('../../api/square',()=>({square:{status:vi.fn()}}))
 const recipe={id:'a'.repeat(32),name:'Mini batch',materials:'PLA black',qualified:true,reference_job_id:1,outputs:[{product_id:101,product_name:'Mini',kind:'main' as const,expected:5}]}

@@ -1,4 +1,5 @@
 """An administrator can close one uncertain addition without writing to Square."""
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from threading import Event
@@ -9,11 +10,11 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from core.models import AuditLog
-from modules.orders import square_delivery_client as wire, square_store as store, stock_recovery as recovery
+from modules.orders import square_delivery_client as wire, square_store as store, stock_delivery, stock_recovery as recovery
 from modules.orders import stock_settlement as settlement
 from tests.test_contracts.test_batch_acceptance import batch
 from tests.test_contracts.test_education_review_workflow import review_db
-from tests.test_contracts.test_square_delivery import history, http, prepared
+from tests.test_contracts.test_square_delivery import enable, history, http, prepared
 from tests.test_contracts.test_square_readonly_workflow import shop
 from tests.test_contracts.test_square_stock_release import baseline
 
@@ -117,7 +118,20 @@ def test_history_match_wins_without_statement(batch, monkeypatch):
     assert recovery.operation(batch[3], 1, row['id'])['state'] == 'confirmed' and not audits(batch[3])
 
 
-@pytest.mark.parametrize('reason', ['disconnected', 'account', 'environment', 'mapping', 'read_failure', 'itar', 'malformed', 'missing_list', 'repeated_cursor'])
+def test_empty_square_history_object_allows_settlement(batch, monkeypatch):
+    row = unknown(batch)
+    http(monkeypatch, {})
+    checked = batch[0].post(f"/products/production/additions/{row['id']}/check")
+    assert checked.status_code == 200
+    assert checked.json()['readiness'] == 'manual_review'
+    assert checked.json()['settlement_available'] is True
+    response = post(batch, row)
+    assert response.status_code == 200, response.text
+    assert response.json()['state'] == 'settled_applied'
+    assert recovery.operation(batch[3], 1, row['id'])['state'] == 'settled_applied'
+
+
+@pytest.mark.parametrize('reason', ['disconnected', 'account', 'environment', 'mapping', 'read_failure', 'itar', 'changes_null', 'malformed', 'non_object', 'repeated_cursor'])
 def test_blocked_check_keeps_unknown(batch, monkeypatch, reason):
     row = unknown(batch)
     db = batch[3]
@@ -126,10 +140,12 @@ def test_blocked_check_keeps_unknown(batch, monkeypatch, reason):
         monkeypatch.setattr(store, 'load', lambda *_: (None, None))
     elif reason == 'itar':
         monkeypatch.setattr('core.itar.is_itar_mode', lambda: True)
-    elif reason == 'missing_list':
-        http(monkeypatch, {})
+    elif reason == 'changes_null':
+        http(monkeypatch, {'changes': None})
     elif reason == 'malformed':
         http(monkeypatch, {'changes': 'unreadable'})
+    elif reason == 'non_object':
+        http(monkeypatch, [])
     elif reason == 'repeated_cursor':
         http(monkeypatch, {'changes': [], 'cursor': 'same'})
     elif reason != 'read_failure':
@@ -146,7 +162,11 @@ def test_blocked_check_keeps_unknown(batch, monkeypatch, reason):
     assert checked.status_code == 200 and checked.json()['readiness'] == 'blocked'
     response = post(batch, row)
     assert response.status_code == 409
-    assert 'Reconnect the Square account or fix the mapping, then check again.' in response.json()['detail']
+    if reason == 'itar':
+        assert response.json()['detail'] == 'ODIN does not contact Square in ITAR mode; settlement is not available.'
+        assert 'Reconnect' not in response.json()['detail']
+    else:
+        assert 'Reconnect the Square account or fix the mapping, then check again.' in response.json()['detail']
     assert recovery.operation(db, 1, row['id'])['state'] == 'unknown' and not audits(db)
 
 
@@ -221,3 +241,88 @@ def test_settled_filter_includes_finished_assemblies(batch, monkeypatch):
     page = client.get('/products/production/history?state=settled').json()
     assert [r['id'] for r in page['receipts']] == [assembly.json()['id']]
     assert page['additions'][0]['state'] == 'settled_applied'
+
+
+def test_timeout_confirmed_by_history_check_reports_confirmed_readiness(batch, monkeypatch):
+    row = prepared(batch)
+    user, db = batch[1], batch[3]
+    engine = db.get_bind()
+    enable(batch)
+    monkeypatch.setattr(wire, 'LIVE_WRITES_ENABLED', True)
+    monkeypatch.setattr(wire, 'exchange', lambda _env, _token, req_path, _raw: history(row['request_body']))
+
+    class TimedOutAfterCheckWriter:
+        def __init__(self, _env, _token):
+            pass
+
+        def send(self, _raw, *, tenant_enabled):
+            assert tenant_enabled is True
+            with Session(engine) as other:
+                checked = recovery.check(other, user, row['id'])
+                assert checked['state'] == 'confirmed'
+            raise TimeoutError('ack timed out')
+
+    monkeypatch.setattr(wire, 'SquareWriter', TimedOutAfterCheckWriter)
+    answer = recovery.execute_prepared(db, user, row['id'])
+    assert answer['state'] == 'confirmed'
+    assert answer['readiness'] == 'confirmed'
+    assert answer['attempts'] == 1
+    assert 'Outcome unknown' not in answer['message']
+
+
+@pytest.mark.parametrize('path', ['execute_prepared', 'deliver'])
+@pytest.mark.parametrize('outcome', ['applied', 'not_applied'])
+def test_late_delivery_reply_after_settlement_preserves_settled_state(batch, monkeypatch, path, outcome):
+    row = prepared(batch)
+    user, db = batch[1], batch[3]
+    engine = db.get_bind()
+    expected_state = 'settled_' + outcome
+    settled_audits = []
+
+    def retrieve_only(_env, _token, req_path, _raw):
+        assert req_path.endswith('/batch-retrieve')
+        return {'changes': []}
+
+    monkeypatch.setattr(wire, 'exchange', retrieve_only)
+
+    def settle_in_flight():
+        with Session(engine) as other:
+            if path == 'execute_prepared':
+                other.execute(update(AuditLog).where(AuditLog.action == 'production.stock_send_reserved')
+                              .values(timestamp=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=16)))
+                other.commit()
+            res = settlement.settle(other, user, row['id'], settlement.Settlement(**{**STATEMENT, 'outcome': outcome}))
+            assert res['state'] == expected_state
+            settled_audits.extend(audits(other))
+
+    if path == 'execute_prepared':
+        enable(batch)
+        monkeypatch.setattr(wire, 'LIVE_WRITES_ENABLED', True)
+        constructed = []
+
+        class LateAckWriter:
+            def __init__(self, _env, _token):
+                constructed.append(True)
+
+            def send(self, _raw, *, tenant_enabled):
+                assert tenant_enabled is True
+                settle_in_flight()
+                return True
+
+        monkeypatch.setattr(wire, 'SquareWriter', LateAckWriter)
+        answer = recovery.execute_prepared(db, user, row['id'])
+        assert len(constructed) == 1
+        assert answer['state'] == answer['readiness'] == expected_state
+        assert answer['attempts'] == 1 and answer['settled_by']
+    else:
+        def late_transport(_destination, _body):
+            settle_in_flight()
+            return True
+
+        answer = stock_delivery.deliver(db, 1, row['id'], transport=late_transport,
+                                        expected_destination=json.loads(row['destination']))
+        assert answer == {'state': expected_state, 'attempts': 1}
+
+    assert len(settled_audits) == 1
+    assert recovery.operation(db, 1, row['id'])['state'] == expected_state
+    assert audits(db) == settled_audits

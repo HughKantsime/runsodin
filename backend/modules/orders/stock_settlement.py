@@ -10,6 +10,7 @@ from core.audit import log_audit
 from core.education_mode import education_mode_enabled
 from core.models import AuditLog
 from modules.orders import square_store as store
+from modules.orders.square_client import ITAR_REFUSAL
 from modules.orders.stock_baseline import admin, utc
 
 SETTLED = ('settled_applied', 'settled_not_applied')
@@ -61,6 +62,8 @@ def settle(db, user, addition_id, statement):
         db.rollback()
         if exc.status_code == 403:
             raise
+        if exc.detail == ITAR_REFUSAL:
+            raise HTTPException(409, 'ODIN does not contact Square in ITAR mode; settlement is not available.') from None
         raise HTTPException(409, f'{exc.detail} Reconnect the Square account or fix the mapping, then check again.') from None
     if answer['state'] == 'confirmed':
         raise HTTPException(409, 'Square now confirms this addition. Nothing to settle.')

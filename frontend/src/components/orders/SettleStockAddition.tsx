@@ -27,6 +27,7 @@ export default function SettleStockAddition({items, close, submit}: Props) {
       </fieldset>
       {outcome==='not_applied'&&<div><p>ODIN will not send this again.</p>
         {items.map((item,i)=><p key={i}>Add {item.quantity} × {item.product} at {item.location} in Square yourself.</p>)}
+        <p>Until you add those units in Square, print-next no longer counts them as pending and may suggest printing too many.</p>
       </div>}
       <label className="block">Note<textarea required maxLength={500} value={note} onChange={e=>setNote(e.target.value)}
         className="block w-full rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-content-bg)] p-2"/></label>

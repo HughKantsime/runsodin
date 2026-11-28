@@ -144,7 +144,7 @@ class SquareInventoryProbe(SquareReader):
         for _ in range(3):
             response=exchange(next(k for k,v in HOSTS.items() if v==self.host),self.token,
                 '/v2/inventory/changes/batch-retrieve',json.dumps(body,separators=(',',':')))
-            rows=response.get('changes')
+            rows=response.get('changes', [])
             if not isinstance(rows,list) or len(rows)>100:raise HTTPException(502, unreadable)
             for row in rows:
                 if not isinstance(row,dict):raise HTTPException(502, unreadable)

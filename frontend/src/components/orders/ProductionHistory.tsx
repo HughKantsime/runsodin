@@ -9,7 +9,7 @@ import {InspectionHistory, productionHistory, RecoveryCheck, SettlementItem, Sto
 const additionLabels: Record<StockAddition['state'], string> = {
   prepared:'Prepared, not sent', unknown:'Unknown outcome', confirmed:'Confirmed',
   withdrawn_baseline:'Withdrawn into baseline', settled_applied:'Settled: Square has it',
-  settled_not_applied:'Settled: not in Square, corrected by hand',
+  settled_not_applied:'Settled: not in Square; add units in Square by hand',
 }
 
 export default function ProductionHistory({operator,admin=false,products=[],refreshKey=0}:{operator:boolean;admin?:boolean;products?:{id:number;name:string}[];refreshKey?:number}) {
@@ -20,11 +20,12 @@ export default function ProductionHistory({operator,admin=false,products=[],refr
   const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('')
   const [query,setQuery]=useState(''),[filter,setFilter]=useState(''),[applied,setApplied]=useState({query:'',state:''})
   const [history,setHistory]=useState<InspectionHistory|null>(null),[checks,setChecks]=useState<Record<string,RecoveryCheck>>({})
+  const [notice,setNotice]=useState<RecoveryCheck|null>(null)
   const [confirm,setConfirm]=useState<{id:string;check:RecoveryCheck}|null>(null)
   const button='rounded-md border border-[var(--brand-card-border)] px-3 py-2 text-sm disabled:opacity-50'
   const input='min-w-0 w-full rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-content-bg)] px-3 py-2'
-  const run=async(fn:()=>Promise<void>)=>{setBusy(true);setError('');try{await fn()}catch(e){setError(e instanceof Error?e.message:'Could not load inspection history.')}finally{setBusy(false)}}
-  const load=async(q:string,state:string)=>{const next=await productionHistory.read(0,q,state);setHistory(next);setApplied({query:q,state});setChecks({})}
+  const run=async(fn:()=>Promise<unknown>)=>{setBusy(true);setError('');try{await fn()}catch(e){setError(e instanceof Error?e.message:'Could not load inspection history.')}finally{setBusy(false)}}
+  const load=async(q:string,state:string)=>{const next=await productionHistory.read(0,q,state);setHistory(next);setApplied({query:q,state});setChecks({});setNotice(null);return next}
   const clearReview=(id:string)=>setChecks(old=>old[id]
     ? {...old,[id]:{...old[id],readiness:'blocked',settlement_available:false,message:''}}
     : old)
@@ -36,6 +37,7 @@ export default function ProductionHistory({operator,admin=false,products=[],refr
     {open&&<div className="space-y-3" aria-busy={busy}>
       <p className="text-sm">Send each prepared addition only after checking and confirming its destination. Checks read Square and can confirm an uncertain addition only when its exact adjustment history matches. An uncertain outcome is never treated as a failed send.</p>
       {busy&&<p role="status">Checking…</p>}{error&&<p role="alert" className="break-words text-red-400">{error}</p>}
+      {notice&&<div role="status" className="space-y-1 text-sm"><p>{notice.message}</p>{notice.state==='settled_not_applied'&&notice.items?.map((item,i)=><p key={i}>Add {item.quantity} × {item.product} at {item.location} in Square yourself.</p>)}</div>}
       <form className="grid gap-3 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();void run(()=>load(query,filter))}}>
         <label className="text-sm">Search inspections<input aria-label="Search inspections" className={input} maxLength={100} value={query} disabled={busy} placeholder="Product, recipe, job, counter or note" onChange={e=>setQuery(e.target.value)}/></label>
         <label className="text-sm">Square addition status<select aria-label="Square addition status" className={input} value={filter} disabled={busy} onChange={e=>setFilter(e.target.value)}><option value="">All inspections</option><option value="prepared">Prepared</option><option value="unknown">Unknown outcome</option><option value="confirmed">Confirmed</option><option value="settled">Settled</option><option value="in_baseline">Counted in baseline</option><option value="withdrawn_baseline">Withdrawn into baseline</option></select></label>
@@ -57,7 +59,7 @@ export default function ProductionHistory({operator,admin=false,products=[],refr
               saved={()=>{setEditing(null);void run(()=>load(applied.query,applied.state))}}/> :
               <button className={button} type="button" onClick={()=>setEditing(r.id)}>Add pieces missed at inspection</button>)}
           {'unit_description' in r ? <p>Component inspection · {r.unit_description}: {r.accepted} accepted, {r.rejected} rejected</p>
-            : !addition?<p>{r.stock_status==='in_baseline'?'Counted in baseline; no Square addition.':r.stock_status==='no_sellable_output'?'No sellable output; no Square addition.':'No linked addition found. Retain this receipt for review.'}</p>:<>
+            : !addition || !status ? <p>{r.stock_status==='in_baseline'?'Counted in baseline; no Square addition.':r.stock_status==='no_sellable_output'?'No sellable output; no Square addition.':'No linked addition found. Retain this receipt for review.'}</p> : <>
             <p>Square: {additionLabels[status]}{actor&&date&&` (by ${actor}, ${new Date(date).toLocaleString()})`} · attempts {check?.attempts??addition.attempts}</p>
             {status==='unknown'&&<p>Do not recreate or resend this addition. Review the exact Square history first.</p>}
             {check?.message&&<p role="status">{check.message}</p>}
@@ -77,7 +79,10 @@ export default function ProductionHistory({operator,admin=false,products=[],refr
         setSettling(null)
         try {
           const answer=await productionHistory.settle(id,statement)
-          setChecks(old=>({...old,[id]:answer}))
+          const next=await load(applied.query,applied.state).catch(()=>null)
+          if (!next) setChecks(old=>({...old,[id]:answer}))
+          else if (next.additions.some(a=>a.id===id)) setChecks({[id]:answer})
+          else setNotice(answer)
         } catch (failure) {
           // A refused statement can still mean Square confirmed the addition.
           clearReview(id)
