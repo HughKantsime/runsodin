@@ -10,10 +10,18 @@ import logging
 from core.spoolman_settings import get_spoolman_url
 from core.db_compat import sql
 from core.physical_print import CLOSED_UNKNOWN
+from core.restart_questions import ENDED_UNKNOWN
 # Resolved at call time: never a stale get_db bound at import.
 from core.db_live import live_get_db as get_db
 
 log = logging.getLogger("odin.archive")
+
+
+_UNKNOWN_OUTCOMES = (CLOSED_UNKNOWN, ENDED_UNKNOWN)
+_ARCHIVABLE = ("status IN ('completed','failed','cancelled') "
+               "AND NOT (ended_at IS NULL AND COALESCE(error_code,'') IN (?,?))")
+_MISSING_ARCHIVE = (" FROM print_jobs pj WHERE " + _ARCHIVABLE +
+                    " AND NOT EXISTS(SELECT 1 FROM print_archives a WHERE a.print_job_id=pj.id)")
 
 
 def create_print_archive(print_job_id: int, printer_id: int, success: bool,
@@ -27,13 +35,12 @@ def create_print_archive(print_job_id: int, printer_id: int, success: bool,
     import math
     from core.db_compat import as_utc_datetime
     from .attempt_accounting import account_archive
-    from core.restart_questions import ENDED_UNKNOWN
     try:
         with get_db() as conn:
             cur = conn.cursor()
             try:
-                cur.execute("UPDATE print_jobs SET id=id WHERE id=? AND printer_id=? AND status IN ('completed','failed','cancelled') AND NOT (ended_at IS NULL AND COALESCE(error_code,'') IN (?,?))",
-                            (print_job_id, printer_id, CLOSED_UNKNOWN, ENDED_UNKNOWN))
+                cur.execute("UPDATE print_jobs SET id=id WHERE id=? AND printer_id=? AND " + _ARCHIVABLE,
+                            (print_job_id, printer_id, *_UNKNOWN_OUTCOMES))
                 if cur.rowcount != 1:
                     conn.rollback()
                     return None
@@ -362,19 +369,14 @@ def recover_missing_archives(limit: int = 100, *, after_attempt_id: int = 0):
         raise ValueError('Archive recovery cursor must be a nonnegative attempt ID')
     with get_db() as conn:
         cur = conn.cursor()
-        cur.execute("SELECT pj.id,pj.printer_id,pj.status FROM print_jobs pj "
-                    "WHERE pj.id>? AND pj.status IN ('completed','failed','cancelled') "
-                    "AND NOT (pj.ended_at IS NULL AND COALESCE(pj.error_code,'')=?) "
-                    "AND NOT EXISTS(SELECT 1 FROM print_archives a WHERE a.print_job_id=pj.id) "
-                    "ORDER BY pj.id LIMIT ?", (after_attempt_id, CLOSED_UNKNOWN, limit))
+        cur.execute("SELECT pj.id,pj.printer_id,pj.status" + _MISSING_ARCHIVE +
+                    " AND pj.id>? ORDER BY pj.id LIMIT ?", (*_UNKNOWN_OUTCOMES, after_attempt_id, limit))
         pending = cur.fetchall()
     recovered = 0
     for attempt_id, printer_id, status in pending:
         if create_print_archive(attempt_id, printer_id, status == 'completed', result_status=status) is not None:
             recovered += 1
     with get_db() as conn:
-        remaining = conn.execute("SELECT COUNT(*) FROM print_jobs pj WHERE pj.status IN ('completed','failed','cancelled') "
-            "AND NOT (pj.ended_at IS NULL AND COALESCE(pj.error_code,'')=?) "
-            "AND NOT EXISTS(SELECT 1 FROM print_archives a WHERE a.print_job_id=pj.id)", (CLOSED_UNKNOWN,)).fetchone()[0]
+        remaining = conn.execute("SELECT COUNT(*)" + _MISSING_ARCHIVE, _UNKNOWN_OUTCOMES).fetchone()[0]
     return {'attempted': len(pending), 'recovered': recovered, 'pending_count': remaining,
             'next_after_id': pending[-1][0] if pending else None}

@@ -16,7 +16,7 @@ Printing and finished jobs have none. Reasons are computed only for the jobs the
 given, in a fixed number of reads however many jobs there are. A printer the caller may not read is
 never identified: its reason carries no printer_id, no end time and no detail. Printer names are
 never included. The printers considered for no_printer_can_run_it are a superset of the scheduler's
-(it also drops claimed, held, unsupported and unlicensed printers), so "no printer" stays true.
+(it also drops claimed, held and unlicensed printers), so "no printer" stays true.
 """
 from datetime import datetime, timedelta, timezone
 
@@ -85,6 +85,7 @@ def _tag_text(tags, printers, pinned):
 def _no_printer(job, printers, authorities, plan, visible):
     """The reason no active printer can take this pending job, or None when one can (or it is unknown)."""
     from core.dispatch_identity import ownership_refusal
+    from modules.printers.services import dispatch_type_refusal
     from modules.jobs.pinning import job_pin
     from modules.jobs.scheduler import _printer_identity, _same_printer_model
     owner = {"charged_to_org_id": job.charged_to_org_id}
@@ -94,6 +95,15 @@ def _no_printer(job, printers, authorities, plan, visible):
         usable = [p for p in usable if p.id == pin]
         if not usable:
             return None  # an unusable pin is already reported as pinned_printer_issue
+        printer = usable[0]
+        refusal = dispatch_type_refusal(printer.api_type)
+        if refusal:
+            reason = {"code": "no_printer_can_run_it"}
+            if visible(printer):
+                reason["detail"] = refusal.partition(": ")[2]
+            return reason
+    else:
+        usable = [p for p in usable if not dispatch_type_refusal(p.api_type)]
     target_type, target = (job.target_type or "specific"), job.target_filter
     if target_type == "model" and target:
         usable = [p for p in usable if _printer_identity(p) and _same_printer_model(_printer_identity(p), target)]

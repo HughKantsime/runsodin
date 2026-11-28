@@ -15,6 +15,7 @@ from modules.printers.education_compatibility import evaluate_education_compatib
 from modules.printers.dispatch_support import (
     automatic_dispatch_unsupported_reason,
     dispatch_unsupported_reason,
+    dispatch_type_refusal,
     is_kobra_s1,
     KOBRA_DISPATCH_DETAIL,
 )

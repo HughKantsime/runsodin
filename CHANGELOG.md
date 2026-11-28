@@ -4,6 +4,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+<<<<<<< HEAD
 ### Added
 
 - During first-time setup, signed-in administrators can find Klipper printers on the local network and select one to fill in its address.
@@ -12,6 +13,9 @@ All notable changes to O.D.I.N. are documented here.
 - Klipper discovery now marks printers whose connection was never checked.
 - Phone browsers, Classic and Fjord themes: small buttons inside a text field (such as Show password, Clear search, and filament list toggles) are now 44 px to the finger, and the field keeps room so typed text stays clear of the button. Desktop, tablet, and Foundry layouts are unchanged.
 - Foundry on a phone: the header shows the full product name; before, narrow phones cut it to 'O.D....'.
+=======
+- Jobs pinned to monitoring-only printers now explain why they are waiting, and other jobs skip those printers. Archive recovery skips prints whose outcome and end time are unknown. Bed-cooled alerts on PostgreSQL use the configured temperature.
+>>>>>>> fix/pile-290d
 - Dashboard: the maintenance overdue count no longer includes backup or database alerts.
 - Alerts: filtering by type or severity now includes alerts written by older releases.
 - Maintenance: a task can now apply to all printers, to chosen models, or to chosen printers. Existing tasks keep working as before.

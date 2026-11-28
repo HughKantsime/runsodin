@@ -1,7 +1,13 @@
-"""The scheduler never gives work to an Ultimaker printer: it is Experimental, monitoring only, and
-no per-printer opt-in changes that (job sending is not available for this printer type yet)."""
+"""The scheduler only books connected printer types that can receive jobs."""
 import json
 import pytest
+<<<<<<< HEAD
+=======
+from modules.printers.dispatch_support import DISPATCH_API_TYPES, dispatch_unsupported_reason
+from modules.printers.support_levels import MONITOR_ONLY_DETAIL, SUPPORTED, SUPPORT_TABLE, support_level
+from tests.test_contracts.test_cert_D_jobsB_scheduler import fleet, add_job, only_active, rows, run
+from tests.test_contracts.test_job_waiting_reason import reasons, JOBS_ONLY
+>>>>>>> fix/pile-290d
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from tests.test_contracts.test_education_review_workflow import review_db
@@ -47,3 +53,35 @@ def test_no_dispatch_printer_gets_no_scheduled_work_even_with_opt_in(production_
     review_db.commit()
     _run(review_db)
     assert 10 not in _assigned(review_db, order_id)
+
+
+def test_anycubic_lan_is_supported_but_cannot_receive_jobs():
+    assert support_level('anycubic_lan') == SUPPORTED
+    assert dispatch_unsupported_reason({'api_type': 'anycubic_lan'}) == 'printer_dispatch_unsupported: ' + MONITOR_ONLY_DETAIL
+
+
+@pytest.mark.parametrize('api_type', sorted(SUPPORT_TABLE.keys() - DISPATCH_API_TYPES))
+@pytest.mark.parametrize('moonraker_available', [False, True])
+def test_jobs_wait_for_a_printer_that_can_receive_them(fleet, api_type, moonraker_available):
+    from core.base import AlertType
+    from modules.notifications.models import AlertPreference
+    only_active(fleet, [11, 12] if moonraker_available else [11])
+    fleet.execute(text('UPDATE printers SET api_type=:kind WHERE id=11'), {'kind': api_type})
+    fleet.add(AlertPreference(user_id=1, alert_type=AlertType.QUEUE_SKIPPED, in_app=True))
+    add_job(fleet, 990)
+    add_job(fleet, 991, target_filter='11')
+    run(fleet)
+    jobs = rows(fleet, [990, 991])
+    assert jobs[991][:2] == ('pending', None)
+    waiting = reasons(fleet)
+    assert waiting[991]['code'] == 'no_printer_can_run_it'
+    assert waiting[991]['detail'] == MONITOR_ONLY_DETAIL
+    assert reasons(fleet, JOBS_ONLY)[991] == {'code': 'no_printer_can_run_it'}
+    if moonraker_available:
+        assert jobs[990][:2] == ('scheduled', 12)
+    else:
+        assert jobs[990][:2] == ('pending', None)
+        assert waiting[990]['code'] == 'no_printer_can_run_it'
+        alert = fleet.execute(text("SELECT metadata_json FROM alerts WHERE job_id=990 "
+                                  "AND alert_type='queue_skipped' AND user_id=1")).scalar_one()
+        assert json.loads(alert)['reason'] == 'no_active_printers'
