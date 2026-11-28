@@ -112,7 +112,7 @@ def remove_attention(conn, printer_id):
     conn.execute('DELETE FROM system_config WHERE key=?', (f'{ATTENTION_PREFIX}{printer_id}',))
 
 
-def _print_error(value):
+def attention_print_error(value):
     if isinstance(value, str):
         try:
             value = json.loads(value)
@@ -150,7 +150,7 @@ def persist_attention(conn, printer_id, state, error):
         if state != 'FAILED':
             raise
         row = conn.execute('SELECT value FROM system_config WHERE key=?', (key,)).fetchone()
-        if row and not state_needs_attention('FAILED', 'bambu', _print_error(row[0])):
+        if row and not state_needs_attention('FAILED', 'bambu', attention_print_error(row[0])):
             raise
     conn.execute('RELEASE SAVEPOINT attention')
     return None
@@ -158,13 +158,8 @@ def persist_attention(conn, printer_id, state, error):
 
 def printer_status_query(db):
     """Fetch evidence with the printer row, even under READ COMMITTED isolation."""
-    from sqlalchemy import String, Text, cast
-    from sqlalchemy.orm import with_expression
-    from core.models import SystemConfig
     from modules.printers.models import Printer
-    evidence = db.query(cast(SystemConfig.value, Text)).filter(
-        SystemConfig.key == ATTENTION_PREFIX + cast(Printer.id, String)).correlate(Printer).scalar_subquery()
-    return db.query(Printer).options(with_expression(Printer._attention_evidence, evidence))
+    return db.query(Printer)
 
 
 def reported_ht_slots(db, printer_id):
@@ -266,13 +261,11 @@ def plate_clear_times(db, printer_ids, actor, job_clauses=(), job_params=None):
 def enrich_printer_facts(db, printers, actor):
     facts = read_facts(db, printers)
     cleared = plate_clear_times(db, [p.id for p in printers], actor)
-    from modules.printers.dispatch_readiness import state_needs_attention
     from modules.printers.plate_clear import plate_clear_states
     plate_states = plate_clear_states(db, printers, actor)
     for printer in printers:
         printer.plate_clear = plate_states[printer.id]
         observed = facts.get(printer.id, {})
-        printer.state_needs_attention = state_needs_attention(printer.gcode_state, printer.api_type, _print_error(printer._attention_evidence))
         printer.feeding_slot = observed.get('feeding_slot')
         printer.chamber_temp = observed.get('chamber_temp')
         printer.plate_clear_confirmed_at = cleared.get(printer.id)

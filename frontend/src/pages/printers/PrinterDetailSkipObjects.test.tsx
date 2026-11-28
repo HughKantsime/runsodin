@@ -55,6 +55,7 @@ it.each([
 
 it.each([
   { role: 'viewer' }, { role: 'student' }, { permitted: false }, { online: false },
+  { gcode: 'PREPARE' }, { type: 'moonraker', gcode: 'HEATING' }, { type: 'moonraker', gcode: 'ONPAUSE' },
   { type: 'moonraker' }, { type: 'elegoo' }, { gcode: 'IDLE' }, { gcode: 'FINISH' }, { gcode: 'OFFLINE' },
 ])('hides the action for %j', async change => {
   Object.assign(state, change)

@@ -25,6 +25,8 @@ STALE_INTERVAL = 90
 
 
 class AnycubicLANMonitorThread(ElegooMonitorThread):
+    api_type = 'anycubic_lan'
+
     def __init__(self, printer_id, name, host):
         super().__init__(printer_id, name, host)
         self.client = AnycubicLANPrinter(host)

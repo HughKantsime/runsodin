@@ -4,6 +4,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+<<<<<<< HEAD
 ### Changed
 
 - Updated the contact email address in the accessibility conformance report (VPAT) and Vigil AI disclaimer to support@runsodin.com.
@@ -32,6 +33,11 @@ All notable changes to O.D.I.N. are documented here.
 - With automatic dispatch on (AUTO_DISPATCH), ODIN no longer starts the next job during quiet hours; it starts when quiet hours end. An install that never saved quiet hours uses the default window shown in Settings > General.
 - Running the scheduler with explicit options now keeps the saved quiet-hours time zone instead of falling back to UTC (B137).
 - Printers: Elegoo Centauri Carbon 2 can be added as an Experimental printer type (monitoring, camera, and pause, resume and stop with the per-printer opt-in). Built from Elegoo's published protocol; not yet verified on a real printer.
+=======
+### Fixed
+
+- Printer cards and the fleet counts now agree for every printer brand: a Bambu printer preparing a job or a Kobra S1 heating or levelling for one shows Printing, an idle Klipper printer shows Ready, and a paused Kobra S1 or a Prusa printer asking for attention shows Needs you. An Elegoo printer that reports heating, homing or levelling shows Busy because it can also do these tasks between prints. Before, these showed the printer's own status word and some were left out of the counts.
+>>>>>>> fix/b127-display-state
 
 ## [2.8.0] - 2026-11-26
 

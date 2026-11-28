@@ -1,6 +1,9 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PrinterCard } from './Dashboard'
+import cases from '../../../../tests/fixtures/display_state_cases.json'
+import { displayState, fleetCounts } from '../../utils/fleetCounts'
+import type { Printer } from '../../types'
 import { printerStatusCases } from '../../test/printerStatusCases'
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date('2026-10-11T12:00:00Z')) })
 afterEach(() => { delete document.documentElement.dataset.themeFamily; cleanup(); vi.useRealTimers() })
@@ -92,4 +95,33 @@ it('shows the last printer reading and its age even when the jobs list is behind
  expect(screen.getByText('Layer 18/60 as of 3 min ago')).toBeVisible()
  expect(screen.getByText('12m left as of 3 min ago')).toBeVisible()
  expect(screen.getByText('Last reported speed: 80% as of 3 min ago')).toBeVisible()
+})
+
+it.each(cases)('agrees across the old-server fallback, header, and both themes for $api_type $gcode_state', row => {
+ const { expected, classic_footer: _footer, ...report } = row
+ const current = { ...printer, ...report } as Printer
+ expect(displayState(current)).toBe(expected)
+ expect(fleetCounts([current])).toEqual({
+  printing: Number(expected === 'printing'), ready: Number(expected === 'ready'),
+  attention: Number(expected === 'needs_attention' || expected === 'paused'), offline: Number(expected === 'offline'), total: 1,
+ })
+ const classic = { offline: 'Offline', needs_attention: 'Error', paused: 'Printing', printing: 'Printing' }[expected] ?? 'Idle'
+ const view = render(<PrinterCard printer={current} {...props} />)
+ expect(screen.getAllByText(classic)).toHaveLength(2)
+ view.unmount()
+ document.documentElement.dataset.themeFamily = 'foundry'
+ render(<PrinterCard printer={current} {...props} />)
+ const label = { offline: 'Offline', needs_attention: 'Needs you', paused: 'Needs you', printing: 'Printing', ready: 'Ready', busy: 'Busy' }[expected]
+ const raw = report.gcode_state
+ const badge = document.querySelector('.foundry-status')
+ expect(badge?.textContent).toBe(label ?? (raw && raw !== 'UNKNOWN' ? raw : 'Unknown'))
+ if (expected === 'unknown' || expected === 'busy') expect(badge).toHaveAttribute('data-status', 'neutral')
+})
+
+it.each(['classic', 'foundry'])('uses a conflicting server state on the %s dashboard and in counts', theme => {
+ document.documentElement.dataset.themeFamily = theme
+ const current = { ...printer, gcode_state: 'IDLE', display_state: 'paused' } as Printer
+ expect(fleetCounts([current]).attention).toBe(1)
+ render(<PrinterCard printer={current} {...props} />)
+ expect(screen.getAllByText(theme === 'classic' ? 'Printing' : 'Needs you')).toHaveLength(theme === 'classic' ? 2 : 1)
 })

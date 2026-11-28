@@ -6,6 +6,7 @@ import FoundryPrinterCard from '../foundry/PrinterCard'
 import { MemoryRouter } from 'react-router-dom'
 import type { Printer } from '../../types/printer'
 import { ActiveJobPanel } from './PrinterPanels'
+import displayCases from '../../../../tests/fixtures/display_state_cases.json'
 import { printerStatusCases } from '../../test/printerStatusCases'
 import { needsYou } from '../../utils/fleetCounts'
 import { isOnline } from '../../utils/shared'
@@ -39,6 +40,11 @@ describe.each(['classic', 'fjord'])('%s printer card', family => {
    expect(label.previousElementSibling).toHaveClass('bg-[var(--status-failed)]')
   }
  })
+})
+it.each(displayCases)('preserves the Classic footer attribute for $api_type $gcode_state', report => {
+ document.documentElement.dataset.themeFamily = 'classic'
+ render(<PrinterCard printer={{ ...printer, ...report }} {...props} />)
+ expect(screen.getByTestId('printer-status').parentElement).toHaveAttribute('data-printer-state', report.classic_footer)
 })
 it.each(printerStatusCases)('shows the Foundry label and fleet attention category for $name', ({ report, foundry }) => {
  document.documentElement.dataset.themeFamily = 'foundry'

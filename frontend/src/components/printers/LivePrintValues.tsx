@@ -36,7 +36,7 @@ export default function LivePrintValues({ printer, foundry = false, layers = fou
     <PrintProgress percent={printer.mc_percent} remainingMinutes={printer.mc_remaining_time} age={age} />
     {layers && printer.layer_num != null && printer.total_layer_num != null &&
       <p className={`f-mono ${tone}`}>Layer {printer.layer_num}/{printer.total_layer_num}{age}</p>}
-    {foundry && !age && printer.telemetry_at && printer.mc_remaining_time != null && isPrintingState(printer.gcode_state) &&
+    {foundry && !age && printer.telemetry_at && printer.mc_remaining_time != null && isPrintingState(printer) &&
       <p className="f-mono">Est. done {new Date(Date.parse(printer.telemetry_at) + printer.mc_remaining_time * 60000)
         .toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>}
     <p className={`printer-number text-xs ${tone} [overflow-wrap:anywhere]`}>

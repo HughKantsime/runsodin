@@ -86,26 +86,31 @@ def test_failed_state_frame_without_attention_evidence_requires_attention(databa
     messages, _ = ws_hub.read_events_since(0)
     assert messages[-1]["data"]["state"] == "FAILED"
     assert messages[-1]["data"]["state_needs_attention"] is True
+    assert messages[-1]["data"]["display_state"] == "needs_attention"
 
 
-@pytest.mark.parametrize("protocol", ["moonraker", "elegoo", "octoprint", "prusalink", "ultimaker"])
+@pytest.mark.parametrize("protocol", ["moonraker", "elegoo", "anycubic_lan", "octoprint", "prusalink", "ultimaker"])
 def test_monitor_state_frame_gets_attention_from_hub(database, monkeypatch, protocol):
     from core import ws_hub
-    from modules.printers.adapters import elegoo, moonraker, octoprint, prusalink, ultimaker
+    from modules.printers.adapters import anycubic_lan, elegoo, moonraker, octoprint, prusalink, ultimaker
+    from modules.printers.monitors.anycubic_lan_monitor import AnycubicLANMonitorThread
     from modules.printers.monitors import elegoo_monitor, moonraker_monitor, octoprint_monitor, prusalink_monitor, ultimaker_monitor
 
     module, monitor_type, status, wire_state, attention = {
         "moonraker": (moonraker_monitor, moonraker_monitor.MoonrakerMonitor,
                       moonraker.MoonrakerStatus(state=moonraker.MoonrakerState.READY, internal_state="IDLE",
                                                 raw_data={"print_stats": {"state": "standby"}}), "STANDBY", False),
-        "elegoo": (elegoo_monitor, elegoo_monitor.ElegooMonitorThread, elegoo.ElegooStatus(internal_state="IDLE"), "IDLE", False),
+        "elegoo": (elegoo_monitor, elegoo_monitor.ElegooMonitorThread, elegoo.ElegooStatus(internal_state="HEATING"), "HEATING", False),
+        "anycubic_lan": (elegoo_monitor, AnycubicLANMonitorThread,
+                        SimpleNamespace(**{**anycubic_lan.DEFAULTS, "internal_state": "HEATING"}), "HEATING", False),
         "octoprint": (octoprint_monitor, octoprint_monitor.OctoPrintMonitorThread,
                       octoprint.OctoPrintStatus(state=octoprint.OctoPrintState.ERROR, internal_state="ERROR"), "ERROR", True),
         "prusalink": (prusalink_monitor, prusalink_monitor.PrusaLinkMonitorThread,
-                      prusalink.PrusaLinkStatus(state=prusalink.PrusaLinkState.IDLE, internal_state="IDLE"), "IDLE", False),
+                      prusalink.PrusaLinkStatus(state=prusalink.PrusaLinkState.ATTENTION, internal_state="ATTENTION"), "ATTENTION", False),
         "ultimaker": (ultimaker_monitor, ultimaker_monitor.UltimakerMonitorThread,
                       ultimaker.UltimakerStatus(state=ultimaker.UltimakerState.ERROR, internal_state="ERROR"), "ERROR", True),
     }[protocol]
+    monkeypatch.setattr("modules.printers.monitors.anycubic_lan_monitor.engine", database.get_bind())
     monkeypatch.setattr(module, "engine", database.get_bind())
     monkeypatch.setattr(ws_hub, "engine", database.get_bind())
     monkeypatch.setattr(module, "mqtt_republish" if protocol == "moonraker" else "_mqtt_republish", None)
@@ -119,6 +124,9 @@ def test_monitor_state_frame_gets_attention_from_hub(database, monkeypatch, prot
     frame, = [msg["data"] for msg in ws_hub.read_events_since(0)[0] if msg["type"] == "printer_telemetry"]
     assert frame["state"] == wire_state
     assert frame["state_needs_attention"] is attention
+    expected = {"moonraker": "ready", "elegoo": "busy", "anycubic_lan": "printing",
+                "prusalink": "needs_attention", "octoprint": "needs_attention", "ultimaker": "needs_attention"}
+    assert frame["display_state"] == expected[protocol]
 
 
 def test_older_producer_cannot_replace_newer_snapshot_or_leak_it_to_a_reused_printer_id(database, monkeypatch):

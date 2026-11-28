@@ -105,7 +105,7 @@ function RackSlotEditors({ printer }: { printer: PrinterLike }) {
     <h2 className="font-medium">ODIN filament slots</h2>
     {save.isError && <p role="alert">{save.error.message}</p>}
     <InstalledNozzles rack nozzles={printer.installed_nozzles} slots={printer.filament_slots}
-      feedingSlot={isActivePrintState(printer.gcode_state) ? printer.feeding_slot : null}
+      feedingSlot={isActivePrintState(printer) ? printer.feeding_slot : null}
       renderSlot={slot => <FilamentSlotEditor printerId={printer.id} apiType={printer.api_type} slot={slot} rack
         allFilaments={materials.data} spools={inventory.data}
         onSave={data => Object.keys(data).length ? save.mutate({ position: slot.slot_number, data: data as FilamentSlotUpdate }) : refresh()} />} />
@@ -118,7 +118,7 @@ export function FilamentSlotsPanel({ printer, rackDetail = false }: { printer: P
   if (rackDetail) {
     if (printer.filament_source !== 'filament-ledger') return <RackSlotEditors printer={printer} />
     return <InstalledNozzles rack slots={slots} nozzles={printer.installed_nozzles}
-      feedingSlot={isActivePrintState(printer.gcode_state) ? printer.feeding_slot : null}
+      feedingSlot={isActivePrintState(printer) ? printer.feeding_slot : null}
       renderSlot={slot => <SlotTile slot={slot} label={`Position ${slot.slot_number}`} />} />
   }
   if (!slots.length) return null
@@ -150,7 +150,7 @@ export function FilamentSlotsPanel({ printer, rackDetail = false }: { printer: P
 }
 
 export function ActiveJobPanel({ printer }: { printer: PrinterLike }) {
-  const isPrinting = isOnline(printer) && isActivePrintState(printer.gcode_state)
+  const isPrinting = isOnline(printer) && isActivePrintState(printer)
   if (!isPrinting) return null
 
   const jobName = displayName({ display_name: printer.current_print_display_name, filename: printer.gcode_file })

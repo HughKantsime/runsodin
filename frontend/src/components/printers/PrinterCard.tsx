@@ -3,9 +3,11 @@ import PlateCleared from './PlateCleared'
 import { materialLabel } from '../../utils/shared'
 import PrinterNumber from '../ui/PrinterNumber'
 import { useFoundry } from '../../hooks/themePreferences'
-import { stateNeedsAttention } from '../../utils/fleetCounts'
+import { controlActivity } from '../../utils/printControl'
+import { displayState, stateNeedsAttention } from '../../utils/fleetCounts'
+import { hmsFaults } from '../../utils/hms'
 import SlotTile from '../foundry/SlotTile'
-import StatusBadge, { printerBadgeStatus } from '../ui/StatusBadge'
+import { PrinterStatusBadge } from '../ui/StatusBadge'
 import SlotLabel from './SlotLabel'
 import MaintenanceBanner from './MaintenanceBanner'
 import { SupportLevelBadge, ExperimentalOptIn } from './SupportLevel'
@@ -26,7 +28,7 @@ import { canDo, getCurrentUser } from '../../permissions'
 import { canControlPlug } from '../../utils/plugControl'
 import PauseCause from './PauseCause'
 import { displayName } from '../../utils/displayName'
-import { isOnline, isActivePrintState, filamentSlotGroup, isH3C, isDualNozzle, dualNozzleModelName } from '../../utils/shared'
+import { isOnline, isActivePrintState, isPausedState, filamentSlotGroup, isH3C, isDualNozzle, dualNozzleModelName } from '../../utils/shared'
 import { Button, SpoolRing } from '../ui'
 import { usePlatePicture } from '../../hooks/usePlatePicture'
 
@@ -59,6 +61,16 @@ interface PrinterLike {
 }
 
 type PanelType = 'ams' | 'telemetry' | 'nozzle' | 'hms' | null
+
+// Classic and Fjord themes use this attribute, including the original firmware spelling.
+function classicFooterState(printer: PrinterLike, online: boolean) {
+  if (!online) return 'offline'
+  const activity = controlActivity(printer)
+  if (activity === 'paused' || stateNeedsAttention(printer) || hmsFaults(printer.hms_errors).length) return 'needs you'
+  if (activity === 'printing') return 'printing'
+  if (printer.gcode_state?.toUpperCase() === 'FAILED' && printer.state_needs_attention === false) return 'ready'
+  return printer.gcode_state || 'unknown'
+}
 
 interface PrinterCardProps {
   printer: PrinterLike
@@ -134,6 +146,7 @@ async function copyOverlayUrl(printer: { id: number; name: string; nickname?: st
 export default function PrinterCard({ printer, allFilaments, spools, onDelete, onToggleActive, onUpdateSlot, onEdit, onSyncAms, isDragging, onDragStart, onDragOver, onDragEnd, hasCamera, onCameraClick, onScanSpool, onPlugToggle, plugStates, plugPending, plugOutcome, showPlatePicture }: PrinterCardProps) {
   const foundry = useFoundry()
   const rack = isH3C(printer)
+  const inlineControls = !foundry && controlActivity(printer) && <PrintControls printerId={printer.id} inline />
   const externallyManagedFilament = printer.filament_source === 'filament-ledger'
 
   const [syncing, setSyncing] = useState(false)
@@ -146,7 +159,7 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
   const currentPrinter = useRef(printer)
   currentPrinter.current = printer
   // Opt-in plate picture: nothing is requested unless the user turned it on and a print is active.
-  const platePictureUrl = usePlatePicture(printer.id, !!showPlatePicture && isOnline(printer) && isActivePrintState(printer.gcode_state), `${printer.gcode_file ?? ''}|${printer.current_print_display_name ?? ''}`)
+  const platePictureUrl = usePlatePicture(printer.id, !!showPlatePicture && isOnline(printer) && isActivePrintState(printer), `${printer.gcode_file ?? ''}|${printer.current_print_display_name ?? ''}`)
   useEffect(() => {
     mounted.current = true
     return () => { mounted.current = false }
@@ -158,7 +171,7 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
     if (target.org_id === undefined) return false
     const tenantAccess = (principal.role === 'admin' && !principal.group_id) || target.org_id === null || target.org_id === principal.group_id
     return tenantAccess && !target.unidentified_rack && target.api_type === 'bambu' && !!target.api_host && target.has_api_key && isOnline(target)
-      && (!speed || isActivePrintState(target.gcode_state))
+      && (!speed || controlActivity(target) !== null)
   }
 
   const sendCardCommand = async (action: 'lights' | 'speed', level?: number) => {
@@ -299,7 +312,7 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
         </div>
         {externallyManagedFilament && printer.filament_source_status === 'unavailable' && <p role="status" className="text-xs text-yellow-400 mb-3">Filament Ledger is unavailable. Spool information could not be read.</p>}
         {externallyManagedFilament && printer.filament_source_status === 'partial' && <p role="status" className="text-xs text-yellow-400 mb-3">Some slots could not be matched or read from Filament Ledger.</p>}
-        {rack ? <InstalledNozzles rack feedingSlot={isActivePrintState(printer.gcode_state) ? printer.feeding_slot : null}
+        {rack ? <InstalledNozzles rack feedingSlot={isActivePrintState(printer) ? printer.feeding_slot : null}
           nozzles={printer.installed_nozzles} slots={printer.filament_slots} renderSlot={renderSlot} /> : (() => {
           const slots = printer.filament_slots || []
           // Keep ACE box grouping aligned with the common filament-slot numbering.
@@ -352,18 +365,18 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
       <div className="px-3 md:px-4 py-2 md:py-3 bg-[var(--brand-surface)] border-t border-[var(--brand-border)]">
         {(() => {
           const online = isOnline(printer)
-          const stateError = online && stateNeedsAttention(printer)
+          const stateError = online && displayState(printer) === 'needs_attention'
           const bedTemp = printer.bed_temp != null ? Math.round(printer.bed_temp) : null
           const nozTemp = printer.nozzle_temp != null ? Math.round(printer.nozzle_temp) : null
           const bedTarget = printer.bed_target_temp != null ? Math.round(printer.bed_target_temp) : null
           const nozTarget = printer.nozzle_target_temp != null ? Math.round(printer.nozzle_target_temp) : null
           const isHeating = (bedTarget && bedTarget > 0) || (nozTarget && nozTarget > 0)
-          const stage = printer.gcode_state !== 'PAUSE' && printer.print_stage && printer.print_stage !== 'Idle' ? printer.print_stage : null
+          const stage = !isPausedState(printer) && printer.print_stage && printer.print_stage !== 'Idle' ? printer.print_stage : null
           return (
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2">
-                <StatusBadge status={printerBadgeStatus(printer, online)} testId="printer-status" classic={
-                  <div data-printer-state={printerBadgeStatus(printer, online)} className="flex items-center gap-1.5">
+                <PrinterStatusBadge printer={printer} testId="printer-status" classic={
+                  <div data-printer-state={classicFooterState(printer, online)} className="flex items-center gap-1.5">
                     <div className={`w-1.5 h-1.5 rounded-full ${stateError ? "bg-[var(--status-failed)]" : online ? "bg-[var(--status-completed)]" : "bg-[var(--brand-text-muted)]"}`}></div>
                     <span
                       data-testid="printer-status"
@@ -428,14 +441,14 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
           )
         })()}
       </div>
-      {!foundry && isActivePrintState(printer.gcode_state) && (
+      {!foundry && isActivePrintState(printer) ? (
         <div className={clsx("px-3 md:px-4 py-2 border-t border-[var(--brand-border)]", platePictureUrl && "relative pr-[76px] md:pr-[84px] min-h-[72px]")}>
           {platePictureUrl && <img data-testid="plate-picture" src={platePictureUrl} alt="Plate preview of the running print" width={56} height={56} className="absolute top-2 right-3 md:right-4 w-14 h-14 object-contain rounded bg-[var(--brand-content-bg)]" />}
           <p className="text-sm font-medium truncate mb-1">{displayName({ display_name: printer.current_print_display_name, filename: printer.gcode_file })}</p>
           <LivePrintValues printer={printer} />
-          <PrintControls printerId={printer.id} inline />
+          {inlineControls}
         </div>
-      )}
+      ) : inlineControls}
       {/* Bambu speed control — active prints only */}
       {mayControl(printer, true) && (
         <div className="px-3 md:px-4 py-2 space-y-2 border-t border-[var(--brand-border)]">

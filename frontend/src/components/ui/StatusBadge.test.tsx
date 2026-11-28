@@ -32,7 +32,7 @@ it.each(['light', 'high-contrast'])('keeps Classic markup verbatim in the %s fal
 it.each([
   ['runout', undefined, 'needs you'], ['failed', true, 'needs you'], ['failed', false, 'ready'],
   ['PAUSED', false, 'needs you'], ['RUNNING', true, 'needs you'], ['PRINTING', false, 'printing'],
-  ['IDLE', false, 'IDLE'], ['PREPARE', undefined, 'PREPARE'], ['SLICING', undefined, 'SLICING'],
+  ['IDLE', false, 'ready'], ['PREPARE', undefined, 'printing'], ['SLICING', undefined, 'SLICING'],
   ['new state', true, 'needs you'], ['new state', undefined, 'new state'], ['', undefined, 'unknown'],
 ] as const)('resolves printer state %s with attention %s to %s', (state, flag, expected) => {
   const printer = { gcode_state: state, state_needs_attention: flag }

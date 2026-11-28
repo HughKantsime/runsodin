@@ -2,13 +2,18 @@
 modules/printers/schemas.py — Pydantic schemas for the printers domain.
 """
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Literal, Optional, List
 from pydantic import StrictBool, StrictInt, BaseModel, Field, ConfigDict, computed_field, field_validator, field_serializer, model_serializer, model_validator
 
 from core.base import FilamentType
+<<<<<<< HEAD
 from core.schemas import read_null_as_default, reject_explicit_null
 from modules.printers.dispatch_readiness import state_needs_attention
+=======
+from modules.printers.dispatch_readiness import DisplayState, display_state, state_needs_attention
+>>>>>>> fix/b127-display-state
 from modules.printers.services import check_bambu_create_count
 
 
@@ -259,7 +264,14 @@ class PendingControl(BaseModel):
 
 
 class PrinterResponse(PrinterBase):
+<<<<<<< HEAD
     _legacy_defaults = field_validator('tags', 'timelapse_enabled', 'shared', mode='before')(read_null_as_default)
+=======
+    @computed_field
+    @property
+    def display_state(self) -> DisplayState:
+        return display_state(self.gcode_state, self.state_needs_attention, self.api_type)
+>>>>>>> fix/b127-display-state
 
     state_needs_attention: bool = Field(default_factory=lambda data: state_needs_attention(data.get('gcode_state')))
     mc_percent: Optional[float] = None
@@ -356,9 +368,16 @@ class PrinterResponse(PrinterBase):
 
     @model_validator(mode='before')
     @classmethod
-    def _effective_camera(cls, data):
-        """From a Printer row: report the effective camera and where it comes from."""
-        if isinstance(data, dict) or not hasattr(data, 'api_type'):
+    def _printer_facts(cls, data):
+        if isinstance(data, Mapping):
+            state = data.get('gcode_state')
+            if (data.get('api_type') == 'bambu' and isinstance(state, str) and state.upper() == 'FAILED'
+                    and 'state_needs_attention' not in data):
+                if 'print_error' not in data:
+                    raise ValueError('Bambu FAILED requires state_needs_attention or print_error')
+                return {**data, 'state_needs_attention': state_needs_attention(state, 'bambu', data['print_error'])}
+            return data
+        if not hasattr(data, 'api_type'):
             return data
         from modules.printers.route_utils import effective_camera_url
         values = {name: getattr(data, name) for name in cls.model_fields if name != 'camera_source' and hasattr(data, name)}

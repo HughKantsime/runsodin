@@ -27,6 +27,18 @@ it.each(['unmount', 'account'])('ignores a delayed command failure after %s', as
  expect(state.error).not.toHaveBeenCalled()
  expect(screen.queryByRole('status')).not.toBeInTheDocument()
 })
+it('keeps command targets independent of display-only activity and attention', async () => {
+ const last_seen = new Date().toISOString()
+ state.fetch.mockResolvedValue([
+  { id: 1, name: 'Preparing', last_seen, gcode_state: 'PREPARE', display_state: 'printing' },
+  { id: 2, name: 'Running with fault', last_seen, gcode_state: 'RUNNING', display_state: 'needs_attention' },
+ ])
+ render(<EmergencyStop />)
+ fireEvent.click(await screen.findByRole('button', { name: 'Emergency controls, 1 active prints' }))
+ expect(screen.getByText('Running with fault')).toBeInTheDocument()
+ expect(screen.queryByText('Preparing')).toBeNull()
+ expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
+})
 it('excludes active states with expired heartbeat from command targets', async () => {
  state.fetch.mockResolvedValue([{ id: 199, name: 'Synthetic stale printer', gcode_state: 'RUNNING', last_seen: '2020-01-01T00:00:00Z' }])
  render(<EmergencyStop />)

@@ -1,10 +1,24 @@
 """Foundry display facts from real monitor ingestion and scoped HTTP responses."""
 import json
+from pathlib import Path
 from types import SimpleNamespace
 import pytest
-from sqlalchemy import text
+from pydantic import ValidationError
+from sqlalchemy import event, text
+from sqlalchemy.orm import Session
 from tests.test_contracts.test_printer_offline_behavior import offline_store, review_db, v2_offline_monitor
 from tests.test_contracts.test_api_token_delegation_behavior import token_client
+
+
+CASES = json.loads((Path(__file__).parents[1] / 'fixtures/display_state_cases.json').read_text())
+
+
+@pytest.mark.parametrize('case', CASES)
+def test_firmware_display_state(case):
+    from modules.printers.dispatch_readiness import display_state, state_needs_attention
+    word = case['gcode_state']
+    attention = case.get('state_needs_attention', state_needs_attention(word))
+    assert display_state(word, attention, case.get('api_type')) == case['expected']
 
 
 @pytest.fixture
@@ -57,8 +71,74 @@ def test_attention_matches_dispatch_evidence_on_list_detail_and_push(board, monk
     live = next(data for kind, data in frames if kind == 'printer_telemetry')
     assert detail['gcode_state'] == listed['gcode_state'] == live['state'] == state
     for row in (detail, listed, live):
+        expected = 'needs_attention' if attention else {'RUNNING': 'printing', 'PAUSE': 'paused'}.get(state, 'ready')
+        assert row['display_state'] == expected
         assert row['state_needs_attention'] is attention
         assert 'print_error' not in row
+
+
+@pytest.mark.parametrize('error,expected', [(0, 'ready'), (42, 'needs_attention')])
+def test_unenriched_schema_and_edit_return_same_state_as_get(board, offline_store, error, expected):
+    from modules.printers.models import Printer
+    from modules.printers.schemas import PrinterResponse
+    monitor, client, issue = board
+    report(monitor, gcode_state='FAILED', print_error=error)
+    row = offline_store.get(Printer, 199)
+    assert PrinterResponse.model_validate(row).display_state == expected
+    headers = issue(['read:printers', 'write:printers'])
+    assert get_printer(client, headers)['display_state'] == expected
+    edited = client.patch('/printers/199', headers=headers, json={'nickname': 'Test printer'})
+    assert edited.status_code == 200
+    assert edited.json()['display_state'] == expected
+
+
+@pytest.mark.parametrize('detach', [False, True])
+def test_plain_query_loads_failed_attention_before_serialization(board, offline_store, detach):
+    from modules.printers.models import Printer
+    from modules.printers.schemas import PrinterResponse
+    monitor, _, _ = board
+    report(monitor, gcode_state='FAILED', print_error=0)
+    engine = offline_store.get_bind()
+    statements = []
+
+    def count_statement(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(engine, 'before_cursor_execute', count_statement)
+    try:
+        with Session(engine) as db:
+            row = db.query(Printer).filter_by(id=199).one()
+            assert len(statements) == 1
+            # Slots are a separate relationship also required by the full response.
+            list(row.filament_slots)
+            before_serialization = len(statements)
+            if detach:
+                db.close()
+            assert PrinterResponse.model_validate(row).model_dump()['display_state'] == 'ready'
+            assert len(statements) == before_serialization
+    finally:
+        event.remove(engine, 'before_cursor_execute', count_statement)
+
+
+@pytest.mark.parametrize('error', [0, 42])
+def test_mapping_with_raw_error_matches_get(board, error):
+    from modules.printers.schemas import PrinterResponse
+    monitor, client, issue = board
+    report(monitor, gcode_state='FAILED', print_error=error)
+    detail = get_printer(client, issue(['read:printers']))
+    mapping = {k: v for k, v in detail.items() if k not in ('display_state', 'state_needs_attention')}
+    serialized = PrinterResponse.model_validate({**mapping, 'print_error': error}).model_dump()
+    assert serialized['display_state'] == detail['display_state']
+    assert serialized['state_needs_attention'] == detail['state_needs_attention']
+    assert 'print_error' not in serialized
+
+
+def test_bambu_failed_mapping_requires_error_or_attention_fact():
+    from modules.printers.schemas import PrinterResponse
+    with pytest.raises(ValidationError, match='state_needs_attention or print_error'):
+        PrinterResponse.model_validate({'id': 1, 'name': 'Fixture', 'api_type': 'bambu',
+                                       'gcode_state': 'FAILED', 'created_at': None,
+                                       'updated_at': '2026-11-26T12:00:00Z'})
 
 
 def test_missing_print_section_is_ignored(board):

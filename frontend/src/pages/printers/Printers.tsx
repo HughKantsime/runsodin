@@ -193,7 +193,7 @@ export default function Printers() {
         switch (statusFilter) {
           case 'online': return online
           case 'offline': return !online
-          case 'printing': return online && isActivePrintState(p.gcode_state)
+          case 'printing': return online && isActivePrintState(p)
           case 'idle': return online && (!stage || stage === 'Idle')
           default: return true
         }

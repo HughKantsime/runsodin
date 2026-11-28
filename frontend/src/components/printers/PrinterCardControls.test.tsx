@@ -170,6 +170,24 @@ it('wraps status and speed rows with readable secondary text and a card-sized sl
  expect(screen.getByText('Ludicrous').parentElement).toHaveClass('flex-wrap', 'gap-x-3', 'text-[var(--brand-text-secondary)]')
 })
 
+it.each([['bambu', 'PREPARE'], ['moonraker', 'HEATING'], ['moonraker', 'ONPAUSE']])(
+ 'hides print commands for %s %s while the controls poll still reports RUNNING', async (api_type, gcode_state) => {
+  const polled = { ...printer, api_type, last_seen: new Date().toISOString() }
+  state.fetch.mockResolvedValue([polled])
+  const view = render(<PrintControlsProvider><PrinterCard printer={polled} {...props} /></PrintControlsProvider>)
+  expect(await screen.findByRole('button', { name: 'Pause' })).toBeVisible()
+  view.rerender(<PrintControlsProvider><PrinterCard printer={{ ...polled, gcode_state }} {...props} /></PrintControlsProvider>)
+  expect(screen.queryByRole('button', { name: /^(Pause|Resume|Stop|Apply speed)$/ })).toBeNull()
+ })
+
+it('keeps controls for a raw running print with an attention display state', async () => {
+ const target = { ...printer, display_state: 'needs_attention', last_seen: new Date().toISOString() }
+ state.fetch.mockResolvedValue([target])
+ render(<PrintControlsProvider><PrinterCard printer={target} {...props} /></PrintControlsProvider>)
+ expect(await screen.findByRole('button', { name: 'Pause' })).toBeVisible()
+ expect(screen.getByRole('button', { name: 'Stop' })).toBeVisible()
+})
+
 it.each([['RUNNING', 'Pause', 'amber'], ['PAUSE', 'Resume', 'green']])('uses contrasting button colours for %s prints', async (gcode_state, action, color) => {
  const target = { ...printer, gcode_state, last_seen: new Date().toISOString() }
  state.fetch.mockResolvedValue([target])

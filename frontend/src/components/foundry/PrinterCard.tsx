@@ -1,6 +1,7 @@
 import ActiveHms from '../printers/ActiveHms'
 import InstalledNozzles from '../printers/InstalledNozzles'
 import LivePrintValues, { showPrinterReadings } from '../printers/LivePrintValues'
+import { controlActivity } from '../../utils/printControl'
 import { PrintControls } from '../printers/PrintControls'
 import PlateCleared from '../printers/PlateCleared'
 import { useState, type ReactNode } from 'react'
@@ -10,11 +11,11 @@ import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { printerTelemetry } from '../../api'
 import type { Printer, PrintJob, Job } from '../../types'
-import StatusBadge from '../ui/StatusBadge'
+import { PrinterStatusBadge } from '../ui/StatusBadge'
 import SlotTile, { slotLabel } from './SlotTile'
 import { displayName } from '../../utils/displayName'
 import { isActivePrintState, isDualNozzle, isH3C, isPrintingState } from '../../utils/shared'
-import { number, state, utc } from './data'
+import { number, utc } from './data'
 
 export function PrintTelemetry({ job, now = Date.now(), printing = false }: { job?: PrintJob; now?: number; printing?: boolean }) {
   if (!job) return null
@@ -52,14 +53,14 @@ export default function PrinterCard({ printer, job, next, now, children, selecti
   const [filamentsOpen, setFilamentsOpen] = useState(false)
   const rack = isH3C(printer)
   return <article className="f-card" aria-label={printer.nickname || printer.name}>
-    <div className="f-row"><div className="f-printer-heading">{selection}<div><h2><Link to={`/printers/${printer.id}`}>{printer.nickname || printer.name}</Link></h2><p className="f-secondary">{[printer.model, feed(printer)].filter(Boolean).join(' · ')}</p></div></div><StatusBadge status={state(printer)} /></div>
+    <div className="f-row"><div className="f-printer-heading">{selection}<div><h2><Link to={`/printers/${printer.id}`}>{printer.nickname || printer.name}</Link></h2><p className="f-secondary">{[printer.model, feed(printer)].filter(Boolean).join(' · ')}</p></div></div><PrinterStatusBadge printer={printer} /></div>
     {statusDetail}
     <ActiveHms printer={printer} noticesOnly={slotVariant === 'compact'} />
     {job && <p className="f-job">{displayName(job)}</p>}
-    {isActivePrintState(printer.gcode_state) && !job?.awaiting_confirmation && showPrinterReadings(printer, job)
+    {isActivePrintState(printer) && !job?.awaiting_confirmation && showPrinterReadings(printer, job)
       ? <LivePrintValues printer={printer} foundry />
-      : <PrintTelemetry job={job} now={now} printing={isPrintingState(printer.gcode_state)} />}
-    {isActivePrintState(printer.gcode_state) && <PrintControls printerId={printer.id} inline />}
+      : <PrintTelemetry job={job} now={now} printing={isPrintingState(printer)} />}
+    {controlActivity(printer) && <PrintControls printerId={printer.id} inline />}
     {job?.recording_note && <p>{job.recording_note}</p>}
     {next && <div className="f-next"><p>Next: {displayName(next)}</p>
       {next.hold && <p>Waiting on you · job held</p>}
@@ -68,7 +69,7 @@ export default function PrinterCard({ printer, job, next, now, children, selecti
       {!next.ams_slot_nozzles?.length && next.ams_mapping?.length > 0 && <p className="f-mono">{next.ams_mapping.filter(n => Number.isInteger(n) && n >= 0 && n < 24).map(n => slotLabel('bambu', n + 1)).join(' · ')}</p>}
     </div>}
     <PlateCleared printer={printer} />
-    {rack && rackSlotsVisible && slotVariant === 'compact' && <InstalledNozzles rack feedingSlot={isActivePrintState(printer.gcode_state) ? printer.feeding_slot : null} nozzles={printer.installed_nozzles} slots={printer.filament_slots} />}
+    {rack && rackSlotsVisible && slotVariant === 'compact' && <InstalledNozzles rack feedingSlot={isActivePrintState(printer) ? printer.feeding_slot : null} nozzles={printer.installed_nozzles} slots={printer.filament_slots} />}
     {!rack && (slots || printer.filament_slots?.length > 0) && <div className={slotVariant === 'compact' ? 'f-slots f-slots-compact' : 'f-slots'} style={slotVariant === 'compact' ? { gridTemplateColumns: `repeat(${Math.min(5, printer.filament_slots?.length || 4)}, minmax(0, 1fr))` } : undefined}>{slots || printer.filament_slots.map(slot => <SlotTile key={slot.slot_number} apiType={printer.api_type} slot={slot} variant={slotVariant} label={slotVariant === 'compact' && printer.api_type === 'bambu' && slot.slot_number <= 16 && (isDualNozzle(printer.machine_type) || printer.filament_slots.some(s => s.slot_number > 4)) ? `${Math.floor((slot.slot_number - 1) / 4) + 1}·${(slot.slot_number - 1) % 4 + 1}` : undefined} state={printer.feeding_slot === slot.slot_number ? 'feeding' : undefined} />)}</div>}
     {!rack && !slots && slotVariant === 'compact' && printer.filament_slots?.length > 0 && <>
       <button type="button" className="min-h-11 text-left underline" aria-expanded={filamentsOpen}

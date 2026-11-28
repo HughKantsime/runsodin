@@ -4,8 +4,8 @@ import toast from 'react-hot-toast'
 import { fetchAPI } from '../../api'
 import { canDo, getCurrentUser } from '../../permissions'
 import type { Printer, PrintControlAction } from '../../types/printer'
-import { isH3C, isOnline, isActivePrintState, isPausedState } from '../../utils/shared'
-import { activeControl, useControlDeadlines, controlLabel, pendingMessage, unavailableMessage, unprovenHelp, type ControlReceipt } from '../../utils/printControl'
+import { isH3C, isOnline } from '../../utils/shared'
+import { activeControl, controlActivity, useControlDeadlines, controlLabel, pendingMessage, unavailableMessage, unprovenHelp, type ControlReceipt } from '../../utils/printControl'
 
 export function mayControlPrint() {
   const user = getCurrentUser()
@@ -38,7 +38,7 @@ function useControlState() {
           if (!stop.inFlight) lastStops.current.delete(id)
         }
         setListError(false)
-        setPrinters(data.filter((p: Printer) => !p.unidentified_rack && (p.pending_control || (isOnline(p) && isActivePrintState(p.gcode_state)))))
+        setPrinters(data.filter((p: Printer) => !p.unidentified_rack && (p.pending_control || (isOnline(p) && controlActivity(p)))))
       } catch {
         if (!active || request !== sequence) return
         setListError(true)
@@ -58,8 +58,12 @@ function useControlState() {
     const target = printers.find(p => p.id === printerId)
     const key = target?.api_type === 'moonraker' ? printerId + action : String(printerId)
     const principal = getCurrentUser()
+<<<<<<< HEAD
     if (!target || !mayControlPrint() || !isOnline(target) || !isActivePrintState(target.gcode_state) ||
         (target.api_type === 'elegoo_cc2' && !target.experimental_actions_enabled) ||
+=======
+    if (!target || !mayControlPrint() || !isOnline(target) || !controlActivity(target) ||
+>>>>>>> fix/b127-display-state
         target.unavailable_controls?.includes(action) || listError || busy.current.has(key)) return
     const request = Symbol()
     busy.current.set(key, request)
@@ -118,10 +122,14 @@ export function PrintControls({ printerId, inline = false }: { printerId: number
   const printer = controls?.printers.find(p => p.id === printerId)
   if (!controls || !printer || !mayControlPrint()) return null
   const { loading, confirmStop, setConfirmStop, busy, lastStops, sendCommand, outcome } = controls
+<<<<<<< HEAD
   if (printer.api_type === 'elegoo_cc2' && !printer.experimental_actions_enabled) {
     return <p className="text-xs">A platform administrator can enable pause, resume and stop for this Experimental printer.</p>
   }
   const isPaused = isPausedState(printer.gcode_state)
+=======
+  const isPaused = controlActivity(printer) === 'paused'
+>>>>>>> fix/b127-display-state
   const isLoading = (action: PrintControlAction) => loading[printer.id + action]
   const pending = activeControl(printer)
   const lastStop = lastStops.current.get(printer.id)?.sentAt ?? (pending?.action === 'stop' ? Date.parse(pending.sent_at) : undefined)
@@ -135,7 +143,7 @@ export function PrintControls({ printerId, inline = false }: { printerId: number
 
   return <>
     {pending && <p>{pendingMessage(printer)}</p>}
-    {isOnline(printer) && isActivePrintState(printer.gcode_state) && <>
+    {isOnline(printer) && controlActivity(printer) && <>
     <div className="flex gap-2">
       {unavailable(toggle) ? <p>{unavailableMessage(toggle)}</p> : isPaused ? (
         <button
