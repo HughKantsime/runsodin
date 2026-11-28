@@ -12,7 +12,10 @@ from modules.printers.adapters.elegoo_cc2 import Refusal
 from modules.printers.models import Printer
 from modules.printers.monitors import elegoo_cc2_monitor as monitor
 from tests.support.elegoo_cc2 import Replay
-from tests.test_contracts.test_cert_A_harness import bind_engine, fernet_env, review_db
+from tests.test_contracts.test_bambu_slot_count_and_bed import (
+    both_databases, pg_review_db, pg_server, review_db, sqlite_review_db,
+)
+from tests.test_contracts.test_cert_A_harness import bind_engine, fernet_env
 
 
 @pytest.fixture
@@ -21,6 +24,9 @@ def farm(review_db, monkeypatch, fernet_env):
     monkeypatch.setattr('modules.notifications.job_events._active_print_jobs', {})
     broker = Replay(monkeypatch)
     key = crypto.encrypt(f'{broker.serial}|{broker.code}')
+    # Only the SQLite review database comes with printer 9.
+    review_db.execute(text("INSERT INTO printers (id,name,is_active,org_id) VALUES (9,'CC2',TRUE,1) "
+                           "ON CONFLICT(id) DO NOTHING"))
     review_db.execute(text("UPDATE printers SET api_type='elegoo_cc2',api_host=:h,api_key=:k,model=NULL,"
                            "machine_type=NULL,camera_enabled=TRUE WHERE id=9"), {'h': '192.0.2.19', 'k': key})
     review_db.commit()
@@ -94,6 +100,7 @@ def test_default_camera_via_existing_discovery(farm, monkeypatch):
     assert crypto.decrypt(source) == 'http://192.0.2.19:8080/?action=stream'
 
 
+@both_databases
 def test_control_mailbox_single_delivery_and_opt_in(farm):
     db, broker, worker = farm
     thread = worker()
@@ -382,3 +389,24 @@ def test_reconciliation_drops_tracking_for_already_closed_row(farm):
     assert job_events.reconcile_unconfirmed_end(9, 'cc2_sample-job', unknown=True)
     assert 9 not in job_events._active_print_jobs
     assert db.execute(text('SELECT status FROM print_jobs WHERE printer_id=9')).scalar_one() == 'completed'
+
+
+@both_databases
+def test_unconfirmed_end_is_idempotent(farm):
+    from core.restart_questions import ENDED_UNKNOWN
+    from modules.notifications import job_events
+    db, _, worker = farm
+    worker().session.open()
+    job_id = db.execute(text("SELECT id FROM print_jobs WHERE printer_id=9 AND status='running'")).scalar_one()
+    assert job_events._active_print_jobs[9] == job_id
+    row = text('SELECT id,status,ended_at,error_code FROM print_jobs WHERE printer_id=9')
+    assert job_events.reconcile_unconfirmed_end(9, None, unknown=True) is True
+    assert db.execute(row).one() == (job_id, 'cancelled', None, ENDED_UNKNOWN)
+    assert 9 not in job_events._active_print_jobs
+    record = controls.get(db, f'restart_print:{job_id}')
+    assert record['reported_result'] == 'unknown'
+
+    assert job_events.reconcile_unconfirmed_end(9, None, unknown=True) is True
+    assert db.execute(row).one() == (job_id, 'cancelled', None, ENDED_UNKNOWN)
+    assert controls.get(db, f'restart_print:{job_id}') == record
+    assert 9 not in job_events._active_print_jobs
