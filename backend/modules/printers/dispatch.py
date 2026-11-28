@@ -515,7 +515,7 @@ def dispatch_job(printer_id: int, job_id: int) -> tuple[bool, str]:
     if not creds:
         return False, f"Cannot retrieve credentials for printer {printer_id}"
 
-    from modules.printers.dispatch_support import dispatch_unsupported_reason
+    from modules.printers.dispatch_support import DISPATCH_API_TYPES, dispatch_unsupported_reason
     unsupported = dispatch_unsupported_reason(creds)
     if unsupported:
         return False, unsupported
@@ -537,7 +537,7 @@ def dispatch_job(printer_id: int, job_id: int) -> tuple[bool, str]:
 
     api_type = creds["api_type"]
 
-    if api_type not in {"bambu", "moonraker", "prusalink", "octoprint", "elegoo"}:
+    if api_type not in DISPATCH_API_TYPES:
         return False, f"Dispatch not supported for printer type '{api_type}'"
 
     # Validate options once, against the owned staged snapshot in dispatch_prepared.

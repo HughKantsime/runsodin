@@ -4,6 +4,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+- Jobs pinned to monitoring-only printers now explain why they are waiting, and other jobs skip those printers. Archive recovery skips prints whose outcome and end time are unknown. Bed-cooled alerts on PostgreSQL use the configured temperature.
 - Dashboard: the maintenance overdue count no longer includes backup or database alerts.
 - Alerts: filtering by type or severity now includes alerts written by older releases.
 

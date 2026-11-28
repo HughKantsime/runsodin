@@ -12,10 +12,11 @@ import logging
 import threading
 from typing import Optional
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from core.alert_preferences import preferences_for
 from modules.notifications.alert_policy import active_resource_duplicate
+from modules.notifications.models import AlertPreference, stored_classification_matches
 
 # Resolved at use time: never a stale engine bound at import.
 from core.db import live_engine as engine
@@ -298,13 +299,13 @@ def _start_bed_cooled_monitor(printer_id: int, printer_name: str):
         # Read threshold from alert preferences if available
         try:
             with engine.connect() as conn:
-                row = conn.execute(text("""
-                    SELECT threshold_value FROM alert_preferences
-                    WHERE UPPER(alert_type) = 'BED_COOLED' AND threshold_value IS NOT NULL
-                    LIMIT 1
-                """)).mappings().fetchone()
-                if row and row['threshold_value']:
-                    threshold = float(row['threshold_value'])
+                prefs = AlertPreference.__table__.c
+                saved = conn.execute(select(prefs.threshold_value).where(
+                    stored_classification_matches(prefs.alert_type, AlertType.BED_COOLED),
+                    prefs.threshold_value.is_not(None),
+                ).limit(1)).scalar_one_or_none()
+                if saved:
+                    threshold = float(saved)
         except Exception as e:
             log.debug(f"Failed to read bed_cooled threshold: {e}")
 

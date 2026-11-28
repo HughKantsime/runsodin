@@ -30,12 +30,19 @@ def alerts_for(o, job_id):
 
 
 # ------------------------------------------------------------------ F11-11.4-01 group management
-def test_admin_creates_lists_edits_and_deletes_groups_with_members(odin):
+@pytest.fixture(scope="module")
+def student_group(odin):
     a = odin.admin_bearer
     r = odin.post("/api/groups", json={"name": "Period 3", "description": "Engineering", "owner_id": odin.owner["id"]}, headers=a)
     assert r.status_code == 200 and r.json()["status"] == "created", r.text
     gid = r.json()["id"]
     assert odin.patch(f"/api/users/{odin.student['id']}", json={"group_id": gid}, headers=a).status_code == 200
+    return gid
+
+
+def test_admin_creates_lists_edits_and_deletes_groups_with_members(odin, student_group):
+    a = odin.admin_bearer
+    gid = student_group
     listed = [g for g in odin.get("/api/groups", headers=a).json() if g["id"] == gid][0]
     assert listed["owner_username"] == "grp_owner" and listed["member_count"] == 1 and listed["description"] == "Engineering"
     detail = odin.get(f"/api/groups/{gid}", headers=a).json()
@@ -50,7 +57,6 @@ def test_admin_creates_lists_edits_and_deletes_groups_with_members(odin):
     temp = odin.post("/api/groups", json={"name": "Temporary"}, headers=a).json()["id"]
     assert odin.delete(f"/api/groups/{temp}", headers=a).status_code == 200
     assert odin.one("SELECT 1 FROM groups WHERE id=:i", i=temp) is None
-    odin.group_id = gid
 
 
 def test_group_owner_must_be_operator_or_admin(odin):
@@ -60,7 +66,7 @@ def test_group_owner_must_be_operator_or_admin(odin):
 
 
 # ------------------------------------------------------------------ F11-11.4-02 owner-targeted approval alerts
-def test_owner_outside_group_falls_back_to_reviewers_who_can_approve(odin):
+def test_owner_outside_group_falls_back_to_reviewers_who_can_approve(odin, student_group):
     """An owner who is not a member cannot open or approve the group's jobs, so the
     approval alert goes to the group's reviewers (admins and in-group operators)
     instead of being written to nobody."""
@@ -77,11 +83,19 @@ def test_owner_outside_group_falls_back_to_reviewers_who_can_approve(odin):
     assert odin.get(f"/api/jobs/{job}", headers=odin.admin_bearer).status_code == 200
 
 
-def test_member_submission_alerts_only_the_group_owner(odin):
+@pytest.fixture
+def member_owner_group(odin, student_group):
     a = odin.admin_bearer
     assert odin.put("/api/config/require-job-approval", json={"enabled": True}, headers=a).status_code == 200
     # The owner is a member of the group (the tenant-safe configuration).
-    assert odin.patch(f"/api/users/{odin.owner['id']}", json={"group_id": odin.group_id}, headers=a).status_code == 200
+    assert odin.patch(f"/api/users/{odin.owner['id']}", json={"group_id": student_group}, headers=a).status_code == 200
+    yield student_group
+    assert odin.patch(f"/api/groups/{student_group}", json={"owner_id": odin.owner["id"]}, headers=a).status_code == 200
+    assert odin.patch(f"/api/users/{odin.owner['id']}", json={"group_id": None}, headers=a).status_code == 200
+    assert odin.put("/api/config/require-job-approval", json={"enabled": False}, headers=a).status_code == 200
+
+
+def test_member_submission_alerts_only_the_group_owner(odin, member_owner_group):
     r = odin.post("/api/jobs", json={"item_name": "Student bracket"}, headers=odin.student["headers"])
     assert r.status_code == 201, r.text
     job = r.json()["id"]
@@ -95,16 +109,15 @@ def test_member_submission_alerts_only_the_group_owner(odin):
     assert not any(x.get("job_id") == job for x in items(other_feed))
 
 
-def test_without_owner_alerts_fall_back_to_admins_not_unrelated_operators(odin):
+def test_without_owner_alerts_fall_back_to_admins_not_unrelated_operators(odin, member_owner_group):
     a = odin.admin_bearer
-    assert odin.patch(f"/api/groups/{odin.group_id}", json={"owner_id": None}, headers=a).status_code == 200
+    assert odin.patch(f"/api/groups/{member_owner_group}", json={"owner_id": None}, headers=a).status_code == 200
     r = odin.post("/api/jobs", json={"item_name": "Student fallback"}, headers=odin.student["headers"])
     assert r.status_code == 201, r.text
     recipients = alerts_for(odin, r.json()["id"])
     # Fallback: active admins plus operators inside the group (the former owner is a member operator).
     assert odin.other_op["id"] not in recipients
     assert recipients == {1, odin.other_admin_id, odin.owner["id"]}
-    odin.put("/api/config/require-job-approval", json={"enabled": False}, headers=a)
 
 
 # ------------------------------------------------------------------ F11-11.5 organizations
