@@ -347,7 +347,7 @@ def test_ht_duplicate_source_is_refused_even_for_held_jobs():
         validate_mapping([{'source_slot': 1, 'target_slot': 17}] * 2,
                          json.dumps([{'slot': 1, 'type': 'PC'}, {'slot': 2, 'type': 'PC'}]),
                          {17: 'PC'}, 'bambu', check_material=False)
-    assert exc.value.detail == 'AMS mapping names filament ID 1 more than once.'
+    assert exc.value.detail == 'AMS mapping source_slot 1 appears more than once.'
 
 
 @pytest.mark.parametrize('protocol', ['legacy', 'v2'])

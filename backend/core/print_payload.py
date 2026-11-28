@@ -4,6 +4,9 @@ import zipfile
 from fastapi import HTTPException
 
 
+_MAX_SLOT_TO_DISPLAY = 1_000_000
+
+
 class MappingMaterialMismatch(HTTPException):
     """Keep the API detail stable while retaining the tray for dispatch diagnostics."""
 
@@ -138,7 +141,11 @@ def validate_mapping(mapping, filaments_json, slots, api_type, *, check_material
         if len(sources) < len(raw_sources):
             seen = set()
             repeated = next(s for s in raw_sources if s in seen or seen.add(s))
-            raise HTTPException(400, f'AMS mapping names filament ID {repeated} more than once.')
+            if abs(repeated) > _MAX_SLOT_TO_DISPLAY:
+                raise HTTPException(400, 'The same source_slot appears more than once in the AMS mapping.')
+            raise HTTPException(400, f'AMS mapping source_slot {repeated} appears more than once.')
+        if any(abs(source) > _MAX_SLOT_TO_DISPLAY for source in sources):
+            raise HTTPException(400, "AMS mapping source_slot must be the file's filament ID.")
         expected = ', '.join(str(n) for n in sorted(by_id)[:24])
         sent = ', '.join(str(n) for n in sorted(sources)[:24])
         label = 'filament ID' if len(by_id) == 1 else 'filament IDs'
@@ -152,11 +159,13 @@ def validate_mapping(mapping, filaments_json, slots, api_type, *, check_material
         source = item['source_slot'] + (1 if legacy else 0)
         target = item['target_slot']
         if not 1 <= target <= 24:
+            if abs(target) > _MAX_SLOT_TO_DISPLAY:
+                raise HTTPException(400, 'AMS mapping target_slot must be 1 to 24')
             raise HTTPException(400, f'AMS mapping target_slot must be 1 to 24; got {target}')
         if target not in slots:
             raise MappingSlotUnavailable(target)
         if result[source - 1] != -1:
-            raise HTTPException(400, f'AMS mapping names filament ID {source} more than once.')
+            raise HTTPException(400, f"AMS mapping source_slot {item['source_slot']} appears more than once.")
         if check_material:
             match = material_match(by_id[source].get('type'), canonical_loaded_material(slots[target]))
             if match is not True:
