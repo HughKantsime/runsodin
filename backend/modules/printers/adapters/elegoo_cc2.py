@@ -15,6 +15,7 @@ from modules.printers.parsing.elegoo_cc2 import classify, merge, normalize, obj
 
 LIMIT = 65536
 SPACING = 2
+STATUS_MAX_AGE = 20
 RESUME_WAIT = 135
 NO_SLOT = "The printer has no free connection slot. Close the Elegoo slicer or another tool and try again."
 NO_ANSWER = "The printer did not answer. Check its address, serial number and LAN Only setting."
@@ -43,6 +44,7 @@ def credentials(serial, code):
 
 
 class _Client(mqtt.Client):
+    # Both private hooks and _in_packet are from paho-mqtt 2.1.0.
     def _get_proxy(self):
         # A device destination is pinned to a directly connected IP.
         return None
@@ -73,10 +75,12 @@ class Session:
         self.reply_topic = f'{root}/{self.client_id}/api_response'
         self.status_topic = root + '/api_status'
         self.raw, self.attributes = {}, {}
-        self.pending = self.reply = self.registration = self.last_push = None
-        self.gaps = self.ping_failures = 0
+        self.pending = {}
+        self.registration = self.last_push = None
+        self.ping_failures = 0
+        self.slot_held = False
         self.refresh = self.attributes_changed = self.seeded = self.registered = False
-        self.last_send = float('-inf')
+        self.last_status = self.last_send = float('-inf')
         self.connected = self.subscribed = False
         self.failure = None
         try:
@@ -119,7 +123,7 @@ class Session:
             self.failure = Refusal(NO_ANSWER)
 
     def _subscribed(self, client, data, mid, reasons, properties):
-        self.subscribed = mid == self.sub_mid and len(reasons) == 3 and all(r == 1 for r in reasons)
+        self.subscribed = mid == self.sub_mid and len(reasons) == 3 and all(r in (0, 1) for r in reasons)
 
     def _publish(self, topic, body):
         message = self.client.publish(topic, json.dumps(body), qos=1, retain=False)
@@ -152,21 +156,20 @@ class Session:
             if not isinstance(result, dict):
                 return
             if topic == self.reply_topic:
-                if self.pending == (method, ident):
-                    self.reply = result
+                if (method, ident) in self.pending:
+                    self.pending[method, ident] = result
                     if type(result.get('error_code')) == int and result['error_code'] == 0:
                         if method == 1002:
                             self.raw = normalize(result)
-                            self.seeded, self.refresh, self.gaps = True, False, 0
+                            self.seeded, self.refresh = True, False
                             self._observed()
                         elif method == 1001:
                             self.attributes = result
                 return
             if method == 6000 and self.seeded and ident != self.last_push:
                 gap = self.last_push is not None and ident != self.last_push + 1
-                self.gaps = self.gaps + 1 if gap else 0
                 self.last_push = ident
-                self.refresh |= self.gaps >= 5
+                self.refresh |= gap
                 if not self.refresh:
                     merged = deepcopy(self.raw)
                     merge(merged, normalize(result))
@@ -179,10 +182,16 @@ class Session:
             return
 
     def _observed(self):
+        self.last_status = self.clock()
         if self.observe:
             self.observe(self.raw)
 
+    def _check_slot(self):
+        if self.slot_held and not self.wire_slot.renew():
+            raise Refusal('The printer request slot expired.')
+
     def pump(self, seconds=0.25):
+        self._check_slot()
         if self.client.loop(timeout=seconds) or self.failure:
             raise self.failure or Refusal(NO_ANSWER)
         now = self.clock()
@@ -211,49 +220,66 @@ class Session:
         if not self.request_lock.acquire(blocking=False):
             raise Refusal('Another printer request is still in progress.')
         try:
-            duration = RESUME_WAIT if action == 'resume' else 3
             if self.wire_slot is not None:
-                self._wait(lambda: self.wire_slot.acquire(duration), 4, 'Another request is using this printer.')
+                self._wait(self.wire_slot.acquire, 4, 'Another request is using this printer.')
+                self.slot_held = True
             try:
                 self._exchange(method, action, authorize)
             finally:
                 if self.wire_slot is not None:
+                    self.slot_held = False
                     self.wire_slot.release(SPACING)
         finally:
             self.request_lock.release()
 
-    def _exchange(self, method, action, authorize):
+    def _exchange(self, method, action, authorize, *, timeout=3):
         self._wait(lambda: self.clock() - self.last_send >= SPACING, SPACING + 1)
-        if action:
-            if self.refresh or not self.seeded or classify(self.raw) not in ACTIONS[action][1]:
-                raise Refusal('The current printer state does not allow this control.')
-            if authorize:
-                authorize()
+        if authorize:
+            authorize()
+        self._check_slot()
+        if action and (self.refresh or not self.seeded or self.clock() - self.last_status > STATUS_MAX_AGE
+                       or classify(self.raw) not in ACTIONS[action][1]):
+            raise Refusal('The current printer state does not allow this control.')
         self.sequence += 1
-        self.pending, self.reply = (method, self.sequence), None
+        key = method, self.sequence
+        self.pending[key] = None
         self.last_send = self.clock()
         try:
             written = self._publish(self.request_topic, {'method': method, 'id': self.sequence, 'params': {}})
             if action == 'resume':
                 job_id = obj(self.raw.get('print_status')).get('uuid')
+                deadline = self.last_send + RESUME_WAIT
 
                 def resumed():
-                    if self.reply is not None and self.reply.get('error_code') != 0:
+                    reply = self.pending[key]
+                    if reply is not None and reply.get('error_code') != 0:
                         return True
+                    # A status read shares the resume's slot. Keep the command id
+                    # registered so a late refusal still wins during the read.
+                    now = self.clock()
+                    if self.refresh and now - self.last_send >= SPACING and now < deadline:
+                        try:
+                            self._exchange(1002, None, None, timeout=min(3, deadline - now))
+                        except Refusal:
+                            reply = self.pending[key]
+                            if reply is not None and reply.get('error_code') != 0:
+                                return True
+                            raise Refusal(UNCONFIRMED)
                     same_job = not job_id or obj(self.raw.get('print_status')).get('uuid') == job_id
                     return (written.is_published() and same_job and not self.refresh
                             and classify(self.raw) in ('RESUMING', 'PRINTING'))
                 self._wait(resumed, RESUME_WAIT, UNCONFIRMED)
             else:
-                self._wait(lambda: self.reply is not None, 3, UNCONFIRMED if action else NO_ANSWER)
-            if self.reply is not None:
-                code = self.reply.get('error_code')
+                self._wait(lambda: self.pending[key] is not None, timeout, UNCONFIRMED if action else NO_ANSWER)
+            reply = self.pending[key]
+            if reply is not None:
+                code = reply.get('error_code')
                 if type(code) != int:
                     raise Refusal(UNCONFIRMED)
                 if code:
                     raise Refusal(f"The printer refused the request ({ERRORS.get(code, code)}).")
         finally:
-            self.pending = None
+            del self.pending[key]
 
     def read(self, method):
         if method not in (1001, 1002):
@@ -274,7 +300,8 @@ class Session:
     def identity(self):
         info = self.attributes
         model = info.get('machine_model') or obj(info.get('machine_info')).get('machine_model')
-        version = info.get('firmware_version') or info.get('version') or obj(info.get('machine_info')).get('firmware_version')
+        version = (info.get('firmware_version') or info.get('version') or obj(info.get('machine_info')).get('firmware_version')
+                   or obj(info.get('software_version')).get('ota_version'))
         return (model if isinstance(model, str) and len(model) <= 100 else None,
                 version if isinstance(version, str) and re.fullmatch(r'[vV]?[0-9]+(?:\.[0-9]+){1,4}', version)
                 and version not in (self.code, self.serial, self.host) else None)

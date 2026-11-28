@@ -54,19 +54,20 @@ def normalize(delta):
 def classify(raw):
     machine = obj(raw.get('machine_status'))
     main, sub = machine.get('status'), machine.get('sub_status')
-    state = obj(raw.get('print_status')).get('state')
-    faults = machine.get('exception_status', [])
-    if (isinstance(faults, list) and faults) or main == 14 or state == 'error':
+    state = obj(raw.get('print_status')).get('state', '')
+    faults = machine.get('exception_status')
+    if type(main) != int or main not in range(16) or (faults is not None and not isinstance(faults, list)):
+        return 'UNKNOWN'
+    if faults or main == 14 or state == 'error':
         return 'ERROR'
-    if (type(main) != int or type(sub) != int or state not in PRINT_STATES
-            or not isinstance(faults, list)):
+    if state not in PRINT_STATES:
         return 'UNKNOWN'
     if main in BUSY:
-        return 'BUSY' if sub == 0 else 'UNKNOWN'
-    if main == 1 and sub == 0:
+        return 'BUSY'
+    if main == 1:
         return {'standby': 'IDLE', '': 'IDLE', 'complete': 'FINISHED',
                 'cancelled': 'CANCELLED'}.get(state, 'UNKNOWN')
-    if main != 2 or sub not in PREPARING | {0, 2501, 2502, 2505, 2401, 2402, 2075, 2077, 2503, 2504}:
+    if type(sub) != int or sub not in PREPARING | {0, 2501, 2502, 2505, 2401, 2402, 2075, 2077, 2503, 2504}:
         return 'UNKNOWN'
     if state == 'cancelled' or sub == 2504:
         return 'CANCELLED'

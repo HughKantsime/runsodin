@@ -216,3 +216,129 @@ def test_registration_reply_timeout_never_requests_attributes(broker, monkeypatc
     with pytest.raises(adapter.Refusal, match='did not answer'):
         broker.session().open()
     assert not broker.methods() and broker.now < 5
+
+
+@pytest.mark.parametrize('main,sub,job,faults,expected', [
+    (1, 2075, {'state': 'complete'}, [], 'FINISHED'),
+    (1, 2502, {'state': 'cancelled'}, [], 'CANCELLED'),
+    (1, 2075, {'state': 'standby'}, [], 'IDLE'),
+    (1, 2075, {'state': ''}, [], 'IDLE'),
+    (1, None, {}, None, 'IDLE'),
+    (5, 2901, {}, [], 'BUSY'),
+    (3, 1152, {'state': 'printing'}, [], 'BUSY'),
+    (2, 2075, {}, None, 'PRINTING'),
+    (2, 2075, {}, 'bad', 'UNKNOWN'),
+    (2, 9999, {}, [], 'UNKNOWN'),
+    (99, 2075, {}, [], 'UNKNOWN'),
+    (99, 2075, {'state': 'error'}, [109], 'UNKNOWN'),
+    (2, 2075, {'state': 'error'}, {}, 'UNKNOWN'),
+])
+def test_classify_merged_status(main, sub, job, faults, expected):
+    raw = {'machine_status': {'status': main, 'sub_status': sub, 'exception_status': faults},
+           'print_status': job}
+    assert parser.classify(raw) == expected
+
+
+def test_printing_with_no_print_state_or_exception_status():
+    assert parser.classify({'machine_status': {'status': 2, 'sub_status': 2075}}) == 'PRINTING'
+
+
+def test_job_ends_without_repeating_sub_status():
+    raw = status(2, 2075)
+    parser.merge(raw, {'machine_status': {'status': 1}, 'print_status': {'state': 'complete'}})
+    assert parser.classify(raw) == 'FINISHED'
+
+
+def test_single_gap_followed_by_in_order_delta_requires_full_read(broker):
+    session = broker.session()
+    session.open()
+    for ident in (1, 100, 101):
+        session.receive(session.status_topic, json.dumps({
+            'id': ident, 'method': 6000, 'result': {'extruder': {'temperature': ident}}}))
+    assert session.refresh and session.raw['extruder']['temperature'] == 1
+    session.poll()
+    assert broker.methods() == [1001, 1002, 1002]
+    assert session.raw['extruder']['temperature'] == 22
+
+
+@pytest.mark.parametrize('late_refusal', [False, True])
+def test_resume_gap_uses_spaced_full_read_and_keeps_command_reply(broker, late_refusal):
+    session = broker.session()
+    session.open()
+    session.receive(session.status_topic, json.dumps({'id': 1, 'method': 6000, 'result': status(2, 2502)}))
+    broker.ignored.add(1023)
+    def command():
+        broker.message(session.status_topic, {'id': 8, 'method': 6000, 'result': {}})
+        if late_refusal:
+            broker.message(session.reply_topic, {'id': session.sequence, 'method': 1023,
+                                                'result': {'error_code': 1010}}, delay=2.25)
+    broker.on_command = command
+    broker.full['machine_status'].update(status=2, sub_status=2075)
+    broker.full['print_status']['state'] = 'printing'
+    if late_refusal:
+        with pytest.raises(adapter.Refusal, match='not printing'):
+            session.control('resume')
+    else:
+        session.control('resume')
+    assert broker.methods() == [1001, 1002, 1023, 1002]
+    times = [t for t, _, packet in broker.sent if 'method' in packet]
+    assert all(b - a >= adapter.SPACING for a, b in zip(times, times[1:]))
+
+
+@pytest.mark.parametrize('grants,ok', [([0, 1, 0], True), ([1, 128, 0], False)])
+def test_suback_grants(broker, grants, ok):
+    session = broker.session()
+    session.sub_mid = 7
+    session._subscribed(None, None, 7, grants, None)
+    assert session.subscribed is ok
+
+
+@pytest.mark.parametrize('version,expected', [('02.01.00.00', '02.01.00.00'), ('unvalidated', None)])
+def test_ota_version_in_attributes(broker, version, expected):
+    broker.attrs = {'software_version': {'ota_version': version}}
+    session = broker.session()
+    session.open(probe=True)
+    assert session.identity()[1] == expected
+
+
+def test_paho_private_transport_contract(monkeypatch):
+    from inspect import signature
+    client = adapter._Client(adapter.mqtt.CallbackAPIVersion.VERSION2)
+    for method, args in [('_get_proxy', (client,)), ('_sock_recv', (client, 1))]:
+        signature(getattr(adapter.mqtt.Client, method)).bind(*args)
+    assert client._in_packet['remaining_length'] == 0
+    assert client._get_proxy() is None
+    monkeypatch.setattr(adapter.mqtt.Client, '_sock_recv', lambda self, size: b'x')
+    assert client._sock_recv(1) == b'x'
+    client._in_packet['remaining_length'] = adapter.LIMIT + 513
+    with pytest.raises(OSError, match='too large'):
+        client._sock_recv(1)
+
+
+def test_pong_does_not_authorize_control_from_stale_status(broker):
+    broker.full.update(status(2, 2075))
+    session = broker.session()
+    session.open()
+    for _ in range(84):
+        session.poll()  # 21 s of PONGs, no status
+    with pytest.raises(adapter.Refusal, match='current printer state'):
+        session.control('pause')
+    assert 1021 not in broker.methods()
+    session.read(1002)
+    session.control('pause')
+    assert broker.methods().count(1021) == 1
+
+
+def test_resume_gap_with_unanswered_read_preserves_the_printer_refusal(broker):
+    session = broker.session()
+    session.open()
+    session.receive(session.status_topic, json.dumps({'id': 1, 'method': 6000, 'result': status(2, 2502)}))
+    broker.ignored.update({1002, 1023})
+    def refuse_during_read():
+        broker.message(session.status_topic, {'id': 8, 'method': 6000, 'result': {}})
+        broker.message(session.reply_topic, {'id': session.sequence, 'method': 1023,
+                                            'result': {'error_code': 1010}}, delay=2.5)
+    broker.on_command = refuse_during_read
+    with pytest.raises(adapter.Refusal, match='not printing'):
+        session.control('resume')
+    assert broker.methods() == [1001, 1002, 1023, 1002]

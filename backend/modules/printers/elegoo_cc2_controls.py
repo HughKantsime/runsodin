@@ -10,7 +10,7 @@ from sqlalchemy import text
 
 from core.db import live_engine as engine
 from core.license_monitor import connection_fingerprint
-from modules.printers.adapters.elegoo_cc2 import RESUME_WAIT, Refusal, UNCONFIRMED
+from modules.printers.adapters.elegoo_cc2 import RESUME_WAIT, STATUS_MAX_AGE, Refusal, UNCONFIRMED
 from modules.printers.elegoo_cc2_store import get, put
 from modules.printers.support_levels import experimental_enabled
 
@@ -41,7 +41,7 @@ def send(pid, host, encrypted_key, action):
     with engine.begin() as conn:
         authorize(conn, pid, fingerprint)
         live = get(conn, f'cc2_live:{pid}')
-        if not live.get('session') or live.get('fingerprint') != fingerprint or time.time() - live['at'] > 20:
+        if not live.get('session') or live.get('fingerprint') != fingerprint or time.time() - live['at'] > STATUS_MAX_AGE:
             raise Refusal(OFFLINE)
         existing = get(conn, command)
         if existing.get('phase') in ('pending', 'claimed') and existing['expires'] > time.time():

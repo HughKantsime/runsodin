@@ -7,6 +7,7 @@ import uuid
 from sqlalchemy import text
 
 from core.db import live_engine as engine
+from core.models import SystemConfig
 
 
 def get(conn, key):
@@ -21,12 +22,15 @@ def put(conn, key, value):
 
 
 class RequestSlot:
+    LEASE_SECONDS = 4
+
     def __init__(self, address):
         # The IP is already pinned. Aliases of the same broker share the slot.
         self.key = 'cc2_wire:' + hashlib.sha256(address.encode()).hexdigest()
         self.owner = uuid.uuid4().hex
+        self.until = 0
 
-    def acquire(self, timeout):
+    def acquire(self):
         with engine.begin() as conn:
             conn.execute(text("INSERT INTO system_config (key,value) VALUES (:key,'{}') ON CONFLICT(key) DO NOTHING"),
                          {'key': self.key})
@@ -38,10 +42,29 @@ class RequestSlot:
             previous = get(conn, self.key)
             if previous.get('until', 0) > now:
                 return False
-            put(conn, self.key, {'owner': self.owner, 'until': now + timeout + 5})
+            self.until = now + self.LEASE_SECONDS
+            put(conn, self.key, {'owner': self.owner, 'until': self.until})
             return True
 
+    def renew(self):
+        now = time.time()
+        if self.until - now > self.LEASE_SECONDS / 2:
+            return True
+        if now >= self.until:
+            return False
+        until = now + self.LEASE_SECONDS
+        slots = SystemConfig.__table__
+        with engine.begin() as conn:
+            renewed = conn.execute(slots.update().where(
+                slots.c.key == self.key, slots.c.value['owner'].as_string() == self.owner,
+            ).values(value={'owner': self.owner, 'until': until}))
+        if renewed.rowcount:
+            self.until = until
+            return True
+        return False
+
     def release(self, spacing):
+        self.until = 0
         with engine.begin() as conn:
             conn.execute(text('UPDATE system_config SET key=key WHERE key=:key'), {'key': self.key})
             if get(conn, self.key).get('owner') == self.owner:

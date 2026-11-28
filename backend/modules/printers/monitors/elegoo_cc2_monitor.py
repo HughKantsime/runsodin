@@ -22,13 +22,17 @@ from modules.printers.parsing.elegoo_cc2 import diagnostics, fault_list, obj, te
 
 log = logging.getLogger(__name__)
 ACTIVE = ('PRINTING', 'PAUSED', 'RESUMING', 'STOPPING')
+TERMINAL = ('FINISHED', 'CANCELLED', 'ERROR')
 DISPLAY_STATE = {'RESUMING': 'RUNNING', 'PRINTING': 'RUNNING', 'PAUSED': 'PAUSE',
                  'FINISHED': 'FINISH', 'ERROR': 'FAILED'}
 
 
-def sync_slots(conn, pid, raw):
+def sync_slots(conn, pid, raw, known):
     from core.interfaces.inventory_moves import inventory_moves
     slots = list(trays(raw))
+    detached = obj(raw.get('canvas_info')).get('canvas_list') == []
+    if detached:
+        slots = [(index, {'status': 0}) for index in known]
     empty = [index for index, tray in slots if tray['status'] == 0]
     if empty:
         inventory_moves().observe_empty_slots(conn, pid, empty)
@@ -41,12 +45,13 @@ def sync_slots(conn, pid, raw):
             'color': color if loaded and isinstance(color, str) and re.fullmatch('#[a-fA-F0-9]{6}', color) else None}
         changed = conn.execute(text('UPDATE filament_slots SET filament_type=:material,color=:name,color_hex=:color '
                                     'WHERE printer_id=:pid AND slot_number=:slot'), data)
-        if not changed.rowcount:
+        if not changed.rowcount and not detached:
             conn.execute(text('INSERT INTO filament_slots (printer_id,slot_number,filament_type,color,color_hex) '
                               'VALUES (:pid,:slot,:material,:name,:color)'), data)
-    if slots:
+    if slots and not detached:
         conn.execute(text('UPDATE printers SET slot_count=:n WHERE id=:pid'),
                      {'pid': pid, 'n': max(index for index, _ in slots)})
+    return [] if detached else sorted(set(known).union(index for index, _ in slots))
 
 
 class Monitor(threading.Thread):
@@ -56,6 +61,7 @@ class Monitor(threading.Thread):
         self.fingerprint = connection_fingerprint(host, encrypted_key)
         self.shutdown = threading.Event()
         self.previous = self.job = self.filename = self.last_canvas = None
+        self.observed_session = self.canvas_slots = None
         self.displayed = None
         self.last_write = self.last_sample = float('-inf')
         self.observations = ObservationPublisher()
@@ -72,16 +78,26 @@ class Monitor(threading.Thread):
         uid = job.get('uuid') if isinstance(job.get('uuid'), str) else None
         if state == 'UNKNOWN':
             return
+        first_look = self.observed_session != self.session.client_id
+        if state in ACTIVE or state in TERMINAL or state == 'IDLE':
+            self.observed_session = self.session.client_id
+        recover_idle = first_look and state == 'IDLE'
         if state in ACTIVE and self.job and uid and uid != self.job:
             events.on_print_cancelled(self.pid, self.filename)
             self.previous = None
-        if state != self.previous:
+        if state != self.previous or recover_idle:
             if state != 'PAUSED':
                 close_pause_episode(self.pid)
             if state in ACTIVE and self.previous not in ACTIVE:
                 events.on_print_start(self.pid, name or 'Unknown', data['total_layers'],
                                       observed_elapsed=continuing_print_limit(data['elapsed_seconds'], first_look=self.previous is None),
                                       physical_job_id=f'cc2_{uid}' if uid else None)
+            different_job = self.job and uid and self.job != uid
+            if (recover_idle or (state in TERMINAL and uid)) and events.reconcile_unconfirmed_end(
+                    self.pid, f'cc2_{uid}' if uid else None, unknown=recover_idle or different_job):
+                self.previous = state
+                self.filename = self.job = None
+                return
             if state == 'PAUSED':
                 events.on_print_paused(self.pid, name)
             elif state in ('PRINTING', 'RESUMING') and self.previous == 'PAUSED':
@@ -94,14 +110,16 @@ class Monitor(threading.Thread):
                 events.on_print_failed(self.pid, name or self.filename, ', '.join(f['message'] for f in faults) or 'Printer error')
             self.previous = state
         if state in ACTIVE:
+            if uid and not self.job:
+                events.remember_physical_job_id(self.pid, f'cc2_{uid}')
             self.filename, self.job = name or self.filename, uid or self.job
-        elif state in ('FINISHED', 'CANCELLED', 'ERROR'):
+        elif state in TERMINAL:
             self.filename = self.job = None
 
     def observe(self, raw):
         data = telemetry(raw)
         state, faults = data['state'], fault_list(raw)
-        changed = self.displayed != state
+        changed = self.displayed != state or raw.get('canvas_info') != self.last_canvas
         self.lifecycle(state, obj(raw.get('print_status')), data, faults)
         codes = {fault['code'] for fault in faults}
         for fault in faults:
@@ -129,8 +147,14 @@ class Monitor(threading.Thread):
             if sample:
                 conn.execute(text('INSERT INTO printer_telemetry (printer_id,bed_temp,bed_target,nozzle_temp,nozzle_target) '
                                   'VALUES (:printer_id,:bed_temp,:bed_target,:nozzle_temp,:nozzle_target)'), reading)
+            positions = self.canvas_slots
+            if positions is None:
+                previous = controls.get(conn, f'cc2_live:{self.pid}')
+                # Older snapshots already identify previously observed tray positions.
+                old_canvas = obj(previous.get('status')).get('canvas_info')
+                positions = previous.get('canvas_slots', [t['slot'] for t in obj(old_canvas).get('trays', [])])
             if canvas and canvas != self.last_canvas:
-                sync_slots(conn, self.pid, raw)
+                positions = sync_slots(conn, self.pid, raw, positions)
             from core.printer_display_facts import cache_key
             created = conn.execute(text('SELECT created_at FROM printers WHERE id=:id'), {'id': self.pid}).scalar()
             controls.put(conn, cache_key(self.pid), {
@@ -138,8 +162,8 @@ class Monitor(threading.Thread):
                 'facts': {'chamber_temp': {'value': data['chamber_temp'], 'at': time.time()}}})
             controls.put(conn, f'cc2_live:{self.pid}', {
                 'session': self.session.client_id, 'at': time.time(), 'fingerprint': self.fingerprint,
-                'state': display, 'firmware': self.session.identity()[1], 'status': diagnostics(raw)})
-        self.last_canvas = canvas
+                'canvas_slots': positions, 'state': display, 'firmware': self.session.identity()[1], 'status': diagnostics(raw)})
+        self.last_canvas, self.canvas_slots = canvas, positions
         if sample:
             self.last_sample = now
         self.last_write = now
@@ -187,8 +211,6 @@ class Monitor(threading.Thread):
                     if now >= next_control:
                         controls.deliver(self.pid, session, self.fingerprint)
                         next_control = now + .5
-                    if now - self.last_write >= 10 and not session.refresh:
-                        self.observe(session.raw)
             except Refusal as exc:
                 message = str(exc)
             except Exception:

@@ -162,11 +162,147 @@ def test_probe_and_monitor_share_one_request_slot(farm, monkeypatch):
     clock = [100.]
     monkeypatch.setattr(module, 'time', SimpleNamespace(time=lambda: clock[0]))
     monitor_slot, probe_slot = (module.RequestSlot('192.0.2.17') for _ in range(2))
-    assert monitor_slot.acquire(3) and not probe_slot.acquire(3)
+    assert monitor_slot.acquire() and not probe_slot.acquire()
     monitor_slot.release(2)
     clock[0] += 1.99
-    assert not probe_slot.acquire(3)
+    assert not probe_slot.acquire()
     clock[0] += .02
-    assert probe_slot.acquire(3)
+    assert probe_slot.acquire()
     monitor_slot.release(2)  # A late release cannot remove another owner's lease.
-    assert not monitor_slot.acquire(3)
+    assert not monitor_slot.acquire()
+
+
+@pytest.mark.parametrize('new_process', [True, False])
+@pytest.mark.parametrize('state', ['complete', 'cancelled', 'error', 'standby'])
+def test_reconnect_closes_unconfirmed_job_without_an_outcome(farm, new_process, state):
+    from core.restart_questions import ENDED_UNKNOWN
+    from modules.notifications import job_events
+    db, broker, worker = farm
+    thread = worker()
+    thread.session.open()
+    thread.session.close()
+    if new_process:
+        job_events._active_print_jobs.clear()
+        thread = worker()
+    broker.full['machine_status'].update(status=1, sub_status=0)
+    # Same filename, different physical print. IDLE alone also has no outcome.
+    broker.full['print_status'].update(uuid='other-job' if state != 'standby' else 'sample-job', state=state)
+    thread.session.open()
+    row = db.execute(text('SELECT status,ended_at,error_code FROM print_jobs WHERE printer_id=9')).one()
+    assert row == ('cancelled', None, ENDED_UNKNOWN)
+    assert 9 not in job_events._active_print_jobs
+    identifier = db.execute(text('SELECT id FROM print_jobs WHERE printer_id=9')).scalar_one()
+    record = controls.get(db, f'restart_print:{identifier}')
+    assert record['reported_result'] == 'unknown'
+    assert record['duration_verified'] is False and record['usage_verified'] is False
+
+
+def test_silent_session_does_not_resample_cached_telemetry(farm, monkeypatch):
+    from types import SimpleNamespace
+    db, broker, worker = farm
+    thread = worker()
+    monkeypatch.setattr(monitor, 'Session', lambda *a, **kw: broker.session(**kw))
+    monkeypatch.setattr(monitor, 'time', SimpleNamespace(monotonic=lambda: broker.now, time=lambda: broker.now))
+    monkeypatch.setattr(thread.shutdown, 'is_set', lambda: broker.now > 70)
+    monkeypatch.setattr('modules.printers.route_utils.sync_go2rtc_config_raw', lambda: None)
+    thread.run()
+    assert db.execute(text('SELECT count(*) FROM printer_telemetry WHERE printer_id=9')).scalar_one() == 1
+    assert db.execute(text("SELECT count(*) FROM ws_events WHERE event_type='printer_telemetry'")).scalar_one() == 1
+
+
+def test_full_status_with_detached_canvas_clears_observed_slots_after_restart(farm):
+    db, broker, worker = farm
+    broker.full['canvas_info'] = {'canvas_list': [{'canvas_id': 0, 'tray_list': [
+        {'tray_id': 1, 'status': 2, 'filament_type': 'PETG', 'filament_color': '#0055AA',
+         'filament_name': 'Blue'}]}]}
+    worker().session.open()
+    # Simulate a pre-upgrade monitor snapshot, then a full read without Canvas data.
+    live = controls.get(db, 'cc2_live:9')
+    live.pop('canvas_slots', None)
+    controls.put(db, 'cc2_live:9', live)
+    db.execute(text("INSERT INTO filament_slots (printer_id,slot_number,filament_type) VALUES (9,7,'PLA')"))
+    db.commit()
+    del broker.full['canvas_info']
+    worker().session.open()
+    assert db.execute(text('SELECT filament_type FROM filament_slots WHERE printer_id=9 AND slot_number=2')).scalar_one() == 'PETG'
+    broker.full['canvas_info'] = {'canvas_list': []}
+    worker().session.open()
+    row = db.execute(text('SELECT filament_type,color,color_hex FROM filament_slots '
+                          'WHERE printer_id=9 AND slot_number=2')).first()
+    assert row is None or row == ('empty', None, None)
+    assert db.execute(text('SELECT filament_type FROM filament_slots WHERE printer_id=9 AND slot_number=7')).scalar_one() == 'PLA'
+
+
+def test_abandoned_resume_slot_expires_while_live_owner_can_renew(farm, monkeypatch):
+    from types import SimpleNamespace
+    from modules.printers import elegoo_cc2_store as store
+    clock = [100.]
+    monkeypatch.setattr(store, 'time', SimpleNamespace(time=lambda: clock[0]))
+    owner, replacement = (store.RequestSlot('192.0.2.17') for _ in range(2))
+    assert owner.acquire()
+    for _ in range(10):
+        clock[0] += 2
+        assert owner.renew() and not replacement.acquire()
+    clock[0] += 4
+    assert replacement.acquire()
+    assert not owner.renew()
+    owner.release(2)
+    assert not owner.acquire()
+
+
+def test_session_renews_wire_slot_until_resume_is_confirmed(farm, monkeypatch):
+    from types import SimpleNamespace
+    from modules.printers import elegoo_cc2_store as store
+    _, broker, worker = farm
+    monkeypatch.setattr(store, 'time', SimpleNamespace(time=lambda: broker.now))
+    broker.full['machine_status']['sub_status'] = 2502
+    broker.full['print_status']['state'] = 'paused'
+    session = worker().session
+    session.slot_factory = store.RequestSlot
+    session.open()
+    probe = store.RequestSlot('192.0.2.17')
+    attempts = []
+    def while_resuming():
+        broker.queue(lambda: attempts.append(probe.acquire()), delay=100)
+        broker.message(session.status_topic, {'id': 1, 'method': 6000, 'result': {
+            'machine_status': {'sub_status': 2401}}}, delay=122)
+    broker.on_command = while_resuming
+    session.control('resume')
+    assert attempts == [False]
+    assert broker.methods() == [1001, 1002, 1023]
+    assert not probe.acquire()
+    broker.now += 2
+    assert probe.acquire()
+
+
+@pytest.mark.parametrize('new_process', [False, True])
+def test_job_id_learned_after_start_also_fences_the_terminal_report(farm, new_process):
+    from core.restart_questions import ENDED_UNKNOWN
+    db, broker, worker = farm
+    del broker.full['print_status']['uuid']
+    thread = worker()
+    thread.session.open()
+    thread.session.receive(thread.session.status_topic, json.dumps({
+        'id': 1, 'method': 6000, 'result': {'print_status': {'uuid': 'first-job'}}}))
+    thread.session.close()
+    if new_process:
+        from modules.notifications import job_events
+        job_events._active_print_jobs.clear()
+        thread = worker()
+    broker.full['machine_status'].update(status=1, sub_status=0)
+    broker.full['print_status'].update(uuid='second-job', state='complete')
+    thread.session.open()
+    assert db.execute(text('SELECT ended_at,error_code FROM print_jobs WHERE printer_id=9')).one() == (None, ENDED_UNKNOWN)
+
+
+def test_restart_waits_through_initialization_for_idle_reconciliation(farm):
+    from core.restart_questions import ENDED_UNKNOWN
+    db, broker, worker = farm
+    worker().session.open()
+    broker.full['machine_status'].update(status=0, sub_status=0)
+    thread = worker()
+    thread.session.open()
+    assert db.execute(text('SELECT status FROM print_jobs WHERE printer_id=9')).scalar_one() == 'running'
+    thread.session.receive(thread.session.status_topic, json.dumps({'id': 1, 'method': 6000, 'result': {
+        'machine_status': {'status': 1}, 'print_status': {'state': 'standby'}}}))
+    assert db.execute(text('SELECT ended_at,error_code FROM print_jobs WHERE printer_id=9')).one() == (None, ENDED_UNKNOWN)
