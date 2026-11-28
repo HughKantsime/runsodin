@@ -171,7 +171,8 @@ def test_push_copy_truncation_and_allowlisted_payload(alert_db, devices):
     message = 'detail ' * 50
     send(alert_db, 'orm', message=message)
     payload = devices.send_push_result.call_args.kwargs
-    assert payload['title'].endswith(': print needs attention')
+    assert payload['title'].endswith(' needs attention')
+    assert 'print' not in payload['title'].lower()
     assert payload['body'] == message[:180]
     assert set(payload['data']) == {'odin_event', 'alert_type', 'severity', 'printer_id'}
 

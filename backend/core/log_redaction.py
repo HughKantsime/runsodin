@@ -23,7 +23,8 @@ REDACTED = "[REDACTED]"
 
 _SECRET_PARAMS = ("token", "access_token", "api_key", "apikey", "key", "ws_token", "oidc_code", "code", "state",
                   "nonce", "password", "pwd", "passwd", "access_code", "refresh_token", "id_token", "client_secret",
-                  "private_key", "sign", "deviceId", "devicecrt", "devicepk")
+                  "private_key", "sign", "sig", "signature", "secret", "auth", "webhook_secret",
+                  "deviceId", "devicecrt", "devicepk")
 # Credential-bearing query parameters, in a URL or a logged request line.
 _QUERY_SECRET = re.compile(r"(?i)([?&](?:" + "|".join(_SECRET_PARAMS) + r")=)[^&\s\"'#]+")
 # The same parameters URL-encoded inside another value (?next=%2Fcb%3Fcode%3D...):
@@ -74,8 +75,9 @@ _HTTP_REQUEST_URL = re.compile(
 )
 _TELEGRAM_BOT_PATH = re.compile(r"(?i)(?<![\w.-])(api\.telegram\.org(?::[0-9]++)?/(?:file/)?bot)[^/\s?#\"'<>]+")
 _WEBHOOK_PATH = re.compile(
-    r"(?i)(https?://hooks\.slack(?:-gov)?\.com/services/|"
-    r"https?://[^\s/?#\"'<>]+/(?:[^\s/?#\"'<>]+/)*?(?:web)?hooks?/)[^\s?#\"'<>]+"
+    r"(?i)(https?://hooks\.slack(?:-gov)?\.com/(?:services|workflows|triggers)/|"
+    r"https?://[^\s/?#\"'<>]++/(?:[^\s/?#\"'<>]++/)*?(?:incoming-)?(?:web)?hooks?(?:b2)?/|"
+    r"https?://[^\s/?#\"'<>]++\.logic\.azure\.com(?::[0-9]++)?/workflows/)[^\s\"'<>]++"
 )
 
 

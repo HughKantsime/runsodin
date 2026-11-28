@@ -102,11 +102,13 @@ def _deliver_digest_email(session, smtp_config, user_id, alerts, window_end):
     if not user_row or not user_row[0]:
         return False
 
+    from core.branding_name import email_brand_name
     from modules.notifications.quiet_hours import format_digest_html
 
-    html = format_digest_html(alerts)
+    brand_name = email_brand_name(session)
+    html = format_digest_html(alerts, app_name=brand_name)
     subject = (
-        f"O.D.I.N. Quiet Hours Digest — {len(alerts)} alert"
+        f"{brand_name} Quiet Hours Digest — {len(alerts)} alert"
         f"{'s' if len(alerts) != 1 else ''} "
         f"(window ended {window_end.strftime('%Y-%m-%d %H:%M UTC')})"
     )

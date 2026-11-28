@@ -20,8 +20,13 @@ def _merge(old, new):
     return {**old, **{key: value for key, value in new.items() if value is not None}}
 
 
+def _valid_rack_mask_and_ids(mask, ids):
+    return (type(mask) is int and mask > 0 and bool(ids)
+            and all(type(i) is int and 16 <= i <= 24 for i in ids))
+
+
 def _complete_rack_ids(mask, rows, ids, mounted):
-    if type(mask) is not int or mask <= 0 or not ids or max(ids) > 24:
+    if not _valid_rack_mask_and_ids(mask, ids):
         return set()
     if mounted is not None:
         # The mounted tool occupies bit 0 in place of its rack bit.
@@ -50,7 +55,7 @@ def observe(monitor, packet, status, runtime):
         rack_rows = rack_nozzle_ids(info)
     ids = _complete_rack_ids(mask, info, rack_rows, mounted)
     # Without a known model, rack-only reports cannot establish the absence of a fixed nozzle.
-    rack_only_mask = bool(rack_rows) and type(mask) is int and mask >= 0 and (bool(ids) or not (mask & 3))
+    rack_only_mask = _valid_rack_mask_and_ids(mask, rack_rows) and (bool(ids) or not (mask & 3))
     stored_models = getattr(monitor, '_stored_models', None)
     stored_rack = getattr(monitor, '_rack_rows_stored', False)
     ams = packet.get('ams')
@@ -138,7 +143,10 @@ def persist(conn, monitor, *, first_rack=None):
     row = conn.execute('SELECT installed_nozzles,machine_type,model,slot_count FROM printers WHERE id=?', (monitor.printer_id,)).fetchone()
     if not row:
         return {}
-    stored = json.loads(row[0]) if isinstance(row[0], str) else row[0]
+    try:
+        stored = json.loads(row[0]) if isinstance(row[0], str) else row[0]
+    except ValueError:
+        stored = None
     identified = rack_model_identity(getattr(monitor, '_reported_model', None), monitor._state.get('printer_type'),
                                      row[1], row[2])
     if identified is False:
@@ -149,7 +157,14 @@ def persist(conn, monitor, *, first_rack=None):
         return readings
     rack = identified if identified is not None else (stored_rack if first_rack is None else bool(first_rack))
     dual = bambu_nozzle_count(row[1] or row[2]) == 2
-    merged = {_key(item): item for item in stored or [] if (item.get('side') == 'rack') == rack}
+    stored_items = stored if isinstance(stored, list) else []
+    merged = {}
+    for item in stored_items:
+        if not isinstance(item, dict) or (item.get('side') == 'rack') != rack:
+            continue
+        key = item.get('nozzle_id') if item.get('side') == 'rack' else item.get('extruder')
+        if key is not None:
+            merged[key] = item
     for key, new in pending.items():
         if (new['side'] == 'rack') != rack or (dual and new['side'] == 'single'):
             continue

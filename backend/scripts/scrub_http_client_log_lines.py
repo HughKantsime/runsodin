@@ -21,25 +21,49 @@ def _open_log(path, flags):
 
 def _scrub_file(path: Path) -> int:
     with open(path, "rb", opener=_open_log) as source:
-        mode = os.fstat(source.fileno()).st_mode
-        if not stat.S_ISREG(mode) or not any(_redact(line) != line for line in source):
+        fd = source.fileno()
+        mode = os.fstat(fd).st_mode
+        if not stat.S_ISREG(mode):
             return 0
 
-        source.seek(0)
         changed = 0
-        tmp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+        tmp = None
+        tmp_path = None
+        prefix_end = 0
         try:
-            with tmp:
-                for line in source:
-                    clean = _redact(line)
+            for line in source:
+                clean = _redact(line)
+                if clean != line:
+                    if tmp is None:
+                        tmp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+                        tmp_path = Path(tmp.name)
+                        offset = 0
+                        while offset < prefix_end:
+                            chunk = os.pread(fd, min(65536, prefix_end - offset), offset)
+                            if not chunk:
+                                break
+                            tmp.write(chunk)
+                            offset += len(chunk)
+                    changed += 1
+                elif tmp is None:
+                    prefix_end += len(line)
+                if tmp is not None:
                     tmp.write(clean)
-                    changed += clean != line
-                tmp.flush()
-                os.fchmod(tmp.fileno(), stat.S_IMODE(mode))
-                os.fsync(tmp.fileno())
-            os.replace(tmp.name, path)
+            if tmp is None:
+                return 0
+            tmp.flush()
+            os.fchmod(tmp.fileno(), stat.S_IMODE(mode))
+            os.fsync(tmp.fileno())
+            tmp.close()
+            os.replace(tmp_path, path)
         finally:
-            Path(tmp.name).unlink(missing_ok=True)
+            if tmp is not None:
+                try:
+                    tmp.close()
+                except Exception:
+                    pass
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
         return changed
 
 

@@ -56,3 +56,33 @@ it('shows the accepted dispatch colour warning', async () => {
   await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Start accepted. Waiting for printer progress. ' + warning.message))
   client.clear()
 })
+
+it('uses position in the ams_mapping_required hint for an H3C rack printer and slot elsewhere', async () => {
+  const message = 'ams_mapping_required: Choose a position for each H3C filament.'
+  vi.mocked(jobs.dispatch).mockResolvedValue({confirmation: 'unconfirmed', status: {job_id: 53, phase: 'refused', message, retry_blocked: true, observation: null}})
+
+  const rackClient = new QueryClient()
+  rackClient.setQueryData(['job', 53], { id: 53, printer_id: 9, ams_preview: { rack_mapping: [] } })
+  const rackWrapper = ({children}:any) => <QueryClientProvider client={rackClient}>{children}</QueryClientProvider>
+  const rackHook = renderHook(() => useJobMutations(), {wrapper: rackWrapper})
+  act(() => rackHook.result.current.dispatchJob.mutate(53))
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
+    'Choose a position for each H3C filament. To fix it: open the job with the pencil button and choose a filament position for each colour.',
+    { duration: 15000 }
+  ))
+  rackClient.clear()
+
+  vi.clearAllMocks()
+  const nonRackClient = new QueryClient()
+  nonRackClient.setQueryData(['jobs', 'list'], { pages: [{ items: [{ id: 54, printer_id: 10 }] }] })
+  nonRackClient.setQueryData(['printers'], [{ id: 10, api_type: 'bambu', model: 'X1C' }])
+  vi.mocked(jobs.dispatch).mockResolvedValue({confirmation: 'unconfirmed', status: {job_id: 54, phase: 'refused', message: 'ams_mapping_required: Choose a tray for each filament.', retry_blocked: true, observation: null}})
+  const nonRackWrapper = ({children}:any) => <QueryClientProvider client={nonRackClient}>{children}</QueryClientProvider>
+  const nonRackHook = renderHook(() => useJobMutations(), {wrapper: nonRackWrapper})
+  act(() => nonRackHook.result.current.dispatchJob.mutate(54))
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
+    'Choose a tray for each filament. To fix it: open the job with the pencil button and choose a filament slot for each colour.',
+    { duration: 15000 }
+  ))
+  nonRackClient.clear()
+})

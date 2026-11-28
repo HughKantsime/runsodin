@@ -43,6 +43,8 @@ def capture_refusal_reason():
 
 def _http_worker(sender, creds, deadline):
     try:
+        from core.log_redaction import install_log_redaction
+        install_log_redaction()
         from modules.printers.dispatch_readiness import fresh_http_status_is_idle
         result = fresh_http_status_is_idle(creds, deadline)
         # The reader returns False both for "not idle" and for read failures it caught,
@@ -59,6 +61,8 @@ def _http_worker(sender, creds, deadline):
 
 def _bambu_worker(sender, creds, deadline):
     try:
+        from core.log_redaction import install_log_redaction
+        install_log_redaction()
         from modules.printers.dispatch_bambu_readiness import fresh_bambu_status_is_idle
         sender.send(True if fresh_bambu_status_is_idle(creds,deadline) is True else "not_ready_or_unreachable")
     except Exception as exc:
@@ -69,6 +73,8 @@ def _bambu_worker(sender, creds, deadline):
 
 def _bambu_report_worker(sender, creds, deadline):
     try:
+        from core.log_redaction import install_log_redaction
+        install_log_redaction()
         from modules.printers.dispatch_bambu_readiness import fresh_bambu_status_is_idle
         sender.send(fresh_bambu_status_is_idle(creds, deadline, return_report=True))
     except Exception:

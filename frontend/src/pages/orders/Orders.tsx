@@ -12,6 +12,7 @@ import ConfirmModal from '../../components/shared/ConfirmModal'
 import { CreateOrderModal, OrderDetailModal, ShippingModal, EditOrderModal } from '../../components/orders/OrderModals'
 import OrderTable from '../../components/orders/OrderTable'
 import { PageHeader, Button, SearchInput, StatCard, EmptyState } from '../../components/ui'
+import { ORDER_STATUSES, orderStatusLabel } from '../../utils/orderLabels'
 
 const STATUS_CLASSES = {
   pending: 'bg-status-pending/20 text-status-pending',
@@ -302,12 +303,9 @@ export default function Orders() {
           className="rounded-md px-3 py-2 bg-[var(--brand-content-bg)] border border-[var(--brand-card-border)] text-[var(--brand-text)] text-sm"
         >
           <option value="">All Statuses</option>
-          <option value="pending">Pending</option>
-          <option value="in_progress">In Progress</option>
-          <option value="partial">Partial</option>
-          <option value="fulfilled">Fulfilled</option>
-          <option value="shipped">Shipped</option>
-          <option value="cancelled">Cancelled</option>
+          {ORDER_STATUSES.map(status => (
+            <option key={status} value={status}>{orderStatusLabel(status)}</option>
+          ))}
         </select>
         {canDo('orders.create') && (
           <Button variant="primary" icon={Plus} onClick={openCreateModal}>

@@ -295,19 +295,22 @@ def send_email(user_id: int, alert_type: str, title: str, message: str,
                 return
 
             user_email = user_row[0]
+            from core.branding_name import email_brand_name
+            brand_name = email_brand_name(conn)
 
         # Build email (outside DB context — no longer need conn)
         msg = MIMEMultipart('alternative')
-        msg['Subject'] = f"🖨️ O.D.I.N.: {title}"
+        msg['Subject'] = f"🖨️ {brand_name}: {title}"
         msg['From'] = smtp_config.get("from_address", smtp_config.get("username"))
         msg['To'] = user_email
 
         # Plain text version
-        text_body = f"{title}\n\n{message}\n\n--\nO.D.I.N."
+        text_body = f"{title}\n\n{message}\n\n--\n{brand_name}"
 
         # Alert titles/messages may include user-controlled file and job names.
         html_title = escape(str(title))
         html_message = escape(str(message))
+        html_brand = escape(brand_name)
         # HTML version
         html_body = f"""
         <html>
@@ -316,7 +319,7 @@ def send_email(user_id: int, alert_type: str, title: str, message: str,
                 <h2 style="color: #3b82f6; margin-top: 0;">🖨️ {html_title}</h2>
                 <p style="color: #d0d0d0;">{html_message}</p>
                 <hr style="border: none; border-top: 1px solid #444; margin: 20px 0;">
-                <p style="color: #888; font-size: 12px;">O.D.I.N.</p>
+                <p style="color: #888; font-size: 12px;">{html_brand}</p>
             </div>
         </body>
         </html>

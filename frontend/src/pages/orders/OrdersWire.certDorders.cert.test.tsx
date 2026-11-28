@@ -88,7 +88,7 @@ describe('certD orders wire contract', () => {
   it('F09-9.1-01/02 detail shows platform, customer, reference and Product line items from backend detail', async () => {
     await mount()
     const dialog = await openDetail(rowIndex('WIRE-ETSY-1'), 'WIRE-ETSY-1')
-    expect(dialog).toHaveTextContent('Platform: etsy')
+    expect(dialog).toHaveTextContent('Platform: Etsy')
     expect(dialog).toHaveTextContent('Customer: Wire Customer')
     expect(dialog).toHaveTextContent('2x Own product')
     expect(dialog).toHaveTextContent('EUR 60.00')               // line subtotal 2 x 30

@@ -12,6 +12,8 @@ interface StatusStyle {
 
 interface StatusBadgeProps {
   status: string
+  /** Optional pre-formatted display label (used where a domain owns exact wording, e.g. order status). */
+  label?: string
   /** Preserve the exact pre-Foundry printer presentation in Classic. */
   classic?: ReactNode
   testId?: string
@@ -73,18 +75,18 @@ export function printerBadgeStatus(printer: { gcode_state?: string | null; state
   return printer.gcode_state || 'unknown'
 }
 
-export default function StatusBadge({ status, size = 'sm', variant = 'inline', classic, testId, kind }: StatusBadgeProps) {
+export default function StatusBadge({ status, label: explicitLabel, size = 'sm', variant = 'inline', classic, testId, kind }: StatusBadgeProps) {
   const foundry = useFoundry()
   if (foundry) {
     const key = normalizeStatus(status || 'unknown')
-    const [category, label] = (kind === 'job' && jobFinishedStates[key]) || foundryStates[key] || ['neutral', status.trim() || 'Unknown']
-    return <span className="foundry-status" data-status={category} data-testid={testId}>{label}</span>
+    const [category, fallbackLabel] = (kind === 'job' && jobFinishedStates[key]) || foundryStates[key] || ['neutral', status.trim() || 'Unknown']
+    return <span className="foundry-status" data-status={category} data-testid={testId}>{explicitLabel ?? fallbackLabel}</span>
   }
   if (classic !== undefined) return <>{classic}</>
 
   const key = normalizeStatus(status)
   const style = statusStyles[key] || defaultStyle
-  const label = (status || 'pending').replace(/[-_]/g, ' ')
+  const label = explicitLabel ?? (status || 'pending').replace(/[-_]/g, ' ')
   const isPrinting = key === 'printing' || key === 'running'
 
   if (variant === 'badge') {
@@ -96,7 +98,7 @@ export default function StatusBadge({ status, size = 'sm', variant = 'inline', c
         size === 'sm' ? 'text-xs' : 'text-sm'
       )}>
         <span className={clsx('w-1.5 h-1.5 rounded-full shrink-0', style.dot, isPrinting && 'animate-pulse')} />
-        <span className="capitalize font-medium">{label}</span>
+        <span className={clsx(!explicitLabel && 'capitalize', 'font-medium')}>{label}</span>
       </span>
     )
   }
@@ -108,7 +110,7 @@ export default function StatusBadge({ status, size = 'sm', variant = 'inline', c
       size === 'sm' ? 'text-xs' : 'text-sm'
     )}>
       <span className={clsx('w-1.5 h-1.5 rounded-full shrink-0', style.dot, isPrinting && 'animate-pulse')} />
-      <span className="capitalize font-medium">{label}</span>
+      <span className={clsx(!explicitLabel && 'capitalize', 'font-medium')}>{label}</span>
     </span>
   )
 }

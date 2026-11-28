@@ -19,7 +19,7 @@ test('card shows the same fields as the table row', () => {
   const card = container.querySelector('.md\\:hidden') as HTMLElement
   const row = container.querySelector('tbody tr') as HTMLElement
   const date = new Date(order.created_at).toLocaleDateString()
-  for (const text of ['ETSY-100', 'Ada', 'etsy', 'EUR 12.50', date]) {
+  for (const text of ['ETSY-100', 'Ada', 'Etsy', 'EUR 12.50', date]) {
     expect(card.textContent).toContain(text)
     expect(row.textContent).toContain(text)
   }
@@ -42,4 +42,19 @@ test('card actions get 44 px targets under 640 only; the 640+ switch is unchange
   expect(card.className).toBe('block md:hidden divide-y divide-[var(--brand-card-border)]')
   expect(card.querySelector('button[title="Edit Order"]')!.parentElement!.className).toContain('max-sm:[&_button]:min-h-11')
   expect(container.querySelector('table')!.className).toContain('hidden md:table')
+})
+
+test('shows readable platform and status labels for ebay, show_ship_later, and in_progress', () => {
+  const rows = [
+    { ...order, id: 8, order_number: 'EBAY-1', platform: 'ebay', status: 'in_progress' },
+    { ...order, id: 9, order_number: 'SHOW-1', platform: 'show_ship_later', status: 'awaiting_pickup' },
+  ]
+  const { container } = render(<OrderTable orders={rows} STATUS_CLASSES={{}} onDetail={noop} onEdit={noop} onSchedule={noop} onShip={noop} onCancel={noop} onDelete={noop} />)
+  const table = container.querySelector('tbody') as HTMLElement
+  expect(table.textContent).toContain('eBay')
+  expect(table.textContent).toContain('Show ship later')
+  expect(table.textContent).toContain('In progress')
+  expect(table.textContent).toContain('Awaiting pickup')
+  expect(table.textContent).not.toContain('show_ship_later')
+  expect(table.textContent).not.toContain('in_progress')
 })

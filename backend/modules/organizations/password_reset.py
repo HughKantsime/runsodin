@@ -97,14 +97,16 @@ def send_reset_link(db,user_id,username,email,send,*,base_url,actor_user_id=None
     db.commit()
     link=base_url+'/reset-password?'+urlencode({'token':raw})
     context='An administrator requested a password reset for your account.' if actor_user_id is not None else 'A password reset was requested for your account.'
+    from core.branding_name import email_brand_name
+    brand_name = email_brand_name(db)
     body=f'''<html><body style="font-family: Arial, sans-serif; padding: 20px;">
-    <h2>O.D.I.N. Password Reset</h2>
+    <h2>{escape(brand_name)} Password Reset</h2>
     <p>{context} <strong>{escape(username)}</strong></p>
     <p><a href="{escape(link,quote=True)}">Click here to reset your password</a></p>
     <p>This link expires in 1 hour. Your password has not changed. If you did not request this, ignore this email.</p>
     </body></html>'''
     try:
-        accepted=send(db,email,'O.D.I.N. Password Reset',body) is True
+        accepted=send(db,email,f'{brand_name} Password Reset',body) is True
     except Exception:
         accepted=False
     if not accepted:

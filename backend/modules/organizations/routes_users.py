@@ -170,20 +170,23 @@ async def create_user(user: UserCreate, current_user: dict = Depends(require_rol
         raise HTTPException(status_code=503, detail="Account creation could not be confirmed. Check the user list before retrying.") from None
 
     if user.send_welcome_email and user.email:
+        from core.branding_name import DEFAULT_APP_NAME, email_brand_name
+        brand_name = email_brand_name(db)
+        footer_brand = "O.D.I.N. — Orchestrated Dispatch &amp; Inventory Network" if brand_name == DEFAULT_APP_NAME else escape(brand_name)
         html = f"""
         <html><body style="font-family: Arial, sans-serif; padding: 20px; background: #1a1a1a; color: #e0e0e0;">
         <div style="max-width: 500px; margin: 0 auto; background: #2a2a2a; padding: 20px; border-radius: 8px;">
-            <h2 style="color: #3b82f6; margin-top: 0;">Welcome to O.D.I.N.</h2>
+            <h2 style="color: #3b82f6; margin-top: 0;">Welcome to {escape(brand_name)}</h2>
             <p>Your account has been created. Here are your login details:</p>
             <p><strong>Username:</strong> {escape(user.username)}<br>
                <strong>Temporary Password:</strong> {escape(password)}</p>
             <p>Please change your password after your first login.</p>
             <hr style="border: none; border-top: 1px solid #444; margin: 20px 0;">
-            <p style="color: #888; font-size: 12px;">O.D.I.N. — Orchestrated Dispatch &amp; Inventory Network</p>
+            <p style="color: #888; font-size: 12px;">{footer_brand}</p>
         </div></body></html>
         """
         try:
-            sent = _send_odin_email(db, user.email, "Your O.D.I.N. Account", html) is True
+            sent = _send_odin_email(db, user.email, f"Your {brand_name} Account", html) is True
         except Exception:
             sent = False
         if not sent:

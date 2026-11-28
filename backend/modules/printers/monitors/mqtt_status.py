@@ -546,7 +546,7 @@ def handle_status(self, status, generation, runtime):
 
                     # ---- AMS Filament Slot Auto-Sync ----
                     pending_ams = getattr(self, '_pending_ams_report', None)
-                    if pending_ams is not None and rack and not identity:
+                    if regular_heartbeat_due and pending_ams is not None and rack and not identity:
                         self._reset_pending_ams()
                         pending_ams = None
                     now = runtime.time.time()
