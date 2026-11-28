@@ -25,6 +25,7 @@ The send reply’s `square_writes_enabled` reports the switch state when the sen
 4. Locate the addition by receipt ID, check it, then explicitly send it if authorized. Both server and tenant activation keys must already be enabled by an interactive admin.
 5. Verify addition `state: confirmed` and read Square stock. Report the actual result. The immutable receipt/idempotency key and reservation prevent duplicate stock on retry.
 6. For an unknown outcome, check the existing addition. Do not create another receipt or send again. Reconciliation matches Square adjustment history; unresolved outcomes need human review.
+7. After 15 minutes, a signed-in administrator can review the item in Square and choose **Settle** after a completed check finds no exact match. Record what Square shows and enter a note. The statement is a record, not a verification. ODIN checks again. If the check is blocked, reconnect the original account or fix the mapping, then check again. If Square lacks the stock, enter the listed quantities and locations in Square by hand. Both settled outcomes release the baseline hold.
 
 Inspections, component counts and finished assemblies accept optional `counted_by` and `note` fields. The first saved values appear on the receipt. ODIN stores both fields as plain text. You can search for either in production history. The audit row records only whether each field was supplied.
 

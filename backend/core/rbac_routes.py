@@ -56,6 +56,9 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
     "products.square_send": [
         ("POST", "/api/products/batches/additions/{addition_id}/send"),
     ],
+    "products.square_settle": [
+        ("POST", "/api/products/batches/additions/{addition_id}/settle"),
+    ],
     "products.recipes": [
         ("POST", "/api/products/production/recipes"),
         ("POST", "/api/products/production/outside-prints/{print_job_id}/qualify-and-bind"),

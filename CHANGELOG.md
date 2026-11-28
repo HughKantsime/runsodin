@@ -4,6 +4,8 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+- Administrators can close an uncertain Square stock addition after checking its history and record what they found without sending stock again.
+
 ## [2.8.0] - 2026-11-26
 
 

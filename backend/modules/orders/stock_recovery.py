@@ -7,13 +7,19 @@ from fastapi import HTTPException
 from sqlalchemy import select, update
 from modules.orders import batch_production as batches, square_store as store
 from modules.orders import square_delivery_client as wire
+from modules.orders.stock_settlement import SETTLED, add_attribution
+
+
+class AdditionChanged(HTTPException):
+    def __init__(self):
+        super().__init__(409, 'Addition changed while checking. Reload before continuing.')
 
 
 def operation(db, owner, addition_id):
     row=db.execute(select(batches.additions).where(batches.additions.c.owner==owner,
         batches.additions.c.id==addition_id)).mappings().one_or_none()
     if row is None:raise HTTPException(404,'Stock addition not found')
-    if row['state'] not in ('prepared','unknown','confirmed','withdrawn_baseline') or type(row['attempts']) is not int or row['attempts']<0:
+    if row['state'] not in ('prepared','unknown','confirmed','withdrawn_baseline',*SETTLED) or type(row['attempts']) is not int or row['attempts']<0:
         wire.invalid()
     return dict(row)
 
@@ -61,7 +67,7 @@ def snapshot(db, owner, row, *, lock=False, enforce_barrier=True):
 def live_check(doc, row, *, reconcile=False):
     reader=wire.SquareInventoryProbe(doc['environment'],doc['token'])
     if reader.merchant()!=doc['merchant_id']:raise HTTPException(409,'Square credential belongs to a different account.')
-    locations={v['id'] for v in reader.locations(doc['merchant_id'])}
+    locations={v['id']:v['name'] for v in reader.locations(doc['merchant_id'])}
     request=wire.read_request(row['request_body'])
     for change in request['changes']:
         a=change['adjustment']
@@ -70,7 +76,7 @@ def live_check(doc, row, *, reconcile=False):
             raise HTTPException(409,'Square inventory tracking is disabled for a saved variation.')
     if not reconcile:
         reader.require_write_scope()
-    return reader.reconciled(row['request_body']) if reconcile else False
+    return (reader.reconciled(row['request_body']) if reconcile else False), locations
 
 
 def lock_snapshot(db,user,addition_id,revision):
@@ -91,6 +97,12 @@ def result(row, readiness, message, *, enabled):
         'readiness':readiness,'message':message,'square_writes_enabled':enabled,'retry_allowed':False}
 
 
+def settled_result(db, owner, row, *, enabled):
+    answer = result(row, row['state'], 'An administrator settled this addition. Do not send it again.', enabled=enabled)
+    add_attribution(db, owner, [answer])
+    return answer
+
+
 def switch_state(db, owner):
     """Read only the local switch; unreadable configuration reports disabled."""
     try:
@@ -101,31 +113,82 @@ def switch_state(db, owner):
         return False
 
 
+def reconcile_unknown(db, user, row, *, statement=None, reserved=None):
+    from modules.orders.stock_baseline import posted_outputs
+    from modules.orders.stock_settlement import record
+
+    owner = store.tenant(user)
+    doc, _, _ = snapshot(db, owner, row)
+    revision = doc['revision']
+    db.rollback()
+    matched, locations = live_check(doc, row, reconcile=True)
+    current, doc, _ = lock_snapshot(db, user, row['id'], revision)
+    if current['state'] != 'unknown' or current['request_body'] != row['request_body']:
+        raise AdditionChanged()
+    enabled = store.writes_enabled(doc)
+    items = []
+    if not matched:
+        quantities = defaultdict(int)
+        for output in posted_outputs(db, owner, current):
+            pid = output['product_id']
+            location = doc['mappings'][str(pid)]['location_id']
+            quantities[pid, output['product_name'], location] += output.get('send_quantity', output['accepted'])
+        items = [{'product': name, 'quantity': quantity, 'location': locations[location], 'location_id': location}
+                 for (_, name, location), quantity in quantities.items()]
+        if statement is None:
+            from core.education_mode import education_mode_enabled
+            available = not education_mode_enabled(db)
+            db.rollback()
+            return {**result(current, 'manual_review', 'The outcome is still unknown. Retain this receipt and review Square history; do not create another addition.', enabled=enabled),
+                    'items': items, 'settlement_available': available}
+
+    state = 'confirmed' if matched else 'settled_' + statement.outcome
+    changed = db.execute(update(batches.additions).where(
+        batches.additions.c.owner == owner, batches.additions.c.id == row['id'],
+        batches.additions.c.state == 'unknown').values(state=state)).rowcount
+    if changed != 1:
+        raise AdditionChanged()
+    metadata = {}
+    if matched:
+        message = 'Exact Square adjustment history confirms this addition. No stock was sent.'
+    else:
+        metadata = record(db, user, current, statement, reserved)
+        message = 'Your statement was recorded.'
+        if statement.outcome == 'not_applied':
+            metadata['items'] = items
+            message += ' Add the listed quantities in Square yourself.'
+    db.commit()
+    return {**result({**current, 'state': state}, state, message, enabled=enabled), **metadata}
+
+
 def check(db,user,addition_id):
     owner=store.tenant(user);row=operation(db,owner,addition_id)
+    if row['state'] in SETTLED:
+        return settled_result(db, owner, row, enabled=switch_state(db, owner))
     if row['state']=='withdrawn_baseline':return result(row,'withdrawn_baseline','Counted in baseline; permanently withdrawn, never sent.',enabled=switch_state(db,owner))
     if row['state']=='confirmed':return result(row,'confirmed','Square previously acknowledged this addition. Do not send it again.',enabled=switch_state(db,owner))
     try:
+        if row['state'] == 'unknown':
+            return reconcile_unknown(db, user, row)
         doc,_,_=snapshot(db,owner,row)
         revision=doc['revision']
         db.rollback()  # No database locks held during remote reads.
-        matched=live_check(doc,row,reconcile=row['state']=='unknown')
+        live_check(doc,row)
         preview=[]
         count_reads=[]
-        if row['state']=='prepared':
-            reader=wire.SquareInventoryProbe(doc['environment'],doc['token'])
-            locations={v['id']:v['name'] for v in reader.locations(doc['merchant_id'])}
-            for change in wire.read_request(row['request_body'])['changes']:
-                a=change['adjustment']
-                pid,mapping=next((pid,m) for pid,m in doc['mappings'].items() if
-                    m['location_id']==a['to_location_id'] and m['variation_id']==a['catalog_object_id'])
-                if a['to_location_id'] not in locations:
-                    raise HTTPException(409,'The saved Square location became unavailable during checks.')
-                count = reader.count(a['catalog_object_id'],a['to_location_id'])
-                count_reads.append((a['catalog_object_id'],a['to_location_id'],count,datetime.now(timezone.utc)))
-                preview.append({'product': store.own_product(db,owner,int(pid)).name, 'quantity': a['quantity'],
-                    'location': locations[a['to_location_id']], 'location_id': a['to_location_id'],
-                    'current_count': count['quantity']})
+        reader=wire.SquareInventoryProbe(doc['environment'],doc['token'])
+        locations={v['id']:v['name'] for v in reader.locations(doc['merchant_id'])}
+        for change in wire.read_request(row['request_body'])['changes']:
+            a=change['adjustment']
+            pid,mapping=next((pid,m) for pid,m in doc['mappings'].items() if
+                m['location_id']==a['to_location_id'] and m['variation_id']==a['catalog_object_id'])
+            if a['to_location_id'] not in locations:
+                raise HTTPException(409,'The saved Square location became unavailable during checks.')
+            count = reader.count(a['catalog_object_id'],a['to_location_id'])
+            count_reads.append((a['catalog_object_id'],a['to_location_id'],count,datetime.now(timezone.utc)))
+            preview.append({'product': store.own_product(db,owner,int(pid)).name, 'quantity': a['quantity'],
+                'location': locations[a['to_location_id']], 'location_id': a['to_location_id'],
+                'current_count': count['quantity']})
 
         current,doc,_=lock_snapshot(db,user,addition_id,revision)
         enabled=store.writes_enabled(doc)
@@ -133,18 +196,13 @@ def check(db,user,addition_id):
             db.rollback();return result(current,'confirmed','Square previously acknowledged this addition. Do not send it again.',enabled=enabled)
         if current['state']!=row['state'] or current['request_body']!=row['request_body']:
             raise HTTPException(409,'Addition changed while checking. Reload before continuing.')
-        if current['state']=='unknown':
-            if matched:
-                db.execute(update(batches.additions).where(batches.additions.c.id==addition_id,
-                    batches.additions.c.owner==owner,batches.additions.c.state=='unknown').values(state='confirmed'))
-                db.commit();current['state']='confirmed'
-                return result(current,'confirmed','Exact Square adjustment history confirms this addition. No stock was sent.',enabled=enabled)
-            db.rollback()
-            return result(current,'manual_review','The outcome is still unknown. Retain this receipt and review Square history; do not create another addition.',enabled=enabled)
         db.rollback()
         from modules.orders.stock_snapshots import best_effort
         best_effort(db.get_bind(),owner,count_reads)
         return {**result(current,'checks_passed','Account, location, mapping, tracking and write scope checks passed.',enabled=enabled), 'preview':preview}
+    except AdditionChanged:
+        db.rollback()
+        raise
     except HTTPException as exc:
         db.rollback()
         # Reader/store errors have fixed text, never upstream response bodies.
@@ -159,6 +217,8 @@ def execute_prepared(db,user,addition_id):
         raise HTTPException(503,'Square stock writes require both activation keys')
     owner=store.tenant(user);row=operation(db,owner,addition_id)
     if row['state']=='confirmed':return result(row,'confirmed','Already confirmed; no request sent.',enabled=switch_state(db,owner))
+    if row['state'] in SETTLED:
+        raise HTTPException(409, 'This addition is settled. Do not send it again.')
     if row['state']=='withdrawn_baseline':
         raise HTTPException(409,'This addition was withdrawn into a baseline and is never sent.')
     if row['state']!='prepared' or row['attempts']!=0:
@@ -192,5 +252,8 @@ def execute_prepared(db,user,addition_id):
         db.execute(update(batches.additions).where(batches.additions.c.id==addition_id,
             batches.additions.c.owner==owner,batches.additions.c.state=='unknown').values(state='confirmed'))
         db.commit()
-    return result(operation(db,owner,addition_id),'confirmed' if confirmed else 'manual_review',
+    current = operation(db, owner, addition_id)
+    if current['state'] in SETTLED:
+        return settled_result(db, owner, current, enabled=enabled)
+    return result(current,'confirmed' if confirmed else 'manual_review',
         'Square acknowledged this addition.' if confirmed else 'Outcome unknown. Use read-only reconciliation; do not resend.',enabled=enabled)

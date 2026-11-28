@@ -117,7 +117,8 @@ def test_ambiguous_history_stays_unknown(batch,monkeypatch,mutation):
     if mutation=='cursor':data['cursor']='repeated-cursor'
     http(monkeypatch,data)
     answer=batch[0].post(f"/products/production/additions/{row['id']}/check").json()
-    assert answer['state']=='unknown' and answer['readiness']=='manual_review' and answer['attempts']==1
+    assert answer['state']=='unknown' and answer['attempts']==1
+    assert answer['readiness']==('blocked' if mutation=='cursor' else 'manual_review')
 
 
 @pytest.mark.parametrize('mutation',['merchant','environment','mapping','product','body'])

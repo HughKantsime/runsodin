@@ -18,6 +18,7 @@ from core.rate_limit import limiter
 from core.models import SystemConfig
 from core.rbac import require_role, require_interactive_session
 from modules.orders import square_store as store
+from modules.orders.stock_settlement import Settlement, settle
 from modules.orders.square_client import SquareReader, identifier
 from modules.orders.square_setup_refusals import audit_setup_attempt
 from modules.orders.square_setup_auth import ApprovalNote, require_square_setup, setup_audit, setup_rate_key, setup_rate_cost, fresh_setup_actor, same_mapping, setup_result
@@ -290,3 +291,8 @@ def baseline_review(addition_id: str, data: BaselineReview, user=Depends(admin),
 def send_addition(addition_id: str, user=Depends(require_role('operator', scope='write:production')), db: Session = Depends(get_db)):
     from modules.orders.stock_recovery import execute_prepared
     return execute_prepared(db, user, addition_id)
+
+
+@router.post('/batches/additions/{addition_id}/settle', dependencies=[interactive, Depends(require_action('products.square_settle', scope='write'))])
+def settle_addition(addition_id: str, data: Settlement, user=Depends(admin), db: Session = Depends(get_db)):
+    return settle(db, user, addition_id, data)

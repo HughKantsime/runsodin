@@ -3,6 +3,7 @@ import json
 from itertools import islice
 from sqlalchemy import JSON, cast, func, select
 from modules.orders import batch_production as batches
+from modules.orders.stock_settlement import SETTLED, add_attribution
 
 
 def _matches_value(value, needle):
@@ -19,6 +20,7 @@ def history(db, owner, *, offset=0, query='', state=None, limit=25):
                  if db.get_bind().dialect.name == 'sqlite'
                  else cast(batches.all_receipts.c.definition, JSON)['occurred_at'].as_string())
     statement = select(batches.all_receipts).where(batches.all_receipts.c.owner == owner)
+    addition_state = batches.additions.c.state.in_(SETTLED) if state == 'settled' else batches.additions.c.state == state
     if state == 'in_baseline':
         # Disposition belongs to the receipt, including mixed receipts with an addition.
         if db.get_bind().dialect.name == 'sqlite':
@@ -29,14 +31,14 @@ def history(db, owner, *, offset=0, query='', state=None, limit=25):
             statement = statement.where(text("EXISTS (SELECT 1 FROM json_array_elements(CAST(inspection_receipts.definition AS JSON)->'outputs') o WHERE o->>'disposition' = 'in_baseline')"))
     elif state:
         statement = statement.where(batches.all_receipts.c.id.in_(select(batches.additions.c.receipt_id).where(
-            batches.additions.c.owner == owner, batches.additions.c.state == state)))
+            batches.additions.c.owner == owner, addition_state)))
     from modules.orders.finishing import load as load_finishing
     finishing, _ = load_finishing(db, owner)
     finished = [dict(r, recipe_id=None) for r in finishing['finishes'].values()]
     if state == 'in_baseline':
         finished=[r for r in finished if any(o.get('disposition') == 'in_baseline' for o in r['outputs'])]
     elif state:
-        matched=set(db.execute(select(batches.additions.c.receipt_id).where(batches.additions.c.owner==owner,batches.additions.c.state==state)).scalars())
+        matched=set(db.execute(select(batches.additions.c.receipt_id).where(batches.additions.c.owner==owner,addition_state)).scalars())
         finished=[r for r in finished if r['id'] in matched]
     else:
         # Components have no Square addition or baseline disposition.
@@ -88,6 +90,7 @@ def history(db, owner, *, offset=0, query='', state=None, limit=25):
         additions = [dict(r) for r in db.execute(select(batches.additions.c.id, batches.additions.c.receipt_id,
             batches.additions.c.state, batches.additions.c.attempts).where(batches.additions.c.owner == owner,
                 batches.additions.c.receipt_id.in_([r['id'] for r in page]))).mappings()]
+    add_attribution(db, owner, additions)
     from modules.orders import square_store
     enabled = square_store.writes_enabled(square_store.load(db, owner)[0])
     return {'square_writes_enabled': enabled, 'receipts':page, 'additions':additions,
