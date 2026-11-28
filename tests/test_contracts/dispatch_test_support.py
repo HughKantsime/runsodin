@@ -50,6 +50,9 @@ def configure_dispatch(db,tmp_path,monkeypatch,protocol='moonraker', *, slot_cou
     # Generic payloads carry no verifiable AMS source: default to external spool.
     # AMS contracts opt into their physical slot count explicitly.
     with engine.begin() as conn:
+        # Match a fresh ODIN install (setup wizard disables quiet hours) so auto-dispatch tests stay clock-independent.
+        conn.execute(text("DELETE FROM system_config WHERE key='scheduler_blackout'"))
+        conn.execute(text("INSERT INTO system_config(key,value) VALUES('scheduler_blackout','{\"start\":\"00:00\",\"end\":\"00:00\"}')"))
         conn.execute(text("INSERT INTO printers(id,name,is_active,api_type,api_host,api_key,org_id,slot_count,bed_x_mm,bed_y_mm,nozzle_diameter,gcode_state) VALUES(59,'Owned dispatch test',TRUE,:protocol,'127.0.0.1',:key,1,:slots,256,256,.4,'IDLE')"),{'protocol':protocol,'key':credential,'slots':slot_count})
         conn.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type) VALUES(59,1,'PLA')"))
         conn.execute(text("INSERT INTO models(id,name,org_id) VALUES(51,'Owned dispatch test',1)"))

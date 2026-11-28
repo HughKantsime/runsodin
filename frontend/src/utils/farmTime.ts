@@ -37,3 +37,24 @@ export function timeZoneChoices(...always: string[]): string[] {
   try { known = (Intl as any).supportedValuesOf?.('timeZone') ?? [] } catch { known = [] }
   return Array.from(new Set([...always.filter(Boolean), 'UTC', ...known])).sort()
 }
+
+/** Resolve a farm wall clock, choosing the first occurrence when clocks turn back. */
+export function farmInstant(value: string, zone: string): string {
+  const wall = Date.parse(value + 'Z')
+  if (!Number.isFinite(wall)) throw new Error('Choose a valid date and time.')
+  const day = 86_400_000
+  const offsets = [wall - day, wall + day].map(ms => zoneOffsetMinutes(zone, new Date(ms)))
+  for (const offset of offsets) {
+    if (offset == null) continue
+    const instant = new Date(wall - offset * 60_000)
+    if (zoneOffsetMinutes(zone, instant) === offset) return instant.toISOString()
+  }
+  throw new Error(`That clock time does not exist in ${zone}.`)
+}
+
+export function farmWindow(start: string, end: string, zone?: string) {
+  if (!zone) throw new Error('Load the farm time zone before saving.')
+  const entry = { start: farmInstant(start, zone), end: farmInstant(end, zone) }
+  if (entry.start >= entry.end) throw new Error('End time must be after start time.')
+  return entry
+}

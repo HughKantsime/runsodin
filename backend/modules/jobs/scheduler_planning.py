@@ -52,7 +52,7 @@ class SchedulerPlanning:
             SchedulerResult with assignments and metrics
         """
         from modules.jobs.scheduler import (SchedulerResult, PrinterState, SlotAssignment,
-            _printer_authority, evaluate_submission_compatibility)
+            _printer_authority, evaluate_submission_compatibility, needs_person_between_jobs)
         result = SchedulerResult(success=True)
         from core import license_lock
         if license_lock.enabled():
@@ -61,8 +61,9 @@ class SchedulerPlanning:
             db.commit()
 
         # Default start to now, rounded up to next slot
+        planning_now = start_date or datetime.now(timezone.utc)
         if start_date is None:
-            start_date = self._round_up_to_next_slot(datetime.now(timezone.utc))
+            start_date = self._round_up_to_next_slot(planning_now)
 
         # All generic production parents are locked in one sorted batch before
         # cleanup or assignment can dirty a child. Education keeps its own CAS.
@@ -117,6 +118,26 @@ class SchedulerPlanning:
         printer_states: Dict[int, PrinterState] = {
             p.id: PrinterState(p, raw_authorities[p.id]) for p in printers
         }
+
+        # Precompute the attended-slot mask once for printers that require manual starts.
+        attended_enabled = self._attended_enabled()
+        attended_mask = None
+        if attended_enabled and any(needs_person_between_jobs(p) for p in printers):
+            from core.attended_hours import attended_intervals
+            horizon_end = self._slot_to_time(total_slots, start_date)
+            intervals = attended_intervals(
+                start_date, horizon_end, self.config.attended_hours, self.config.attended_timezone
+            )
+            attended_mask = [False] * total_slots
+            iv_idx = 0
+            for slot in range(total_slots):
+                slot_dt = self._slot_to_time(slot, start_date)
+                if slot_dt.tzinfo is None:
+                    slot_dt = slot_dt.replace(tzinfo=timezone.utc)
+                while iv_idx < len(intervals) and intervals[iv_idx][1] <= slot_dt:
+                    iv_idx += 1
+                if iv_idx < len(intervals) and intervals[iv_idx][0] <= slot_dt < intervals[iv_idx][1]:
+                    attended_mask[slot] = True
         
         # Material routing (scheduler_materials): one slots query and one jobs query per run.
         from modules.jobs.scheduler_materials import MaterialPlan
@@ -125,6 +146,14 @@ class SchedulerPlanning:
         # Track slot usage: {(printer_id, slot_index): job_id or "SETUP"}
         usage_map: Dict[Tuple[int, int], str] = {}
         
+        if attended_mask is not None:
+            from modules.printers.services import uncleared_printers
+            manual = [p for p in printers if needs_person_between_jobs(p)]
+            for pid in uncleared_printers(db, manual):
+                ready = self._printer_ready_slot(planning_now, start_date, total_slots)
+                for slot in range(min(ready, total_slots)):
+                    usage_map[(pid, slot)] = "CLEAR"
+
         # Load locked jobs first (Completed, Printing, AND Scheduled)
         # This prevents double-booking!
         locked_jobs = db.query(Job).filter(
@@ -163,7 +192,28 @@ class SchedulerPlanning:
             state.job_count += 1
             state.last_item = job.item_name
             state.last_end_slot = max(state.last_end_slot, end_slot)
-        
+
+            if (
+                attended_enabled
+                and job.status in (JobStatus.PRINTING, JobStatus.SCHEDULED)
+                and needs_person_between_jobs(state.printer)
+            ):
+                computed_end = self._slot_to_time(end_slot, start_date)
+                if computed_end.tzinfo is None:
+                    computed_end = computed_end.replace(tzinfo=timezone.utc)
+                exact_end = job.scheduled_end
+                if exact_end is not None:
+                    if exact_end.tzinfo is None:
+                        exact_end = exact_end.replace(tzinfo=timezone.utc)
+                    effective_end = max(computed_end, exact_end)
+                else:
+                    effective_end = computed_end
+                if effective_end > (start_date.replace(tzinfo=timezone.utc) if start_date.tzinfo is None else start_date):
+                    ready_slot = self._printer_ready_slot(effective_end, start_date, total_slots)
+                    for s in range(max(0, end_slot), min(total_slots, ready_slot)):
+                        usage_map.setdefault((job.printer_id, s), "CLEAR")
+                    state.last_end_slot = max(state.last_end_slot, ready_slot)
+
         # Get pending jobs to schedule
         pending_jobs = db.query(Job).filter(
             Job.status == JobStatus.PENDING,
@@ -324,6 +374,7 @@ class SchedulerPlanning:
                 ),
                 required_printer_id=approved_printer_id,
                 material_plan=material_plan,
+                attended_mask=attended_mask,
             )
             
             if best_fit:
@@ -374,7 +425,8 @@ class SchedulerPlanning:
                     db.expire(job)
                 # Reserve projected capacity only after the database accepted it.
                 self._apply_assignment(job=job, fit=best_fit,
-                                       printer_states=printer_states, usage_map=usage_map)
+                                       printer_states=printer_states, usage_map=usage_map,
+                                       start_date=start_date, total_slots=total_slots)
                 if education_context is not None:
                     # The Education policy already wrote this transition in SQL.
                     from modules.jobs.state_machine import align_identity

@@ -540,6 +540,8 @@ def create_app() -> FastAPI:
         pause_reminder_task = asyncio.create_task(pause_reminders())
         from modules.printers.dispatch_background import startup, drain
         startup()
+        from modules.printers.quiet_dispatch import run as retry_quiet_dispatch
+        quiet_dispatch_task = asyncio.create_task(retry_quiet_dispatch())
         try:
             try:
                 yield
@@ -554,7 +556,8 @@ def create_app() -> FastAPI:
         maintenance_alert_task.cancel()
         temperature_task.cancel()
         pause_reminder_task.cancel()
-        await asyncio.gather(audit_task, maintenance_alert_task, temperature_task, pause_reminder_task, return_exceptions=True)
+        quiet_dispatch_task.cancel()
+        await asyncio.gather(audit_task, maintenance_alert_task, temperature_task, pause_reminder_task, quiet_dispatch_task, return_exceptions=True)
         app.state.branding_assets.close()
 
     # FastAPI instance

@@ -9,21 +9,30 @@ import { displayName } from '../../utils/displayName'
 import { number, utc, useNow, useFloorData, state } from './data'
 import DetailDrawer from '../shared/DetailDrawer'
 import BlockDetail from '../jobs/TimelineJobDetail'
+import AddVisitControl from '../jobs/AddVisitControl'
+import { unattendedRanges } from '../../utils/attendedHours'
 
-export type LaneBlock = { key: string; name: string; start?: number; end?: number; kind: 'printing' | 'queued' | 'waiting'; slot?: TimelineSlot }
+export type LaneBlock = { key: string; name: string; start?: number; end?: number; kind: 'printing' | 'queued' | 'waiting'; slot?: TimelineSlot; deadlineState?: 'late' | 'tight' | null }
 export function laneBlocks(printer: Printer, slots: TimelineSlot[], prints: PrintJob[], queue: Job[], now: number): LaneBlock[] {
   const blocks: LaneBlock[] = []
   const live = prints.filter(j => j.printer_id === printer.id && j.status === 'running').sort((a, b) => b.id - a.id)[0]
   for (const slot of slots.filter(s => s.printer_id === printer.id && !s.is_setup && ['printing', 'scheduled', 'pending', 'paused'].includes(s.status || ''))) {
     if (live && (slot.mqtt_job_id === live.id || slot.job_id != null && slot.job_id === live.scheduled_job_id)) continue
-    const held = queue.find(j => j.id === slot.job_id)?.hold
-    blocks.push({ key: `slot-${slot.job_id}-${slot.mqtt_job_id}-${slot.start}`, name: displayName(slot), start: utc(slot.start), end: utc(slot.end), kind: held || slot.status === 'paused' ? 'waiting' : slot.status === 'printing' ? 'printing' : 'queued', slot })
+    const queuedJob = queue.find(j => j.id === slot.job_id)
+    const held = queuedJob?.hold
+    const deadlineState = slot.deadline_state
+    blocks.push({ key: `slot-${slot.job_id}-${slot.mqtt_job_id}-${slot.start}`, name: displayName(slot), start: utc(slot.start), end: utc(slot.end), kind: held || slot.status === 'paused' ? 'waiting' : slot.status === 'printing' ? 'printing' : 'queued', slot, deadlineState })
   }
   if (live && (isPrintingState(printer.gcode_state) || isPausedState(printer.gcode_state))) {
     const waiting = isPausedState(printer.gcode_state)
+    const jobSlot = live.scheduled_job_id == null ? undefined : slots.find(s =>
+      s.printer_id === printer.id && s.job_id === live.scheduled_job_id)
+    const linkedSlot = jobSlot ?? slots.find(s => s.printer_id === printer.id && s.mqtt_job_id === live.id)
+    const liveQueueJob = queue.find(j => j.id === live.scheduled_job_id)
     // Pauses have no known finish. Do not give the waiting period a made-up width.
     blocks.push({ key: `live-${live.id}`, name: displayName(live), kind: waiting ? 'waiting' : 'printing', start: now,
-      end: !waiting && number(live.remaining_minutes) && live.remaining_minutes > 0 ? now + live.remaining_minutes * 60000 : undefined })
+      end: !waiting && number(live.remaining_minutes) && live.remaining_minutes > 0 ? now + live.remaining_minutes * 60000 : undefined,
+      deadlineState: linkedSlot ? linkedSlot.deadline_state : liveQueueJob?.deadline_state })
   }
   for (const job of queue.filter(j => (j.printer_id ?? j.pinned_printer_id) === printer.id && ['pending', 'scheduled'].includes(j.status))) {
     if (slots.some(s => s.job_id === job.id)) continue
@@ -31,8 +40,9 @@ export function laneBlocks(printer: Printer, slots: TimelineSlot[], prints: Prin
     const slot: TimelineSlot | undefined = number(start) && number(end) && end > start ? {
       start: job.scheduled_start!, end: job.scheduled_end!, printer_id: printer.id, printer_name: printer.nickname || printer.name,
       job_id: job.id, item_name: job.item_name, display_name: job.display_name, status: job.status, mqtt_job_id: null, is_setup: false, colors: job.colors_list,
+      finish_attended: job.finish_attended, ready_at: job.ready_at, deadline_state: job.deadline_state,
     } : undefined
-    blocks.push({ key: `queue-${job.id}`, name: displayName(job), kind: job.hold ? 'waiting' : 'queued', start, end, slot })
+    blocks.push({ key: `queue-${job.id}`, name: displayName(job), kind: job.hold ? 'waiting' : 'queued', start, end, slot, deadlineState: job.deadline_state })
   }
   return blocks
 }
@@ -64,9 +74,10 @@ export function jobsWithinReach(groups: ReturnType<typeof layoutLane>, x: number
 function blockDescription(block: LaneBlock) {
   const timing = number(block.start) && number(block.end) && block.end > block.start
     ? `${parseServerDate(block.start).toLocaleString()} – ${parseServerDate(block.end).toLocaleString()}` : 'Time not set'
-  return `${block.name} · ${block.kind === 'waiting' ? 'waits for you' : block.kind} · ${timing}`
+  const deadline = block.deadlineState === 'late' ? ' · late' : block.deadlineState === 'tight' ? ' · tight' : ''
+  return `${block.name} · ${block.kind === 'waiting' ? 'waits for you' : block.kind}${deadline} · ${timing}`
 }
-export function ScheduleLane({ printer, blocks, start, hours = 12, onSelect }: { printer: Printer; blocks: LaneBlock[]; start: number; hours?: number; onSelect?: (slot: TimelineSlot) => void }) {
+export function ScheduleLane({ printer, blocks, start, hours = 12, unattendedBands = [], onSelect }: { unattendedBands?: { left: number; width: number }[]; printer: Printer; blocks: LaneBlock[]; start: number; hours?: number; onSelect?: (slot: TimelineSlot) => void }) {
   const track = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(300)
   const [selected, setSelected] = useState<LaneBlock[]>([])
@@ -91,6 +102,7 @@ export function ScheduleLane({ printer, blocks, start, hours = 12, onSelect }: {
     const description = `${group.blocks.length > 1 ? `${group.blocks.length} jobs · ` : ''}${group.blocks.map(blockDescription).join('\n')}`
     return <button type="button" key={group.blocks.map(b => b.key).join('-')} className={group.unknown ? 'f-lane-hit f-lane-unknown' : 'f-lane-block'}
       data-kind={group.unknown ? undefined : block.kind}
+      data-deadline={group.unknown ? undefined : (block.deadlineState || undefined)}
       title={description} aria-label={description}
       style={{ left: group.unknown ? 0 : `${group.left}%`, width: group.unknown ? 'var(--unknown-width)' : `${group.width}%`, top: offset + 2, '--bar-pixels': `${group.pixels}px` } as CSSProperties}
       onClick={event => {
@@ -110,7 +122,10 @@ export function ScheduleLane({ printer, blocks, start, hours = 12, onSelect }: {
       <div ref={track} className="f-lane-timed" style={{ cursor: reachable ? 'pointer' : 'default' }}
         onClick={event => open(atPointer(event.clientX))}
         onPointerMove={event => setReachable(atPointer(event.clientX).length > 0)}
-        onPointerLeave={() => setReachable(false)}>{groups.filter(g => !g.unknown).map(renderTarget)}</div>
+        onPointerLeave={() => setReachable(false)}>
+        {unattendedBands.map((band, idx) => <div key={`unattended-${idx}`} data-testid="unattended-band" className="f-unattended-band" style={{ left: `${band.left}%`, width: `${band.width}%` }} />)}
+        {groups.filter(g => !g.unknown).map(renderTarget)}
+      </div>
     </div>
     {selected.length > 0 && createPortal(<DetailDrawer open onClose={() => setSelected([])} title={`${name} · schedule`}>
       <ul className="f-lane-details">{selected.map(block => <li key={block.key}><p>{blockDescription(block)}</p>
@@ -181,12 +196,17 @@ export function Schedule({ printers, prints = [], queue = [], now, rangeControl 
   const [range, setRange] = useState(savedHours)
   const hours = rangeControl ? range : 12
   const title = `Next ${ranges.find(range => range.hours === hours)!.label}`
-  // Preserve the shared Floor query and its cadence. Later dated jobs are already in queue.
-  const queryStart = Math.floor(now / 60000) * 60000
   const startDate = new Date(now)
   startDate.setMinutes(0, 0, 0)
   const start = startDate.getTime()
-  const query = useQuery({ queryKey: ['timeline', 'foundry', queryStart], queryFn: () => timeline.get(new Date(queryStart).toISOString(), 1), refetchInterval: 30000 })
+  const query = useQuery({ queryKey: ['timeline', 'foundry', start, hours], queryFn: () => timeline.get(new Date(start).toISOString(), hours / 24), refetchInterval: 30000 })
+  const attendedEnabled = query.data?.attended_hours_enabled === true
+  const unattendedBands = attendedEnabled
+    ? unattendedRanges(start, start + hours * 3600000, query.data.attended_windows || []).map(({ startMs, endMs }) => ({
+        left: ((startMs - start) / (hours * 3600000)) * 100,
+        width: ((endMs - startMs) / (hours * 3600000)) * 100,
+      }))
+    : []
   const lanes = printers.map(printer => ({ printer, blocks: laneBlocks(printer, query.data?.slots || [], prints, queue, now) }))
   const unknownCount = Math.max(0, ...lanes.map(lane => lane.blocks.filter(block => !hasTime(block)).length))
   const unknownWidth = unknownCount ? `min(${pocketWidth}px, var(--unknown-cap, 148px))` : '0px'
@@ -202,7 +222,7 @@ export function Schedule({ printers, prints = [], queue = [], now, rangeControl 
     labels.forEach(label => observer?.observe(label))
     return () => observer?.disconnect()
   }, [unknownCount, query.isLoading, query.isError])
-  return <section className="f-schedule" aria-label={title}><div className="f-row"><h2>{title}</h2><Link to="/jobs">Jobs</Link></div>
+  return <section className="f-schedule" aria-label={title}><div className="f-row"><h2>{title}</h2>{rangeControl && attendedEnabled && <AddVisitControl foundry />}<Link to="/jobs">Jobs</Link></div>
     {rangeControl && <label className="f-schedule-range">Show <select aria-label="Schedule range" value={hours} onChange={event => {
       const value = Number(event.target.value)
       setRange(value)
@@ -212,13 +232,16 @@ export function Schedule({ printers, prints = [], queue = [], now, rangeControl 
       <div className="f-schedule-scroll" role="region" aria-label="Printer schedule" tabIndex={0}><div ref={chart} className="f-schedule-chart" style={{ '--unknown-width': unknownWidth, '--schedule-unknown-width': unknownWidth } as CSSProperties}>
         <TimeAxis start={start} hours={hours} />
         <div className="f-schedule-lanes">
-          <div className="f-now-track" aria-hidden="true">{hours > 24 && midnightTicks(start, hours).map(tick => <div key={tick} className="f-day-grid-line" data-time={new Date(tick).toISOString()} style={{ left: `${(tick - start) / (hours * 3600000) * 100}%` }} />)}<div className="f-now-line" style={{ left: `${(now - start) / (hours * 3600000) * 100}%` }}><span>Now</span></div></div>
-          {lanes.map(({ printer, blocks }) => <ScheduleLane key={printer.id} printer={printer} blocks={blocks} start={start} hours={hours} onSelect={setSelected} />)}
+          <div className="f-now-track" aria-hidden="true">
+            {hours > 24 && midnightTicks(start, hours).map(tick => <div key={tick} className="f-day-grid-line" data-time={new Date(tick).toISOString()} style={{ left: `${(tick - start) / (hours * 3600000) * 100}%` }} />)}
+            <div className="f-now-line" style={{ left: `${(now - start) / (hours * 3600000) * 100}%` }}><span>Now</span></div>
+          </div>
+          {lanes.map(({ printer, blocks }) => <ScheduleLane key={printer.id} printer={printer} blocks={blocks} start={start} hours={hours} unattendedBands={unattendedBands} onSelect={setSelected} />)}
         </div>
       </div></div>{!printers.length && <p>No printers configured.</p>}
     </>}
-    <p className="f-legend"><span>Solid: printing · violet dashed: queued · amber dashed: waits for you</span>{unknownCount > 0 && !query.isLoading && !query.isError && <> · <span className="f-time-unset">Time not set</span></>}</p>
-    <DetailDrawer open={!!selected} onClose={() => setSelected(null)} title={selected ? displayName(selected) : 'Job details'}>{selected && <BlockDetail block={selected} />}</DetailDrawer>
+    <p className="f-legend"><span>Solid: printing · violet dashed: queued · amber dashed: waits for you{attendedEnabled ? ' · shaded: unattended' : ''}</span>{unknownCount > 0 && !query.isLoading && !query.isError && <> · <span className="f-time-unset">Time not set</span></>}</p>
+    <DetailDrawer open={!!selected} onClose={() => setSelected(null)} title={selected ? displayName(selected) : 'Job details'}>{selected && <BlockDetail block={selected} attendedEnabled={attendedEnabled} />}</DetailDrawer>
   </section>
 }
 export function FoundryTimeline() {

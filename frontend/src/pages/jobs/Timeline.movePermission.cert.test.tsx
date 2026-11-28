@@ -60,3 +60,22 @@ it('a saved permission that grants viewers timeline.move lets them drag', async 
   await signIn(wire.me_viewer, permissions)
   expect(await scheduledBlock(mount())).toHaveClass('cursor-grab')
 })
+
+it.each([undefined, false, true])('shows desktop, mobile and drawer marks with attended_hours_enabled=%s', async enabled => {
+  await signIn(wire.me_viewer, wire.permissions)
+  api.timeline.mockResolvedValue({
+    ...wire.timeline, ...(enabled === undefined ? {} : { attended_hours_enabled: enabled }),
+    slots: wire.timeline.slots.map(slot => ({ ...slot, deadline_state: 'late' })),
+  })
+  api.get.mockResolvedValue({ ...wire.job_203, finish_attended: true, deadline_state: 'late' })
+  const view = mount()
+  const bar = await scheduledBlock(view)
+  expect(bar.getAttribute('data-deadline-state')).toBe('late')
+  expect(Boolean(view.container.querySelector('.md\\:hidden [data-deadline-state]'))).toBe(true)
+  expect(screen.queryAllByTestId('unattended-band').length > 0).toBe(Boolean(enabled))
+  if (enabled) expect(Number(bar.style.zIndex)).toBeGreaterThan(Number(screen.getAllByTestId('unattended-band')[0].style.zIndex))
+  fireEvent.click(bar)
+  await screen.findByText('Duration')
+  expect(Boolean(screen.queryByTestId('job-detail-deadline'))).toBe(true)
+  expect(Boolean(screen.queryByTestId('job-detail-finish-line'))).toBe(Boolean(enabled))
+})

@@ -8,6 +8,7 @@ Ported from the Google Apps Script logic with improvements.
 """
 
 from datetime import datetime, timedelta, timezone
+import math
 from typing import List, Dict, Optional, Tuple
 from dataclasses import dataclass, field
 from sqlalchemy.orm import Session
@@ -19,6 +20,12 @@ from core.order_production import prepare_job_write, reconcile_job_write
 from modules.printers.models import Printer
 from modules.printers.services import evaluate_submission_compatibility
 from modules.jobs.models import Job, SchedulerRun
+
+
+def needs_person_between_jobs(printer) -> bool:
+    """Manual dispatch requires a person to start each job on this printer."""
+    from core.scheduler_settings import auto_dispatch_enabled
+    return not auto_dispatch_enabled()
 
 
 def _printer_identity(printer) -> str:
@@ -58,6 +65,8 @@ class SchedulerConfig:
     setup_duration_slots: int = 1  # 15-min slots for color change
     slot_duration_minutes: int = 15
     horizon_days: int = 7
+    attended_hours: Optional[dict] = None  # When someone is at the printers (None / disabled = always attended)
+    attended_timezone: str = "UTC"  # Farm time zone for weekly attended-hours windows
     
     @classmethod
     def from_time_strings(cls, blackout_start: str = "22:30", blackout_end: str = "05:30", **kwargs):
@@ -184,34 +193,42 @@ class Scheduler(SchedulerPlanning):
             dt = dt + timedelta(minutes=self.slot_minutes - remainder)
         return dt.replace(second=0, microsecond=0)
     
+    def _time_to_slot_ceil(self, dt: datetime, start_date: datetime) -> int:
+        """Convert a datetime to the earliest slot index at or after ``dt``."""
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        if start_date.tzinfo is None:
+            start_date = start_date.replace(tzinfo=timezone.utc)
+        delta = dt - start_date
+        return int(math.ceil(delta.total_seconds() / (self.slot_minutes * 60)))
+
+    def _attended_enabled(self) -> bool:
+        return bool(self.config.attended_hours and self.config.attended_hours.get("enabled"))
+
+    def _printer_ready_slot(self, end_time: datetime, start_date: datetime, total_slots: int) -> int:
+        """Slot index when a printer is free for the next job after a print ends at ``end_time``."""
+        from core.attended_hours import printer_ready_at
+
+        ready_dt = printer_ready_at(
+            end_time,
+            self.config.attended_hours,
+            self.config.attended_timezone,
+        )
+        if ready_dt is None:
+            return total_slots
+        return self._time_to_slot_ceil(ready_dt, start_date)
+
     def _is_blackout_time(self, dt: datetime) -> bool:
         """Check if a time falls within the blackout window.
 
-        The window's clock times are in config.blackout_timezone, so the instant is read on that
-        zone's clock for its own day (daylight saving included); with no zone it is read as UTC.
+        Delegates to the shared predicate in core.scheduler_settings so the scheduler,
+        waiting reasons, and auto-dispatch (B136) apply the exact same rule.
         """
-        if self.config.blackout_timezone:
-            from zoneinfo import ZoneInfo
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-            try:
-                dt = dt.astimezone(ZoneInfo(self.config.blackout_timezone))
-            except Exception:
-                # The zone was valid when saved but this server's zone database no longer has
-                # it (image change). Never stop scheduling over that: read the window as UTC,
-                # as an install with no zone does. Settings shows the saved zone for correction.
-                import logging
-                logging.getLogger("odin.scheduler").warning(
-                    "Quiet hours: unknown time zone %r; applying the window in UTC", self.config.blackout_timezone)
-        minutes = dt.hour * 60 + dt.minute
-        blackout_start = self.config.blackout_start_hour * 60 + self.config.blackout_start_minute
-        blackout_end = self.config.blackout_end_hour * 60 + self.config.blackout_end_minute
-        
-        # Handle overnight blackout (e.g., 22:30 to 05:30)
-        if blackout_start > blackout_end:
-            return minutes >= blackout_start or minutes < blackout_end
-        else:
-            return blackout_start <= minutes < blackout_end
+        from core.scheduler_settings import is_blackout_time
+
+        start = f"{self.config.blackout_start_hour:02d}:{self.config.blackout_start_minute:02d}"
+        end = f"{self.config.blackout_end_hour:02d}:{self.config.blackout_end_minute:02d}"
+        return is_blackout_time(dt, start, end, self.config.blackout_timezone)
     
     def _calculate_color_score(self, loaded_colors: List[str], required_colors: List[str]) -> int:
         """
@@ -250,26 +267,44 @@ class Scheduler(SchedulerPlanning):
         usage_map: Dict[Tuple[int, int], str],
         start_date: datetime,
         total_slots: int,
-        search_start: int = 0
+        search_start: int = 0,
+        must_start_attended: bool = False,
+        attended_mask: Optional[List[bool]] = None,
+        setup_slots: int = 0,
     ) -> Optional[int]:
         """Find the first available slot for a job on a specific printer."""
+        def slot_is_attended(slot: int) -> bool:
+            if attended_mask is not None:
+                return attended_mask[slot]
+            from core.attended_hours import is_attended
+            return is_attended(
+                self._slot_to_time(slot, start_date), self.config.attended_hours, self.config.attended_timezone
+            )
+
         for start_slot in range(search_start, total_slots - duration_slots + 1):
             start_time = self._slot_to_time(start_slot, start_date)
             
             # Skip blackout times for the START of the job
             if self._is_blackout_time(start_time):
                 continue
-            
-            # Check for conflicts across all needed slots
-            conflict = False
-            for s in range(start_slot, start_slot + duration_slots):
-                if (printer_id, s) in usage_map:
-                    conflict = True
-                    break
-            
-            if not conflict:
-                return start_slot
-        
+
+            # The operator must be present for setup and for the actual print start.
+            if must_start_attended:
+                if not slot_is_attended(start_slot):
+                    continue
+                if setup_slots and not slot_is_attended(start_slot + setup_slots):
+                    continue
+
+            end_slot = start_slot + duration_slots
+            if any((printer_id, s) in usage_map for s in range(start_slot, end_slot)):
+                continue
+            if must_start_attended:
+                end_time = self._slot_to_time(end_slot, start_date)
+                ready_slot = min(total_slots, self._printer_ready_slot(end_time, start_date, total_slots))
+                if any((printer_id, s) in usage_map for s in range(end_slot, ready_slot)):
+                    continue
+            return start_slot
+
         return None
     
     @staticmethod
@@ -436,6 +471,7 @@ class Scheduler(SchedulerPlanning):
         required_printer_model: Optional[str] = None,
         required_printer_id: Optional[int] = None,
         material_plan=None,
+        attended_mask: Optional[List[bool]] = None,
     ) -> Optional[Dict]:
         """
         Find the best printer and time slot for a job.
@@ -508,25 +544,24 @@ class Scheduler(SchedulerPlanning):
             color_score = self._calculate_color_score(state.colors, required_colors)
             requires_setup = self._requires_setup(state.colors, required_colors)
             
-            # Add setup time if needed
-            total_slots_needed = duration_slots
-            if requires_setup:
-                total_slots_needed += self.config.setup_duration_slots
-            
+            setup_slots = self.config.setup_duration_slots if requires_setup else 0
             # Find first available slot on this printer
             start_slot = self._find_first_available_slot(
                 printer_id=printer_id,
-                duration_slots=total_slots_needed,
+                duration_slots=duration_slots + setup_slots,
                 usage_map=usage_map,
                 start_date=start_date,
-                total_slots=total_slots
+                total_slots=total_slots,
+                setup_slots=setup_slots,
+                must_start_attended=self._attended_enabled() and needs_person_between_jobs(state.printer),
+                attended_mask=attended_mask,
             )
             
             if start_slot is None:
                 continue  # No space on this printer
             
             # Calculate actual job start (after setup if needed)
-            job_start_slot = start_slot + (self.config.setup_duration_slots if requires_setup else 0)
+            job_start_slot = start_slot + setup_slots
             job_start_time = self._slot_to_time(job_start_slot, start_date)
             end_slot = job_start_slot + duration_slots
             end_time = self._slot_to_time(end_slot, start_date)
@@ -580,7 +615,9 @@ class Scheduler(SchedulerPlanning):
         job: Job,
         fit: Dict,
         printer_states: Dict[int, PrinterState],
-        usage_map: Dict[Tuple[int, int], str]
+        usage_map: Dict[Tuple[int, int], str],
+        start_date: Optional[datetime] = None,
+        total_slots: Optional[int] = None,
     ):
         """Apply a job assignment to the state tracking structures."""
         printer_id = fit["printer_id"]
@@ -602,12 +639,32 @@ class Scheduler(SchedulerPlanning):
         state.last_item = job.item_name
         state.last_end_slot = fit["end_slot"]
 
+        # When attended hours are on, the printer is not free until someone can clear the bed.
+        if (
+            self._attended_enabled()
+            and needs_person_between_jobs(state.printer)
+            and start_date is not None
+            and total_slots is not None
+        ):
+            ready_slot = self._printer_ready_slot(fit["end_time"], start_date, total_slots)
+            for s in range(max(0, fit["end_slot"]), min(total_slots, ready_slot)):
+                usage_map.setdefault((printer_id, s), "CLEAR")
+            state.last_end_slot = max(state.last_end_slot, ready_slot)
+
 
 def run_scheduler(db: Session, config: Optional[SchedulerConfig] = None) -> SchedulerResult:
-    """Run the scheduler; without an explicit config it uses the saved blackout hours."""
+    """Run the scheduler; without an explicit config it uses the saved blackout and attended hours."""
     if config is None:
         from core.scheduler_settings import get_blackout, get_blackout_timezone
+        from core.attended_hours import get_attended_hours
+        from core.farm_time import farm_zone_source
         start, end = get_blackout(db)
-        config = SchedulerConfig.from_time_strings(blackout_start=start, blackout_end=end, blackout_timezone=get_blackout_timezone(db))
+        config = SchedulerConfig.from_time_strings(
+            blackout_start=start,
+            blackout_end=end,
+            blackout_timezone=get_blackout_timezone(db),
+            attended_hours=get_attended_hours(db),
+            attended_timezone=farm_zone_source(db)[0],
+        )
     scheduler = Scheduler(config)
     return scheduler.run(db)

@@ -236,12 +236,18 @@ class JobResponse(JobBase):
     fail_reason: Optional[str] = None
     fail_notes: Optional[str] = None
 
+    # Read-side attendance & deadline facts (computed on read, never stored)
+    expected_end: Optional[datetime] = None
+    finish_attended: Optional[bool] = None
+    ready_at: Optional[datetime] = None
+    deadline_state: Optional[Literal["late", "tight"]] = None
+
     # Expanded relations (optional) — local summary schemas to avoid cross-module imports
     printer: Optional["_PrinterSummary"] = None
     model: Optional["_ModelSummary"] = None
 
     @field_serializer('scheduled_start', 'scheduled_end', 'actual_start', 'actual_end',
-                      'due_date', 'approved_at', 'created_at', 'updated_at', when_used='json')
+                      'due_date', 'approved_at', 'created_at', 'updated_at', 'ready_at', 'expected_end', when_used='json')
     def _wire_datetime(self, value):
         """The apps decode one form only: naive UTC "YYYY-MM-DDTHH:MM:SS".
 
@@ -307,8 +313,11 @@ class JobSummary(BaseModel):
     duration_hours: Optional[float] = None
     colors_list: List[str] = []
     match_score: Optional[int] = None
+    finish_attended: Optional[bool] = None
+    ready_at: Optional[datetime] = None
+    deadline_state: Optional[Literal["late", "tight"]] = None
 
-    @field_serializer('scheduled_start', 'scheduled_end', when_used='json')
+    @field_serializer('scheduled_start', 'scheduled_end', 'ready_at', when_used='json')
     def _wire_datetime(self, value):
         return to_wire(value)
 
@@ -320,7 +329,7 @@ class SchedulerConfig(BaseModel):
     model_config = ConfigDict(strict=True)
     blackout_start: str = "22:30"  # HH:MM format
     blackout_end: str = "05:30"
-    setup_duration_slots: int = 1  # 30-min slots for color change
+    setup_duration_slots: int = 1  # 15-min slots for color change
     horizon_days: int = 7  # How far ahead to schedule
 
 
@@ -364,6 +373,23 @@ class TimelineSlot(BaseModel):
     mqtt_job_id: Optional[int] = None
     is_setup: bool = False  # True for color change blocks
     colors: List[str] = []
+    finish_attended: Optional[bool] = None
+    ready_at: Optional[datetime] = None
+    deadline_state: Optional[Literal["late", "tight"]] = None
+
+    @field_serializer('start', 'end', 'ready_at', when_used='json')
+    def _wire_datetime(self, value):
+        return to_wire(value)
+
+
+class TimelineWindow(BaseModel):
+    """An attended time window within the timeline range (UTC)."""
+    start: datetime
+    end: datetime
+
+    @field_serializer('start', 'end', when_used='json')
+    def _wire_datetime(self, value):
+        return to_wire(value)
 
 
 class TimelineResponse(BaseModel):
@@ -373,3 +399,9 @@ class TimelineResponse(BaseModel):
     slot_duration_minutes: int = 30
     printers: List[Any] = []  # List[PrinterSummary] — avoid cross-domain circular import
     slots: List[TimelineSlot]
+    attended_hours_enabled: bool = False
+    attended_windows: List[TimelineWindow] = Field(default_factory=list)
+
+    @field_serializer('start_date', 'end_date', when_used='json')
+    def _wire_datetime(self, value):
+        return to_wire(value)

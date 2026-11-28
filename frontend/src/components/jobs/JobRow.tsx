@@ -12,6 +12,7 @@ import clsx from 'clsx'
 import { resolveColor } from '../../utils/colorMap'
 import { canDo, getCurrentUser } from '../../permissions'
 import { formatHours, formatServerDay, parseServerDate, serverDayOffset } from '../../utils/shared'
+import { formatExpectedFinish } from '../../utils/attendedHours'
 import { Button, StatusBadge } from '../ui'
 
 const PIN_ISSUE_TEXT: Record<string, string> = {
@@ -126,7 +127,27 @@ function JobItemDetails({ job, onAction, nameClassName = 'font-medium text-sm' }
         </div>
       )}
       {job.notes && <div className="text-xs text-[var(--brand-text-muted)] truncate max-w-xs">{job.notes}</div>}
-      {job.due_date && <DueDateBadge dueDate={job.due_date} />}
+      {(() => {
+        const finishLine = formatExpectedFinish(job)
+        return finishLine ? (
+          <div data-testid="job-finish-line" className={clsx('text-xs', job.finish_attended === false ? 'text-amber-400' : 'text-[var(--brand-text-secondary)]')}>
+            {finishLine}
+          </div>
+        ) : null
+      })()}
+      <div className="flex flex-wrap items-center gap-2">
+        {job.due_date && <DueDateBadge dueDate={job.due_date} />}
+        {job.deadline_state === 'late' && (
+          <span data-testid="job-deadline-badge" className="px-1.5 py-0.5 rounded text-xs font-medium bg-red-900/50 text-red-300">
+            Late
+          </span>
+        )}
+        {job.deadline_state === 'tight' && (
+          <span data-testid="job-deadline-badge" className="px-1.5 py-0.5 rounded text-xs font-medium bg-amber-900/50 text-amber-300">
+            Tight
+          </span>
+        )}
+      </div>
       <JobCost jobId={job.id} status={job.status} compact />
       {job.fail_reason && (
         <div className="text-xs text-red-400 truncate max-w-xs">

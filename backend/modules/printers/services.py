@@ -477,6 +477,42 @@ def paused_prints(db, now):
     from modules.printers.integration_floor import paused_prints as load
     return load(db, now)
 
+
+def running_job_ends(db, printing_jobs, now=None) -> dict[int, object]:
+    """Live estimated end times for already-visible PRINTING jobs using print_jobs.remaining_minutes.
+
+    ``printing_jobs`` is an iterable of ``(job_id, printer_id)`` tuples.
+    Returns ``{job_id: aware_utc_datetime}`` for jobs with a valid live remaining_minutes.
+    """
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import bindparam
+
+    job_ids = [jid for jid, _ in printing_jobs if jid is not None]
+    if not job_ids:
+        return {}
+    ref = now or datetime.now(timezone.utc)
+    ref = ref.replace(tzinfo=timezone.utc) if ref.tzinfo is None else ref.astimezone(timezone.utc)
+    rows = db.execute(text(
+        "SELECT scheduled_job_id, remaining_minutes FROM print_jobs "
+        "WHERE status='running' AND remaining_minutes IS NOT NULL AND scheduled_job_id IN :ids "
+        "ORDER BY started_at DESC, id DESC"
+    ).bindparams(bindparam("ids", expanding=True)), {"ids": job_ids})
+    result = {}
+    for jid, remaining in rows:
+        try:
+            minutes = float(remaining)
+        except (TypeError, ValueError):
+            continue
+        if jid not in result and 0 <= minutes <= 60 * 24 * 30:
+            result[jid] = ref + timedelta(minutes=minutes)
+    return result
+
+
+def uncleared_printers(db, printers):
+    from modules.printers.plate_clear import plate_clear_states
+    states = plate_clear_states(db, printers, {"role": "admin", "group_id": None})
+    return [pid for pid, state in states.items() if state["needed"]]
+
 def automatic_moonraker_pause(engine, printer_id, live_check, detection_id=None):
     from sqlalchemy.orm import Session
     from core.db import concrete_engine

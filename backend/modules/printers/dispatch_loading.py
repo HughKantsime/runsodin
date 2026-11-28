@@ -155,6 +155,23 @@ def _get_printer_info(printer_id: int, *, connection=None) -> Optional[dict]:
 
 
 
+def _is_quiet_hours_now(now=None, *, printer_id=None) -> bool:
+    """True when ``now`` falls inside the saved scheduler quiet hours (B136)."""
+    from core.db import engine
+    from core.scheduler_settings import is_in_quiet_hours
+
+    try:
+        with engine.connect() as conn:
+            quiet = is_in_quiet_hours(conn, now)
+    except Exception as exc:
+        log.warning("Auto-dispatch paused: quiet hours unavailable (%s)", type(exc).__name__)
+        quiet = True
+    if quiet and printer_id is not None:
+        from modules.printers.quiet_dispatch import save_marker
+        save_marker(printer_id)
+    return quiet
+
+
 def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False) -> Optional[dict]:
     """Find the next SCHEDULED job for this printer that has a stored file on disk."""
     from core.db import engine

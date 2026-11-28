@@ -31,6 +31,9 @@ ENDPOINTS = [
     # =========================================================================
     ("GET", "/api/config", _api_read(), None, "Get config"),
     ("PUT", "/api/config", _admin_only(), {}, "Update config"),
+    *[("POST", f"/api/config/attended-hours/{kind}{suffix}", _admin_only(),
+       {"start": "2099-01-01T09:00:00Z", "end": "2099-01-01T10:00:00Z"}, f"POST attended {kind}{suffix}")
+      for kind in ("visits", "absences") for suffix in ("", "/remove")],
     ("GET", "/api/config/require-job-approval", _pub(), None, "Job approval (public)"),
     ("PUT", "/api/config/require-job-approval", _admin_only(),
      {"enabled": False}, "Set job approval — INVESTIGATE body schema"),

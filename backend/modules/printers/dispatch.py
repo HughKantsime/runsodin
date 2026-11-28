@@ -753,10 +753,10 @@ def attempt_dispatch(printer_id: int):
     """Try to dispatch the next scheduled job to this printer.
 
     Called automatically when the printer transitions to idle after a print.
-    No-ops unless AUTO_DISPATCH=true in environment.
+    No-ops unless AUTO_DISPATCH=true in environment. Returns False if quiet hours defer the attempt.
     """
-    auto_dispatch = os.environ.get("AUTO_DISPATCH", "false").lower() == "true"
-    if not auto_dispatch:
+    from core.scheduler_settings import auto_dispatch_enabled
+    if not auto_dispatch_enabled():
         log.debug(f"[dispatch] AUTO_DISPATCH disabled — skipping printer {printer_id}")
         return
 
@@ -768,6 +768,10 @@ def attempt_dispatch(printer_id: int):
     if not job:
         log.info(f"[dispatch] No queued jobs with stored files for printer {printer_id}")
         return
+
+    if _is_quiet_hours_now(printer_id=printer_id):
+        log.info(f"[dispatch] Auto-dispatch paused during quiet hours for printer {printer_id}")
+        return False
 
     log.info(f"[dispatch] Auto-dispatch: printer {printer_id} → job {job['id']} ('{job['item_name']}')")
     success, msg = dispatch_job(printer_id, job["id"])
@@ -783,7 +787,7 @@ def attempt_dispatch(printer_id: int):
             if fallback:
                 dispatch_job(printer_id, fallback['id'])
 
-from modules.printers.dispatch_loading import (_get_printer_info, _get_next_scheduled_job, _load_job)
+from modules.printers.dispatch_loading import (_get_printer_info, _get_next_scheduled_job, _is_quiet_hours_now, _load_job)
 
 from modules.printers.dispatch_education import (_reconcile_education_denial, _authorize_education_hardware_action, _reserve_education_hardware_action, _cancel_education_reservation, _confirm_education_dispatch)
 

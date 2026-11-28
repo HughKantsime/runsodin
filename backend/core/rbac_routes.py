@@ -375,6 +375,8 @@ WRITE_EXEMPTIONS: dict[tuple[str, str], str] = {
         ("POST", "/api/backups/{filename}/stage"),
         ("PUT", "/api/branding"), ("POST", "/api/branding/favicon"), ("DELETE", "/api/branding/favicon"),
         ("POST", "/api/branding/logo"), ("DELETE", "/api/branding/logo"),
+        ("POST", "/api/config/attended-hours/visits"), ("POST", "/api/config/attended-hours/visits/remove"),
+        ("POST", "/api/config/attended-hours/absences"), ("POST", "/api/config/attended-hours/absences/remove"),
         ("PUT", "/api/config"), ("PUT", "/api/config/ip-allowlist"), ("PUT", "/api/config/mqtt-republish"),
         ("PUT", "/api/config/filament-check"),  # pre-dispatch filament check mode and margin, audited
         ("POST", "/api/config/mqtt-republish/test"), ("PUT", "/api/config/quiet-hours"), ("PUT", "/api/config/retention"),

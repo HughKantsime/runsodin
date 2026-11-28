@@ -27,6 +27,10 @@ All notable changes to O.D.I.N. are documented here.
 - Dashboard: the maintenance overdue count no longer includes backup or database alerts.
 - Alerts: filtering by type or severity now includes alerts written by older releases.
 - Maintenance: a task can now apply to all printers, to chosen models, or to chosen printers. Existing tasks keep working as before.
+- You can now tell ODIN when someone is at the printers under Settings > General (weekly hours in the farm time zone, one-off visits, time away, and a farm default plate-clear time). With manual dispatch, the scheduler plans every start during attended hours and leaves time for someone to clear the plate between jobs. With automatic dispatch, attended hours show when someone can collect a print and the schedule stays the same.
+- Jobs list, job details, and the Timeline now show expected finish attendance and highlight jobs that are late or tight against their due date. Both Classic and Foundry timelines shade unattended hours and include an Add a visit quick action, and the Floor header shows how many printers finish before the current or next attended window ends.
+- With automatic dispatch on (AUTO_DISPATCH), ODIN no longer starts the next job during quiet hours; it starts when quiet hours end. An install that never saved quiet hours uses the default window shown in Settings > General.
+- Running the scheduler with explicit options now keeps the saved quiet-hours time zone instead of falling back to UTC (B137).
 
 ## [2.8.0] - 2026-11-26
 

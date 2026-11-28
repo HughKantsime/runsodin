@@ -95,4 +95,37 @@ def enrich_job_facts(db, jobs, actor):
                 extruder = bindings.get(str(tray + 1))
                 job.ams_slot_nozzles.append({'source_index': source, 'slot_number': tray + 1,
                     'nozzle': ('right' if extruder == 0 else 'left') if type(extruder) is int and extruder in (0, 1) else None})
+    from core.attended_hours import completed_deadline, compute_finish_facts, get_attended_hours
+    from core.farm_time import farm_zone_source
+    from modules.printers.services import running_job_ends
+
+    attended_cfg = get_attended_hours(db)
+    zone_name = farm_zone_source(db)[0]
+    printing_pairs = [
+        (j.id, j.printer_id)
+        for j in jobs
+        if getattr(j.status, "value", j.status) == "printing"
+    ]
+    live_ends = running_job_ends(db, printing_pairs) if printing_pairs else {}
+    active_statuses = ("pending", "scheduled", "printing", "paused")
+    for job in jobs:
+        status_val = getattr(job.status, "value", job.status)
+        job.expected_end = live_ends.get(job.id, job.scheduled_end)
+        if status_val in active_statuses:
+            dur_h = job.effective_duration
+            if dur_h is None and job.scheduled_start is not None and job.scheduled_end is not None:
+                s = job.scheduled_start
+                e = job.scheduled_end
+                if (s.tzinfo is None) != (e.tzinfo is None):
+                    from datetime import timezone as _tz
+                    s = s.replace(tzinfo=_tz.utc) if s.tzinfo is None else s.astimezone(_tz.utc)
+                    e = e.replace(tzinfo=_tz.utc) if e.tzinfo is None else e.astimezone(_tz.utc)
+                dur_h = max(0.0, (e - s).total_seconds() / 3600.0)
+            finish_info = compute_finish_facts(job.expected_end, job.due_date, dur_h, attended_cfg, zone_name)
+        else:
+            finish_info = {"finish_attended": None, "ready_at": None,
+                           "deadline_state": completed_deadline(status_val, job.actual_end, job.due_date)}
+        job.finish_attended = finish_info["finish_attended"]
+        job.ready_at = finish_info["ready_at"]
+        job.deadline_state = finish_info["deadline_state"]
     return add_waiting_reasons(db, jobs, actor, active_printers=[p for p in loaded if p.is_active is True] if fleet else None)

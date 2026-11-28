@@ -10,6 +10,7 @@ import DensityToggle from './DensityToggle'
 import { Fleet } from './PrinterRows'
 import UnaccountedFilament from './UnaccountedFilament'
 import NeedsYouBanner from './NeedsYouBanner'
+import DoneBeforeWindowCard from './DoneBeforeWindowCard'
 import CameraView from './CameraView'
 import { Schedule } from './ScheduleLane'
 import { useFloorData, useFleet, useNow } from './data'
@@ -35,6 +36,7 @@ export default function Floor() {
   return <div className="f-page">
     <SystemNoticesBanner />
     <header className="f-row"><div><h1>Floor</h1><p className="f-secondary">Your printers, live cameras and the next 12 hours.</p></div><div className="f-actions"><DensityToggle />{canAccessPage('jobs') && <Link className="f-primary" to="/jobs">Schedule a print</Link>}</div></header>
+    <DoneBeforeWindowCard printers={printers} prints={prints.data} now={now} />
     <GettingStartedChecklist />
     <PrintNextCard />
     {fleet.isError ? <p role="alert">Could not load printers. <button onClick={() => fleet.refetch()}>Retry</button></p> : fleet.isLoading ? <p role="status">Loading printers…</p> : <>

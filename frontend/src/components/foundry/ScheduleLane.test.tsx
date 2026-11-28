@@ -106,7 +106,7 @@ it.each([[200, 'visible'], [80, 'visible'], [44, 'hidden']])('keeps full names a
   style.remove()
 })
 
-it('changes every range, header and window without another request, and restores the choice', async () => {
+it('requests each displayed range and changes its header, and restores the choice', async () => {
   const queue = [{ id: 9, printer_id: 1, display_name: 'Later part', status: 'scheduled', scheduled_start: new Date(now + 50 * hour).toISOString(), scheduled_end: new Date(now + 52 * hour).toISOString() }] as Job[]
   const props = { printers: [printer], now, queue, rangeControl: true }
   const view = mount(<Schedule {...props} />)
@@ -114,12 +114,13 @@ it('changes every range, header and window without another request, and restores
   for (const [hours, label, dates] of [[12, '12 hours', false], [24, '24 hours', true], [72, '3 days', true], [168, '7 days', true]] as const) {
     fireEvent.change(screen.getByRole('combobox', { name: 'Schedule range' }), { target: { value: hours } })
     expect(screen.getByRole('heading', { name: `Next ${label}` })).toBeInTheDocument()
+    await screen.findByRole('link', { name: 'Press' })
+    expect(api.timeline).toHaveBeenCalledWith(new Date(now).toISOString(), hours / 24)
     expect(Boolean(view.container.querySelector('.f-date-line'))).toBe(dates)
     if (hours <= 24) expect(view.container.querySelector('.f-hour-line time:last-child')).toHaveAttribute('datetime', new Date(now + hours * hour).toISOString())
     else expect(view.container.querySelector('.f-hour-line')).toBeNull()
     expect(Boolean(screen.queryByRole('button', { name: /Later part/ }))).toBe(hours >= 72)
   }
-  expect(api.timeline).toHaveBeenCalledExactlyOnceWith(new Date(now).toISOString(), 1)
   expect((view.client.getQueryCache().getAll()[0].options as QueryObserverOptions).refetchInterval).toBe(30000)
   fireEvent.click(screen.getByRole('button', { name: /Later part/ }))
   expect(screen.getByRole('dialog')).toHaveTextContent('Details for job 9')
@@ -260,7 +261,7 @@ it.each([12, 24, 72, 168])('starts the %s-hour drawing at the hour while preserv
   const { container } = mount(<Schedule printers={[printer]} now={clock} rangeControl />)
   await screen.findByRole('link', { name: 'Press' })
   expect(parseFloat(container.querySelector<HTMLElement>('.f-now-line')!.style.left)).toBeCloseTo((clock - now) / (hours * hour) * 100)
-  expect(api.timeline).toHaveBeenCalledExactlyOnceWith(new Date(now + 31 * 60000).toISOString(), 1)
+  expect(api.timeline).toHaveBeenCalledExactlyOnceWith(new Date(now).toISOString(), hours / 24)
 })
 
 it('keeps unknown work at the left on the same line and aligns the shared time origin after it', async () => {
@@ -322,4 +323,41 @@ it('paints offline status after the now track when there is no pocket column', a
   const status = await screen.findByText('Offline')
   expect(container.querySelector('.f-schedule-chart')).toHaveStyle({ '--unknown-width': '0px' })
   expect(container.querySelector('.f-now-track')!.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})
+
+it.each([undefined, false, true])('shows deadline marks and gates shading on attended_hours_enabled=%s', async enabled => {
+  api.timeline.mockResolvedValue({
+    ...(enabled === undefined ? {} : { attended_hours_enabled: enabled }),
+    slots: [{ printer_id: 1, job_id: 7, item_name: 'Due part', status: 'scheduled', deadline_state: 'tight',
+      start: new Date(now).toISOString(), end: new Date(now + hour).toISOString() }],
+  })
+  mount(<Schedule printers={[printer]} now={now} />)
+  const bar = await screen.findByRole('button', { name: /Due part/ })
+  expect(bar.getAttribute('data-deadline')).toBe('tight')
+  expect(bar.title.includes(' · tight')).toBe(true)
+  const band = screen.queryByTestId('unattended-band')
+  expect(Boolean(band)).toBe(Boolean(enabled))
+  if (band) {
+    expect(band.parentElement).toBe(bar.parentElement)
+    expect(band.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  }
+})
+
+it('uses the linked job slot for a live deadline when the queue is empty', () => {
+  const slots = [{ printer_id: 1, job_id: 8, status: 'printing', deadline_state: 'late' }] as TimelineSlot[]
+  const live = { printer_id: 1, scheduled_job_id: 8, id: 42, status: 'running', remaining_minutes: 4 }
+  const blocks = laneBlocks({ ...printer, gcode_state: 'RUNNING' }, slots, [live as any], [], now)
+  expect(blocks.map(b => b.deadlineState)).toEqual(['late'])
+})
+
+it('clears a stale queue deadline when the linked live slot explicitly has none', () => {
+  const slot = { printer_id: 1, job_id: 8, status: 'printing', deadline_state: null } as TimelineSlot
+  const live = { printer_id: 1, scheduled_job_id: 8, id: 42, status: 'running', remaining_minutes: 4 }
+  const queue = [{ id: 8, deadline_state: 'late', status: 'printing' }] as Job[]
+  const livePrinter = { ...printer, gcode_state: 'RUNNING' }
+  expect(laneBlocks(livePrinter, [slot], [live as any], queue, now)[0].deadlineState).toBeNull()
+  const mqttSlot = { ...slot, job_id: null, mqtt_job_id: live.id }
+  expect(laneBlocks(livePrinter, [mqttSlot], [live as any], queue, now)[0].deadlineState).toBeNull()
+  expect(laneBlocks(livePrinter, [slot], [], queue, now)[0].deadlineState).toBeNull()
+  expect(laneBlocks(livePrinter, [], [live as any], queue, now)[0].deadlineState).toBe('late')
 })

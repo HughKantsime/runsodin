@@ -77,6 +77,10 @@ export interface Job {
   charged_to_org_id: number | null;
   fail_reason: string | null;
   fail_notes: string | null;
+  expected_end?: string | null;
+  finish_attended?: boolean | null;
+  ready_at?: string | null;
+  deadline_state?: 'late' | 'tight' | null;
   printer: PrinterSummary | null;
   model: ModelSummary | null;
 }
@@ -137,6 +141,9 @@ export interface JobSummary {
   duration_hours: number | null;
   colors_list: string[];
   match_score: number | null;
+  finish_attended?: boolean | null;
+  ready_at?: string | null;
+  deadline_state?: 'late' | 'tight' | null;
 }
 
 // ---- Scheduler ----
@@ -165,6 +172,14 @@ export interface TimelineSlot {
   mqtt_job_id: number | null;
   is_setup: boolean;
   colors: string[];
+  finish_attended?: boolean | null;
+  ready_at?: string | null;
+  deadline_state?: 'late' | 'tight' | null;
+}
+
+export interface TimelineWindow {
+  start: string;
+  end: string;
 }
 
 export interface TimelineResponse {
@@ -173,11 +188,15 @@ export interface TimelineResponse {
   slot_duration_minutes: number;
   printers: PrinterSummary[];
   slots: TimelineSlot[];
+  attended_hours_enabled?: boolean;
+  attended_windows?: TimelineWindow[];
 }
 
 // ---- Print Jobs (MQTT tracked) ----
 
 export interface PrintJob {
+  remaining_minutes?: number | null;
+  scheduled_job_id?: number | null;
   failure_correction_allowed?: boolean;
   failure_correction?: FailureCorrection | null;
   awaiting_confirmation?: boolean;
