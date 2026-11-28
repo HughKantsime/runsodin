@@ -72,10 +72,18 @@ class MaintenanceTarget(PydanticBaseModel):
         values = self.applies_to_values
         if "applies_to" in fields and self.printer_model_filter:
             raise HTTPException(422, "Choose either a printer selection or a model name filter.")
+        visible = visible_printer_query(db.query(Printer.id), user)
+        hidden_ids = set()
+        if task and task.applies_to == "printers" and task.applies_to_values:
+            stored_ids = set(task.applies_to_values)
+            hidden_ids = stored_ids.difference(row.id for row in visible.filter(Printer.id.in_(stored_ids)))
+            if hidden_ids and mode != "printers":
+                raise HTTPException(409, "This task also covers printers you cannot see. "
+                                         "Ask an administrator who can see them to change what it applies to.")
         if mode in ("all", None):
             if values:
                 raise HTTPException(422, "Choose models or printers before adding selections.")
-        elif not values:
+        elif values is None or (not values and not hidden_ids):
             raise HTTPException(422, "Choose at least one model or printer.")
         elif mode == "models":
             if any(not isinstance(v, str) or not v.strip() or len(v) > 100 for v in values):
@@ -89,11 +97,14 @@ class MaintenanceTarget(PydanticBaseModel):
             connection = db.connection()
             if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
                 connection.exec_driver_sql("BEGIN IMMEDIATE")
-            visible = visible_printer_query(db.query(Printer.id), user)
             candidates = [pid for pid in ids if -(2**63) <= pid < 2**63]
             found = visible.filter(Printer.id.in_(candidates)).order_by(Printer.id).with_for_update(read=True)
             if ids != {row.id for row in found}:
                 raise HTTPException(422, "One or more chosen printers are unavailable.")
+            if hidden_ids:
+                values = values + sorted(hidden_ids)
+                if len(values) > 500:
+                    raise HTTPException(422, "Choose up to 500 models or printers.")
         return {"applies_to": mode, "applies_to_values": values or None,
                 "printer_model_filter": None if mode else legacy_filter}
 
@@ -188,9 +199,10 @@ def list_maintenance_tasks(
 
 def _task_response(t, printers):
     matches = [p for p in printers if _applies(t, p)]
-    summary = {"count": len(matches)}
+    summary = {"count": len(matches), "hidden_printer_count": 0}
     values = t.applies_to_values
     if t.applies_to == "printers":
+        summary["hidden_printer_count"] = len(set(values or [])) - len(matches)
         values = [p.id for p in matches]
     if t.applies_to == "printers" or (t.applies_to is None and t.printer_model_filter):
         summary["printer_names"] = [p.name for p in matches]
@@ -259,13 +271,24 @@ def create_maintenance_task(data: MaintenanceTaskCreate, current_user: dict = De
 @router.patch("/maintenance/tasks/{task_id}", tags=["Maintenance"])
 def update_maintenance_task(task_id: int, data: MaintenanceTaskUpdate, current_user: dict = Depends(require_action("maintenance.tasks", scope="write")), db: Session = Depends(get_db)):
     """Update a maintenance task template."""
-    task = db.query(MaintenanceTask).filter(MaintenanceTask.id == task_id).first()
+    query = db.query(MaintenanceTask).filter(MaintenanceTask.id == task_id)
+    task = query.first()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
     changes = data.model_dump(exclude_unset=True, exclude={"printer_model_filter", "applies_to", "applies_to_values"})
-    changes.update(data.target_fields(db, current_user, task))
-    for field, value in changes.items():
-        setattr(task, field, value)
+    target = data.target_fields(db, current_user, task)
+    if target:
+        # Only merge against the selection we checked. Another edit or printer deletion
+        # can change its hidden members between the read and the write.
+        if task.applies_to == "printers":
+            query = query.filter_by(applies_to="printers", applies_to_values=task.applies_to_values)
+        else:
+            query = query.filter(MaintenanceTask.applies_to.is_distinct_from("printers"))
+        if not query.update({**changes, **target}, synchronize_session=False):
+            raise HTTPException(409, "The task selection changed. Reload the task and try again.")
+    else:
+        for field, value in changes.items():
+            setattr(task, field, value)
     db.commit()
     return {"id": task.id, "message": "Task updated"}
 

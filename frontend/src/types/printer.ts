@@ -256,7 +256,7 @@ export interface MaintenanceTask {
   printer_model_filter: string | null;
   applies_to: MaintenanceTarget | null;
   applies_to_values: (string | number)[] | null;
-  applies_to_summary: { count: number; printer_names?: string[] };
+  applies_to_summary?: { count: number; printer_names?: string[]; hidden_printer_count?: number };
   interval_print_hours: number | null;
   interval_days: number | null;
   estimated_cost: number;

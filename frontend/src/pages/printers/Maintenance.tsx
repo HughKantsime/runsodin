@@ -146,14 +146,23 @@ function LogMaintenanceModal({ printer, task, onClose, onSave, saving }) {
 
 const targetChoices = { all: 'All printers', models: 'Chosen models', printers: 'Chosen printers' } as const
 
+function hiddenPrinterLabel(count: number) {
+  return `+ ${count} not visible to you`
+}
+
 function targetLabel(task: MaintenanceTask) {
   const summary = task.applies_to_summary
   let label: string = targetChoices.all
   if (task.applies_to === 'models') label = `Models: ${task.applies_to_values?.join(', ')}`
-  else if (task.applies_to === 'printers') label = `Printers: ${summary.printer_names?.join(', ') || 'no printers'}`
+  else if (task.applies_to === 'printers') {
+    const names = summary?.printer_names?.join(', ')
+    if (!names && summary?.hidden_printer_count) return `Printers: ${hiddenPrinterLabel(summary.hidden_printer_count)}`
+    label = `Printers: ${names || 'no printers'}`
+  }
   else if (task.printer_model_filter) label = `Model contains ${task.printer_model_filter}`
   if (!summary || (task.applies_to === 'printers' && !summary.count)) return label
-  return `${label} · ${summary.count === 0 ? 'no printers' : `${summary.count} printer${summary.count === 1 ? '' : 's'}`}`
+  const hidden = summary.hidden_printer_count ? ` ${hiddenPrinterLabel(summary.hidden_printer_count)}` : ''
+  return `${label} · ${summary.count === 0 ? 'no printers' : `${summary.count} printer${summary.count === 1 ? '' : 's'}`}${hidden}`
 }
 
 function TaskForm({ task, printers, onSave, onCancel, saving }: {
@@ -167,6 +176,7 @@ function TaskForm({ task, printers, onSave, onCancel, saving }: {
   const [values, setValues] = useState<(string | number)[]>(task?.applies_to_values ?? [])
   const [targetChanged, setTargetChanged] = useState(false)
   const [selectionError, setSelectionError] = useState(false)
+  const hiddenCount = task?.applies_to_summary?.hidden_printer_count ?? 0
   const models = new Map<string, string>()
   for (const name of [...values, ...printers.map(p => p.printer_model)]) {
     if (typeof name === 'string' && name.trim() && !models.has(name.trim().toLowerCase())) {
@@ -178,7 +188,7 @@ function TaskForm({ task, printers, onSave, onCancel, saving }: {
   if (task?.applies_to === 'printers') {
     task.applies_to_values?.forEach((id, index) => {
       if (typeof id === 'number' && !printerOptions.some(p => p.value === id)) {
-        printerOptions.push({ value: id, label: task.applies_to_summary.printer_names[index] })
+        printerOptions.push({ value: id, label: task.applies_to_summary?.printer_names?.[index] ?? `Printer ${id}` })
       }
     })
   }
@@ -206,7 +216,7 @@ function TaskForm({ task, printers, onSave, onCancel, saving }: {
 
   const handleSubmit = () => {
     const saveTarget = !task || targetChanged
-    if ((mode === 'models' || mode === 'printers') && !values.length) {
+    if (saveTarget && (mode === 'models' || mode === 'printers') && !values.length && !hiddenCount) {
       setSelectionError(true)
       return
     }
@@ -239,10 +249,13 @@ function TaskForm({ task, printers, onSave, onCancel, saving }: {
           {mode === 'legacy' && <p className="mb-2 break-words">Model name contains: {task.printer_model_filter}
             <span className="block text-[var(--brand-text-secondary)]">{task.applies_to_summary?.printer_names?.join(', ') || 'no printers'}</span>
           </p>}
+          {hiddenCount > 0 && <p className="mb-2">
+            {hiddenPrinterLabel(hiddenCount)}. This task also covers printers you cannot see. Ask an administrator who can see them to change what it applies to.
+          </p>}
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             {(Object.keys(targetChoices) as MaintenanceTarget[]).map(choice => (
               <label key={choice} className="flex items-center gap-2 py-1">
-                <input type="radio" name="maintenance-target" checked={mode === choice} onChange={() => chooseMode(choice)} />
+                <input type="radio" name="maintenance-target" disabled={hiddenCount > 0} checked={mode === choice} onChange={() => chooseMode(choice)} />
                 {targetChoices[choice]}
               </label>
             ))}

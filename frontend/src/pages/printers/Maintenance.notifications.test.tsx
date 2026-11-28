@@ -188,6 +188,40 @@ describe('maintenance task targets', () => {
     }
   })
 
+  it('shows hidden printers and lets the editor remove the last visible selection', async () => {
+    await openTemplates([{ id: 1, name: 'Rails', applies_to: 'printers', applies_to_values: [3],
+      applies_to_summary: { count: 1, printer_names: ['Bay 3'], hidden_printer_count: 2 } }])
+    expect(await screen.findAllByText(/Printers: Bay 3.*\+ 2 not visible to you/)).not.toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit task' }))
+    const targets = screen.getByRole('group', { name: 'Applies To' })
+    expect(within(targets).getByText(/\+ 2 not visible to you/)).toBeVisible()
+    for (const radio of within(targets).getAllByRole('radio')) expect(radio).toBeDisabled()
+    const box = within(targets).getByRole('checkbox', { name: /Bay 3/ })
+    expect(box).toBeEnabled()
+    fireEvent.click(box)
+    fireEvent.click(screen.getByRole('button', { name: 'Update Task' }))
+    await waitFor(() => expect(posted[0]).toMatchObject({ applies_to: 'printers', applies_to_values: [] }))
+  })
+
+  it('saves a description edit when the printer selection is already empty', async () => {
+    await openTemplates([{ id: 1, name: 'Rails', applies_to: 'printers', applies_to_values: [],
+      applies_to_summary: { count: 0, printer_names: [] } }])
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit task' }))
+    fireEvent.change(screen.getByPlaceholderText('What this maintenance involves'), { target: { value: 'Lubricate' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Update Task' }))
+    await waitFor(() => expect(posted[0]).toMatchObject({ description: 'Lubricate' }))
+    for (const field of ['applies_to', 'applies_to_values', 'printer_model_filter']) {
+      expect(posted[0]).not.toHaveProperty(field)
+    }
+  })
+
+  it('renders and edits an inactive printer target when the summary is missing', async () => {
+    await openTemplates([{ id: 1, name: 'Rails', applies_to: 'printers', applies_to_values: [42] }])
+    expect(await screen.findAllByText('Printers: no printers')).not.toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit task' }))
+    expect(screen.getByRole('checkbox', { name: 'Printer 42' })).toBeChecked()
+  })
+
   it('keeps the legacy rule on edit and replaces it only when a choice is made', async () => {
     await openTemplates([{ id: 1, name: 'Legacy', printer_model_filter: 'X1', applies_to: null,
       applies_to_summary: { count: 1, printer_names: ['Bay 9'] } }])
