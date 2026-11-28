@@ -4,6 +4,8 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+- Printers: Elegoo Centauri Carbon 2 can be added as an Experimental printer type (monitoring, camera, and pause, resume and stop with the per-printer opt-in). Built from Elegoo's published protocol; not yet verified on a real printer.
+
 ## [2.8.0] - 2026-11-26
 
 

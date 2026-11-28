@@ -94,7 +94,7 @@ def experimental_controls_guard(
     if printer is None or not check_org_access(current_user, printer.org_id):
         return
     support_levels.require_control_capable_model(printer)
-    if action in _EXEMPT_SUFFIXES and not support_levels.is_monitor_only(printer.api_type):
+    if action in _EXEMPT_SUFFIXES and support_levels.normalize(printer.api_type) != "elegoo_cc2" and not support_levels.is_monitor_only(printer.api_type):
         return
     refusal = support_levels.control_refusal(db, printer.id, printer.api_type, action)
     if refusal is None:
@@ -103,6 +103,9 @@ def experimental_controls_guard(
     log_audit(db, 'printer.experimental_control_refused', 'printer', printer.id,
               {'action': action, 'api_type': support_levels.normalize(printer.api_type),
                'actor_token_id': current_user.get('_token_id')})
+    if support_levels.normalize(printer.api_type) == 'elegoo_cc2':
+        from modules.printers.elegoo_cc2_store import put
+        put(db, f'cc2_refusal:{printer.id}', {'message': refusal.partition(': ')[2]})
     db.commit()
     code, _, message = refusal.partition(': ')
     raise HTTPException(409, detail={'code': code, 'message': message})
@@ -112,4 +115,6 @@ def experimental_controls_guard(
 @event.listens_for(Printer, 'after_delete')
 def _forget_experimental_opt_in(mapper, connection, target):
     support_levels.forget_printer(connection, target.id)
+    for prefix in ('cc2_command', 'cc2_live', 'cc2_refusal'):
+        connection.execute(text("DELETE FROM system_config WHERE key=:key"), {"key": f"{prefix}:{target.id}"})
     connection.execute(text("DELETE FROM system_config WHERE key=:key"), {"key": f"pending_control:{target.id}"})

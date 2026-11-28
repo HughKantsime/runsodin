@@ -850,6 +850,10 @@ and browser reachability check. Cellular and native-device validation is owner-r
 
 ---
 
+### 21.8 Elegoo Centauri Carbon 2 (Experimental)
+
+Monitor prints, temperatures and Canvas slots over LAN Only. The camera uses the printer’s local stream. A platform administrator can enable pause, resume and stop per printer. Start jobs on the printer or in ElegooSlicer. Hardware verification is pending. [Setup guide](docs/printers/elegoo-cc2.md)
+
 ## 22. Deployment
 
 ### 22.1 Docker

@@ -633,10 +633,11 @@ def test_printer_connection(request: TestConnectionRequest, current_user: dict =
             log.warning("OctoPrint test-connection failed")
             return failed(reason_for_exception(e), "Connection failed. Check printer IP and OctoPrint configuration.")
 
+    elif api_type == "elegoo_cc2":
+        from modules.printers.adapters.elegoo_cc2 import test_connection
+        return test_connection(request.api_host, request.serial, request.access_code)
     elif api_type == "ultimaker":
         from modules.printers.adapters.ultimaker import UltimakerPrinter
-        # GET /api/v1/system only: no credential, no write. The adapter's transport applies the ITAR
-        # check and the pinned device destination policy.
         try:
             info, answer = UltimakerPrinter(request.api_host).probe_system()
         except Exception:
@@ -650,7 +651,6 @@ def test_printer_connection(request: TestConnectionRequest, current_user: dict =
         detail = ", ".join(part for part in (info["variant"], f"firmware {info['firmware']}" if info["firmware"] else "") if part)
         return {"success": True, "state": "connected", "bed_temp": 0, "nozzle_temp": 0, "ams_slots": 0, "model": None,
                 "variant": info["variant"], "firmware": info["firmware"], "detail": detail}
-
     elif api_type == "anycubic_lan":
         from modules.printers.route_utils import test_anycubic_lan_connection
         return test_anycubic_lan_connection(request.api_host)

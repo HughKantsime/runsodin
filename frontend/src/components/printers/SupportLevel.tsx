@@ -68,5 +68,5 @@ export function ExperimentalOptIn({ printer, capabilities = false }: { printer: 
       </div>
     )
   }
-  return <OptInPanel printer={printer} />
+  return <OptInPanel printer={printer} capability={printer.api_type === 'elegoo_cc2' ? 'cc2_controls' : undefined} />
 }

@@ -492,3 +492,22 @@ def automatic_moonraker_pause(engine, printer_id, live_check, detection_id=None)
             note_skipped_pause(db, printer_id, detection_id)
             db.commit()
         return receipt["outcome"]
+
+
+def cc2_diagnostics(db, actor):
+    from core.rbac import check_org_access
+    from core.license_monitor import connection_fingerprint
+    from modules.printers.elegoo_cc2_store import get
+    from modules.printers.models import Printer
+
+    items = []
+    for printer in db.query(Printer).filter_by(api_type='elegoo_cc2'):
+        if not check_org_access(actor, printer.org_id):
+            continue
+        live = get(db, f'cc2_live:{printer.id}')
+        if live.get('fingerprint') != connection_fingerprint(printer.api_host, printer.api_key):
+            live = {}
+        items.append({'printer_id': printer.id, 'state': live.get('state') or 'Unknown',
+                      'firmware': live.get('firmware'), 'status': live.get('status', {}),
+                      'last_refusal': get(db, f'cc2_refusal:{printer.id}').get('message')})
+    return items

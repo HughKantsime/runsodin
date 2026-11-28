@@ -1,6 +1,7 @@
 """The scheduler never gives work to an Ultimaker printer: it is Experimental, monitoring only, and
 no per-printer opt-in changes that (job sending is not available for this printer type yet)."""
 import json
+import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from tests.test_contracts.test_education_review_workflow import review_db
@@ -22,7 +23,8 @@ def _run(db):
         session.commit()
 
 
-def test_ultimaker_printer_gets_no_scheduled_work_even_with_a_forged_opt_in(production_order, review_db):
+@pytest.mark.parametrize('api_type', ['ultimaker', 'elegoo_cc2'])
+def test_no_dispatch_printer_gets_no_scheduled_work_even_with_opt_in(production_order, review_db, api_type):
     from modules.printers import support_levels
     from modules.printers.models import Printer
     client, identity, order_id = production_order
@@ -30,7 +32,7 @@ def test_ultimaker_printer_gets_no_scheduled_work_even_with_a_forged_opt_in(prod
     review_db.execute(text("UPDATE models SET color_requirements=:c WHERE id=101"), {'c': json.dumps({'1': {'color': 'red'}})})
     review_db.execute(text("UPDATE filament_slots SET color='white' WHERE printer_id=9"))
     review_db.execute(text("UPDATE filament_slots SET color='red' WHERE printer_id=10"))
-    review_db.execute(text("UPDATE printers SET api_type='ultimaker' WHERE id=10"))
+    review_db.execute(text("UPDATE printers SET api_type=:kind WHERE id=10"), {'kind': api_type})
     review_db.commit()
     assert client.post(f'/orders/{order_id}/schedule').status_code == 200
     _run(review_db)

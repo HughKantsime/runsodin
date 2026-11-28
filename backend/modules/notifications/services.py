@@ -70,3 +70,9 @@ def note_skipped_pause(db, printer_id, detection_id):
                                    Alert.metadata_json["detection_id"].as_integer() == detection_id,
                                    ~Alert.message.endswith(note))
                .values(message=Alert.message + note).execution_options(synchronize_session=False))
+
+
+def monitor_events():
+    """Shared camera registration and print observation handlers for printer monitors."""
+    from modules.notifications import event_dispatcher
+    return event_dispatcher

@@ -198,7 +198,8 @@ def read_facts(db, printers):
             entry = stored.get(cache_key(printer.id), {})
             entry = json.loads(entry) if isinstance(entry, str) else entry
             # Protect against deleted/recreated printer ids and stale/offline caches.
-            if printer.api_type != 'bambu' or str(printer.created_at) != entry.get('printer_created_at') or (printer.gcode_state or '').upper() == 'OFFLINE':
+            if (printer.api_type not in ('bambu', 'elegoo_cc2') or printer.api_type != entry.get('protocol', 'bambu')
+                    or str(printer.created_at) != entry.get('printer_created_at') or (printer.gcode_state or '').upper() == 'OFFLINE'):
                 continue
             result[printer.id] = {key: fact['value'] for key, fact in entry.get('facts', {}).items()
                                   if 0 <= now - fact['at'] <= MAX_AGE_SECONDS}

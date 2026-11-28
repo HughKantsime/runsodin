@@ -59,6 +59,7 @@ function useControlState() {
     const key = target?.api_type === 'moonraker' ? printerId + action : String(printerId)
     const principal = getCurrentUser()
     if (!target || !mayControlPrint() || !isOnline(target) || !isActivePrintState(target.gcode_state) ||
+        (target.api_type === 'elegoo_cc2' && !target.experimental_actions_enabled) ||
         target.unavailable_controls?.includes(action) || listError || busy.current.has(key)) return
     const request = Symbol()
     busy.current.set(key, request)
@@ -91,7 +92,7 @@ function useControlState() {
       setOutcome({ printerId, text: message })
     } catch (error) {
       if (!stillCurrent() || latest.current.get(printerId) !== request) return
-      setOutcome({ printerId, text: (target?.api_type === 'moonraker' || isH3C(target)) && error instanceof Error ? error.message : 'Command not confirmed' })
+      setOutcome({ printerId, text: (target?.api_type === 'moonraker' || target?.api_type === 'elegoo_cc2' || isH3C(target)) && error instanceof Error ? error.message : 'Command not confirmed' })
       toast.error('Printer command failed')
     } finally {
       clearTimeout(timer)
@@ -117,6 +118,9 @@ export function PrintControls({ printerId, inline = false }: { printerId: number
   const printer = controls?.printers.find(p => p.id === printerId)
   if (!controls || !printer || !mayControlPrint()) return null
   const { loading, confirmStop, setConfirmStop, busy, lastStops, sendCommand, outcome } = controls
+  if (printer.api_type === 'elegoo_cc2' && !printer.experimental_actions_enabled) {
+    return <p className="text-xs">A platform administrator can enable pause, resume and stop for this Experimental printer.</p>
+  }
   const isPaused = isPausedState(printer.gcode_state)
   const isLoading = (action: PrintControlAction) => loading[printer.id + action]
   const pending = activeControl(printer)

@@ -313,10 +313,11 @@ export function connectionFailureHelp(apiType: string): string {
 }
 
 /** Machine-readable reasons from POST /printers/test-connection (`reason` on a failed test). */
-export const CONNECTION_FAILURE_REASONS = ['unreachable', 'auth', 'not_this_type', 'blocked_address', 'control_disabled', 'unknown'] as const
+export const CONNECTION_FAILURE_REASONS = ['unreachable', 'auth', 'not_this_type', 'blocked_address', 'control_disabled', 'no_free_slot', 'unknown'] as const
 export type ConnectionFailureReason = typeof CONNECTION_FAILURE_REASONS[number]
 
 function connectionAuthFix(apiType: string): string {
+  if (apiType === 'elegoo_cc2') return 'Check the access code on the LAN Only screen.'
   if (apiType === 'bambu') return 'Re-enter the access code exactly as the printer screen shows it.'
   if (apiType === 'moonraker') return 'Allow this ODIN server in moonraker.conf (trusted_clients).'
   if (apiType === 'prusalink') return 'Re-enter the PrusaLink API key or username|password from the printer\'s settings.'
@@ -330,7 +331,10 @@ function connectionAuthFix(apiType: string): string {
  * "unknown" (or a server that sends no reason) keeps the server's sentence and the per-type checklist.
  */
 export function connectionFailureMessage(reason: unknown, apiType: string, serverError?: string | null): string {
+  if (apiType === 'elegoo_cc2' && (reason === 'unknown' || reason === 'unreachable') && serverError) return serverError
   switch (reason) {
+    case 'no_free_slot':
+      return 'The printer has no free connection slot. Close the Elegoo slicer or another tool and try again.'
     case 'unreachable':
       return 'ODIN could not reach a printer at that address. ' + (apiType === 'moonraker'
         ? 'Check the address, and add the port if Moonraker is not on 80 (for example 192.168.1.50:7125).'

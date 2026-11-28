@@ -343,7 +343,15 @@ async def get_diagnostics(current_user: dict = Depends(require_role("admin")),
 
     result["spoolman_link_conflicts"] = _spoolman_link_conflicts(current_user)
 
-    return sanitize_structure(result)
+    result = sanitize_structure(result)
+    # The monitor projects numeric observations and validates firmware before storage.
+    # The generic log scrubber would remove four-component firmware versions as IPs.
+    from modules.printers.services import cc2_diagnostics
+    try:
+        result["elegoo_cc2"] = cc2_diagnostics(db, current_user)
+    except Exception:
+        result["elegoo_cc2"] = {"error": "Printer diagnostics unavailable"}
+    return result
 
 
 @router.get('/system/diagnostics')

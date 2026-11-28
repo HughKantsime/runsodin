@@ -15,7 +15,8 @@ export function mayResume(printer: Printer) {
   const user = getCurrentUser()
   return !!user && ['operator', 'admin'].includes(user.role) && canDo('printers.edit') && isPausedState(printer.gcode_state) && isOnline(printer)
     && printer.org_id !== undefined && ((user.role === 'admin' && !user.group_id) || printer.org_id === null || printer.org_id === user.group_id)
-    && !!printer.api_host && ['bambu', 'moonraker', 'prusalink', 'octoprint', 'elegoo'].includes(printer.api_type || '')
+    && !!printer.api_host && ['bambu', 'moonraker', 'prusalink', 'octoprint', 'elegoo', 'elegoo_cc2'].includes(printer.api_type || '')
+    && (printer.api_type !== 'elegoo_cc2' || printer.experimental_actions_enabled === true)
     && (printer.api_type === 'moonraker' || printer.api_type === 'elegoo' || printer.has_api_key)
 }
 function Resume({ printer }: { printer: Printer }) {
@@ -31,7 +32,9 @@ function Resume({ printer }: { printer: Printer }) {
       setOutcome(result.success === true ? result.message || 'Resume requested; waiting for printer confirmation.' : 'Resume was not confirmed.')
       await client.invalidateQueries({ queryKey: ['printers'] })
       client.invalidateQueries({ queryKey: ['print-jobs'] })
-    } catch { setOutcome('Resume was not confirmed. Check the printer before retrying.') }
+    } catch (error) {
+      setOutcome(printer.api_type === 'elegoo_cc2' && error instanceof Error ? error.message : 'Resume was not confirmed. Check the printer before retrying.')
+    }
     finally { busy.current = false; setPending(false) }
   }
   if (printer.unavailable_controls?.includes('resume')) return <p>{unavailableMessage('resume')}</p>
