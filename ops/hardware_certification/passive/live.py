@@ -114,17 +114,21 @@ def _bambu(target: ResolvedTarget, *, max_reconnects: int = MAX_RECONNECTS) -> O
         with lock:
             if closed or complete or failure:
                 return
-            if numeric != 0:
-                failure = True
-                done.set()
-                stop_client = True
-            elif connected_once:
+            if connected_once:
                 if reconnect_count >= max_reconnects:
                     failure = True
                     done.set()
                     stop_client = True
                 else:
                     reconnect_count += 1
+                    if numeric != 0:
+                        failure = True
+                        done.set()
+                        stop_client = True
+            elif numeric != 0:
+                failure = True
+                done.set()
+                stop_client = True
             else:
                 connected_once = True
         if stop_client:
@@ -243,14 +247,15 @@ def observe_resolved_target(target: ResolvedTarget) -> ObservationSummary:
             if isinstance(exc, _AttemptObservationError):
                 reconnect_count += exc.reconnect_count
             if exc.reason_code not in retryable or reconnect_count >= MAX_RECONNECTS:
-                if isinstance(exc, _AttemptObservationError) and exc.reconnect_count == reconnect_count:
+                reported_reconnects = min(reconnect_count, MAX_RECONNECTS)
+                if isinstance(exc, _AttemptObservationError) and exc.reconnect_count == reported_reconnects:
                     raise
-                raise _AttemptObservationError(exc.reason_code, reconnect_count) from exc
+                raise _AttemptObservationError(exc.reason_code, reported_reconnects) from exc
             reconnect_count += 1
             continue
         total_reconnects = reconnect_count + summary.reconnect_count
         if total_reconnects > MAX_RECONNECTS:
-            raise _AttemptObservationError("passive_samples_unavailable", total_reconnects)
+            raise _AttemptObservationError("passive_samples_unavailable", MAX_RECONNECTS)
         return replace(summary, reconnect_count=total_reconnects)
 
 

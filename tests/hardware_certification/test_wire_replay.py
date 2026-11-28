@@ -4,14 +4,22 @@ import json
 import socket
 import urllib.error
 from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from ops.hardware_certification.config import ResolvedTarget
 from ops.hardware_certification.passive import live as passive_live
-from ops.hardware_certification.passive.live import observe_resolved_target
-from ops.hardware_certification.passive.observers import MOON_QUERY, ObservationError, observe_elegoo
+from ops.hardware_certification.passive.live import observe_resolved_target, observe_target_file
+from ops.hardware_certification.passive.observers import (
+    MOON_QUERY,
+    ObservationError,
+    ObservationSummary,
+    observe_elegoo,
+)
+from ops.hardware_certification.passive.parsers import ParsedSample
 from ops.hardware_certification.passive.transports import (
     PassivePolicyError,
     PinnedReadOnlyHttpTransport,
@@ -67,14 +75,7 @@ def _protocol_peer(protocol: str, final_state: str, failure_mode: str = "none"):
         if failure_mode == "disconnect":
             sessions = [samples[:1], []]
         elif failure_mode == "reconnect":
-            next_report = {
-                "print": {
-                    **samples[1]["print"],
-                    "mc_percent": samples[1]["print"]["mc_percent"] + 10,
-                    "msg": samples[1]["print"]["msg"] + 1,
-                }
-            }
-            sessions = [samples[:1], [samples[1], next_report]]
+            sessions = [samples[:1], samples[1:2]]
         with MiniTlsMqttBroker(token, reports, session_reports=sessions) as peer:
             yield ResolvedTarget(
                 "bambu", "lab-1", "X1C", peer.host,
@@ -232,6 +233,92 @@ def test_bambu_in_attempt_reconnect_past_bound_fails_closed(monkeypatch):
         assert peer.second_connection.wait(timeout=5.0)
         assert attempts == 1
         assert peer.connection_count == 2
+
+
+def test_bambu_rejected_reconnect_is_counted_and_fails_closed(tmp_path: Path, monkeypatch):
+    attempts = 0
+    real_bambu = passive_live._bambu
+
+    def counting_bambu(*args, **kwargs):
+        nonlocal attempts
+        attempts += 1
+        return real_bambu(*args, **kwargs)
+
+    monkeypatch.setattr(passive_live, "_bambu", counting_bambu)
+    token = "ODIN-CERT-FICTIONAL-DEVICE"
+    samples = _state_sequence("bambu", "printing")
+    # Session 1 sends one report and drops; session 2 rejects CONNACK with rc=5.
+    with MiniTlsMqttBroker(
+        token, samples, session_reports=[samples[:1], samples[1:2]],
+        session_connect_codes=[0, 5],
+    ) as peer:
+        target_path = tmp_path / "target.json"
+        target_path.write_text(json.dumps({
+            "schema_version": 1, "protocol": "bambu", "target_alias": "lab-1",
+            "evidence_correlation_key": "ab" * 32, "model_family": "X1C",
+            "connection": {
+                "host": peer.host, "port": peer.port, "device_token": token,
+                "access_code": "ODIN-CERT-FICTIONAL-ACCESS",
+            },
+        }), encoding="utf-8")
+        target_path.chmod(0o600)
+        result = observe_target_file(
+            target_path, artifact_root=tmp_path / "evidence", observer=observe_resolved_target,
+        )
+        assert peer.second_connection.wait(timeout=5.0)
+        assert attempts == 1
+        assert peer.connection_count == 2
+    assert result["status"] == "blocked"
+    assert result["assertions"][0]["reason_code"] == "passive_samples_unavailable"
+    assert result["metrics"]["reconnect_count"] == 1
+    schema = json.loads(
+        Path("ops/hardware_certification/schemas/protocol-result.schema.json").read_text(encoding="utf-8")
+    )
+    assert list(Draft202012Validator(schema).iter_errors(result)) == []
+
+
+@pytest.mark.parametrize("second_outcome", ["summary", "error"])
+def test_over_budget_reconnect_blocked_record_is_capped_and_schema_valid(
+    tmp_path: Path, monkeypatch, second_outcome: str,
+):
+    calls = 0
+
+    def stub_bambu(_target, *, max_reconnects: int = passive_live.MAX_RECONNECTS):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ObservationError("passive_samples_unavailable")
+        if second_outcome == "error":
+            raise passive_live._AttemptObservationError("passive_samples_unavailable", 1)
+        sample = ParsedSample("idle", "", capabilities=frozenset({"status"}))
+        return ObservationSummary(
+            (sample, sample), ("status",), freshness_seconds=0.1,
+            observed_model_family="X1C", reconnect_count=1,
+        )
+
+    monkeypatch.setattr(passive_live, "_bambu", stub_bambu)
+    target_path = tmp_path / "target.json"
+    target_path.write_text(json.dumps({
+        "schema_version": 1, "protocol": "bambu", "target_alias": "lab-1",
+        "evidence_correlation_key": "ab" * 32, "model_family": "X1C",
+        "connection": {
+            "host": "127.0.0.1", "port": 8883,
+            "device_token": "ODIN-CERT-FICTIONAL-DEVICE",
+            "access_code": "ODIN-CERT-FICTIONAL-ACCESS",
+        },
+    }), encoding="utf-8")
+    target_path.chmod(0o600)
+    result = observe_target_file(
+        target_path, artifact_root=tmp_path / "evidence", observer=observe_resolved_target,
+    )
+    assert calls == 2
+    assert result["status"] == "blocked"
+    assert result["assertions"][0]["reason_code"] == "passive_samples_unavailable"
+    assert result["metrics"]["reconnect_count"] == passive_live.MAX_RECONNECTS
+    schema = json.loads(
+        Path("ops/hardware_certification/schemas/protocol-result.schema.json").read_text(encoding="utf-8")
+    )
+    assert list(Draft202012Validator(schema).iter_errors(result)) == []
 
 
 def test_bambu_late_report_after_deadline_during_cleanup_is_refused(monkeypatch):
