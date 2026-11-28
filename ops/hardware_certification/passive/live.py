@@ -298,7 +298,8 @@ def observe_target_file(
             "target_correlation_sha256": correlation,
         }
     except ObservationError as exc:
-        reconnect_count = getattr(exc, "reconnect_count", reconnect_count)
+        if isinstance(exc, _AttemptObservationError):
+            reconnect_count = exc.reconnect_count
         status = "blocked" if exc.reason_code in {
             "insufficient_samples", "passive_samples_unavailable",
             "passive_transport_unavailable",
