@@ -76,6 +76,48 @@ def test_alert_summary_counts_legacy_uppercase_alert_types(review_db):
     assert asyncio.run(get_unread_count(admin, review_db)) == {'unread_count': 2}
 
 
+def test_list_alerts_filters_include_legacy_uppercase_rows_and_reject_unknown(token_client, review_db):
+    from core.auth import create_access_token
+    from modules.notifications.routes import alerts
+
+    client, _ = token_client
+    client.app.include_router(alerts.router)
+    headers = {'Authorization': 'Bearer ' + create_access_token(data={'sub': 'admin'})}
+    review_db.execute(text("DELETE FROM alerts"))
+    # PostgreSQL enforces lowercase labels on native public.alerttype and public.alertseverity
+    # enums; legacy upper-case rows exist only in upgraded SQLite databases.
+    for kind, severity, title in (
+        ('maintenance_overdue', 'warning', 'Lowercase maintenance warning'),
+        ('MAINTENANCE_OVERDUE', 'WARNING', 'Uppercase maintenance warning'),
+        ('print_failed', 'critical', 'Lowercase failed critical'),
+        ('PRINT_FAILED', 'CRITICAL', 'Uppercase failed critical'),
+    ):
+        review_db.execute(text(
+            "INSERT INTO alerts(user_id,alert_type,severity,title,is_read,is_dismissed) "
+            "VALUES(3,:kind,:severity,:title,0,0)"
+        ), dict(kind=kind, severity=severity, title=title))
+    review_db.commit()
+
+    by_type = client.get('/alerts?alert_type=maintenance_overdue', headers=headers)
+    assert by_type.status_code == 200
+    assert {row['title'] for row in by_type.json()} == {
+        'Lowercase maintenance warning',
+        'Uppercase maintenance warning',
+    }
+    assert all(row['alert_type'] == 'maintenance_overdue' for row in by_type.json())
+
+    by_severity = client.get('/alerts?severity=warning', headers=headers)
+    assert by_severity.status_code == 200
+    assert {row['title'] for row in by_severity.json()} == {
+        'Lowercase maintenance warning',
+        'Uppercase maintenance warning',
+    }
+    assert all(row['severity'] == 'warning' for row in by_severity.json())
+
+    assert client.get('/alerts?alert_type=not_a_real_type', headers=headers).status_code == 422
+    assert client.get('/alerts?severity=not_a_real_severity', headers=headers).status_code == 422
+
+
 def test_admin_alert_producer_rejects_unknown_kind(review_db):
     from modules.system.backup_failure_alerts import stage_admin_alert
 

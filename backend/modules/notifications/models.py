@@ -7,12 +7,21 @@ Owns tables: alerts, alert_preferences, push_subscriptions
 from datetime import datetime
 from sqlalchemy import (
     Column, Integer, String, Float, DateTime, Boolean,
-    ForeignKey, Enum as SQLEnum, Text, JSON
+    ForeignKey, Enum as SQLEnum, Text, JSON, cast
 )
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
 from core.base import Base, AlertType, AlertSeverity, _ENUM_VALUES
+
+
+def stored_classification_matches(column, *values):
+    """Case-insensitive comparison against a stored alert_type or severity column."""
+    normalized = func.lower(cast(column, String))
+    targets = tuple(getattr(value, "value", value).lower() for value in values)
+    if len(targets) == 1:
+        return normalized == targets[0]
+    return normalized.in_(targets)
 
 
 class StoredAlertEnum(SQLEnum):

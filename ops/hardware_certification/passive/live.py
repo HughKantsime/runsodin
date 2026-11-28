@@ -36,6 +36,14 @@ OBSERVATION_TIMEOUT = 15.0
 MAX_RECONNECTS = 1
 
 
+class _AttemptObservationError(ObservationError):
+    """ObservationError carrying reconnects already performed inside a failed attempt."""
+
+    def __init__(self, reason_code: str, reconnect_count: int = 0):
+        super().__init__(reason_code)
+        self.reconnect_count = reconnect_count
+
+
 def _cleanup_preserving_primary(*callbacks: Callable[[], object]) -> None:
     """Attempt every cleanup without replacing an in-flight failure or interrupt."""
     primary_active = sys.exc_info()[0] is not None
@@ -74,7 +82,7 @@ def _http(target: ResolvedTarget) -> ObservationSummary:
         raise ObservationError("passive_transport_unavailable") from exc
 
 
-def _bambu(target: ResolvedTarget) -> ObservationSummary:
+def _bambu(target: ResolvedTarget, *, max_reconnects: int = MAX_RECONNECTS) -> ObservationSummary:
     connection = target.connection
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, protocol=mqtt.MQTTv311)
     client.username_pw_set("bblp", connection["access_code"])
@@ -83,39 +91,98 @@ def _bambu(target: ResolvedTarget) -> ObservationSummary:
     tls.verify_mode = ssl.CERT_NONE
     client.tls_set_context(tls)
     transport = PassiveMqttTransport(client, connection["device_token"])
+    lock = threading.Lock()
     messages: deque[bytes] = deque(maxlen=2)
-    complete = threading.Event()
-    failure = threading.Event()
+    collected: tuple[bytes, ...] = ()
+    done = threading.Event()
+    complete = False
+    failure = False
+    connected_once = False
+    reconnect_count = 0
+
+    def _stop_client() -> None:
+        try:
+            transport.disconnect()
+        except Exception:
+            pass
 
     def on_connect(_client, _userdata, _flags, reason_code, _properties=None):
+        nonlocal connected_once, reconnect_count, failure
         numeric = reason_code.value if hasattr(reason_code, "value") else reason_code
-        if numeric != 0:
-            failure.set()
+        stop_client = False
+        with lock:
+            if complete or failure:
+                return
+            if numeric != 0:
+                failure = True
+                done.set()
+                stop_client = True
+            elif connected_once:
+                reconnect_count += 1
+                messages.clear()
+                if reconnect_count > max_reconnects:
+                    failure = True
+                    done.set()
+                    stop_client = True
+            else:
+                connected_once = True
+        if stop_client:
+            _stop_client()
             return
         transport.subscribe(f"device/{connection['device_token']}/report")
 
+    def on_disconnect(_client, _userdata, _disconnect_flags, _reason_code, _properties=None):
+        nonlocal failure
+        stop_client = False
+        with lock:
+            if complete or failure:
+                return
+            messages.clear()
+            if connected_once and reconnect_count >= max_reconnects:
+                failure = True
+                done.set()
+                stop_client = True
+        if stop_client:
+            _stop_client()
+
     def on_message(_client, _userdata, message):
-        if message.topic != f"device/{connection['device_token']}/report" or len(message.payload) > MAX_MQTT_PAYLOAD:
-            failure.set()
-            return
-        if complete.is_set():
-            return
-        messages.append(bytes(message.payload))
-        if len(messages) >= 2:
-            complete.set()
+        nonlocal collected, complete, failure
+        stop_client = False
+        with lock:
+            if complete or failure:
+                return
+            if message.topic != f"device/{connection['device_token']}/report" or len(message.payload) > MAX_MQTT_PAYLOAD:
+                failure = True
+                done.set()
+                stop_client = True
+            else:
+                messages.append(bytes(message.payload))
+                if len(messages) >= 2:
+                    collected = tuple(messages)
+                    complete = True
+                    done.set()
+        if stop_client:
+            _stop_client()
 
     client.on_connect = on_connect
+    client.on_disconnect = on_disconnect
     client.on_message = on_message
     try:
         transport.connect(target.address, connection["port"], keepalive=30)
         client.loop_start()
-        if not complete.wait(OBSERVATION_TIMEOUT) or failure.is_set():
-            raise ObservationError("passive_samples_unavailable")
+        done.wait(OBSERVATION_TIMEOUT)
     except OSError as exc:
-        raise ObservationError("passive_transport_unavailable") from exc
+        with lock:
+            used_reconnects = reconnect_count
+        raise _AttemptObservationError("passive_transport_unavailable", used_reconnects) from exc
     finally:
         _cleanup_preserving_primary(client.loop_stop, transport.disconnect)
-    return observe_bambu(tuple(messages))
+    with lock:
+        if failure or not complete:
+            raise _AttemptObservationError("passive_samples_unavailable", reconnect_count)
+        samples = collected
+        used_reconnects = reconnect_count
+    return replace(observe_bambu(samples), reconnect_count=used_reconnects)
 
 
 def _elegoo(target: ResolvedTarget) -> ObservationSummary:
@@ -152,13 +219,25 @@ def observe_resolved_target(target: ResolvedTarget) -> ObservationSummary:
     if worker is None:
         raise ObservationError("unsupported_protocol")
     retryable = {"passive_samples_unavailable", "passive_transport_unavailable"}
-    for reconnect_count in range(MAX_RECONNECTS + 1):
+    reconnect_count = 0
+    while True:
+        remaining = MAX_RECONNECTS - reconnect_count
         try:
-            return replace(worker(target), reconnect_count=reconnect_count)
+            summary = (
+                worker(target, max_reconnects=remaining)
+                if target.protocol == "bambu" else worker(target)
+            )
         except ObservationError as exc:
-            if exc.reason_code not in retryable or reconnect_count == MAX_RECONNECTS:
+            if isinstance(exc, _AttemptObservationError):
+                reconnect_count += exc.reconnect_count
+            if exc.reason_code not in retryable or reconnect_count >= MAX_RECONNECTS:
                 raise
-    raise ObservationError("passive_transport_unavailable")
+            reconnect_count += 1
+            continue
+        total_reconnects = reconnect_count + summary.reconnect_count
+        if total_reconnects > MAX_RECONNECTS:
+            raise ObservationError("passive_samples_unavailable")
+        return replace(summary, reconnect_count=total_reconnects)
 
 
 def observe_target_file(

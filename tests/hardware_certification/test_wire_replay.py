@@ -152,23 +152,75 @@ def test_http_replay_peer_terminates_server_and_handler_threads():
 
 
 @pytest.mark.parametrize("protocol", ["bambu", "elegoo", "moonraker", "prusalink"])
-def test_protocol_disconnect_fails_after_bounded_retry(protocol, monkeypatch):
-    monkeypatch.setattr(passive_live, "OBSERVATION_TIMEOUT", 0.1)
+def test_protocol_disconnect_fails_after_bounded_retry(protocol):
     with _protocol_peer(protocol, "printing", "disconnect") as (target, peer):
         with pytest.raises(ObservationError, match="passive_(samples_unavailable|transport_unavailable)"):
             observe_resolved_target(target)
+        if hasattr(peer, "second_connection"):
+            assert peer.second_connection.wait(timeout=5.0)
         if hasattr(peer, "connection_count"):
             assert peer.connection_count == 2
 
 
 @pytest.mark.parametrize("protocol", ["bambu", "elegoo", "moonraker", "prusalink"])
-def test_protocol_reconnect_succeeds_once_and_records_provenance(protocol, monkeypatch):
-    monkeypatch.setattr(passive_live, "OBSERVATION_TIMEOUT", 0.1)
+def test_protocol_reconnect_succeeds_once_and_records_provenance(protocol):
     with _protocol_peer(protocol, "printing", "reconnect") as (target, peer):
         summary = observe_resolved_target(target)
         assert summary.reconnect_count == 1
+        assert summary.samples[-1].state == "printing"
+        assert summary.freshness_seconds > 0
+        if hasattr(peer, "second_connection"):
+            assert peer.second_connection.wait(timeout=5.0)
+        if hasattr(peer, "second_session_sent"):
+            assert peer.second_session_sent.wait(timeout=5.0)
         if hasattr(peer, "connection_count"):
             assert peer.connection_count == 2
+
+
+def test_bambu_in_attempt_mqtt_reconnect_counts_as_one(monkeypatch):
+    attempts = 0
+    real_bambu = passive_live._bambu
+
+    def counting_bambu(*args, **kwargs):
+        nonlocal attempts
+        attempts += 1
+        return real_bambu(*args, **kwargs)
+
+    monkeypatch.setattr(passive_live, "_bambu", counting_bambu)
+    with _protocol_peer("bambu", "printing", "reconnect") as (target, peer):
+        summary = observe_resolved_target(target)
+        assert peer.second_connection.wait(timeout=5.0)
+        assert peer.second_session_sent.wait(timeout=5.0)
+        assert attempts == 1
+        assert peer.connection_count == 2
+        assert summary.reconnect_count == 1
+        assert [sample.state for sample in summary.samples] == ["idle", "printing"]
+
+
+def test_bambu_in_attempt_reconnect_past_bound_fails_closed(monkeypatch):
+    attempts = 0
+    real_bambu = passive_live._bambu
+
+    def counting_bambu(*args, **kwargs):
+        nonlocal attempts
+        attempts += 1
+        return real_bambu(*args, **kwargs)
+
+    monkeypatch.setattr(passive_live, "_bambu", counting_bambu)
+    token = "ODIN-CERT-FICTIONAL-DEVICE"
+    samples = _state_sequence("bambu", "printing")
+    # Two drops before a third healthy session: must fail at MAX_RECONNECTS == 1 without opening session 3.
+    with MiniTlsMqttBroker(token, samples, session_reports=[samples[:1], samples[:1], samples]) as peer:
+        target = ResolvedTarget(
+            "bambu", "lab-1", "X1C", peer.host,
+            {"host": peer.host, "port": peer.port, "device_token": token,
+             "access_code": "ODIN-CERT-FICTIONAL-ACCESS"},
+        )
+        with pytest.raises(ObservationError, match="passive_samples_unavailable"):
+            observe_resolved_target(target)
+        assert peer.second_connection.wait(timeout=5.0)
+        assert attempts == 1
+        assert peer.connection_count == 2
 
 
 def test_bambu_tls_mqtt_replay_runs_live_passive_worker_and_v2_parser(monkeypatch):

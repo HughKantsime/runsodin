@@ -93,6 +93,8 @@ class MiniTlsMqttBroker:
         self.unexpected_packet_types: list[int] = []
         self.command_errors: list[str] = []
         self.connection_count = 0
+        self.second_connection = threading.Event()
+        self.second_session_sent = threading.Event()
         self._connection_lock = threading.Lock()
         self._subscribers: list[Any] = []
         self._subscriber_lock = threading.Lock()
@@ -150,6 +152,8 @@ class MiniTlsMqttBroker:
                 with owner._connection_lock:
                     session_index = owner.connection_count
                     owner.connection_count += 1
+                    if owner.connection_count >= 2:
+                        owner.second_connection.set()
                 reports = owner.reports
                 if owner.session_reports is not None:
                     reports = owner.session_reports[min(session_index, len(owner.session_reports) - 1)]
@@ -178,6 +182,8 @@ class MiniTlsMqttBroker:
                         for report in reports:
                             self.wfile.write(_publish(topic, report))
                         self.wfile.flush()
+                        if session_index >= 1 and len(reports) >= 2:
+                            owner.second_session_sent.set()
                         if len(reports) < 2:
                             return
                     elif packet_type == 12:
@@ -534,6 +540,8 @@ class MiniWebSocketPeer:
         self.session_frames = session_frames
         self.client_frames: list[str | bytes] = []
         self.connection_count = 0
+        self.second_connection = threading.Event()
+        self.second_session_sent = threading.Event()
         self._connection_lock = threading.Lock()
         self.max_client_frames = max_client_frames
         self._server = None
@@ -554,12 +562,17 @@ class MiniWebSocketPeer:
             with owner._connection_lock:
                 session_index = owner.connection_count
                 owner.connection_count += 1
+                if owner.connection_count >= 2:
+                    owner.second_connection.set()
             frames = owner.frames
             if owner.session_frames is not None:
                 frames = owner.session_frames[min(session_index, len(owner.session_frames) - 1)]
+            status_frames = sum(1 for frame in frames if '"sdcp/attributes/' not in frame)
             for frame in frames:
                 websocket.send(frame)
-            if len(frames) < 2:
+            if session_index >= 1 and status_frames >= 2:
+                owner.second_session_sent.set()
+            if status_frames < 2:
                 return
             for _ in range(owner.max_client_frames):
                 try:
