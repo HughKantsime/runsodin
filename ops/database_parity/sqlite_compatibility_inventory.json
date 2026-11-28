@@ -618,7 +618,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 58,
+      "line": 59,
       "path": "backend/core/log_redaction.py",
       "pattern": "qmark-parameter",
       "reason": "Credential-redaction regular expressions (Set-Cookie headers, optional quotes) contain qmark-like fragments; this logging helper performs no database operations or SQL.",
@@ -626,7 +626,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 60,
+      "line": 61,
       "path": "backend/core/log_redaction.py",
       "pattern": "qmark-parameter",
       "reason": "Credential-redaction regular expressions (Set-Cookie headers, optional quotes) contain qmark-like fragments; this logging helper performs no database operations or SQL.",
@@ -634,7 +634,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 69,
+      "line": 70,
       "path": "backend/core/log_redaction.py",
       "pattern": "qmark-parameter",
       "reason": "Credential-redaction regular expressions (Set-Cookie headers, optional quotes) contain qmark-like fragments; this logging helper performs no database operations or SQL.",
@@ -2770,7 +2770,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 63,
+      "line": 68,
       "path": "backend/modules/printers/monitors/nozzle_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",
@@ -2778,7 +2778,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 138,
+      "line": 143,
       "path": "backend/modules/printers/monitors/nozzle_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",
@@ -2786,7 +2786,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 166,
+      "line": 181,
       "path": "backend/modules/printers/monitors/nozzle_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",
@@ -2794,7 +2794,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 175,
+      "line": 190,
       "path": "backend/modules/printers/monitors/nozzle_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",
@@ -2802,7 +2802,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 176,
+      "line": 191,
       "path": "backend/modules/printers/monitors/nozzle_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",
@@ -2810,7 +2810,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 181,
+      "line": 196,
       "path": "backend/modules/printers/monitors/nozzle_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",
@@ -2818,7 +2818,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 190,
+      "line": 205,
       "path": "backend/modules/printers/monitors/nozzle_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",

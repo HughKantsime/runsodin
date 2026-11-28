@@ -496,6 +496,27 @@ def test_redact_slack_workflows_triggers_and_webhook_urls_outside_http_request(t
     assert "[REDACTED]" in cleaned, "redaction marker missing"
 
 
+@pytest.mark.parametrize("line,expected", [
+    ("GET /api/webhooks/3/test HTTP/1.1", "GET /api/webhooks/3/test HTTP/1.1"),
+    ("GET http://host/api/webhooks/3/test?page=2 HTTP/1.1",
+     "GET http://host/api/webhooks/[REDACTED]?page=2 HTTP/1.1"),
+    ("GET https://docs.test/guides/hooks/reference?lang=en#examples HTTP/1.1",
+     "GET https://docs.test/guides/hooks/[REDACTED]?lang=en#examples HTTP/1.1"),
+])
+def test_access_log_webhook_paths_preserve_base_route_and_query(line, expected):
+    from core.log_redaction import redact_text
+
+    assert redact_text(line) == expected
+
+
+def test_generic_hook_redacts_path_and_signature_but_keeps_ordinary_query_fields():
+    from core.log_redaction import redact_text
+
+    cleaned = redact_text("Callback https://example.test/hooks/sample-path?sig=sample-signature&attempt=2")
+    matches = cleaned == "Callback https://example.test/hooks/[REDACTED]?sig=[REDACTED]&attempt=2"
+    assert matches, "unexpected webhook path or query redaction"
+
+
 def test_scrub_redacts_matching_line_once_and_removes_temp_on_interrupt(tmp_path, monkeypatch):
     """B87(e): each matching line is redacted once and interrupted writes remove their temp file."""
     from scripts import scrub_http_client_log_lines

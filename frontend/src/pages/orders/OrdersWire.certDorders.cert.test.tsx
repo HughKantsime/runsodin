@@ -61,7 +61,10 @@ async function mount(as = 'admin') {
   await screen.findAllByTitle('View Details')
   return view
 }
-function card(label: string) { return screen.getByText(label, { selector: 'span' }).closest('div')!.parentElement! }
+function card(label: string) {
+  const stats = screen.getByText('Total Orders').closest<HTMLElement>('.grid')!
+  return within(stats).getByText(label).closest('div')!.parentElement!
+}
 function value(label: string) { return card(label).querySelector('.font-mono')!.textContent }
 async function openDetail(index: number, name: string) {
   fireEvent.click(screen.getAllByTitle('View Details')[index])
@@ -74,6 +77,7 @@ describe('certD orders wire contract', () => {
     await mount()
     expect(value('Total Orders')).toBe('3')
     expect(value('Pending')).toBe('1')
+    expect(within(screen.getByRole('row', { name: /WIRE-AMZ-2/ })).getByRole('cell', { name: 'Pending' })).toBeInTheDocument()
     // (40 + 31.5) / (60 + 40) over the two non-cancelled orders with known estimates
     expect(value('Average Margin')).toBe('71.5%')
     expect(card('Average Margin')).toHaveTextContent('2 of 2 orders')
@@ -136,12 +140,13 @@ describe('certD orders wire contract', () => {
 
   it('F09-9.5-01 operator marks a fulfilled order shipped with a tracking number; list then shows Shipped', async () => {
     await mount('operator')
-    expect(screen.getAllByTitle('Mark Shipped').length).toBeGreaterThan(0)
-    fireEvent.click(screen.getAllByTitle('Mark Shipped')[0])
+    const orderRow = () => within(screen.getByRole('row', { name: /WIRE-ETSY-1/ }))
+    fireEvent.click(orderRow().getByTitle('Mark Shipped'))
     const dialog = await screen.findByRole('dialog', { name: 'Mark as Shipped' })
     fireEvent.change(within(dialog).getByPlaceholderText('Enter tracking number (optional)'), { target: { value: '1ZWIRE0001' } })
     fireEvent.click(within(dialog).getByRole('button', { name: /Mark Shipped/ }))
     await waitFor(() => expect(value('Shipped')).toBe('1'))
+    expect(orderRow().getByRole('cell', { name: 'Shipped' })).toBeInTheDocument()
     expect(calls.filter(c => c.method === 'PATCH')).toEqual([{ method: 'PATCH', url: `/api/orders/${ids.fulfilled}/ship`, body: { tracking_number: '1ZWIRE0001' } }])
     expect(value('Fulfilled')).toBe('0')
     const detail = await openDetail(rowIndex('WIRE-ETSY-1'), 'WIRE-ETSY-1')
