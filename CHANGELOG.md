@@ -24,6 +24,8 @@ All notable changes to O.D.I.N. are documented here.
 - Klipper discovery now marks printers whose connection was never checked.
 - Phone browsers, Classic and Fjord themes: small buttons inside a text field (such as Show password, Clear search, and filament list toggles) are now 44 px to the finger, and the field keeps room so typed text stays clear of the button. Desktop, tablet, and Foundry layouts are unchanged.
 - Foundry on a phone: the header shows the full product name; before, narrow phones cut it to 'O.D....'.
+- Dashboard: the maintenance overdue count no longer includes backup or database alerts.
+- Alerts: filtering by type or severity now includes alerts written by older releases.
 
 ## [2.8.0] - 2026-11-26
 

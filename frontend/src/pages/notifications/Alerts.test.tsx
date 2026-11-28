@@ -26,6 +26,18 @@ test.each(['printer_error', 'PRINTER_ERROR'])('shows the server’s %s alert in 
  expect(screen.getByText(alert.message)).toBeVisible()
 })
 
+test.each([
+ ['backup_failed', 'Database Backups', '/settings?tab=system#backups'],
+ ['database_integrity', 'Database Backups', '/settings?tab=system#backups'],
+ ['maintenance_task', 'View Maintenance', '/maintenance'],
+ [undefined, 'View Maintenance', '/maintenance'],
+])('opens the right page for maintenance-classified alerts (%s)', async (kind, label, href) => {
+ vi.mocked(api.list).mockResolvedValue([{...row, alert_type:'maintenance_overdue', metadata_json:kind ? {kind} : null}] as any)
+ show()
+ expect(await screen.findByRole('link', {name:label})).toHaveAttribute('href', href)
+ if (label === 'Database Backups') expect(screen.queryByRole('link', {name:'View Maintenance'})).toBeNull()
+})
+
 test('confirmed deletion removes row and refreshes unread consumers',async()=>{
  const changed=vi.fn();window.addEventListener('odin:alerts-changed',changed)
  try {show();await screen.findByText(row.title);fireEvent.click(screen.getByRole('button',{name:'Delete alert'}));await waitFor(()=>expect(screen.queryByText(row.title)).toBeNull());expect(api.remove).toHaveBeenCalledWith(701);expect(changed).toHaveBeenCalledTimes(1)}

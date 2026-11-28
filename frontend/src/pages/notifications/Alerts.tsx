@@ -18,6 +18,8 @@ import { groupAlerts } from './alertGroups'
 
 import { activeControl, useControlDeadlines, controlLabel, pendingMessage, unavailableMessage, type ControlReceipt } from '../../utils/printControl'
 
+const ADMIN_DATABASE_ALERT_KINDS = new Set(['backup_failed', 'database_integrity'])
+
 const VISION_ALERT_TYPES = new Set([
   'spaghetti_detected', 'first_layer_issue', 'detachment_detected',
 ])
@@ -245,6 +247,9 @@ export default function Alerts() {
   }
 
   const getActionLink = (alert) => {
+    if (ADMIN_DATABASE_ALERT_KINDS.has(alert.metadata_json?.kind)) {
+      return { label: 'Database Backups', path: '/settings?tab=system#backups' }
+    }
     if (alert.metadata_json?.restart_question_id && alert.printer_id) return { label: 'Confirm print in Dispatch Recovery', path: `/printers/${alert.printer_id}#dispatch-recovery` }
     if (alert.job_id) return { label: 'View Job', path: '/jobs' }
     if (alert.spool_id) return { label: 'View Spool', path: '/spools' }

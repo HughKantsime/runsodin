@@ -17,8 +17,9 @@ from core.middleware.dry_run import dry_run_preview, is_dry_run
 from core.rbac import AGENT_READ_SCOPE, AGENT_WRITE_SCOPE, require_any_scope, require_role, require_superadmin, require_interactive_session, require_action
 from core.responses import build_next_actions, next_action
 from core.base import AlertType, AlertSeverity
+from modules.system.services import is_admin_database_alert
 from core.models import SystemConfig
-from modules.notifications.models import Alert, AlertPreference
+from modules.notifications.models import Alert, AlertPreference, stored_classification_matches
 from modules.inventory.models import Spool
 from modules.notifications.schemas import (
     AlertResponse, AlertSummary,
@@ -132,9 +133,13 @@ async def list_alerts(
     ).filter(Alert.user_id == current_user["id"])
 
     if severity:
-        query = query.filter(Alert.severity == enum_filter(severity, AlertSeverity, "severity"))
+        query = query.filter(
+            stored_classification_matches(Alert.severity, enum_filter(severity, AlertSeverity, "severity"))
+        )
     if alert_type:
-        query = query.filter(Alert.alert_type == enum_filter(alert_type, AlertType, "alert_type"))
+        query = query.filter(
+            stored_classification_matches(Alert.alert_type, enum_filter(alert_type, AlertType, "alert_type"))
+        )
     if is_read is not None:
         query = query.filter(Alert.is_read == is_read)
     # Dismissed alerts are hidden by default (filtered before paging, so a page
@@ -157,7 +162,7 @@ async def list_alerts(
         ).join(Printer, Printer.id == Alert.printer_id).filter(
             Alert.user_id == current_user["id"],
             Alert.is_dismissed.is_not(True),
-            func.lower(cast(Alert.alert_type, String)).in_(("print_paused", "printer_error")),
+            stored_classification_matches(Alert.alert_type, "print_paused", "printer_error"),
             Printer.is_active.is_(True),
         ).subquery()
         query = query.join(ranked, ranked.c.id == Alert.id).filter(ranked.c.position == 1)
@@ -223,9 +228,12 @@ async def get_alert_summary(
         Alert.is_read == False
     )
 
-    failed = base.filter(Alert.alert_type == AlertType.PRINT_FAILED).count()
-    spool = base.filter(Alert.alert_type == AlertType.SPOOL_LOW).count()
-    maint = base.filter(Alert.alert_type == AlertType.MAINTENANCE_OVERDUE).count()
+    failed = base.filter(stored_classification_matches(Alert.alert_type, AlertType.PRINT_FAILED)).count()
+    spool = base.filter(stored_classification_matches(Alert.alert_type, AlertType.SPOOL_LOW)).count()
+    metadata_rows = base.filter(
+        stored_classification_matches(Alert.alert_type, AlertType.MAINTENANCE_OVERDUE)
+    ).with_entities(Alert.metadata_json)
+    maint = sum(1 for (metadata,) in metadata_rows if not is_admin_database_alert(metadata))
 
     return AlertSummary(
         print_failed=failed,

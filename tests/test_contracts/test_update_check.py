@@ -395,8 +395,11 @@ def test_compose_forwards_update_policy_to_every_odin_service(filename):
             assert env.get(key) == "${" + key + ":-}", (name, key)
 
 
-@pytest.mark.parametrize("enabled,failed,offset", [(False, False, 0), (True, False, 0), (True, True, 14), (True, True, 30)])
-def test_supervised_runner_across_three_days(sessions, monkeypatch, enabled, failed, offset):
+@pytest.mark.parametrize("enabled,failed,offset,delayed", [
+    (False, False, 0, False), (True, False, 0, False), (True, True, 14, False),
+    (True, True, 30, False), (True, False, 0, True),
+], ids=["False-False-0", "True-False-0", "True-True-14", "True-True-30", "delayed-pass"])
+def test_supervised_runner_across_three_days(sessions, monkeypatch, enabled, failed, offset, delayed):
     from modules.reporting import report_runner as runner
     if enabled:
         seed(sessions, offset)
@@ -422,13 +425,20 @@ def test_supervised_runner_across_three_days(sessions, monkeypatch, enabled, fai
     monkeypatch.setattr(checks, "now", lambda: clock[0])
     monkeypatch.setattr(checks, "fetch_releases", partial(releases.fetch_releases, transport=httpx.MockTransport(reply)))
     monkeypatch.setattr(runner, "datetime", Clock)
-    monkeypatch.setattr(runner.time, "sleep", sleep)
+    monkeypatch.setattr(runner, "time", SimpleNamespace(sleep=sleep))
     monkeypatch.setattr(runner, "SessionLocal", sessions)
-    monkeypatch.setattr(runner, "process_due_reports", lambda db: None)
+    delays = []
+    def process_reports(db):
+        if delayed and clock[0] == START + timedelta(days=2, minutes=14):
+            delays.append(clock[0])
+            time.sleep(1.5)
+
+    monkeypatch.setattr(runner, "process_due_reports", process_reports)
     monkeypatch.setattr(runner, "process_quiet_hours_digest", lambda db: None)
     monkeypatch.setattr(runner, "_check_database_guardian", lambda: None)
     with pytest.raises(Finished):
         runner.main_loop()
+    assert delays == ([START + timedelta(days=2, minutes=14)] if delayed else [])
     assert attempts == ([START + timedelta(days=d, minutes=max(offset, 15)) for d in range(3)] if enabled else [])
 
 

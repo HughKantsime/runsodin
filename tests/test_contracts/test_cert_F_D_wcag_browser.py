@@ -114,14 +114,21 @@ def test_recovery_dialog_survives_double_escape_in_account_and_enrollment(build_
         serve_build(ctx, odin.url, build_dir)
         assert ctx.request.post(odin.url + "/api/auth/login", form={"username": username, "password": password}).ok
         page = ctx.new_page()
-        page.goto(odin.url + "/account")
+        with page.expect_response(
+            lambda response: response.url.endswith("/api/auth/mfa/status") and response.request.method == "GET"
+        ) as mfa_status:
+            page.goto(odin.url + "/account")
+        assert mfa_status.value.ok, f"/api/auth/mfa/status returned {mfa_status.value.status}"
         account = page.get_by_role("link", name="Account", exact=True)
+        expect(account).to_be_visible(timeout=30000)
         for collapsed in (False, True):
             if collapsed:
                 page.get_by_role("button", name="Collapse sidebar").click()
             bounds = account.bounding_box()
             assert bounds["width"] >= 44 and bounds["height"] >= 44
-        page.get_by_role("button", name="Set Up Two-Factor Authentication").click()
+        setup_mfa = page.get_by_role("button", name="Set Up Two-Factor Authentication")
+        expect(setup_mfa).to_be_visible(timeout=30000)
+        setup_mfa.click()
         secret = page.get_by_alt_text("MFA QR Code").locator("..").locator("code").text_content()
         page.get_by_label("Verification code").fill(pyotp.TOTP(secret).now())
         page.get_by_role("button", name="Confirm", exact=True).click()
@@ -131,9 +138,15 @@ def test_recovery_dialog_survives_double_escape_in_account_and_enrollment(build_
         assert ctx.request.put(odin.url + "/api/config/require-mfa", data={"require_mfa": True}).ok
         ctx.clear_cookies()
         page.goto(odin.url + "/login")
+        sign_in = page.get_by_role("button", name="Sign In", exact=True)
+        expect(sign_in).to_be_visible(timeout=30000)
         page.get_by_label("Username").fill(learner)
         page.get_by_label("Password", exact=True).fill(learner_password)
-        page.get_by_role("button", name="Sign In", exact=True).click()
+        with page.expect_response(
+            lambda response: response.url.endswith("/api/auth/mfa/enrollment/setup") and response.request.method == "POST"
+        ) as enrollment_setup:
+            sign_in.click()
+        assert enrollment_setup.value.ok, f"/api/auth/mfa/enrollment/setup returned {enrollment_setup.value.status}"
         setup_key = page.get_by_role("region", name="Complete sign-in").locator("code").text_content()
         page.get_by_label("Authentication code").fill(pyotp.TOTP(setup_key).now())
         page.get_by_role("button", name="Verify and sign in").click()
@@ -187,6 +200,7 @@ def census(tmp_path_factory, build_dir):
 
             def go(url):
                 page.goto(url, wait_until="load", timeout=30000)
+                page.locator("main#main-content").wait_for(state="visible", timeout=30000)
                 try:
                     page.wait_for_load_state("networkidle", timeout=5000)
                 except Exception:  # noqa: BLE001 — pages with polling never go idle
@@ -234,6 +248,7 @@ def census(tmp_path_factory, build_dir):
             page.set_viewport_size({"width": 1440, "height": 1000})
             # Settings tabs
             go(o.url + "/settings")
+            page.locator("main").get_by_role("button", name="General", exact=True).wait_for(state="visible", timeout=15000)
             for label in ("General", "Notifications", "Access", "Integrations", "Vigil AI", "Branding", "License",
                           "System", "Logs"):
                 tab = page.locator("main").get_by_role("button", name=label, exact=True)

@@ -33,14 +33,14 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from typing import Optional, List
 
-from sqlalchemy import text, func, cast, String
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.base import AlertType, AlertSeverity
 from core.models import SystemConfig
 from core.rbac import check_org_access
 from core.webhook_utils import safe_post, trusted_post, WebhookSSRFError
-from modules.notifications.models import Alert, AlertPreference, PushSubscription
+from modules.notifications.models import Alert, AlertPreference, PushSubscription, stored_classification_matches
 
 from core.alert_preferences import preferences_for
 from modules.notifications.alert_policy import active_resource_duplicate
@@ -78,7 +78,7 @@ def seed_alert_preferences(db: Session, user_id: int, *, commit: bool = True):
     for pref in DEFAULT_PREFERENCES:
         existing = db.query(AlertPreference.id).filter(
             AlertPreference.user_id == user_id,
-            func.lower(cast(AlertPreference.alert_type, String)) == pref["alert_type"].value
+            stored_classification_matches(AlertPreference.alert_type, pref["alert_type"]),
         ).first()
         if not existing:
             db.add(AlertPreference(user_id=user_id, **pref))
@@ -112,7 +112,7 @@ def _should_deduplicate(db, user_id, alert_type, printer_id, spool_id, job_id, m
     if alert_type in (AlertType.QUEUE_SKIPPED, AlertType.QUEUE_FAILED_START) and job_id:
         reason = (metadata or {}).get("reason")
         existing = db.query(Alert.metadata_json).filter(Alert.user_id == user_id,
-            func.lower(cast(Alert.alert_type, String)) == alert_type.value, Alert.job_id == job_id,
+            stored_classification_matches(Alert.alert_type, alert_type), Alert.job_id == job_id,
             Alert.is_read.is_(False), Alert.is_dismissed.is_(False)).all()
         for alert in existing:
             stored = alert.metadata_json or {}
@@ -135,7 +135,7 @@ def _should_deduplicate(db, user_id, alert_type, printer_id, spool_id, job_id, m
         cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
         existing = db.query(Alert.id).filter(
             Alert.user_id == user_id,
-            func.lower(cast(Alert.alert_type, String)) == AlertType.MAINTENANCE_OVERDUE.value,
+            stored_classification_matches(Alert.alert_type, AlertType.MAINTENANCE_OVERDUE),
             Alert.printer_id == printer_id,
             Alert.is_read == False,
             Alert.created_at > cutoff

@@ -155,7 +155,11 @@ def test_expired_sso_callback_redirects_and_audits(client, review_db, callback, 
     from modules.organizations import routes_oidc
     import license_manager as lm
     clock = lm.license_clock()
-    deadline = clock.wall() + timedelta(seconds=10)
+    now, _ = clock.sample()
+    tick = clock.tick
+    monkeypatch.setattr(clock, 'wall', lambda: now)
+    monkeypatch.setattr(clock, 'monotonic', lambda: tick)
+    deadline = now + timedelta(seconds=10)
     tier_license('pro', expires_at=deadline.isoformat())
     def expire():
         monkeypatch.setattr(clock, 'wall', lambda: deadline + timedelta(seconds=1))
