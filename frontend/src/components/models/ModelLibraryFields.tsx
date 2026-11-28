@@ -239,7 +239,7 @@ export function FilamentSelector({ value, onChange, filamentData, placeholder })
             e.preventDefault()
             if (isOpen) { setIsOpen(false); setSearch('') } else { setIsOpen(true); setSearch('') }
           }}
-          className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--brand-muted)] hover:text-[var(--brand-text-secondary)]"
+          className="field-action absolute right-2 top-1/2 -translate-y-1/2 text-[var(--brand-muted)] hover:text-[var(--brand-text-secondary)]"
         >
           <ChevronDown size={16} className={clsx(isOpen && "rotate-180 transition-transform")} />
         </button>

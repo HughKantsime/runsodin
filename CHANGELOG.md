@@ -22,6 +22,7 @@ All notable changes to O.D.I.N. are documented here.
 - Klipper discovery now tells you when a printer needs a manually entered address because it advertises a route prefix or its plain HTTP check fails while it advertises HTTPS.
 - The add-printer dialog shows Klipper discovery only to administrators with permission to add printers.
 - Klipper discovery now marks printers whose connection was never checked.
+- Phone browsers, Classic and Fjord themes: small buttons inside a text field (such as Show password, Clear search, and filament list toggles) are now 44 px to the finger, and the field keeps room so typed text stays clear of the button. Desktop, tablet, and Foundry layouts are unchanged.
 
 ## [2.8.0] - 2026-11-26
 

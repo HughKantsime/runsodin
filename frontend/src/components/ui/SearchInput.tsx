@@ -41,7 +41,7 @@ export default function SearchInput({
           onClick={() =>
             onChange({ target: { value: '' } })
           }
-          className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)] transition-colors"
+          className="field-action absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)] transition-colors"
           aria-label="Clear search"
         >
           <X size={14} />

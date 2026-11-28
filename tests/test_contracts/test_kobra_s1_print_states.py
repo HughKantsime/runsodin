@@ -149,7 +149,7 @@ def test_a_paused_print_keeps_its_start_when_the_s1s_history_splits_at_the_pause
         job_start = c.execute(text('SELECT actual_start FROM jobs WHERE id=53')).scalar_one()
     assert row[0] == 'completed'
     assert _utc(row[1]) == pytest.approx(start, abs=1), 'The row starts when the print did, not at the resume'
-    assert datetime.fromisoformat(str(row[2])).timestamp() == pytest.approx(end, abs=1)
+    assert _utc(row[2]) == pytest.approx(end, abs=1)
     assert _utc(job_start) == pytest.approx(start, abs=1)
 
 
@@ -274,4 +274,4 @@ def test_another_moonraker_printers_row_still_takes_a_later_history_start(review
     monitor._process_status(monitor.printer.get_status())
     with engine.connect() as c:
         started = c.execute(text('SELECT started_at FROM print_jobs WHERE id=:id'), {'id': tracked}).scalar_one()
-    assert datetime.fromisoformat(str(started)).timestamp() == pytest.approx(now - 100, abs=1)
+    assert _utc(started) == pytest.approx(now - 100, abs=1)
