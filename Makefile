@@ -1,9 +1,10 @@
-.PHONY: build test test-contracts test-contracts-structured test-candidate test-database-parity test-hardware-certification test-installer-isolation test-edu-sandbox-contracts test-edu-sandbox edu-sandbox-prepare edu-sandbox-request-license edu-sandbox-activate edu-sandbox-status edu-sandbox-reset edu-sandbox-expire edu-sandbox-reconcile edu-sandbox-purge edu-sandbox-certify test-edu test-edu-privacy test-edu-backup test-edu-hardware test-edu-load test-edu-accessibility test-edu-readiness test-edu-browser-journey ctec-poc-preflight test-telemetry-contracts-structured test-telemetry-v2-smoke-structured verify-edu-live verify-backup test-security test-e2e test-coverage scan security security-structured security-operational security-audit security-secrets security-sast security-docker release-control-local-gate trusted-validation-gate test-practical-evidence test-promotion-workflow test-mutation-workflows test-registry-contract practical-evidence verify-practical-evidence verify bump release logs shell tokens help
+.PHONY: build test test-contracts test-contracts-structured test-candidate test-database-parity test-hardware-certification test-installer-isolation test-edu-sandbox-contracts test-edu-sandbox edu-sandbox-prepare edu-sandbox-request-license edu-sandbox-activate edu-sandbox-status edu-sandbox-reset edu-sandbox-expire edu-sandbox-reconcile edu-sandbox-purge edu-sandbox-certify test-edu test-edu-privacy test-edu-backup test-edu-hardware test-edu-load test-edu-accessibility test-edu-readiness test-edu-browser-journey test-phone-layout ctec-poc-preflight test-telemetry-contracts-structured test-telemetry-v2-smoke-structured verify-edu-live verify-backup test-security test-e2e test-coverage scan security security-structured security-operational security-audit security-secrets security-sast security-docker release-control-local-gate trusted-validation-gate test-practical-evidence test-promotion-workflow test-mutation-workflows test-registry-contract practical-evidence verify-practical-evidence verify bump release logs shell tokens help
 
 PYTHON ?= python3
 SECURITY_PYTHON ?= python3.11
 CANDIDATE_PYTHON ?= python3.11
 HARDWARE_PYTHON ?= $(CANDIDATE_PYTHON)
+PHONE_LAYOUT_OUTPUT ?= artifacts/phone-390
 EDU_SANDBOX_ARTIFACT_ROOT ?= artifacts/edu-sandbox
 EDU_SANDBOX_ID ?=
 EDU_RUN_ID ?= $(shell date -u +%Y%m%dT%H%M%SZ)-$(shell git rev-parse --short HEAD)
@@ -132,6 +133,22 @@ test-edu-accessibility: ## Run compiled UI axe/keyboard/motion/target-size matri
 
 test-edu-browser-journey: ## Build current checkout and run actual Education browser journeys
 	$(PYTHON) ops/edu_readiness/run_browser_journey.py --run-dir $(EDU_RUN_DIR)
+
+test-phone-layout: ## Run 390 px phone-layout gate (Classic + Foundry) against disposable app
+	@command -v node >/dev/null 2>&1 || { echo "ERROR: node is required for test-phone-layout" >&2; exit 1; }
+	@command -v npm >/dev/null 2>&1 || { echo "ERROR: npm is required for test-phone-layout" >&2; exit 1; }
+	@py="$${ODIN_FOUNDRY_PYTHON:-$(PYTHON)}"; \
+	  "$$py" -c "import fastapi, sqlalchemy, cryptography, uvicorn" >/dev/null 2>&1 || { \
+	    echo "ERROR: Python environment '$$py' is missing backend dependencies (fastapi, sqlalchemy, cryptography, uvicorn). Set ODIN_FOUNDRY_PYTHON=/path/to/venv/bin/python." >&2; \
+	    exit 1; \
+	  }; \
+	  test -d frontend/node_modules/@playwright/test || { \
+	    echo "ERROR: frontend/node_modules/@playwright/test is missing. Install frontend dependencies or link node_modules first." >&2; \
+	    exit 1; \
+	  }; \
+	  node -e "const fs = require('node:fs'); const { chromium } = require('./frontend/node_modules/@playwright/test'); const exe = chromium.executablePath(); if (!exe || !fs.existsSync(exe)) { console.error('ERROR: Playwright Chromium browser not found at ' + (exe || '(none)') + '.'); process.exit(1); }" || exit 1; \
+	  npm --prefix frontend run build && \
+	  ODIN_FOUNDRY_PYTHON="$$py" node tests/foundry_browser/screenshots.mjs --widths=390 --output="$(PHONE_LAYOUT_OUTPUT)"
 
 test-edu-readiness: ## Run all deterministic EDU readiness checks (currently fail-loud on blockers)
 	@mkdir -p $(EDU_RUN_DIR)

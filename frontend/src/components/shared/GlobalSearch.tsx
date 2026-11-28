@@ -153,7 +153,7 @@ export default function GlobalSearch({ id = 'global-search' }: { id?: string } =
         {query && (
           <button
             onClick={() => { setQuery(''); setResults(null) }}
-            className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--brand-text-muted)] hover:text-[var(--brand-text-secondary)]"
+            className="field-action absolute right-2 top-1/2 -translate-y-1/2 text-[var(--brand-text-muted)] hover:text-[var(--brand-text-secondary)]"
             aria-label="Clear search"
           >
             <X size={14} />

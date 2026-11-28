@@ -11,7 +11,7 @@ import net from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
 import { comparePixels, volatilePass } from './pixel_compare.mjs'
-import { inspectFoundryLayout, collectPhoneLayout, judgePhoneLayout, phoneFindingCount, phoneFindingSummary, summarizePhoneLayout } from './layout_checks.mjs'
+import { inspectFoundryLayout, collectPhoneLayout, judgePhoneLayout, phoneFindingCount, summarizePhoneLayout, resolvePhoneGateOptions, validatePhoneAllowlist, evaluatePhoneGate } from './layout_checks.mjs'
 import { comparisonMaskDefinitions, measureComparisonMasks, comparisonMaskRectangles } from './comparison_masks.mjs'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const require = createRequire(path.join(root, 'frontend/package.json'))
@@ -25,12 +25,18 @@ if (volatileFile && !baseline) throw new Error('--volatile requires --baseline')
 const volatility = volatileFile ? JSON.parse(await readFile(volatileFile, 'utf8')) : null
 if (volatility && (volatility.pixelTolerance !== 10 || !Array.isArray(volatility.classicDiffs))) throw new Error('Volatility report must be a base-vs-base report with pixelTolerance 10 and classicDiffs')
 const volatileCaptures = new Map((volatility?.classicDiffs || []).map(capture => [capture.filename, capture]))
-// Phone-width (<= 480 px) layout checks always run and are reported; findings only fail the run with
-// --phone-fail (or ODIN_FOUNDRY_PHONE_FAIL=1). Default is report-only because the product is not clean yet.
-const phoneFail = process.argv.includes('--phone-fail') || process.env.ODIN_FOUNDRY_PHONE_FAIL === '1'
+// Phone-width (<= 480 px) layout checks fail the run by default; pass --phone-report-only
+// (or ODIN_FOUNDRY_PHONE_REPORT_ONLY=1 / ODIN_FOUNDRY_PHONE_FAIL=0) for exploratory runs.
+// Allowable exceptions live in tests/foundry_browser/phone-allowlist.json (stale entries fail).
+const { phoneFail, widths, allowlistArg } = resolvePhoneGateOptions(process.argv, process.env)
+const allowlistPath = allowlistArg ? path.resolve(allowlistArg) : path.join(root, 'tests/foundry_browser/phone-allowlist.json')
+const phoneAllowlist = validatePhoneAllowlist(JSON.parse(await readFile(allowlistPath, 'utf8')))
 const report = { pixelTolerance: 10, maskDefinitions: comparisonMaskDefinitions, comparisonMasks: [], classicDiffs: [], volatilePasses: [], volatility: volatileFile || null, fixture: 'Disposable ODIN; synthetic DB seed; hardware transports unavailable', screenshots: [], axe: [], layout: [], failures: [], classicComparison: baseline ? 'pending' : 'not run: pass --baseline with a 2.0.42 capture' }
 report.phoneLayout = []
+report.phoneAllowlisted = []
+report.phoneStaleAllowlist = []
 report.phoneSummary = null
+let phoneGate = null
 const children = []
 const directory = await mkdtemp(path.join(tmpdir(), 'odin-foundry-review-'))
 await mkdir(output, { recursive: true })
@@ -80,7 +86,6 @@ async function checkPhoneLayout(page, entry) {
   const findings = judgePhoneLayout(data, { overlay: !!entry.overlay })
   const count = phoneFindingCount(findings)
   report.phoneLayout.push({ route: entry.route, theme: entry.theme, width: entry.width, filename: entry.filename, count, ...findings })
-  if (count && phoneFail) report.failures.push(`${entry.filename}: phone layout findings (${phoneFindingSummary(findings)})`)
 }
 async function checkLayout(page, entry) {
   if (entry.width <= 480) await checkPhoneLayout(page, entry)
@@ -131,7 +136,7 @@ try {
   report.seed = seed
   // Freeze only Date. Timers keep running so camera failure paths and queries settle.
   browser = await chromium.launch({ headless: true })
-  for (const theme of (process.argv.includes('--classic-only') ? ['classic'] : ['classic', 'foundry'])) for (const width of [1440, 768, 390]) {
+  for (const theme of (process.argv.includes('--classic-only') ? ['classic'] : ['classic', 'foundry'])) for (const width of widths) {
     const context = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-US', timezoneId: 'America/New_York', reducedMotion: 'reduce', serviceWorkers: 'block' })
     await context.route('**/*', route => {
       const u = new URL(route.request().url())
@@ -246,6 +251,11 @@ try {
     }
     await context.close()
   }
+  phoneGate = evaluatePhoneGate(report.phoneLayout, phoneAllowlist, { phoneFail })
+  report.phoneLayout = phoneGate.entries
+  report.phoneAllowlisted = phoneGate.allowlisted
+  report.phoneStaleAllowlist = phoneGate.stale
+  report.failures.push(...phoneGate.failures)
   if (baseline) {
     // Decode both PNGs through the browser canvas: compare pixels, not PNG metadata.
     const page = await browser.newPage()
@@ -302,9 +312,9 @@ try {
     if (child.exitCode === null) child.kill('SIGKILL')
   }
   await rm(directory, { recursive: true, force: true })
-  report.phoneSummary = { failOnFindings: phoneFail, ...summarizePhoneLayout(report.phoneLayout) }
+  report.phoneSummary = phoneGate?.summary || { failOnFindings: phoneFail, allowlisted: 0, staleAllowlist: 0, ...summarizePhoneLayout(report.phoneLayout) }
   await writeFile(path.join(output, 'report.json'), JSON.stringify(report, null, 2))
 }
 console.log(`Saved ${report.screenshots.length} screenshots; ${report.failures.length} failures. ${path.join(output, 'report.json')}`)
-if (report.phoneSummary?.captures) console.log(`Phone layout: ${report.phoneSummary.withFindings} of ${report.phoneSummary.captures} captures have findings (${phoneFail ? 'failing the run' : 'report-only; pass --phone-fail to fail'}). ${JSON.stringify(report.phoneSummary.byTheme)}`)
+if (report.phoneSummary?.captures) console.log(`Phone layout: ${report.phoneSummary.withFindings} of ${report.phoneSummary.captures} captures have findings (${phoneFail ? 'failing the run; pass --phone-report-only to report only' : 'report-only'}). ${JSON.stringify(report.phoneSummary.byTheme)}`)
 process.exitCode = report.failures.length ? 1 : 0

@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { inspectFoundryLayout, collectPhoneLayout, documentOverflow, clippedRight, overlapsBottomNav, activeTabHidden, smallTapTargets, judgePhoneLayout, phoneFindingCount, phoneFindingSummary, summarizePhoneLayout } from './layout_checks.mjs'
+import { inspectFoundryLayout, collectPhoneLayout, documentOverflow, clippedRight, overlapsBottomNav, activeTabHidden, smallTapTargets, judgePhoneLayout, phoneFindingCount, phoneFindingSummary, summarizePhoneLayout, resolvePhoneGateOptions, validatePhoneAllowlist, applyPhoneAllowlist, formatPhoneFailure, evaluatePhoneGate } from './layout_checks.mjs'
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
 const { JSDOM } = require('jsdom')
 function fixture(html, width = 390) {
@@ -198,4 +199,90 @@ test('collectPhoneLayout gathers rectangles and flags without judging', () => {
   assert.equal(byLabel('Wide').inScroller, false)
   assert.equal(Array.from(data.targets).filter(t => t.area === 'nav').length, 1)
   f.close()
+})
+
+// ---- phone-layout gate: fail-by-default, allowlist matching, stale entries, report-only ----
+const phoneCapture = (over = {}) => ({
+  route: '/settings?tab=notifications',
+  theme: 'classic',
+  width: 390,
+  filename: 'classic-390-settings-notifications.png',
+  documentOverflow: false,
+  clippedRight: [],
+  overlapsBottomNav: [],
+  activeTabHidden: [],
+  smallTapTargets: [],
+  count: 0,
+  ...over,
+})
+
+test('resolvePhoneGateOptions: fails by default, supports --phone-report-only and --widths', () => {
+  const defaults = resolvePhoneGateOptions([], {})
+  assert.equal(defaults.phoneFail, true)
+  assert.equal(defaults.reportOnly, false)
+  assert.deepEqual(defaults.widths, [1440, 768, 390])
+  assert.equal(resolvePhoneGateOptions(['--phone-report-only'], {}).phoneFail, false)
+  assert.equal(resolvePhoneGateOptions([], { ODIN_FOUNDRY_PHONE_REPORT_ONLY: '1' }).phoneFail, false)
+  assert.equal(resolvePhoneGateOptions([], { ODIN_FOUNDRY_PHONE_FAIL: '0' }).phoneFail, false)
+  assert.equal(resolvePhoneGateOptions(['--phone-fail'], {}).phoneFail, true)
+  assert.deepEqual(resolvePhoneGateOptions(['--widths=390'], {}).widths, [390])
+  assert.deepEqual(resolvePhoneGateOptions(['--width=390,768,390'], {}).widths, [390, 768])
+  assert.throws(() => resolvePhoneGateOptions(['--widths=0'], {}), /Invalid viewport width/)
+  assert.throws(() => resolvePhoneGateOptions(['--widths=abc'], {}), /Invalid viewport width/)
+})
+
+test('validatePhoneAllowlist: enforces required fields and checked-in allowlist is valid', () => {
+  const checkedIn = JSON.parse(readFileSync(new URL('./phone-allowlist.json', import.meta.url), 'utf8'))
+  assert.deepEqual(validatePhoneAllowlist(checkedIn), checkedIn)
+  assert.throws(() => validatePhoneAllowlist({}), /JSON array/)
+  assert.throws(() => validatePhoneAllowlist([{ route: '/x', element: 'button "Show"', date: '2026-11-28' }]), /"reason"/)
+  assert.throws(() => validatePhoneAllowlist([{ route: '/x', element: 'button "Show"', reason: 'why', date: '2026-11-28', check: 'bogus' }]), /unknown check/)
+  assert.throws(() => validatePhoneAllowlist([{ route: '/x', element: 'button "Show"', reason: 'why', date: '2026-11-28', theme: 'bogus' }]), /unknown theme/)
+})
+
+test('allowlist matching suppresses listed findings and leaves unlisted ones failing with route, element and size', () => {
+  const target = { element: 'button.field-action "Show"', area: 'action', width: 32, height: 16 }
+  const extra = { element: 'button "Tiny"', area: 'action', width: 28, height: 24 }
+  const allowlist = [{ route: '/settings?tab=notifications', element: 'button.field-action "Show"', reason: 'temporary test exception', date: '2026-11-28' }]
+
+  const clean = evaluatePhoneGate([phoneCapture({ smallTapTargets: [target], count: 1 })], allowlist)
+  assert.equal(clean.failures.length, 0)
+  assert.equal(clean.allowlisted.length, 1)
+  assert.equal(clean.stale.length, 0)
+  assert.equal(clean.summary.withFindings, 0)
+  assert.equal(clean.summary.allowlisted, 1)
+
+  const partial = evaluatePhoneGate([phoneCapture({ smallTapTargets: [target, extra], count: 2 })], allowlist)
+  assert.equal(partial.failures.length, 1)
+  assert.match(partial.failures[0], /\/settings\?tab=notifications/)
+  assert.match(partial.failures[0], /button "Tiny" \(28x24\)/)
+  assert.doesNotMatch(partial.failures[0], /button\.field-action "Show"/)
+  assert.equal(formatPhoneFailure(partial.entries[0]), partial.failures[0])
+})
+
+test('stale allowlist entry fails the run when no finding matches it', () => {
+  const allowlist = [{ route: '/settings?tab=notifications', element: 'button "Show"', reason: 'fixed now', date: '2026-11-28' }]
+  const result = evaluatePhoneGate([phoneCapture()], allowlist)
+  assert.equal(result.stale.length, 1)
+  assert.equal(result.failures.length, 1)
+  assert.match(result.failures[0], /stale allowlist entry/)
+  assert.match(result.failures[0], /\/settings\?tab=notifications/)
+  assert.match(result.failures[0], /button "Show"/)
+  assert.equal(result.summary.staleAllowlist, 1)
+
+  // No phone captures run (e.g., --widths=1440,768): do not flag stale allowlist entries.
+  const noPhoneRun = evaluatePhoneGate([], allowlist)
+  assert.equal(noPhoneRun.stale.length, 0)
+  assert.equal(noPhoneRun.failures.length, 0)
+})
+
+test('report-only mode records findings and stale allowlist entries without failing', () => {
+  const finding = { element: 'button "Show"', area: 'action', width: 32, height: 16 }
+  const staleRule = [{ route: '/jobs', element: 'button "Old"', reason: 'no longer small', date: '2026-11-28' }]
+  const result = evaluatePhoneGate([phoneCapture({ smallTapTargets: [finding], count: 1 })], staleRule, { phoneFail: false })
+  assert.equal(result.failures.length, 0)
+  assert.equal(result.summary.failOnFindings, false)
+  assert.equal(result.summary.withFindings, 1)
+  assert.equal(result.summary.staleAllowlist, 1)
+  assert.equal(applyPhoneAllowlist([phoneCapture()], staleRule).stale.length, 1)
 })

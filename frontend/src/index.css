@@ -542,7 +542,8 @@ html.light .setup-wizard textarea {
 
 /* Classic on a phone: every control in the page, a pop-up or a stand-alone page (setup, TV, password
    reset) is at least 44 px to the finger. Ordinary buttons grow (inline text links are unaffected:
-   min-height does not apply to inline boxes; buttons placed inside a field with `absolute` keep their size).
+   min-height does not apply to inline boxes; buttons placed inside a field with `.field-action` span
+   the field's height at 44 px wide while other `absolute`/`fixed` controls keep their size).
    Switches keep their drawn size: a 12 px transparent border makes the control itself at least 44 px tall, so
    the larger touch area is real layout and can never sit on top of a neighbour. Desktop and Foundry
    are untouched. */
@@ -550,6 +551,24 @@ html.light .setup-wizard textarea {
   html:not([data-theme-family="foundry"]) :is(main, [role="dialog"], [role="alertdialog"], body:not(:has(main)) #root) :is(button, a[href], [role="button"]):not(.sr-only):not(.absolute):not(.fixed):not([role="switch"]) {
     min-height: 44px;
     min-width: 44px;
+  }
+  html:not([data-theme-family="foundry"]) .field-action {
+    top: 0;
+    bottom: 0;
+    right: 0;
+    translate: none;
+    transform: none;
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  html:not([data-theme-family="foundry"]) .relative:has(> .field-action) input {
+    min-height: 44px;
+  }
+  html:not([data-theme-family="foundry"]) .relative:has(> .field-action) input:not(.pr-16) {
+    padding-right: 48px;
   }
   html:not([data-theme-family="foundry"]) :is(main, [role="dialog"], [role="alertdialog"], body:not(:has(main)) #root) button[role="switch"] {
     border: 12px solid transparent;

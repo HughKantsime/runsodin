@@ -4,6 +4,10 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Phone browsers, Classic and Fjord themes: small buttons inside a text field (such as Show password, Clear search, and filament list toggles) are now 44 px to the finger, and the field keeps room so typed text stays clear of the button. Desktop, tablet, and Foundry layouts are unchanged.
+
 ## [2.8.0] - 2026-11-26
 
 

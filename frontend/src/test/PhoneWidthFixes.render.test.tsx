@@ -17,10 +17,16 @@ import SlotTile from '../components/foundry/SlotTile'
 import PrinterCard from '../components/foundry/PrinterCard'
 import PrintFailureControl from '../components/jobs/PrintFailureControl'
 import PrintLog from '../pages/analytics/PrintLog'
+import NotificationsTab from '../components/admin/NotificationsTab'
+import SearchInput from '../components/ui/SearchInput'
 import { inspectFoundryLayout } from '../../../tests/foundry_browser/layout_checks.mjs'
 
 vi.mock('../permissions', () => ({ canDo: () => true, getCurrentUser: () => ({ role: 'admin', group_id: null }) }))
 vi.mock('../components/inventory/PurchaseEvidenceModal', () => ({ default: () => null }))
+vi.mock('../LicenseContext', () => ({ useLicense: () => ({ isPro: true, hasFeature: () => true }) }))
+vi.mock('../hooks/usePushNotifications', () => ({
+  default: () => ({ isSupported: false, isSubscribed: false, permission: 'default', loading: false }),
+}))
 const name = 'ASA-CF Invented very long catalogue colour name'
 const correction = { by: 'Operator', at: '2026-11-14T12:00:00Z', reason_label: 'Other', note: 'A detailed observation of the print. '.repeat(30) }
 const noop = () => {}
@@ -203,6 +209,58 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
         view.unmount()
       }
     } finally { await page.close() }
+  })
+
+  it('classic: in-field password Show and search Clear buttons are 44px at 390px and unchanged at 800px', async () => {
+    document.documentElement.dataset.themeFamily = 'classic'
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      let body: unknown = []
+      if (url === '/api/alert-preferences') body = []
+      else if (url === '/api/smtp-config') body = { enabled: true, host: 'smtp.example.test', port: 587, username: 'odin@example.test' }
+      else if (url === '/api/config/pause-reminders') body = { enabled: false, first_hours: 2, repeat_hours: 12 }
+      else if (url === '/api/config/temperature-alerts') body = { enabled: false, under_c: 15, over_c: 15, sustain_minutes: 2, warmup_minutes: 5, idle_hot_nozzle_c: 60, idle_hot_bed_c: 50, disabled_printer_ids: [] }
+      return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    }))
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      mount(<main className="p-4 space-y-4">
+        <NotificationsTab />
+        <SearchInput value="benchy" onChange={noop} />
+      </main>)
+      await screen.findByLabelText('SMTP password')
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><html data-theme-family="classic"><head><style>${css}</style></head><body>${document.body.innerHTML}</body></html>`)
+
+      const showButton = page.getByRole('button', { name: 'Show', exact: true })
+      const passwordInput = page.getByLabel('SMTP password')
+      const showBox = (await showButton.boundingBox())!
+      const passwordBox = (await passwordInput.boundingBox())!
+      expect(showBox.width).toBeGreaterThanOrEqual(44)
+      expect(showBox.height).toBeGreaterThanOrEqual(44)
+      expect(passwordBox.height).toBeGreaterThanOrEqual(44)
+      expect(showBox.top).toBeGreaterThanOrEqual(passwordBox.top - 1)
+      expect(showBox.bottom).toBeLessThanOrEqual(passwordBox.bottom + 6)
+      expect(await passwordInput.evaluate(el => parseFloat(getComputedStyle(el).paddingRight))).toBeGreaterThanOrEqual(showBox.width)
+
+      const clearButton = page.getByRole('button', { name: 'Clear search', exact: true })
+      const searchInput = page.getByLabel('Search')
+      const clearBox = (await clearButton.boundingBox())!
+      const searchBox = (await searchInput.boundingBox())!
+      expect(clearBox.width).toBeGreaterThanOrEqual(44)
+      expect(clearBox.height).toBeGreaterThanOrEqual(44)
+      expect(searchBox.height).toBeGreaterThanOrEqual(44)
+      expect(await searchInput.evaluate(el => parseFloat(getComputedStyle(el).paddingRight))).toBeGreaterThanOrEqual(clearBox.width)
+
+      await page.setViewportSize({ width: 800, height: 900 })
+      const desktopShow = (await showButton.boundingBox())!
+      const desktopClear = (await clearButton.boundingBox())!
+      expect(desktopShow.height).toBeLessThan(44)
+      expect(desktopClear.width).toBeLessThan(44)
+      expect(desktopClear.height).toBeLessThan(44)
+    } finally {
+      vi.unstubAllGlobals()
+      await page.close()
+    }
   })
 
 })

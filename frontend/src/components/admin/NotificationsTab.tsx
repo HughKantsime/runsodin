@@ -462,7 +462,7 @@ export default function NotificationsTab() {
                     <button
                       type="button"
                       onClick={() => setShowSmtpPassword(!showSmtpPassword)}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-[var(--brand-text-secondary)] hover:text-[var(--brand-text-primary)]"
+                      className="field-action absolute right-2 top-1/2 -translate-y-1/2 text-xs text-[var(--brand-text-secondary)] hover:text-[var(--brand-text-primary)]"
                     >
                       {showSmtpPassword ? 'Hide' : 'Show'}
                     </button>

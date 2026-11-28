@@ -191,9 +191,163 @@ export function summarizePhoneLayout(entries) {
   const byTheme = {}
   let withFindings = 0
   for (const entry of entries) {
-    const totals = byTheme[entry.theme] ||= Object.fromEntries(PHONE_CHECKS.map(name => [name, 0]))
+    const totals = Object.hasOwn(byTheme, entry.theme)
+      ? byTheme[entry.theme]
+      : (byTheme[entry.theme] = Object.fromEntries(PHONE_CHECKS.map(name => [name, 0])))
     if (phoneFindingCount(entry)) withFindings++
     for (const name of PHONE_CHECKS) totals[name] += countOf(entry[name])
   }
   return { captures: entries.length, withFindings, byTheme }
+}
+
+export const DEFAULT_VIEWPORT_WIDTHS = [1440, 768, 390]
+const VALID_PHONE_CHECKS = new Set(PHONE_CHECKS)
+const VALID_THEMES = new Set(['classic', 'foundry'])
+
+/** Parse phone-gate and viewport-width CLI flags/env. Findings fail by default;
+ *  pass --phone-report-only (or ODIN_FOUNDRY_PHONE_REPORT_ONLY=1 / ODIN_FOUNDRY_PHONE_FAIL=0)
+ *  for exploratory runs.
+ */
+export function resolvePhoneGateOptions(argv = [], env = {}) {
+  const reportOnly = argv.includes('--phone-report-only')
+    || env.ODIN_FOUNDRY_PHONE_REPORT_ONLY === '1'
+    || env.ODIN_FOUNDRY_PHONE_FAIL === '0'
+  const widthArg = argv.find(a => a.startsWith('--widths=') || a.startsWith('--width='))
+  let widths = [...DEFAULT_VIEWPORT_WIDTHS]
+  if (widthArg) {
+    const raw = widthArg.slice(widthArg.indexOf('=') + 1)
+    const parsed = raw.split(',').filter(Boolean).map(token => Number(token))
+    if (!parsed.length || parsed.some(n => !Number.isInteger(n) || n <= 0)) {
+      throw new Error(`Invalid viewport width list: ${widthArg}`)
+    }
+    widths = [...new Set(parsed)]
+  }
+  const allowlistArg = argv.find(a => a.startsWith('--phone-allowlist='))?.slice('--phone-allowlist='.length) || null
+  return { phoneFail: !reportOnly, reportOnly, widths, allowlistArg }
+}
+
+/** Validate tests/foundry_browser/phone-allowlist.json entries (route, element, reason, date). */
+export function validatePhoneAllowlist(entries) {
+  if (!Array.isArray(entries)) throw new Error('Phone allowlist must be a JSON array')
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error(`Phone allowlist entry #${i} must be an object`)
+    }
+    for (const field of ['route', 'element', 'reason', 'date']) {
+      if (typeof entry[field] !== 'string' || !entry[field].trim()) {
+        throw new Error(`Phone allowlist entry #${i} requires a non-empty string "${field}"`)
+      }
+    }
+    if (entry.check !== undefined && !VALID_PHONE_CHECKS.has(entry.check)) {
+      throw new Error(`Phone allowlist entry #${i} has unknown check "${entry.check}"`)
+    }
+    if (entry.theme !== undefined && !VALID_THEMES.has(entry.theme)) {
+      throw new Error(`Phone allowlist entry #${i} has unknown theme "${entry.theme}"`)
+    }
+  }
+  return entries
+}
+
+export function formatPhoneFindingDetails(entry) {
+  const parts = []
+  if (entry.documentOverflow) parts.push('documentOverflow')
+  if (entry.clippedRight?.length) {
+    parts.push(`clippedRight: ${entry.clippedRight.map(item => `${item.element} (right=${Math.round(item.right)})`).join('; ')}`)
+  }
+  if (entry.overlapsBottomNav?.length) {
+    parts.push(`overlapsBottomNav: ${entry.overlapsBottomNav.map(item => `${item.element} (${Math.round(item.width)}x${Math.round(item.height)})`).join('; ')}`)
+  }
+  if (entry.activeTabHidden?.length) {
+    parts.push(`activeTabHidden: ${entry.activeTabHidden.map(item => `${item.tab} in ${item.strip}`).join('; ')}`)
+  }
+  if (entry.smallTapTargets?.length) {
+    parts.push(`smallTapTargets: ${entry.smallTapTargets.map(item => `${item.element} (${item.width}x${item.height})`).join('; ')}`)
+  }
+  return parts.join('; ')
+}
+
+export function formatPhoneFailure(entry) {
+  const details = formatPhoneFindingDetails(entry)
+  const prefix = entry.route ? `${entry.filename} (${entry.route})` : entry.filename
+  return `${prefix}: phone layout findings (${phoneFindingSummary(entry)})${details ? ` — ${details}` : ''}`
+}
+
+/** Apply allowlist entries to phone-layout capture results and report stale rules. */
+export function applyPhoneAllowlist(phoneEntries, allowlist = []) {
+  validatePhoneAllowlist(allowlist)
+  const matched = new Set()
+  const allowlisted = []
+  const matchRule = (entry, checkName, label) => {
+    for (let i = 0; i < allowlist.length; i++) {
+      const rule = allowlist[i]
+      if (rule.route !== entry.route) continue
+      if (rule.element !== label) continue
+      if (rule.theme && rule.theme !== entry.theme) continue
+      if (rule.check && rule.check !== checkName) continue
+      matched.add(i)
+      return rule
+    }
+    return null
+  }
+  const entries = phoneEntries.map(entry => {
+    const remaining = {
+      documentOverflow: false,
+      clippedRight: [],
+      overlapsBottomNav: [],
+      activeTabHidden: [],
+      smallTapTargets: [],
+    }
+    if (entry.documentOverflow) {
+      const rule = matchRule(entry, 'documentOverflow', 'documentOverflow')
+      if (rule) {
+        allowlisted.push({ filename: entry.filename, route: entry.route, theme: entry.theme, check: 'documentOverflow', element: 'documentOverflow', reason: rule.reason, date: rule.date })
+      } else {
+        remaining.documentOverflow = true
+      }
+    }
+    for (const check of ['clippedRight', 'overlapsBottomNav', 'activeTabHidden', 'smallTapTargets']) {
+      for (const item of entry[check] || []) {
+        const label = check === 'activeTabHidden' ? item.tab : item.element
+        const rule = matchRule(entry, check, label)
+        if (rule) {
+          allowlisted.push({ filename: entry.filename, route: entry.route, theme: entry.theme, check, element: label, reason: rule.reason, date: rule.date })
+        } else {
+          remaining[check].push(item)
+        }
+      }
+    }
+    return { ...entry, ...remaining, count: phoneFindingCount(remaining) }
+  })
+  const themesChecked = new Set(phoneEntries.map(entry => entry.theme))
+  const stale = phoneEntries.length
+    ? allowlist.filter((rule, idx) => !matched.has(idx) && (!rule.theme || themesChecked.has(rule.theme)))
+    : []
+  return { entries, allowlisted, stale }
+}
+
+/** Evaluate phone-layout findings against the allowlist and gate policy. */
+export function evaluatePhoneGate(phoneEntries, allowlist = [], { phoneFail = true } = {}) {
+  const { entries, allowlisted, stale } = applyPhoneAllowlist(phoneEntries, allowlist)
+  const failures = []
+  if (phoneFail) {
+    for (const entry of entries) {
+      if (phoneFindingCount(entry)) failures.push(formatPhoneFailure(entry))
+    }
+    for (const rule of stale) {
+      failures.push(`phone-allowlist.json: stale allowlist entry for ${rule.route} (${rule.element}) matched no finding`)
+    }
+  }
+  return {
+    entries,
+    allowlisted,
+    stale,
+    failures,
+    summary: {
+      failOnFindings: phoneFail,
+      allowlisted: allowlisted.length,
+      staleAllowlist: stale.length,
+      ...summarizePhoneLayout(entries),
+    },
+  }
 }

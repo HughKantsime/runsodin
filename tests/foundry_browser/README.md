@@ -160,10 +160,13 @@ pure functions in `layout_checks.mjs` judge them (unit tested with plain objects
   in either dimension. At most 20 are reported, with a selector hint.
 
 Findings go to `phoneLayout` (per capture) and `phoneSummary` (totals per theme) in
-`report.json`, and a line is printed at the end. They are **report-only by
-default**: they do not add to `failures`. Pass `--phone-fail` (or set
-`ODIN_FOUNDRY_PHONE_FAIL=1`) to make any finding fail the run. Desktop and tablet
-widths are unchanged. Dialog and drawer captures skip the nav-overlap and
+`report.json`, and a line is printed at the end. They **fail the run by default**
+(printing the route, element label and measured size). Pass `--phone-report-only`
+(or set `ODIN_FOUNDRY_PHONE_REPORT_ONLY=1` or `ODIN_FOUNDRY_PHONE_FAIL=0`) for
+exploratory runs. Known exceptions live in `tests/foundry_browser/phone-allowlist.json`
+(`route`, `element`, `reason`, `date`; starts empty); any allowlist entry that no
+longer matches a finding fails the run so exceptions cannot go stale. Desktop and
+tablet widths are unchanged. Dialog and drawer captures skip the nav-overlap and
 active-tab checks, since a modal is meant to cover the nav.
 
 Extra phone captures (`extra: true` in the manifest, ignored by `--baseline`):
@@ -171,11 +174,12 @@ Extra phone captures (`extra: true` in the manifest, ignored by `--baseline`):
 segment of the final URL, so once per route family and theme) and
 `*-new-job-dialog.png` (Jobs only: "New Job" opens the "Create New Job" dialog).
 
-Run at 390 px only (still slow; it runs all three widths):
+Run at 390 px only (or via `make test-phone-layout`):
 
 ```sh
 ODIN_FOUNDRY_PYTHON=/path/to/venv/bin/python node tests/foundry_browser/screenshots.mjs \
-  --output=artifacts/phone-390 --phone-fail
+  --widths=390 --output=artifacts/phone-390
+```
 Candidates must contain exactly one text node and a single word/code (no internal
 whitespace); icons, child elements, multiple text nodes and prose are excluded.
 Rendered text must occupy more than one line to fail. Existing control/pill checks
