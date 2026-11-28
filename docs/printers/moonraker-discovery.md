@@ -10,7 +10,7 @@ Each result shows the printer name and its address. The address includes the por
 
 **Connection not checked** means O.D.I.N. skipped the status request because the printer was already added or another device announced its address.
 
-If the printer announces a route prefix (an extra path in its web address), or advertises HTTPS and the plain HTTP check fails, the result asks you to enter the address by hand. To connect, enter a host and port that serve Moonraker over plain HTTP without a prefix.
+If the printer announces a route prefix (an extra path in its web address) and the plain HTTP check does not confirm it, or advertises HTTPS and the plain HTTP port does not answer, the result asks you to enter the address by hand. To connect, enter a host and port that serve Moonraker over plain HTTP without a prefix.
 
 ## Rules that always apply
 

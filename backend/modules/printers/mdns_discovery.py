@@ -116,8 +116,12 @@ def _txt_flags(data, start, end):
         key, _, value = data[start:start + size].partition(b"=")
         start += size
         key = key.lower()
-        if key == b"route_prefix" and value.strip() and value.decode("utf-8", "replace").isprintable():
-            flags.add("route_prefix")
+        if key == b"route_prefix" and value.strip():
+            try:
+                if value.decode("utf-8").isprintable():
+                    flags.add("route_prefix")
+            except UnicodeDecodeError:
+                pass
         elif key == b"https_port" and value.isdigit() and len(value) <= 5 and 0 < int(value) <= 65535:
             flags.add("https_port")
     return flags

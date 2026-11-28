@@ -95,12 +95,22 @@ def test_txt_accepts_bounded_strings_and_records_and_keeps_only_known_flags():
 
 @pytest.mark.parametrize("payload", [
     lab("route_prefix="), lab("other=/path"), lab("route_prefix=/bad\npath"),
+    b"\x10route_prefix=/\xffa", b"\x0froute_prefix=\x80\xfe",
     lab("https_port=0"), lab("https_port=65536"), lab("https_port=443/path"),
     lab("route_prefix=/valid") + b"\xffshort",
 ])
 def test_ignored_or_malformed_txt_does_not_discard_valid_address_records(payload):
     records = mdns.parse_packet(packet([rr(INSTANCE, 16, payload), rr(name("voron", "local"), 1, bytes((192, 168, 1, 50)))]))
     assert [r.kind for r in records] == ["A"]
+
+
+def test_txt_invalid_utf8_route_prefix_sets_no_flag_and_keeps_other_flags():
+    bad_prefix = b"route_prefix=/\xffa"
+    payload = bytes([len(bad_prefix)]) + bad_prefix + lab("https_port=443")
+    records = mdns.parse_packet(packet([rr(INSTANCE, 16, payload)]))
+    assert [r.value for r in records] == [{"https_port"}]
+    valid_utf8 = mdns.parse_packet(packet([rr(INSTANCE, 16, lab("route_prefix=/caf\u00e9"))]))
+    assert [r.value for r in valid_utf8] == [{"route_prefix"}]
 
 
 def test_compressed_packet_with_pointer_chain():
@@ -332,6 +342,61 @@ def test_probe_drops_oversized_trickled_and_compressed_answers(monkeypatch):
     assert discovery.probe_klippy("127.0.0.1", port) is None                    # never decompressed
 
 
+def _discover_local(monkeypatch, port, *txt_entries):
+    """Run discovery.discover against a real local listener with the production probe."""
+    monkeypatch.setattr(discovery, "allowed_by_policy", lambda ip, p: True)
+    monkeypatch.setattr(discovery, "configured_hosts", lambda db, user: set())
+    packets = [("127.0.0.1", mdns.parse_packet(printer_packet("Voron", "voron", (127, 0, 0, 1), port)))]
+    for txt in txt_entries:
+        packets.append(("127.0.0.1", mdns.parse_packet(packet([rr(INSTANCE, 16, lab(txt))]))))
+    return discovery.discover(None, None, scan=lambda: mdns.ScanResult(packets=packets))
+
+
+def test_discover_successful_probe_wins_over_route_prefix_txt(monkeypatch):
+    port, _ = _device(monkeypatch, lambda conn: conn.sendall(_answer(GOOD)))
+    printer, = _discover_local(monkeypatch, port, "route_prefix=/printer")["printers"]
+    assert printer["confirmed"] is True
+    assert printer["klippy_state"] == "ready"
+    assert printer["hostname"] == "voron"
+    assert printer["note"] is None
+
+    # When the plain probe does not confirm, route_prefix still asks for manual entry.
+    port, _ = _device(monkeypatch, lambda conn: conn.sendall(_answer(b"{}", status=b"404 Not Found")))
+    printer, = _discover_local(monkeypatch, port, "route_prefix=/printer")["printers"]
+    assert printer["confirmed"] is False
+    assert printer["klippy_state"] is None and printer["hostname"] is None
+    assert printer["note"] == discovery.MANUAL_ADDRESS_NOTE
+
+
+@pytest.mark.parametrize("status,code", [
+    (b"401 Unauthorized", 401),
+    (b"403 Forbidden", 403),
+    (b"404 Not Found", 404),
+    (b"503 Service Unavailable", 503),
+])
+def test_discover_https_port_with_plain_http_answer_omits_manual_note(monkeypatch, status, code):
+    port, _ = _device(monkeypatch, lambda conn: conn.sendall(_answer(b"{}", status=status)))
+    assert discovery._probe_http("127.0.0.1", port) == {"http_status": code}
+
+    port, _ = _device(monkeypatch, lambda conn: conn.sendall(_answer(b"{}", status=status)))
+    printer, = _discover_local(monkeypatch, port, "https_port=443")["printers"]
+    assert printer["confirmed"] is False
+    assert printer["note"] is None
+    assert printer["klippy_state"] is None and printer["hostname"] is None
+
+
+def test_discover_https_port_without_http_answer_still_sets_manual_note(monkeypatch):
+    # A TLS alert (not plain HTTP) or an unreachable port means the plain port did not answer.
+    port, _ = _device(monkeypatch, lambda conn: conn.sendall(b"\x15\x03\x03\x00\x02\x02\x28"))
+    printer, = _discover_local(monkeypatch, port, "https_port=443")["printers"]
+    assert printer["confirmed"] is False
+    assert printer["note"] == discovery.MANUAL_ADDRESS_NOTE
+
+    printer, = _discover_local(monkeypatch, 1, "https_port=443")["printers"]
+    assert printer["confirmed"] is False
+    assert printer["note"] == discovery.MANUAL_ADDRESS_NOTE
+
+
 def test_aliases_of_one_endpoint_are_one_candidate():
     """Codex sign-off 11-12: several service names for one address and port used several slots."""
     tgt = name("h1", "local")
@@ -403,13 +468,16 @@ def test_route_requires_admin_with_printers_add(discovery_client, monkeypatch):
 
 
 @pytest.mark.parametrize("ip,txt,sender,owner,confirmed,note", [
-    ("192.168.50.13", "route_prefix=/printer", None, INSTANCE, False, True),  # even if the root answers
+    ("192.168.50.13", "route_prefix=/printer", None, INSTANCE, True, False),   # successful probe wins
+    ("192.168.50.12", "route_prefix=/printer", None, INSTANCE, False, True),   # unconfirmed route_prefix asks for manual entry
     ("192.168.50.12", "https_port=443", None, INSTANCE, False, True),
     ("192.168.50.13", "https_port=443", None, INSTANCE, True, False),
     ("192.168.50.10", "https_port=443", None, INSTANCE, None, False),  # already configured
     ("192.168.50.10", "route_prefix=/printer", None, INSTANCE, None, True),
     ("192.168.50.13", "route_prefix=/printer", "192.168.50.99", INSTANCE, True, False),
     ("192.168.50.13", "route_prefix=/printer", None, name("other", "_moonraker", "_tcp", "local"), True, False),
+    ("192.168.50.12", "route_prefix=/printer", "192.168.50.99", INSTANCE, False, False),
+    ("192.168.50.12", "route_prefix=/printer", None, name("other", "_moonraker", "_tcp", "local"), False, False),
 ])
 def test_route_applies_only_the_printers_own_txt(discovery_client, monkeypatch, ip, txt, sender, owner, confirmed, note):
     scanned = fake_scan(entry(ip, "Voron", "voron"))()
@@ -421,6 +489,7 @@ def test_route_applies_only_the_printers_own_txt(discovery_client, monkeypatch, 
     assert printer["confirmed"] is confirmed
     assert printer["note"] == (discovery.MANUAL_ADDRESS_NOTE if note else None)
     assert printer["klippy_state"] == ("ready" if confirmed else None)
+    assert printer["hostname"] == ("d" if confirmed else None)
     assert discovery_client.probes == ([] if confirmed is None else [(ip, 7125)])
 
 

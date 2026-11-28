@@ -73,13 +73,22 @@ def _bounded(value, limit: int):
 MAX_HEADER_BYTES = 8192
 
 
+def _http_status(head: bytes):
+    """Three-digit HTTP/1.x status code from a response header block, or None."""
+    parts = head.split(b"\r\n", 1)[0].split()
+    if len(parts) < 2 or not parts[0].startswith(b"HTTP/1.") or len(parts[1]) != 3 or not parts[1].isdigit():
+        return None
+    code = int(parts[1])
+    return code if 100 <= code <= 599 else None
+
+
 def _read_info(ip: str, port: int, deadline: float):
-    """Body of GET /printer/info over one plain socket, or None.
+    """(http_status, body) of GET /printer/info over one plain socket, or (None, None).
 
     A raw HTTP/1.0 exchange, so ONE deadline covers connect, headers and body (an HTTP
     client's timeout is per read: a host that trickles bytes keeps it alive for ever), and
     nothing is ever decompressed (a small compressed answer can expand to megabytes).
-    Every byte is counted before it is kept.
+    Every byte is counted before it is kept. Body is only returned for a plain 200.
     """
     import socket
     import time
@@ -103,24 +112,28 @@ def _read_info(ip: str, port: int, deadline: float):
             if not chunk:
                 break
             if len(data) + len(chunk) > MAX_HEADER_BYTES + MAX_INFO_BYTES:
-                return None
+                return None, None
             data += chunk
             head, found, body = bytes(data).partition(b"\r\n\r\n")
             if len(head) > MAX_HEADER_BYTES:
-                return None                      # with or without the end of the headers in sight
+                return None, None                # with or without the end of the headers in sight
             if found:
+                if _http_status(head) != 200:
+                    break
                 length = _header(head, b"content-length")
                 if length is not None and length.isdigit() and len(body) >= int(length):
                     break
     finally:
         sock.close()
     head, found, body = bytes(data).partition(b"\r\n\r\n")
-    status = head.split(b"\r\n", 1)[0].split()
-    if not found or len(head) > MAX_HEADER_BYTES or len(status) < 2 or not status[0].startswith(b"HTTP/1.") or status[1] != b"200":
-        return None
+    code = _http_status(head) if found and len(head) <= MAX_HEADER_BYTES else None
+    if code is None:
+        return None, None
+    if code != 200:
+        return code, None
     if (_header(head, b"content-encoding") or b"identity").lower() != b"identity" or _header(head, b"transfer-encoding"):
-        return None
-    return body if len(body) <= MAX_INFO_BYTES else None
+        return code, None
+    return code, (body if len(body) <= MAX_INFO_BYTES else None)
 
 
 def _header(head: bytes, name: bytes):
@@ -131,23 +144,44 @@ def _header(head: bytes, name: bytes):
     return None
 
 
-def probe_klippy(ip: str, port: int):
-    """GET /printer/info, policy-checked, no credentials. Dict on success, else None."""
+def _probe_http(ip: str, port: int):
+    """GET /printer/info, policy-checked, no credentials.
+
+    Returns {"klippy_state", "hostname", "http_status"} when Klipper confirms,
+    {"http_status": code} when the plain port answered with another HTTP status,
+    or None when the plain port did not answer with HTTP.
+    """
     import json
     import time
     from core.webhook_utils import pinned_device_destination
     try:
         with pinned_device_destination(f"http://{ip}:{port}/printer/info"):
-            body = _read_info(ip, port, time.monotonic() + PROBE_TIMEOUT_SECONDS)
-        result = json.loads(body).get("result") if body is not None else None
+            status, body = _read_info(ip, port, time.monotonic() + PROBE_TIMEOUT_SECONDS)
     except Exception:
         return None
-    if not isinstance(result, dict):
+    if status is None:
         return None
-    state = _bounded(result.get("state"), 32)
-    if state is None:
+    if body is not None:
+        try:
+            result = json.loads(body).get("result")
+        except Exception:
+            result = None
+        if isinstance(result, dict):
+            state = _bounded(result.get("state"), 32)
+            if state is not None:
+                return {"klippy_state": state, "hostname": _bounded(result.get("hostname"), 64), "http_status": status}
+    return {"http_status": status}
+
+
+def probe_klippy(ip: str, port: int):
+    """GET /printer/info, policy-checked, no credentials. Dict on success, else None."""
+    probed = _probe_http(ip, port)
+    if not probed or "klippy_state" not in probed:
         return None
-    return {"klippy_state": state, "hostname": _bounded(result.get("hostname"), 64)}
+    return {"klippy_state": probed["klippy_state"], "hostname": probed["hostname"]}
+
+
+_DEFAULT_PROBE = probe_klippy
 
 
 def configured_hosts(db, current_user) -> set:
@@ -185,7 +219,7 @@ def _result(printers, reason, filtered_out):
 def discover(db, current_user, *, scan=None, probe=None) -> dict:
     """Run one scan and return {"printers": [...], "reason": str|None, "filtered_out": int}."""
     scan = scan or mdns_discovery.scan
-    probe = probe or probe_klippy
+    probe = probe or (_probe_http if probe_klippy is _DEFAULT_PROBE else probe_klippy)
     if not _scan_lock.acquire(blocking=False):
         return _result([], REASON_BUSY, 0)
     try:
@@ -214,13 +248,15 @@ def discover(db, current_user, *, scan=None, probe=None) -> dict:
     printers = []
     for candidate in offered:
         attempted = candidate["self_announced"] and not candidate["already_configured"]
-        info = infos.get(id(candidate)) or {}
-        confirmed = bool(info) if attempted else None
+        raw = infos.get(id(candidate)) or {}
+        confirmed = bool(raw.get("klippy_state")) if attempted else None
+        plain_answered = bool(raw) if attempted else False
+        info = raw if confirmed else {}
         flags = candidate["txt"]
-        needs_manual_address = "route_prefix" in flags or ("https_port" in flags and confirmed is False)
-        if needs_manual_address and attempted:
-            confirmed = False
-            info = {}
+        needs_manual_address = (
+            ("route_prefix" in flags and confirmed is not True)
+            or ("https_port" in flags and attempted and not plain_answered)
+        )
         printers.append({
             "name": candidate["name"],
             "host": candidate["host"],
