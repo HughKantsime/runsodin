@@ -18,10 +18,11 @@ from ops.hardware_certification.artifact import git_full_commit, git_identity, p
 from ops.hardware_certification.cli import main
 from ops.hardware_certification.evidence import verify_artifact
 from ops.hardware_certification.runner import _sanitize_junit
-from ops.hardware_certification.passive.live import observe_target_file
+from ops.hardware_certification.passive.live import observe_resolved_target, observe_target_file
 from ops.hardware_certification.passive.observers import ObservationError, ObservationSummary, observe_elegoo
 from ops.hardware_certification.passive.parsers import ParsedSample
 from ops.hardware_certification.passive.transports import PassiveWebSocketTransport
+from ops.hardware_certification.simulators import HttpReply, MiniJsonHttpPeer
 
 
 CORRELATION_KEY = "ab" * 32
@@ -495,3 +496,26 @@ def test_unexpected_observer_failure_result_is_schema_valid_and_publishable(tmp_
     manifest, results = verify_artifact(run_dir, expected_mode="observe", expected_protocol="moonraker")
     assert manifest["status"] == "fail"
     assert results["moonraker"]["status"] == "fail"
+
+
+def test_blocked_observe_result_records_reconnect_count_and_is_schema_valid(tmp_path: Path):
+    responses = {"/server/info": [HttpReply(disconnect=True), HttpReply(disconnect=True)]}
+    with MiniJsonHttpPeer(responses) as peer:
+        port = int(peer.base_url.rsplit(":", 1)[1])
+        target = tmp_path / "target.json"
+        target.write_text(json.dumps({
+            "schema_version": 1, "protocol": "moonraker", "target_alias": "lab",
+            "evidence_correlation_key": CORRELATION_KEY,
+            "model_family": "Voron", "connection": {"host": "127.0.0.1", "port": port},
+        }))
+        target.chmod(0o600)
+        result = observe_target_file(
+            target, artifact_root=tmp_path / "evidence", observer=observe_resolved_target,
+        )
+    assert result["status"] == "blocked"
+    assert result["assertions"][0]["reason_code"] == "passive_transport_unavailable"
+    assert result["metrics"]["reconnect_count"] == 1
+    run_dir = publish_result(result, tmp_path / "evidence")
+    manifest, results = verify_artifact(run_dir, expected_mode="observe", expected_protocol="moonraker")
+    assert manifest["status"] == "blocked"
+    assert results["moonraker"]["metrics"]["reconnect_count"] == 1

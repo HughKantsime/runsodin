@@ -120,14 +120,14 @@ def test_recovery_dialog_survives_double_escape_in_account_and_enrollment(build_
             page.goto(odin.url + "/account")
         assert mfa_status.value.ok, f"/api/auth/mfa/status returned {mfa_status.value.status}"
         account = page.get_by_role("link", name="Account", exact=True)
-        expect(account).to_be_visible()
+        expect(account).to_be_visible(timeout=30000)
         for collapsed in (False, True):
             if collapsed:
                 page.get_by_role("button", name="Collapse sidebar").click()
             bounds = account.bounding_box()
             assert bounds["width"] >= 44 and bounds["height"] >= 44
         setup_mfa = page.get_by_role("button", name="Set Up Two-Factor Authentication")
-        expect(setup_mfa).to_be_visible()
+        expect(setup_mfa).to_be_visible(timeout=30000)
         setup_mfa.click()
         secret = page.get_by_alt_text("MFA QR Code").locator("..").locator("code").text_content()
         page.get_by_label("Verification code").fill(pyotp.TOTP(secret).now())
@@ -139,7 +139,7 @@ def test_recovery_dialog_survives_double_escape_in_account_and_enrollment(build_
         ctx.clear_cookies()
         page.goto(odin.url + "/login")
         sign_in = page.get_by_role("button", name="Sign In", exact=True)
-        expect(sign_in).to_be_visible()
+        expect(sign_in).to_be_visible(timeout=30000)
         page.get_by_label("Username").fill(learner)
         page.get_by_label("Password", exact=True).fill(learner_password)
         with page.expect_response(

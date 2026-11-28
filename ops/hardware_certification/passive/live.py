@@ -95,6 +95,7 @@ def _bambu(target: ResolvedTarget, *, max_reconnects: int = MAX_RECONNECTS) -> O
     messages: deque[bytes] = deque(maxlen=2)
     collected: tuple[bytes, ...] = ()
     done = threading.Event()
+    closed = False
     complete = False
     failure = False
     connected_once = False
@@ -111,19 +112,19 @@ def _bambu(target: ResolvedTarget, *, max_reconnects: int = MAX_RECONNECTS) -> O
         numeric = reason_code.value if hasattr(reason_code, "value") else reason_code
         stop_client = False
         with lock:
-            if complete or failure:
+            if closed or complete or failure:
                 return
             if numeric != 0:
                 failure = True
                 done.set()
                 stop_client = True
             elif connected_once:
-                reconnect_count += 1
-                messages.clear()
-                if reconnect_count > max_reconnects:
+                if reconnect_count >= max_reconnects:
                     failure = True
                     done.set()
                     stop_client = True
+                else:
+                    reconnect_count += 1
             else:
                 connected_once = True
         if stop_client:
@@ -135,9 +136,8 @@ def _bambu(target: ResolvedTarget, *, max_reconnects: int = MAX_RECONNECTS) -> O
         nonlocal failure
         stop_client = False
         with lock:
-            if complete or failure:
+            if closed or complete or failure:
                 return
-            messages.clear()
             if connected_once and reconnect_count >= max_reconnects:
                 failure = True
                 done.set()
@@ -149,7 +149,7 @@ def _bambu(target: ResolvedTarget, *, max_reconnects: int = MAX_RECONNECTS) -> O
         nonlocal collected, complete, failure
         stop_client = False
         with lock:
-            if complete or failure:
+            if closed or complete or failure:
                 return
             if message.topic != f"device/{connection['device_token']}/report" or len(message.payload) > MAX_MQTT_PAYLOAD:
                 failure = True
@@ -167,22 +167,34 @@ def _bambu(target: ResolvedTarget, *, max_reconnects: int = MAX_RECONNECTS) -> O
     client.on_connect = on_connect
     client.on_disconnect = on_disconnect
     client.on_message = on_message
+    attempt_ok = False
+    samples: tuple[bytes, ...] = ()
+    used_reconnects = 0
     try:
         transport.connect(target.address, connection["port"], keepalive=30)
         client.loop_start()
-        done.wait(OBSERVATION_TIMEOUT)
+        finished_in_time = done.wait(OBSERVATION_TIMEOUT)
+        with lock:
+            closed = True
+            attempt_ok = finished_in_time and complete and not failure
+            samples = collected
+            used_reconnects = reconnect_count
     except OSError as exc:
         with lock:
+            closed = True
             used_reconnects = reconnect_count
         raise _AttemptObservationError("passive_transport_unavailable", used_reconnects) from exc
     finally:
+        with lock:
+            closed = True
         _cleanup_preserving_primary(client.loop_stop, transport.disconnect)
-    with lock:
-        if failure or not complete:
-            raise _AttemptObservationError("passive_samples_unavailable", reconnect_count)
-        samples = collected
-        used_reconnects = reconnect_count
-    return replace(observe_bambu(samples), reconnect_count=used_reconnects)
+    if not attempt_ok:
+        raise _AttemptObservationError("passive_samples_unavailable", used_reconnects)
+    try:
+        summary = observe_bambu(samples)
+    except ObservationError as exc:
+        raise _AttemptObservationError(exc.reason_code, used_reconnects) from exc
+    return replace(summary, reconnect_count=used_reconnects)
 
 
 def _elegoo(target: ResolvedTarget) -> ObservationSummary:
@@ -231,12 +243,14 @@ def observe_resolved_target(target: ResolvedTarget) -> ObservationSummary:
             if isinstance(exc, _AttemptObservationError):
                 reconnect_count += exc.reconnect_count
             if exc.reason_code not in retryable or reconnect_count >= MAX_RECONNECTS:
-                raise
+                if isinstance(exc, _AttemptObservationError) and exc.reconnect_count == reconnect_count:
+                    raise
+                raise _AttemptObservationError(exc.reason_code, reconnect_count) from exc
             reconnect_count += 1
             continue
         total_reconnects = reconnect_count + summary.reconnect_count
         if total_reconnects > MAX_RECONNECTS:
-            raise ObservationError("passive_samples_unavailable")
+            raise _AttemptObservationError("passive_samples_unavailable", total_reconnects)
         return replace(summary, reconnect_count=total_reconnects)
 
 
@@ -256,8 +270,10 @@ def observe_target_file(
     )
     run_id = f"{started_at.strftime('%Y%m%dT%H%M%SZ')}-{commit}"
     correlation = target_correlation_sha256(target.evidence_correlation_key)
+    reconnect_count = 0
     try:
         summary = observer(target)
+        reconnect_count = summary.reconnect_count
         expected_model = normalize_model_name(target.protocol, target.model_family) or target.model_family
         observed_model = summary.observed_model_family
         if not observed_model:
@@ -282,6 +298,7 @@ def observe_target_file(
             "target_correlation_sha256": correlation,
         }
     except ObservationError as exc:
+        reconnect_count = getattr(exc, "reconnect_count", reconnect_count)
         status = "blocked" if exc.reason_code in {
             "insufficient_samples", "passive_samples_unavailable",
             "passive_transport_unavailable",
@@ -293,7 +310,7 @@ def observe_target_file(
         metrics = {
             "valid_sample_count": 0, "freshness_seconds": 0.0,
             "model_family": "unknown", "capabilities": [],
-            "reconnect_count": 0, "target_correlation_sha256": correlation,
+            "reconnect_count": reconnect_count, "target_correlation_sha256": correlation,
         }
     except Exception as exc:
         sensitive_values.redact(exc)
@@ -306,7 +323,7 @@ def observe_target_file(
         metrics = {
             "valid_sample_count": 0, "freshness_seconds": 0.0,
             "model_family": "unknown", "capabilities": [],
-            "reconnect_count": 0, "target_correlation_sha256": correlation,
+            "reconnect_count": reconnect_count, "target_correlation_sha256": correlation,
         }
     ended_at = datetime.now(timezone.utc)
     passed = sum(item["status"] == "pass" for item in assertions)
