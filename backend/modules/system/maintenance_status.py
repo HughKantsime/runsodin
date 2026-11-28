@@ -56,8 +56,15 @@ def task_key(printer_id, task):
 
 
 def _applies(task, printer):
-    model_filter = task.printer_model_filter
-    return not model_filter or model_filter.lower() in (printer.model or "").lower()
+    if task.applies_to is None:
+        model_filter = task.printer_model_filter
+        return not model_filter or model_filter.lower() in (printer.model or "").lower()
+    if task.applies_to == "models":
+        model = (printer.model or "").strip().casefold()
+        return bool(model) and any(model == name.strip().casefold() for name in task.applies_to_values or [])
+    if task.applies_to == "printers":
+        return printer.id in (task.applies_to_values or [])
+    return task.applies_to == "all"
 
 
 def _naive_utc(moment):

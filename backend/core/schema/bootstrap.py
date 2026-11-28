@@ -349,7 +349,7 @@ def _orm_checksum() -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-CURRENT_ORM_BASELINE = "filament_catalogue_058_20261114"
+CURRENT_ORM_BASELINE = "maintenance_task_targets_066"
 
 # Post-027 migrations, applied in this order on the current path only. Each must be
 # additive and must never fail because of existing user data (data-dependent
@@ -391,6 +391,7 @@ POST027_MIGRATIONS = (
     ("python:063-mfa-recovery-codes", "core.schema.migrations.063_mfa_recovery_codes"),
     ("python:064-mfa-code-attempts", "core.schema.migrations.064_mfa_code_attempts"),
     ("python:065-mfa-last-totp-step", "core.schema.migrations.065_mfa_last_totp_step"),
+    ("python:066-maintenance-task-targets", "core.schema.migrations.066_maintenance_task_targets"),
 )
 
 
@@ -648,7 +649,7 @@ def _bootstrap_database_contract(
             applied.append("python:027-power-target-operations")
         if contract is None:
             for migration_id, module_name in POST027_MIGRATIONS:
-                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step"}:
+                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets"}:
                     continue
                 if apply_python_migration(connection, module_name):
                     applied.append(migration_id)
@@ -687,7 +688,7 @@ def _bootstrap_database_contract(
             applied.append("python:052-traceability")
         # Keep the release tail ordered after Education rebuilds and identity guards.
         for migration_id, module_name in POST027_MIGRATIONS if contract is None else ():
-            if migration_id in {"python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step"} and apply_python_migration(connection, module_name):
+            if migration_id in {"python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets"} and apply_python_migration(connection, module_name):
                 applied.append(migration_id)
         if _record_orm_baseline(connection):
             applied.append("orm-baseline:1")

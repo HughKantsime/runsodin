@@ -5,3 +5,14 @@ from .update_check import run_check
 
 def check_for_scheduled_update(db, started):
     run_check(db, started=started)
+
+
+def remove_deleted_printer_target(db, printer_id):
+    """A replacement printer can reuse the deleted printer's numeric ID on SQLite."""
+    from .models import MaintenanceTask
+
+    tasks = (db.query(MaintenanceTask).filter_by(applies_to="printers")
+             .order_by(MaintenanceTask.id).with_for_update())
+    for task in tasks:
+        if printer_id in (task.applies_to_values or []):
+            task.applies_to_values = [pid for pid in task.applies_to_values if pid != printer_id]

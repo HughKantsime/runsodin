@@ -26,6 +26,7 @@ All notable changes to O.D.I.N. are documented here.
 - Foundry on a phone: the header shows the full product name; before, narrow phones cut it to 'O.D....'.
 - Dashboard: the maintenance overdue count no longer includes backup or database alerts.
 - Alerts: filtering by type or severity now includes alerts written by older releases.
+- Maintenance: a task can now apply to all printers, to chosen models, or to chosen printers. Existing tasks keep working as before.
 
 ## [2.8.0] - 2026-11-26
 

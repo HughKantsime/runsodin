@@ -2,11 +2,12 @@
 
 import logging
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel as PydanticBaseModel, Field, field_validator
-from sqlalchemy import text
+from pydantic import BaseModel as PydanticBaseModel, Field, StrictInt, StrictStr, field_validator
+from sqlalchemy import cast, func, literal, or_, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from core.db import get_db
@@ -16,7 +17,7 @@ from core.rbac import (AGENT_READ_SCOPE, AGENT_WRITE_SCOPE, require_any_scope, r
                        check_org_access, require_org_write)
 from core.responses import build_next_actions, next_action
 from modules.printers.models import Printer
-from modules.system.maintenance_status import compute_status, visible_printer_query
+from modules.system.maintenance_status import _applies, compute_status, visible_printer_query
 from modules.system.models import MaintenanceTask, MaintenanceLog
 
 log = logging.getLogger("odin.api")
@@ -38,10 +39,81 @@ def _authorized_printer(db, printer_id, user, *, operate):
 
 # ============== Pydantic models ==============
 
-class MaintenanceTaskCreate(PydanticBaseModel):
+class MaintenanceTarget(PydanticBaseModel):
+    printer_model_filter: Optional[str] = Field(default=None, max_length=100)
+    applies_to: Literal["all", "models", "printers"] | None = None
+    applies_to_values: list[StrictInt | StrictStr] | None = Field(default=None, max_length=500)
+
+    @field_validator("applies_to", mode="before")
+    @classmethod
+    def valid_target(cls, value):
+        if value not in (None, "all", "models", "printers"):
+            raise HTTPException(422, "Choose all printers, chosen models, or chosen printers.")
+        return value
+
+    @field_validator("applies_to_values", mode="before")
+    @classmethod
+    def valid_values(cls, values):
+        if values is not None:
+            if not isinstance(values, list) or any(type(v) not in (str, int) for v in values):
+                raise HTTPException(422, "Use a list of model names or printer IDs.")
+            if len(values) > 500:
+                raise HTTPException(422, "Choose up to 500 models or printers.")
+        return values
+
+    def target_fields(self, db, user, task=None):
+        fields = self.model_fields_set
+        if not fields.intersection({"printer_model_filter", "applies_to", "applies_to_values"}):
+            return {}
+        mode = self.applies_to
+        legacy_filter = self.printer_model_filter
+        if "applies_to" not in fields and "printer_model_filter" not in fields and task:
+            mode = task.applies_to
+            legacy_filter = task.printer_model_filter
+        values = self.applies_to_values
+        if "applies_to" in fields and self.printer_model_filter:
+            raise HTTPException(422, "Choose either a printer selection or a model name filter.")
+        visible = visible_printer_query(db.query(Printer.id), user)
+        hidden_ids = set()
+        if task and task.applies_to == "printers" and task.applies_to_values:
+            stored_ids = set(task.applies_to_values)
+            hidden_ids = stored_ids.difference(row.id for row in visible.filter(Printer.id.in_(stored_ids)))
+            if hidden_ids and mode != "printers":
+                raise HTTPException(409, "This task also covers printers you cannot see. "
+                                         "Ask an administrator who can see them to change what it applies to.")
+        if mode in ("all", None):
+            if values:
+                raise HTTPException(422, "Choose models or printers before adding selections.")
+        elif values is None or (not values and not hidden_ids):
+            raise HTTPException(422, "Choose at least one model or printer.")
+        elif mode == "models":
+            if any(not isinstance(v, str) or not v.strip() or len(v) > 100 for v in values):
+                raise HTTPException(422, "Use model names between 1 and 100 characters long.")
+            values = [v.strip() for v in values]
+        else:
+            if any(type(v) is not int for v in values):
+                raise HTTPException(422, "Choose printers using their numeric IDs.")
+            values = list(dict.fromkeys(values))
+            ids = set(values)
+            # Hold the selected printers through commit so a concurrent deletion can clear this task.
+            connection = db.connection()
+            if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+            candidates = [pid for pid in ids if -(2**63) <= pid < 2**63]
+            found = visible.filter(Printer.id.in_(candidates)).order_by(Printer.id).with_for_update(read=True)
+            if ids != {row.id for row in found}:
+                raise HTTPException(422, "One or more chosen printers are unavailable.")
+            if hidden_ids:
+                values = values + sorted(hidden_ids - ids)
+                if len(values) > 500:
+                    raise HTTPException(422, "Choose up to 500 models or printers.")
+        return {"applies_to": mode, "applies_to_values": values or None,
+                "printer_model_filter": None if mode else legacy_filter}
+
+
+class MaintenanceTaskCreate(MaintenanceTarget):
     name: str = Field(min_length=1, max_length=200)
     description: Optional[str] = None
-    printer_model_filter: Optional[str] = Field(default=None, max_length=100)
     interval_print_hours: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
     interval_days: Optional[int] = Field(default=None, gt=0)
     estimated_cost: float = Field(default=0, ge=0, allow_inf_nan=False)
@@ -56,10 +128,9 @@ class MaintenanceTaskCreate(PydanticBaseModel):
         return value
 
 
-class MaintenanceTaskUpdate(PydanticBaseModel):
+class MaintenanceTaskUpdate(MaintenanceTarget):
     name: Optional[str] = Field(default=None, min_length=1, max_length=200)
     description: Optional[str] = None
-    printer_model_filter: Optional[str] = Field(default=None, max_length=100)
     interval_print_hours: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
     interval_days: Optional[int] = Field(default=None, gt=0)
     estimated_cost: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
@@ -123,7 +194,24 @@ def list_maintenance_tasks(
 ):
     """List all maintenance task templates."""
     tasks = db.query(MaintenanceTask).order_by(MaintenanceTask.name).all()
-    return [{
+    printers = (visible_printer_query(db.query(Printer.id, Printer.name, Printer.model), current_user)
+                .order_by(Printer.name, Printer.id).all())
+    return [_task_response(task, printers) for task in tasks]
+
+
+def _task_response(t, printers):
+    matches = [p for p in printers if _applies(t, p)]
+    summary = {"count": len(matches), "hidden_printer_count": 0}
+    values = t.applies_to_values
+    if t.applies_to == "printers":
+        summary["hidden_printer_count"] = len(set(values or [])) - len(matches)
+        values = [p.id for p in matches]
+    if t.applies_to == "printers" or (t.applies_to is None and t.printer_model_filter):
+        summary["printer_names"] = [p.name for p in matches]
+    return {
+        "applies_to": t.applies_to,
+        "applies_to_values": values,
+        "applies_to_summary": summary,
         "id": t.id,
         "name": t.name,
         "description": t.description,
@@ -133,7 +221,7 @@ def list_maintenance_tasks(
         "estimated_cost": t.estimated_cost,
         "estimated_downtime_min": t.estimated_downtime_min,
         "is_active": t.is_active,
-    } for t in tasks]
+    }
 
 
 def _printed_since(db, printer_id, since):
@@ -170,7 +258,7 @@ def create_maintenance_task(data: MaintenanceTaskCreate, current_user: dict = De
     task = MaintenanceTask(
         name=data.name,
         description=data.description,
-        printer_model_filter=data.printer_model_filter,
+        **data.target_fields(db, current_user),
         interval_print_hours=data.interval_print_hours,
         interval_days=data.interval_days,
         estimated_cost=data.estimated_cost,
@@ -185,11 +273,31 @@ def create_maintenance_task(data: MaintenanceTaskCreate, current_user: dict = De
 @router.patch("/maintenance/tasks/{task_id}", tags=["Maintenance"])
 def update_maintenance_task(task_id: int, data: MaintenanceTaskUpdate, current_user: dict = Depends(require_action("maintenance.tasks", scope="write")), db: Session = Depends(get_db)):
     """Update a maintenance task template."""
-    task = db.query(MaintenanceTask).filter(MaintenanceTask.id == task_id).first()
+    query = db.query(MaintenanceTask).filter(MaintenanceTask.id == task_id)
+    task = query.first()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    for field, value in data.model_dump(exclude_unset=True).items():
-        setattr(task, field, value)
+    changes = data.model_dump(exclude_unset=True, exclude={"printer_model_filter", "applies_to", "applies_to_values"})
+    target = data.target_fields(db, current_user, task)
+    if target:
+        # Only merge against the selection we checked. Another edit or printer deletion
+        # can change its hidden members between the read and the write.
+        if task.applies_to == "printers":
+            # Compare the arrays in the atomic UPDATE even when the stored JSON has different spacing.
+            stored = MaintenanceTask.applies_to_values
+            expected = literal(task.applies_to_values, type_=stored.type)
+            if db.get_bind().dialect.name == "postgresql":
+                stored, expected = cast(stored, JSONB), cast(expected, JSONB)
+            else:
+                stored, expected = func.json(stored), func.json(expected)
+            query = query.filter_by(applies_to="printers").filter(stored.is_not_distinct_from(expected))
+        else:
+            query = query.filter(MaintenanceTask.applies_to.is_distinct_from("printers"))
+        if not query.update({**changes, **target}, synchronize_session=False):
+            raise HTTPException(409, "The task selection changed. Reload the task and try again.")
+    else:
+        for field, value in changes.items():
+            setattr(task, field, value)
     db.commit()
     return {"id": task.id, "message": "Task updated"}
 
@@ -395,9 +503,12 @@ def seed_default_maintenance_tasks(current_user: dict = Depends(require_role("ad
     created = 0
     skipped = 0
     for d in defaults:
+        same_rule = MaintenanceTask.applies_to.is_(None)
+        if d["printer_model_filter"] is None:
+            same_rule = or_(same_rule, MaintenanceTask.applies_to == "all")
         existing = db.query(MaintenanceTask).filter(
             MaintenanceTask.name == d["name"],
-            MaintenanceTask.printer_model_filter == d["printer_model_filter"]
+            same_rule, MaintenanceTask.printer_model_filter == d["printer_model_filter"]
         ).first()
         if not existing:
             task = MaintenanceTask(**d)
