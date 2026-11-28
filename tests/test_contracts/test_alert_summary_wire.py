@@ -1,5 +1,9 @@
 """Signed authenticated alert summary contract, isolated synthetic records."""
+import asyncio
+
 from sqlalchemy import text
+from sqlalchemy.orm import Session
+from tests.test_contracts.test_cert_E_notif_postgres import pg_engine
 from tests.test_contracts.test_api_token_delegation_behavior import token_client, review_db
 import pytest
 
@@ -24,6 +28,31 @@ def test_alert_summary_counts_only_current_principal_active_categories(token_cli
     assert unread.status_code == 200
     # Consistent with the summary and the default alert list: the dismissed (unread) row is not counted.
     assert unread.json() == {'unread_count':3}
+
+
+@pytest.mark.parametrize('database', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)])
+def test_database_alerts_stay_in_bell_but_do_not_count_as_maintenance(request, database):
+    from modules.notifications.models import Alert
+    from modules.notifications.routes.alerts import get_alert_summary, get_unread_count
+
+    engine = (request.getfixturevalue('pg_engine') if database == 'postgresql'
+              else request.getfixturevalue('review_db').get_bind())
+    admin = {'id': 3, 'role': 'admin'}
+    with Session(engine) as db:
+        for metadata in ({'kind': 'maintenance_task'}, None, {'kind': 'backup_failed'}, {'kind': 'database_integrity'}):
+            db.execute(Alert.__table__.insert().values(
+                user_id=admin['id'], alert_type='maintenance_overdue', severity='warning',
+                title='Synthetic alert', metadata_json=metadata))
+        summary = asyncio.run(get_alert_summary(admin, db))
+        assert summary.model_dump() == {'print_failed': 0, 'spool_low': 0, 'maintenance_overdue': 2, 'total': 2}
+        assert asyncio.run(get_unread_count(admin, db)) == {'unread_count': 4}
+
+
+def test_admin_alert_producer_rejects_unknown_kind(review_db):
+    from modules.system.backup_failure_alerts import stage_admin_alert
+
+    with pytest.raises(ValueError, match='Unknown administrator database alert kind'):
+        stage_admin_alert(review_db, 'Synthetic alert', '', {'kind': 'unknown'}, [3])
 
 
 def test_analytics_producer_retains_zero_success_rate(token_client, review_db):

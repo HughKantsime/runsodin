@@ -4,6 +4,8 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+- Dashboard: the maintenance overdue count no longer includes backup or database alerts.
+
 ## [2.8.0] - 2026-11-26
 
 

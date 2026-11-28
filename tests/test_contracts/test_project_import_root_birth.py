@@ -8,9 +8,13 @@ import pytest
 from core import project_import_birth as birth
 
 
+def patch_fstat(monkeypatch, fstat):
+    monkeypatch.setattr(birth, 'os', SimpleNamespace(fstat=fstat, major=os.major, minor=os.minor))
+
+
 @pytest.mark.parametrize('descriptor',[True,False,-1,1.0,None,2**31])
 def test_invalid_fd_refuses_without_fstat(monkeypatch,descriptor):
-    monkeypatch.setattr(birth.os,'fstat',lambda fd:pytest.fail('Invalid FD reached OS'))
+    patch_fstat(monkeypatch,lambda fd:pytest.fail('Invalid FD reached OS'))
     with pytest.raises(birth.BirthUnavailable):birth.read_fd_birth(descriptor)
 
 
@@ -59,14 +63,14 @@ def statx_result(mask=0x901,seconds=1700000000,nanos=123,ino=7,major=1):
 
 @pytest.mark.parametrize('changes',[{'mask':0x101},{'seconds':0},{'seconds':-1},{'nanos':1000000000},{'seconds':2**63-1},{'ino':8},{'major':3}])
 def test_linux_missing_or_mismatched_evidence_refuses(monkeypatch,changes):
-    monkeypatch.setattr(birth.sys,'platform','linux');monkeypatch.setattr(birth.os,'fstat',lambda fd:facts())
+    monkeypatch.setattr(birth.sys,'platform','linux');patch_fstat(monkeypatch,lambda fd:facts())
     monkeypatch.setattr(birth,'_load_statx',lambda:statx_result(**changes))
     with pytest.raises(birth.BirthUnavailable):birth.read_fd_birth(11)
 
 
 def test_linux_decodes_exact_tuple_and_rechecks_fd(monkeypatch):
     monkeypatch.setattr(birth.sys,'platform','linux');calls=[]
-    monkeypatch.setattr(birth.os,'fstat',lambda fd:(calls.append(fd) or facts()))
+    patch_fstat(monkeypatch,lambda fd:(calls.append(fd) or facts()))
     monkeypatch.setattr(birth,'_load_statx',lambda:statx_result())
     value=birth.read_fd_birth(11)
     assert (value.seconds,value.nanoseconds,value.facility)==(1700000000,123,'linux_statx')
@@ -75,25 +79,25 @@ def test_linux_decodes_exact_tuple_and_rechecks_fd(monkeypatch):
 
 def test_fd_substitution_during_facility_read_refuses(monkeypatch):
     monkeypatch.setattr(birth.sys,'platform','linux');rows=[facts(),SimpleNamespace(st_dev=os.makedev(1,2),st_ino=8,st_mode=stat.S_IFREG|0o600)]
-    monkeypatch.setattr(birth.os,'fstat',lambda fd:rows.pop(0));monkeypatch.setattr(birth,'_load_statx',lambda:statx_result())
+    patch_fstat(monkeypatch,lambda fd:rows.pop(0));monkeypatch.setattr(birth,'_load_statx',lambda:statx_result())
     with pytest.raises(birth.BirthUnavailable):birth.read_fd_birth(11)
 
 
 @pytest.mark.parametrize('value',[None,True,0,1700000000.123])
 def test_darwin_no_float_or_ctime_fallback(monkeypatch,value):
     monkeypatch.setattr(birth.sys,'platform','darwin');row=facts();row.st_birthtime_ns=value;row.st_birthtime=1700000000.;row.st_ctime_ns=1700000000000000000
-    monkeypatch.setattr(birth.os,'fstat',lambda fd:row)
+    patch_fstat(monkeypatch,lambda fd:row)
     with pytest.raises(birth.BirthUnavailable):birth.read_fd_birth(11)
 
 
 def test_darwin_exact_ns_facility_contract_unit_only(monkeypatch):
     monkeypatch.setattr(birth.sys,'platform','darwin');row=facts();row.st_birthtime_ns=1700000000000000123
-    monkeypatch.setattr(birth.os,'fstat',lambda fd:row)
+    patch_fstat(monkeypatch,lambda fd:row)
     value=birth.read_fd_birth(11);assert value.timestamp_ns==row.st_birthtime_ns and value.facility=='macos_birthtime_ns'
 
 
 def test_unknown_platform_and_unqualified_abi_refuse(monkeypatch):
-    monkeypatch.setattr(birth.sys,'platform','unknown');monkeypatch.setattr(birth.os,'fstat',lambda fd:facts())
+    monkeypatch.setattr(birth.sys,'platform','unknown');patch_fstat(monkeypatch,lambda fd:facts())
     with pytest.raises(birth.BirthUnavailable):birth.read_fd_birth(11)
     monkeypatch.setattr(birth.platform,'machine',lambda:'aarch64')
     with pytest.raises(birth.BirthUnavailable):birth._load_statx()
@@ -103,7 +107,7 @@ def test_missing_libc_symbol_and_syscall_failure_refuse(monkeypatch):
     monkeypatch.setattr(birth.platform,'machine',lambda:'x86_64')
     monkeypatch.setattr(birth.ctypes,'CDLL',lambda *a,**k:SimpleNamespace())
     with pytest.raises(birth.BirthUnavailable):birth._load_statx()
-    monkeypatch.setattr(birth.sys,'platform','linux');monkeypatch.setattr(birth.os,'fstat',lambda fd:facts())
+    monkeypatch.setattr(birth.sys,'platform','linux');patch_fstat(monkeypatch,lambda fd:facts())
     monkeypatch.setattr(birth,'_load_statx',lambda:lambda *a:-1)
     with pytest.raises(birth.BirthUnavailable):birth.read_fd_birth(11)
 

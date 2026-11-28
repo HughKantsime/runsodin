@@ -9,6 +9,7 @@ from pathlib import Path
 from sqlalchemy import func, select, text
 
 BACKUP_ALERT_TITLE = 'Database backup failed'
+_ADMIN_DATABASE_KINDS = ('backup_failed', 'database_integrity')
 
 
 _MISSED_MESSAGES = {
@@ -40,6 +41,10 @@ def backup_failure_reason(error):
     return 'operation', 'Backup failed: the database snapshot could not be created.'
 
 
+def is_admin_database_alert(metadata):
+    return isinstance(metadata, dict) and metadata.get('kind') in _ADMIN_DATABASE_KINDS
+
+
 def stage_admin_alert(db, title, message, metadata, admins):
     """Critical alert to these admins through the normal path, so it can reach a phone.
 
@@ -49,6 +54,8 @@ def stage_admin_alert(db, title, message, metadata, admins):
     the row, so an alert held back at night would stay silent at the same hour every day. Nor does
     Education's phone boundary, since they hold no student data.
     """
+    if not is_admin_database_alert(metadata):
+        raise ValueError('Unknown administrator database alert kind')
     from core.base import AlertSeverity, AlertType
     from modules.notifications.alert_dispatcher import _deliver_in_app, stage_alert
     plan = stage_alert(db, AlertType.MAINTENANCE_OVERDUE, AlertSeverity.CRITICAL, title, message,

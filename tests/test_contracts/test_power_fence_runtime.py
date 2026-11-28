@@ -472,9 +472,14 @@ def test_loopback_worker_exemption_is_installed_at_interpreter_startup(monkeypat
     from tests.support.loopback_devices import allow_loopback_devices
     monkeypatch.delenv('PYTHONPATH', raising=False)
     allow_loopback_devices(monkeypatch)
-    source = """import core.webhook_utils as w
+    # The startup helper itself must supply backend. Also pass the parent's dependency paths.
+    backend = Path(__file__).resolve().parents[2] / 'backend'
+    dependencies = [path for path in sys.path if Path(path).resolve() != backend]
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([os.environ['PYTHONPATH'], *dependencies]))
+    source = """import sys
+w = sys.modules['core.webhook_utils']
 assert not w.is_blocked_device_address('127.0.0.1')
 assert not w.is_blocked_device_address('::1')
 assert w.is_blocked_device_address('169.254.169.254')
 """
-    subprocess.run([sys.executable, '-c', source], check=True, timeout=10)
+    subprocess.run([sys.executable, '-c', source], check=True, timeout=10, env=env)

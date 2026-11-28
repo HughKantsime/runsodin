@@ -17,6 +17,7 @@ from core.middleware.dry_run import dry_run_preview, is_dry_run
 from core.rbac import AGENT_READ_SCOPE, AGENT_WRITE_SCOPE, require_any_scope, require_role, require_superadmin, require_interactive_session, require_action
 from core.responses import build_next_actions, next_action
 from core.base import AlertType, AlertSeverity
+from modules.system.services import is_admin_database_alert
 from core.models import SystemConfig
 from modules.notifications.models import Alert, AlertPreference
 from modules.inventory.models import Spool
@@ -225,7 +226,8 @@ async def get_alert_summary(
 
     failed = base.filter(Alert.alert_type == AlertType.PRINT_FAILED).count()
     spool = base.filter(Alert.alert_type == AlertType.SPOOL_LOW).count()
-    maint = base.filter(Alert.alert_type == AlertType.MAINTENANCE_OVERDUE).count()
+    metadata_rows = base.filter(Alert.alert_type == AlertType.MAINTENANCE_OVERDUE).with_entities(Alert.metadata_json)
+    maint = sum(1 for (metadata,) in metadata_rows if not is_admin_database_alert(metadata))
 
     return AlertSummary(
         print_failed=failed,

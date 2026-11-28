@@ -273,9 +273,12 @@ with open(os.environ["FAKE_LEDGER_FILE"], "rb") as source:
     repeat = int(os.environ.get("FAKE_LEDGER_REPEAT", "1"))
     head, _, tail = source.read().partition(b"\\\\.\\n")
     out = sys.stdout.buffer
-    out.write(head)
     if os.environ.get("FAKE_LEDGER_PIDFILE"):
-        open(os.environ["FAKE_LEDGER_PIDFILE"], "w").write(str(os.getpid()))
+        pidfile = os.environ["FAKE_LEDGER_PIDFILE"]
+        with open(pidfile + ".tmp", "w") as pending:
+            pending.write(str(os.getpid()))
+        os.replace(pidfile + ".tmp", pidfile)
+    out.write(head)
     if os.environ.get("FAKE_LEDGER_HANG"):
         out.flush(); __import__("time").sleep(60)
     for i in range(repeat - 1):
@@ -743,9 +746,15 @@ def test_an_early_ledger_refusal_stops_pg_restore_at_once(routed, monkeypatch, t
         held = error  # keep the traceback (and its frames) alive, as a caller would
     else:
         raise AssertionError("malformed ledger admitted")
-    pid = int(pidfile.read_text())
     import time
     deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if pidfile.exists() and (value := pidfile.read_text().strip()):
+            pid = int(value)
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError("pg_restore did not publish its PID")
     while time.monotonic() < deadline:
         try:
             os.kill(pid, 0)
