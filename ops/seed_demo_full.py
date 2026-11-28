@@ -4,6 +4,7 @@
 Copy both seed_demo_full.py and seed_demo_data.py into the container, then run
 with PYTHONPATH=/app/backend so the installed core.job_identity allocator is available.
 """
+import argparse
 import json
 import random
 import sqlite3
@@ -20,7 +21,23 @@ from seed_demo_data import (
 )
 
 
-def main():
+def _col_default(column):
+    """Return the Python-side default value declared on an ORM column."""
+    default = column.default
+    if default is None:
+        return None
+    if default.is_callable:
+        return default.arg(None)
+    return default.arg
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="O.D.I.N. Demo Seed — Full Wipe & Replace")
+    parser.add_argument("--db", default=None, help="Path to SQLite database (default: DB_PATH)")
+    parser.add_argument("--no-license", action="store_true", help="Skip enterprise license generation")
+    parser.add_argument("--license-output", default=None, help="Override license output path")
+    args = parser.parse_args(argv)
+
     print("=" * 60)
     print("O.D.I.N. Demo Seed — Full Wipe & Replace")
     print("=" * 60)
@@ -28,9 +45,18 @@ def main():
     # Support the documented container copy at /seed_demo_full.py and repo use.
     backend = Path(__file__).resolve().parent.parent / "backend"
     sys.path.insert(0, str(backend if backend.is_dir() else Path("/app/backend")))
+    from core.base import FilamentType, JobStatus, OrderStatus, SpoolStatus
     from core.job_identity import insert_job
     from core.audit_integrity import install_sqlite
-    conn = sqlite3.connect(DB_PATH)
+    from modules.inventory.models import Spool
+    from modules.jobs.models import Job
+    from modules.models_library.models import Model
+    from modules.printers.models import FilamentSlot, Printer
+
+    # Check the password backend before the first destructive operation.
+    password_hashes = {name: bcrypt_hash(password) for name, password, _, _ in USERS}
+    db_path = args.db or DB_PATH
+    conn = sqlite3.connect(db_path)
     install_sqlite(conn)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=OFF")
@@ -67,19 +93,33 @@ def main():
 
     # ── Users ──
     print("\n[2/14] Seeding users...")
-    for username, password, email, role in USERS:
-        pw_hash = bcrypt_hash(password)
+    user_ids = []
+    user_ids_by_name = {}
+    for username, _, email, role in USERS:
         conn.execute(
             "INSERT INTO users (username, password_hash, email, role, is_active, created_at) "
             "VALUES (?, ?, ?, ?, 1, ?)",
-            (username, pw_hash, email, role, iso(rand_dt(90, 30)))
+            (username, password_hashes[username], email, role, iso(rand_dt(90, 30)))
         )
+        uid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        user_ids.append(uid)
+        user_ids_by_name[username] = uid
     conn.commit()
     print(f"  ✓ {len(USERS)} users")
 
     # ── Printers ──
     print("\n[3/14] Seeding printers...")
     printer_ids = []
+    printer_camera_enabled = int(bool(_col_default(Printer.camera_enabled)))
+    printer_is_favorite = int(bool(_col_default(Printer.is_favorite)))
+    printer_plug_auto_on = int(bool(_col_default(Printer.plug_auto_on)))
+    printer_plug_auto_off = int(bool(_col_default(Printer.plug_auto_off)))
+    printer_plug_cooldown = _col_default(Printer.plug_cooldown_minutes)
+    printer_plug_energy = _col_default(Printer.plug_energy_kwh)
+    printer_camera_discovered = int(bool(_col_default(Printer.camera_discovered)))
+    printer_tags_default = json.dumps(_col_default(Printer.tags))
+    printer_timelapse_default = int(bool(_col_default(Printer.timelapse_enabled)))
+    printer_shared_default = int(bool(_col_default(Printer.shared)))
     for i, (name, nick, model, api_type, slots, ip_suffix) in enumerate(PRINTERS):
         state = STATES_POOL[i]
         total_hours = random.uniform(50, 2000)
@@ -92,21 +132,27 @@ def main():
         conn.execute("""
             INSERT INTO printers (
                 name, nickname, model, api_type, api_host, slot_count,
-                is_active, gcode_state, bed_temp, nozzle_temp,
+                is_active, display_order, camera_enabled, is_favorite,
+                gcode_state, bed_temp, nozzle_temp,
                 bed_target_temp, nozzle_target_temp, fan_speed,
+                plug_auto_on, plug_auto_off, plug_cooldown_minutes, plug_energy_kwh,
                 total_print_hours, total_print_count,
                 hours_since_maintenance, prints_since_maintenance,
+                camera_discovered, tags, timelapse_enabled, shared,
                 last_seen, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             name, nick, model, api_type, f"192.168.1.{ip_suffix}", slots,
-            1 if state != "OFFLINE" else 0, state,
+            1 if state != "OFFLINE" else 0, i, printer_camera_enabled, printer_is_favorite,
+            state,
             round(bed_temp, 1), round(nozzle_temp, 1),
             60.0 if state == "RUNNING" else 0,
             215.0 if state == "RUNNING" else 0,
             fan_speed,
+            printer_plug_auto_on, printer_plug_auto_off, printer_plug_cooldown, printer_plug_energy,
             round(total_hours, 1), total_prints,
             round(random.uniform(10, 200), 1), random.randint(5, 80),
+            printer_camera_discovered, printer_tags_default, printer_timelapse_default, printer_shared_default,
             last_seen,
             iso(rand_dt(180, 90)), iso(NOW),
         ))
@@ -121,7 +167,7 @@ def main():
         conn.execute(
             "INSERT INTO filament_library (brand, name, material, color_hex, cost_per_gram, is_custom, created_at) "
             "VALUES (?, ?, ?, ?, ?, 0, ?)",
-            (brand, name, material, color_hex, cost_per_g, iso(rand_dt(180, 60)))
+            (brand, name, material, color_hex.lstrip("#").upper(), cost_per_g, iso(rand_dt(180, 60)))
         )
         fl_ids.append(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
     conn.commit()
@@ -129,23 +175,24 @@ def main():
 
     # ── Spools ──
     spool_ids = []
-    color_names = list(FILAMENT_COLORS.keys())
+    spool_low_stock_default = _col_default(Spool.low_stock_threshold_g)
     for i in range(25):
         fl = random.choice(fl_ids)
         remaining = random.choice([random.uniform(5, 80)] * 4 + [random.uniform(100, 950)])  # some nearly empty
         initial = 1000.0
-        color_hex = FILAMENT_LIBRARY[fl_ids.index(fl)][3]
-        status = "ACTIVE" if remaining > 10 else "EMPTY"
+        color_hex = FILAMENT_LIBRARY[fl_ids.index(fl)][3].lstrip("#").upper()
+        status = SpoolStatus.ACTIVE.value if remaining > 10 else SpoolStatus.EMPTY.value
         conn.execute("""
             INSERT INTO spools (
                 filament_id, initial_weight_g, remaining_weight_g, spool_weight_g,
-                color_hex, price, purchase_date, vendor, status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                color_hex, price, purchase_date, vendor, status, low_stock_threshold_g,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             fl, initial, round(remaining, 1), 250.0,
             color_hex, round(random.uniform(15, 35), 2),
             iso(rand_dt(120, 10)), random.choice(["Bambu Lab", "Hatchbox", "eSUN", "Polymaker"]),
-            status, iso(rand_dt(120, 10)), iso(NOW),
+            status, spool_low_stock_default, iso(rand_dt(120, 10)), iso(NOW),
         ))
         spool_ids.append(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
     conn.commit()
@@ -154,6 +201,8 @@ def main():
     # ── Filament Slots ──
     print("\n[5/14] Seeding filament slots...")
     slot_count = 0
+    slot_confirmed_default = int(bool(_col_default(FilamentSlot.spool_confirmed)))
+    slot_do_not_feed_default = int(bool(_col_default(FilamentSlot.do_not_feed)))
     # Realistic AMS loadouts: common color combos per printer
     AMS_LOADOUTS = [
         # (color, hex, type) — common 4-slot AMS configurations
@@ -178,18 +227,22 @@ def main():
                 color_name, color_hex, ftype = loadout[(s-1) % len(loadout)]
                 conn.execute("""
                     INSERT INTO filament_slots (
-                        printer_id, slot_number, filament_type, color, color_hex, loaded_at
-                    ) VALUES (?, ?, ?, ?, ?, ?)
-                """, (pid, s, ftype, color_name, color_hex, iso(rand_dt(30, 0))))
+                        printer_id, slot_number, filament_type, color, color_hex,
+                        spool_confirmed, do_not_feed, loaded_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, (pid, s, FilamentType(ftype).value, color_name, color_hex,
+                      slot_confirmed_default, slot_do_not_feed_default, iso(rand_dt(30, 0))))
                 slot_count += 1
         else:
             for s in range(1, slots + 1):
                 color_name, color_hex, ftype = SINGLE_COLORS[pid_idx % len(SINGLE_COLORS)]
                 conn.execute("""
                     INSERT INTO filament_slots (
-                        printer_id, slot_number, filament_type, color, color_hex, loaded_at
-                    ) VALUES (?, ?, ?, ?, ?, ?)
-                """, (pid, s, ftype, color_name, color_hex, iso(rand_dt(30, 0))))
+                        printer_id, slot_number, filament_type, color, color_hex,
+                        spool_confirmed, do_not_feed, loaded_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, (pid, s, FilamentType(ftype).value, color_name, color_hex,
+                      slot_confirmed_default, slot_do_not_feed_default, iso(rand_dt(30, 0))))
                 slot_count += 1
     conn.commit()
     print(f"  ✓ {slot_count} filament slots")
@@ -197,6 +250,7 @@ def main():
     # ── Models ──
     print("\n[6/14] Seeding models...")
     model_ids = []
+    model_is_favorite_default = int(bool(_col_default(Model.is_favorite)))
     for name, build_time, ftype, cost, markup, units_bed, category in MODELS:
         n_colors = random.randint(1, 2)
         colors_req = json.dumps({
@@ -207,12 +261,12 @@ def main():
             INSERT INTO models (
                 name, build_time_hours, default_filament_type, color_requirements,
                 category, cost_per_item, units_per_bed, quantity_per_bed,
-                markup_percent, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                markup_percent, is_favorite, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
-            name, build_time, ftype, colors_req,
+            name, build_time, FilamentType(ftype).value, colors_req,
             category, cost, units_bed, units_bed,
-            markup, iso(rand_dt(120, 30)), iso(NOW),
+            markup, model_is_favorite_default, iso(rand_dt(120, 30)), iso(NOW),
         ))
         model_ids.append(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
     conn.commit()
@@ -238,24 +292,30 @@ def main():
     print(f"  ✓ {len(PRODUCTS)} products")
 
     # ── Orders & Order Items ──
-    ORDER_STATUSES = (["FULFILLED"] * 30 + ["IN_PROGRESS"] * 8 + ["SHIPPED"] * 5 +
-                      ["PENDING"] * 4 + ["CANCELLED"] * 3)
+    ORDER_STATUSES = (
+        [OrderStatus.FULFILLED.value] * 30
+        + [OrderStatus.IN_PROGRESS.value] * 8
+        + [OrderStatus.SHIPPED.value] * 5
+        + [OrderStatus.PENDING.value] * 4
+        + [OrderStatus.CANCELLED.value] * 3
+    )
     random.shuffle(ORDER_STATUSES)
     order_ids = []
+    order_item_ids = []
     total_items = 0
     platforms = ["website", "etsy", "ebay", "amazon", "local", "wholesale"]
     for i in range(50):
         status = ORDER_STATUSES[i]
-        order_date = rand_dt(60, 1 if status != "PENDING" else 0)
-        shipped_date = iso(order_date + timedelta(days=random.randint(1, 5))) if status == "SHIPPED" else None
+        order_date = rand_dt(60, 1 if status != OrderStatus.PENDING.value else 0)
+        shipped_date = iso(order_date + timedelta(days=random.randint(1, 5))) if status == OrderStatus.SHIPPED.value else None
         customer = f"{random.choice(CUSTOMER_FIRST)} {random.choice(CUSTOMER_LAST)}"
         email = f"{customer.split()[0].lower()}.{customer.split()[1].lower()}@{'gmail.com' if random.random() > 0.3 else 'outlook.com'}"
         revenue = round(random.uniform(5, 200), 2)
         platform = random.choice(platforms)
         platform_fees = round(revenue * random.uniform(0.05, 0.15), 2) if platform != "local" else 0
-        shipping_cost = round(random.uniform(3, 12), 2) if status != "CANCELLED" else 0
+        shipping_cost = round(random.uniform(3, 12), 2) if status != OrderStatus.CANCELLED.value else 0
         shipping_charged = round(shipping_cost + random.uniform(0, 5), 2)
-        tracking = f"1Z{''.join(random.choices(string.ascii_uppercase + string.digits, k=16))}" if status == "SHIPPED" else None
+        tracking = f"1Z{''.join(random.choices(string.ascii_uppercase + string.digits, k=16))}" if status == OrderStatus.SHIPPED.value else None
 
         conn.execute("""
             INSERT INTO orders (
@@ -281,25 +341,35 @@ def main():
             prod_idx = product_ids.index(prod)
             qty = random.randint(1, 5)
             unit_price = PRODUCTS[prod_idx][2]
-            fulfilled = qty if status in ("FULFILLED", "SHIPPED") else random.randint(0, qty)
+            fulfilled = qty if status in (OrderStatus.FULFILLED.value, OrderStatus.SHIPPED.value) else random.randint(0, qty)
             conn.execute(
                 "INSERT INTO order_items (order_id, product_id, quantity, unit_price, fulfilled_quantity, created_at) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (oid, prod, qty, unit_price, fulfilled, iso(order_date))
             )
+            order_item_ids.append(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
             total_items += 1
     conn.commit()
     print(f"  ✓ 50 orders, {total_items} order items")
 
     # ── Jobs (500) ──
     print("\n[8/14] Seeding 500 jobs...")
-    JOB_STATUSES = (["COMPLETED"] * 390 + ["PENDING"] * 40 + ["SCHEDULED"] * 12 +
-                    ["PRINTING"] * 25 + ["FAILED"] * 20 + ["CANCELLED"] * 13)
+    JOB_STATUSES = (
+        [JobStatus.COMPLETED.value] * 390
+        + [JobStatus.PENDING.value] * 40
+        + [JobStatus.SCHEDULED.value] * 12
+        + [JobStatus.PRINTING.value] * 25
+        + [JobStatus.FAILED.value] * 20
+        + [JobStatus.CANCELLED.value] * 13
+    )
     random.shuffle(JOB_STATUSES)
     job_ids = []
     all_color_names = list(FILAMENT_COLORS.keys())
-    submitters = ["demo", "sarah", "mike"]
-    order_item_ids = list(range(1, total_items + 1))
+    submitter_ids = [user_ids_by_name[name] for name in ("demo", "sarah", "mike")]
+    job_is_favorite_default = int(bool(_col_default(Job.is_favorite)))
+    job_required_tags_default = json.dumps(_col_default(Job.required_tags))
+    job_target_type_default = _col_default(Job.target_type)
+    fail_reasons = ["spaghetti", "filament_runout", "layer_shift", "clog", "adhesion"]
     random.shuffle(order_item_ids)
     oi_cursor = 0
     sched_counter = 0  # track which printer gets the next scheduled job
@@ -317,19 +387,19 @@ def main():
         sugg_price = round(est_cost * (1 + m[4] / 100), 2)
 
         # Timestamps based on status
-        if status == "COMPLETED":
+        if status == JobStatus.COMPLETED.value:
             actual_end = rand_dt(90, 1)
             actual_start = actual_end - timedelta(hours=build_time * random.uniform(0.9, 1.3))
             duration = round((actual_end - actual_start).total_seconds() / 3600, 2)
             sched_start = None
             sched_end = None
-        elif status == "PRINTING":
+        elif status == JobStatus.PRINTING.value:
             actual_start = NOW - timedelta(hours=build_time * random.uniform(0.1, 0.7))
             actual_end = None
             duration = None
             sched_start = None
             sched_end = None
-        elif status == "SCHEDULED":
+        elif status == JobStatus.SCHEDULED.value:
             # Each scheduled job on a different printer, evenly spaced in time
             pid = printer_ids[sched_counter % len(printer_ids)]
             base_offset = 4 + (sched_counter * 3)  # 4h, 7h, 10h, 13h, ...
@@ -339,13 +409,13 @@ def main():
             actual_end = None
             duration = None
             sched_counter += 1
-        elif status == "FAILED":
+        elif status == JobStatus.FAILED.value:
             actual_start = rand_dt(60, 1)
             actual_end = actual_start + timedelta(hours=build_time * random.uniform(0.1, 0.8))
             duration = round((actual_end - actual_start).total_seconds() / 3600, 2)
             sched_start = None
             sched_end = None
-        else:  # PENDING, CANCELLED
+        else:  # pending, cancelled
             actual_start = None
             actual_end = None
             duration = None
@@ -354,32 +424,32 @@ def main():
 
         # Link some jobs to order items
         oi_id = None
-        if status in ("COMPLETED", "PRINTING", "SCHEDULED") and oi_cursor < len(order_item_ids) and random.random() > 0.6:
+        if status in (JobStatus.COMPLETED.value, JobStatus.PRINTING.value, JobStatus.SCHEDULED.value) and oi_cursor < len(order_item_ids) and random.random() > 0.6:
             oi_id = order_item_ids[oi_cursor]
             oi_cursor += 1
 
-        fail_reason = random.choice(["Spaghetti detected", "Filament runout", "Layer shift", "Nozzle clog", "Bed adhesion failure"]) if status == "FAILED" else None
+        fail_reason = random.choice(fail_reasons) if status == JobStatus.FAILED.value else None
 
         insert_job(conn, """
             INSERT INTO jobs (
                 model_id, item_name, quantity, status, priority, printer_id,
                 scheduled_start, scheduled_end, actual_start, actual_end,
                 duration_hours, colors_required, filament_type, match_score,
-                is_locked, hold,
+                is_locked, hold, is_favorite, required_tags, target_type,
                 estimated_cost, suggested_price, order_item_id, quantity_on_bed,
                 submitted_by, fail_reason, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             mid, m[0], qty, status, random.randint(1, 5), pid,
             iso(sched_start) if sched_start else None,
             iso(sched_end) if sched_end else None,
             iso(actual_start) if actual_start else None,
             iso(actual_end) if actual_end else None,
-            duration, json.dumps([color]), m[2],
+            duration, color.lower(), FilamentType(m[2]).value,
             random.randint(60, 100),
-            0, 0,
+            0, 0, job_is_favorite_default, job_required_tags_default, job_target_type_default,
             est_cost, sugg_price, oi_id, qty,
-            random.choice(submitters), fail_reason,
+            random.choice(submitter_ids), fail_reason,
             iso(actual_start or sched_start or rand_dt(90, 0)), iso(NOW),
         ))
         job_ids.append(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
@@ -538,8 +608,8 @@ def main():
 
     # ── Alerts ──
     printer_names = [p[0] for p in PRINTERS]
-    for _ in range(30):
-        tmpl = random.choice(ALERT_TEMPLATES)
+    for alert_idx in range(30):
+        tmpl = ALERT_TEMPLATES[alert_idx] if alert_idx < 4 else random.choice(ALERT_TEMPLATES)
         atype, severity, title, msg_tmpl = tmpl
         pid = random.choice(printer_ids)
         pname = printer_names[printer_ids.index(pid)]
@@ -552,15 +622,17 @@ def main():
         else:
             msg = f"{pname} is overdue for maintenance"
 
+        target_user_id = user_ids[0] if alert_idx < 4 else random.choice(user_ids)
+        is_read = 0 if alert_idx < 4 else random.choice([0, 0, 1])
         conn.execute("""
             INSERT INTO alerts (
                 user_id, alert_type, severity, title, message,
                 is_read, is_dismissed, printer_id, created_at
             ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
         """, (
-            random.randint(1, len(USERS)),
+            target_user_id,
             atype, severity, title, msg,
-            random.choice([0, 0, 1]), pid, iso(rand_dt(14, 0)),
+            is_read, pid, iso(rand_dt(14, 0)),
         ))
     conn.commit()
     print(f"  ✓ 30 alerts")
@@ -588,7 +660,7 @@ def main():
             VALUES (?, ?, ?, ?, ?, ?)
         """, (
             iso(rand_dt(30, 0)), action, entity,
-            str(random.randint(1, 50)), details,
+            random.randint(1, 50), details,
             f"192.168.1.{random.randint(2, 254)}",
         ))
     conn.commit()
@@ -660,8 +732,11 @@ def main():
     print(f"  ✓ {len(CONSUMABLES)} consumables, {pc_count} product links")
 
     # ── License ──
-    print("\n[14/14] Generating enterprise license...")
-    generate_license()
+    if args.no_license:
+        print("\n[14/14] Skipping enterprise license (--no-license)")
+    else:
+        print("\n[14/14] Generating enterprise license...")
+        generate_license(output_path=args.license_output)
 
     conn.execute("PRAGMA foreign_keys=ON")
     conn.close()

@@ -1,12 +1,20 @@
 """Fixtures and helpers for the full demo seed (no database writes on import)."""
 import base64
 import json
-import hashlib
+import os
 import random
 import sqlite3
 import string
 import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+_BACKEND_DIR = Path(__file__).resolve().parent.parent / "backend"
+_BACKEND_PATH = str(_BACKEND_DIR if _BACKEND_DIR.is_dir() else Path("/app/backend"))
+if _BACKEND_PATH not in sys.path:
+    sys.path.insert(0, _BACKEND_PATH)
+
+from core.base import AlertSeverity, AlertType, FilamentType, JobStatus, OrderStatus, SpoolStatus
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -36,18 +44,32 @@ def bcrypt_hash(password):
     """Hash password with bcrypt via passlib."""
     try:
         from passlib.context import CryptContext
-        ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
-        return ctx.hash(password)
+        from passlib.exc import MissingBackendError
     except ImportError:
-        # Fallback: use hashlib (won't work with real auth but allows insert)
-        print("  ⚠ passlib not found, using dummy hash")
-        return "$2b$12$dummy" + hashlib.sha256(password.encode()).hexdigest()[:50]
+        raise SystemExit("Demo seed requires passlib to hash user passwords.") from None
+    try:
+        ctx = CryptContext(schemes=["bcrypt"], deprecated="auto", bcrypt__rounds=12)
+        return ctx.hash(password)
+    except MissingBackendError:
+        raise SystemExit("Demo seed requires bcrypt to hash user passwords.") from None
+
+
+def resolve_license_path():
+    """Return the path where the running ODIN application reads its license file."""
+    explicit = os.environ.get("ODIN_LICENSE_FILE", "").strip()
+    if explicit:
+        return explicit
+    license_dir = os.environ.get("LICENSE_DIR", "").strip()
+    if license_dir:
+        return os.path.join(license_dir, "odin.license")
+    return LICENSE_OUTPUT
+
 
 # ---------------------------------------------------------------------------
 # License generation
 # ---------------------------------------------------------------------------
 
-def generate_license():
+def generate_license(output_path=None, key_path=None):
     """Generate a valid Enterprise license signed with the host key."""
     try:
         from cryptography.hazmat.primitives.serialization import load_pem_private_key
@@ -55,12 +77,15 @@ def generate_license():
         print("  ⚠ cryptography not installed, skipping license generation")
         return
 
-    key_path = "/root/.odin-keys/odin_private.pem"
+    key_path = key_path or os.environ.get("ODIN_LICENSE_PRIVATE_KEY", "/root/.odin-keys/odin_private.pem")
     try:
         with open(key_path, "rb") as f:
             private_key = load_pem_private_key(f.read(), password=None)
     except FileNotFoundError:
         print(f"  ⚠ Private key not found at {key_path}, skipping license")
+        return
+    except PermissionError:
+        print(f"  ⚠ Cannot read private key at {key_path}, skipping license")
         return
 
     payload = {
@@ -92,9 +117,14 @@ def generate_license():
     payload_b64 = base64.urlsafe_b64encode(payload_bytes).decode()
     sig_b64 = base64.urlsafe_b64encode(signature).decode()
 
-    with open(LICENSE_OUTPUT, "w") as f:
-        f.write(f"{payload_b64}.{sig_b64}")
-    print(f"  ✓ License written to {LICENSE_OUTPUT}")
+    target = output_path or resolve_license_path()
+    try:
+        with open(target, "w") as f:
+            f.write(f"{payload_b64}.{sig_b64}")
+    except OSError as exc:
+        print(f"Could not write license to {target}: {exc.strerror or exc} (continuing without license)")
+        return
+    print(f"  ✓ License written to {target}")
 
 # ---------------------------------------------------------------------------
 # Data definitions
@@ -301,14 +331,14 @@ MAINTENANCE_TASKS = [
 ]
 
 ALERT_TEMPLATES = [
-    ("PRINT_COMPLETE",      "INFO",     "Print Completed",        "Print job '{}' finished successfully on {}"),
-    ("PRINT_FAILED",        "CRITICAL", "Print Failed",           "Print job '{}' failed on {}: {}"),
-    ("SPOOL_LOW",           "WARNING",  "Spool Running Low",      "Spool {} is below 100g remaining ({:.0f}g left)"),
-    ("MAINTENANCE_OVERDUE", "WARNING",  "Maintenance Overdue",    "{} is overdue for {} by {:.0f} hours"),
-    ("PRINT_COMPLETE",      "INFO",     "Print Completed",        "Print job '{}' completed in {:.1f}h on {}"),
-    ("PRINT_FAILED",        "CRITICAL", "Print Failed",           "Print job '{}' failed at {:.0f}% on {}"),
-    ("SPOOL_LOW",           "WARNING",  "Low Filament Alert",     "{} filament spool has only {:.0f}g remaining"),
-    ("MAINTENANCE_OVERDUE", "CRITICAL", "Maintenance Critical",   "{} has exceeded maintenance interval for {}"),
+    (AlertType.PRINT_COMPLETE.value,      AlertSeverity.INFO.value,     "Print Completed",        "Print job '{}' finished successfully on {}"),
+    (AlertType.PRINT_FAILED.value,        AlertSeverity.CRITICAL.value, "Print Failed",           "Print job '{}' failed on {}: {}"),
+    (AlertType.SPOOL_LOW.value,           AlertSeverity.WARNING.value,  "Spool Running Low",      "Spool {} is below 100g remaining ({:.0f}g left)"),
+    (AlertType.MAINTENANCE_OVERDUE.value, AlertSeverity.WARNING.value,  "Maintenance Overdue",    "{} is overdue for {} by {:.0f} hours"),
+    (AlertType.PRINT_COMPLETE.value,      AlertSeverity.INFO.value,     "Print Completed",        "Print job '{}' completed in {:.1f}h on {}"),
+    (AlertType.PRINT_FAILED.value,        AlertSeverity.CRITICAL.value, "Print Failed",           "Print job '{}' failed at {:.0f}% on {}"),
+    (AlertType.SPOOL_LOW.value,           AlertSeverity.WARNING.value,  "Low Filament Alert",     "{} filament spool has only {:.0f}g remaining"),
+    (AlertType.MAINTENANCE_OVERDUE.value, AlertSeverity.CRITICAL.value, "Maintenance Critical",   "{} has exceeded maintenance interval for {}"),
 ]
 
 AUDIT_ACTIONS = ["create", "update", "delete", "login", "export"]
