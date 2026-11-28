@@ -17,7 +17,7 @@ from core.base import JobStatus, AlertType, AlertSeverity
 from core.registry import registry
 from core.order_production import prepare_job_write, reconcile_job_write
 from modules.printers.models import Printer
-from modules.printers.services import evaluate_submission_compatibility, normalize_api_type
+from modules.printers.services import evaluate_submission_compatibility, matches_protocol_target
 from modules.jobs.models import Job, SchedulerRun
 
 
@@ -497,7 +497,7 @@ class Scheduler(SchedulerPlanning):
                     continue
             elif job_target_type == 'protocol' and job_target_filter:
                 printer_protocol = getattr(state.printer, 'api_type', None)
-                if normalize_api_type(printer_protocol) != job_target_filter.lower():
+                if not matches_protocol_target(printer_protocol, job_target_filter):
                     continue
 
             # Material routing (scheduler_materials): `require` drops a known mismatch.

@@ -85,7 +85,7 @@ def _tag_text(tags, printers, pinned):
 def _no_printer(job, printers, authorities, type_refusals, plan, visible):
     """The reason no active printer can take this pending job, or None when one can (or it is unknown)."""
     from core.dispatch_identity import ownership_refusal
-    from modules.printers.services import normalize_api_type
+    from modules.printers.services import matches_protocol_target
     from modules.jobs.pinning import job_pin
     from modules.jobs.scheduler import _printer_identity, _same_printer_model
     owner = {"charged_to_org_id": job.charged_to_org_id}
@@ -111,7 +111,7 @@ def _no_printer(job, printers, authorities, type_refusals, plan, visible):
     if target_type == "model" and target:
         usable = [p for p in usable if _printer_identity(p) and _same_printer_model(_printer_identity(p), target)]
     elif target_type == "protocol" and target:
-        usable = [p for p in usable if normalize_api_type(p.api_type) == str(target).lower()]
+        usable = [p for p in usable if matches_protocol_target(p.api_type, target)]
     if not usable:
         return {"code": "no_printer_can_run_it"}
     # The detail describes these printers: only for a caller who may read every one of them.

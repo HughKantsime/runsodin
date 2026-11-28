@@ -141,7 +141,7 @@ def material_facts(db, job, printer, finished, at, config):
 
 
 def eligible(db, job, printer):
-    from modules.printers.services import dispatch_unsupported_reason
+    from modules.printers.services import dispatch_unsupported_reason, matches_protocol_target
     if dispatch_unsupported_reason(printer):
         return False
     from modules.jobs.scheduler import _same_printer_model, _printer_identity
@@ -196,7 +196,7 @@ def eligible(db, job, printer):
         return False
     if job.target_type == 'model' and job.target_filter and not _same_printer_model(_printer_identity(printer), job.target_filter):
         return False
-    if job.target_type == 'protocol' and job.target_filter and printer.api_type.casefold() != job.target_filter.casefold():
+    if job.target_type == 'protocol' and job.target_filter and not matches_protocol_target(printer.api_type, job.target_filter):
         return False
     return True
 
