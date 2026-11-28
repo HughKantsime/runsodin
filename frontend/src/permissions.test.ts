@@ -72,4 +72,13 @@ describe('in-memory permission state', () => {
     expect(window.localStorage.getItem('odin_user')).toBeNull()
     expect(window.localStorage.getItem('odin-theme')).toBe('light')
   })
+
+  it('uses the session identity already checked by the setup wizard when loading action permissions', async () => {
+    const request = vi.fn().mockResolvedValue(response({ action_access: { 'printers.add': ['admin'] } }))
+    vi.stubGlobal('fetch', request)
+    await refreshPermissions(response({ username: 'setup-admin', role: 'admin' }))
+    expect(request).toHaveBeenCalledExactlyOnceWith('/api/permissions', expect.objectContaining({ credentials: 'include' }))
+    expect(getCurrentUser()?.role).toBe('admin')
+    expect(canDo('printers.add')).toBe(true)
+  })
 })

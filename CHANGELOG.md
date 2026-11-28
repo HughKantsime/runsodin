@@ -4,6 +4,16 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- During first-time setup, signed-in administrators can find Klipper printers on the local network and select one to fill in its address.
+- Klipper discovery now tells you when a printer needs a manually entered address because it advertises a route prefix or its plain HTTP check fails while it advertises HTTPS.
+
+### Fixed
+
+- The add-printer dialog shows Klipper discovery only to administrators with permission to add printers.
+- Klipper discovery now marks printers whose connection was never checked.
+
 ## [2.8.0] - 2026-11-26
 
 

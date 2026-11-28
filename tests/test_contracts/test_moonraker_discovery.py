@@ -78,7 +78,29 @@ from modules.printers import mdns_discovery as mdns  # noqa: E402
 def test_valid_packet_builds_candidate():
     candidates = mdns.build_candidates([("192.168.1.50", mdns.parse_packet(printer_packet()))])
     assert candidates == [{"name": "Voron", "host": "voron.local", "ip": "192.168.1.50",
-                           "port": 7125, "self_announced": True}]
+                           "port": 7125, "self_announced": True, "txt": set()}]
+
+
+INSTANCE = name("Voron", "_moonraker", "_tcp", "local")
+
+
+def test_txt_accepts_bounded_strings_and_records_and_keeps_only_known_flags():
+    # A 255-byte prefix string and ignored padding fill exactly 1300 bytes of RDATA.
+    payload = lab("route_prefix=" + "p" * 242) + lab("HTTPS_PORT=443") + lab("x" * 255) * 4 + lab("pad!")
+    assert len(payload) == 1300
+    records = mdns.parse_packet(packet([rr(INSTANCE, 16, payload)]))
+    assert records[0].value == {"route_prefix", "https_port"}
+    assert mdns.parse_packet(packet([rr(INSTANCE, 16, payload + b"\x00")])) == []
+
+
+@pytest.mark.parametrize("payload", [
+    lab("route_prefix="), lab("other=/path"), lab("route_prefix=/bad\npath"),
+    lab("https_port=0"), lab("https_port=65536"), lab("https_port=443/path"),
+    lab("route_prefix=/valid") + b"\xffshort",
+])
+def test_ignored_or_malformed_txt_does_not_discard_valid_address_records(payload):
+    records = mdns.parse_packet(packet([rr(INSTANCE, 16, payload), rr(name("voron", "local"), 1, bytes((192, 168, 1, 50)))]))
+    assert [r.kind for r in records] == ["A"]
 
 
 def test_compressed_packet_with_pointer_chain():
@@ -378,6 +400,28 @@ def test_route_requires_admin_with_printers_add(discovery_client, monkeypatch):
     from modules.printers import routes_discovery
     import inspect
     assert 'require_role("admin"' in inspect.getsource(routes_discovery.discover_moonraker_printers)
+
+
+@pytest.mark.parametrize("ip,txt,sender,owner,confirmed,note", [
+    ("192.168.50.13", "route_prefix=/printer", None, INSTANCE, False, True),  # even if the root answers
+    ("192.168.50.12", "https_port=443", None, INSTANCE, False, True),
+    ("192.168.50.13", "https_port=443", None, INSTANCE, True, False),
+    ("192.168.50.10", "https_port=443", None, INSTANCE, None, False),  # already configured
+    ("192.168.50.10", "route_prefix=/printer", None, INSTANCE, None, True),
+    ("192.168.50.13", "route_prefix=/printer", "192.168.50.99", INSTANCE, True, False),
+    ("192.168.50.13", "route_prefix=/printer", None, name("other", "_moonraker", "_tcp", "local"), True, False),
+])
+def test_route_applies_only_the_printers_own_txt(discovery_client, monkeypatch, ip, txt, sender, owner, confirmed, note):
+    scanned = fake_scan(entry(ip, "Voron", "voron"))()
+    scanned.packets.append((sender or ip, mdns.parse_packet(packet([rr(owner, 16, lab(txt))]))))
+    monkeypatch.setattr(mdns, "scan", lambda: scanned)
+    response = discovery_client.post("/printers/discover/moonraker", headers=discovery_client.roles["admin"])
+    assert response.status_code == 200
+    printer, = response.json()["printers"]
+    assert printer["confirmed"] is confirmed
+    assert printer["note"] == (discovery.MANUAL_ADDRESS_NOTE if note else None)
+    assert printer["klippy_state"] == ("ready" if confirmed else None)
+    assert discovery_client.probes == ([] if confirmed is None else [(ip, 7125)])
 
 
 def test_route_marks_configured_hosts_filters_policy_and_probes_only_self_announced(discovery_client, monkeypatch):

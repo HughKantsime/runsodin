@@ -32,6 +32,7 @@ REASON_NONE_HEARD = ("No Klipper printers answered. Moonraker only announces its
                      "needs the container on the host network or mDNS reflection. You can always type the address.")
 REASON_NOT_LOCAL = "Printers answered, but none had a local network address that O.D.I.N. may connect to."
 REASON_BUSY = "A discovery scan is already running; try again in a few seconds."
+MANUAL_ADDRESS_NOTE = "This Moonraker uses a route prefix or HTTPS; type its address by hand."
 
 PROBE_TIMEOUT_SECONDS = 2
 PROBE_WORKERS = 8
@@ -214,6 +215,12 @@ def discover(db, current_user, *, scan=None, probe=None) -> dict:
     for candidate in offered:
         attempted = candidate["self_announced"] and not candidate["already_configured"]
         info = infos.get(id(candidate)) or {}
+        confirmed = bool(info) if attempted else None
+        flags = candidate["txt"]
+        needs_manual_address = "route_prefix" in flags or ("https_port" in flags and confirmed is False)
+        if needs_manual_address and attempted:
+            confirmed = False
+            info = {}
         printers.append({
             "name": candidate["name"],
             "host": candidate["host"],
@@ -221,7 +228,8 @@ def discover(db, current_user, *, scan=None, probe=None) -> dict:
             "port": candidate["port"],
             "address": candidate["ip"] if candidate["port"] == 80 else f"{candidate['ip']}:{candidate['port']}",
             "already_configured": candidate["already_configured"],
-            "confirmed": bool(info) if attempted else None,
+            "confirmed": confirmed,
+            "note": MANUAL_ADDRESS_NOTE if needs_manual_address else None,
             "klippy_state": info.get("klippy_state"),
             "hostname": info.get("hostname"),
         })

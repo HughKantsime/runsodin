@@ -65,6 +65,7 @@
 - API endpoints to install, retire, and list nozzles (current + history)
 
 ### 1.8 Printer Management UI
+- Administrators with the Add printers permission can find Klipper printers on the local network using mDNS.
 - Search, filter, and sort toolbar on Printers page (v1.1.0)
 - Printer tags for categorization (v1.2.0)
 - Printer card data panels with dedicated toolbar row: AMS / Telemetry / Nozzle / HMS toggle buttons

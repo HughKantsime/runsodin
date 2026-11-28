@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { User, Lock, Mail, Server, Wifi, CheckCircle2, ChevronRight, ChevronLeft, Loader2, AlertCircle, Printer, Tag, Hash, KeyRound, MonitorSmartphone, ArrowRight, Sparkles, Gift, FileKey, UploadCloud } from 'lucide-react'
 import { refreshPermissions } from '../../permissions'
+import MoonrakerDiscovery from '../../components/printers/MoonrakerDiscovery'
 import { useLicense } from '../../LicenseContext'
 import { BAMBU_LAN_NOTE, connectionFailureMessage } from '../../utils/shared'
 
@@ -84,6 +85,7 @@ export default function Setup() {
   const finishInFlight = useRef(false)
   const completionConfirmed = useRef(false)
   const [token, setToken] = useState(null)
+  const [sessionReady, setSessionReady] = useState(false)
 
   // Admin form
   const [username, setUsername] = useState('')
@@ -139,8 +141,11 @@ export default function Setup() {
         if (status.is_complete) { window.location.href = '/'; return }
         const me = await fetch('/api/auth/me', { credentials: 'include' })
         if (cancelled) return
-        if (me.ok) setStep(current => (current < 2 ? 2 : current))
-        else window.location.href = '/login'
+        if (!me.ok) { window.location.href = '/login'; return }
+        const permissions = await refreshPermissions(me)
+        if (cancelled) return
+        setSessionReady(Boolean(permissions))
+        setStep(current => (current < 2 ? 2 : current))
       } catch { /* the wizard still works from step one */ }
     })()
     return () => { cancelled = true }
@@ -214,7 +219,7 @@ export default function Setup() {
       })
       if (loginResp.ok) {
         const loginData = await loginResp.json()
-        await refreshPermissions()
+        setSessionReady(Boolean(await refreshPermissions()))
         // Also keep token for setup steps that pass it explicitly
         setToken(loginData.access_token || data.access_token)
       }
@@ -788,6 +793,10 @@ export default function Setup() {
                 <input type="text" value={printerIp} onChange={e => setPrinterIp(e.target.value)} placeholder="192.168.1.100" className={inputClass + " pl-10"} />
               </div>
               {printerType === 'moonraker' && <p className="text-xs text-white/50 mt-1">Add the port if Moonraker is not on port 80, for example 192.168.1.50:7125.</p>}
+              {printerType === 'moonraker' && sessionReady && <MoonrakerDiscovery onPick={address => {
+                setPrinterIp(address)
+                setTestResult(null)
+              }} />}
             </div>
 
             {/* Bambu-specific: serial + access code */}
