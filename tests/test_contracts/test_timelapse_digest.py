@@ -94,16 +94,19 @@ def test_file_changed_during_stream_refuses(owned_digest,monkeypatch):
 def test_byte_limit_refuses_before_open(owned_digest,monkeypatch,limit):
     from core.timelapse_digest import capture_file_digest,DigestUnavailable
     root,_,manifest,identity=owned_digest
-    monkeypatch.setattr(os,'open',lambda *a,**k:pytest.fail('Opened media despite invalid/insufficient bound'))
-    with pytest.raises(DigestUnavailable):capture_file_digest(root,manifest.root,identity,manifest.parents,max_bytes=limit)
+    with monkeypatch.context() as mp:
+        mp.setattr(os,'open',lambda *a,**k:pytest.fail('Opened media despite invalid/insufficient bound'))
+        with pytest.raises(DigestUnavailable):capture_file_digest(root,manifest.root,identity,manifest.parents,max_bytes=limit)
 
 
 def test_deadline_refuses_before_open(owned_digest,monkeypatch):
     import core.timelapse_digest as module
     root,_,manifest,identity=owned_digest
-    values=iter([100,131]);monkeypatch.setattr(module.time,'monotonic',lambda:next(values))
-    monkeypatch.setattr(os,'open',lambda *a,**k:pytest.fail('Opened after deadline'))
-    with pytest.raises(module.DigestUnavailable):module.capture_file_digest(root,manifest.root,identity,manifest.parents)
+    values=iter([100,131])
+    with monkeypatch.context() as mp:
+        mp.setattr(module.time,'monotonic',lambda:next(values))
+        mp.setattr(os,'open',lambda *a,**k:pytest.fail('Opened after deadline'))
+        with pytest.raises(module.DigestUnavailable):module.capture_file_digest(root,manifest.root,identity,manifest.parents)
 
 
 @pytest.mark.parametrize('fault',['early_eof','read_error','path_replacement','fifo_before_open','late_read'])
@@ -131,8 +134,9 @@ def test_mid_operation_failure_closes_every_opened_descriptor(owned_digest,monke
         if fault=='path_replacement' and not changed:
             changed=True;video.rename(root/'held.mp4');video.write_bytes(b'owned synthetic content')
         return block
-    monkeypatch.setattr(os,'open',opened);monkeypatch.setattr(os,'close',closed);monkeypatch.setattr(os,'read',read)
-    with pytest.raises(DigestUnavailable):digest(owned_digest)
+    with monkeypatch.context() as mp:
+        mp.setattr(os,'open',opened);mp.setattr(os,'close',closed);mp.setattr(os,'read',read)
+        with pytest.raises(DigestUnavailable):digest(owned_digest)
     assert outstanding==set()
     if fault in ('path_replacement','fifo_before_open'):assert changed
 
@@ -141,5 +145,6 @@ def test_excessive_parent_evidence_refuses_before_open(owned_digest,monkeypatch)
     from core.timelapse_digest import capture_file_digest,DigestUnavailable
     from core.timelapse_manifest import MAX_OBJECTS
     root,_,manifest,identity=owned_digest
-    monkeypatch.setattr(os,'open',lambda *a,**k:pytest.fail('Opened despite excessive evidence'))
-    with pytest.raises(DigestUnavailable):capture_file_digest(root,manifest.root,identity,(manifest.parents[0],)*(MAX_OBJECTS+1))
+    with monkeypatch.context() as mp:
+        mp.setattr(os,'open',lambda *a,**k:pytest.fail('Opened despite excessive evidence'))
+        with pytest.raises(DigestUnavailable):capture_file_digest(root,manifest.root,identity,(manifest.parents[0],)*(MAX_OBJECTS+1))
