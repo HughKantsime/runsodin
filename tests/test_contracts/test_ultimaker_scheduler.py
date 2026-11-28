@@ -1,13 +1,10 @@
 """The scheduler only books connected printer types that can receive jobs."""
 import json
 import pytest
-<<<<<<< HEAD
-=======
-from modules.printers.dispatch_support import DISPATCH_API_TYPES, dispatch_unsupported_reason
-from modules.printers.support_levels import MONITOR_ONLY_DETAIL, SUPPORTED, SUPPORT_TABLE, support_level
+from modules.printers.dispatch_support import DISPATCH_API_TYPES, dispatch_type_refusal, dispatch_unsupported_reason
+from modules.printers.support_levels import CC2_DISPATCH_REFUSAL, MONITOR_ONLY_DETAIL, SUPPORTED, SUPPORT_TABLE, support_level
 from tests.test_contracts.test_cert_D_jobsB_scheduler import fleet, add_job, only_active, rows, run
 from tests.test_contracts.test_job_waiting_reason import reasons, JOBS_ONLY
->>>>>>> fix/pile-290d
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from tests.test_contracts.test_education_review_workflow import review_db
@@ -60,6 +57,11 @@ def test_anycubic_lan_is_supported_but_cannot_receive_jobs():
     assert dispatch_unsupported_reason({'api_type': 'anycubic_lan'}) == 'printer_dispatch_unsupported: ' + MONITOR_ONLY_DETAIL
 
 
+def test_cc2_dispatch_refusal_preserves_its_control_support():
+    assert dispatch_type_refusal('elegoo_cc2') == CC2_DISPATCH_REFUSAL
+    assert dispatch_unsupported_reason({'api_type': 'elegoo_cc2'}) == CC2_DISPATCH_REFUSAL
+
+
 @pytest.mark.parametrize('api_type', sorted(SUPPORT_TABLE.keys() - DISPATCH_API_TYPES))
 @pytest.mark.parametrize('moonraker_available', [False, True])
 def test_jobs_wait_for_a_printer_that_can_receive_them(fleet, api_type, moonraker_available):
@@ -75,7 +77,7 @@ def test_jobs_wait_for_a_printer_that_can_receive_them(fleet, api_type, moonrake
     assert jobs[991][:2] == ('pending', None)
     waiting = reasons(fleet)
     assert waiting[991]['code'] == 'no_printer_can_run_it'
-    assert waiting[991]['detail'] == MONITOR_ONLY_DETAIL
+    assert waiting[991]['detail'] == dispatch_type_refusal(api_type).partition(': ')[2]
     assert reasons(fleet, JOBS_ONLY)[991] == {'code': 'no_printer_can_run_it'}
     if moonraker_available:
         assert jobs[990][:2] == ('scheduled', 12)

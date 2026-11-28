@@ -11,10 +11,12 @@ KOBRA_DISPATCH_DETAIL = "This Kobra printer cannot dispatch through ODIN yet; st
 
 def dispatch_type_refusal(api_type):
     """Why a configured printer type cannot receive jobs. Manual printers have no type."""
-    from modules.printers.support_levels import MONITOR_ONLY_DETAIL, SUPPORT_TABLE, UNSUPPORTED_REFUSAL
+    from modules.printers.support_levels import CC2_DISPATCH_REFUSAL, MONITOR_ONLY_DETAIL, SUPPORT_TABLE, UNSUPPORTED_REFUSAL
     kind = str(api_type or '').strip().casefold()
     if not kind or kind in DISPATCH_API_TYPES:
         return None
+    if kind == 'elegoo_cc2':
+        return CC2_DISPATCH_REFUSAL
     if kind in SUPPORT_TABLE:
         return 'printer_dispatch_unsupported: ' + MONITOR_ONLY_DETAIL
     return UNSUPPORTED_REFUSAL
@@ -26,18 +28,9 @@ def dispatch_unsupported_reason(printer, *, check_rack=True):
         return printer.get(name) if isinstance(printer, Mapping) else getattr(printer, name, None)
 
     api_type = str(field('api_type') or '').strip().casefold()
-<<<<<<< HEAD
-    from modules.printers.support_levels import MONITOR_ONLY, MONITOR_ONLY_DETAIL
-    if api_type == 'elegoo_cc2':
-        from modules.printers.support_levels import CC2_DISPATCH_REFUSAL
-        return CC2_DISPATCH_REFUSAL
-    if api_type in MONITOR_ONLY:
-        return 'printer_dispatch_unsupported: ' + MONITOR_ONLY_DETAIL
-=======
     type_refusal = dispatch_type_refusal(api_type)
     if type_refusal:
         return type_refusal
->>>>>>> fix/pile-290d
     from modules.printers.printer_models import rack_printer_refusal
     if check_rack:
         rack_reason = rack_printer_refusal(printer)
