@@ -45,6 +45,9 @@ def test_session_reconnect_and_heartbeat(broker):
     session.open()
     assert broker.password == '123456'
     assert session.identity() == ('Reported model', '02.01.00.00')
+    # Keep the status current throughout this heartbeat and reconnect check.
+    for ident in range(1, 31):
+        broker.message(session.status_topic, {'id': ident, 'method': 6000, 'result': {}}, delay=5 * ident)
     for _ in range(280):
         session.poll()
     assert len([d for _, _, d in broker.sent if d.get('type') == 'PING']) == 7
@@ -319,14 +322,61 @@ def test_pong_does_not_authorize_control_from_stale_status(broker):
     broker.full.update(status(2, 2075))
     session = broker.session()
     session.open()
-    for _ in range(84):
-        session.poll()  # 21 s of PONGs, no status
+    broker.ignored.add(1002)
+    seeded_at = session.last_status
+    while broker.now - seeded_at < 21:
+        session.poll()  # PONGs keep arriving, but status does not.
     with pytest.raises(adapter.Refusal, match='current printer state'):
         session.control('pause')
     assert 1021 not in broker.methods()
+    broker.ignored.clear()
     session.read(1002)
     session.control('pause')
     assert broker.methods().count(1021) == 1
+
+
+def test_quiet_session_refreshes_status_in_time_for_control(broker):
+    broker.full.update(status(2, 2075))
+    session = broker.session()
+    session.open()
+    seeded_at = session.last_status
+    while broker.now - seeded_at < 9.75:
+        session.poll()
+    assert broker.methods() == [1001, 1002]
+    while broker.now - seeded_at < 21:
+        session.poll()
+    session.control('pause')
+    assert broker.methods() == [1001, 1002, 1002, 1002, 1021]
+
+
+@pytest.mark.parametrize('unanswered', [True, False], ids=['timeout', 'refused'])
+def test_failed_quiet_refresh_keeps_last_observation_and_retries(broker, unanswered):
+    broker.full.update(status(2, 2075))
+    session = broker.session()
+    session.open()
+    seeded_at = session.last_status
+    if unanswered:
+        broker.ignored.add(1002)
+    else:
+        broker.codes[1002] = 1009
+    while broker.now - seeded_at < 24:
+        session.poll()
+    assert broker.methods() == [1001, 1002, 1002, 1002]
+    assert session.last_status == seeded_at
+    with pytest.raises(adapter.Refusal, match='current printer state'):
+        session.control('pause')
+    assert 1021 not in broker.methods()
+
+
+def test_heartbeat_expiring_during_quiet_refresh_ends_session(broker):
+    session = broker.session()
+    session.open()
+    broker.pong = False
+    broker.ignored.add(1002)
+    broker.now = session.last_pong + 64
+    with pytest.raises(adapter.Refusal, match='stopped answering'):
+        session.poll()
+    assert broker.methods() == [1001, 1002, 1002]
 
 
 def test_resume_gap_with_unanswered_read_preserves_the_printer_refusal(broker):

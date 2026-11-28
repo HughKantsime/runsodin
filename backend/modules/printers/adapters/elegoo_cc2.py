@@ -15,6 +15,7 @@ from modules.printers.parsing.elegoo_cc2 import classify, merge, normalize, obj
 
 LIMIT = 65536
 SPACING = 2
+STATUS_REFRESH_INTERVAL = 10
 STATUS_MAX_AGE = 20
 RESUME_WAIT = 135
 NO_SLOT = "The printer has no free connection slot. Close the Elegoo slicer or another tool and try again."
@@ -80,7 +81,7 @@ class Session:
         self.ping_failures = 0
         self.slot_held = False
         self.refresh = self.attributes_changed = self.seeded = self.registered = False
-        self.last_status = self.last_send = float('-inf')
+        self.last_status = self.last_refresh_attempt = self.last_send = float('-inf')
         self.connected = self.subscribed = False
         self.failure = None
         try:
@@ -192,20 +193,24 @@ class Session:
 
     def pump(self, seconds=0.25):
         self._check_slot()
-        if self.client.loop(timeout=seconds) or self.failure:
-            raise self.failure or Refusal(NO_ANSWER)
+        if self.client.loop(timeout=seconds) and not self.failure:
+            self.failure = Refusal(NO_ANSWER)
+        if self.failure:
+            raise self.failure
         now = self.clock()
         if self.registered:
             if now - self.last_pong >= 65:
-                raise Refusal('The printer stopped answering its connection check.')
+                self.failure = Refusal('The printer stopped answering its connection check.')
+                raise self.failure
             if now - self.last_ping >= 10:
                 self.last_ping = now
                 try:
                     self._publish(self.request_topic, {'type': 'PING'})
                     self.ping_failures = 0
-                except Refusal:
+                except Refusal as exc:
                     self.ping_failures += 1
                     if self.ping_failures >= 3:
+                        self.failure = exc
                         raise
 
     def _wait(self, predicate, seconds, timeout=NO_ANSWER):
@@ -290,6 +295,14 @@ class Session:
         self.pump()
         if self.refresh:
             self.read(1002)
+        elif self.seeded and self.clock() - max(self.last_status, self.last_refresh_attempt) >= STATUS_REFRESH_INTERVAL:
+            self.last_refresh_attempt = self.clock()
+            try:
+                self.read(1002)
+            except Refusal:
+                # A missed status reply is retriable. Transport and heartbeat failures end the session.
+                if self.failure:
+                    raise
         if self.attributes_changed:
             self.attributes_changed = False
             self.read(1001)

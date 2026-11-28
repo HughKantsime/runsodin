@@ -150,9 +150,14 @@ class Monitor(threading.Thread):
             positions = self.canvas_slots
             if positions is None:
                 previous = controls.get(conn, f'cc2_live:{self.pid}')
-                # Older snapshots already identify previously observed tray positions.
-                old_canvas = obj(previous.get('status')).get('canvas_info')
-                positions = previous.get('canvas_slots', [t['slot'] for t in obj(old_canvas).get('trays', [])])
+                positions = previous.get('canvas_slots')
+                if 'canvas_slots' not in previous:
+                    # Older snapshots identify previously observed positions in diagnostics.
+                    old_canvas = obj(previous.get('status')).get('canvas_info')
+                    old_trays = obj(old_canvas).get('trays')
+                    positions = [obj(tray).get('slot') for tray in old_trays] if isinstance(old_trays, list) else []
+                if not isinstance(positions, list) or any(type(slot) != int for slot in positions):
+                    positions = []
             if canvas and canvas != self.last_canvas:
                 positions = sync_slots(conn, self.pid, raw, positions)
             from core.printer_display_facts import cache_key

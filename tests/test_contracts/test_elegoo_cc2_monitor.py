@@ -201,6 +201,8 @@ def test_silent_session_does_not_resample_cached_telemetry(farm, monkeypatch):
     from types import SimpleNamespace
     db, broker, worker = farm
     thread = worker()
+    # Only the initial full status gets an answer.
+    broker.queue(lambda: broker.ignored.add(1002), delay=5)
     monkeypatch.setattr(monitor, 'Session', lambda *a, **kw: broker.session(**kw))
     monkeypatch.setattr(monitor, 'time', SimpleNamespace(monotonic=lambda: broker.now, time=lambda: broker.now))
     monkeypatch.setattr(thread.shutdown, 'is_set', lambda: broker.now > 70)
@@ -208,6 +210,24 @@ def test_silent_session_does_not_resample_cached_telemetry(farm, monkeypatch):
     thread.run()
     assert db.execute(text('SELECT count(*) FROM printer_telemetry WHERE printer_id=9')).scalar_one() == 1
     assert db.execute(text("SELECT count(*) FROM ws_events WHERE event_type='printer_telemetry'")).scalar_one() == 1
+
+
+def test_unchanged_full_refresh_advances_last_seen_and_live_timestamp(farm, monkeypatch):
+    from types import SimpleNamespace
+    db, broker, worker = farm
+    thread = worker()
+    monkeypatch.setattr(monitor, 'time', SimpleNamespace(monotonic=lambda: broker.now, time=lambda: broker.now))
+    thread.session.open()
+    first = controls.get(db, 'cc2_live:9')
+    db.execute(text("UPDATE printers SET last_seen='2000-01-01' WHERE id=9"))
+    db.commit()
+    while broker.now - first['at'] < 11:
+        thread.session.poll()
+    refreshed = controls.get(db, 'cc2_live:9')
+    assert refreshed['at'] >= first['at'] + 10
+    assert refreshed['status'] == first['status']
+    assert db.execute(text("SELECT last_seen > '2000-01-01' FROM printers WHERE id=9")).scalar_one()
+    assert db.execute(text("SELECT count(*) FROM ws_events WHERE event_type='printer_telemetry'")).scalar_one() == 2
 
 
 def test_full_status_with_detached_canvas_clears_observed_slots_after_restart(farm):
@@ -231,6 +251,15 @@ def test_full_status_with_detached_canvas_clears_observed_slots_after_restart(fa
                           'WHERE printer_id=9 AND slot_number=2')).first()
     assert row is None or row == ('empty', None, None)
     assert db.execute(text('SELECT filament_type FROM filament_slots WHERE printer_id=9 AND slot_number=7')).scalar_one() == 'PLA'
+
+
+@pytest.mark.parametrize('stored', [None, '2', [2, '7'], [True]])
+def test_invalid_canvas_slots_are_treated_as_empty(farm, stored):
+    db, broker, worker = farm
+    controls.put(db, 'cc2_live:9', {'canvas_slots': stored})
+    db.commit()
+    worker().session.open()
+    assert controls.get(db, 'cc2_live:9')['canvas_slots'] == []
 
 
 def test_abandoned_resume_slot_expires_while_live_owner_can_renew(farm, monkeypatch):
