@@ -12,9 +12,8 @@ from core.db import live_engine as engine
 from core.license_monitor import connection_fingerprint
 from modules.printers.adapters.elegoo_cc2 import RESUME_WAIT, STATUS_MAX_AGE, Refusal, UNCONFIRMED
 from modules.printers.elegoo_cc2_store import get, put
-from modules.printers.support_levels import experimental_enabled
+from modules.printers.support_levels import EXPERIMENTAL_MESSAGE, experimental_enabled
 
-OPT_IN = 'A platform administrator must turn on Experimental controls for this printer.'
 OFFLINE = 'The printer has no active monitoring connection. Check its LAN Only setting.'
 
 
@@ -30,7 +29,7 @@ def authorize(conn, pid, fingerprint):
     if not row or connection_fingerprint(*row) != fingerprint:
         raise Refusal(OFFLINE)
     if not experimental_enabled(conn, pid, 'elegoo_cc2'):
-        raise Refusal(OPT_IN)
+        raise Refusal(EXPERIMENTAL_MESSAGE)
 
 
 def send(pid, host, encrypted_key, action):

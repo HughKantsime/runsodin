@@ -270,10 +270,10 @@ def supervise(shutdown):
 
 if __name__ == '__main__':
     from core.log_redaction import install_log_redaction
+    install_log_redaction()
     from core.supervised_log import setup_logging
     from core.schema.bootstrap import configure_orm
     from core.job_timeline import start
-    install_log_redaction()
     setup_logging()
     configure_orm()
     start('elegoo_cc2_monitor')
