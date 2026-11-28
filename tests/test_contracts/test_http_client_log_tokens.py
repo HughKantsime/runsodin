@@ -111,6 +111,8 @@ def _is_main_guard(node: ast.AST) -> bool:
 
 def _block_directly_calls(statements: list[ast.stmt], name: str) -> bool:
     for stmt in statements:
+        if isinstance(stmt, (ast.Return, ast.Raise)):
+            return False
         if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
             func = stmt.value.func
             if (isinstance(func, ast.Name) and func.id == name) or (
@@ -133,6 +135,12 @@ def _module_installs_redaction_on_startup(source_text: str, *, entry_function: s
         if _is_main_guard(node) and _block_directly_calls(node.body, "install_log_redaction"):
             return True
     return False
+
+
+@pytest.mark.parametrize("exit_statement", ["return", "raise RuntimeError()"])
+def test_create_app_must_install_redaction_before_exit(exit_statement):
+    source = f"def create_app():\n    {exit_statement}\n    install_log_redaction()"
+    assert not _module_installs_redaction_on_startup(source, entry_function="create_app")
 
 
 def _supervised_program_targets(conf_text: str) -> list[tuple[str, str | None]]:
@@ -474,26 +482,49 @@ if __name__ == "__main__":
     )
 
 
-@pytest.mark.parametrize("template,secret", [
-    ("Slack workflow failed: https://hooks.slack.com/workflows/T01/A02/333/{s}", "wf-secret-token"),
-    ("Slack trigger failed: https://hooks.slack.com/triggers/T01/444/{s}", "tr-secret-token"),
-    ("Slack gov workflow: https://hooks.slack-gov.com/workflows/T01/A02/333/{s}", "gov-wf-secret"),
-    ("Slack gov trigger: https://hooks.slack-gov.com/triggers/T01/444/{s}", "gov-tr-secret"),
-    ("Webhook error on https://discord.com/api/webhooks/12345/{s}?wait=true", "disc-secret-token"),
-    ("Teams hook https://tenant.webhook.office.com/webhookb2/org/IncomingWebhook/id/{s}", "teams-secret"),
-    ("Logic App https://prod-01.westus.logic.azure.com/workflows/abc/triggers/manual/paths/invoke?api-version=1&sig={s}", "azure-sig-secret"),
-    ("Generic webhook query https://example.test/notify?sig={s}&ok=1", "query-sig-secret"),
-    ("Generic auth query https://example.test/notify?auth={s}", "query-auth-secret"),
-    ("Generic hook query https://example.test/notify?webhook_secret={s}", "query-hook-secret"),
-    ("Path webhook with query https://example.test/custom/webhooks/{s}?extra=1", "path-hook-secret"),
-])
-def test_redact_slack_workflows_triggers_and_webhook_urls_outside_http_request(template, secret):
+WEBHOOK_CANARY = "synthetic-webhook-canary"
+
+
+@pytest.mark.parametrize("template", [
+    "Slack workflow failed: https://hooks.slack.com/workflows/T01/A02/333/{s}",
+    "Slack trigger failed: https://hooks.slack.com/triggers/T01/444/{s}",
+    "Slack gov workflow: https://hooks.slack-gov.com/workflows/T01/A02/333/{s}",
+    "Slack gov trigger: https://hooks.slack-gov.com/triggers/T01/444/{s}",
+    "Webhook error on https://discord.com/api/webhooks/12345/{s}?wait=true",
+    "Teams hook https://tenant.webhook.office.com/webhookb2/org/IncomingWebhook/id/{s}",
+    "Logic App https://prod-01.westus.logic.azure.com/workflows/abc/triggers/manual/paths/invoke?api-version=1&sig={s}",
+    "Generic webhook query https://example.test/notify?sig={s}&ok=1",
+    "Generic auth query https://example.test/notify?auth={s}",
+    "Generic hook query https://example.test/notify?webhook_secret={s}",
+    "Path webhook with query https://example.test/custom/webhooks/{s}?extra=1",
+], ids=["slack-workflow", "slack-trigger", "gov-workflow", "gov-trigger", "discord", "teams",
+        "azure-signature", "query-signature", "query-auth", "query-webhook", "webhook-path"])
+def test_redact_slack_workflows_triggers_and_webhook_urls_outside_http_request(template):
     """B87(c): Slack workflow/trigger and webhook path/query secrets redact outside HTTP Request lines."""
     from core.log_redaction import redact_text
 
-    cleaned = redact_text(template.format(s=secret))
-    assert secret not in cleaned, "webhook secret remained after redaction"
-    assert "[REDACTED]" in cleaned, "redaction marker missing"
+    cleaned = redact_text(template.format(s=WEBHOOK_CANARY))
+    leaked = WEBHOOK_CANARY in cleaned
+    assert not leaked, "webhook secret remained after redaction"
+    marked = "[REDACTED]" in cleaned
+    assert marked, "redaction marker missing"
+
+
+def test_webhook_redaction_failure_keeps_canary_out_of_assertion(monkeypatch):
+    monkeypatch.setattr("core.log_redaction.redact_text", lambda value: value)
+    with pytest.raises(AssertionError, match="webhook secret remained") as failure:
+        test_redact_slack_workflows_triggers_and_webhook_urls_outside_http_request("https://example.test/hooks/{s}")
+    leaked = WEBHOOK_CANARY in str(failure.value)
+    assert not leaked, "redaction failure exposed the webhook canary"
+
+
+def test_azure_workflow_redacts_the_entire_path_without_a_secret_query_parameter():
+    from core.log_redaction import REDACTED, redact_text
+
+    prefix = "Posting to https://prod-01.westus.logic.azure.com/workflows/"
+    cleaned = redact_text(f"{prefix}abc/triggers/manual/paths/invoke/{WEBHOOK_CANARY}?api-version=1&sv=1.0")
+    matches = cleaned == prefix + REDACTED
+    assert matches, "workflow path or query survived redaction"
 
 
 @pytest.mark.parametrize("line,expected", [
@@ -502,17 +533,18 @@ def test_redact_slack_workflows_triggers_and_webhook_urls_outside_http_request(t
      "GET http://host/api/webhooks/[REDACTED]?page=2 HTTP/1.1"),
     ("GET https://docs.test/guides/hooks/reference?lang=en#examples HTTP/1.1",
      "GET https://docs.test/guides/hooks/[REDACTED]?lang=en#examples HTTP/1.1"),
-])
+], ids=["relative-route", "absolute-route", "documentation"])
 def test_access_log_webhook_paths_preserve_base_route_and_query(line, expected):
     from core.log_redaction import redact_text
 
-    assert redact_text(line) == expected
+    matches = redact_text(line) == expected
+    assert matches, "unexpected access-log redaction"
 
 
 def test_generic_hook_redacts_path_and_signature_but_keeps_ordinary_query_fields():
     from core.log_redaction import redact_text
 
-    cleaned = redact_text("Callback https://example.test/hooks/sample-path?sig=sample-signature&attempt=2")
+    cleaned = redact_text(f"Callback https://example.test/hooks/{WEBHOOK_CANARY}?sig={WEBHOOK_CANARY}&attempt=2")
     matches = cleaned == "Callback https://example.test/hooks/[REDACTED]?sig=[REDACTED]&attempt=2"
     assert matches, "unexpected webhook path or query redaction"
 
@@ -522,22 +554,23 @@ def test_scrub_redacts_matching_line_once_and_removes_temp_on_interrupt(tmp_path
     from scripts import scrub_http_client_log_lines
 
     path = tmp_path / "monitor.log"
-    line1 = b'HTTP Request: POST https://example.test/custom/synthetic-one "HTTP/1.1 200 OK"\n'
-    line2 = b'HTTP Request: GET https://example.test/custom/synthetic-two "HTTP/1.1 200 OK"\n'
+    line1 = f'HTTP Request: POST https://example.test/custom/{WEBHOOK_CANARY} "HTTP/1.1 200 OK"\n'.encode()
+    line2 = f'HTTP Request: GET https://example.test/custom/{WEBHOOK_CANARY} "HTTP/1.1 200 OK"\n'.encode()
     plain = b"ordinary info line\n"
     path.write_bytes(plain + line1 + plain + line2)
 
-    redact_calls = []
+    redact_calls = 0
     real_redact_text = scrub_http_client_log_lines.redact_text
 
     def counting_redact(text):
-        redact_calls.append(text)
+        nonlocal redact_calls
+        redact_calls += 1
         return real_redact_text(text)
 
     monkeypatch.setattr(scrub_http_client_log_lines, "redact_text", counting_redact)
     changed = scrub_http_client_log_lines._scrub_file(path)
     assert changed == 2
-    assert len(redact_calls) == 2
+    assert redact_calls == 2
 
     # Simulated interruption between write/fsync and os.replace removes the temp file and preserves original.
     original = plain + line1
@@ -557,4 +590,5 @@ def test_scrub_redacts_matching_line_once_and_removes_temp_on_interrupt(tmp_path
     assert not seen_replace[0].exists()
     assert list(tmp_path.iterdir()) == [path]
     assert path.stat().st_ino == inode
-    assert path.read_bytes() == original
+    preserved = path.read_bytes() == original
+    assert preserved, "interrupted scrub changed the original file"

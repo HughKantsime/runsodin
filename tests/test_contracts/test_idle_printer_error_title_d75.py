@@ -1,4 +1,5 @@
 """D75(b): printer_error on an idle printer must not title the alert with 'print'."""
+import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
@@ -44,12 +45,13 @@ def test_idle_printer_error_names_printer_without_print():
         assert "print" not in title_after_old.lower()
 
 
-def test_printing_printer_error_includes_active_print_name():
+@pytest.mark.parametrize("status", ["running", "paused"])
+def test_printing_printer_error_includes_active_print_name(status):
     engine = _setup_db()
     with Session(engine) as db:
         db.execute(text("INSERT INTO print_files(id, project_name, original_filename, filename) VALUES(11, 'Gear Plate', 'gear.3mf', 'odin-dispatch-abc.3mf')"))
         db.execute(text("INSERT INTO jobs(id, item_name, print_file_id) VALUES(50, 'Planetary Gear', 11)"))
-        db.execute(text("INSERT INTO print_jobs(id, printer_id, scheduled_job_id, job_name, filename, status) VALUES(2, 9, 50, 'odin-dispatch-abc.3mf', 'odin-dispatch-abc.3mf', 'running')"))
+        db.execute(text("INSERT INTO print_jobs(id, printer_id, scheduled_job_id, job_name, filename, status) VALUES(2, 9, 50, 'odin-dispatch-abc.3mf', 'odin-dispatch-abc.3mf', :status)"), {'status': status})
         db.commit()
 
         # Active print found via print_jobs while printing: keeps the print name.
@@ -65,3 +67,13 @@ def test_printing_printer_error_includes_active_print_name():
             metadata={"source": "bambu_hms", "code": "07007000_00020002"},
         )
         assert title_with_job == "Herbie: Planetary Gear needs attention"
+
+
+def test_fault_with_finished_job_id_names_only_the_printer():
+    with Session(_setup_db()) as db:
+        db.execute(text("INSERT INTO jobs(id, item_name) VALUES(50, 'Old Benchy')"))
+        db.execute(text("INSERT INTO print_jobs(printer_id, scheduled_job_id, status) "
+                        "VALUES(9, 50, 'completed'), (9, 51, 'running')"))
+        title, _, _ = humanize(db, 'printer_error', 'Error on Herbie', 'Fault', 9, 50,
+                              {'job_name': 'Old Benchy'})
+        assert title == 'Herbie needs attention'

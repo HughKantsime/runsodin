@@ -76,7 +76,7 @@ _HTTP_REQUEST_URL = re.compile(
 _TELEGRAM_BOT_PATH = re.compile(r"(?i)(?<![\w.-])(api\.telegram\.org(?::[0-9]++)?/(?:file/)?bot)[^/\s?#\"'<>]+")
 _PROVIDER_WEBHOOK_URL = re.compile(
     r"(?i)(https?://hooks\.slack(?:-gov)?\.com/(?:services|workflows|triggers)/|"
-    r"https?://[^\s/?#\"'<>]++\.logic\.azure\.com(?::[0-9]++)?/workflows/)[^\s\"'<>]++"
+    r"https?://[a-z0-9.-]+\.logic\.azure\.com(?::[0-9]++)?/workflows/)[^\s\"'<>]++"
 )
 # Generic hook paths also occur in ordinary URLs. Handle their query credentials
 # separately with _QUERY_SECRET so unrelated parameters remain readable.

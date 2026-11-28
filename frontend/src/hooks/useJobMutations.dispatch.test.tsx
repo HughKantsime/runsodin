@@ -86,3 +86,19 @@ it('uses position in the ams_mapping_required hint for an H3C rack printer and s
   ))
   nonRackClient.clear()
 })
+
+it('uses the reassigned printer for a refusal when an older query still has the rack mapping', async () => {
+  const client = new QueryClient()
+  client.setQueryData(['jobs', 'detail', 53], { id: 53, printer_id: 10 }, { updatedAt: 200 })
+  client.setQueryData(['jobs', 'list', 'scheduled'], {
+    pages: [{ items: [{ id: 53, printer_id: 9, ams_preview: { rack_mapping: [] } }] }],
+  }, { updatedAt: 100 })
+  client.setQueryData(['printers'], [{ id: 9, model: 'H3C', api_type: 'bambu' }, { id: 10, model: 'X1C', api_type: 'bambu' }])
+  vi.mocked(jobs.dispatch).mockRejectedValue(new Error('ams_mapping_required: Choose filament.'))
+  const wrapper = ({children}:any) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  const { result } = renderHook(() => useJobMutations(), { wrapper })
+  act(() => result.current.dispatchJob.mutate(53))
+  await waitFor(() => expect(result.current.dispatchJob.isError).toBe(true))
+  expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('choose a filament slot'), { duration: 15000 })
+  client.clear()
+})

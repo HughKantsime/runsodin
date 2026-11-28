@@ -71,6 +71,18 @@ it('does not open an editable summary when the full order cannot be loaded',asyn
   notify.mockRestore()
 })
 
+it('shows and preserves an unlisted platform on an unchanged edit', async () => {
+  const platform = 'local_craft_fair'
+  vi.mocked(orders.get).mockResolvedValue({ ...order, platform } as any)
+  render(<MemoryRouter initialEntries={['/orders']}><Orders /></MemoryRouter>)
+  fireEvent.click((await screen.findAllByTitle('Edit Order'))[0])
+  const save = await screen.findByRole('button', { name: 'Save Changes' })
+  const select = screen.getByRole('option', { name: 'Wholesale' }).closest('select')!
+  expect(select).toHaveDisplayValue('Local craft fair')
+  fireEvent.click(save)
+  await waitFor(() => expect(orders.update).toHaveBeenCalledWith(1, expect.objectContaining({ platform })))
+})
+
 it('preserves nonzero financial charges loaded from the full order',async()=>{
   const priced={...order,revenue:19.5,platform_fees:2.25,payment_fees:0.75,shipping_charged:4}
   vi.mocked(orders.list).mockResolvedValue([{id:1,order_number:order.order_number,status:'pending',revenue:19.5}] as any)

@@ -50,14 +50,15 @@ export function humanizeOrderToken(value: string | null | undefined, fallback = 
   return lower.charAt(0).toUpperCase() + lower.slice(1)
 }
 
+function orderLabel(labels: Record<string, string>, value: string | null | undefined): string {
+  const key = (value ?? '').trim().toLowerCase()
+  return Object.prototype.hasOwnProperty.call(labels, key) ? labels[key] : humanizeOrderToken(value)
+}
+
 export function orderPlatformLabel(platform: string | null | undefined): string {
-  const raw = (platform ?? '').trim()
-  if (!raw) return 'Unknown'
-  return ORDER_PLATFORM_LABELS[raw.toLowerCase()] ?? humanizeOrderToken(raw)
+  return orderLabel(ORDER_PLATFORM_LABELS, platform)
 }
 
 export function orderStatusLabel(status: string | null | undefined): string {
-  const raw = (status ?? '').trim()
-  if (!raw) return 'Unknown'
-  return ORDER_STATUS_LABELS[raw.toLowerCase()] ?? humanizeOrderToken(raw)
+  return orderLabel(ORDER_STATUS_LABELS, status)
 }

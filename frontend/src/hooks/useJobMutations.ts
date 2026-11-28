@@ -27,32 +27,36 @@ interface CachedPrinterLike {
   machine_type?: string | null
 }
 
-function isRackJob(queryClient: QueryClient, jobId: number): boolean {
-  const candidates: CachedJobLike[] = []
-  const direct = queryClient.getQueryData<CachedJobLike>(['job', jobId])
-  if (direct && typeof direct === 'object') candidates.push(direct)
-  for (const [, data] of queryClient.getQueriesData<unknown>({ queryKey: ['jobs'] })) {
-    if (!data || typeof data !== 'object') continue
-    if (Array.isArray(data)) {
-      const hit = (data as CachedJobLike[]).find(item => item?.id === jobId)
-      if (hit) candidates.push(hit)
-    } else if ('pages' in data && Array.isArray((data as { pages?: unknown }).pages)) {
-      for (const page of (data as { pages: Array<{ items?: CachedJobLike[] }> }).pages) {
-        const hit = page?.items?.find(item => item?.id === jobId)
-        if (hit) candidates.push(hit)
-      }
-    } else if ((data as CachedJobLike).id === jobId) {
-      candidates.push(data as CachedJobLike)
+function findCachedJob(data: unknown, jobId: number): CachedJobLike | undefined {
+  if (!data || typeof data !== 'object') return
+  if (Array.isArray(data)) return data.find(job => job?.id === jobId)
+  if ('pages' in data && Array.isArray(data.pages)) {
+    for (const page of data.pages) {
+      const job = page?.items?.find((item: CachedJobLike) => item?.id === jobId)
+      if (job) return job
     }
   }
-  if (candidates.some(job => Boolean(job.ams_preview?.rack_mapping))) return true
-  if (candidates.some(job => job.printer && isH3C(job.printer))) return true
-  const printerIds = new Set(candidates.map(job => job.printer_id).filter((pid): pid is number => pid != null))
-  if (printerIds.size === 0) return false
+  if ('id' in data && data.id === jobId) return data as CachedJobLike
+}
+
+function isRackJob(queryClient: QueryClient, jobId: number): boolean {
+  const direct = queryClient.getQueryState<CachedJobLike>(['job', jobId])
+  let job = direct?.data
+  let updatedAt = direct?.dataUpdatedAt ?? -1
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: ['jobs'] })) {
+    if (query.state.dataUpdatedAt < updatedAt) continue
+    const match = findCachedJob(query.state.data, jobId)
+    if (match) {
+      job = match
+      updatedAt = query.state.dataUpdatedAt
+    }
+  }
+  if (job?.ams_preview?.rack_mapping || (job?.printer && isH3C(job.printer))) return true
+  if (job?.printer_id == null) return false
   for (const [, data] of queryClient.getQueriesData<unknown>({ queryKey: ['printers'] })) {
     if (!Array.isArray(data)) continue
     for (const printer of data as CachedPrinterLike[]) {
-      if (printer?.id != null && printerIds.has(printer.id) && isH3C(printer)) return true
+      if (printer?.id === job.printer_id && isH3C(printer)) return true
     }
   }
   return false

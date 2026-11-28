@@ -23,6 +23,15 @@ describe('orderLabels', () => {
     expect(orderStatusLabel('cancelled')).toBe('Cancelled')
   })
 
+  it.each([
+    ['__proto__', 'Proto'],
+    ['constructor', 'Constructor'],
+    ['toString', 'Tostring'],
+  ])('humanises the unknown platform and status %s', (value, expected) => {
+    expect(orderPlatformLabel(value)).toBe(expected)
+    expect(orderStatusLabel(value)).toBe(expected)
+  })
+
   it('falls back to humanised words for unknown values and never returns blank', () => {
     expect(orderPlatformLabel('local_craft_fair')).toBe('Local craft fair')
     expect(orderStatusLabel('awaiting_pickup')).toBe('Awaiting pickup')
