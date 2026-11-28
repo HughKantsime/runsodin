@@ -15,14 +15,15 @@ def maintenance_client(review_db):
     def enforce_fk(connection, record, proxy):
         cursor=connection.cursor();cursor.execute("PRAGMA foreign_keys=ON");cursor.close()
     engine=review_db.get_bind()
-    event.listen(engine,"checkout",enforce_fk)
+    if engine.dialect.name == "sqlite":
+        event.listen(engine,"checkout",enforce_fk)
     from core.db import get_db
     from core.dependencies import get_current_user
     from modules.system import routes_maintenance
-    review_db.execute(text("INSERT INTO printers(id,name,api_type,org_id,is_active,total_print_hours) VALUES(11,'Foreign maintenance','bambu',2,1,100),(12,'Shared maintenance','bambu',2,1,20)"))
-    review_db.execute(text('UPDATE printers SET shared=1 WHERE id=12'))
+    review_db.execute(text("INSERT INTO printers(id,name,api_type,org_id,is_active,total_print_hours) VALUES(11,'Foreign maintenance','bambu',2,TRUE,100),(12,'Shared maintenance','bambu',2,TRUE,20)"))
+    review_db.execute(text('UPDATE printers SET shared=TRUE WHERE id=12'))
     review_db.execute(text('UPDATE printers SET total_print_hours=100 WHERE id=9'))
-    review_db.execute(text("INSERT INTO maintenance_tasks(id,name,interval_print_hours,is_active) VALUES(101,'Synthetic service',10,1)"))
+    review_db.execute(text("INSERT INTO maintenance_tasks(id,name,interval_print_hours,is_active) VALUES(101,'Synthetic service',10,TRUE)"))
     review_db.execute(text("INSERT INTO maintenance_logs(id,printer_id,task_id,task_name,notes,print_hours_at_service) VALUES(101,9,101,'Own service','own',90),(102,11,101,'Foreign service','foreign',90),(103,12,101,'Shared service','shared',10)"));review_db.commit()
     app=FastAPI();app.include_router(routes_maintenance.router,prefix="/api/v1")
     from core.middleware.dry_run import dry_run_middleware
@@ -40,7 +41,8 @@ def maintenance_client(review_db):
     try:
         yield TestClient(app,raise_server_exceptions=False),user
     finally:
-        event.remove(engine,"checkout",enforce_fk)
+        if engine.dialect.name == "sqlite":
+            event.remove(engine,"checkout",enforce_fk)
 
 
 def test_maintenance_lists_and_status_scope(maintenance_client):

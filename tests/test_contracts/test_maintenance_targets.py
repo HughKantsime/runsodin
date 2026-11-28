@@ -2,13 +2,27 @@
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 
 from modules.system.maintenance_status import _applies
-from tests.test_contracts.test_education_review_workflow import review_db
+from modules.system.models import MaintenanceTask
+from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
+from tests.test_contracts.test_education_review_workflow import review_session
 from tests.test_contracts.test_maintenance_behavior import maintenance_client
 
 TASKS = '/api/v1/maintenance/tasks'
+
+
+both_databases = pytest.mark.parametrize('native_engine', [
+    'sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql),
+], indirect=True)
+sqlite_only = pytest.mark.parametrize('native_engine', ['sqlite'], indirect=True)
+
+
+@pytest.fixture
+def review_db(native_engine):
+    with review_session(native_engine) as db:
+        yield db
 
 
 @pytest.mark.parametrize('mode,values,legacy,model,expected', [
@@ -47,6 +61,7 @@ def test_target_rule(mode, values, legacy, model, expected):
     {'applies_to': 'all', 'applies_to_values': [9]},
     {'applies_to_values': ['A1']},
 ])
+@sqlite_only
 def test_invalid_targets_leave_tasks_unchanged(maintenance_client, fields):
     client, _ = maintenance_client
     before = client.get(TASKS).json()
@@ -57,6 +72,7 @@ def test_invalid_targets_leave_tasks_unchanged(maintenance_client, fields):
     assert client.get(TASKS).json() == before
 
 
+@sqlite_only
 def test_legacy_round_trip_clear_and_scoped_summary(maintenance_client, review_db):
     client, user = maintenance_client
     review_db.execute(text("UPDATE printers SET model='A1 mini' WHERE id IN (9, 11, 12)"))
@@ -106,6 +122,7 @@ def scoped_target(maintenance_client):
 
 
 @pytest.mark.parametrize('selection', [[12], []])
+@both_databases
 def test_edit_replaces_only_visible_targets(scoped_target, selection):
     client, user, task_id = scoped_target
     response = client.patch(f'{TASKS}/{task_id}', json={'applies_to_values': selection})
@@ -125,6 +142,7 @@ def test_edit_replaces_only_visible_targets(scoped_target, selection):
     {'applies_to': 'all'}, {'applies_to': 'models', 'applies_to_values': ['A1']},
     {'printer_model_filter': 'X1'}, {'applies_to': None},
 ])
+@both_databases
 def test_hidden_targets_prevent_changing_mode(scoped_target, fields):
     client, user, task_id = scoped_target
     response = client.patch(f'{TASKS}/{task_id}', json=fields)
@@ -136,6 +154,7 @@ def test_hidden_targets_prevent_changing_mode(scoped_target, fields):
     assert set(listed['applies_to_values']) == {9, 11}
 
 
+@sqlite_only
 def test_cannot_submit_a_hidden_target_even_if_already_selected(scoped_target, review_db):
     client, _, task_id = scoped_target
     review_db.execute(text("INSERT INTO printers(id,name,is_active,org_id) VALUES(13,'Other',TRUE,2)"))
@@ -146,6 +165,7 @@ def test_cannot_submit_a_hidden_target_even_if_already_selected(scoped_target, r
         assert response.json()['detail'] == 'One or more chosen printers are unavailable.'
 
 
+@sqlite_only
 def test_hidden_printers_count_toward_selection_limit(scoped_target, review_db):
     client, _, task_id = scoped_target
     ids = list(range(100, 600))
@@ -158,8 +178,8 @@ def test_hidden_printers_count_toward_selection_limit(scoped_target, review_db):
 
 
 @pytest.mark.parametrize('initial_mode', [None, 'printers'])
+@both_databases
 def test_overlapping_edit_cannot_drop_newly_hidden_target(maintenance_client, review_db, monkeypatch, initial_mode):
-    from modules.system.models import MaintenanceTask
     from modules.system.routes_maintenance import MaintenanceTaskUpdate
 
     client, _ = maintenance_client
@@ -181,6 +201,7 @@ def test_overlapping_edit_cannot_drop_newly_hidden_target(maintenance_client, re
     assert review_db.get(MaintenanceTask, 101).applies_to_values == [9, 11]
 
 
+@sqlite_only
 def test_seeding_a_global_task_with_a_targeted_namesake(maintenance_client):
     client, _ = maintenance_client
     name = 'Firmware Update Check'
@@ -195,6 +216,7 @@ def test_seeding_a_global_task_with_a_targeted_namesake(maintenance_client):
     assert client.post(seed).json()['created'] == 0
 
 
+@both_databases
 def test_deletion_does_not_transfer_targets_to_reused_printer_id(maintenance_client, review_db, monkeypatch):
     from core.registry import registry
     from modules.organizations.services import EducationPolicyService
@@ -213,3 +235,57 @@ def test_deletion_does_not_transfer_targets_to_reused_printer_id(maintenance_cli
     assert tasks[only]['applies_to'] == 'printers'
     assert tasks[only]['applies_to_summary'] == {'count': 0, 'hidden_printer_count': 0, 'printer_names': []}
     assert tasks[several]['applies_to_values'] == [9]
+    assert review_db.get(MaintenanceTask, only).applies_to_values == []
+    response = client.patch(f'{TASKS}/{only}', json={'applies_to_values': [9]})
+    assert response.status_code == 200, response.text
+    review_db.expire_all()
+    assert review_db.get(MaintenanceTask, only).applies_to_values == [9]
+
+
+@both_databases
+def test_create_list_and_replace_visible_printer(maintenance_client):
+    client, _ = maintenance_client
+    printer = client.post(TASKS, json={'name': 'Rails', 'applies_to': 'printers', 'applies_to_values': [9]})
+    model = client.post(TASKS, json={'name': 'Fans', 'applies_to': 'models', 'applies_to_values': ['Bambu Lab P1S']})
+    assert printer.status_code == model.status_code == 200
+    printer_id, model_id = printer.json()['id'], model.json()['id']
+    tasks = {task['id']: task for task in client.get(TASKS).json()}
+    assert tasks[printer_id]['applies_to_summary'] == {
+        'count': 1, 'hidden_printer_count': 0, 'printer_names': ['P1S-09'],
+    }
+    assert tasks[model_id]['applies_to_summary'] == {'count': 2, 'hidden_printer_count': 0}
+    response = client.patch(f'{TASKS}/{printer_id}', json={'applies_to_values': [12]})
+    assert response.status_code == 200, response.text
+    listed = next(task for task in client.get(TASKS).json() if task['id'] == printer_id)
+    assert listed['applies_to_values'] == [12]
+    assert listed['applies_to_summary']['printer_names'] == ['Shared maintenance']
+
+
+@sqlite_only
+def test_edit_accepts_compact_stored_json(scoped_target, review_db):
+    client, _, task_id = scoped_target
+    review_db.execute(text("UPDATE maintenance_tasks SET applies_to_values='[9,11]' WHERE id=:id"), {'id': task_id})
+    review_db.commit()
+    response = client.patch(f'{TASKS}/{task_id}', json={'applies_to_values': [12]})
+    assert response.status_code == 200, response.text
+    assert review_db.get(MaintenanceTask, task_id).applies_to_values == [12, 11]
+
+
+@sqlite_only
+def test_newly_visible_target_is_kept_once_in_submitted_order(scoped_target, review_db):
+    client, _, task_id = scoped_target
+    engine = review_db.get_bind()
+
+    def share_printer_before_validation(conn, cursor, statement, parameters, context, executemany):
+        # The first visibility read has finished. Commit the change before the write transaction starts.
+        if statement == 'BEGIN IMMEDIATE':
+            with engine.begin() as other:
+                other.execute(text('UPDATE printers SET shared=TRUE WHERE id=11'))
+
+    event.listen(engine, 'before_cursor_execute', share_printer_before_validation)
+    try:
+        response = client.patch(f'{TASKS}/{task_id}', json={'applies_to_values': [12, 11, 9]})
+    finally:
+        event.remove(engine, 'before_cursor_execute', share_printer_before_validation)
+    assert response.status_code == 200, response.text
+    assert review_db.get(MaintenanceTask, task_id).applies_to_values == [12, 11, 9]

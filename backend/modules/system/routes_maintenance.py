@@ -6,7 +6,8 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel as PydanticBaseModel, Field, StrictInt, StrictStr, field_validator
-from sqlalchemy import or_, text
+from sqlalchemy import cast, func, literal, or_, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from core.db import get_db
@@ -92,6 +93,7 @@ class MaintenanceTarget(PydanticBaseModel):
         else:
             if any(type(v) is not int for v in values):
                 raise HTTPException(422, "Choose printers using their numeric IDs.")
+            values = list(dict.fromkeys(values))
             ids = set(values)
             # Hold the selected printers through commit so a concurrent deletion can clear this task.
             connection = db.connection()
@@ -102,7 +104,7 @@ class MaintenanceTarget(PydanticBaseModel):
             if ids != {row.id for row in found}:
                 raise HTTPException(422, "One or more chosen printers are unavailable.")
             if hidden_ids:
-                values = values + sorted(hidden_ids)
+                values = values + sorted(hidden_ids - ids)
                 if len(values) > 500:
                     raise HTTPException(422, "Choose up to 500 models or printers.")
         return {"applies_to": mode, "applies_to_values": values or None,
@@ -281,7 +283,14 @@ def update_maintenance_task(task_id: int, data: MaintenanceTaskUpdate, current_u
         # Only merge against the selection we checked. Another edit or printer deletion
         # can change its hidden members between the read and the write.
         if task.applies_to == "printers":
-            query = query.filter_by(applies_to="printers", applies_to_values=task.applies_to_values)
+            # Compare the arrays in the atomic UPDATE even when the stored JSON has different spacing.
+            stored = MaintenanceTask.applies_to_values
+            expected = literal(task.applies_to_values, type_=stored.type)
+            if db.get_bind().dialect.name == "postgresql":
+                stored, expected = cast(stored, JSONB), cast(expected, JSONB)
+            else:
+                stored, expected = func.json(stored), func.json(expected)
+            query = query.filter_by(applies_to="printers").filter(stored.is_not_distinct_from(expected))
         else:
             query = query.filter(MaintenanceTask.applies_to.is_distinct_from("printers"))
         if not query.update({**changes, **target}, synchronize_session=False):
