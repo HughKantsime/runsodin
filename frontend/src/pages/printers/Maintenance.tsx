@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { maintenance } from '../../api'
+import type { MaintenanceTarget, MaintenanceTask } from '../../types/printer'
 import { useMediaQuery } from '../../hooks/useMediaQuery'
 import ConfirmModal from '../../components/shared/ConfirmModal'
 import { PageHeader, Button, EmptyState, ProgressBar as SharedProgressBar, TabBar } from '../../components/ui'
@@ -143,11 +144,59 @@ function LogMaintenanceModal({ printer, task, onClose, onSave, saving }) {
 
 /* ======================== Task Template Form ======================== */
 
-function TaskForm({ task, onSave, onCancel, saving }: { task?: Awaited<ReturnType<typeof maintenance.getTasks>>[number]; onSave: (data: Parameters<typeof maintenance.createTask>[0]) => void; onCancel: () => void; saving: boolean }) {
+const targetChoices = { all: 'All printers', models: 'Chosen models', printers: 'Chosen printers' } as const
+
+function targetLabel(task: MaintenanceTask) {
+  const summary = task.applies_to_summary
+  let label: string = targetChoices.all
+  if (task.applies_to === 'models') label = `Models: ${task.applies_to_values?.join(', ')}`
+  else if (task.applies_to === 'printers') label = `Printers: ${summary.printer_names?.join(', ') || 'no printers'}`
+  else if (task.printer_model_filter) label = `Model contains ${task.printer_model_filter}`
+  if (!summary || (task.applies_to === 'printers' && !summary.count)) return label
+  return `${label} · ${summary.count === 0 ? 'no printers' : `${summary.count} printer${summary.count === 1 ? '' : 's'}`}`
+}
+
+function TaskForm({ task, printers, onSave, onCancel, saving }: {
+  task?: MaintenanceTask
+  printers: Awaited<ReturnType<typeof maintenance.getStatus>>
+  onSave: (data: Parameters<typeof maintenance.createTask>[0]) => void
+  onCancel: () => void
+  saving: boolean
+}) {
+  const [mode, setMode] = useState<MaintenanceTarget | 'legacy'>(task?.applies_to ?? (task?.printer_model_filter ? 'legacy' : 'all'))
+  const [values, setValues] = useState<(string | number)[]>(task?.applies_to_values ?? [])
+  const [targetChanged, setTargetChanged] = useState(false)
+  const [selectionError, setSelectionError] = useState(false)
+  const models = new Map<string, string>()
+  for (const name of [...values, ...printers.map(p => p.printer_model)]) {
+    if (typeof name === 'string' && name.trim() && !models.has(name.trim().toLowerCase())) {
+      models.set(name.trim().toLowerCase(), name.trim())
+    }
+  }
+  const printerOptions = printers.map(p => ({ value: p.printer_id, label: [p.printer_name, p.printer_model].filter(Boolean).join(' — ') }))
+  // Status lists active printers. Keep previously selected inactive printers available to uncheck.
+  if (task?.applies_to === 'printers') {
+    task.applies_to_values?.forEach((id, index) => {
+      if (typeof id === 'number' && !printerOptions.some(p => p.value === id)) {
+        printerOptions.push({ value: id, label: task.applies_to_summary.printer_names[index] })
+      }
+    })
+  }
+  const modelKey = (name: string | number) => typeof name === 'string' ? name.trim().toLowerCase() : name
+  const chooseMode = (next: MaintenanceTarget) => {
+    setMode(next)
+    setValues([])
+    setTargetChanged(true)
+    setSelectionError(false)
+  }
+  const toggle = (value: string | number, checked: boolean) => {
+    setValues(current => checked ? [...current, value] : current.filter(v => modelKey(v) !== modelKey(value)))
+    setTargetChanged(true)
+    setSelectionError(false)
+  }
   const [form, setForm] = useState({
     name: task?.name || '',
     description: task?.description || '',
-    printer_model_filter: task?.printer_model_filter || '',
     interval_print_hours: task?.interval_print_hours ?? '',
     interval_days: task?.interval_days ?? '',
     estimated_cost: task?.estimated_cost ?? 0,
@@ -156,10 +205,15 @@ function TaskForm({ task, onSave, onCancel, saving }: { task?: Awaited<ReturnTyp
   const set = (k, v) => setForm(p => ({ ...p, [k]: v }))
 
   const handleSubmit = () => {
+    const saveTarget = !task || targetChanged
+    if ((mode === 'models' || mode === 'printers') && !values.length) {
+      setSelectionError(true)
+      return
+    }
     onSave({
       name: form.name,
       description: form.description || null,
-      printer_model_filter: form.printer_model_filter || null,
+      ...(saveTarget && mode !== 'legacy' ? { applies_to: mode, applies_to_values: mode === 'all' ? null : values } : {}),
       interval_print_hours: form.interval_print_hours !== '' ? parseFloat(String(form.interval_print_hours)) : null,
       interval_days: form.interval_days !== '' ? parseInt(String(form.interval_days)) : null,
       estimated_cost: parseFloat(String(form.estimated_cost)) || 0,
@@ -180,12 +234,34 @@ function TaskForm({ task, onSave, onCancel, saving }: { task?: Awaited<ReturnTyp
           <input className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)] text-sm"
             value={form.description} onChange={e => set('description', e.target.value)} placeholder="What this maintenance involves" />
         </div>
-        <div>
-          <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">Applies To</label>
-          <input className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)] text-sm"
-            value={form.printer_model_filter} onChange={e => set('printer_model_filter', e.target.value)}
-            placeholder="Blank = all printers (e.g. X1, P1S, A1)" />
-        </div>
+        <fieldset className="sm:col-span-2 min-w-0 text-sm">
+          <legend className="text-xs text-[var(--brand-text-secondary)] mb-1">Applies To</legend>
+          {mode === 'legacy' && <p className="mb-2 break-words">Model name contains: {task.printer_model_filter}
+            <span className="block text-[var(--brand-text-secondary)]">{task.applies_to_summary?.printer_names?.join(', ') || 'no printers'}</span>
+          </p>}
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            {(Object.keys(targetChoices) as MaintenanceTarget[]).map(choice => (
+              <label key={choice} className="flex items-center gap-2 py-1">
+                <input type="radio" name="maintenance-target" checked={mode === choice} onChange={() => chooseMode(choice)} />
+                {targetChoices[choice]}
+              </label>
+            ))}
+          </div>
+          {(mode === 'models' || mode === 'printers') && <div className="mt-2 max-h-48 overflow-y-auto space-y-1">
+            {(mode === 'models' ? [...models.values()].sort().map(value => ({ value, label: value }))
+              : printerOptions
+            ).map(({ value, label }) => (
+              <label key={value} className="flex items-center gap-2 break-all py-1">
+                <input type="checkbox" checked={values.some(v => modelKey(v) === modelKey(value))}
+                  onChange={e => toggle(value, e.target.checked)} />
+                {label}
+              </label>
+            ))}
+          </div>}
+          {selectionError && <p role="alert" className="mt-1 text-sm text-red-400">
+            {mode === 'models' ? 'Choose at least one model.' : 'Choose at least one printer.'}
+          </p>}
+        </fieldset>
         <div>
           <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">Interval (print hours)</label>
           <input type="number" className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)] text-sm"
@@ -330,7 +406,7 @@ function PrinterCard({ printer, onLogMaintenance }) {
 
       {expanded && printer.tasks.length === 0 && (
         <div className="p-4 text-sm text-[var(--brand-text-muted)] text-center border-t border-[var(--brand-card-border)]">
-          No maintenance tasks apply to this printer model. Add tasks in the Templates tab.
+          No maintenance tasks apply to this printer. Add tasks in the Templates tab.
         </div>
       )}
     </div>
@@ -509,12 +585,12 @@ export default function Maintenance() {
           </div>
 
           {showTaskForm && !editingTask && (
-            <TaskForm onSave={data => createTaskMutation.mutate(data)} onCancel={() => setShowTaskForm(false)}
+            <TaskForm printers={statusData} onSave={data => createTaskMutation.mutate(data)} onCancel={() => setShowTaskForm(false)}
               saving={createTaskMutation.isPending} />
           )}
 
           <div className="border border-[var(--brand-card-border)] rounded-md overflow-hidden overflow-x-auto">
-            <Table className="w-full text-sm min-w-[500px]">
+            <Table className="w-full text-sm sm:min-w-[500px]">
               <thead>
                 <tr className="bg-[var(--brand-card-bg)] text-[var(--brand-text-secondary)] text-xs uppercase">
                   <th className="text-left px-4 py-3">Task</th>
@@ -530,7 +606,7 @@ export default function Maintenance() {
                   editingTask?.id === task.id ? (
                     <tr key={task.id}>
                       <td colSpan={6} className="p-2">
-                        <TaskForm task={task}
+                        <TaskForm printers={statusData} task={task}
                           onSave={data => updateTaskMutation.mutate({ id: task.id, data })}
                           onCancel={() => setEditingTask(null)}
                           saving={updateTaskMutation.isPending} />
@@ -540,9 +616,10 @@ export default function Maintenance() {
                     <tr key={task.id} className="border-t border-[var(--brand-card-border)]/50 hover:bg-[var(--brand-input-bg)]/30">
                       <td className="px-4 py-3">
                         <div className="text-[var(--brand-text-primary)]">{task.name}</div>
+                        <div className="sm:hidden text-xs text-[var(--brand-text-secondary)] break-words">{targetLabel(task)}</div>
                         {task.description && <div className="text-[var(--brand-text-muted)] text-xs mt-0.5 max-w-xs truncate">{task.description}</div>}
                       </td>
-                      <td className="px-4 py-3 text-[var(--brand-text-secondary)] hidden sm:table-cell">{task.printer_model_filter || 'All'}</td>
+                      <td className="px-4 py-3 text-[var(--brand-text-secondary)] hidden sm:table-cell">{targetLabel(task)}</td>
                       <td className="px-4 py-3 text-right text-[var(--brand-text-secondary)] font-mono">{task.interval_print_hours ?? '—'}</td>
                       <td className="px-4 py-3 text-right text-[var(--brand-text-secondary)] font-mono">{task.interval_days ?? '—'}</td>
                       <td className="px-4 py-3 text-right text-[var(--brand-text-secondary)] hidden sm:table-cell">{task.estimated_cost != null ? money(task.estimated_cost) : '—'}</td>

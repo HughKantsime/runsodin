@@ -4,6 +4,8 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+- Maintenance: a task can now apply to all printers, to chosen models, or to chosen printers. Existing tasks keep working as before.
+
 ## [2.8.0] - 2026-11-26
 
 

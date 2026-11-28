@@ -552,3 +552,16 @@ def test_printing_more_hours_never_starts_a_new_cycle(maintenance_client, review
         _hours(review_db, hours)
         checker()
     assert len(_alerts(review_db)) == raised
+
+
+def test_chosen_printer_status_default_and_overdue_alert(maintenance_client, review_db, checker):
+    client, _ = maintenance_client
+    review_db.execute(text("UPDATE printers SET model='A1', total_print_hours=150 WHERE id IN (9,12)"))
+    review_db.commit()
+    response = client.patch('/api/v1/maintenance/tasks/101', json={'applies_to': 'printers', 'applies_to_values': [9]})
+    assert response.status_code == 200
+    assert [(t['task_id'], t['status']) for t in _printer(client, 9)['tasks']] == [(101, 'overdue')]
+    assert [t['is_default'] for t in _printer(client, 12)['tasks']] == [True]
+    checker()
+    assert any(a['meta']['task_id'] == 101 and a['meta']['stage'] == 'overdue' for a in _alerts(review_db, 9))
+    assert _alerts(review_db, 12) == [] and _alerts(review_db, 11) == []

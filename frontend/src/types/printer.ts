@@ -247,11 +247,16 @@ export interface HmsHistoryResponse {
 
 // ---- Maintenance ----
 
+export type MaintenanceTarget = 'all' | 'models' | 'printers';
+
 export interface MaintenanceTask {
   id: number;
   name: string;
   description: string | null;
   printer_model_filter: string | null;
+  applies_to: MaintenanceTarget | null;
+  applies_to_values: (string | number)[] | null;
+  applies_to_summary: { count: number; printer_names?: string[] };
   interval_print_hours: number | null;
   interval_days: number | null;
   estimated_cost: number;
@@ -263,7 +268,9 @@ export interface MaintenanceTask {
 export interface MaintenanceTaskCreate {
   name: string;
   description?: string;
-  printer_model_filter?: string;
+  printer_model_filter?: string | null;
+  applies_to?: MaintenanceTarget | null;
+  applies_to_values?: (string | number)[] | null;
   interval_print_hours?: number;
   interval_days?: number;
   estimated_cost?: number;
@@ -274,7 +281,9 @@ export interface MaintenanceTaskCreate {
 export interface MaintenanceTaskUpdate {
   name?: string;
   description?: string;
-  printer_model_filter?: string;
+  printer_model_filter?: string | null;
+  applies_to?: MaintenanceTarget | null;
+  applies_to_values?: (string | number)[] | null;
   interval_print_hours?: number;
   interval_days?: number;
   estimated_cost?: number;

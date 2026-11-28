@@ -139,3 +139,72 @@ it.each([[4, 1, true], [3, 1, false], [10, 0, false]])('marks a high 30-day rate
   expect(screen.queryAllByText('High')).toHaveLength(high ? 1 : 0)
   expect(screen.getAllByText(/The rate counts failed and stopped/)).toHaveLength(1)
 })
+
+describe('maintenance task targets', () => {
+  const printers = [
+    { ...status[0], printer_id: 3, printer_name: 'Bay 3', printer_model: ' A1 ' },
+    { ...status[0], printer_id: 7, printer_name: 'Bay 7', printer_model: 'a1' },
+    { ...status[0], printer_id: 8, printer_name: 'Bay 8', printer_model: 'A1 mini' },
+  ]
+  async function openTemplates(tasks: object[] = []) {
+    transport.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' || init?.method === 'PATCH') {
+        posted.push(JSON.parse(String(init.body)))
+        return json({ id: 1 })
+      }
+      return json(url.endsWith('/status') ? printers : url.endsWith('/tasks') ? tasks : [])
+    })
+    renderPage()
+    fireEvent.click(await screen.findByText('Task Templates'))
+  }
+  it.each(['Chosen models', 'Chosen printers'])('requires a selection and saves %s', async choice => {
+    await openTemplates()
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Task' }))
+    fireEvent.change(screen.getByPlaceholderText('e.g. Nozzle Change'), { target: { value: 'Clean rails' } })
+    expect(screen.getByRole('radio', { name: 'All printers' })).toBeChecked()
+    expect(screen.getAllByRole('radio')).toHaveLength(3)
+    fireEvent.click(screen.getByRole('radio', { name: choice }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create Task' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(/Choose at least one/)
+    expect(posted).toEqual([])
+    const models = choice === 'Chosen models'
+    expect(screen.getAllByRole('checkbox')).toHaveLength(models ? 2 : 3)
+    const box = screen.getByRole('checkbox', { name: models ? /^a1$/i : /Bay 3.*A1/ })
+    fireEvent.click(box)
+    fireEvent.click(screen.getByRole('button', { name: 'Create Task' }))
+    await waitFor(() => expect(posted).toHaveLength(1))
+    expect(posted[0].applies_to).toBe(models ? 'models' : 'printers')
+    expect(posted[0].applies_to_values).toEqual(models ? [expect.stringMatching(/^a1$/i)] : [3])
+  })
+
+  it('shows server counts, chosen names, and empty matches in the table', async () => {
+    await openTemplates([
+      { id: 1, name: 'One', applies_to: 'all', applies_to_summary: { count: 3 } },
+      { id: 2, name: 'Two', applies_to: 'models', applies_to_values: ['A1', 'P1S'], applies_to_summary: { count: 0 } },
+      { id: 3, name: 'Three', applies_to: 'printers', applies_to_values: [3, 7], applies_to_summary: { count: 2, printer_names: ['Bay 3', 'Bay 7'] } },
+    ])
+    for (const label of ['All printers · 3 printers', 'Models: A1, P1S · no printers', 'Printers: Bay 3, Bay 7 · 2 printers']) {
+      expect((await screen.findAllByText(label)).length).toBeGreaterThan(0)
+    }
+  })
+
+  it('keeps the legacy rule on edit and replaces it only when a choice is made', async () => {
+    await openTemplates([{ id: 1, name: 'Legacy', printer_model_filter: 'X1', applies_to: null,
+      applies_to_summary: { count: 1, printer_names: ['Bay 9'] } }])
+    expect((await screen.findAllByText('Model contains X1 · 1 printer')).length).toBeGreaterThan(0)
+    const edit = () => fireEvent.click(screen.getByRole('button', { name: 'Edit task' }))
+    edit()
+    expect(screen.getByText('Model name contains: X1')).toBeVisible()
+    expect(screen.getByText('Bay 9')).toBeVisible()
+    expect(screen.getAllByRole('radio').every(r => !(r as HTMLInputElement).checked)).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Update Task' }))
+    await waitFor(() => expect(posted).toHaveLength(1))
+    expect(posted[0]).not.toHaveProperty('applies_to')
+    expect(posted[0]).not.toHaveProperty('printer_model_filter')
+    await screen.findByRole('button', { name: 'Edit task' })
+    edit()
+    fireEvent.click(screen.getByRole('radio', { name: 'All printers' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Update Task' }))
+    await waitFor(() => expect(posted[1]).toMatchObject({ applies_to: 'all', applies_to_values: null }))
+  })
+})
