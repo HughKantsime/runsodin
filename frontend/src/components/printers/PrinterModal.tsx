@@ -483,7 +483,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
               <input type="text" value={formData.api_host} onChange={(e) => setFormData(prev => ({ ...prev, api_host: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g., 192.168.1.100" />
               {formData.api_type === 'bambu' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">Find this on the printer: Network settings</p>}
               {formData.api_type === 'moonraker' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">IP of your Klipper printer running Moonraker</p>}
-              {formData.api_type === 'moonraker' && !printer && canDo('printers.add') && <MoonrakerDiscovery onPick={address => setFormData(prev => ({ ...prev, api_host: address }))} />}
+              {formData.api_type === 'moonraker' && !printer && <MoonrakerDiscovery onPick={address => setFormData(prev => ({ ...prev, api_host: address }))} />}
               {formData.api_type === 'prusalink' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">IP of your Prusa printer with PrusaLink enabled</p>}
               {formData.api_type === 'octoprint' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">Address of your OctoPrint server. Add the port if it is not 80, for example 192.168.1.40:5000</p>}
               {formData.api_type === 'ultimaker' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">IP of your Ultimaker S-series or Ultimaker 3 (shown in the printer's network settings). No password or key needed. Monitoring and camera only for now.</p>}

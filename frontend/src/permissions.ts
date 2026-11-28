@@ -80,12 +80,12 @@ export function canDo(action: string): boolean {
   return permissions.action_access[action]?.includes(currentUser.role) ?? false
 }
 
-export async function refreshPermissions(): Promise<PermissionsConfig | null> {
+export async function refreshPermissions(meResponse?: Response): Promise<PermissionsConfig | null> {
   purgeLegacySensitiveStorage()
   try {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
     const [meRes, permRes] = await Promise.all([
-      fetch('/api/auth/me', { headers, credentials: 'include' }),
+      meResponse ?? fetch('/api/auth/me', { headers, credentials: 'include' }),
       fetch('/api/permissions', { headers, credentials: 'include' }),
     ])
     if (!meRes.ok || !permRes.ok) {

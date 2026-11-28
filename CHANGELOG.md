@@ -17,6 +17,11 @@ All notable changes to O.D.I.N. are documented here.
 - Kept additional webhook addresses (including Slack workflow and trigger URLs, and webhook query secrets) out of log output, including in helper worker processes, and handled malformed stored nozzle lists without breaking nozzle updates or display.
 - Administrators can close an uncertain Square stock addition after checking its history and record what they found without sending stock again.
 - AMS mapping refusals now say what was wrong: the file's filament IDs and the numbers sent, a repeated filament, or a target outside 1 to 24.
+### Added
+- During first-time setup, signed-in administrators can find Klipper printers on the local network and select one to fill in its address.
+- Klipper discovery now tells you when a printer needs a manually entered address because it advertises a route prefix or its plain HTTP check fails while it advertises HTTPS.
+- The add-printer dialog shows Klipper discovery only to administrators with permission to add printers.
+- Klipper discovery now marks printers whose connection was never checked.
 
 ## [2.8.0] - 2026-11-26
 

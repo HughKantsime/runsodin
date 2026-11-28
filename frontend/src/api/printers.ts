@@ -71,6 +71,7 @@ export interface MoonrakerDiscoveryPrinter {
   address: string
   already_configured: boolean
   confirmed: boolean | null
+  note?: string | null
   klippy_state: string | null
   hostname: string | null
 }

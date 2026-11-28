@@ -9,7 +9,7 @@ seconds. Everything received is untrusted LAN input and is parsed defensively:
 * name compression pointers must point strictly backwards and are followed at most
   MAX_POINTER_JUMPS times (iteratively, never recursively), so a loop cannot spin;
 * labels, names, record lengths and counts are bounds-checked before use;
-* only class IN PTR, SRV and A records with a non-zero TTL are read.
+* only class IN PTR, SRV, A and TXT records with a non-zero TTL are read.
 
 This module only finds candidates. Whether a candidate may be offered or contacted is
 decided by modules.printers.moonraker_discovery (the device destination policy).
@@ -33,8 +33,9 @@ MAX_POINTER_JUMPS = 8
 MAX_CANDIDATES = 256  # distinct endpoints heard per scan; the caller keeps the 16 most useful
 MAX_ADDRESSES_PER_HOST = 4
 MAX_DISPLAY = 64
+MAX_TXT_BYTES = 1300
 
-TYPE_A, TYPE_PTR, TYPE_SRV = 1, 12, 33
+TYPE_A, TYPE_PTR, TYPE_TXT, TYPE_SRV = 1, 12, 16, 33
 ERROR_NO_MULTICAST = "no_multicast"
 
 
@@ -43,9 +44,9 @@ class MdnsParseError(ValueError):
 
 
 class Record(NamedTuple):
-    kind: str      # "PTR" | "SRV" | "A"
+    kind: str      # "PTR" | "SRV" | "A" | "TXT"
     name: tuple    # owner name as a tuple of labels
-    value: object  # PTR: tuple of labels; SRV: (port, tuple of labels); A: dotted quad
+    value: object  # PTR: labels; SRV: (port, labels); A: dotted quad; TXT: recognized flags
 
 
 @dataclass
@@ -103,6 +104,29 @@ def _read_name(data: bytes, offset: int):
     return tuple(labels), (pos if end is None else end)
 
 
+def _txt_flags(data, start, end):
+    flags = set()
+    if end - start > MAX_TXT_BYTES:
+        return flags
+    while start < end:
+        size = data[start]  # DNS TXT uses a single byte for each string's length.
+        start += 1
+        if size > end - start:
+            return set()  # Discard malformed TXT without losing the address records.
+        key, _, value = data[start:start + size].partition(b"=")
+        start += size
+        key = key.lower()
+        if key == b"route_prefix" and value.strip():
+            try:
+                if value.decode("utf-8").isprintable():
+                    flags.add("route_prefix")
+            except UnicodeDecodeError:
+                pass
+        elif key == b"https_port" and value.isdigit() and len(value) <= 5 and 0 < int(value) <= 65535:
+            flags.add("https_port")
+    return flags
+
+
 def _parse_rdata(data, rtype, rclass, ttl, owner, start, end):
     if ttl == 0 or (rclass & 0x7FFF) != 1:   # goodbye records and non-IN are ignored
         return None
@@ -123,11 +147,15 @@ def _parse_rdata(data, rtype, rclass, ttl, owner, start, end):
         if end - start != 4:
             raise MdnsParseError("bad A record length")
         return Record("A", owner, socket.inet_ntoa(bytes(data[start:end])))
+    if rtype == TYPE_TXT:
+        flags = _txt_flags(data, start, end)
+        if flags:
+            return Record("TXT", owner, flags)
     return None
 
 
 def parse_packet(data: bytes) -> list:
-    """Parse one mDNS response into PTR/SRV/A records. Raises MdnsParseError."""
+    """Parse one mDNS response into discovery records. Raises MdnsParseError."""
     if len(data) > MAX_PACKET:
         raise MdnsParseError("oversized packet")
     if len(data) < 12:
@@ -217,7 +245,7 @@ def _clean(text: str) -> str:
 
 
 def build_candidates(packets) -> list:
-    """Join PTR -> SRV -> A into [{name, host, ip, port, self_announced}].
+    """Join PTR -> SRV -> A and attach the instance's own TXT flags.
 
     `packets` is ScanResult.packets. `self_announced` is True only when the SRV and the
     A record each came from the very address they announce, i.e. the printer speaking
@@ -225,7 +253,7 @@ def build_candidates(packets) -> list:
     at a third machine or port.
     """
     instances, seen = [], set()
-    srv, addresses = {}, {}
+    srv, addresses, txt = {}, {}, {}
     for sender, records in packets:
         for record in records:
             if record.kind == "PTR" and _key(record.name) == _key(SERVICE):
@@ -240,6 +268,8 @@ def build_candidates(packets) -> list:
                 found = addresses.setdefault(_key(record.name), [])
                 if len(found) < MAX_ADDRESSES_PER_HOST and all(ip != record.value for ip, _ in found):
                     found.append((record.value, sender))
+            elif record.kind == "TXT":
+                txt.setdefault((_key(record.name), sender), set()).update(record.value)
     # One candidate per endpoint: several service names for the same address and port would
     # otherwise use up the limit, and already-added printers could crowd out a new one before
     # the caller sorts them.
@@ -257,9 +287,11 @@ def build_candidates(packets) -> list:
             if (ip, port) in seen:
                 continue
             seen.add((ip, port))
+            self_announced = ip == a_sender and ip == srv_sender
             candidates.append({
                 "name": name, "host": host, "ip": ip, "port": port,
-                "self_announced": ip == a_sender and ip == srv_sender,
+                "self_announced": self_announced,
+                "txt": txt.get((_key(instance), ip), set()) if self_announced else set(),
             })
             if len(candidates) >= MAX_CANDIDATES:
                 return candidates

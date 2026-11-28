@@ -4,11 +4,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import Setup, { defaultSlotCount } from './Setup'
 import Settings from '../admin/Settings'
-const api=vi.hoisted(()=>({refresh:vi.fn(),completeOK:true,branding:true}))
-vi.mock('../../permissions',()=>({refreshPermissions:api.refresh,getCurrentUser:()=>({id:1})}))
+const api=vi.hoisted(()=>({refresh:vi.fn(),discover:vi.fn(),completeOK:true,branding:true}))
+vi.mock('../../permissions',()=>({refreshPermissions:api.refresh,getCurrentUser:()=>({id:1,role:'admin'}),canDo:(action:string)=>action==='printers.add'}))
 // F22-22.1-06: the instance (farm) name is Pro branding; api.branding toggles the entitlement.
 vi.mock('../../LicenseContext',()=>({useLicense:()=>({isPro:api.branding,hasFeature:(feature:string)=>api.branding&&feature==='branding'})}))
-vi.mock('../../api',()=>({pricingConfig:{get:vi.fn().mockResolvedValue({ui_mode:'advanced'})}}))
+vi.mock('../../api',()=>({printers:{discoverMoonraker:api.discover},pricingConfig:{get:vi.fn().mockResolvedValue({ui_mode:'advanced'})}}))
 vi.mock('../admin/Admin', () => ({ default: () => <div>Users boundary</div> }))
 vi.mock('../admin/Permissions', () => ({ default: () => <div>Permissions boundary</div> }))
 vi.mock('../admin/Branding', () => ({ default: () => <div>Branding boundary</div> }))
@@ -199,7 +199,7 @@ test('a failed connection test shows its sentence and never renders the error ob
  expect(await screen.findByText(/^Printer refused /)).toBeInTheDocument()
 })
 
-test('reopening setup on a claimed install resumes at the tier step when signed in, and goes to sign in otherwise', async () => {
+test('reopening setup with a valid session also enables Klipper discovery', async () => {
  const original=vi.mocked(fetch).getMockImplementation()!
  vi.mocked(fetch).mockImplementation(async(url,opts)=>url==='/api/setup/status'
   ? {ok:true,status:200,json:async()=>({needs_setup:false,has_users:true,is_complete:false})} as Response
@@ -208,6 +208,43 @@ test('reopening setup on a claimed install resumes at the tier step when signed 
  expect(await screen.findByRole('heading',{name:'Pick a Tier'})).toBeInTheDocument()
  expect(screen.getByText('Try Pro free')).toBeInTheDocument()
  expect(vi.mocked(fetch).mock.calls.some(([url])=>url==='/api/setup/admin')).toBe(false)
+ openKlipperSetup()
+ expect(screen.getByRole('button', { name: 'Find Klipper printers on the network' })).toBeEnabled()
+ expect(api.discover).not.toHaveBeenCalled()
+})
+
+function openKlipperSetup() {
+ fireEvent.click(screen.getByText('Community (free)'))
+ fireEvent.click(screen.getByRole('button', { name: 'Start with Community' }))
+ expect(screen.queryByRole('button', { name: 'Find Klipper printers on the network' })).not.toBeInTheDocument()
+ fireEvent.click(screen.getByRole('button', { name: 'Klipper' }))
+}
+
+test('signed-in setup scans on demand for Klipper and fills the address without adding a printer', async () => {
+ api.discover.mockResolvedValue({ reason: null, printers: [{
+  name: 'Fixture printer', ip: '192.168.50.13', port: 7125, address: '192.168.50.13:7125', confirmed: true,
+ }] })
+ mount(); await admin(); openKlipperSetup()
+ expect(api.discover).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByRole('button', { name: 'Find Klipper printers on the network' }))
+ fireEvent.click(await screen.findByRole('button', { name: /Fixture printer/ }))
+ expect(screen.getByPlaceholderText('192.168.1.100')).toHaveValue('192.168.50.13:7125')
+ expect(api.discover).toHaveBeenCalledOnce()
+ expect(sent().some(([url]) => url === '/api/setup/printer')).toBe(false)
+})
+
+test.each(['login', 'permissions'])('setup hides discovery after a failed %s check', async failure => {
+ if (failure === 'login') {
+  const original = vi.mocked(fetch).getMockImplementation()!
+  vi.mocked(fetch).mockImplementation((url, opts) => url === '/api/auth/login'
+   ? Promise.resolve(new Response(null, { status: 401 })) : original(url, opts))
+ } else {
+  api.refresh.mockResolvedValueOnce(null)
+ }
+ mount(); await admin(); openKlipperSetup()
+ expect(screen.queryByRole('button', { name: 'Find Klipper printers on the network' })).not.toBeInTheDocument()
+ expect(screen.getByPlaceholderText('192.168.1.100')).toBeEnabled()
+ expect(api.discover).not.toHaveBeenCalled()
 })
 
 test.each([
