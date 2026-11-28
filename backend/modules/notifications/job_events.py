@@ -608,6 +608,8 @@ def reconcile_unconfirmed_end(printer_id, physical_job_id, *, unknown):
                                  "WHERE printer_id=:pid AND status='running' AND id=COALESCE(:tracked,id) LIMIT 2"),
                             {'pid': printer_id, 'tracked': tracked}).all()
         if len(rows) != 1:
+            if not rows and tracked is not None:
+                _active_print_jobs.pop(printer_id, None)
             return unknown or bool(rows) or tracked is not None
         identifier, recorded_job, filename, name = rows[0]
         if not unknown and not (physical_job_id and recorded_job and physical_job_id != recorded_job):

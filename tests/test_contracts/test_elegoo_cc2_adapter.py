@@ -57,7 +57,7 @@ def test_session_reconnect_and_heartbeat(broker):
             session.poll()
     session.open()
     assert len(set(broker.sessions)) == 2
-    assert broker.methods() == [1001, 1002] * 2
+    assert broker.methods() == [1001, 1002, 1002, 1001, 1002]
     assert broker.pins == [('fixture-host', 1883)] * 2
 
 
@@ -79,6 +79,7 @@ def test_bad_credentials_do_not_register(broker):
 def test_delta_and_gap_repair(broker):
     session = broker.session()
     session.open()
+    broker.establish_push_baseline(session, 1112)
     def delta(i, changes):
         session.receive(session.status_topic, json.dumps({'id': i, 'method': 6000, 'result': changes}).encode())
     delta(1113, {'extruder': {'temperature': 24}, 'exception': {'exception_code': {'803': {'time': 7}}}})
@@ -93,7 +94,7 @@ def test_delta_and_gap_repair(broker):
         delta(i, {})
     assert session.refresh
     session.poll()
-    assert not session.refresh and broker.methods() == [1001, 1002, 1002]
+    assert not session.refresh and broker.methods() == [1001, 1002, 1002, 1002]
     assert session.raw['extruder']['temperature'] == 22
 
 
@@ -126,13 +127,17 @@ def test_controls_state_spacing_and_unanswered(broker, action, code, expected):
     assert broker.methods().count(code) == 1
     times = [t for t, _, d in broker.sent if 'method' in d]
     assert all(b - a >= 2 for a, b in zip(times, times[1:]))
+    if action == 'resume':
+        sent_at = next(t for t, _, d in broker.sent if d.get('method') == code)
+        assert broker.now - sent_at == pytest.approx(adapter.RESUME_WAIT)
 
 
 @pytest.mark.parametrize('action,method', [('pause', 1021), ('stop', 1022), ('resume', 1023)])
 def test_control_results_and_no_overlap(broker, action, method):
+    broker.full.update(status(2, 2502 if action == 'resume' else 2075))
     session = broker.session()
     session.open()
-    session.raw.update(status(2, 2502 if action == 'resume' else 2075))
+    broker.establish_push_baseline(session)
     def during():
         with pytest.raises(adapter.Refusal, match='still in progress'):
             session.read(1001)
@@ -183,20 +188,23 @@ def test_three_heartbeat_write_failures_end_the_session(broker, monkeypatch):
 
 
 def test_unwritten_resume_does_not_succeed_on_state_change(broker, monkeypatch):
+    broker.full.update(status(2, 2502))
     session = broker.session()
     session.open()
-    session.raw.update(status(2, 2502))
+    broker.establish_push_baseline(session)
     original = broker.publish
     def publish(topic, payload, **kwargs):
         message = original(topic, payload, **kwargs)
         if json.loads(payload).get('method') == 1023:
             message.is_published = lambda: False
+            broker.full.update(status(2, 2401))
             broker.message(session.status_topic, {'id': 1, 'method': 6000, 'result': status(2, 2401)})
         return message
     monkeypatch.setattr(broker, 'publish', publish)
     with pytest.raises(adapter.Refusal, match='did not confirm'):
         session.control('resume')
     assert broker.methods().count(1023) == 1
+    assert parser.classify(session.raw) == 'RESUMING'
 
 
 def test_attributes_notification_refreshes_reported_firmware(broker):
@@ -226,7 +234,11 @@ def test_registration_reply_timeout_never_requests_attributes(broker, monkeypatc
     (1, 2502, {'state': 'cancelled'}, [], 'CANCELLED'),
     (1, 2075, {'state': 'standby'}, [], 'IDLE'),
     (1, 2075, {'state': ''}, [], 'IDLE'),
-    (1, None, {}, None, 'IDLE'),
+    (1, ..., {}, None, 'IDLE'),
+    (1, None, {}, None, 'UNKNOWN'),
+    (1, 9999, {'state': 'standby'}, [], 'UNKNOWN'),
+    (1, '2075', {'state': 'standby'}, [], 'UNKNOWN'),
+    (5, 9999, {'state': 'standby'}, [], 'BUSY'),
     (5, 2901, {}, [], 'BUSY'),
     (3, 1152, {'state': 'printing'}, [], 'BUSY'),
     (2, 2075, {}, None, 'PRINTING'),
@@ -239,6 +251,8 @@ def test_registration_reply_timeout_never_requests_attributes(broker, monkeypatc
 def test_classify_merged_status(main, sub, job, faults, expected):
     raw = {'machine_status': {'status': main, 'sub_status': sub, 'exception_status': faults},
            'print_status': job}
+    if sub is ...:
+        del raw['machine_status']['sub_status']
     assert parser.classify(raw) == expected
 
 
@@ -255,12 +269,13 @@ def test_job_ends_without_repeating_sub_status():
 def test_single_gap_followed_by_in_order_delta_requires_full_read(broker):
     session = broker.session()
     session.open()
+    broker.establish_push_baseline(session)
     for ident in (1, 100, 101):
         session.receive(session.status_topic, json.dumps({
             'id': ident, 'method': 6000, 'result': {'extruder': {'temperature': ident}}}))
     assert session.refresh and session.raw['extruder']['temperature'] == 1
     session.poll()
-    assert broker.methods() == [1001, 1002, 1002]
+    assert broker.methods() == [1001, 1002, 1002, 1002]
     assert session.raw['extruder']['temperature'] == 22
 
 
@@ -268,6 +283,7 @@ def test_single_gap_followed_by_in_order_delta_requires_full_read(broker):
 def test_resume_gap_uses_spaced_full_read_and_keeps_command_reply(broker, late_refusal):
     session = broker.session()
     session.open()
+    broker.establish_push_baseline(session)
     session.receive(session.status_topic, json.dumps({'id': 1, 'method': 6000, 'result': status(2, 2502)}))
     broker.ignored.add(1023)
     def command():
@@ -283,7 +299,7 @@ def test_resume_gap_uses_spaced_full_read_and_keeps_command_reply(broker, late_r
             session.control('resume')
     else:
         session.control('resume')
-    assert broker.methods() == [1001, 1002, 1023, 1002]
+    assert broker.methods() == [1001, 1002, 1002, 1023, 1002]
     times = [t for t, _, packet in broker.sent if 'method' in packet]
     assert all(b - a >= adapter.SPACING for a, b in zip(times, times[1:]))
 
@@ -382,6 +398,7 @@ def test_heartbeat_expiring_during_quiet_refresh_ends_session(broker):
 def test_resume_gap_with_unanswered_read_preserves_the_printer_refusal(broker):
     session = broker.session()
     session.open()
+    broker.establish_push_baseline(session)
     session.receive(session.status_topic, json.dumps({'id': 1, 'method': 6000, 'result': status(2, 2502)}))
     broker.ignored.update({1002, 1023})
     def refuse_during_read():
@@ -391,4 +408,51 @@ def test_resume_gap_with_unanswered_read_preserves_the_printer_refusal(broker):
     broker.on_command = refuse_during_read
     with pytest.raises(adapter.Refusal, match='not printing'):
         session.control('resume')
-    assert broker.methods() == [1001, 1002, 1023, 1002]
+    assert broker.methods() == [1001, 1002, 1002, 1023, 1002]
+
+
+def test_first_push_repairs_missing_delta_once_per_session(broker):
+    session = broker.session()
+    for temperature in (35, 42):
+        session.open()
+        # The temperature changed in a lost delta. The first visible id only reports the bed.
+        broker.full['extruder']['temperature'] = temperature
+        for ident in (47, 48):
+            broker.message(session.status_topic, {'id': ident, 'method': 6000, 'result': {'heater_bed': {'temperature': ident}}})
+            session.poll()
+        assert session.raw['extruder']['temperature'] == temperature
+        assert session.raw['heater_bed']['temperature'] == 48
+    assert broker.methods() == [1001, 1002, 1002] * 2
+
+
+@pytest.mark.parametrize('first_read', ['unanswered', 'refused', 'no_pushes'])
+def test_resume_confirmed_by_later_full_status(broker, first_read):
+    broker.full.update(status(2, 2502, 'paused'))
+    session = broker.session()
+    session.open()
+    broker.ignored.add(1023)
+
+    def command():
+        if first_read != 'no_pushes':
+            for ident in (10, 15):
+                broker.message(session.status_topic, {'id': ident, 'method': 6000, 'result': {}})
+            if first_read == 'unanswered':
+                broker.ignored.add(1002)
+            else:
+                broker.codes[1002] = 1009
+
+        def printing():
+            broker.ignored.discard(1002)
+            broker.codes.clear()
+            broker.full.update(status(2, 2075))
+        broker.queue(printing, delay=7)
+
+    broker.on_command = command
+    session.control('resume')
+    methods = broker.methods()
+    assert methods.count(1023) == 1
+    reads = methods[methods.index(1023) + 1:]
+    assert set(reads) == {1002}
+    assert len(reads) >= (1 if first_read == 'no_pushes' else 2)
+    times = [t for t, _, packet in broker.sent if 'method' in packet]
+    assert all(b - a >= adapter.SPACING for a, b in zip(times, times[1:]))

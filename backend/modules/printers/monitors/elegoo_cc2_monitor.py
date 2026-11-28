@@ -81,9 +81,9 @@ class Monitor(threading.Thread):
         first_look = self.observed_session != self.session.client_id
         if state in ACTIVE or state in TERMINAL or state == 'IDLE':
             self.observed_session = self.session.client_id
-        recover_idle = first_look and state == 'IDLE'
+        recover_idle = state == 'IDLE' and (first_look or self.previous in ACTIVE or self.job is not None)
         if state in ACTIVE and self.job and uid and uid != self.job:
-            events.on_print_cancelled(self.pid, self.filename)
+            events.reconcile_unconfirmed_end(self.pid, f'cc2_{self.job}', unknown=True)
             self.previous = None
         if state != self.previous or recover_idle:
             if state != 'PAUSED':

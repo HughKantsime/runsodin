@@ -168,7 +168,8 @@ class Session:
                             self.attributes = result
                 return
             if method == 6000 and self.seeded and ident != self.last_push:
-                gap = self.last_push is not None and ident != self.last_push + 1
+                # The seed has no push id. Anchor the sequence with one more full read.
+                gap = self.last_push is None or ident != self.last_push + 1
                 self.last_push = ident
                 self.refresh |= gap
                 if not self.refresh:
@@ -262,14 +263,16 @@ class Session:
                     # A status read shares the resume's slot. Keep the command id
                     # registered so a late refusal still wins during the read.
                     now = self.clock()
-                    if self.refresh and now - self.last_send >= SPACING and now < deadline:
+                    needs_status = self.refresh or now - self.last_status >= STATUS_REFRESH_INTERVAL
+                    if needs_status and now - self.last_send >= SPACING and now < deadline:
                         try:
                             self._exchange(1002, None, None, timeout=min(3, deadline - now))
                         except Refusal:
-                            reply = self.pending[key]
-                            if reply is not None and reply.get('error_code') != 0:
-                                return True
-                            raise Refusal(UNCONFIRMED)
+                            if self.failure:
+                                raise
+                        reply = self.pending[key]
+                        if reply is not None and reply.get('error_code') != 0:
+                            return True
                     same_job = not job_id or obj(self.raw.get('print_status')).get('uuid') == job_id
                     return (written.is_published() and same_job and not self.refresh
                             and classify(self.raw) in ('RESUMING', 'PRINTING'))

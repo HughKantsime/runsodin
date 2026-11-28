@@ -100,3 +100,7 @@ class Replay:
 
     def methods(self):
         return [d['method'] for _, _, d in self.sent if 'method' in d]
+
+    def establish_push_baseline(self, session, ident=0):
+        self.message(session.status_topic, {'id': ident, 'method': 6000, 'result': {}})
+        session.poll()

@@ -289,6 +289,7 @@ def test_session_renews_wire_slot_until_resume_is_confirmed(farm, monkeypatch):
     session = worker().session
     session.slot_factory = store.RequestSlot
     session.open()
+    broker.establish_push_baseline(session)
     probe = store.RequestSlot('192.0.2.17')
     attempts = []
     def while_resuming():
@@ -298,7 +299,8 @@ def test_session_renews_wire_slot_until_resume_is_confirmed(farm, monkeypatch):
     broker.on_command = while_resuming
     session.control('resume')
     assert attempts == [False]
-    assert broker.methods() == [1001, 1002, 1023]
+    assert broker.methods()[:4] == [1001, 1002, 1002, 1023]
+    assert broker.methods()[4:] == [1002] * 12
     assert not probe.acquire()
     broker.now += 2
     assert probe.acquire()
@@ -311,6 +313,7 @@ def test_job_id_learned_after_start_also_fences_the_terminal_report(farm, new_pr
     del broker.full['print_status']['uuid']
     thread = worker()
     thread.session.open()
+    broker.establish_push_baseline(thread.session)
     thread.session.receive(thread.session.status_topic, json.dumps({
         'id': 1, 'method': 6000, 'result': {'print_status': {'uuid': 'first-job'}}}))
     thread.session.close()
@@ -332,6 +335,48 @@ def test_restart_waits_through_initialization_for_idle_reconciliation(farm):
     thread = worker()
     thread.session.open()
     assert db.execute(text('SELECT status FROM print_jobs WHERE printer_id=9')).scalar_one() == 'running'
+    broker.establish_push_baseline(thread.session)
     thread.session.receive(thread.session.status_topic, json.dumps({'id': 1, 'method': 6000, 'result': {
         'machine_status': {'status': 1}, 'print_status': {'state': 'standby'}}}))
     assert db.execute(text('SELECT ended_at,error_code FROM print_jobs WHERE printer_id=9')).one() == (None, ENDED_UNKNOWN)
+
+
+@pytest.mark.parametrize('intermediate_busy', [False, True])
+def test_same_session_idle_closes_print_with_unknown_outcome(farm, intermediate_busy):
+    from core.restart_questions import ENDED_UNKNOWN
+    db, broker, worker = farm
+    if not intermediate_busy:
+        del broker.full['print_status']['uuid']  # Only the preceding ACTIVE state identifies a print.
+    thread = worker()
+    thread.session.open()
+    if intermediate_busy:
+        broker.full['machine_status']['status'] = 5
+        thread.session.read(1002)
+    broker.full['machine_status']['status'] = 1
+    broker.full['print_status']['state'] = 'standby'
+    thread.session.read(1002)
+    assert db.execute(text('SELECT status,ended_at,error_code FROM print_jobs WHERE printer_id=9')).one() == (
+        'cancelled', None, ENDED_UNKNOWN)
+    assert thread.job is None
+
+
+def test_replacement_active_job_leaves_old_outcome_unknown(farm):
+    from core.restart_questions import ENDED_UNKNOWN
+    db, broker, worker = farm
+    thread = worker()
+    thread.session.open()
+    broker.full['print_status']['uuid'] = 'replacement'
+    thread.session.read(1002)
+    rows = db.execute(text('SELECT job_id,status,ended_at,error_code FROM print_jobs WHERE printer_id=9 ORDER BY id')).all()
+    assert rows == [('cc2_sample-job', 'cancelled', None, ENDED_UNKNOWN), ('cc2_replacement', 'running', None, None)]
+
+
+def test_reconciliation_drops_tracking_for_already_closed_row(farm):
+    from modules.notifications import job_events
+    db, _, worker = farm
+    worker().session.open()
+    db.execute(text("UPDATE print_jobs SET status='completed' WHERE printer_id=9"))
+    db.commit()
+    assert job_events.reconcile_unconfirmed_end(9, 'cc2_sample-job', unknown=True)
+    assert 9 not in job_events._active_print_jobs
+    assert db.execute(text('SELECT status FROM print_jobs WHERE printer_id=9')).scalar_one() == 'completed'
