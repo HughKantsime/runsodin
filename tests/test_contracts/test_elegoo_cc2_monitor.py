@@ -99,9 +99,11 @@ def test_control_mailbox_single_delivery_and_opt_in(farm):
     thread = worker()
     thread.session.open()
     for action in ('resume', 'pause', 'stop'):
-        assert support_levels.control_refusal(db, 9, 'elegoo_cc2', action) == support_levels.CC2_OPT_IN
-        with pytest.raises(Refusal, match='administrator'):
+        assert support_levels.control_refusal(db, 9, 'elegoo_cc2', action) == support_levels.EXPERIMENTAL_REFUSAL
+        assert support_levels.command_refusal(db.get(Printer, 9), f'{action}_print') == support_levels.EXPERIMENTAL_REFUSAL
+        with pytest.raises(Refusal) as refused:
             controls.send(9, thread.host, thread.key, action)
+        assert str(refused.value) == support_levels.EXPERIMENTAL_MESSAGE
     support_levels.set_experimental_enabled(db, db.get(Printer, 9), True, 3)
     db.commit()
     assert support_levels.control_refusal(db, 9, 'elegoo_cc2', 'lights') == support_levels.CC2_CONTROL_REFUSAL

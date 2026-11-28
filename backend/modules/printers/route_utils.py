@@ -631,10 +631,11 @@ def _send_printer_command(printer, action: str) -> bool:
     if action not in _ALLOWED_COMMANDS:
         log.error(f"Rejected unknown printer command: {action}")
         return False
-    from modules.printers.support_levels import command_refusal
+    from modules.printers.support_levels import command_refusal, normalize
     # Pausing or stopping a print is always allowed (Vigil auto-pause, operator stop): refusing a
     # safety action on an Experimental printer would leave its print uncontrollable.
-    if str(printer.api_type or '').strip().lower() == 'elegoo_cc2':
+    api_type = getattr(printer, 'api_type', None)
+    if normalize(api_type) == 'elegoo_cc2':
         from modules.printers.elegoo_cc2_controls import Refusal, send
         if command_refusal(printer, action):
             return False
@@ -648,22 +649,22 @@ def _send_printer_command(printer, action: str) -> bool:
         log.warning("Printer command %s refused: Experimental printer without opt-in", action)
         return False
     from modules.printers.printer_models import rack_printer_refusal
-    if printer.api_type == "anycubic_lan" or (action in _SAFETY_COMMANDS and rack_printer_refusal(printer)):
+    if api_type == "anycubic_lan" or (action in _SAFETY_COMMANDS and rack_printer_refusal(printer)):
         return False  # Monitor-only: never fall through to the Bambu command path.
-    if str(printer.api_type or "").strip().lower() == "ultimaker":
+    if normalize(api_type) == "ultimaker":
         return False  # Part 1 is monitoring only: no write of any kind (pause and stop included) is sent; never the Bambu fallback.
-    if printer.api_type == "moonraker":
+    if api_type == "moonraker":
         from modules.printers.adapters.moonraker import MoonrakerPrinter
         adapter = MoonrakerPrinter(printer.api_host)
         return _call_adapter_method(adapter, action)
-    elif printer.api_type == "prusalink":
+    elif api_type == "prusalink":
         return _prusalink_command(printer, action)
-    elif printer.api_type == "octoprint":
+    elif api_type == "octoprint":
         return _octoprint_command(printer, action)
-    elif printer.api_type == "elegoo":
+    elif api_type == "elegoo":
         return _elegoo_command(printer, action)
     else:
-        if printer.api_type is None:
+        if api_type is None:
             from modules.printers.printer_models import stored_rack_refusal
             if stored_rack_refusal(printer.id):
                 return False
@@ -672,7 +673,8 @@ def _send_printer_command(printer, action: str) -> bool:
 def _bambu_command_direct(printer, method_name: str, *args, **kwargs) -> bool:
     """Call a BambuPrinter method directly (for commands not in the generic allowlist)."""
     from modules.printers.printer_models import rack_printer_refusal
-    if rack_printer_refusal(printer) or str(printer.api_type or '').strip().lower() == 'elegoo_cc2':
+    from modules.printers.support_levels import normalize
+    if rack_printer_refusal(printer) or normalize(getattr(printer, 'api_type', None)) == 'elegoo_cc2':
         return False
     from modules.printers.telemetry.feature_flag import is_v2_enabled
 

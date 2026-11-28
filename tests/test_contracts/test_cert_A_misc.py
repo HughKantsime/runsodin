@@ -334,7 +334,8 @@ def test_live_engine_stays_out_of_engine_type_checks():
     # Long-lived modules only hand the proxy to helpers that use it through attributes.
     for name in users:
         source = (backend / name).read_text(errors="ignore")
-        for call in re.findall(r"(\w+)\(engine\b", source):
+        for match in re.finditer(r"(\w+)\(engine\b", source):
+            call = match.group(1)
             # dispatch_transaction (core.dispatch_connection) uses the engine only through
             # attributes (.url, .begin(), .connect()), never isinstance/inspect.
             # observe_status (monitors.live_state) likewise only opens engine.begin().
@@ -346,6 +347,10 @@ def test_live_engine_stays_out_of_engine_type_checks():
             # it on to monitor_loop.
             # The vision pause service unwraps its argument with concrete_engine before Session.
             if (name, call) == ("modules/vision/detection_thread.py", "automatic_moonraker_pause"):
+                continue
+            # ObservationPublisher calls the bound transaction factory to open a connection.
+            if (name, call) == ("modules/printers/monitors/elegoo_cc2_monitor.py", "publish"):
+                assert source.startswith(".begin,", match.end()), (name, call)
                 continue
             assert call in {"bind_generic_observation", "retire_observed_terminal", "Session",
                             "dispatch_transaction", "observe_status", "redact_payload",

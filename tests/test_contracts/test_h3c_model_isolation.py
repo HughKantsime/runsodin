@@ -169,6 +169,24 @@ def test_command_config_keeps_session_label_and_row_id(monkeypatch, direct):
     assert config.printer_row_id == 199
 
 
+@pytest.mark.parametrize('rack_refusal', [None, 'unsupported_rack_printer'])
+def test_untyped_command_checks_stored_rack_before_bambu(rack_refusal, monkeypatch):
+    from modules.printers import printer_models, route_utils
+
+    target = SimpleNamespace(id=199, model='P1S')
+    check = Mock(return_value=rack_refusal)
+    send = Mock(return_value=True)
+    monkeypatch.setattr(printer_models, 'stored_rack_refusal', check)
+    monkeypatch.setattr(route_utils, '_bambu_command', send)
+
+    assert route_utils._send_printer_command(target, 'pause_print') is (rack_refusal is None)
+    check.assert_called_once_with(target.id)
+    if rack_refusal:
+        send.assert_not_called()
+    else:
+        send.assert_called_once_with(target, 'pause_print')
+
+
 @pytest.mark.parametrize('model', ['P1S', 'H3C'])
 def test_dispatch_without_start_gate_uses_loaded_identity(model, monkeypatch):
     from modules.printers import dispatch
