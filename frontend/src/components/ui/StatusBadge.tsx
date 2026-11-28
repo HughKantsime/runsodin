@@ -74,14 +74,6 @@ function firmwareLabel(printer: BadgePrinter) {
   return raw && raw.toUpperCase() !== 'UNKNOWN' ? raw : undefined
 }
 
-<<<<<<< HEAD
-export default function StatusBadge({ status, label: explicitLabel, size = 'sm', variant = 'inline', classic, testId, kind }: StatusBadgeProps) {
-  const foundry = useFoundry()
-  if (foundry) {
-    const key = normalizeStatus(status || 'unknown')
-    const [category, fallbackLabel] = (kind === 'job' && jobFinishedStates[key]) || foundryStates[key] || ['neutral', status.trim() || 'Unknown']
-    return <span className="foundry-status" data-status={category} data-testid={testId}>{explicitLabel ?? fallbackLabel}</span>
-=======
 export function printerBadgeStatus(printer: BadgePrinter, online: boolean) {
   const status = badgeState(printer, online)
   return status === 'unknown' ? firmwareLabel(printer) ?? 'unknown' : status
@@ -92,13 +84,12 @@ export function PrinterStatusBadge({ printer, classic, testId }: Pick<StatusBadg
   return <StatusBadge status={status} rawLabel={status === 'unknown' ? firmwareLabel(printer) : undefined} classic={classic} testId={testId} />
 }
 
-export default function StatusBadge({ status, size = 'sm', variant = 'inline', classic, testId, kind, rawLabel }: StatusBadgeProps) {
+export default function StatusBadge({ status, label: explicitLabel, size = 'sm', variant = 'inline', classic, testId, kind, rawLabel }: StatusBadgeProps) {
   const foundry = useFoundry()
   if (foundry) {
     const key = normalizeStatus(status || 'unknown')
     const [category, label] = (kind === 'job' && jobFinishedStates[key]) || foundryStates[key] || ['neutral', status.trim() || 'Unknown']
-    return <span className="foundry-status" data-status={category} data-testid={testId}>{rawLabel ?? label}</span>
->>>>>>> fix/b127-display-state
+    return <span className="foundry-status" data-status={category} data-testid={testId}>{explicitLabel ?? rawLabel ?? label}</span>
   }
   if (classic !== undefined) return <>{classic}</>
 

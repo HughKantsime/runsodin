@@ -23,6 +23,11 @@ it('retains the existing generic Classic badge classes and wording', () => {
   expect(container.firstChild).toHaveClass('text-[var(--status-printing)]')
   expect(container.querySelector('.foundry-status')).toBeNull()
 })
+it('keeps an explicit Foundry label and the category derived from status', () => {
+  document.documentElement.dataset.themeFamily = 'foundry'
+  render(<StatusBadge status="busy" label="In progress" rawLabel="BUSY" />)
+  expect(screen.getByText('In progress')).toHaveAttribute('data-status', 'neutral')
+})
 it.each(['light', 'high-contrast'])('keeps Classic markup verbatim in the %s fallback', mode => {
   document.documentElement.dataset.themeFamily = 'foundry'; document.documentElement.classList.add(mode)
   const classic = <div className="legacy"><span>Online</span></div>

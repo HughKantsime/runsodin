@@ -4,21 +4,8 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
-<<<<<<< HEAD
-### Changed
-
-- Updated the contact email address in the accessibility conformance report (VPAT) and Vigil AI disclaimer to support@runsodin.com.
-- Notification, digest, scheduled report, welcome, and password-reset emails now use the configured branding application name when branding is enabled; installs without custom branding keep O.D.I.N.
-- Order platforms and order statuses now display readable labels across the web app (for example, eBay, Show ship later, and In progress) while keeping stored and API values unchanged.
-
-### Fixed
-
-- When a Bambu Lab H3C job is refused for a missing filament mapping, the next-step guidance now asks you to choose a filament position instead of a slot.
-- Printer error alerts raised while no print is running now name the printer instead of titling the alert with "print".
-- Kept additional webhook addresses (including Slack workflow and trigger URLs, and webhook query secrets) out of log output, including in helper worker processes, and handled malformed stored nozzle lists without breaking nozzle updates or display.
-- Administrators can close an uncertain Square stock addition after checking its history and record what they found without sending stock again.
-- AMS mapping refusals now say what was wrong: the file's filament IDs and the numbers sent, a repeated filament, or a target outside 1 to 24.
 ### Added
+
 - During first-time setup, signed-in administrators can find Klipper printers on the local network and select one to fill in its address.
 - Klipper discovery now tells you when a printer needs a manually entered address because it advertises a route prefix or its plain HTTP check fails while it advertises HTTPS.
 - The add-printer dialog shows Klipper discovery only to administrators with permission to add printers.
@@ -33,11 +20,21 @@ All notable changes to O.D.I.N. are documented here.
 - With automatic dispatch on (AUTO_DISPATCH), ODIN no longer starts the next job during quiet hours; it starts when quiet hours end. An install that never saved quiet hours uses the default window shown in Settings > General.
 - Running the scheduler with explicit options now keeps the saved quiet-hours time zone instead of falling back to UTC (B137).
 - Printers: Elegoo Centauri Carbon 2 can be added as an Experimental printer type (monitoring, camera, and pause, resume and stop with the per-printer opt-in). Built from Elegoo's published protocol; not yet verified on a real printer.
-=======
+
+### Changed
+
+- Updated the contact email address in the accessibility conformance report (VPAT) and Vigil AI disclaimer to support@runsodin.com.
+- Notification, digest, scheduled report, welcome, and password-reset emails now use the configured branding application name when branding is enabled; installs without custom branding keep O.D.I.N.
+- Order platforms and order statuses now display readable labels across the web app (for example, eBay, Show ship later, and In progress) while keeping stored and API values unchanged.
+
 ### Fixed
 
+- When a Bambu Lab H3C job is refused for a missing filament mapping, the next-step guidance now asks you to choose a filament position instead of a slot.
+- Printer error alerts raised while no print is running now name the printer instead of titling the alert with "print".
+- Kept additional webhook addresses (including Slack workflow and trigger URLs, and webhook query secrets) out of log output, including in helper worker processes, and handled malformed stored nozzle lists without breaking nozzle updates or display.
+- Administrators can close an uncertain Square stock addition after checking its history and record what they found without sending stock again.
+- AMS mapping refusals now say what was wrong: the file's filament IDs and the numbers sent, a repeated filament, or a target outside 1 to 24.
 - Printer cards and the fleet counts now agree for every printer brand: a Bambu printer preparing a job or a Kobra S1 heating or levelling for one shows Printing, an idle Klipper printer shows Ready, and a paused Kobra S1 or a Prusa printer asking for attention shows Needs you. An Elegoo printer that reports heating, homing or levelling shows Busy because it can also do these tasks between prints. Before, these showed the printer's own status word and some were left out of the counts.
->>>>>>> fix/b127-display-state
 
 ## [2.8.0] - 2026-11-26
 

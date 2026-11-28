@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { PrintControlsProvider } from './PrintControls'
+import { PrintControls, PrintControlsProvider } from './PrintControls'
 import EmergencyStop from './EmergencyStop'
 import PrinterCard from './PrinterCard'
 
@@ -179,6 +179,20 @@ it.each([['bambu', 'PREPARE'], ['moonraker', 'HEATING'], ['moonraker', 'ONPAUSE'
   view.rerender(<PrintControlsProvider><PrinterCard printer={{ ...polled, gcode_state }} {...props} /></PrintControlsProvider>)
   expect(screen.queryByRole('button', { name: /^(Pause|Resume|Stop|Apply speed)$/ })).toBeNull()
  })
+
+it.each([false, true])('gates a firmware-paused CC2 on experimental opt-in (%s)', async enabled => {
+ const target = { ...printer, api_type: 'elegoo_cc2', experimental_actions_enabled: enabled,
+   gcode_state: 'PAUSED', display_state: 'printing', last_seen: new Date().toISOString() }
+ state.fetch.mockReset().mockImplementation(async path => path === '/printers' ? [target] : { success: true })
+ render(<PrintControlsProvider><PrintControls printerId={target.id} /></PrintControlsProvider>)
+ if (enabled) {
+  fireEvent.click(await screen.findByRole('button', { name: 'Resume' }))
+  expect(state.fetch).toHaveBeenCalledWith('/printers/199/resume', { method: 'POST' })
+ } else {
+  expect(await screen.findByText(/A platform administrator can enable/)).toBeVisible()
+  expect(screen.queryByRole('button')).toBeNull()
+ }
+})
 
 it('keeps controls for a raw running print with an attention display state', async () => {
  const target = { ...printer, display_state: 'needs_attention', last_seen: new Date().toISOString() }

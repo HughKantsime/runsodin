@@ -23,17 +23,12 @@ export function laneBlocks(printer: Printer, slots: TimelineSlot[], prints: Prin
     const deadlineState = slot.deadline_state
     blocks.push({ key: `slot-${slot.job_id}-${slot.mqtt_job_id}-${slot.start}`, name: displayName(slot), start: utc(slot.start), end: utc(slot.end), kind: held || slot.status === 'paused' ? 'waiting' : slot.status === 'printing' ? 'printing' : 'queued', slot, deadlineState })
   }
-<<<<<<< HEAD
-  if (live && (isPrintingState(printer.gcode_state) || isPausedState(printer.gcode_state))) {
-    const waiting = isPausedState(printer.gcode_state)
+  if (live && (isPrintingState(printer) || isPausedState(printer))) {
+    const waiting = isPausedState(printer)
     const jobSlot = live.scheduled_job_id == null ? undefined : slots.find(s =>
       s.printer_id === printer.id && s.job_id === live.scheduled_job_id)
     const linkedSlot = jobSlot ?? slots.find(s => s.printer_id === printer.id && s.mqtt_job_id === live.id)
     const liveQueueJob = queue.find(j => j.id === live.scheduled_job_id)
-=======
-  if (live && (isPrintingState(printer) || isPausedState(printer))) {
-    const waiting = isPausedState(printer)
->>>>>>> fix/b127-display-state
     // Pauses have no known finish. Do not give the waiting period a made-up width.
     blocks.push({ key: `live-${live.id}`, name: displayName(live), kind: waiting ? 'waiting' : 'printing', start: now,
       end: !waiting && number(live.remaining_minutes) && live.remaining_minutes > 0 ? now + live.remaining_minutes * 60000 : undefined,

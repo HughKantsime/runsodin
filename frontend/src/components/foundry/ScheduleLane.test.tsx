@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Schedule, ScheduleLane, laneBlocks, layoutLane } from './ScheduleLane'
 import type { LaneBlock } from './ScheduleLane'
-import type { Job, Printer, TimelineSlot } from '../../types'
+import type { Job, Printer, PrintJob, TimelineSlot } from '../../types'
 
 const api = vi.hoisted(() => ({ timeline: vi.fn() }))
 vi.mock('../../api', () => ({ timeline: { get: api.timeline } }))
@@ -348,6 +348,14 @@ it('uses the linked job slot for a live deadline when the queue is empty', () =>
   const live = { printer_id: 1, scheduled_job_id: 8, id: 42, status: 'running', remaining_minutes: 4 }
   const blocks = laneBlocks({ ...printer, gcode_state: 'RUNNING' }, slots, [live as any], [], now)
   expect(blocks.map(b => b.deadlineState)).toEqual(['late'])
+})
+
+it('keeps the linked deadline when the server marks a running job paused', () => {
+  const slot = { printer_id: 1, job_id: 8, status: 'printing', deadline_state: 'late' } as TimelineSlot
+  const live = { printer_id: 1, scheduled_job_id: 8, id: 42, status: 'running', remaining_minutes: 4 } as PrintJob
+  const blocks = laneBlocks({ ...printer, gcode_state: 'RUNNING', display_state: 'paused' }, [slot], [live], [], now)
+  expect(blocks).toHaveLength(1)
+  expect(blocks[0]).toMatchObject({ key: 'live-42', kind: 'waiting', end: undefined, deadlineState: 'late' })
 })
 
 it('clears a stale queue deadline when the linked live slot explicitly has none', () => {

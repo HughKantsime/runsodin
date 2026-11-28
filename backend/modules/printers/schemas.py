@@ -8,12 +8,8 @@ from typing import Literal, Optional, List
 from pydantic import StrictBool, StrictInt, BaseModel, Field, ConfigDict, computed_field, field_validator, field_serializer, model_serializer, model_validator
 
 from core.base import FilamentType
-<<<<<<< HEAD
 from core.schemas import read_null_as_default, reject_explicit_null
-from modules.printers.dispatch_readiness import state_needs_attention
-=======
 from modules.printers.dispatch_readiness import DisplayState, display_state, state_needs_attention
->>>>>>> fix/b127-display-state
 from modules.printers.services import check_bambu_create_count
 
 
@@ -264,14 +260,12 @@ class PendingControl(BaseModel):
 
 
 class PrinterResponse(PrinterBase):
-<<<<<<< HEAD
     _legacy_defaults = field_validator('tags', 'timelapse_enabled', 'shared', mode='before')(read_null_as_default)
-=======
+
     @computed_field
     @property
     def display_state(self) -> DisplayState:
         return display_state(self.gcode_state, self.state_needs_attention, self.api_type)
->>>>>>> fix/b127-display-state
 
     state_needs_attention: bool = Field(default_factory=lambda data: state_needs_attention(data.get('gcode_state')))
     mc_percent: Optional[float] = None

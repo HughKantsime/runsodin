@@ -133,6 +133,16 @@ def test_mapping_with_raw_error_matches_get(board, error):
     assert 'print_error' not in serialized
 
 
+def test_schema_serializes_display_state_with_legacy_nulls():
+    from modules.printers.schemas import PrinterResponse
+    row = PrinterResponse.model_validate({
+        'id': 1, 'name': 'Fixture', 'created_at': None, 'updated_at': '2026-11-26T12:00:00Z',
+        'gcode_state': 'STANDBY', 'tags': None, 'shared': None, 'timelapse_enabled': None,
+    }).model_dump()
+    assert row['display_state'] == 'ready'
+    assert row['tags'] == [] and row['shared'] is False and row['timelapse_enabled'] is False
+
+
 def test_bambu_failed_mapping_requires_error_or_attention_fact():
     from modules.printers.schemas import PrinterResponse
     with pytest.raises(ValidationError, match='state_needs_attention or print_error'):

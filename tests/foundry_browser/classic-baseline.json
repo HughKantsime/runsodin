@@ -79,15 +79,9 @@
     "frontend/src/pages/orders/Products.tsx": "ad060709db4793d7f64f99799687d39652e92263ab66a6b91c308c8523366c7f",
     "frontend/src/pages/printers/CameraDetail.tsx": "eaed3d199583256a468f08cbd80a2328537c8952d5687be1f3b5bf15823933f8",
     "frontend/src/pages/printers/Cameras.tsx": "b421eeb3c173998b13763ebb7e8515c7a64ced9710506dfd503a0ff61d5d4289",
-<<<<<<< HEAD
     "frontend/src/pages/printers/Maintenance.tsx": "a6c738d14e2341abcc02a83c18b24994b410187d0a5f310ac813df096638d884",
-    "frontend/src/pages/printers/PrinterDetail.tsx": "fd58acfe958e3b0fa7d8c220bfefc50150db730a2196c1cf2a19f20c531a74ec",
-    "frontend/src/pages/printers/Printers.tsx": "a06a4916ee7cfa71e09021b3c40e288b18cbe7e0eb30e09e3881d88cdea98c23",
-=======
-    "frontend/src/pages/printers/Maintenance.tsx": "6bd5c63ea8fb93dcd7a45efc0d219d69da5c57e5ba9731b916db2b009e473b16",
     "frontend/src/pages/printers/PrinterDetail.tsx": "9c1b74f7d8924a25a6991e1d2804fda5d3e08a2b1983f97e156506409c8f1943",
-    "frontend/src/pages/printers/Printers.tsx": "83e26e666a7f1465864a91394822edfa2f2589af5f6a36775a6838dd9a8719a0",
->>>>>>> fix/b127-display-state
+    "frontend/src/pages/printers/Printers.tsx": "bd34b89b3e312c1d80fd0ae14e4be18eb97e4b2d320fc7edb158aad809fa9fe5",
     "frontend/src/pages/vision/Detections.tsx": "951594e6c4d548de5c3a1173bbc0023e1620d191362ce2fb53a2cce58ca954eb"
   },
   "repinned": {
