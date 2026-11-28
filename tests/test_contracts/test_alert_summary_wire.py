@@ -43,9 +43,37 @@ def test_database_alerts_stay_in_bell_but_do_not_count_as_maintenance(request, d
             db.execute(Alert.__table__.insert().values(
                 user_id=admin['id'], alert_type='maintenance_overdue', severity='warning',
                 title='Synthetic alert', metadata_json=metadata))
+        if database == 'sqlite':
+            # PostgreSQL enforces lowercase labels on the native public.alerttype enum;
+            # legacy upper-case rows exist only in upgraded SQLite databases.
+            db.execute(text(
+                "INSERT INTO alerts(user_id,alert_type,severity,title,is_read,is_dismissed) "
+                "VALUES(:user,'MAINTENANCE_OVERDUE','warning','Synthetic legacy maintenance',:read,:dismissed)"
+            ), dict(user=admin['id'], read=False, dismissed=False))
         summary = asyncio.run(get_alert_summary(admin, db))
-        assert summary.model_dump() == {'print_failed': 0, 'spool_low': 0, 'maintenance_overdue': 2, 'total': 2}
-        assert asyncio.run(get_unread_count(admin, db)) == {'unread_count': 4}
+        expected_maint = 3 if database == 'sqlite' else 2
+        expected_unread = 5 if database == 'sqlite' else 4
+        assert summary.model_dump() == {
+            'print_failed': 0, 'spool_low': 0,
+            'maintenance_overdue': expected_maint, 'total': expected_maint,
+        }
+        assert asyncio.run(get_unread_count(admin, db)) == {'unread_count': expected_unread}
+
+
+def test_alert_summary_counts_legacy_uppercase_alert_types(review_db):
+    from modules.notifications.routes.alerts import get_alert_summary, get_unread_count
+
+    admin = {'id': 3, 'role': 'admin'}
+    review_db.execute(text("DELETE FROM alerts"))
+    for kind in ('PRINT_FAILED', 'SPOOL_LOW'):
+        review_db.execute(text(
+            "INSERT INTO alerts(user_id,alert_type,severity,title,is_read,is_dismissed) "
+            "VALUES(:user,:kind,'warning','Synthetic legacy summary',:read,:dismissed)"
+        ), dict(user=admin['id'], kind=kind, read=False, dismissed=False))
+    review_db.commit()
+    summary = asyncio.run(get_alert_summary(admin, review_db))
+    assert summary.model_dump() == {'print_failed': 1, 'spool_low': 1, 'maintenance_overdue': 0, 'total': 2}
+    assert asyncio.run(get_unread_count(admin, review_db)) == {'unread_count': 2}
 
 
 def test_admin_alert_producer_rejects_unknown_kind(review_db):

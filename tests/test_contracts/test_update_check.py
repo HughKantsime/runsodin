@@ -427,8 +427,10 @@ def test_supervised_runner_across_three_days(sessions, monkeypatch, enabled, fai
     monkeypatch.setattr(runner, "datetime", Clock)
     monkeypatch.setattr(runner, "time", SimpleNamespace(sleep=sleep))
     monkeypatch.setattr(runner, "SessionLocal", sessions)
+    delays = []
     def process_reports(db):
         if delayed and clock[0] == START + timedelta(days=2, minutes=14):
+            delays.append(clock[0])
             time.sleep(1.5)
 
     monkeypatch.setattr(runner, "process_due_reports", process_reports)
@@ -436,6 +438,7 @@ def test_supervised_runner_across_three_days(sessions, monkeypatch, enabled, fai
     monkeypatch.setattr(runner, "_check_database_guardian", lambda: None)
     with pytest.raises(Finished):
         runner.main_loop()
+    assert delays == ([START + timedelta(days=2, minutes=14)] if delayed else [])
     assert attempts == ([START + timedelta(days=d, minutes=max(offset, 15)) for d in range(3)] if enabled else [])
 
 

@@ -224,9 +224,10 @@ async def get_alert_summary(
         Alert.is_read == False
     )
 
-    failed = base.filter(Alert.alert_type == AlertType.PRINT_FAILED).count()
-    spool = base.filter(Alert.alert_type == AlertType.SPOOL_LOW).count()
-    metadata_rows = base.filter(Alert.alert_type == AlertType.MAINTENANCE_OVERDUE).with_entities(Alert.metadata_json)
+    stored_type = func.lower(cast(Alert.alert_type, String))
+    failed = base.filter(stored_type == AlertType.PRINT_FAILED.value).count()
+    spool = base.filter(stored_type == AlertType.SPOOL_LOW.value).count()
+    metadata_rows = base.filter(stored_type == AlertType.MAINTENANCE_OVERDUE.value).with_entities(Alert.metadata_json)
     maint = sum(1 for (metadata,) in metadata_rows if not is_admin_database_alert(metadata))
 
     return AlertSummary(
