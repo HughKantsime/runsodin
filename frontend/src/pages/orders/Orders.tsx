@@ -78,7 +78,7 @@ export default function Orders() {
   const editRequest = useRef(0)
   const closeEdit = () => { editRequest.current += 1; setEditingOrder(null) }
   useEffect(() => () => { editRequest.current += 1 }, [])
-  const [editFormData, setEditFormData] = useState<Partial<Record<'customer_name' | 'customer_email' | 'platform' | 'order_number' | 'notes' | 'tracking_number', string> & Record<'revenue' | 'platform_fees' | 'payment_fees' | 'shipping_charged', string | number>>>({})
+  const [editFormData, setEditFormData] = useState<Partial<Record<'customer_name' | 'customer_email' | 'order_number' | 'notes' | 'tracking_number', string> & { platform: string | null } & Record<'revenue' | 'platform_fees' | 'payment_fees' | 'shipping_charged', string | number>>>({})
   const [editItems, setEditItems] = useState([])
   const [searchQuery, setSearchQuery] = useState('')
   const [confirmAction, setConfirmAction] = useState(null)
@@ -164,7 +164,7 @@ export default function Orders() {
       setEditFormData({
         customer_name: full.customer_name ?? '',
         customer_email: full.customer_email ?? '',
-        platform: full.platform ?? 'etsy',
+        platform: full.platform,
         order_number: full.order_number ?? '',
         notes: full.notes ?? '',
         tracking_number: full.tracking_number ?? '',

@@ -79,8 +79,23 @@ it('shows and preserves an unlisted platform on an unchanged edit', async () => 
   const save = await screen.findByRole('button', { name: 'Save Changes' })
   const select = screen.getByRole('option', { name: 'Wholesale' }).closest('select')!
   expect(select).toHaveDisplayValue('Local craft fair')
+  expect(Array.from(select.options).some(option => !option.value.trim())).toBe(false)
   fireEvent.click(save)
   await waitFor(() => expect(orders.update).toHaveBeenCalledWith(1, expect.objectContaining({ platform })))
+})
+
+it.each([null, '', '   '])('preserves the unset platform %j when another field changes', async platform => {
+  vi.mocked(orders.get).mockResolvedValue({ ...order, platform } as any)
+  render(<MemoryRouter initialEntries={['/orders']}><Orders /></MemoryRouter>)
+  fireEvent.click((await screen.findAllByTitle('Edit Order'))[0])
+  const save = await screen.findByRole('button', { name: 'Save Changes' })
+  const select = screen.getByRole('option', { name: 'Wholesale' }).closest('select')!
+  expect(select).toHaveDisplayValue('Not set')
+  fireEvent.change(screen.getByDisplayValue(order.order_number), { target: { value: 'Updated order' } })
+  fireEvent.click(save)
+  await waitFor(() => expect(orders.update).toHaveBeenCalledWith(1, expect.objectContaining({
+    platform, order_number: 'Updated order',
+  })))
 })
 
 it('preserves nonzero financial charges loaded from the full order',async()=>{

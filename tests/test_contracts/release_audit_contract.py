@@ -146,7 +146,8 @@ def caller_owned_audit_is_atomic(key, sources):
                             and not _calls(parent, 'db.commit') and not _calls(parent, 'db.rollback')):
                         committed = True
                 if not exited and isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Module,
-                                                      ast.If, ast.Try, ast.ExceptHandler, ast.With, ast.For)):
+                                                      ast.If, ast.Try, ast.TryStar, ast.ExceptHandler,
+                                                      ast.With, ast.AsyncWith, ast.For, ast.AsyncFor, ast.While)):
                     for field in ('body', 'orelse', 'finalbody'):
                         block = getattr(parent, field, [])
                         if node not in block:

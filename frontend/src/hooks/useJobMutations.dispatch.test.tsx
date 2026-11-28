@@ -102,3 +102,42 @@ it('uses the reassigned printer for a refusal when an older query still has the 
   expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('choose a filament slot'), { duration: 15000 })
   client.clear()
 })
+
+const rackJob = { id: 53, printer_id: 9, ams_preview: { rack_mapping: [] } }
+const regularJob = { id: 53, printer_id: 10, printer: { model: 'X1C' } }
+it.each([
+  { reason: 'Choose a position for each H3C filament.', target: regularJob, cached: regularJob, hint: 'position' },
+  { reason: 'Choose an ACE slot for every file filament', target: rackJob, cached: rackJob, hint: 'slot' },
+  { reason: 'Choose filament.', target: rackJob, cached: regularJob, hint: 'position' },
+  { reason: 'Choose filament.', target: regularJob, cached: rackJob, hint: 'slot' },
+  { reason: 'Choose filament.', target: 53, cached: rackJob, hint: 'slot' },
+])('uses the dispatch evidence for $reason (target $target, hint $hint)', async ({ reason, target, cached, hint }) => {
+  const client = new QueryClient()
+  client.setQueryData(['job', 53], regularJob, { updatedAt: 100 })
+  client.setQueryData(['jobs', 'list'], { pages: [{ items: [cached] }, { items: [] }] }, { updatedAt: 200 })
+  vi.mocked(jobs.dispatch).mockRejectedValue(new Error('ams_mapping_required: ' + reason))
+  const wrapper = ({ children }: any) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  const { result } = renderHook(() => useJobMutations(), { wrapper })
+  act(() => result.current.dispatchJob.mutate(target))
+  await waitFor(() => expect(result.current.dispatchJob.isError).toBe(true))
+  expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('choose a filament ' + hint), { duration: 15000 })
+  expect(vi.mocked(jobs.dispatch).mock.calls[0][0]).toBe(53)
+  client.clear()
+})
+
+it('uses a rack row even if an empty job detail has a later cache timestamp', async () => {
+  const client = new QueryClient()
+  const detail = client.getQueryCache().build(client, { queryKey: ['job', 53] })
+  detail.setState({ dataUpdatedAt: 200 })
+  client.setQueryData(['jobs', 'list'], { pages: [{ items: [rackJob] }] }, { updatedAt: 100 })
+  vi.mocked(jobs.dispatch).mockResolvedValue({ confirmation: 'unconfirmed', status: {
+    job_id: 53, phase: 'refused', message: 'ams_mapping_required: Choose filament.',
+    retry_blocked: true, observation: null,
+  } })
+  const wrapper = ({ children }: any) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  const { result } = renderHook(() => useJobMutations(), { wrapper })
+  act(() => result.current.dispatchJob.mutate(53))
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
+    expect.stringContaining('choose a filament position'), { duration: 15000 }))
+  client.clear()
+})

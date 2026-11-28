@@ -425,7 +425,8 @@ export function ShippingModal({ isOpen, order, shippingForm, setShippingForm, on
 export function EditOrderModal({ isOpen, order, onClose, onSubmit, editFormData, setEditFormData, editItems, setEditItems, productList }: { isOpen: boolean; order: any; onClose: () => void; onSubmit: (e: React.FormEvent) => void; editFormData: any; setEditFormData: (fn: any) => void; editItems: any[]; setEditItems: (items: any[]) => void; productList: any[] }) {
   if (!isOpen || !order) return null
 
-  const platforms = order.platform != null && !ORDER_PLATFORMS.includes(order.platform)
+  const unsetPlatform = !order.platform?.trim()
+  const platforms = !unsetPlatform && !ORDER_PLATFORMS.includes(order.platform)
     ? [...ORDER_PLATFORMS, order.platform]
     : ORDER_PLATFORMS
 
@@ -439,7 +440,8 @@ export function EditOrderModal({ isOpen, order, onClose, onSubmit, editFormData,
           </div>
           <div>
             <label className="block text-sm font-medium mb-1 text-[var(--brand-text)]">Platform</label>
-            <select value={editFormData.platform} onChange={(e) => setEditFormData(d => ({ ...d, platform: e.target.value }))} className="w-full rounded-md px-3 py-2 bg-[var(--brand-content-bg)] border border-[var(--brand-card-border)] text-[var(--brand-text)] text-sm">
+            <select value={editFormData.platform ?? ''} onChange={(e) => setEditFormData(d => ({ ...d, platform: e.target.value || order.platform }))} className="w-full rounded-md px-3 py-2 bg-[var(--brand-content-bg)] border border-[var(--brand-card-border)] text-[var(--brand-text)] text-sm">
+              {unsetPlatform && <option value={order.platform ?? ''}>Not set</option>}
               {platforms.map(p => (
                 <option key={p} value={p}>{orderPlatformLabel(p)}</option>
               ))}

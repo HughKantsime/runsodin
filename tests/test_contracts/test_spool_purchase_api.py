@@ -140,6 +140,8 @@ def test_org_member_with_spool_edit_but_no_financial_write_cannot_change_price_o
     from core.models import SystemConfig
 
     client, auth, _, _ = purchase_api
+    # For a valid org-owned spool, require_org_write already limits this path to an
+    # owning member or platform admin. Either satisfies ownership after the financial role check.
     spool_id = create(client, auth(), price=15, notes='Original notes', purchase_evidence=basis(price='15'))
     review_db.add(SystemConfig(key='rbac_permissions', value={'action_access': {'spools.edit': ['admin', 'viewer']}}))
     review_db.commit()
