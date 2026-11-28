@@ -71,6 +71,14 @@ BAMBU_PRODUCT_NAMES = {
     "H3C": "H3C",
 }
 
+# Normalized model codes and product names whose AMS readings can update spool weight.
+BAMBU_AMS_MEASURING_IDS = frozenset(
+    "".join(c for c in identifier if c.isalnum())
+    for table in (BAMBU_MODEL_IDS, BAMBU_PRODUCT_NAMES)
+    for identifier, model in table.items()
+    if model in {"X1C", "X1", "X1E", "H2D", "P2S"}
+)
+
 # Total XY build areas, Bambu specifications (sources in docs/dispatch-capability.md).
 BAMBU_BEDS = {
     'X1C': (256, 256), 'X1': (256, 256), 'X1E': (256, 256),

@@ -42,6 +42,26 @@ def test_daemon_existing_rfid_measured_zero_updates_weight(daemon_ams, review_db
     assert review_db.execute(text('SELECT remaining_weight_g FROM spools WHERE id=199')).scalar_one()==0
 
 
+@pytest.mark.parametrize('model,machine_type', [('P2S', None), ('display name', 'N7'), ('Bambu Lab P2S', None)])
+def test_daemon_p2s_updates_matched_spool_weight(daemon_ams, review_db, model, machine_type):
+    send, _, _ = daemon_ams
+    review_db.execute(text('UPDATE printers SET model=:model,machine_type=:machine WHERE id=199'),
+                      dict(model=model, machine=machine_type))
+    review_db.commit()
+    send(22)
+    assert review_db.execute(text('SELECT remaining_weight_g,remaining_measured_g FROM spools WHERE id=199')).one() == (220, 220)
+
+
+def test_daemon_p2s_untagged_tray_preserves_assigned_spool_weight(daemon_ams, review_db):
+    send, _, _ = daemon_ams
+    review_db.execute(text("UPDATE printers SET machine_type='N7' WHERE id=199"))
+    review_db.execute(text('UPDATE filament_slots SET assigned_spool_id=199 WHERE id=199'))
+    review_db.commit()
+    send(trays=[{'id':'0', 'tray_type':'PLA', 'tray_color':'123ABCFF', 'remain':22}])
+    assert review_db.execute(text('SELECT color_hex FROM filament_slots WHERE id=199')).scalar_one() == '123ABC'
+    assert review_db.execute(text('SELECT remaining_weight_g,remaining_measured_g FROM spools WHERE id=199')).one() == (500, None)
+
+
 def test_daemon_foreign_rfid_cannot_be_assigned_or_moved(daemon_ams, review_db):
     send,_,_=daemon_ams
     review_db.execute(text('UPDATE spools SET org_id=2 WHERE id=199'));review_db.commit()

@@ -4,6 +4,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+- Spool weight now follows the AMS reading for RFID-tagged rolls on the Bambu Lab P2S.
 - The scheduler skips printers with job sending turned off and explains the wait for jobs pinned to them. Printer types accept extra spaces and mixed capitalization, and saving an unknown type shows an error.
 - Jobs pinned to monitoring-only printers now explain why they are waiting, and other jobs skip those printers. Archive recovery skips prints whose outcome and end time are unknown. Bed-cooled alerts on PostgreSQL use the configured temperature.
 - Dashboard: the maintenance overdue count no longer includes backup or database alerts.
