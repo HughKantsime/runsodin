@@ -25,6 +25,34 @@ os.environ.setdefault("COOKIE_SECURE", "false")
 
 import pytest
 
+from tests.test_contracts._bootstrap_template import template as _bootstrap_template
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "real_bootstrap: exercise the real schema migration path")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _build_bootstrap_template(tmp_path_factory):
+    # Session scope precedes per-test monkeypatches, including the first test's.
+    if os.getenv("ODIN_TEST_BOOTSTRAP") != "real":
+        _bootstrap_template.build(tmp_path_factory.mktemp("bootstrap"))
+
+
+@pytest.hookimpl(hookwrapper=True, tryfirst=True)
+def pytest_runtest_protocol(item, nextitem):
+    _bootstrap_template.item = item
+    try:
+        yield
+    finally:
+        _bootstrap_template.item = None
+
+
+def pytest_terminal_summary(terminalreporter):
+    if os.getenv("ODIN_TEST_BOOTSTRAP_DEBUG"):
+        terminalreporter.write_line(f"Bootstrap copies: {sum(_bootstrap_template.copies.values())}")
+        terminalreporter.write_line(f"Bootstrap real calls by file: {_bootstrap_template.bypasses.most_common()}")
+
 
 def pytest_collection_modifyitems(config, items):
     """Qualified-source checks marked preserved029_bundle run only against the bundle."""
