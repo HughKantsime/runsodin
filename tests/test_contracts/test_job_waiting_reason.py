@@ -102,6 +102,16 @@ def test_a_job_that_is_simply_next_has_no_reason(db):
     assert reasons(db) == {906: None, 907: None}
 
 
+def test_protocol_target_waits_until_a_matching_printer_is_available(db):
+    run(db, "UPDATE printers SET api_type=NULL")
+    add_job(db, 901, 'pending', target_type='protocol', target_filter='  mOoNrAkEr ')
+    add_job(db, 902, 'pending', target_type='protocol', target_filter='  ')
+    unavailable = {'code': 'no_printer_can_run_it'}
+    assert reasons(db) == {901: unavailable, 902: unavailable}
+    run(db, "UPDATE printers SET api_type=' Moonraker ' WHERE id=9")
+    assert reasons(db) == {901: None, 902: unavailable}
+
+
 def test_needs_filament_mapping_until_a_mapping_is_saved(db):
     add_job(db, 910, 'scheduled', printer_id=9)
     refuse(db, 910, 'AMS_MAPPING_REQUIRED')

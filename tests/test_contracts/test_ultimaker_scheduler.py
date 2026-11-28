@@ -2,6 +2,7 @@
 import json
 import pytest
 from modules.printers.dispatch_support import DISPATCH_API_TYPES, dispatch_type_refusal, dispatch_unsupported_reason
+from modules.printers import support_levels
 from modules.printers.support_levels import CC2_DISPATCH_REFUSAL, MONITOR_ONLY_DETAIL, SUPPORTED, SUPPORT_TABLE, support_level
 from tests.test_contracts.test_cert_D_jobsB_scheduler import fleet, add_job, only_active, rows, run
 from tests.test_contracts.test_job_waiting_reason import reasons, JOBS_ONLY
@@ -87,3 +88,40 @@ def test_jobs_wait_for_a_printer_that_can_receive_them(fleet, api_type, moonrake
         alert = fleet.execute(text("SELECT metadata_json FROM alerts WHERE job_id=990 "
                                   "AND alert_type='queue_skipped' AND user_id=1")).scalar_one()
         assert json.loads(alert)['reason'] == 'no_active_printers'
+
+
+@pytest.mark.parametrize('api_type', sorted(kind for kind, caps in support_levels.GATED_CAPABILITIES.items()
+                                            if support_levels.DISPATCH in caps))
+@pytest.mark.parametrize('moonraker_available', [False, True])
+def test_scheduler_respects_job_sending_opt_in(fleet, api_type, moonraker_available):
+    from modules.printers.models import Printer
+    only_active(fleet, [11, 12] if moonraker_available else [11])
+    printer = fleet.get(Printer, 11)
+    printer.api_type = api_type
+    add_job(fleet, 990)
+    add_job(fleet, 991, target_filter='11')
+    add_job(fleet, 992, printer=11)
+    run(fleet)
+    jobs = rows(fleet, [990, 991, 992])
+    assert jobs[990][:2] == (('scheduled', 12) if moonraker_available else ('pending', None))
+    assert jobs[991][:2] == ('pending', None)
+    assert jobs[992][:2] == ('pending', 11)
+    waiting = reasons(fleet)
+    assert waiting[992] == waiting[991] == {
+        'code': 'no_printer_can_run_it',
+        'detail': support_levels.experimental_capability_message(api_type, support_levels.DISPATCH),
+    }
+    assert reasons(fleet, JOBS_ONLY)[991] == {'code': 'no_printer_can_run_it'}
+    support_levels.set_experimental_enabled(fleet, printer, True, 1)
+    fleet.commit()
+    assert reasons(fleet)[991] is None
+    run(fleet)
+    assert rows(fleet, [991])[991][:2] == ('scheduled', 11)
+
+
+def test_manual_printer_remains_bookable(fleet):
+    only_active(fleet, [11])
+    fleet.execute(text('UPDATE printers SET api_type=NULL WHERE id=11'))
+    add_job(fleet, 991, target_filter='11')
+    run(fleet)
+    assert rows(fleet, [991])[991][:2] == ('scheduled', 11)

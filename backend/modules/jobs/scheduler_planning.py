@@ -87,13 +87,14 @@ class SchedulerPlanning:
         claimed_printers = set(db.execute(text('SELECT printer_id FROM printer_dispatch_claims')).scalars())
         from core.printer_maintenance import hold_reason
         from modules.printers.services import automatic_dispatch_unsupported_reason as dispatch_unsupported_reason
-        from modules.printers.services import experimental_refusal
-        # An Experimental printer whose job sending is not switched on (or an unsupported type)
-        # would only refuse at dispatch, so it gets no new work; pinned jobs stay pending.
+        from modules.printers.services import dispatch_refusal
+
+        def scheduling_refusal(printer):
+            return dispatch_unsupported_reason(printer) or dispatch_refusal(db, printer.id, printer.api_type)
+
         printers = [p for p in db.query(Printer).filter(Printer.is_active.is_(True)).all()
                     if raw_authorities.get(p.id) is not None and p.id not in claimed_printers
-                    and not hold_reason(db, p.id) and not dispatch_unsupported_reason(p)
-                    and not experimental_refusal(db, p.id, p.api_type)]
+                    and not hold_reason(db, p.id) and not scheduling_refusal(p)]
         from core import license_lock
         if license_lock.enabled():
             # New work goes only to printers in the license selection. Jobs pinned
@@ -253,7 +254,7 @@ class SchedulerPlanning:
         education_policy = registry.get_provider("EducationPolicyProvider")
         for job in pending_jobs:
             assigned = db.get(Printer, job.printer_id) if job.printer_id is not None else None
-            unsupported = dispatch_unsupported_reason(assigned)
+            unsupported = scheduling_refusal(assigned) if assigned is not None else None
             if unsupported:
                 result.skipped_count += 1
                 skipped.append((job.id, 'printer_dispatch_unsupported'))

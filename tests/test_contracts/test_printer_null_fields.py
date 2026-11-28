@@ -10,6 +10,7 @@ from core.dependencies import get_current_user
 from modules.printers.models import Printer
 from modules.printers.routes_crud import router
 from tests.test_contracts.test_education_review_workflow import review_db
+from tests.test_contracts.test_license_user_limits import signed_license
 
 
 @pytest.fixture
@@ -85,3 +86,40 @@ def test_existing_nulls_read_as_defaults_and_allow_other_edits(printer_client, r
     with Session(review_db.get_bind()) as fresh:
         assert fresh.execute(text("SELECT tags,timelapse_enabled,shared FROM printers WHERE id=42")).one() == (
             stored_tags, None, None)
+
+
+@pytest.mark.parametrize("value,expected", [(" Moonraker ", "moonraker"), ("  ", None)])
+def test_create_normalizes_printer_type(printer_client, review_db, signed_license, value, expected):
+    signed_license(max_printers=10)
+    response = printer_client.post("/api/printers", json={"name": "New printer", "api_type": value})
+    assert response.status_code == 201
+    assert review_db.get(Printer, response.json()["id"]).api_type == expected
+
+
+def test_unknown_printer_type_rejected_on_create_and_change(printer_client, review_db, signed_license):
+    signed_license(max_printers=10)
+    created = printer_client.post("/api/printers", json={"name": "New printer", "api_type": "unlisted"})
+    edited = printer_client.patch("/api/printers/42", json={"api_type": "unlisted"})
+    for response in (created, edited):
+        assert response.status_code == 422
+        assert "unlisted" in response.json()["detail"]
+    assert review_db.query(Printer).filter_by(name="New printer").count() == 0
+    assert review_db.get(Printer, 42).api_type == "manual"
+
+
+@pytest.mark.parametrize("stored", ["Moonraker", "old-connection"])
+def test_unrelated_printer_edit_preserves_stored_type(printer_client, review_db, stored):
+    review_db.get(Printer, 42).api_type = stored
+    review_db.commit()
+    edited = printer_client.patch("/api/printers/42", json={"nickname": "South"})
+    assert edited.status_code == 200
+    assert edited.json()["nickname"] == "South"
+    assert review_db.get(Printer, 42).api_type == stored
+
+
+def test_update_normalizes_provided_type(printer_client, review_db):
+    for provided, expected in [("manual", "manual"), (" Moonraker ", "moonraker"), ("  ", None)]:
+        response = printer_client.patch("/api/printers/42", json={"api_type": provided})
+        assert response.status_code == 200
+        review_db.expire_all()
+        assert review_db.get(Printer, 42).api_type == expected

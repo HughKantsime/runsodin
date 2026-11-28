@@ -78,6 +78,19 @@ def test_scheduler_nulls_and_final_id(queue,review_db):
     assert advice(review_db,queue)['job_id']==202
 
 
+@pytest.mark.parametrize('stored,target,expected_job', [
+    (' Moonraker ', '  mOoNrAkEr ', 202),
+    (None, 'moonraker', 203),
+    (None, '  ', 203),
+])
+def test_start_next_protocol_target(queue, review_db, stored, target, expected_job):
+    queue.api_type = stored
+    review_db.execute(text("UPDATE jobs SET target_type='protocol',target_filter=:target WHERE id=202"),
+                      {'target': target})
+    review_db.commit()
+    assert advice(review_db, queue)['job_id'] == expected_job
+
+
 @pytest.mark.parametrize('mutation',[
     "UPDATE jobs SET hold=TRUE WHERE id=202",
     "UPDATE jobs SET status='completed' WHERE id=202",

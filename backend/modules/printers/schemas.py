@@ -10,7 +10,7 @@ from pydantic import StrictBool, StrictInt, BaseModel, Field, ConfigDict, comput
 from core.base import FilamentType
 from core.schemas import read_null_as_default, reject_explicit_null
 from modules.printers.dispatch_readiness import DisplayState, display_state, state_needs_attention
-from modules.printers.services import check_bambu_create_count
+from modules.printers.services import prepare_printer_create
 
 
 # ============== Filament Slot Schemas ==============
@@ -194,7 +194,7 @@ class PrinterCreate(PrinterBase):
     initial_slots: Optional[List[FilamentSlotCreate]] = None
     shared: bool = False
 
-    _check_bambu_count = model_validator(mode='before')(check_bambu_create_count)
+    _prepare_create = model_validator(mode='before')(prepare_printer_create)
 
     @model_validator(mode='after')
     def default_bambu_bed(self):

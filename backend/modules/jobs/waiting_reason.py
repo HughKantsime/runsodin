@@ -82,33 +82,36 @@ def _tag_text(tags, printers, pinned):
     return f"no printer has the {word} {quoted(tags)} together"
 
 
-def _no_printer(job, printers, authorities, plan, visible):
+def _no_printer(job, printers, authorities, type_refusals, plan, visible):
     """The reason no active printer can take this pending job, or None when one can (or it is unknown)."""
     from core.dispatch_identity import ownership_refusal
-    from modules.printers.services import dispatch_type_refusal
+    from modules.printers.services import matches_protocol_target
     from modules.jobs.pinning import job_pin
     from modules.jobs.scheduler import _printer_identity, _same_printer_model
     owner = {"charged_to_org_id": job.charged_to_org_id}
     usable = [p for p in printers if authorities[p.id] is not None and not ownership_refusal(owner, authorities[p.id])]
     pin = job_pin(job)
+    if pin is None and type_refusals.get(job.printer_id):
+        # The scheduler also holds a pending job already assigned to a refused printer.
+        pin = job.printer_id
     if pin is not None:
         usable = [p for p in usable if p.id == pin]
         if not usable:
             return None  # an unusable pin is already reported as pinned_printer_issue
         printer = usable[0]
-        refusal = dispatch_type_refusal(printer.api_type)
+        refusal = type_refusals[printer.id]
         if refusal:
             reason = {"code": "no_printer_can_run_it"}
             if visible(printer):
                 reason["detail"] = refusal.partition(": ")[2]
             return reason
     else:
-        usable = [p for p in usable if not dispatch_type_refusal(p.api_type)]
+        usable = [p for p in usable if not type_refusals[p.id]]
     target_type, target = (job.target_type or "specific"), job.target_filter
     if target_type == "model" and target:
         usable = [p for p in usable if _printer_identity(p) and _same_printer_model(_printer_identity(p), target)]
     elif target_type == "protocol" and target:
-        usable = [p for p in usable if (p.api_type or "").lower() == str(target).lower()]
+        usable = [p for p in usable if matches_protocol_target(p.api_type, target)]
     if not usable:
         return {"code": "no_printer_can_run_it"}
     # The detail describes these printers: only for a caller who may read every one of them.
@@ -192,13 +195,16 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None):
         from modules.jobs.scheduler import _printer_authority
         from modules.jobs.scheduler_materials import MaterialPlan
         from modules.printers.models import Printer
+        from modules.printers.services import dispatch_refusal, dispatch_type_refusal
         printers = active_printers
         if printers is None:
             printers = db.query(Printer).filter(Printer.is_active.is_(True)).all()
         authorities = {p.id: _printer_authority(p.org_id, p.shared, p.is_active) for p in printers}
+        type_refusals = {p.id: dispatch_type_refusal(p.api_type) or dispatch_refusal(db, p.id, p.api_type)
+                         for p in printers}
         plan = MaterialPlan.load(db, [p.id for p in printers], job_ids=[job.id for job in pending])
         for job in pending:
             if cached_job_issue(object_session(job), job) in BLOCKING:
                 continue
-            job.waiting_reason = _no_printer(job, printers, authorities, plan, visible)
+            job.waiting_reason = _no_printer(job, printers, authorities, type_refusals, plan, visible)
     return jobs

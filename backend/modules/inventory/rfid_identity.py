@@ -138,14 +138,15 @@ class LockedMatches(dict):
 
 def measures_remaining(model, machine_type=None):
     """A nonempty machine_type is authoritative; never infer from remain%."""
+    from modules.printers.services import BAMBU_AMS_MEASURING_IDS
+
     value = machine_type or model or ''
     normalized = ''.join(c for c in value.upper() if c.isalnum())
     for prefix in ('BAMBULAB', 'BAMBU'):
         if normalized.startswith(prefix):
             normalized = normalized[len(prefix):]
             break
-    return normalized in {'X1C', 'X1', 'X1E', 'H2D', 'X1CARBON',
-                          'BLP001', 'BLP002', 'C13', 'O1D'}
+    return normalized in BAMBU_AMS_MEASURING_IDS
 
 
 def measured_weight(model, machine_type, percent, initial):

@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 import pytest
-from fastapi import Depends
+from fastapi import Depends, HTTPException
 from sqlalchemy import text
 
 from modules.printers import support_levels
@@ -59,6 +59,12 @@ def test_unknown_manual_and_case_handling():
     assert support_levels.support_level(None) is None and support_levels.support_level('  ') is None
     assert support_levels.support_level('Bambu') == 'supported'
     assert support_levels.support_level('made_up') == 'unsupported'
+
+
+def test_non_string_unknown_printer_type_returns_422():
+    with pytest.raises(HTTPException) as refusal:
+        support_levels.printer_type_for_write(42)
+    assert (refusal.value.status_code, refusal.value.detail) == (422, "Unknown printer type '42'.")
 
 
 def test_frontend_table_matches_backend():
@@ -163,6 +169,14 @@ def test_printer_list_and_detail_report_level_and_opt_in(graph, monkeypatch):
 
 
 # ---- dispatch ----
+
+@pytest.mark.parametrize('stored_type', ['Moonraker', ' Moonraker '])
+def test_legacy_printer_type_reaches_dispatch_preparation(review_db, tmp_path, monkeypatch, stored_type):
+    from modules.printers import dispatch, dispatch_orchestration
+    configure_dispatch(review_db, tmp_path, monkeypatch, protocol=stored_type)
+    monkeypatch.setattr(dispatch_orchestration, 'dispatch_prepared',
+                        lambda job, creds, *args: (True, creds['api_type']))
+    assert dispatch.dispatch_job(59, 53) == (True, 'moonraker')
 
 def test_dispatch_job_refuses_before_any_device_step_then_proceeds_after_opt_in(review_db, tmp_path, monkeypatch):
     from modules.printers import dispatch, dispatch_acquisition, smart_plug, dispatch_orchestration

@@ -8,10 +8,13 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from modules.printers.kobra_s1 import is_ace_slot  # Public printer service used by core AMS mapping.
-from modules.printers.printer_models import is_h3c_printer, rack_model_identity, rack_printer_refusal
+from modules.printers.printer_models import BAMBU_AMS_MEASURING_IDS, is_h3c_printer, rack_model_identity, rack_printer_refusal
 from modules.printers.h3c_mapping import rack_preview, material_refusal as rack_material_refusal
 from modules.printers.nozzle_capability import rack_tool_refusal
 from modules.printers.education_compatibility import evaluate_education_compatibility
+from modules.printers.support_levels import (
+    dispatch_refusal, matches_protocol_target, normalize as normalize_api_type, printer_type_for_write,
+)
 from modules.printers.dispatch_support import (
     automatic_dispatch_unsupported_reason,
     dispatch_unsupported_reason,
@@ -309,8 +312,11 @@ def validate_bambu_slot_count(count):
                                  'The printer reports AMS HT trays separately.')
 
 
-def check_bambu_create_count(values):
-    if isinstance(values, dict) and str(values.get('api_type')).lower() == 'bambu':
+def prepare_printer_create(values):
+    if not isinstance(values, dict) or not isinstance(values.get('api_type'), str):
+        return values
+    values = {**values, 'api_type': printer_type_for_write(values['api_type'])}
+    if values['api_type'] == 'bambu':
         if is_h3c_printer(values):
             return {**values, 'slot_count': 9}
         validate_bambu_slot_count(values.get('slot_count', 4))
@@ -336,9 +342,9 @@ def create_printer_record(db, **fields):
     from modules.printers.models import Printer
     lock_capacity(db, "printers")
     check_printer_limit(db.query(Printer).count())
-    if (fields.get('api_type') or '').lower() == 'bambu':
+    fields = prepare_printer_create(fields)
+    if fields.get('api_type') == 'bambu':
         from modules.printers.printer_models import BAMBU_BEDS, bambu_model_name
-        fields = check_bambu_create_count(fields)
         dims = BAMBU_BEDS.get(bambu_model_name(fields.get('model')))
         if dims and fields.get('bed_x_mm') is None and fields.get('bed_y_mm') is None:
             fields['bed_x_mm'], fields['bed_y_mm'] = dims

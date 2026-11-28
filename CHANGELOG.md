@@ -12,6 +12,8 @@ All notable changes to O.D.I.N. are documented here.
 - Klipper discovery now marks printers whose connection was never checked.
 - Phone browsers, Classic and Fjord themes: small buttons inside a text field (such as Show password, Clear search, and filament list toggles) are now 44 px to the finger, and the field keeps room so typed text stays clear of the button. Desktop, tablet, and Foundry layouts are unchanged.
 - Foundry on a phone: the header shows the full product name; before, narrow phones cut it to 'O.D....'.
+- Spool weight now follows the AMS reading for RFID-tagged rolls on the Bambu Lab P2S.
+- The scheduler skips printers with job sending turned off and explains the wait for jobs pinned to them. Printer types accept extra spaces and mixed capitalization, and saving an unknown type shows an error.
 - Jobs pinned to monitoring-only printers now explain why they are waiting, and other jobs skip those printers. Archive recovery skips prints whose outcome and end time are unknown. Bed-cooled alerts on PostgreSQL use the configured temperature.
 - Dashboard: the maintenance overdue count no longer includes backup or database alerts.
 - Alerts: filtering by type or severity now includes alerts written by older releases.

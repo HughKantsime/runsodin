@@ -119,13 +119,13 @@ def sync(request, inventory, monkeypatch):
     monkeypatch.setattr(feature_flag, 'is_v2_enabled', lambda: True)
     monkeypatch.setattr(broker_policy, 'resolve_bambu_broker_config', lambda *a, **kw: SimpleNamespace(host='127.0.0.1', port=1883, use_tls=False))
     user = dict(id=1, role='admin', group_id=1, org_id=1, is_superadmin=False)
-    def send(tray=None, printer=1, trays=None):
-        units = [{'id':'0', 'tray':trays if trays is not None else [tray or report()]}]
+    def send(tray=None, printer=1, trays=None, *, h3c=False):
+        units = [{'id':'32' if h3c else '0', 'tray':trays if trays is not None else [tray or report()]}]
         if request.param == 'monitor':
             raw = inventory.raw_connection()
             conn = _ConnectionAdapter(raw, inventory.dialect.name == 'postgresql')
             try:
-                result = sync_ams_inventory(conn, printer, units)
+                result = sync_ams_inventory(conn, printer, units, h3c=h3c)
                 conn.commit()
                 return result
             except Exception:
@@ -357,6 +357,7 @@ def test_same_batch_unknown_rolls_consume_distinct_lowest_candidates(inventory, 
 
 @pytest.mark.parametrize('model,machine_type', [('X1C', None), ('Bambu Lab X1 Carbon', None),
     ('X1', None), ('X1E', None), ('H2D', None), ('display name', 'H2D'),
+    ('P2S', None), ('display name', 'N7'), ('Bambu Lab P2S', None),
     ('display name', 'BL-P001'), ('display name', 'BL-P002'),
     ('display name', 'C13'), ('display name', 'O1D'),
     ('P1S', 'bl-p001'), ('A1', 'bl-p002'), ('P1P', 'c13'), ('A1 mini', 'o1d'),
@@ -371,11 +372,12 @@ def test_measurements_record_basis(inventory, sync, model, machine_type):
     assert result[2] is not None and result[3] == 1
 
 
+# An A1 reported 100% for a tagged roll measured at 22%.
 @pytest.mark.parametrize('model,machine_type', [('P1S', None), ('P1P', None), ('A1', None),
     ('A1 mini', None), ('unknown', None), (None, None), ('X1C', 'P1S'),
     ('X1C', 'C11'), ('X1C', 'C12'), ('X1C', 'N2S'), ('X1C', 'N1'),
     ('X1C', 'c11'), ('X1C', 'c12'), ('X1C', 'n2s'), ('X1C', 'n1'),
-    ('X1C', 'unknown'), ('H2D', 'O1D-unknown')])
+    ('X1C', 'unknown'), ('H2D', 'O1D-unknown'), ('P2S', 'Bambu Bambu Lab P2S')])
 def test_nonmeasuring_printers_preserve_basis_and_job_grams(inventory, sync, model, machine_type):
     from core.filament_ledger import record_job_filament
     from core.print_attempts import sqlalchemy_runner
@@ -406,6 +408,27 @@ def test_nonmeasuring_creation_has_no_measurement(inventory, sync):
     sync(report(remain=80), printer=2)
     assert rows(inventory, 'SELECT remaining_weight_g,remaining_measured_g,remaining_measured_at,remaining_measured_printer_id FROM spools') == [(None,None,None,None)]
     assert rows(inventory, 'SELECT low_stock_threshold_g FROM spools') == [(50,)]
+
+
+def test_p2s_untagged_tray_does_not_measure_spool(inventory, sync):
+    seed(inventory)
+    with inventory.begin() as c:
+        c.execute(text("UPDATE printers SET machine_type='N7' WHERE id=1"))
+    sync(report(tag_uid='', tray_uuid='', remain=22))
+    assert rows(inventory, 'SELECT assigned_spool_id FROM filament_slots') == [(None,)]
+    assert rows(inventory, 'SELECT remaining_weight_g,remaining_measured_g FROM spools') == [(1000,None)]
+
+
+# H3C readings disagreed with H2D measurements of the same rolls and are still under review.
+@pytest.mark.parametrize('model,machine_type', [('H3C', None), ('display name', 'N10')])
+def test_h3c_matches_tag_without_writing_weight(inventory, sync, model, machine_type):
+    seed(inventory, sealed=False, tag='1111111111111111')
+    with inventory.begin() as c:
+        c.execute(text('UPDATE printers SET model=:model,machine_type=:machine WHERE id=1'),
+                  dict(model=model, machine=machine_type))
+    sync(report(remain=22), h3c=True)
+    assert rows(inventory, 'SELECT assigned_spool_id FROM filament_slots') == [(56,)]
+    assert rows(inventory, 'SELECT remaining_weight_g,remaining_measured_g,remaining_measured_at,remaining_measured_printer_id FROM spools') == [(1000,None,None,None)]
 
 
 def test_known_first_sight_is_identified_not_bound(inventory, sync):

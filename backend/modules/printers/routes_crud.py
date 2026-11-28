@@ -4,7 +4,6 @@ from core.printer_maintenance import enrich_maintenance
 from modules.inventory.services import enrich_catalogue_slots
 from core.printer_live_values import enrich_live_values
 from core.printer_display_facts import enrich_printer_facts, printer_status_query
-
 from modules.inventory.services import assign_slot
 
 from datetime import datetime, timezone
@@ -39,7 +38,7 @@ from modules.printers.slot_feed_policy import POLICY_FIELDS, policy_change, refu
 from modules.printers.schemas import (
     PrinterCreate, PrinterUpdate, PrinterResponse, FilamentSlotUpdate, FilamentSlotResponse,
 )
-from modules.printers.support_levels import enrich_response_opt_ins
+from modules.printers.support_levels import enrich_response_opt_ins, printer_type_for_write
 from modules.printers.ledger_display import enrich_printers, ensure_local_filaments
 from modules.printers.route_utils import (
     TestConnectionRequest, _check_ssrf_blocklist, _validate_camera_url, camera_url_has_credentials,
@@ -47,8 +46,6 @@ from modules.printers.route_utils import (
 
 log = logging.getLogger("odin.api")
 router = APIRouter()
-
-# Printers CRUD
 
 @router.get("/printers", response_model=List[PrinterResponse], tags=["Printers"])
 def list_printers(
@@ -257,6 +254,8 @@ def update_printer(
     require_org_write(current_user, printer.org_id, "printer")
 
     update_data = updates.model_dump(exclude_unset=True)
+    if 'api_type' in update_data:
+        update_data['api_type'] = printer_type_for_write(update_data['api_type'], current=printer.api_type)
     rack = prepare_rack_slot_count(printer, update_data)
     if 'slot_count' in update_data and update_data['slot_count'] != printer.slot_count:
         ensure_local_filaments(printer_id)
