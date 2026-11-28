@@ -55,7 +55,6 @@ UNSUPPORTED_REFUSAL = (f"{UNSUPPORTED_NOT_ENABLED}: ODIN has no support for this
 
 CC2_DISPATCH_REFUSAL = 'printer_dispatch_unsupported: Sending jobs is not available for this printer type yet.'
 CC2_CONTROL_REFUSAL = 'printer_control_unsupported: This control is not available for this printer type yet.'
-CC2_OPT_IN = 'experimental_not_enabled: A platform administrator must turn on Experimental controls for this printer.'
 
 # Experimental types that only monitor: job sending and every control are not built for them yet, so
 # the per-printer opt-in means nothing and is never read for them. Pause and stop are refused too
@@ -230,10 +229,8 @@ def dispatch_refusal(db, printer_id, api_type) -> Optional[str]:
 def control_refusal(db, printer_id, api_type, action) -> Optional[str]:
     """Refusal for a control route: Experimental and Unsupported types as experimental_refusal; a
     gated Supported type only for an action whose capability is gated (never pause or stop)."""
-    if normalize(api_type) == 'elegoo_cc2':
-        if action not in ('pause', 'resume', 'stop'):
-            return CC2_CONTROL_REFUSAL
-        return None if experimental_enabled(db, printer_id, api_type) else CC2_OPT_IN
+    if normalize(api_type) == 'elegoo_cc2' and action not in ('pause', 'resume', 'stop'):
+        return CC2_CONTROL_REFUSAL
     refusal = experimental_refusal(db, printer_id, api_type)
     if refusal is not None or ACTION_CAPABILITY.get(action) not in gated_capabilities(api_type):
         return refusal
@@ -258,10 +255,8 @@ def command_refusal(printer, action=None) -> Optional[str]:
         return reason
     api_type = getattr(printer, 'api_type', None)
     level = support_level(api_type)
-    if normalize(api_type) == 'elegoo_cc2':
-        if action not in (None, 'pause_print', 'stop_print', 'cancel_print', 'resume_print'):
-            return CC2_CONTROL_REFUSAL
-        return None if printer_opt_in(printer) else CC2_OPT_IN
+    if normalize(api_type) == 'elegoo_cc2' and action not in (None, 'pause_print', 'stop_print', 'cancel_print', 'resume_print'):
+        return CC2_CONTROL_REFUSAL
     if level == UNSUPPORTED:
         return UNSUPPORTED_REFUSAL
     if level == EXPERIMENTAL and is_monitor_only(api_type):
