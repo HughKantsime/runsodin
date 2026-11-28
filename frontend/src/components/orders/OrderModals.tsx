@@ -5,8 +5,7 @@ import {getCurrentUser} from '../../permissions'
 import { useState } from 'react'
 import { Plus, Truck } from 'lucide-react'
 import { Modal } from '../ui'
-
-const PLATFORMS = ['etsy', 'amazon', 'ebay', 'direct', 'wholesale', 'show_ship_later', 'other']
+import { ORDER_PLATFORMS, orderPlatformLabel, orderStatusLabel } from '../../utils/orderLabels'
 
 export function CreateOrderModal({ isOpen, onClose, onSubmit, formData, setFormData, items, setItems, productList }: { isOpen: boolean; onClose: () => void; onSubmit: (e: React.FormEvent) => void; formData: any; setFormData: (d: any) => void; items: any[]; setItems: (items: any[]) => void; productList: any[] }) {
   const money = useMoney()
@@ -53,8 +52,8 @@ export function CreateOrderModal({ isOpen, onClose, onSubmit, formData, setFormD
               onChange={(e) => setFormData({ ...formData, platform: e.target.value })}
               className="w-full rounded-md px-3 py-2 bg-[var(--brand-content-bg)] border border-[var(--brand-card-border)] text-[var(--brand-text)] text-sm"
             >
-              {PLATFORMS.map(p => (
-                <option key={p} value={p}>{p.charAt(0).toUpperCase() + p.slice(1)}</option>
+              {ORDER_PLATFORMS.map(p => (
+                <option key={p} value={p}>{orderPlatformLabel(p)}</option>
               ))}
             </select>
           </div>
@@ -221,7 +220,7 @@ export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, o
         {/* Status & Actions */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
           <span className={`px-3 py-1 rounded-md text-sm ${STATUS_CLASSES[order.status] || 'bg-[var(--brand-card-border)] text-[var(--brand-text-secondary)]'}`}>
-            {order.status?.replace('_', ' ')}
+            {orderStatusLabel(order.status)}
           </span>
           <div className="flex gap-2">
             {canDo('orders.edit') && order.status === 'pending' && (
@@ -260,7 +259,7 @@ export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, o
 
         {/* Customer Info */}
         <div className="grid grid-cols-2 gap-4 text-sm">
-          <div><span className="text-[var(--brand-muted)]">Platform:</span> <span className="text-[var(--brand-text)]">{order.platform || '-'}</span></div>
+          <div><span className="text-[var(--brand-muted)]">Platform:</span> <span className="text-[var(--brand-text)]">{order.platform ? orderPlatformLabel(order.platform) : '-'}</span></div>
           <div><span className="text-[var(--brand-muted)]">Customer:</span> <span className="text-[var(--brand-text)]">{order.customer_name || '-'}</span></div>
         </div>
 
@@ -426,6 +425,11 @@ export function ShippingModal({ isOpen, order, shippingForm, setShippingForm, on
 export function EditOrderModal({ isOpen, order, onClose, onSubmit, editFormData, setEditFormData, editItems, setEditItems, productList }: { isOpen: boolean; order: any; onClose: () => void; onSubmit: (e: React.FormEvent) => void; editFormData: any; setEditFormData: (fn: any) => void; editItems: any[]; setEditItems: (items: any[]) => void; productList: any[] }) {
   if (!isOpen || !order) return null
 
+  const unsetPlatform = !order.platform?.trim()
+  const platforms = !unsetPlatform && !ORDER_PLATFORMS.includes(order.platform)
+    ? [...ORDER_PLATFORMS, order.platform]
+    : ORDER_PLATFORMS
+
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={`Edit Order ${order.order_number || `#${order.id}`}`} size="xl" mobileSheet={false}>
       <form onSubmit={onSubmit} className="space-y-4">
@@ -436,9 +440,10 @@ export function EditOrderModal({ isOpen, order, onClose, onSubmit, editFormData,
           </div>
           <div>
             <label className="block text-sm font-medium mb-1 text-[var(--brand-text)]">Platform</label>
-            <select value={editFormData.platform} onChange={(e) => setEditFormData(d => ({ ...d, platform: e.target.value }))} className="w-full rounded-md px-3 py-2 bg-[var(--brand-content-bg)] border border-[var(--brand-card-border)] text-[var(--brand-text)] text-sm">
-              {PLATFORMS.map(p => (
-                <option key={p} value={p}>{p.charAt(0).toUpperCase() + p.slice(1)}</option>
+            <select value={editFormData.platform ?? ''} onChange={(e) => setEditFormData(d => ({ ...d, platform: e.target.value || order.platform }))} className="w-full rounded-md px-3 py-2 bg-[var(--brand-content-bg)] border border-[var(--brand-card-border)] text-[var(--brand-text)] text-sm">
+              {unsetPlatform && <option value={order.platform ?? ''}>Not set</option>}
+              {platforms.map(p => (
+                <option key={p} value={p}>{orderPlatformLabel(p)}</option>
               ))}
             </select>
           </div>

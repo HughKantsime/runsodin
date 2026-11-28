@@ -117,11 +117,14 @@ def installed_nozzles(packet, *, dual=False, include_rack=False, observed_at=Non
 
 def display_nozzles(rows, rack):
     """Keep the undecoded rack status in storage only."""
-    objects = (row for row in rows or [] if isinstance(row, dict) and row)
+    if not isinstance(rows, list):
+        return []
+    objects = (row for row in rows if isinstance(row, dict) and row)
     if not rack:
         return [row for row in objects if row.get('side') != 'rack']
     return sorted(({k: v for k, v in row.items() if k != 'stat'}
-                   for row in objects if row.get('side') == 'rack' and row.get('position') is not None), key=lambda row: row['position'])
+                   for row in objects if row.get('side') == 'rack' and type(row.get('position')) is int),
+                  key=lambda row: row['position'])
 
 
 def compare_nozzles(requirements, installed):

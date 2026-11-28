@@ -104,3 +104,52 @@ def test_caller_audit_failure_rolls_back_spool_registry_history_and_purchase(pur
     with pytest.raises(RuntimeError,match='Owned purchase audit refusal'):
         client.post('/api/spools',headers=auth(),json={'filament_id':80,'purchase_evidence':basis()})
     assert {name:review_db.execute(text('SELECT count(*) FROM '+name)).scalar_one() for name in tables}==before
+
+
+def test_org_owned_spool_and_unassigned_operator_reach_404_with_rolled_back_price(purchase_api):
+    """B129 part 3: keep coverage of the 404 purchase-evidence/rollback path after B73's 403 on shared spools."""
+    client, auth, _, _ = purchase_api
+    # Organization-owned spool: foreign org gets 404 on purchase-evidence and PATCH, preserving notes and price.
+    own = create(client, auth(), notes='Own notes', price=15, purchase_evidence=basis(price='15'))
+    assert client.get(f'/api/spools/{own}/purchase-evidence', headers=auth('foreign')).status_code == 404
+    for change in (
+        {'notes': 'foreign rollback', 'price': 21},
+        {'purchase_evidence': basis(price='21'), 'expected_purchase_revision': 1},
+    ):
+        response = client.patch(f'/api/spools/{own}', headers=auth('foreign'), json=change)
+        assert response.status_code == 404
+    assert read(client, auth(), own)['revision'] == 1
+    own_row = client.get(f'/api/spools/{own}', headers=auth()).json()
+    assert own_row['notes'] == 'Own notes' and own_row['price'] == 15
+
+    # Unassigned operator on a global/shared spool bypasses B73's 403 and hits require_financial_owner's 404 path.
+    shared = create(client, auth('platform'), notes='Global notes', price=20, purchase_evidence=basis(price='20'))
+    assert read(client, auth('unassigned'), shared) == {'state': 'unavailable', 'can_write': False}
+    for change in (
+        {'notes': 'should rollback', 'price': 21},
+        {'purchase_evidence': basis(price='21'), 'expected_purchase_revision': 1},
+    ):
+        response = client.patch(f'/api/spools/{shared}', headers=auth('unassigned'), json=change)
+        assert response.status_code == 404
+    assert read(client, auth('platform'), shared)['revision'] == 1
+    shared_row = client.get(f'/api/spools/{shared}', headers=auth('platform')).json()
+    assert shared_row['notes'] == 'Global notes' and shared_row['price'] == 20
+
+
+def test_org_member_with_spool_edit_but_no_financial_write_cannot_change_price_or_notes(purchase_api, review_db):
+    from core.models import SystemConfig
+
+    client, auth, _, _ = purchase_api
+    # For a valid org-owned spool, require_org_write already limits this path to an
+    # owning member or platform admin. Either satisfies ownership after the financial role check.
+    spool_id = create(client, auth(), price=15, notes='Original notes', purchase_evidence=basis(price='15'))
+    review_db.add(SystemConfig(key='rbac_permissions', value={'action_access': {'spools.edit': ['admin', 'viewer']}}))
+    review_db.commit()
+
+    response = client.patch(f'/api/spools/{spool_id}', headers=auth('student'),
+                            json={'price': 21, 'notes': 'Refused edit'})
+    assert response.status_code == 403
+    assert response.json()['detail'] == 'Spool purchase write permission required'
+    stored = client.get(f'/api/spools/{spool_id}', headers=auth()).json()
+    assert (stored['price'], stored['notes']) == (15, 'Original notes')
+    assert read(client, auth(), spool_id)['revision'] == 1

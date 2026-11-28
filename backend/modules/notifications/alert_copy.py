@@ -59,6 +59,7 @@ def humanize(db, alert_type, title, message, printer_id, job_id, metadata=None):
     candidates = list(job_names(db, job_id))
     candidates.extend([meta.get('job_name'), meta.get('filename')])
     # Only an active observation is relevant to resource-only errors/pauses.
+    active = None
     if job_id is None and printer_id is not None:
         active = db.execute(text("SELECT j.item_name,f.project_name,f.original_filename,p.job_name,p.filename "
                                  "FROM print_jobs p LEFT JOIN jobs j ON j.id=p.scheduled_job_id "
@@ -67,6 +68,16 @@ def humanize(db, alert_type, title, message, printer_id, job_id, metadata=None):
                                  "ORDER BY p.id DESC LIMIT 1"), {'id': printer_id}).first()
         if active:
             candidates.extend(active)
+    has_active_print = (
+        active is not None
+        or any(isinstance(v, str) and v.strip() for v in (meta.get('job_name'), meta.get('filename')))
+    )
+    if kind == 'printer_error' and job_id is not None:
+        has_active_print = db.execute(text(
+            "SELECT 1 FROM print_jobs WHERE scheduled_job_id=:job_id "
+            "AND printer_id=COALESCE(:printer_id, printer_id) "
+            "AND status IN ('running','printing','paused') LIMIT 1"
+        ), {'job_id': job_id, 'printer_id': printer_id}).first() is not None
     # Legacy terminal callbacks carry the observed name in their title.
     if ': ' in title and kind.startswith('print_'):
         candidates.append(title.split(': ', 1)[1].split(' (', 1)[0])
@@ -83,7 +94,10 @@ def humanize(db, alert_type, title, message, printer_id, job_id, metadata=None):
     happened = {'print_complete': 'finished', 'print_failed': 'failed', 'print_cancelled': 'was cancelled',
                 'print_paused': 'paused before printing' if meta.get('before_printing') else 'paused',
                 'printer_error': 'needs attention'}[kind]
-    title = f'{nickname}: {name} {happened}'[:200]
+    if kind == 'printer_error' and not has_active_print:
+        title = f'{nickname} {happened}'[:200]
+    else:
+        title = f'{nickname}: {name} {happened}'[:200]
     action = {'print_complete': 'Check the print and clear the bed when it is safe.',
               'print_failed': 'Check the printer and filament before retrying.',
               'print_cancelled': 'Clear the bed when it is safe, then requeue the print if needed.',

@@ -278,8 +278,10 @@ def _deliver_email(db, user_id, title, message, severity):
     
     emoji_map = {"critical": "\U0001f534", "warning": "\U0001f7e1", "info": "\U0001f7e2"}
     emoji = emoji_map.get(severity, "")
-    
-    subject = f"[O.D.I.N.] {emoji} {title}"
+
+    from core.branding_name import email_brand_name
+    brand_name = email_brand_name(db)
+    subject = f"[{brand_name}] {emoji} {title}"
     body = f"""{title}
 
 {message or ''}

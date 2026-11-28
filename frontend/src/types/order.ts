@@ -151,7 +151,7 @@ export interface OrderCreate {
 
 export interface OrderUpdate {
   order_number?: string;
-  platform?: string;
+  platform?: string | null;
   customer_name?: string;
   customer_email?: string;
   status?: OrderStatus;

@@ -23,7 +23,8 @@ REDACTED = "[REDACTED]"
 
 _SECRET_PARAMS = ("token", "access_token", "api_key", "apikey", "key", "ws_token", "oidc_code", "code", "state",
                   "nonce", "password", "pwd", "passwd", "access_code", "refresh_token", "id_token", "client_secret",
-                  "private_key", "sign", "deviceId", "devicecrt", "devicepk")
+                  "private_key", "sign", "sig", "signature", "secret", "auth", "webhook_secret",
+                  "deviceId", "devicecrt", "devicepk")
 # Credential-bearing query parameters, in a URL or a logged request line.
 _QUERY_SECRET = re.compile(r"(?i)([?&](?:" + "|".join(_SECRET_PARAMS) + r")=)[^&\s\"'#]+")
 # The same parameters URL-encoded inside another value (?next=%2Fcb%3Fcode%3D...):
@@ -73,9 +74,14 @@ _HTTP_REQUEST_URL = re.compile(
     r"([^\s/?#\"'<>@]++)[/?#][^\s\"']*+"
 )
 _TELEGRAM_BOT_PATH = re.compile(r"(?i)(?<![\w.-])(api\.telegram\.org(?::[0-9]++)?/(?:file/)?bot)[^/\s?#\"'<>]+")
+_PROVIDER_WEBHOOK_URL = re.compile(
+    r"(?i)(https?://hooks\.slack(?:-gov)?\.com/(?:services|workflows|triggers)/|"
+    r"https?://[a-z0-9.-]+\.logic\.azure\.com(?::[0-9]++)?/workflows/)[^\s\"'<>]++"
+)
+# Generic hook paths also occur in ordinary URLs. Handle their query credentials
+# separately with _QUERY_SECRET so unrelated parameters remain readable.
 _WEBHOOK_PATH = re.compile(
-    r"(?i)(https?://hooks\.slack(?:-gov)?\.com/services/|"
-    r"https?://[^\s/?#\"'<>]+/(?:[^\s/?#\"'<>]+/)*?(?:web)?hooks?/)[^\s?#\"'<>]+"
+    r"(?i)(https?://[^\s/?#\"'<>]++/(?:[^\s/?#\"'<>]++/)*?(?:incoming-)?(?:web)?hooks?(?:b2)?/)[^\s?#\"'<>]++"
 )
 
 
@@ -86,6 +92,7 @@ def redact_text(value: str) -> str:
     value = _ANYCUBIC_UPLOAD.sub(lambda m: m.group(1) + REDACTED, value)
     value = _HTTP_REQUEST_URL.sub(r"\1\2/" + REDACTED, value)
     value = _TELEGRAM_BOT_PATH.sub(lambda m: m.group(1) + REDACTED, value)
+    value = _PROVIDER_WEBHOOK_URL.sub(lambda m: m.group(1) + REDACTED, value)
     value = _WEBHOOK_PATH.sub(lambda m: m.group(1) + REDACTED, value)
     value = _RELAY_PATH_TOKEN.sub(lambda m: m.group(1) + REDACTED, value)
     value = _UNIFI_PATH_TOKEN.sub(lambda m: m.group(1) + REDACTED, value)

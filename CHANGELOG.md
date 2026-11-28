@@ -4,6 +4,18 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Updated the contact email address in the accessibility conformance report (VPAT) and Vigil AI disclaimer to support@runsodin.com.
+- Notification, digest, scheduled report, welcome, and password-reset emails now use the configured branding application name when branding is enabled; installs without custom branding keep O.D.I.N.
+- Order platforms and order statuses now display readable labels across the web app (for example, eBay, Show ship later, and In progress) while keeping stored and API values unchanged.
+
+### Fixed
+
+- When a Bambu Lab H3C job is refused for a missing filament mapping, the next-step guidance now asks you to choose a filament position instead of a slot.
+- Printer error alerts raised while no print is running now name the printer instead of titling the alert with "print".
+- Kept additional webhook addresses (including Slack workflow and trigger URLs, and webhook query secrets) out of log output, including in helper worker processes, and handled malformed stored nozzle lists without breaking nozzle updates or display.
+
 ## [2.8.0] - 2026-11-26
 
 

@@ -5,13 +5,16 @@ from core.db_compat import sql
 from core.print_outcomes import JOB_FAILED_SQL, JOB_STOPPED_SQL, JOB_DID_NOT_COMPLETE_SQL
 from modules.reporting.chargeback_sql import ARCHIVE_GRAMS_BY_JOB_SQL
 
-def _wrap_report_html(title, content):
+def _wrap_report_html(title, content, *, app_name=None):
     """Wrap report content in branded email template."""
+    from core.branding_name import DEFAULT_APP_NAME, email_brand_name
+    brand_name = email_brand_name(app_name=app_name) if app_name is not None else DEFAULT_APP_NAME
+    footer_brand = "O.D.I.N. (Orchestrated Dispatch &amp; Inventory Network)" if brand_name == DEFAULT_APP_NAME else escape(brand_name)
     return f"""
     <div style="font-family: system-ui, sans-serif; background: #1a1917; color: #e5e4e1; padding: 24px; border-radius: 8px;">
         <h2 style="margin: 0 0 16px; color: #fbbf24;">📊 {title}</h2>
         {content}
-        <p style="color: #555; margin-top: 20px; font-size: 11px;">— O.D.I.N. (Orchestrated Dispatch &amp; Inventory Network)</p>
+        <p style="color: #555; margin-top: 20px; font-size: 11px;">— {footer_brand}</p>
     </div>
     """
 
@@ -53,7 +56,8 @@ def generate_fleet_utilization(session, filters):
         </tr>
     </table>
     """
-    return _wrap_report_html("Fleet Utilization Report", content)
+    from core.branding_name import email_brand_name
+    return _wrap_report_html("Fleet Utilization Report", content, app_name=email_brand_name(session))
 
 
 def generate_job_summary(session, filters):
@@ -86,7 +90,8 @@ def generate_job_summary(session, filters):
         <tbody>{table_rows}</tbody>
     </table>
     """
-    return _wrap_report_html("Job Summary Report", content)
+    from core.branding_name import email_brand_name
+    return _wrap_report_html("Job Summary Report", content, app_name=email_brand_name(session))
 
 
 def generate_filament_consumption(session, filters):
@@ -119,7 +124,8 @@ def generate_filament_consumption(session, filters):
         <tbody>{table_rows if table_rows else '<tr><td style="padding: 8px; color: #666;" colspan="2">No usage recorded</td></tr>'}</tbody>
     </table>
     """
-    return _wrap_report_html("Filament Consumption Report", content)
+    from core.branding_name import email_brand_name
+    return _wrap_report_html("Filament Consumption Report", content, app_name=email_brand_name(session))
 
 
 def generate_failure_analysis(session, filters):
@@ -188,7 +194,8 @@ def generate_failure_analysis(session, filters):
         <tbody>{fail_rows_html if fail_rows_html else '<tr><td style="padding: 8px; color: #666;" colspan="2">No failures</td></tr>'}</tbody>
     </table>
     """
-    return _wrap_report_html("Failure Analysis Report", content)
+    from core.branding_name import email_brand_name
+    return _wrap_report_html("Failure Analysis Report", content, app_name=email_brand_name(session))
 
 
 def generate_chargeback_summary(session, filters):
@@ -258,6 +265,7 @@ def generate_chargeback_summary(session, filters):
         <tbody>{table_rows if table_rows else '<tr><td style="padding: 8px; color: #666;" colspan="5">No chargebacks</td></tr>'}</tbody>
     </table>
     """
-    return _wrap_report_html("Chargeback Summary Report", content)
+    from core.branding_name import email_brand_name
+    return _wrap_report_html("Chargeback Summary Report", content, app_name=email_brand_name(session))
 
 

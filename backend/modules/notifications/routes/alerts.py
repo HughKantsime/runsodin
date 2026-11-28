@@ -553,9 +553,11 @@ async def send_test_email(
     if not current_user.get("email"):
         raise HTTPException(status_code=400, detail="Your account has no email address")
 
+    from core.branding_name import email_brand_name
+    brand_name = email_brand_name(db)
     _deliver_email(
         db, current_user["id"],
-        "Test Alert \u2014 O.D.I.N.",
+        f"Test Alert \u2014 {brand_name}",
         "This is a test notification. If you received this, SMTP is configured correctly.",
         "info"
     )

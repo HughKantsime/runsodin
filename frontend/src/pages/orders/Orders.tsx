@@ -12,6 +12,7 @@ import ConfirmModal from '../../components/shared/ConfirmModal'
 import { CreateOrderModal, OrderDetailModal, ShippingModal, EditOrderModal } from '../../components/orders/OrderModals'
 import OrderTable from '../../components/orders/OrderTable'
 import { PageHeader, Button, SearchInput, StatCard, EmptyState } from '../../components/ui'
+import { ORDER_STATUSES, orderStatusLabel } from '../../utils/orderLabels'
 
 const STATUS_CLASSES = {
   pending: 'bg-status-pending/20 text-status-pending',
@@ -77,7 +78,7 @@ export default function Orders() {
   const editRequest = useRef(0)
   const closeEdit = () => { editRequest.current += 1; setEditingOrder(null) }
   useEffect(() => () => { editRequest.current += 1 }, [])
-  const [editFormData, setEditFormData] = useState<Partial<Record<'customer_name' | 'customer_email' | 'platform' | 'order_number' | 'notes' | 'tracking_number', string> & Record<'revenue' | 'platform_fees' | 'payment_fees' | 'shipping_charged', string | number>>>({})
+  const [editFormData, setEditFormData] = useState<Partial<Record<'customer_name' | 'customer_email' | 'order_number' | 'notes' | 'tracking_number', string> & { platform: string | null } & Record<'revenue' | 'platform_fees' | 'payment_fees' | 'shipping_charged', string | number>>>({})
   const [editItems, setEditItems] = useState([])
   const [searchQuery, setSearchQuery] = useState('')
   const [confirmAction, setConfirmAction] = useState(null)
@@ -163,7 +164,7 @@ export default function Orders() {
       setEditFormData({
         customer_name: full.customer_name ?? '',
         customer_email: full.customer_email ?? '',
-        platform: full.platform ?? 'etsy',
+        platform: full.platform,
         order_number: full.order_number ?? '',
         notes: full.notes ?? '',
         tracking_number: full.tracking_number ?? '',
@@ -302,12 +303,9 @@ export default function Orders() {
           className="rounded-md px-3 py-2 bg-[var(--brand-content-bg)] border border-[var(--brand-card-border)] text-[var(--brand-text)] text-sm"
         >
           <option value="">All Statuses</option>
-          <option value="pending">Pending</option>
-          <option value="in_progress">In Progress</option>
-          <option value="partial">Partial</option>
-          <option value="fulfilled">Fulfilled</option>
-          <option value="shipped">Shipped</option>
-          <option value="cancelled">Cancelled</option>
+          {ORDER_STATUSES.map(status => (
+            <option key={status} value={status}>{orderStatusLabel(status)}</option>
+          ))}
         </select>
         {canDo('orders.create') && (
           <Button variant="primary" icon={Plus} onClick={openCreateModal}>

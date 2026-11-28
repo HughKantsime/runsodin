@@ -4,6 +4,7 @@ import { Eye, Pencil, Trash2, Play, Truck, Ban } from 'lucide-react'
 import { canDo } from '../../permissions'
 import { Button, StatusBadge } from '../ui'
 import { parseServerDate } from '../../utils/shared'
+import { orderPlatformLabel, orderStatusLabel } from '../../utils/orderLabels'
 
 export default function OrderTable({ orders, STATUS_CLASSES, onDetail, onEdit, onSchedule, onShip, onCancel, onDelete }: { orders: any[]; STATUS_CLASSES: Record<string, string>; onDetail: (order: any) => void; onEdit: (order: any) => void; onSchedule: (id: number) => void; onShip: (order: any) => void; onCancel: (order: any) => void; onDelete: (id: number) => void }) {
   const money = useMoney()
@@ -20,10 +21,10 @@ export default function OrderTable({ orders, STATUS_CLASSES, onDetail, onEdit, o
               >
                 {order.order_number || `#${order.id}`}
               </button>
-              <StatusBadge status={order.status} />
+              <StatusBadge status={order.status} label={orderStatusLabel(order.status)} />
             </div>
             <div className="text-sm space-y-1 text-[var(--brand-muted)] mb-3">
-              <div>Platform: {order.platform || '-'}</div>
+              <div>Platform: {order.platform ? orderPlatformLabel(order.platform) : '-'}</div>
               <div>Customer: {order.customer_name || '-'}</div>
               <div>Items: {order.item_count || 0}</div>
               <div>Revenue: <span className="font-mono">{order.revenue != null ? money(order.revenue) : '-'}</span></div>
@@ -76,10 +77,10 @@ export default function OrderTable({ orders, STATUS_CLASSES, onDetail, onEdit, o
               <td className="px-4 py-3 text-[var(--brand-muted)] text-sm">
                 {order.created_at ? parseServerDate(order.created_at).toLocaleDateString() : '-'}
               </td>
-              <td className="px-4 py-3 capitalize text-[var(--brand-text-secondary)]">{order.platform || '-'}</td>
+              <td className="px-4 py-3 text-[var(--brand-text-secondary)]">{order.platform ? orderPlatformLabel(order.platform) : '-'}</td>
               <td className="px-4 py-3 text-[var(--brand-text-secondary)]">{order.customer_name || '-'}</td>
               <td className="px-4 py-3">
-                <StatusBadge status={order.status} />
+                <StatusBadge status={order.status} label={orderStatusLabel(order.status)} />
               </td>
               <td className="px-4 py-3 text-[var(--brand-text-secondary)]">{order.item_count || 0}</td>
               <td className="px-4 py-3 text-[var(--brand-text)] font-mono">{order.revenue != null ? money(order.revenue) : '-'}</td>

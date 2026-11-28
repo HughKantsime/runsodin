@@ -113,6 +113,8 @@ class AMSSessionController:
 
 def _network_worker(channel,config,key,owner,slots,incarnation,deadline,*,allow_unreported=False,nozzle_dual=None):
     import logging
+    from core.log_redaction import install_log_redaction
+    install_log_redaction()
     logging.disable(logging.CRITICAL)
     adapter=None;snapshot=None;error='AMS acquisition unavailable'
     try:

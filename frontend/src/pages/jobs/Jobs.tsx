@@ -48,7 +48,7 @@ export default function Jobs() {
   const queryClient = useQueryClient()
   const {
     createJob, updateJob, startJob, completeJob, cancelJob, failJob,
-    deleteJob, repeatJob, dispatchJob, dispatchFencedIds, approveJobMut, rejectJobMut, resubmitJobMut,
+    deleteJob, repeatJob, dispatchJob, dispatchingId, dispatchFencedIds, approveJobMut, rejectJobMut, resubmitJobMut,
   } = useJobMutations()
 
   const runScheduler = useMutation({
@@ -346,8 +346,11 @@ export default function Jobs() {
     else if (action === 'complete') completeJob.mutate(jobId)
     else if (action === 'cancel') cancelJob.mutate(jobId)
     else if (action === 'delete') deleteJob.mutate(jobId)
-    else if (action === 'dispatch') dispatchJob.mutate(jobId)
-    else if (action === 'bulkDelete') bulkAction.mutate({ action: 'delete' })
+    else if (action === 'dispatch') {
+      const job = showRackPreview && detail.data?.id === jobId && detail.data.printer_id === dispatchTarget?.printer_id
+        ? detail.data : dispatchTarget
+      dispatchJob.mutate(job ? { ...job, printer: dispatchPrinter ?? job.printer } : jobId)
+    } else if (action === 'bulkDelete') bulkAction.mutate({ action: 'delete' })
     setConfirmAction(null)
   }
 
@@ -524,7 +527,7 @@ export default function Jobs() {
             allSelected={selectableIds.length > 0 && selectableIds.every(id => selectedJobs.has(id))}
             onAction={handleAction}
             dispatchFencedIds={dispatchFencedIds}
-            dispatchingId={dispatchJob.isPending ? dispatchJob.variables : null}
+            dispatchingId={dispatchingId}
             correctionPrincipal={recentPrincipal}
             printers={printersData || []}
             extraJob={deepExtra}
@@ -547,7 +550,7 @@ export default function Jobs() {
               {deepExtra && (
                 <JobRow key={`deep-${deepExtra.id}`} job={deepExtra} highlight correctionPrincipal={recentPrincipal} onAction={handleAction} isSelected={selectedJobs.has(deepExtra.id)} onToggleSelect={toggleJobSelect}
                   pinnedPrinterName={deepExtra.pinned_printer_id != null ? (printersData || []).find(p => p.id === deepExtra.pinned_printer_id)?.name : undefined}
-                  dispatchFenced={dispatchFencedIds?.has(deepExtra.id)} isDispatching={dispatchJob.isPending && dispatchJob.variables === deepExtra.id} />
+                  dispatchFenced={dispatchFencedIds?.has(deepExtra.id)} isDispatching={dispatchingId === deepExtra.id} />
               )}
               {isLoading ? (
                 <tr><td colSpan={9} className="px-4 py-8 text-center text-[var(--brand-text-muted)] text-sm"><PageState kind="loading" className="flex items-center justify-center gap-2"><RefreshCw size={14} className="animate-spin" />Loading...</PageState></td></tr>
@@ -558,7 +561,7 @@ export default function Jobs() {
                 </td></tr>
               ) : (
                 filteredJobs.map(job => (
-                  <JobRow key={job.id} job={job} pinnedPrinterName={job.pinned_printer_id != null ? (printersData || []).find(p => p.id === job.pinned_printer_id)?.name : undefined} correctionPrincipal={recentPrincipal} onAction={handleAction} isSelected={selectedJobs.has(job.id)} highlight={job.id === deepLinkId} onToggleSelect={toggleJobSelect} dispatchFenced={dispatchFencedIds?.has(job.id)} isDispatching={dispatchJob.isPending && dispatchJob.variables === job.id}
+                  <JobRow key={job.id} job={job} pinnedPrinterName={job.pinned_printer_id != null ? (printersData || []).find(p => p.id === job.pinned_printer_id)?.name : undefined} correctionPrincipal={recentPrincipal} onAction={handleAction} isSelected={selectedJobs.has(job.id)} highlight={job.id === deepLinkId} onToggleSelect={toggleJobSelect} dispatchFenced={dispatchFencedIds?.has(job.id)} isDispatching={dispatchingId === job.id}
                     // Drag only in queue order: positions written from another sort would be meaningless.
                     dragProps={canDo('jobs.edit') && sortField === 'queue' && serverOrder === 'queue' && (job.status === 'pending' || job.status === 'scheduled') ? {
                       draggable: true,

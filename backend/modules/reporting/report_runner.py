@@ -200,7 +200,8 @@ def process_due_reports(session):
                     from modules.organizations.services import validate_program_recipients
                     validate_program_recipients(session, filters, recipients)
                 html = generator(session, filters)
-                subject = f"O.D.I.N. Report: {name}"
+                from core.branding_name import email_brand_name
+                subject = f"{email_brand_name(session)} Report: {name}"
                 sent = 0
                 for recip in recipients:
                     if report_type == 'program_report':
@@ -588,7 +589,8 @@ def run_report(schedule: dict) -> None:
                 raise RuntimeError('Program report schedule is inactive')
             validate_program_recipients(session, filters, recipients)
         html = generator(session, filters)
-        subject = f"O.D.I.N. Report: {schedule.get('name', 'Report')}"
+        from core.branding_name import email_brand_name
+        subject = f"{email_brand_name(session)} Report: {schedule.get('name', 'Report')}"
         sent = 0
         for recip in recipients:
             if report_type == 'program_report':

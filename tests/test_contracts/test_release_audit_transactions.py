@@ -67,3 +67,27 @@ def test_moonraker_finish_requires_each_caller_commit(after_commit):
     assert sources[path].count(boundary) == 1
     sources[path] = sources[path].replace(boundary, f'db.flush()\n{after_commit}')
     assert not caller_owned_audit_is_atomic(key, sources)
+
+
+@pytest.mark.parametrize('mutated_call', [
+    '        return settle(db, archive_id, body, user)\n        db.commit()',
+    '        if True:\n            return settle(db, archive_id, body, user)\n        db.commit()',
+    *[f'        {header}:\n            result = settle(db, archive_id, body, user)\n'
+      '            return result\n        db.commit()'
+      for header in ('if ready', 'while ready', 'for item in items', 'async for item in items',
+                     'with context', 'async with context')],
+    '        try:\n            result = settle(db, archive_id, body, user)\n'
+    '            return result\n        finally:\n            pass\n        db.commit()',
+], ids=['direct-return-before-commit', 'branch-return-before-commit', 'if', 'while', 'for',
+        'async-for', 'with', 'async-with', 'try'])
+def test_unreachable_commit_after_return_does_not_satisfy_audit_census(mutated_call):
+    """B129 part 2: audit-commit census stops scanning at return so unreachable commits fail."""
+    key = ('modules/archives/filament_settlement.py', 'settle')
+    route = 'modules/archives/routes/filament_settlement.py'
+    sources = sources_for(key)
+    original = '        result = settle(db, archive_id, body, user)\n        db.commit()'
+    assert original in sources[route]
+    if 'async ' in mutated_call:
+        sources[route] = sources[route].replace('def settle_filament(', 'async def settle_filament(')
+    sources[route] = sources[route].replace(original, mutated_call, 1)
+    assert not caller_owned_audit_is_atomic(key, sources)

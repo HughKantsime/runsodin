@@ -439,3 +439,58 @@ def test_printer_list_ignores_retired_bambu_opt_ins_and_reads_store_only_for_gat
     opt_in(graph, enabled=False)
     graph.refresh(config)
     assert config.value == {'ams_ht:10': legacy}
+
+
+def test_printer_list_statement_count_constant_for_2_vs_20_bambu_printers(graph):
+    """B89: GET /api/printers reads opt-in settings at most once per request, never per printer."""
+    from sqlalchemy import event
+    from modules.printers.routes_crud import list_printers
+    from modules.printers.schemas import PrinterResponse
+
+    graph.execute(text(
+        "UPDATE printers SET api_type='bambu',org_id=1,shared=FALSE,tags='[]',"
+        "timelapse_enabled=FALSE,slot_count=4 WHERE id IN (9,10)"
+    ))
+    graph.commit()
+
+    def count_statements():
+        statements = []
+
+        def listener(conn, cursor, statement, parameters, context, executemany):
+            statements.append(statement)
+
+        engine = graph.get_bind()
+        event.listen(engine, 'before_cursor_execute', listener)
+        try:
+            views = [PrinterResponse.model_validate(row) for row in list_printers(current_user=USER, db=graph)]
+        finally:
+            event.remove(engine, 'before_cursor_execute', listener)
+        return views, statements
+
+    views_2, stmts_2 = count_statements()
+    assert len(views_2) == 2
+
+    for idx in range(100, 118):
+        graph.execute(text(
+            "INSERT INTO printers(id,name,api_type,org_id,shared,is_active,tags,"
+            "timelapse_enabled,slot_count,created_at,updated_at) "
+            "VALUES(:id,:name,'bambu',1,FALSE,TRUE,'[]',FALSE,4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+        ), {'id': idx, 'name': f'Bambu-{idx}'})
+    graph.commit()
+
+    views_20, stmts_20 = count_statements()
+    assert len(views_20) == 20
+    assert len(stmts_20) == len(stmts_2) == 18
+    assert all(not v.experimental_actions_enabled for v in views_20)
+
+    # Request-scoped read for gated types: a setting change shows on the next request without process cache.
+    graph.execute(text("UPDATE printers SET api_type='elegoo' WHERE id IN (9, 10)"))
+    graph.commit()
+    views_gated_off, stmts_gated_off = count_statements()
+    assert len(stmts_gated_off) == len(stmts_2) + 1
+    assert not next(v for v in views_gated_off if v.id == 9).experimental_actions_enabled
+    opt_in(graph, 9)
+    views_gated_on, stmts_gated_on = count_statements()
+    assert len(stmts_gated_on) == len(stmts_2) + 1
+    assert next(v for v in views_gated_on if v.id == 9).experimental_actions_enabled
+    assert not next(v for v in views_gated_on if v.id == 10).experimental_actions_enabled

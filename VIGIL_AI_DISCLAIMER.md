@@ -7,7 +7,7 @@
 
 **JLLS Holdings LLC, d/b/a SubLab 3DP** ("SubLab 3DP," "Sublab 3DP," "Company," "we," "us," or "our")
 **Principal:** Shane Smith
-**Contact:** sublab3dp@gmail.com
+**Contact:** support@runsodin.com
 
 ---
 
@@ -210,7 +210,7 @@ For questions about Vigil AI safety, to report a safety concern, or to provide f
 
 **JLLS Holdings LLC, d/b/a SubLab 3DP**
 Shane Smith, Principal
-Email: sublab3dp@gmail.com
+Email: support@runsodin.com
 
 ---
 

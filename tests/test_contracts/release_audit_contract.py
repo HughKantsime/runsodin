@@ -131,10 +131,13 @@ def caller_owned_audit_is_atomic(key, sources):
                 return False
             node = call
             committed = False
+            exited = False
             while node in parents:
                 parent = parents[node]
-                if key[0] == BIOMETRIC and isinstance(parent, ast.Return):
-                    return False
+                if isinstance(parent, (ast.Return, ast.Raise)):
+                    if key[0] == BIOMETRIC:
+                        return False
+                    exited = True
                 if key[0] in (RECOVERY, STARTUP) and isinstance(parent, ast.With):
                     # Both bind the session and enter its transaction in the same with.
                     if (len(parent.items) == 2 and isinstance(parent.items[0].optional_vars, ast.Name)
@@ -142,8 +145,9 @@ def caller_owned_audit_is_atomic(key, sources):
                             and ast.unparse(parent.items[1].context_expr) == 'db.begin()'
                             and not _calls(parent, 'db.commit') and not _calls(parent, 'db.rollback')):
                         committed = True
-                if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Module,
-                                       ast.If, ast.Try, ast.ExceptHandler, ast.With, ast.For)):
+                if not exited and isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Module,
+                                                      ast.If, ast.Try, ast.TryStar, ast.ExceptHandler,
+                                                      ast.With, ast.AsyncWith, ast.For, ast.AsyncFor, ast.While)):
                     for field in ('body', 'orelse', 'finalbody'):
                         block = getattr(parent, field, [])
                         if node not in block:

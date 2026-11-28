@@ -182,7 +182,7 @@ def get_queued_alerts_for_digest() -> list:
         return []
 
 
-def format_digest_html(alerts: list) -> str:
+def format_digest_html(alerts: list, *, app_name: str | None = None) -> str:
     """Format alerts into a digest email HTML body."""
     if not alerts:
         return ""
@@ -216,9 +216,14 @@ def format_digest_html(alerts: list) -> str:
 
     summary = ", ".join(summary_parts)
 
+    from core.branding_name import DEFAULT_APP_NAME, email_brand_name
+    brand_name = email_brand_name(app_name=app_name) if app_name is not None else DEFAULT_APP_NAME
+    header_brand = html.escape(brand_name)
+    footer_brand = "O.D.I.N. (Orchestrated Dispatch & Inventory Network)" if brand_name == DEFAULT_APP_NAME else header_brand
+
     rendered = f"""
     <div style="font-family: system-ui, sans-serif; background: #1a1917; color: #e5e4e1; padding: 24px; border-radius: 8px;">
-        <h2 style="margin: 0 0 8px; color: #fbbf24;">🔔 O.D.I.N. Quiet Hours Digest</h2>
+        <h2 style="margin: 0 0 8px; color: #fbbf24;">🔔 {header_brand} Quiet Hours Digest</h2>
         <p style="color: #888; margin: 0 0 20px;">
             {len(alerts)} alert{'s' if len(alerts) != 1 else ''} during quiet hours — {summary}
         </p>
@@ -233,18 +238,20 @@ def format_digest_html(alerts: list) -> str:
             <tbody>{rows}</tbody>
         </table>
         {"<p style='color: #888; margin-top: 12px; font-size: 12px;'>Showing first 50 of " + str(len(alerts)) + " alerts</p>" if len(alerts) > 50 else ""}
-        <p style="color: #555; margin-top: 20px; font-size: 11px;">— O.D.I.N. (Orchestrated Dispatch & Inventory Network)</p>
+        <p style="color: #555; margin-top: 20px; font-size: 11px;">— {footer_brand}</p>
     </div>
     """
     return rendered
 
 
-def format_digest_text(alerts: list) -> str:
+def format_digest_text(alerts: list, *, app_name: str | None = None) -> str:
     """Format alerts into plain text digest."""
     if not alerts:
         return ""
 
-    lines = [f"O.D.I.N. Quiet Hours Digest — {len(alerts)} alerts\n"]
+    from core.branding_name import DEFAULT_APP_NAME, email_brand_name
+    brand_name = email_brand_name(app_name=app_name) if app_name is not None else DEFAULT_APP_NAME
+    lines = [f"{brand_name} Quiet Hours Digest — {len(alerts)} alerts\n"]
     for a in alerts[:50]:
         lines.append(f"  [{a.get('severity', 'info').upper()}] {a.get('title', '')} ({a.get('created_at', '')[:16]})")
 
