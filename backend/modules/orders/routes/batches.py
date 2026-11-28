@@ -37,7 +37,7 @@ def overview(offset: int = Query(default=0,ge=0), user=Depends(viewer), db: Sess
 
 @router.get('/history')
 def history(offset:int=Query(default=0,ge=0,le=1000000), query:str=Query(default='',max_length=100),
-            state:str|None=Query(default=None,pattern='^(prepared|unknown|confirmed|withdrawn_baseline|in_baseline)$'),
+            state:str|None=Query(default=None,pattern='^(prepared|unknown|confirmed|settled|settled_applied|settled_not_applied|withdrawn_baseline|in_baseline)$'),
             user=Depends(viewer),db:Session=Depends(get_db)):
     from modules.orders.production_history import history as read_history
     return read_history(db,square_store.tenant(user),offset=offset,query=query.strip(),state=state)

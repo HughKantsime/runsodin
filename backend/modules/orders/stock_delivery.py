@@ -29,7 +29,7 @@ def deliver(db, owner, addition_id, *, transport, expected_destination):
         confirmed=False  # Never expose remote text or secrets to an outcome record.
     state='confirmed' if confirmed else 'unknown'
     # Preserve any confirmation recorded by read-only reconciliation.
-    db.execute(update(additions).where(additions.c.id==addition_id,additions.c.owner==owner,additions.c.state!='confirmed').values(state=state))
+    db.execute(update(additions).where(additions.c.id==addition_id,additions.c.owner==owner,additions.c.state=='unknown').values(state=state))
     db.commit()
     actual=db.execute(select(additions.c.state,additions.c.attempts).where(additions.c.id==addition_id)).one()
     return {'state':actual.state,'attempts':actual.attempts}

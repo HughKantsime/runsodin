@@ -139,23 +139,34 @@ class SquareInventoryProbe(SquareReader):
               'updated_after':(min(timestamp(c['adjustment']['occurred_at']) for c in request['changes'])-timedelta(days=1)).isoformat()}
         expected=Counter(adjustment_signature(c['adjustment']) for c in request['changes'])
         found=Counter();ids=set();cursors=set()
+        ambiguous = False
+        unreadable = 'Square returned incomplete adjustment history. Check Square again.'
         for _ in range(3):
             response=exchange(next(k for k,v in HOSTS.items() if v==self.host),self.token,
                 '/v2/inventory/changes/batch-retrieve',json.dumps(body,separators=(',',':')))
-            rows=response.get('changes',[])
-            if not isinstance(rows,list) or len(rows)>100:return False
+            rows=response.get('changes', [])
+            if not isinstance(rows,list) or len(rows)>100:raise HTTPException(502, unreadable)
             for row in rows:
-                if not isinstance(row,dict):return False
+                if not isinstance(row,dict):raise HTTPException(502, unreadable)
                 a=row.get('adjustment')
-                if not isinstance(a,dict) or a.get('reference_id')!=request['idempotency_key']:continue
-                if row.get('type')!='ADJUSTMENT' or not isinstance(a.get('id'),str) or not a['id'] or a['id'] in ids:return False
+                if row.get('type') != 'ADJUSTMENT' or not isinstance(a, dict):
+                    raise HTTPException(502, unreadable)
+                if a.get('reference_id') != request['idempotency_key']:
+                    continue
+                if not isinstance(a.get('id'), str) or not a['id']:
+                    raise HTTPException(502, unreadable)
+                if a['id'] in ids:
+                    ambiguous = True
                 ids.add(a['id'])
-                try:signature=adjustment_signature(a)
-                except (KeyError,ValueError,TypeError,InvalidOperation):return False
-                found[signature]+=1
+                try:
+                    found[adjustment_signature(a)] += 1
+                except (KeyError, ValueError, TypeError, InvalidOperation, HTTPException):
+                    raise HTTPException(502, unreadable) from None
             cursor=response.get('cursor')
-            if not cursor:return found==expected
-            if not isinstance(cursor,str) or len(cursor)>4096 or cursor in cursors:return False
+            if cursor is None or cursor == '':
+                return not ambiguous and found == expected
+            if not isinstance(cursor,str) or len(cursor)>4096 or cursor in cursors:
+                raise HTTPException(502, unreadable)
             cursors.add(cursor);body['cursor']=cursor
         return False
 

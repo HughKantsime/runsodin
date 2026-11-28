@@ -141,7 +141,7 @@ it('F12-12.7-04 census: dialog-role modal surfaces include the current shared an
     'components/printers/PlateCleared.tsx', // Plate-clear confirmation
     'components/printers/SkipObjectsDialog.tsx', // Running print object selection
   ]
-  const settlementDialogs = ['pages/archives/FilamentSettlement.tsx']
+  const settlementDialogs = ['pages/archives/FilamentSettlement.tsx', 'components/orders/SettleStockAddition.tsx']
   for (const file of [...disclosures, ...settlementDialogs]) {
     expect(C.modalUsages.filter(modal => modal.file === file)).toEqual([
       { file, line: expect.any(Number), alert: false },
@@ -155,7 +155,7 @@ it('F12-12.7-04 census: dialog-role modal surfaces include the current shared an
   expect(summary.custom_dialog_role_elements).toHaveLength(24)
   const dialogOnly = summary.custom_dialog_role_elements.filter(d => d.endsWith(' dialog')).length
   expect(dialogOnly).toBe(22)
-  expect(summary.shared_modal_call_sites - summary.shared_modal_alertdialog_call_sites + dialogOnly).toBe(66)
+  expect(summary.shared_modal_call_sites - summary.shared_modal_alertdialog_call_sites + dialogOnly).toBe(67)
   expect(summary.shared_modal_call_sites - summary.shared_modal_alertdialog_call_sites + dialogOnly).not.toBe(17)
 })
 

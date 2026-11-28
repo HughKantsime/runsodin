@@ -58,7 +58,7 @@ const ACTION_GROUPS = [
   { label: 'Education', actions: ['education.reorder', 'education.roster_manage', 'education.classes_read', 'education.classes_manage', 'education.classes_submit', 'education.classes_assess'] },
   { label: 'Traceability', actions: ['jobs.traceability', 'jobs.inspect', 'jobs.deliver', 'jobs.inspection_policy'] },
   { label: 'Users', actions: ['users.restore_superadmin'] },
-  { label: 'Sublab operations', actions: ['products.square_manage', 'products.square_send', 'products.recipes', 'products.inspections', 'products.outside_prints', 'products.operations', 'products.materials_manage', 'products.materials_preview', 'products.materials_receive', 'products.finishing', 'products.assortment', 'products.assortment_preview'] },
+  { label: 'Sublab operations', actions: ['products.square_manage', 'products.square_send', 'products.square_settle', 'products.recipes', 'products.inspections', 'products.outside_prints', 'products.operations', 'products.materials_manage', 'products.materials_preview', 'products.materials_receive', 'products.finishing', 'products.assortment', 'products.assortment_preview'] },
   { label: 'Jobs', actions: ['jobs.submit', 'jobs.create', 'jobs.edit', 'jobs.cancel', 'jobs.delete', 'jobs.start', 'jobs.complete'] },
   { label: 'Approval', actions: ['jobs.approve', 'jobs.reject', 'jobs.resubmit'] },
   { label: 'Printers', actions: ['printers.answer_restart_question', 'printers.dispatch_recovery', 'printers.add', 'printers.edit', 'printers.delete', 'printers.slots', 'printers.reorder', 'printers.plug'] },

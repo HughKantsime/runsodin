@@ -1,12 +1,14 @@
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,beforeEach,it,expect,vi} from 'vitest'
+import {canDo} from '../../permissions'
+vi.mock('../../permissions',()=>({canDo:vi.fn(),getCurrentUser:()=>({role:'admin',group_id:1})}))
 import ProductionHistory from './ProductionHistory'
 import {production, productionHistory} from '../../api/production'
-vi.mock('../../api/production',()=>({production:{state:vi.fn(),inspect:vi.fn(),recipe:vi.fn()},productionHistory:{read:vi.fn(),check:vi.fn(),send:vi.fn()}}))
+vi.mock('../../api/production',()=>({production:{state:vi.fn(),inspect:vi.fn(),recipe:vi.fn()},productionHistory:{read:vi.fn(),check:vi.fn(),send:vi.fn(),settle:vi.fn()}}))
 const receipt={id:'a'.repeat(32),recipe_id:'recipe',job_id:2,recipe_name:'Test minis',occurred_at:'2026-10-20T12:00:00Z',stock_status:'prepared',outputs:[{product_id:101,product_name:'Mini',kind:'main' as const,expected:5,accepted:4,rejected:1}]}
 const addition={id:'addition1',receipt_id:receipt.id,state:'unknown' as const,attempts:1}
 const page={receipts:[receipt],additions:[addition],next_offset:null}
-async function open(operator=true){render(<ProductionHistory operator={operator}/>);fireEvent.click(screen.getByRole('button',{name:'Inspection history and Square recovery'}));await screen.findByText('Test minis · job 2')}
+async function open(operator=true,admin=false){render(<ProductionHistory operator={operator} admin={admin}/>);fireEvent.click(screen.getByRole('button',{name:'Inspection history and Square recovery'}));await screen.findByText('Test minis · job 2')}
 beforeEach(()=>{vi.resetAllMocks();vi.mocked(productionHistory.read).mockResolvedValue(page)})
 afterEach(cleanup)
 it('stays quiet while closed',()=>{render(<ProductionHistory operator/>);expect(productionHistory.read).not.toHaveBeenCalled();expect(productionHistory.check).not.toHaveBeenCalled()})
@@ -126,4 +128,140 @@ it('shows a component search result with its count and note',async()=>{
  expect(screen.getByText('Counted by Alex')).toBeVisible()
  expect(screen.getByText('Note: Shelf C')).toBeVisible()
  expect(screen.queryByText(/No linked addition/)).not.toBeInTheDocument()
+})
+
+const manualReview = {
+ id:addition.id, state:'unknown' as const, attempts:1, readiness:'manual_review' as const, message:'Review Square history.',
+ items:[{product:'Mini',quantity:4,location:'Shop',location_id:'L1'}],settlement_available:true,
+ square_writes_enabled:false,retry_allowed:false as const,
+}
+it.each([
+ [true,true,'manual_review',true,true], [false,true,'manual_review',true,false], [true,false,'manual_review',true,false],
+ [true,true,'blocked',true,false], [true,true,'manual_review',false,false],
+] as const)('shows settlement only after an eligible check (%s, %s, %s, %s)',async(admin,allowed,readiness,available,visible)=>{
+ vi.mocked(canDo).mockReturnValue(allowed)
+ vi.mocked(productionHistory.check).mockResolvedValue({...manualReview,readiness,settlement_available:available})
+ await open(true,admin)
+ expect(screen.queryByRole('button',{name:'Settle'})).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'Check Square history'}))
+ await screen.findByText(manualReview.message)
+ expect(Boolean(screen.queryByRole('button',{name:'Settle'}))).toBe(visible)
+})
+
+it.each([
+ ['applied','Square has it','Settled: Square has it'],
+ ['not_applied','Square does not have it','Settled: not in Square; add units in Square by hand'],
+] as const)('records %s only after the administrator chooses, explains and attests',async(outcome,choice,label)=>{
+ vi.mocked(canDo).mockReturnValue(true)
+ vi.mocked(productionHistory.check).mockResolvedValue(manualReview)
+ const state=outcome==='applied'?'settled_applied':'settled_not_applied'
+ const attribution={settled_by:'Mika',settled_at:'2026-11-04T10:00:00Z'}
+ vi.mocked(productionHistory.settle).mockResolvedValue({...manualReview,...attribution,state,readiness:state,message:'Your statement was recorded.'})
+ await open(true,true)
+ fireEvent.click(screen.getByRole('button',{name:'Check Square history'}))
+ fireEvent.click(await screen.findByRole('button',{name:'Settle'}))
+ expect(screen.getByRole('dialog',{name:'Settle Square stock addition'})).toBeVisible()
+ expect(screen.getByText('4 × Mini at Shop (L1)')).toBeVisible()
+ expect(screen.getByText(/Your statement is a record, not a verification/)).toBeVisible()
+ fireEvent.click(screen.getByLabelText(choice))
+ if(outcome==='not_applied'){
+   expect(screen.getByText('Add 4 × Mini at Shop in Square yourself.')).toBeVisible()
+   expect(screen.getByText(/print-next no longer counts them as pending/i)).toBeVisible()
+ }
+ fireEvent.change(screen.getByLabelText('Note'),{target:{value:'Saw the item history'}})
+ const submit=screen.getByRole('button',{name:'Record statement'})
+ expect(submit).toBeDisabled()
+ fireEvent.click(screen.getByLabelText("I looked at this item's history in Square"))
+ fireEvent.click(submit)
+ await screen.findByText('Your statement was recorded.')
+ expect(productionHistory.settle).toHaveBeenCalledExactlyOnceWith(addition.id,{outcome,note:'Saw the item history',attested:true})
+ expect(screen.getByText(`Square: ${label} (by Mika, ${new Date(attribution.settled_at).toLocaleString()}) · attempts 1`)).toBeVisible()
+ if(outcome==='not_applied') expect(screen.getByText('Add 4 × Mini at Shop in Square yourself.')).toBeVisible()
+ expect(screen.queryByRole('button',{name:'Check Square history'})).toBeNull()
+ expect(productionHistory.send).not.toHaveBeenCalled()
+ cleanup()
+ vi.mocked(productionHistory.read).mockResolvedValue({...page,additions:[{...addition,...attribution,state}]})
+ await open()
+ fireEvent.change(screen.getByLabelText('Square addition status'),{target:{value:'settled'}})
+ fireEvent.click(screen.getByRole('button',{name:'Search or reload history'}))
+ await waitFor(()=>expect(productionHistory.read).toHaveBeenLastCalledWith(0,'','settled'))
+ expect(screen.getByText(`Square: ${label} (by Mika, ${new Date(attribution.settled_at).toLocaleString()}) · attempts 1`)).toBeVisible()
+ expect(screen.queryByRole('button',{name:'Settle'})).toBeNull()
+})
+
+it('shows a refused settlement and reloads when the new check confirmed it',async()=>{
+ vi.mocked(canDo).mockReturnValue(true)
+ vi.mocked(productionHistory.check).mockResolvedValue(manualReview)
+ vi.mocked(productionHistory.settle).mockRejectedValue(new Error('Square now confirms this addition. Nothing to settle.'))
+ await open(true,true)
+ fireEvent.click(screen.getByRole('button',{name:'Check Square history'}))
+ fireEvent.click(await screen.findByRole('button',{name:'Settle'}))
+ fireEvent.click(screen.getByLabelText('Square has it'))
+ fireEvent.change(screen.getByLabelText('Note'),{target:{value:'Reviewed'}})
+ fireEvent.click(screen.getByLabelText("I looked at this item's history in Square"))
+ vi.mocked(productionHistory.read).mockResolvedValue({...page,additions:[{...addition,state:'confirmed'}]})
+ fireEvent.click(screen.getByRole('button',{name:'Record statement'}))
+ expect(await screen.findByRole('alert')).toHaveTextContent('Square now confirms this addition.')
+ expect(screen.getByText(/Square: Confirmed/)).toBeVisible()
+ expect(screen.queryByRole('button',{name:'Settle'})).toBeNull()
+})
+
+it.each(['classic','foundry','fjord'])('opens the settlement sheet at phone width in %s',async family=>{
+ vi.stubGlobal('matchMedia',(query:string)=>({matches:query==='(max-width: 639px)'}))
+ document.documentElement.dataset.themeFamily=family
+ try {
+   vi.mocked(canDo).mockReturnValue(true)
+   vi.mocked(productionHistory.check).mockResolvedValue(manualReview)
+   await open(true,true)
+   fireEvent.click(screen.getByRole('button',{name:'Check Square history'}))
+   fireEvent.click(await screen.findByRole('button',{name:'Settle'}))
+   const sheet=screen.getByRole('dialog',{name:'Settle Square stock addition'}).firstElementChild
+   expect(sheet).toHaveClass('h-full','max-w-none')
+   expect(sheet?.getAttribute('data-foundry-ui')).toBe(family==='foundry'?'modal':null)
+   fireEvent.click(screen.getByRole('button',{name:'Cancel'}))
+   expect(productionHistory.settle).not.toHaveBeenCalled()
+ } finally {
+   cleanup()
+   delete document.documentElement.dataset.themeFamily
+   vi.unstubAllGlobals()
+ }
+})
+
+it('withdraws the settlement action if a later history check fails',async()=>{
+ vi.mocked(canDo).mockReturnValue(true)
+ vi.mocked(productionHistory.check).mockResolvedValueOnce(manualReview).mockRejectedValueOnce(new Error('Square is unavailable.'))
+ await open(true,true)
+ fireEvent.click(screen.getByRole('button',{name:'Check Square history'}))
+ expect(await screen.findByRole('button',{name:'Settle'})).toBeVisible()
+ fireEvent.click(screen.getByRole('button',{name:'Check Square history'}))
+ expect(await screen.findByRole('alert')).toHaveTextContent('Square is unavailable.')
+ expect(screen.getByText(/Square: Unknown outcome/)).toBeVisible()
+ expect(screen.queryByRole('button',{name:'Settle'})).toBeNull()
+})
+
+it('refreshes under the active filter so a settled row leaves Unknown outcome',async()=>{
+ vi.mocked(canDo).mockReturnValue(true)
+ vi.mocked(productionHistory.check).mockResolvedValue(manualReview)
+ vi.mocked(productionHistory.settle).mockResolvedValue({
+   ...manualReview, settled_by:'Mika', settled_at:'2026-11-04T10:00:00Z',
+   state:'settled_not_applied', readiness:'settled_not_applied', message:'Your statement was recorded.',
+ })
+ await open(true,true)
+ fireEvent.change(screen.getByLabelText('Square addition status'),{target:{value:'unknown'}})
+ fireEvent.click(screen.getByRole('button',{name:'Search or reload history'}))
+ await waitFor(()=>{
+   expect(productionHistory.read).toHaveBeenLastCalledWith(0,'','unknown')
+   expect(screen.getByRole('button',{name:'Check Square history'})).toBeEnabled()
+ })
+ fireEvent.click(screen.getByRole('button',{name:'Check Square history'}))
+ fireEvent.click(await screen.findByRole('button',{name:'Settle'}))
+ fireEvent.click(screen.getByLabelText('Square does not have it'))
+ fireEvent.change(screen.getByLabelText('Note'),{target:{value:'Not in Square'}})
+ fireEvent.click(screen.getByLabelText("I looked at this item's history in Square"))
+ vi.mocked(productionHistory.read).mockResolvedValue({receipts:[],additions:[],next_offset:null})
+ fireEvent.click(screen.getByRole('button',{name:'Record statement'}))
+ await screen.findByText('Your statement was recorded.')
+ expect(productionHistory.read).toHaveBeenLastCalledWith(0,'','unknown')
+ expect(screen.queryByText('Test minis · job 2')).not.toBeInTheDocument()
+ expect(screen.getByText('Add 4 × Mini at Shop in Square yourself.')).toBeVisible()
 })

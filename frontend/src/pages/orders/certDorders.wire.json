@@ -680,6 +680,9 @@
     "admin",
     "operator"
    ],
+   "products.square_settle": [
+    "admin"
+   ],
    "settings.edit": [
     "admin"
    ],
