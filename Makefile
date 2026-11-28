@@ -134,7 +134,7 @@ test-edu-accessibility: ## Run compiled UI axe/keyboard/motion/target-size matri
 test-edu-browser-journey: ## Build current checkout and run actual Education browser journeys
 	$(PYTHON) ops/edu_readiness/run_browser_journey.py --run-dir $(EDU_RUN_DIR)
 
-test-phone-layout: ## Run 390 px phone-layout gate (Classic + Foundry) against disposable app
+test-phone-layout: ## Run 390 px phone-layout gate (Classic, Foundry, Fjord) against disposable app
 	@command -v node >/dev/null 2>&1 || { echo "ERROR: node is required for test-phone-layout" >&2; exit 1; }
 	@command -v npm >/dev/null 2>&1 || { echo "ERROR: npm is required for test-phone-layout" >&2; exit 1; }
 	@py="$${ODIN_FOUNDRY_PYTHON:-$(PYTHON)}"; \
@@ -146,9 +146,9 @@ test-phone-layout: ## Run 390 px phone-layout gate (Classic + Foundry) against d
 	    echo "ERROR: frontend/node_modules/@playwright/test is missing. Install frontend dependencies or link node_modules first." >&2; \
 	    exit 1; \
 	  }; \
-	  node -e "const fs = require('node:fs'); const { chromium } = require('./frontend/node_modules/@playwright/test'); const exe = chromium.executablePath(); if (!exe || !fs.existsSync(exe)) { console.error('ERROR: Playwright Chromium browser not found at ' + (exe || '(none)') + '.'); process.exit(1); }" || exit 1; \
+	  node tests/foundry_browser/screenshots.mjs --check-browser || exit 1; \
 	  npm --prefix frontend run build && \
-	  ODIN_FOUNDRY_PYTHON="$$py" node tests/foundry_browser/screenshots.mjs --widths=390 --output="$(PHONE_LAYOUT_OUTPUT)"
+	  ODIN_FOUNDRY_PYTHON="$$py" node tests/foundry_browser/screenshots.mjs --phone-fail --widths=390 --output="$(PHONE_LAYOUT_OUTPUT)"
 
 test-edu-readiness: ## Run all deterministic EDU readiness checks (currently fail-loud on blockers)
 	@mkdir -p $(EDU_RUN_DIR)

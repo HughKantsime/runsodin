@@ -211,7 +211,7 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     } finally { await page.close() }
   })
 
-  it('classic: in-field password Show and search Clear buttons are 44px at 390px and unchanged at 800px', async () => {
+  it('classic: the password Show button fits the field at 390px and keeps its desktop size at 800px', async () => {
     document.documentElement.dataset.themeFamily = 'classic'
     vi.stubGlobal('fetch', vi.fn((url: string) => {
       let body: unknown = []
@@ -225,7 +225,6 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     try {
       mount(<main className="p-4 space-y-4">
         <NotificationsTab />
-        <SearchInput value="benchy" onChange={noop} />
       </main>)
       await screen.findByLabelText('SMTP password')
       await page.route('**/*', route => route.abort())
@@ -238,12 +237,29 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       expect(showBox.width).toBeGreaterThanOrEqual(44)
       expect(showBox.height).toBeGreaterThanOrEqual(44)
       expect(passwordBox.height).toBeGreaterThanOrEqual(44)
-      expect(showBox.top).toBeGreaterThanOrEqual(passwordBox.top - 1)
-      expect(showBox.bottom).toBeLessThanOrEqual(passwordBox.bottom + 6)
+      expect(showBox.y).toBeGreaterThanOrEqual(passwordBox.y - 1)
+      expect(showBox.y + showBox.height).toBeLessThanOrEqual(passwordBox.y + passwordBox.height + 6)
       expect(await passwordInput.evaluate(el => parseFloat(getComputedStyle(el).paddingRight))).toBeGreaterThanOrEqual(showBox.width)
 
+      await page.setViewportSize({ width: 800, height: 900 })
+      expect((await showButton.boundingBox())!.height).toBeLessThan(44)
+    } finally {
+      vi.unstubAllGlobals()
+      await page.close()
+    }
+  })
+
+  it('classic: a populated search field clears its 44px phone button and keeps its desktop size at 800px', async () => {
+    document.documentElement.dataset.themeFamily = 'classic'
+    const view = mount(<main className="p-4"><SearchInput value="benchy" onChange={noop} /></main>)
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><html data-theme-family="classic"><head><style>${css}</style></head><body>${view.container.innerHTML}</body></html>`)
+
       const clearButton = page.getByRole('button', { name: 'Clear search', exact: true })
-      const searchInput = page.getByLabel('Search')
+      const searchInput = page.getByRole('textbox', { name: 'Search', exact: true })
+      expect(await searchInput.inputValue()).toBe('benchy')
       const clearBox = (await clearButton.boundingBox())!
       const searchBox = (await searchInput.boundingBox())!
       expect(clearBox.width).toBeGreaterThanOrEqual(44)
@@ -252,15 +268,10 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       expect(await searchInput.evaluate(el => parseFloat(getComputedStyle(el).paddingRight))).toBeGreaterThanOrEqual(clearBox.width)
 
       await page.setViewportSize({ width: 800, height: 900 })
-      const desktopShow = (await showButton.boundingBox())!
       const desktopClear = (await clearButton.boundingBox())!
-      expect(desktopShow.height).toBeLessThan(44)
       expect(desktopClear.width).toBeLessThan(44)
       expect(desktopClear.height).toBeLessThan(44)
-    } finally {
-      vi.unstubAllGlobals()
-      await page.close()
-    }
+    } finally { await page.close() }
   })
 
 })

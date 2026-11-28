@@ -37,7 +37,7 @@ fixture; real authentication, rate limits, sessions and cookies still run.
 redirects and the catch-all. The runner fails before launch if the router inventory
 changes, and fails a capture if it lands on an unexpected path or lacks a Foundry
 page boundary. Each route gets Classic and Foundry captures at **1440×900, 768×900,
-390×900** (222 base captures). It also captures internal main-scroll positions,
+390×900**, plus Fjord captures at phone widths. It also captures internal main-scroll positions,
 Compact Floor/Printers, all eight additional Settings tabs, the reset-password form
 (with an invalid token, never submitted), and the New Project modal (never saved).
 Foundry routes and the project dialog get axe WCAG A/AA scans at every width.
@@ -140,8 +140,8 @@ node --test tests/foundry_browser/*.test.mjs
 
 ## Phone-width checks (viewport width 480 or less)
 
-At 390 px (the only width at or under 480), every capture runs five checks for
-**both** Classic and Foundry, on every route, scroll part, Settings tab and dialog.
+At phone widths (390 px by default), every capture runs five checks for
+Classic, Foundry and Fjord, on every route, scroll part, Settings tab and dialog.
 `collectPhoneLayout` runs in the page and only gathers rectangles and flags; the
 pure functions in `layout_checks.mjs` judge them (unit tested with plain objects):
 
@@ -157,7 +157,7 @@ pure functions in `layout_checks.mjs` judge them (unit tested with plain objects
 - `smallTapTargets`: buttons and links in the bottom nav and in row/card action
   areas (inside `tr`, `li`, `article`, `[role=row]`, `[data-card]` or a
   `[class*=card]` container; `nav`, `aside` and `header` are excluded) under 44 px
-  in either dimension. At most 20 are reported, with a selector hint.
+  in either dimension. All count toward the gate. The per-capture list samples up to 20 unmatched targets. Failure messages include every unmatched target.
 
 Findings go to `phoneLayout` (per capture) and `phoneSummary` (totals per theme) in
 `report.json`, and a line is printed at the end. They **fail the run by default**

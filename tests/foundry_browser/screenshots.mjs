@@ -10,14 +10,20 @@ import path from 'node:path'
 import net from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
+import { fixturePython, launchCaptureBrowser, captureCompact, classicCaptures, recordPhoneGate } from './capture_helpers.mjs'
 import { comparePixels, volatilePass } from './pixel_compare.mjs'
-import { inspectFoundryLayout, collectPhoneLayout, judgePhoneLayout, phoneFindingCount, summarizePhoneLayout, resolvePhoneGateOptions, validatePhoneAllowlist, evaluatePhoneGate } from './layout_checks.mjs'
+import { captureViewports, inspectFoundryLayout, collectPhoneLayout, judgePhoneLayout, phoneFindingCount, summarizePhoneLayout, resolvePhoneGateOptions, validatePhoneAllowlist } from './layout_checks.mjs'
 import { comparisonMaskDefinitions, measureComparisonMasks, comparisonMaskRectangles } from './comparison_masks.mjs'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const require = createRequire(path.join(root, 'frontend/package.json'))
 const { chromium } = require('@playwright/test')
+if (process.argv.includes('--check-browser')) {
+  const browser = await launchCaptureBrowser(chromium)
+  await browser.close()
+  process.exit(0)
+}
 const AxeBuilder = require('@axe-core/playwright').default
-const python = process.env.ODIN_FOUNDRY_PYTHON || 'python3'
+const python = fixturePython(process.env.ODIN_FOUNDRY_PYTHON || 'python3')
 const output = path.resolve(process.argv.find(a => a.startsWith('--output='))?.slice(9) || path.join(root, 'artifacts/foundry-part-b'))
 const baseline = process.argv.find(a => a.startsWith('--baseline='))?.slice(11)
 const volatileFile = process.argv.find(a => a.startsWith('--volatile='))?.slice(11)
@@ -36,7 +42,6 @@ report.phoneLayout = []
 report.phoneAllowlisted = []
 report.phoneStaleAllowlist = []
 report.phoneSummary = null
-let phoneGate = null
 const children = []
 const directory = await mkdtemp(path.join(tmpdir(), 'odin-foundry-review-'))
 await mkdir(output, { recursive: true })
@@ -135,8 +140,8 @@ try {
   const seed = JSON.parse(await readFile(path.join(app.dir, 'seed.json'), 'utf8'))
   report.seed = seed
   // Freeze only Date. Timers keep running so camera failure paths and queries settle.
-  browser = await chromium.launch({ headless: true })
-  for (const theme of (process.argv.includes('--classic-only') ? ['classic'] : ['classic', 'foundry'])) for (const width of widths) {
+  browser = await launchCaptureBrowser(chromium)
+  for (const { theme, width } of captureViewports(widths, process.argv.includes('--classic-only'))) {
     const context = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-US', timezoneId: 'America/New_York', reducedMotion: 'reduce', serviceWorkers: 'block' })
     await context.route('**/*', route => {
       const u = new URL(route.request().url())
@@ -189,10 +194,8 @@ try {
           await capture(page, { route, theme, width, filename: `${name}-cameras-schedule.png` }, false)
           await page.locator('#main-content').evaluate(el => { el.scrollTop = 0 })
         }
-        if (theme === 'foundry' && width !== 390 && ['/', '/printers'].includes(route)) {
-          await page.getByRole('button', { name: 'Compact', exact: true }).click()
-          await capture(page, { route, theme, width, filename: `${name}-compact.png` })
-          await page.getByRole('button', { name: 'Comfortable', exact: true }).click()
+        if (theme === 'foundry' && ['/', '/printers'].includes(route)) {
+          await captureCompact(page, () => capture(page, { route, theme, width, filename: `${name}-compact.png` }))
         }
         if (width <= 480) {
           // Extra phone captures are marked `extra` so --baseline (Classic pixel comparison) ignores them.
@@ -251,22 +254,19 @@ try {
     }
     await context.close()
   }
-  phoneGate = evaluatePhoneGate(report.phoneLayout, phoneAllowlist, { phoneFail })
-  report.phoneLayout = phoneGate.entries
-  report.phoneAllowlisted = phoneGate.allowlisted
-  report.phoneStaleAllowlist = phoneGate.stale
-  report.failures.push(...phoneGate.failures)
+  recordPhoneGate(report, phoneAllowlist, phoneFail)
   if (baseline) {
     // Decode both PNGs through the browser canvas: compare pixels, not PNG metadata.
     const page = await browser.newPage()
     await page.addScriptTag({ content: `window.comparePixels = ${comparePixels.toString()}` })
     // Missing *and extra* scroll captures fail, even when all common PNGs match.
     const reference = JSON.parse(await readFile(path.join(baseline, 'report.json'), 'utf8'))
-    const currentNames = new Set(report.screenshots.filter(s => s.theme === 'classic' && !s.extra).map(s => s.filename))
-    for (const referenceCapture of reference.screenshots.filter(s => s.theme === 'classic' && !s.extra)) {
+    const currentClassic = classicCaptures(report.screenshots, widths)
+    const currentNames = new Set(currentClassic.map(s => s.filename))
+    for (const referenceCapture of classicCaptures(reference.screenshots, widths)) {
       if (!currentNames.has(referenceCapture.filename)) report.failures.push(`${referenceCapture.filename}: baseline capture missing from current run`)
     }
-    for (const capture of report.screenshots.filter(s => s.theme === 'classic' && !s.extra)) {
+    for (const capture of currentClassic) {
       try {
         const referenceCapture = reference.screenshots.find(s => s.filename === capture.filename)
         report.comparisonMasks.push({ filename: capture.filename, actual: capture.comparisonMasks, baseline: referenceCapture?.comparisonMasks ?? null })
@@ -312,7 +312,7 @@ try {
     if (child.exitCode === null) child.kill('SIGKILL')
   }
   await rm(directory, { recursive: true, force: true })
-  report.phoneSummary = phoneGate?.summary || { failOnFindings: phoneFail, allowlisted: 0, staleAllowlist: 0, ...summarizePhoneLayout(report.phoneLayout) }
+  report.phoneSummary ??= { failOnFindings: phoneFail, allowlisted: 0, staleAllowlist: 0, ...summarizePhoneLayout(report.phoneLayout) }
   await writeFile(path.join(output, 'report.json'), JSON.stringify(report, null, 2))
 }
 console.log(`Saved ${report.screenshots.length} screenshots; ${report.failures.length} failures. ${path.join(output, 'report.json')}`)

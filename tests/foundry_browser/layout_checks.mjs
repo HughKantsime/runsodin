@@ -116,7 +116,6 @@ export function collectPhoneLayout() {
   // excluding navigation chrome (nav, aside, header) and screen-reader-only controls.
   const actionContainer = 'tr, li, article, [role="row"], [data-card], [class*="card"]'
   for (const el of document.body.querySelectorAll('button, a[href], [role="button"]')) {
-    if (targets.length >= 500) break
     if (el.classList.contains('sr-only') || el.closest('nav, aside, header') || !el.closest(actionContainer) || !visible(el)) continue
     targets.push({ label: hint(el), area: 'action', rect: rectOf(el) })
   }
@@ -164,7 +163,6 @@ export function activeTabHidden(data) {
 export function smallTapTargets(data) {
   return data.targets
     .filter(t => t.rect.width < 44 || t.rect.height < 44)
-    .slice(0, 20)
     .map(t => ({ element: t.label, area: t.area, width: Math.round(t.rect.width), height: Math.round(t.rect.height) }))
 }
 
@@ -202,7 +200,15 @@ export function summarizePhoneLayout(entries) {
 
 export const DEFAULT_VIEWPORT_WIDTHS = [1440, 768, 390]
 const VALID_PHONE_CHECKS = new Set(PHONE_CHECKS)
-const VALID_THEMES = new Set(['classic', 'foundry'])
+const PHONE_THEMES = ['classic', 'foundry', 'fjord']
+
+export function* captureViewports(widths, classicOnly) {
+  for (const theme of classicOnly ? ['classic'] : PHONE_THEMES) {
+    for (const width of widths) {
+      if (theme !== 'fjord' || width <= 480) yield { theme, width }
+    }
+  }
+}
 
 /** Parse phone-gate and viewport-width CLI flags/env. Findings fail by default;
  *  pass --phone-report-only (or ODIN_FOUNDRY_PHONE_REPORT_ONLY=1 / ODIN_FOUNDRY_PHONE_FAIL=0)
@@ -210,8 +216,8 @@ const VALID_THEMES = new Set(['classic', 'foundry'])
  */
 export function resolvePhoneGateOptions(argv = [], env = {}) {
   const reportOnly = argv.includes('--phone-report-only')
-    || env.ODIN_FOUNDRY_PHONE_REPORT_ONLY === '1'
-    || env.ODIN_FOUNDRY_PHONE_FAIL === '0'
+    || (!argv.includes('--phone-fail') &&
+      (env.ODIN_FOUNDRY_PHONE_REPORT_ONLY === '1' || env.ODIN_FOUNDRY_PHONE_FAIL === '0'))
   const widthArg = argv.find(a => a.startsWith('--widths=') || a.startsWith('--width='))
   let widths = [...DEFAULT_VIEWPORT_WIDTHS]
   if (widthArg) {
@@ -242,7 +248,7 @@ export function validatePhoneAllowlist(entries) {
     if (entry.check !== undefined && !VALID_PHONE_CHECKS.has(entry.check)) {
       throw new Error(`Phone allowlist entry #${i} has unknown check "${entry.check}"`)
     }
-    if (entry.theme !== undefined && !VALID_THEMES.has(entry.theme)) {
+    if (entry.theme !== undefined && !PHONE_THEMES.includes(entry.theme)) {
       throw new Error(`Phone allowlist entry #${i} has unknown theme "${entry.theme}"`)
     }
   }
@@ -339,7 +345,9 @@ export function evaluatePhoneGate(phoneEntries, allowlist = [], { phoneFail = tr
     }
   }
   return {
-    entries,
+    // Keep the per-capture sample bounded after matching. Counts and failure
+    // messages use every remaining target, including those beyond the sample.
+    entries: entries.map(entry => ({ ...entry, smallTapTargets: entry.smallTapTargets.slice(0, 20) })),
     allowlisted,
     stale,
     failures,

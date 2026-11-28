@@ -154,7 +154,7 @@ test('overlapsBottomNav ignores an empty click-through layer and sticky content 
   ] })
   assert.deepEqual(overlapsBottomNav(data).map(o => o.element), ['div real bar'])
 })
-test('smallTapTargets: under 44 in either dimension, capped at 20', () => {
+test('smallTapTargets: evaluates every target under 44 in either dimension, with 20 sample targets per capture', () => {
   const targets = [
     { label: 'a ok', area: 'nav', rect: rect(0, 0, 44, 44) },
     { label: 'button narrow', area: 'nav', rect: rect(0, 0, 43, 56) },
@@ -164,7 +164,13 @@ test('smallTapTargets: under 44 in either dimension, capped at 20', () => {
   assert.deepEqual(found.map(t => t.element), ['button narrow', 'button short'])
   assert.equal(found[1].height, 32)
   const many = Array.from({ length: 30 }, (_, i) => ({ label: `button ${i}`, area: 'action', rect: rect(0, 0, 20, 20) }))
-  assert.equal(smallTapTargets(baseData({ targets: many })).length, 20)
+  const findings = judgePhoneLayout(baseData({ targets: many }))
+  assert.equal(findings.smallTapTargets.length, 30)
+  const gate = evaluatePhoneGate([phoneCapture(findings)])
+  assert.equal(gate.entries[0].count, 30)
+  assert.equal(gate.entries[0].smallTapTargets.length, 20)
+  assert.equal(gate.summary.byTheme.classic.smallTapTargets, 30)
+  assert.match(gate.failures[0], /button 29 \(20x20\)/)
 })
 test('judgePhoneLayout, counts, summaries and overlay mode', () => {
   const nav = rect(0, 844, 390, 56)
@@ -285,4 +291,35 @@ test('report-only mode records findings and stale allowlist entries without fail
   assert.equal(result.summary.withFindings, 1)
   assert.equal(result.summary.staleAllowlist, 1)
   assert.equal(applyPhoneAllowlist([phoneCapture()], staleRule).stale.length, 1)
+})
+
+test('the twenty-first small target fails after twenty allowed targets', () => {
+  const targets = Array.from({ length: 21 }, (_, i) => ({ label: `button ${i}`, area: 'action', rect: rect(0, 0, 28, 24) }))
+  const capture = phoneCapture(judgePhoneLayout(baseData({ targets })))
+  const rules = targets.slice(0, 20).map(t => ({ route: capture.route, element: t.label, reason: 'test', date: '2026-11-28' }))
+  const gate = evaluatePhoneGate([capture], rules)
+  assert.equal(gate.allowlisted.length, 20)
+  assert.equal(gate.stale.length, 0)
+  assert.equal(gate.failures.length, 1)
+  assert.match(gate.failures[0], /button 20 \(28x24\)/)
+  assert.equal(gate.summary.byTheme.classic.smallTapTargets, 1)
+})
+
+test('a Fjord exception only matches the Fjord capture', () => {
+  const target = { element: 'Show', area: 'action', width: 30, height: 32 }
+  const classic = phoneCapture({ smallTapTargets: [target] })
+  const fjord = { ...classic, theme: 'fjord', filename: 'fjord-390.png' }
+  const rule = { theme: 'fjord', route: fjord.route, element: 'Show', reason: 'test', date: '2026-11-28' }
+  const result = evaluatePhoneGate([classic, fjord], [rule])
+  assert.deepEqual(result.allowlisted.map(f => f.theme), ['fjord'])
+  assert.deepEqual(result.failures, [formatPhoneFailure(classic)])
+})
+
+test('a small row action after 500 full-size controls still reaches the gate', () => {
+  const f = fixture('<article>' + '<button>OK</button>'.repeat(500) + '<button data-width="18">Last</button></article>')
+  try {
+    const data = f.window.eval(`(${collectPhoneLayout.toString()})()`)
+    assert.equal(data.targets.length, 501)
+    assert.match(evaluatePhoneGate([phoneCapture(judgePhoneLayout(data))]).failures[0], /Last.*18x44/)
+  } finally { f.close() }
 })
