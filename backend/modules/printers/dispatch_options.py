@@ -164,10 +164,10 @@ def _mapping_error(job, mapping, *, slot_details=False, rack_sources=(), install
         if validated != mapping:
             return "Stored AMS mapping differs from file sources; no command was sent"
     except HTTPException as exc:
-        if isinstance(exc, (MappingMaterialMismatch, MappingSlotUnavailable)):
-            if slot_details:
-                return exc
-            return f'{exc.detail} (AMS slot {exc.target_slot})'
+        if isinstance(exc, MappingSlotUnavailable):
+            return exc if slot_details else str(exc.detail)
+        if isinstance(exc, MappingMaterialMismatch):
+            return exc if slot_details else f'{exc.detail} (AMS slot {exc.target_slot})'
         return str(exc.detail)
     return None
 

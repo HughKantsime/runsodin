@@ -4,6 +4,10 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- AMS mapping refusals now say what was wrong: the file's filament IDs and the numbers sent, a repeated filament, or a target outside 1 to 24.
+
 ## [2.8.0] - 2026-11-26
 
 

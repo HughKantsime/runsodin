@@ -59,11 +59,11 @@ def test_schedule_stores_pins_audits_and_exposes_read_only_suggestion(mapping_cl
 
 @pytest.mark.parametrize('kind', ['print-files', 'models'])
 @pytest.mark.parametrize('mapping,printer,message', [
-    ([{'source_slot': 0, 'target_slot': 16}], 9, 'Invalid or duplicate AMS slot'),
+    ([{'source_slot': 0, 'target_slot': 16}], 9, 'AMS slot 16 is not available on this printer'),
     ([{'source_slot': 0, 'target_slot': 1}], 9, 'Selected tray material does not match the source filament'),
     (MAPPING, None, 'AMS mapping requires a specific target printer'),
     ([], 9, 'AMS mapping must cover every source filament'),
-    ([{'source_slot': True, 'target_slot': 4}], 9, 'Invalid or duplicate AMS slot'),
+    ([{'source_slot': True, 'target_slot': 4}], 9, 'AMS mapping source_slot and target_slot must be whole numbers'),
 ])
 def test_schedule_refusals_match_reprint(mapping_client, review_db, kind, mapping, printer, message):
     before = review_db.execute(text('SELECT count(*) FROM jobs')).scalar_one()
@@ -235,8 +235,8 @@ def test_patch_round_trips_vector_with_file_id_gap(mapping_client, review_db):
     response = patch(served)
     assert response.status_code == 200, response.text
     assert response.json()['ams_mapping'] == served and _stored(review_db, job) == served
-    for value, message in (([3, 2, 2], 'Invalid or duplicate AMS slot'),
-                           ([3, -1, -1], 'Invalid or duplicate AMS slot'),
+    for value, message in (([3, 2, 2], 'AMS mapping must use -1 for unused filament ID 2'),
+                           ([3, -1, -1], 'AMS mapping must assign a tray to filament ID 3'),
                            ([3, -1], 'AMS mapping must cover every source filament'),
                            ([3, -1, 2, -1], 'AMS mapping must cover every source filament')):
         refused = patch(value)
@@ -246,11 +246,11 @@ def test_patch_round_trips_vector_with_file_id_gap(mapping_client, review_db):
 
 
 @pytest.mark.parametrize('value,status,message', [
-    ([15], 400, 'Invalid or duplicate AMS slot'),          # tray 16 has no slot fact
-    ([16], 400, 'Invalid or duplicate AMS slot'),          # beyond the 16-tray bound
-    ([4], 400, 'Invalid or duplicate AMS slot'),           # tray 5 is not loaded
-    ([-1], 400, 'Invalid or duplicate AMS slot'),          # the only source left unmapped
-    ([-2], 400, 'Invalid or duplicate AMS slot'),
+    ([15], 400, 'AMS slot 16 is not available on this printer'),          # tray 16 has no slot fact
+    ([16], 400, 'AMS slot 17 is not available on this printer'),          # beyond the 16-tray bound
+    ([4], 400, 'AMS slot 5 is not available on this printer'),            # tray 5 is not loaded
+    ([-1], 400, 'AMS mapping must assign a tray to filament ID 1'),       # the only source left unmapped
+    ([-2], 400, 'AMS mapping must assign a tray to filament ID 1'),
     ([1], 400, 'Selected tray material does not match the source filament'),
     ([3, -1], 400, 'AMS mapping must cover every source filament'),
     ([3, 3], 400, 'AMS mapping must cover every source filament'),
