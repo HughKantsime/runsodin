@@ -20,8 +20,9 @@ def flagged_mapping_reason(conn, printer_id, mapping):
     ht = {n for n in targets if 17 <= n <= 24}
     if ht:
         from core.printer_display_facts import reported_ht_slots
-        if not ht <= reported_ht_slots(conn, printer_id).keys():
-            return 'Invalid or duplicate AMS slot'
+        missing = sorted(ht - reported_ht_slots(conn, printer_id).keys())
+        if missing:
+            return f'AMS slot {missing[0]} is not reported by the printer right now'
     rows = conn.execute(text('SELECT slot_number,do_not_feed_note FROM filament_slots '
                              'WHERE printer_id=:id AND do_not_feed IS TRUE ORDER BY slot_number'),
                         {'id': printer_id}).all()

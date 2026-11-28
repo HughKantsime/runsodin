@@ -16,6 +16,7 @@ All notable changes to O.D.I.N. are documented here.
 - Printer error alerts raised while no print is running now name the printer instead of titling the alert with "print".
 - Kept additional webhook addresses (including Slack workflow and trigger URLs, and webhook query secrets) out of log output, including in helper worker processes, and handled malformed stored nozzle lists without breaking nozzle updates or display.
 - Administrators can close an uncertain Square stock addition after checking its history and record what they found without sending stock again.
+- AMS mapping refusals now say what was wrong: the file's filament IDs and the numbers sent, a repeated filament, or a target outside 1 to 24.
 
 ## [2.8.0] - 2026-11-26
 

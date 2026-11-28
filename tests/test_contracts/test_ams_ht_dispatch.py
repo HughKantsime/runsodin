@@ -92,10 +92,10 @@ def test_schedule_and_editor_accept_reported_ht_and_refuse_unknown_and_unplugged
     def patch(vector):
         return client.patch(f'/api/jobs/{job}', headers=auth(), json={'ams_mapping': vector})
     assert patch([16]).json()['ams_mapping'] == [16]
-    assert patch([17]).json()['detail'] == 'Invalid or duplicate AMS slot'
+    assert patch([17]).json()['detail'] == 'AMS slot 18 is not available on this printer'
     report_topology(review_db, 9, {'ams': []})
     assert 17 not in available()
-    assert patch([16]).json()['detail'] == 'Invalid or duplicate AMS slot'
+    assert patch([16]).json()['detail'] == 'AMS slot 17 is not available on this printer'
 
 
 @pytest.mark.parametrize('has_inventory_row', [False, True], ids=['no-row', 'stale-row'])
@@ -104,11 +104,11 @@ def test_schedule_refuses_slot_17_on_four_tray_only_printer(mapping_client, revi
     if has_inventory_row:
         review_db.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type) VALUES(9,17,'PETG')"))
     report_topology(review_db, 9, captured_ams)
-    # The later feed-policy check can return the same HTTP error.
+    # The later feed-policy check can return the same HTTP status.
     assert 17 not in mapping_materials(review_db, 9, 'bambu')
     response = schedule(mapping_client, mapping=[{'source_slot': 1, 'target_slot': 17}])
     assert response.status_code == 400
-    assert response.json()['detail'] == 'Invalid or duplicate AMS slot'
+    assert response.json()['detail'] == 'AMS slot 17 is not available on this printer'
 
 
 def test_preview_uses_reported_ht_material_and_omits_unreported_slot_17(mapping_client, review_db):
@@ -129,7 +129,7 @@ def test_kobra_s1_refuses_ht_slot_even_with_a_stale_inventory_row(mapping_client
     review_db.commit()
     response = schedule(mapping_client, mapping=[{'source_slot': 1, 'target_slot': 17}])
     assert response.status_code == 400
-    assert response.json()['detail'] == 'Invalid or duplicate AMS slot'
+    assert response.json()['detail'] == 'AMS slot 17 is not available on this printer'
 
 
 @pytest.fixture
@@ -177,11 +177,11 @@ def test_editor_round_trips_sparse_ht_and_refuses_unused_marker_on_used_source(h
     assert response.status_code == 200, response.text
     assert response.json()['ams_mapping'] == vector
     assert client.get(f'/api/jobs/{job}', headers=auth()).json()['ams_mapping'] == vector
-    assert patch([-1, 17]).json()['detail'] == 'Invalid or duplicate AMS slot'
+    assert patch([-1, 17]).json()['detail'] == 'AMS slot 18 is not available on this printer'
     set_sources([1, 2])
     response = patch(vector)
     assert response.status_code == 400
-    assert response.json()['detail'] == 'Invalid or duplicate AMS slot'
+    assert response.json()['detail'] == 'AMS mapping must assign a tray to filament ID 1'
 
 
 @pytest.mark.parametrize('material', SIX)
@@ -224,7 +224,7 @@ def mock_ht_read(monkeypatch, report, captured_ams, events, expected_slots):
     ('single_trailing_padding', 'Stored AMS mapping differs from file sources'),
     ('fresh', None), ('missing_unit', 'ams_read_failed'), ('missing_tray', 'ams_read_failed'),
     ('empty_with_preset', 'tray_material_unreported'), ('wrong_material', 'material_mismatch'), ('wrong_nozzle', 'ams_binding_mismatch'),
-    ('inventory_only', 'Invalid or duplicate AMS slot'), ('unplugged_after_upload', 'Invalid or duplicate AMS slot'),
+    ('inventory_only', 'AMS slot 17 is not reported by the printer right now'), ('unplugged_after_upload', 'AMS slot 17 is not reported by the printer right now'),
 ])
 def test_h2d_ht_dispatch_requires_fresh_tray_exact_material_nozzle(
         review_db, tmp_path, monkeypatch, captured_ams, case, reason, protocol, extra_gap):
@@ -347,7 +347,7 @@ def test_ht_duplicate_source_is_refused_even_for_held_jobs():
         validate_mapping([{'source_slot': 1, 'target_slot': 17}] * 2,
                          json.dumps([{'slot': 1, 'type': 'PC'}, {'slot': 2, 'type': 'PC'}]),
                          {17: 'PC'}, 'bambu', check_material=False)
-    assert exc.value.detail == 'Invalid or duplicate AMS slot'
+    assert exc.value.detail == 'AMS mapping source_slot 1 appears more than once.'
 
 
 @pytest.mark.parametrize('protocol', ['legacy', 'v2'])
@@ -414,7 +414,7 @@ def test_ht_queue_paths(reprint_client, review_db, captured_ams, monkeypatch, pa
         assert not sent and not events
         return
     assert response.status_code == 400, response.text
-    assert response.json()['detail'] == 'Invalid or duplicate AMS slot'
+    assert response.json()['detail'] == 'AMS slot 17 is not available on this printer'
     assert review_db.execute(text('SELECT count(*) FROM jobs')).scalar_one() == count
     if path in ('release', 'bulk_release'):
         assert review_db.execute(text('SELECT hold FROM jobs WHERE id=:id'), {'id': job}).scalar_one()
@@ -467,7 +467,7 @@ def test_ht_dispatch_entry_points(review_db, tmp_path, monkeypatch, captured_ams
         assert sent[0]['ams_mapping'] == [-1, 128]
         return
     assert not ok
-    assert 'Invalid or duplicate AMS slot' in message, message
+    assert 'AMS slot 17 is not reported by the printer right now' in message, message
     assert not sent and not events
 
 
@@ -552,7 +552,7 @@ def test_unreported_ht_at_job_start_paths(review_db, tmp_path, monkeypatch, capt
     elif path == 'wait':
         with pytest.raises(HTTPException) as exc:
             dispatch_job_to_printer(53, USER, review_db, wait=True)
-        assert exc.value.status_code == 400 and 'Invalid or duplicate AMS slot' in exc.value.detail
+        assert exc.value.status_code == 400 and 'AMS slot 17 is not reported by the printer right now' in exc.value.detail
     elif path == 'background':
         handle = dispatch_job_to_printer(53, USER, review_db)
         try:
@@ -560,7 +560,7 @@ def test_unreported_ht_at_job_start_paths(review_db, tmp_path, monkeypatch, capt
         finally:
             dispatch_background.startup()
         result = dispatch.read_dispatch_progress(review_db, handle['attempt_id'], 53)
-        assert result['phase'] == 'refused' and 'Invalid or duplicate AMS slot' in result['message']
+        assert result['phase'] == 'refused' and 'AMS slot 17 is not reported by the printer right now' in result['message']
     else:
         monkeypatch.setenv('AUTO_DISPATCH', 'true')
         select = dispatch._get_next_scheduled_job
@@ -579,5 +579,5 @@ def test_unreported_ht_at_job_start_paths(review_db, tmp_path, monkeypatch, capt
         dispatch.attempt_dispatch(59)
         assert [job for job, _ in outcomes] == ([999, 53] if path == 'automatic_fallback' else [53])
         ok, message = outcomes[-1][1]
-        assert not ok and 'Invalid or duplicate AMS slot' in message
+        assert not ok and 'AMS slot 17 is not reported by the printer right now' in message
     assert not sent and not events

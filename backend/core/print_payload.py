@@ -4,6 +4,9 @@ import zipfile
 from fastapi import HTTPException
 
 
+_MAX_SLOT_TO_DISPLAY = 1_000_000
+
+
 class MappingMaterialMismatch(HTTPException):
     """Keep the API detail stable while retaining the tray for dispatch diagnostics."""
 
@@ -15,7 +18,7 @@ class MappingMaterialMismatch(HTTPException):
 
 class MappingSlotUnavailable(HTTPException):
     def __init__(self, target_slot):
-        super().__init__(400, 'Invalid or duplicate AMS slot')
+        super().__init__(400, f'AMS slot {target_slot} is not available on this printer')
         self.target_slot = target_slot
 
 
@@ -128,21 +131,41 @@ def validate_mapping(mapping, filaments_json, slots, api_type, *, check_material
         if not isinstance(item, dict) or set(item) != {'source_slot', 'target_slot'}:
             raise HTTPException(400, 'Invalid AMS mapping entry')
         if type(item['source_slot']) is not int or type(item['target_slot']) is not int:
-            raise HTTPException(400, 'Invalid or duplicate AMS slot')
-    sources = {item['source_slot'] for item in mapping}
+            raise HTTPException(400, 'AMS mapping source_slot and target_slot must be whole numbers')
+    raw_sources = [item['source_slot'] for item in mapping]
+    sources = set(raw_sources)
     by_id = {f['slot']: f for f in filaments}
     legacy = (sources == set(range(len(filaments)))
               and all(f['slot'] == i + 1 for i, f in enumerate(filaments)))
     if sources != set(by_id) and not legacy:
-        raise HTTPException(400, 'Invalid or duplicate AMS slot')
+        if len(sources) < len(raw_sources):
+            seen = set()
+            repeated = next(s for s in raw_sources if s in seen or seen.add(s))
+            if abs(repeated) > _MAX_SLOT_TO_DISPLAY:
+                raise HTTPException(400, 'The same source_slot appears more than once in the AMS mapping.')
+            raise HTTPException(400, f'AMS mapping source_slot {repeated} appears more than once.')
+        if any(abs(source) > _MAX_SLOT_TO_DISPLAY for source in sources):
+            raise HTTPException(400, "AMS mapping source_slot must be the file's filament ID.")
+        expected = ', '.join(str(n) for n in sorted(by_id)[:24])
+        sent = ', '.join(str(n) for n in sorted(sources)[:24])
+        label = 'filament ID' if len(by_id) == 1 else 'filament IDs'
+        raise HTTPException(
+            400,
+            f"AMS mapping source_slot must be the file's filament ID. "
+            f"This file uses {label} {expected}; the mapping sent {sent}.",
+        )
     result = [-1] * max(by_id)
     for item in mapping:
         source = item['source_slot'] + (1 if legacy else 0)
         target = item['target_slot']
-        if 1 <= target <= 24 and target not in slots:
+        if not 1 <= target <= 24:
+            if abs(target) > _MAX_SLOT_TO_DISPLAY:
+                raise HTTPException(400, 'AMS mapping target_slot must be 1 to 24')
+            raise HTTPException(400, f'AMS mapping target_slot must be 1 to 24; got {target}')
+        if target not in slots:
             raise MappingSlotUnavailable(target)
-        if not 1 <= target <= 24 or result[source - 1] != -1:
-            raise HTTPException(400, 'Invalid or duplicate AMS slot')
+        if result[source - 1] != -1:
+            raise HTTPException(400, f"AMS mapping source_slot {item['source_slot']} appears more than once.")
         if check_material:
             match = material_match(by_id[source].get('type'), canonical_loaded_material(slots[target]))
             if match is not True:

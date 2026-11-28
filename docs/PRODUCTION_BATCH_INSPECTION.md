@@ -94,12 +94,14 @@ qualification still require password sessions.
 
 ### Explicit AMS source IDs
 
-Reprint, schedule and job PATCH mappings use the file's one-based filament `slot`
-as `source_slot`, and the printer's one-based tray as `target_slot`. File filament
-4 to tray 4 is `[{"source_slot":4,"target_slot":4}]`, stored as `[-1,-1,-1,3]`.
-Unused vector positions are `-1`. Previews and suggestions use the same file IDs.
-A complete legacy positional mapping is accepted only when every file position
-is `slot - 1`; sparse or reordered files cannot use positional numbering.
-Missing, duplicate or invalid file IDs are refused. Explicit dispatch still
-requires one verified source and plate; conflicting XML, plate JSON, material
-profiles or gcode source commands refuse before any command is sent.
+Reprint, schedule and job PATCH mappings use the file's one-based filament ID
+(`slot`, as listed in the file's filaments) as `source_slot`, and the printer's
+one-based tray as `target_slot`. Filament IDs can have gaps (for example
+`1, 2, 3, 5`). File filament 4 to tray 4 is
+`[{"source_slot":4,"target_slot":4}]`, stored as `[-1,-1,-1,3]`. Unused vector
+positions are `-1`. Previews and suggestions use the same file IDs. Zero-based
+positions are accepted only for a complete mapping of a file whose filament IDs
+are `1..n` with no gap; sparse or reordered files cannot use positional
+numbering. Missing, duplicate or invalid file IDs are refused. Explicit dispatch
+still requires one verified source and plate; conflicting XML, plate JSON,
+material profiles or gcode source commands refuse before any command is sent.

@@ -89,8 +89,12 @@ def vector_entries(mapping, filaments_json):
         return mapping
     if len(mapping) != max(ids):
         raise HTTPException(400, 'AMS mapping must cover every source filament')
-    if any((slot < 0) if index + 1 in ids else (slot != -1) for index, slot in enumerate(mapping)):
-        raise HTTPException(400, 'Invalid or duplicate AMS slot')
+    for index, slot in enumerate(mapping):
+        filament_id = index + 1
+        if filament_id in ids and slot < 0:
+            raise HTTPException(400, f'AMS mapping must assign a tray to filament ID {filament_id}')
+        if filament_id not in ids and slot != -1:
+            raise HTTPException(400, f'AMS mapping must use -1 for unused filament ID {filament_id}')
     return [{'source_slot': index + 1, 'target_slot': slot + 1}
             for index, slot in enumerate(mapping) if index + 1 in ids]
 
