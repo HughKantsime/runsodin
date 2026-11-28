@@ -17,7 +17,7 @@ BLOCKED_ADDRESS = "blocked_address"    # refused by ODIN's device destination po
 CONTROL_DISABLED = "control_disabled"  # reserved: no current test path can observe it
 UNKNOWN = "unknown"
 
-REASONS = (UNREACHABLE, AUTH, NOT_THIS_TYPE, BLOCKED_ADDRESS, CONTROL_DISABLED, UNKNOWN)
+REASONS = (UNREACHABLE, AUTH, NOT_THIS_TYPE, BLOCKED_ADDRESS, CONTROL_DISABLED, 'no_free_slot', UNKNOWN)
 
 # MQTT 3.1.1 CONNACK 4/5, and paho's MQTT 5 reason codes for the same refusals.
 _MQTT_AUTH_REFUSALS = frozenset({4, 5, 134, 135})

@@ -10,12 +10,18 @@ export const SUPPORT_LEVELS: Record<string, SupportLevel> = {
   anycubic_lan: 'supported',
   octoprint: 'experimental',
   ultimaker: 'experimental',
+  elegoo_cc2: 'experimental',
 }
 
 const OCTOPRINT_WARNING = "Built from OctoPrint's public API and not yet verified on real hardware. Sending jobs and controls may not work as expected. Send printer diagnostics if something is wrong."
 const GENERIC_WARNING = 'Built from public documentation and not yet verified on real hardware. Sending jobs and controls may not work as expected. Send printer diagnostics if something is wrong.'
 
 export const CAPABILITY_COPY: Record<string, { note: string; state: (enabled: boolean) => string; label: string }> = {
+  cc2_controls: {
+    note: "Built from Elegoo's LAN protocol and community captures. Verification on a real printer is still needed.",
+    state: enabled => `Pause, resume and stop are ${enabled ? 'on' : 'off'} for this printer. Sending jobs is unavailable.`,
+    label: 'Allow pause, resume and stop (Experimental)',
+  },
   dispatch: {
     note: "Job sending (Experimental): built from Elegoo's public SDCP documentation and not yet verified on a real printer.",
     state: enabled => `Job sending is ${enabled ? 'on' : 'off'} for this printer. Monitoring, pause, resume, speed and stop are not affected.`,
@@ -42,6 +48,7 @@ export function isMonitorOnlyType(apiType?: string | null): boolean {
 
 export function experimentalWarning(apiType?: string | null): string {
   const key = (apiType ?? '').trim().toLowerCase()
+  if (key === 'elegoo_cc2') return CAPABILITY_COPY.cc2_controls.note
   if (key === 'ultimaker') return ULTIMAKER_WARNING
   return key === 'octoprint' ? OCTOPRINT_WARNING : GENERIC_WARNING
 }
@@ -69,9 +76,11 @@ export const PRINTER_TYPE_OPTIONS: PrinterTypeOption[] = [
   { value: 'elegoo', label: 'Elegoo (SDCP)' },
   { value: 'anycubic_lan', label: 'Anycubic LAN (monitor only)' },
   { value: 'octoprint', label: 'OctoPrint' },
+  { value: 'elegoo_cc2', label: 'Elegoo Centauri Carbon 2' },
   { value: 'ultimaker', label: 'Ultimaker' },
 ]
 
 export function printerTypeLabel(option: PrinterTypeOption): string {
+  if (option.value === 'elegoo_cc2') return `${option.label} (Experimental)`
   return supportLevelOfType(option.value) === 'experimental' ? `${option.label} — Experimental` : option.label
 }

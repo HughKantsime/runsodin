@@ -31,6 +31,7 @@ All notable changes to O.D.I.N. are documented here.
 - Jobs list, job details, and the Timeline now show expected finish attendance and highlight jobs that are late or tight against their due date. Both Classic and Foundry timelines shade unattended hours and include an Add a visit quick action, and the Floor header shows how many printers finish before the current or next attended window ends.
 - With automatic dispatch on (AUTO_DISPATCH), ODIN no longer starts the next job during quiet hours; it starts when quiet hours end. An install that never saved quiet hours uses the default window shown in Settings > General.
 - Running the scheduler with explicit options now keeps the saved quiet-hours time zone instead of falling back to UTC (B137).
+- Printers: Elegoo Centauri Carbon 2 can be added as an Experimental printer type (monitoring, camera, and pause, resume and stop with the per-printer opt-in). Built from Elegoo's published protocol; not yet verified on a real printer.
 
 ## [2.8.0] - 2026-11-26
 

@@ -634,6 +634,16 @@ def _send_printer_command(printer, action: str) -> bool:
     from modules.printers.support_levels import command_refusal
     # Pausing or stopping a print is always allowed (Vigil auto-pause, operator stop): refusing a
     # safety action on an Experimental printer would leave its print uncontrollable.
+    if str(printer.api_type or '').strip().lower() == 'elegoo_cc2':
+        from modules.printers.elegoo_cc2_controls import Refusal, send
+        if command_refusal(printer, action):
+            return False
+        try:
+            command = 'stop' if action == 'cancel_print' else action.removesuffix('_print')
+            send(printer.id, printer.api_host, printer.api_key, command)
+            return True
+        except Refusal:
+            return False
     if action not in _SAFETY_COMMANDS and command_refusal(printer, action):
         log.warning("Printer command %s refused: Experimental printer without opt-in", action)
         return False
@@ -662,7 +672,7 @@ def _send_printer_command(printer, action: str) -> bool:
 def _bambu_command_direct(printer, method_name: str, *args, **kwargs) -> bool:
     """Call a BambuPrinter method directly (for commands not in the generic allowlist)."""
     from modules.printers.printer_models import rack_printer_refusal
-    if rack_printer_refusal(printer):
+    if rack_printer_refusal(printer) or str(printer.api_type or '').strip().lower() == 'elegoo_cc2':
         return False
     from modules.printers.telemetry.feature_flag import is_v2_enabled
 

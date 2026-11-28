@@ -595,3 +595,50 @@ def on_progress_update(printer_id: int, progress_percent: float,
 def on_print_resumed(printer_id: int):
     from core.job_timeline import for_printer
     for_printer(printer_id, 'resumed')
+
+
+def reconcile_unconfirmed_end(printer_id, physical_job_id, *, unknown):
+    """Withhold a terminal event if the printer cannot establish this attempt's outcome."""
+    from sqlalchemy import text
+    from core.db import live_engine
+    from core.restart_questions import ENDED_UNKNOWN, now, reserved_name, save
+    tracked = _active_print_jobs.get(printer_id)
+    with live_engine.begin() as conn:
+        rows = conn.execute(text("SELECT id,job_id,filename,job_name FROM print_jobs "
+                                 "WHERE printer_id=:pid AND status='running' AND id=COALESCE(:tracked,id) LIMIT 2"),
+                            {'pid': printer_id, 'tracked': tracked}).all()
+        if len(rows) != 1:
+            if not rows and tracked is not None:
+                _active_print_jobs.pop(printer_id, None)
+            return unknown or bool(rows) or tracked is not None
+        identifier, recorded_job, filename, name = rows[0]
+        if not unknown and not (physical_job_id and recorded_job and physical_job_id != recorded_job):
+            return False
+        # Leave protected attempts to their owner. An ordinary unknown end carries
+        # no measured end time, usage, or terminal event for another print.
+        if not (reserved_name(filename) or reserved_name(name)):
+            closed = conn.execute(text(
+                "UPDATE print_jobs SET status='cancelled',ended_at=NULL,error_code=:reason "
+                "WHERE id=:id AND printer_id=:pid AND status='running' "
+                "AND NOT EXISTS (SELECT 1 FROM printer_dispatch_claims WHERE printer_id=:pid) "
+                "AND NOT EXISTS (SELECT 1 FROM dispatch_attempt_receipts WHERE observed_print_job_id=:id) "
+                "AND NOT EXISTS (SELECT 1 FROM education_submissions WHERE job_id=print_jobs.scheduled_job_id)"
+            ), {'reason': ENDED_UNKNOWN, 'pid': printer_id, 'id': identifier})
+            if closed.rowcount:
+                save(conn, f'restart_print:{identifier}', {
+                    'outcome': 'ended_unconfirmed', 'duration_verified': False, 'usage_verified': False,
+                    'reported_result': 'unknown', 'end_received_at': now()})
+    _active_print_jobs.pop(printer_id, None)
+    return True
+
+
+def remember_physical_job_id(printer_id, physical_job_id):
+    """A later status delta can supply the id that was absent at print start."""
+    from sqlalchemy import text
+    from core.db import live_engine
+    identifier = _active_print_jobs.get(printer_id)
+    if identifier is not None:
+        with live_engine.begin() as conn:
+            conn.execute(text("UPDATE print_jobs SET job_id=:uid WHERE id=:id AND printer_id=:pid "
+                              "AND status='running' AND job_id IS NULL"),
+                         {'uid': physical_job_id, 'id': identifier, 'pid': printer_id})

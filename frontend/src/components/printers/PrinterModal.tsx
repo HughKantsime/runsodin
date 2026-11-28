@@ -229,10 +229,18 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
     })
   }, [printer, formData.model])
 
+  const cc2 = formData.api_type === 'elegoo_cc2'
+  const keepCc2Credential = cc2 && printer?.api_type === 'elegoo_cc2' && !formData.serial && !formData.access_code
+
   const handleTestConnection = async () => {
     if (!formData.api_host) {
       setTestStatus('error')
       setTestMessage('Please fill in the IP address')
+      return
+    }
+    if (cc2 && !formData.serial) {
+      setTestStatus('error')
+      setTestMessage('Enter the printer serial number to test the connection.')
       return
     }
     if (formData.api_type === 'bambu' && (!formData.serial || !formData.access_code)) {
@@ -256,7 +264,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
         plug_token: formData.plug_token || null,
         api_host: formData.api_host,
         serial: formData.serial,
-        ...(formData.api_type !== 'bambu' && formData.api_type !== 'anycubic_lan' && formData.api_key_field ? { api_key: formData.api_key_field } : {}),
+        ...(!cc2 && formData.api_type !== 'bambu' && formData.api_type !== 'anycubic_lan' && formData.api_key_field ? { api_key: formData.api_key_field } : {}),
         access_code: formData.access_code
       })
 
@@ -323,11 +331,16 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
     if (plug !== undefined) submitData.plug = plug
     if (formData.api_type) submitData.api_type = formData.api_type
     if (formData.api_host) submitData.api_host = formData.api_host
+    if (cc2 && (!formData.api_host || (!keepCc2Credential && !formData.serial))) {
+      setSubmitError('Enter the printer address and serial number.')
+      return
+    }
+    if (cc2 && !keepCc2Credential) submitData.api_key = `${formData.serial}|${formData.access_code}`
     if (formData.api_type === 'bambu' && formData.serial && formData.access_code) {
       submitData.api_key = `${formData.serial}|${formData.access_code}`
     }
 
-    if (formData.api_type !== 'bambu' && formData.api_type !== 'anycubic_lan' && formData.api_key_field) {
+    if (!cc2 && formData.api_type !== 'bambu' && formData.api_type !== 'anycubic_lan' && formData.api_key_field) {
       submitData.api_key = formData.api_key_field
     }
     if (connectionUnverified && !confirmSave) {
@@ -462,6 +475,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
             const api_type = e.target.value
             setFormData(prev => ({
               ...prev, api_type,
+              ...((cc2 || api_type === 'elegoo_cc2') && { serial: '', access_code: '', api_key_field: '' }),
               slot_count: !isEditing && api_type === 'bambu' && ![1, 4, 8, 12, 16].includes(prev.slot_count)
                 ? 4 : prev.slot_count,
             }))
@@ -490,6 +504,20 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
               {formData.api_type === 'anycubic_lan' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">Enable LAN mode on the printer. IP only; credentials refresh automatically. Monitoring and ACE slots only.</p>}
               {formData.api_type === 'elegoo' && <p className="text-xs text-[var(--brand-text-muted)] mt-1">IP of your Elegoo printer — SDCP on port 3030, no auth needed</p>}
             </div>
+            {cc2 && <>
+              <div>
+                <label htmlFor="cc2-serial" className="block text-sm mb-1">Serial number</label>
+                <input id="cc2-serial" value={formData.serial} onChange={e => setFormData(prev => ({ ...prev, serial: e.target.value.trim() }))}
+                  className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2" />
+              </div>
+              <div>
+                <label htmlFor="cc2-access" className="block text-sm mb-1">Access code (optional)</label>
+                <input id="cc2-access" type="password" autoComplete="off" value={formData.access_code} onChange={e => setFormData(prev => ({ ...prev, access_code: e.target.value }))}
+                  className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2" />
+                <p className="text-xs text-[var(--brand-text-muted)] mt-1">Find the code under Settings → LAN Only. Leave it blank if the printer has no code.</p>
+                {printer?.api_type === 'elegoo_cc2' && <p className="text-xs mt-1">Leave both fields blank to keep the saved connection details.</p>}
+              </div>
+            </>}
             {formData.api_type === 'bambu' && (
             <div>
               <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Serial Number</label>

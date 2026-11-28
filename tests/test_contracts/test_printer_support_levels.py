@@ -39,7 +39,7 @@ def test_table_levels_sources_and_current_types():
     assert all(level in support_levels.LEVELS and source for level, source in support_levels.SUPPORT_TABLE.values())
     assert {t: v[0] for t, v in support_levels.SUPPORT_TABLE.items()} == {
         'bambu': 'supported', 'moonraker': 'supported', 'prusalink': 'supported',
-        'elegoo': 'supported', 'anycubic_lan': 'supported', 'octoprint': 'experimental', 'ultimaker': 'experimental'}
+        'elegoo': 'supported', 'anycubic_lan': 'supported', 'octoprint': 'experimental', 'ultimaker': 'experimental', 'elegoo_cc2': 'experimental'}
 
 
 def test_h3c_public_claim_matches_support_and_controls():

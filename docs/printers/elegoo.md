@@ -1,5 +1,7 @@
 # Elegoo (SDCP)
 
+Centauri Carbon 2 owners should use the [Experimental CC2 setup guide](elegoo-cc2.md).
+
 O.D.I.N. monitors Elegoo printers that speak SDCP (Centauri Carbon and similar FDM printers) and controls running prints. Sending jobs is **Experimental**.
 
 **Support level.** Monitoring, pause, resume, print speed and stop are Supported and work as before. Job sending is Experimental: it is built from Elegoo's public SDCP documentation and has not been verified on real hardware. It stays off until a platform administrator turns it on for that printer (`PUT /api/printers/{id}/experimental-actions`, audited). The existing controls never need the opt-in. The printer card does not yet show an Experimental badge or toggle for Elegoo; use the API.

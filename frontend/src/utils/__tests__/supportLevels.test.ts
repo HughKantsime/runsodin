@@ -44,3 +44,11 @@ it('uses the spec warning for OctoPrint and a generic one otherwise', () => {
   expect(experimentalWarning('octoprint')).toBe("Built from OctoPrint's public API and not yet verified on real hardware. Sending jobs and controls may not work as expected. Send printer diagnostics if something is wrong.")
   expect(experimentalWarning('other')).toMatch(/^Built from public documentation and not yet verified on real hardware\./)
 })
+
+it('labels CC2 Experimental and distinguishes it from Elegoo SDCP', () => {
+  const option = PRINTER_TYPE_OPTIONS.find(o => o.value === 'elegoo_cc2')!
+  expect(supportLevelOfType(option.value)).toBe('experimental')
+  expect(printerTypeLabel(option)).toBe('Elegoo Centauri Carbon 2 (Experimental)')
+  expect(isMonitorOnlyType(option.value)).toBe(false)
+  expect(supportLevelOfType('elegoo')).toBe('supported')
+})

@@ -228,6 +228,7 @@ ITAR_FILES = (
     "modules/printers/adapters/elegoo.py", "modules/printers/adapters/moonraker.py",
     "modules/printers/sdcp_websocket.py",   # Elegoo WebSocket: no redirect under ITAR mode (is_itar_mode)
     "modules/printers/adapters/prusalink.py",
+    "modules/printers/adapters/elegoo_cc2.py",
     # new in 2.2.0: enforce_request_destination before every request, then prusalink's pinned device_request
     "modules/printers/adapters/octoprint.py", "modules/printers/adapters/ultimaker.py",
     # new in 2.2.0: a discovered address is offered and probed only after is_private_destination

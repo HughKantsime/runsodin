@@ -57,6 +57,7 @@ DAEMONS = [
     "printers.monitors.prusalink_monitor",
     "printers.monitors.octoprint_monitor",
     "printers.monitors.ultimaker_monitor",
+    "printers.monitors.elegoo_cc2_monitor",
     "printers.monitors.elegoo_monitor",
     "printers.monitors.anycubic_lan_monitor",
 ]

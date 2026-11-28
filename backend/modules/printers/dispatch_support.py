@@ -14,6 +14,9 @@ def dispatch_unsupported_reason(printer, *, check_rack=True):
 
     api_type = str(field('api_type') or '').strip().casefold()
     from modules.printers.support_levels import MONITOR_ONLY, MONITOR_ONLY_DETAIL
+    if api_type == 'elegoo_cc2':
+        from modules.printers.support_levels import CC2_DISPATCH_REFUSAL
+        return CC2_DISPATCH_REFUSAL
     if api_type in MONITOR_ONLY:
         return 'printer_dispatch_unsupported: ' + MONITOR_ONLY_DETAIL
     from modules.printers.printer_models import rack_printer_refusal
