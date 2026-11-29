@@ -69,7 +69,7 @@ def _candidate_rows(run, org):
         ORDER BY s.id""", {'org': org}).fetchall()
     candidates = []
     for spool_id, line, material, brand, *facts, color_name in rows:
-        if seal_refusal(*facts, color_name) is None:
+        if seal_refusal(*facts, color_name, allow_missing_color=True) is None:
             candidates.append((spool_id, color_name, line, material, brand))
     return candidates
 

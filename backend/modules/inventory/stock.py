@@ -22,7 +22,8 @@ SEAL_FACTS = f"""s.status, s.rfid_tag, s.tray_uuid, s.location_printer_id, s.loc
     s.initial_weight_g, s.remaining_weight_g, s.color_name"""
 
 
-def seal_refusal(status, tag, tray, printer, slot, assigned, used, initial, remaining, color):
+def seal_refusal(status, tag, tray, printer, slot, assigned, used, initial, remaining, color,
+                 *, allow_missing_color=False):
     if status != 'active':
         return 'Only active spools can be marked as sealed.'
     if tag is not None:
@@ -33,7 +34,9 @@ def seal_refusal(status, tag, tray, printer, slot, assigned, used, initial, rema
         return 'This spool has a printer location.'
     if assigned:
         return 'This spool is assigned to a filament slot.'
-    if not (color or '').strip():
+    # Released spool edits can clear the name on a flagged roll. RFID onboarding
+    # can still offer that roll for manual review when the tray colour is unknown.
+    if not (color or '').strip() and not (allow_missing_color and color is None):
         return SEALED_COLOR_REQUIRED
     if used:
         return 'This spool has recorded filament use.'
