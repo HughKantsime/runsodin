@@ -33,6 +33,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Shared spool cards now explain who can edit or archive the spool when those actions are unavailable.
 - Rack positions now show externally fed filament and explain why O.D.I.N. cannot send a job to that position yet.
 
 - Clearing printer errors also clears the error saved in ODIN. For printers with an AMS HT, ODIN removes verified extra slots left by older versions and records their material and colour in the audit log.
