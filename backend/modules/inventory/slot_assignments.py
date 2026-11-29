@@ -227,8 +227,9 @@ class TelemetryInventoryMoves:
         return states
 
     def break_seal(self, conn, spool_id):
-        from modules.inventory.stock import seal_key
-        conn.execute('DELETE FROM system_config WHERE key=?', (seal_key(spool_id),))
+        from core.print_attempts import qmark_runner
+        from core.spool_seals import break_spool_seal
+        break_spool_seal(qmark_runner(conn), spool_id)
 
     def observed_departures(self, conn, printer_id, observations, incoming_ids, *, trays=None):
         import json

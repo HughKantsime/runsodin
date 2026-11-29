@@ -172,3 +172,86 @@ def test_spool_list_reads_seal_flags_in_one_query(inventory_client, review_db):
         assert response.status_code == 200, response.text
         assert {row['id']: row['sealed'] for row in response.json()} == {sealed: True, **dict.fromkeys(opened, False)}
         assert len(queries) == 1
+
+
+def test_bulk_delete_clears_only_the_deleted_spools_seal(inventory_client, review_db):
+    from modules.inventory.rfid_identity import candidate_rows
+    from modules.inventory.stock import seal_key
+    keep = shelf_spool(inventory_client)
+    removed = shelf_spool(inventory_client)
+    for spool_id in (keep, removed):
+        assert inventory_client.post(f'/api/spools/{spool_id}/seal').status_code == 200
+    assert inventory_client.delete(f'/api/spools/{removed}').json()['message'] == 'Spool archived'
+    response = inventory_client.post('/api/spools/bulk-update', json={
+        'action': 'delete', 'spool_ids': [keep, removed]})
+    assert response.json()['affected'] == 1
+    keys = review_db.execute(text("SELECT key FROM system_config WHERE key LIKE 'inventory.sealed.%'")).scalars().all()
+    assert keys == [seal_key(keep)]
+    assert shelf_spool(inventory_client) == removed
+    assert {s['id']: s['sealed'] for s in inventory_client.get('/api/spools').json()} == {keep: True, removed: False}
+    assert [r[0] for r in candidate_rows(review_db, 1)] == [keep]
+
+
+def test_new_spool_discards_an_orphan_seal(inventory_client, review_db):
+    from modules.inventory.rfid_identity import candidate_rows
+    from modules.inventory.stock import seal_key
+    next_id = shelf_spool(inventory_client) + 1
+    review_db.execute(text("INSERT INTO system_config(key,value) VALUES(:key,'true')"), {'key': seal_key(next_id)})
+    review_db.commit()
+    assert shelf_spool(inventory_client) == next_id
+    assert inventory_client.get(f'/api/spools/{next_id}').json()['sealed'] is False
+    assert candidate_rows(review_db, 1) == []
+
+
+@pytest.mark.parametrize('method,suffix,body', [
+    ('post', '/use', {'grams': 1}),
+    ('post', '/weigh', {'gross_weight_g': 1199}),
+    ('patch', '', {'remaining_weight_g': 999}),
+])
+def test_recorded_use_breaks_the_seal(inventory_client, review_db, method, suffix, body):
+    from modules.inventory.stock import seal_key
+    spool_id = shelf_spool(inventory_client, initial_weight_g=1000, spool_weight_g=200)
+    url = f'/api/spools/{spool_id}'
+    assert inventory_client.post(url + '/seal').status_code == 200
+    assert inventory_client.post(url + '/weigh', json={'gross_weight_g': 1200}).status_code == 200
+    assert inventory_client.get(url).json()['sealed'] is True
+    assert getattr(inventory_client, method)(url + suffix, json=body).status_code == 200
+    assert review_db.execute(text('SELECT weight_used_g FROM spool_usage WHERE spool_id=:id'), {'id': spool_id}).scalar_one() == 1
+    assert review_db.execute(text('SELECT key FROM system_config WHERE key=:key'), {'key': seal_key(spool_id)}).first() is None
+    assert inventory_client.get(url).json()['sealed'] is False
+
+
+def test_spool_list_exposes_organization_write_access_for_seal(inventory_client):
+    owned = shelf_spool(inventory_client)
+    actors = inventory_client.app.dependency_overrides
+    scoped_editor = actors[get_current_user]
+    actors[get_current_user] = lambda: {'id': 3, 'role': 'admin', 'group_id': None}
+    shared = shelf_spool(inventory_client)
+    actors[get_current_user] = scoped_editor
+    assert inventory_client.post(f'/api/spools/{shared}/seal').status_code == 403
+    assert {s['id']: s['org_write_allowed'] for s in inventory_client.get('/api/spools').json()} == {owned: True, shared: False}
+
+
+def test_seal_usage_lookup_is_correlated(review_db):
+    from modules.inventory.stock import SEAL_FACTS
+    plan = review_db.execute(text(f'EXPLAIN QUERY PLAN SELECT {SEAL_FACTS} FROM spools s WHERE s.id=1')).all()
+    steps = {node: detail for node, _, _, detail in plan}
+    parents = [steps[parent] for _, parent, _, detail in plan if 'spool_usage' in detail]
+    assert len(parents) == 1 and parents[0].startswith('CORRELATED SCALAR SUBQUERY')
+
+
+@pytest.mark.parametrize('change', [
+    "UPDATE spools SET status='archived' WHERE id=:id",
+    'UPDATE filament_slots SET assigned_spool_id=:id WHERE printer_id=9',
+    'INSERT INTO spool_usage(spool_id,weight_used_g) VALUES(:id,1)',
+])
+def test_ineligible_legacy_flag_is_hidden_in_reads_and_rfid(inventory_client, review_db, change):
+    from modules.inventory.rfid_identity import candidate_rows
+    spool_id = shelf_spool(inventory_client)
+    url = f'/api/spools/{spool_id}'
+    assert inventory_client.post(url + '/seal').status_code == 200
+    review_db.execute(text(change), {'id': spool_id})
+    review_db.commit()
+    assert inventory_client.get('/api/spools').json()[0]['sealed'] is False
+    assert inventory_client.get(url).json()['sealed'] is False
+    assert candidate_rows(review_db, 1) == []

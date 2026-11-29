@@ -163,7 +163,7 @@ export default function SpoolCard({ spool, onLoad, onUnload, onUse, onArchive, o
           <QrCode size={14} />
           <span className="hidden lg:inline">Label</span>
         </a>
-        {onSetSealed && canDo('spools.edit') && <Button variant="secondary" size="sm"
+        {onSetSealed && spool.org_write_allowed && canDo('spools.edit') && <Button variant="secondary" size="sm"
           onClick={() => onSetSealed({ id: spool.id, sealed: !spool.sealed })}>
           {spool.sealed ? 'Mark as opened' : 'Mark as sealed'}
         </Button>}

@@ -12,8 +12,8 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-async function showInventory(role: string, sealed: boolean) {
-  const spool = { ...fixture.spools[0], sealed }
+async function showInventory(role: string, sealed: boolean, orgWriteAllowed = true) {
+  const spool = { ...fixture.spools[0], sealed, org_write_allowed: orgWriteAllowed }
   const request = vi.fn(async (url: string, options?: RequestInit) => {
     if (url === '/api/permissions') return Response.json({ action_access: { 'spools.edit': ['operator'] } })
     if (url === '/api/spools/' + spool.id + '/seal') {
@@ -45,5 +45,10 @@ it('an editor can mark a shelf spool sealed and opened on its card', async () =>
 it('a viewer can see that a spool is sealed and has no action to change it', async () => {
   await showInventory('viewer', true)
   expect(screen.getByText('Sealed', { selector: 'p' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Mark as (opened|sealed)/ })).toBeNull()
+})
+
+it.each([true, false])('an editor cannot change the seal on a shared read-only spool (sealed=%s)', async sealed => {
+  await showInventory('operator', sealed, false)
   expect(screen.queryByRole('button', { name: /Mark as (opened|sealed)/ })).toBeNull()
 })

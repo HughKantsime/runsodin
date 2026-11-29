@@ -30,7 +30,8 @@
       "spoolman_spool_id": null,
       "is_low_stock": true,
       "catalogue_code": null,
-      "sealed": false
+      "sealed": false,
+      "org_write_allowed": true
     },
     {
       "id": 2,
@@ -61,7 +62,8 @@
       "spoolman_spool_id": null,
       "is_low_stock": false,
       "catalogue_code": null,
-      "sealed": false
+      "sealed": false,
+      "org_write_allowed": true
     },
     {
       "id": 3,
@@ -92,7 +94,8 @@
       "spoolman_spool_id": null,
       "is_low_stock": false,
       "catalogue_code": null,
-      "sealed": false
+      "sealed": false,
+      "org_write_allowed": true
     }
   ],
   "low_stock": [

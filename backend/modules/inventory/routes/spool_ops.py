@@ -20,6 +20,7 @@ from core.db import get_db
 from core.dependencies import log_audit
 from core.rbac import (check_org_access, check_org_write, get_org_scope, require_action, require_role,
                        should_filter_org, unscoped_write_detail)
+from modules.inventory.stock import break_seal
 from modules.inventory.models import Spool
 from modules.printers.models import FilamentSlot, Printer
 from core.interfaces.filament_ownership import ensure_local_filament_management
@@ -280,6 +281,8 @@ async def bulk_update_spools(body: dict, current_user: dict = Depends(require_ac
         for sid in writable_ids:
             result = db.execute(text("DELETE FROM spools WHERE id = :id AND status IN ('archived', 'empty')"),
                        {"id": sid})
+            if result.rowcount:
+                break_seal(db, sid)
             count += result.rowcount
     else:
         raise HTTPException(status_code=400, detail=f"Unknown action: {action}")

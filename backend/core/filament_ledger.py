@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Mapping, Optional
 
+from core.spool_seals import break_spool_seal
 from core.print_attempts import (PREFIX, attempt_seq, attempt_starts, bound_print_attempt, moment,
                                  filament_marker_for)
 
@@ -365,6 +366,7 @@ def _deduct(run, spool_id, grams, *, job_id, print_job_id, notes, allow_unknown_
     uid = run("INSERT INTO spool_usage (spool_id, job_id, print_job_id, weight_used_g, used_at, notes) "
         "VALUES (:spool, :job, :pj, :g, :at, :notes) RETURNING id",
         {"spool": spool_id, "job": job_id, "pj": print_job_id, "g": grams, "at": at, "notes": notes}).fetchone()[0]
+    break_spool_seal(run, spool_id)
     return {"_usage_id": uid, "_used_at": at, "spool_id": spool_id, "grams": grams, "remaining_g": max(0.0, before - grams) if before is not None else None,
             "shortfall_g": max(0.0, grams - before) if before is not None else 0, "spoolman_spool_id": row[1]}
 
@@ -700,6 +702,7 @@ def _record_balance(run, spool_id, net_weight_g, notes):
         run("INSERT INTO spool_usage (spool_id, job_id, print_job_id, weight_used_g, used_at, notes) "
             "VALUES (:spool, NULL, NULL, :g, :at, :notes)",
             {"spool": int(spool_id), "g": before - value, "at": _now(), "notes": notes})
+        break_spool_seal(run, spool_id)
     record_balance_set(run, spool_id, edited=notes == 'manual: balance edit')
     return {"spool_id": int(spool_id), "old_weight_g": before, "remaining_g": value}
 
