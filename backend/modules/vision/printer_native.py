@@ -66,6 +66,7 @@ NOT_DETECTION_CODES = frozenset({
     # Nozzle-clumping sensor: calibration, sensor faults and the pre-print probe check
     # (03008014 means different things by family).
     '030018000001000D', '030018000001000E', '03001A0000020003', '03001A0000030004',
+    '0300F00100010001', '0300F00100010002',
     '03004015', '03004037', '0300802C', '03008014',
 })
 
