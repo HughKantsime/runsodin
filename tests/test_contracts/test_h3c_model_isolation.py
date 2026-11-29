@@ -372,6 +372,57 @@ def test_invalid_rack_report_preserves_unidentified_printer(ids, present, offlin
     assert json.loads(row['installed_nozzles']) == original
 
 
+@pytest.mark.parametrize('nozzle', [
+    {'exist': 458752},
+    {'exist': 458752, 'info': []},
+    {'exist': 458752, 'info': [{'id': i} for i in (15, 16, 17)]},
+    {'exist': 458752, 'info': [None, {'id': 16}, {'id': 17}]},
+    {'info': [{'id': 0, 'diameter': 'invalid'}]},
+], ids=['omitted-info', 'empty-info', 'id-15', 'malformed-rack-row', 'invalid-fixed-reading'])
+def test_unidentified_nozzle_requires_fixed_evidence(nozzle, offline_store, v2_offline_monitor):
+    monitor, _, _ = v2_offline_monitor
+    original = json.dumps([{'extruder': 0, 'side': 'single', 'diameter': 0.4, 'present': True,
+                            'observed_at': '2026-01-01T00:00:00+00:00'}], separators=(',', ':'))
+    offline_store.execute(text('UPDATE printers SET installed_nozzles=:rows WHERE id=199'), {'rows': original})
+    offline_store.commit()
+    packet = {'device': {'nozzle': nozzle}, 'nozzle_diameter': '0.6'}
+    monitor._on_status(SimpleNamespace(raw_data={'print': packet}))
+    assert offline_store.execute(text('SELECT installed_nozzles FROM printers WHERE id=199')).scalar_one() == original
+
+
+def test_unidentified_single_nozzle_updates_from_legacy_report(offline_store, v2_offline_monitor):
+    monitor, _, _ = v2_offline_monitor
+    original = [{'extruder': 0, 'side': 'single', 'diameter': 0.4, 'present': True, 'observed_at': 'old'}]
+    offline_store.execute(text('UPDATE printers SET installed_nozzles=:rows WHERE id=199'),
+                          {'rows': json.dumps(original)})
+    offline_store.commit()
+    monitor._on_status(SimpleNamespace(raw_data={'print': {'nozzle_diameter': '0.6'}}))
+    saved, = json.loads(offline_store.execute(text('SELECT installed_nozzles FROM printers WHERE id=199')).scalar_one())
+    assert saved == {**original[0], 'diameter': 0.6, 'observed_at': saved['observed_at']}
+    assert saved['observed_at'] != 'old'
+
+
+@pytest.mark.parametrize('mask,extra_rows,update_primary', [
+    (3, [], True),
+    (458754, [{'id': 16}], False),
+], ids=['fixed-presence-mask', 'mixed-rack-report'])
+def test_unidentified_nozzle_evidence_applies_per_extruder(mask, extra_rows, update_primary,
+                                                           offline_store, v2_offline_monitor):
+    monitor, _, _ = v2_offline_monitor
+    primary = {'extruder': 0, 'side': 'right', 'present': True, 'observed_at': 'old'}
+    offline_store.execute(text('UPDATE printers SET installed_nozzles=:rows WHERE id=199'),
+                          {'rows': json.dumps([primary])})
+    offline_store.commit()
+    nozzle = {'exist': mask, 'info': [{'id': 1, 'diameter': 0.6}, *extra_rows]}
+    monitor._on_status(SimpleNamespace(raw_data={'print': {'device': {'nozzle': nozzle}}}))
+    right, left = json.loads(offline_store.execute(text('SELECT installed_nozzles FROM printers WHERE id=199')).scalar_one())
+    assert left['extruder'] == 1 and left['diameter'] == 0.6 and left['present'] is True
+    if update_primary:
+        assert right['present'] is True and right['observed_at'] != 'old'
+    else:
+        assert right == primary
+
+
 def test_h2c_rack_delta_keeps_fixed_rows_and_pending_ams(offline_store, v2_offline_monitor, monkeypatch):
     from core import db
     from modules.printers.dispatch_support import dispatch_unsupported_reason

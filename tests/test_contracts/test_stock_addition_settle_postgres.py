@@ -1,5 +1,6 @@
 """Exercise both real connector and addition locks on owned PostgreSQL."""
 import json
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from threading import Barrier
@@ -15,6 +16,7 @@ from modules.orders import square_delivery_client as wire, stock_delivery, stock
 from modules.orders.stock_settlement import settle, Settlement
 from tests.test_contracts.test_batch_acceptance import batch
 from tests.test_contracts.test_education_review_workflow import review_db
+from tests.test_contracts.test_post027_migration_033_postgres import owned_postgres_engine
 from tests.test_contracts.test_square_delivery import prepared
 from tests.test_contracts.test_square_readonly_workflow import shop
 from tests.test_contracts.test_stock_addition_settle import STATEMENT, unknown, audits
@@ -23,9 +25,16 @@ from tests.test_contracts.test_stock_addition_settle import STATEMENT, unknown, 
 @pytest.fixture
 def pg_engine():
     # These tests commit across independent connections. Each case needs its own database.
-    from tests.test_contracts.test_post027_migration_033_postgres import pg_engine as owned_postgres
-    pytest.importorskip('psycopg')
-    yield from owned_postgres.__wrapped__()
+    yield from owned_postgres_engine()
+
+
+def test_missing_postgres_driver_fails_fixture_setup(request, monkeypatch):
+    monkeypatch.setitem(sys.modules, "psycopg", None)
+    with pytest.raises(ModuleNotFoundError, match="psycopg"):
+        try:
+            request.getfixturevalue("pg_engine")
+        except pytest.skip.Exception:
+            pytest.fail("A missing required PostgreSQL driver skipped the settlement test")
 
 
 @pytest.mark.postgresql

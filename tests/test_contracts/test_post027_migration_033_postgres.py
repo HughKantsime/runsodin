@@ -2,7 +2,7 @@
 spellings of the created_at default are accepted, other defaults refused (round 6).
 
 Starts a pinned PostgreSQL container bound to 127.0.0.1 only (name prefix certfixB_),
-skips only when Docker or the PostgreSQL driver is unavailable, and always removes it.
+skips when Docker is unavailable, requires the PostgreSQL driver, and always removes the container.
 """
 import importlib
 import secrets
@@ -23,8 +23,7 @@ def _docker(*args, timeout=60):
     return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
 
 
-@pytest.fixture(scope="module")
-def pg_engine():
+def owned_postgres_engine():
     import psycopg  # noqa: F401 - the product driver (backend/requirements.txt); a missing driver fails loud
     if not shutil.which("docker") or _docker("info", timeout=20).returncode:
         pytest.skip("Docker unavailable")
@@ -50,6 +49,11 @@ def pg_engine():
         engine.dispose()
     finally:
         _docker("rm", "-f", name)
+
+
+@pytest.fixture(scope="module")
+def pg_engine():
+    yield from owned_postgres_engine()
 
 
 def _fresh(engine, ddl):

@@ -36,6 +36,22 @@ def _complete_rack_ids(mask, rows, ids, mounted):
     return ids if sum((mask >> i) & 1 for i in ids) == mask.bit_count() else set()
 
 
+def _fixed_evidence(reading, info, mask):
+    """An unidentified printer needs evidence for this extruder before it can be updated."""
+    if mask is not None and (type(mask) is not int or mask < 0):
+        return False
+    if info is not None and not isinstance(info, list):
+        return False
+    ids = {row['id'] if isinstance(row, dict) and type(row.get('id')) is int else None
+           for row in info or ()}
+    if mask is not None and mask <= 3 and ids <= {0, 1}:
+        return True  # A fixed-only presence mask covers both fixed addresses.
+    if (ids or mask is not None) and reading['extruder'] not in ids:
+        return False
+    return (reading['present'] is not None or reading['diameter'] is not None
+            or reading['wear'] is not None or bool(reading['type']))
+
+
 def observe(monitor, packet, status, runtime):
     now = runtime.time.time()
     age = getattr(status, 'report_age_seconds', None)
@@ -113,15 +129,11 @@ def observe(monitor, packet, status, runtime):
         monitor._pending_rack_filaments = readings
     dual = bambu_nozzle_count(model) == 2 or any(
         row.get('side') in ('left', 'right') for row in pending.values())
-    # Rack addresses alone cannot update a fixed extruder on an unidentified printer,
-    # even when the mask is invalid and cannot establish a rack identity either.
-    only_rack_rows = isinstance(info, list) and bool(info) and all(
-        isinstance(row, dict) and type(row.get('id')) is int and row['id'] >= 16 for row in info)
     for nozzle in installed_nozzles(packet, dual=dual, include_rack=bool(fresh and rack)):
         key = _key(nozzle)
         if nozzle['side'] == 'rack':
             pending[key] = _merge(pending.get(key, {}), nozzle)
-        elif not rack and not (identity is None and only_rack_rows):
+        elif not rack and (identity is False or _fixed_evidence(nozzle, info, mask)):
             pending[key] = nozzle
     monitor._pending_installed_nozzles = pending
     if ids and identity is None and not getattr(monitor, '_rack_rows_stored', False):
