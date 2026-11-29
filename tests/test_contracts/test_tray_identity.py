@@ -36,8 +36,9 @@ def confirm(engine, decision='same', spool_id=None, observed=None):
 
 @pytest.mark.parametrize('printer', [1, 2])
 def test_rfid_to_nonrfid_unbinds_and_hides_old_identity(inventory, sync, printer):
-    seed(inventory)
+    seed(inventory, sealed=False, tag=FIXTURES['rfid']['tag_uid'])
     sync(FIXTURES['rfid'], printer=printer)
+    assert rows(inventory, 'SELECT assigned_spool_id FROM filament_slots') == [(56,)]
     sync(FIXTURES['tagless'], printer=printer)
     assert rows(inventory, 'SELECT assigned_spool_id FROM filament_slots') == [(None,)]
     assert rows(inventory, 'SELECT location_printer_id,location_slot FROM spools') == [(None,None)]
@@ -322,10 +323,11 @@ def test_monitor_removed_evidence_departs(inventory, sync, grams):
 
 def _departure_case(inventory, sync, grams, change):
     seed(inventory, sealed=change == 'rfid_loss')
-    first = FIXTURES['rfid'] if change == 'rfid_loss' else FIXTURES['tagless']
+    first = {**FIXTURES['rfid'], 'remain': 95} if change == 'rfid_loss' else FIXTURES['tagless']
     sync(first)
     if change != 'rfid_loss':
         assign(inventory)
+    assert rows(inventory, 'SELECT assigned_spool_id FROM filament_slots') == [(56,)]
     with inventory.begin() as c:
         c.execute(text("UPDATE spools SET remaining_weight_g=:grams,status='active',storage_location='Shelf' WHERE id=56"), dict(grams=grams))
         c.execute(text("INSERT INTO system_config(key,value) VALUES('inventory.sealed.56','true')"))
