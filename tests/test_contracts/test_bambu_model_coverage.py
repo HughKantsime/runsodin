@@ -158,6 +158,13 @@ def test_ams_weight_exclusions_distinguish_evidence_from_fallback():
         assert weights[model] == UNVERIFIED(False), model
 
 
+@pytest.mark.parametrize('name,stem', [('(P2S).3mf', '(P2S)'), ('[H3C].gcode', '[H3C]'), ('(X1C).3mf', '(X1C)')])
+def test_suffix_only_upload_keeps_its_stem(name, stem):
+    from modules.models_library.upload_storage import _normalize_model_name
+
+    assert _normalize_model_name(name) == stem
+
+
 @pytest.mark.parametrize('model', sorted(set(BAMBU_MODEL_IDS.values()) | set(BAMBU_PRODUCT_NAMES.values())))
 def test_upload_variant_suffix(model):
     from modules.models_library.upload_storage import _normalize_model_name

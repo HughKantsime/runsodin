@@ -46,6 +46,28 @@ def test_suffixed_3mf_joins_the_existing_model(upload_client):
     assert variant.json()['is_new_model'] is False
 
 
+@pytest.mark.parametrize('names,expected_id', [
+    (['Bracket (P2S)'], 201),
+    (['Bracket'], 201),
+    (['Bracket', 'Bracket (P2S)'], 202),
+    (['Bracket (P2S)', 'Bracket (P2S)', 'Bracket'], 203),
+    (['Bracket', 'Bracket', 'Bracket (P2S)'], 203),
+    (['Bracket (P2S)', 'Bracket (P2S)', 'Bracket', 'Bracket'], None),
+])
+def test_suffixed_upload_prefers_unique_raw_then_unique_normalized_model(upload_client, review_db, names, expected_id):
+    client, issue, _ = upload_client
+    for model_id, name in enumerate(names, 201):
+        review_db.execute(text('INSERT INTO models(id,name,org_id) VALUES(:id,:name,1)'), {'id': model_id, 'name': name})
+    review_db.commit()
+    content = Path('tests/fixtures/release_gate/candidate-calibration-cube.3mf').read_bytes()
+    response = upload(client, issue(['write:models']), 'Bracket (P2S).3mf', content)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body['is_new_model'] is (expected_id is None)
+    if expected_id is not None:
+        assert body['model_id'] == expected_id
+
+
 @pytest.mark.parametrize('existing_org,should_warn',[(1,True),(2,False)])
 def test_duplicate_response_never_reveals_foreign_file(upload_client,review_db,existing_org,should_warn):
  client,issue,storage=upload_client

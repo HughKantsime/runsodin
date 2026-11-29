@@ -64,8 +64,8 @@ interface FormData {
   tags?: string[]
   timelapse_enabled?: boolean
   shared?: boolean
-  bed_x_mm: string
-  bed_y_mm: string
+  bed_x_mm?: string
+  bed_y_mm?: string
   api_key_field?: string
   [key: string]: any
 }
@@ -100,12 +100,11 @@ export const KNOWN_PRINTER_BEDS: Record<string, [number, number]> = {
   'voron': [300, 300],
 }
 
-// Match the stored spellings accepted by the camera relay. Only chamber
-// cameras and the H3C also accept firmware codes and normalized product names.
+// The relay accepts fewer spellings for generated cameras than for model identification.
 function bambuCameraHint(model: string) {
   const value = model.trim()
   const product = value.toUpperCase().replace(/[-_\s]+/g, ' ').trim().replace(/^BAMBU LAB /, '')
-  return bambuModels.find(row => row.cameraInputs === 'normalized'
+  return bambuModels.find(row => row.hint === 'manual' || row.cameraInputs === 'normalized'
     ? row.code === value.toUpperCase() || row.model.toUpperCase() === product
     : Array.isArray(row.cameraInputs) && row.cameraInputs.includes(value))?.hint
 }
@@ -160,8 +159,6 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
     api_host: '',
     serial: '',
     access_code: '',
-    bed_x_mm: '',
-    bed_y_mm: '',
   })
   const [plugBaseline, setPlugBaseline] = useState<PlugFields>(EMPTY_PLUG)
   const [submitError, setSubmitError] = useState<string | null>(null)
@@ -207,7 +204,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
       })
     } else {
       setVerifiedConnection(null)
-      setFormData({ name: '', nickname: '', model: '', slot_count: 4, api_type: '', api_host: '', serial: '', access_code: '', camera_url: '', plug_type: '', plug_host: '', plug_topic: '', plug_entity: '', plug_token: '', tags: [], timelapse_enabled: false, shared: false, bed_x_mm: '', bed_y_mm: '' })
+      setFormData({ name: '', nickname: '', model: '', slot_count: 4, api_type: '', api_host: '', serial: '', access_code: '', camera_url: '', plug_type: '', plug_host: '', plug_topic: '', plug_entity: '', plug_token: '', tags: [], timelapse_enabled: false, shared: false })
     }
     setPlugBaseline(EMPTY_PLUG)
     setConfirmSave(false)
@@ -230,14 +227,12 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
     return () => { cancelled = true }
   }, [printer?.id, isOpen])
 
-  useEffect(() => {
-    if (printer) return
-    setFormData(prev => {
-      if (prev.bed_x_mm !== '' || prev.bed_y_mm !== '') return prev
-      const dims = lookupBedSize(prev.model)
-      return dims ? { ...prev, bed_x_mm: String(dims[0]), bed_y_mm: String(dims[1]) } : prev
-    })
-  }, [printer, formData.model])
+  // Each axis follows the model until the user edits it, including an explicit clear.
+  const defaultBed = printer ? null : lookupBedSize(formData.model)
+  const bed = {
+    bed_x_mm: formData.bed_x_mm ?? defaultBed?.[0] ?? '',
+    bed_y_mm: formData.bed_y_mm ?? defaultBed?.[1] ?? '',
+  }
 
   const cc2 = formData.api_type === 'elegoo_cc2'
   const keepCc2Credential = cc2 && printer?.api_type === 'elegoo_cc2' && !formData.serial && !formData.access_code
@@ -333,7 +328,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
     }
 
     for (const axis of ['bed_x_mm', 'bed_y_mm'] as const) {
-      const value = formData[axis] === '' ? null : Number(formData[axis])
+      const value = bed[axis] === '' ? null : Number(bed[axis])
       if (value !== (printer?.[axis] ?? null)) submitData[axis] = value
     }
     if (!unchangedMaskedCamera && !unchangedAutoCamera && !unchangedEmptyCamera) submitData.camera_url = cameraUrl || null
@@ -472,9 +467,9 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
         <div>
           <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Bed Size (optional)</label>
           <div className="flex gap-2 items-center">
-            <input type="number" min="1" step="1" value={formData.bed_x_mm} onChange={(e) => setFormData(prev => ({ ...prev, bed_x_mm: e.target.value }))} className="flex-1 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="X mm" />
+            <input type="number" min="1" step="1" value={bed.bed_x_mm} onChange={(e) => setFormData(prev => ({ ...prev, bed_x_mm: e.target.value }))} className="flex-1 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="X mm" />
             <span className="text-[var(--brand-text-muted)] text-sm">x</span>
-            <input type="number" min="1" step="1" value={formData.bed_y_mm} onChange={(e) => setFormData(prev => ({ ...prev, bed_y_mm: e.target.value }))} className="flex-1 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="Y mm" />
+            <input type="number" min="1" step="1" value={bed.bed_y_mm} onChange={(e) => setFormData(prev => ({ ...prev, bed_y_mm: e.target.value }))} className="flex-1 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="Y mm" />
             <span className="text-[var(--brand-text-muted)] text-xs whitespace-nowrap">mm</span>
           </div>
           <p className="text-xs text-[var(--brand-text-muted)] mt-1">Used to verify file compatibility before dispatch</p>
@@ -622,8 +617,12 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
             <p className="text-xs text-[var(--brand-text-muted)] mt-1">Leave blank to auto-detect the built-in camera on P1P, P1S, A1 and A1 Mini. These cameras run at about 1 frame every 2 seconds. ODIN uses one of the printer's two camera connections.</p>
           ) : cameraHint === 'automatic' ? (
             <p className="text-xs text-[var(--brand-text-muted)] mt-1">Leave blank to use the printer’s built-in camera.</p>
-          ) : (
+          ) : cameraHint === 'manual' ? (
             <p className="text-xs text-[var(--brand-text-muted)] mt-1">To use a camera, enter its rtsp:// or rtsps:// address.</p>
+          ) : formData.api_type === 'bambu' ? (
+            <p className="text-xs text-[var(--brand-text-muted)] mt-1">To use a camera, enter its stream URL. ODIN can’t determine a built-in camera address from this model name.</p>
+          ) : (
+            <p className="text-xs text-[var(--brand-text-muted)] mt-1">MJPEG, RTSP, or HTTP snapshot URL for Vigil AI monitoring.</p>
           )}
         </div>
 

@@ -82,20 +82,27 @@ def _visible_upload_duplicate(db, file_hash, principal):
 
 
 def _own_upload_model(db, normalized_name, raw_name, org_id):
-    rows = db.execute(text(
-        "SELECT m.id FROM models m WHERE (m.name=:name OR m.name=:raw) "
+    from core.print_file_binding import job_file_id, target_printer
+    from core.controlled_parts import policies
+    candidates = text(
+        "SELECT m.id FROM models m WHERE m.name=:name "
         "AND (m.org_id=:org OR (m.org_id IS NULL AND :org IS NULL)) "
         "AND NOT EXISTS (SELECT 1 FROM education_submissions s WHERE s.model_id=m.id) "
         "AND NOT EXISTS (SELECT 1 FROM print_files p WHERE (p.model_id=m.id OR p.id=m.print_file_id) "
         "AND (EXISTS (SELECT 1 FROM education_submissions s WHERE s.print_file_id=p.id) "
         "OR EXISTS (SELECT 1 FROM education_upload_operations o WHERE o.final_path=p.stored_path AND o.final_path IS NOT NULL))) "
-        "ORDER BY m.id LIMIT 2"
-    ), {"name": normalized_name, "raw": raw_name, "org": org_id}).fetchall()
-    from core.print_file_binding import job_file_id, target_printer
-    from core.controlled_parts import policies
-    rows = [row for row in rows if target_printer(db, job_file_id(db, row[0])) is None and not policies(db, 'model', row[0])]
-    # An ambiguous namespace requires a new model, not an arbitrary attachment.
-    return rows[0] if len(rows) == 1 else None
+    )
+    # An upload may already belong to a raw-name model from before suffix normalization.
+    for name in dict.fromkeys((raw_name, normalized_name)):
+        matches = []
+        for row in db.execute(candidates, {"name": name, "org": org_id}):
+            if target_printer(db, job_file_id(db, row.id)) is None and not policies(db, 'model', row.id):
+                matches.append(row)
+                if len(matches) == 2:
+                    break
+        if len(matches) == 1:
+            return matches[0]
+    return None
 
 
 def print_file_storage_root():
@@ -123,7 +130,8 @@ _MODEL_SUFFIX = re.compile(rf'\s*[(\[_-]\s*(?:{_SUFFIX_NAMES})\s*[)\]]?\s*$', re
 
 def _normalize_model_name(name: str) -> str:
     """Strip printer model suffixes for variant matching."""
-    return _MODEL_SUFFIX.sub('', filename_stem(name)).strip()
+    stem = filename_stem(name)
+    return _MODEL_SUFFIX.sub('', stem).strip() or stem
 
 
 def _studio_print_notes(note: Optional[str], profile_metadata: Optional[dict]) -> Optional[str]:

@@ -2,11 +2,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest'
 import PrinterModal, { KNOWN_PRINTER_BEDS } from './PrinterModal'
 import coverage from '../../utils/bambuModels.json'
+import { PRINTER_TYPE_OPTIONS } from '../../utils/supportLevels'
 import { DUAL_NOZZLE_MODELS, DUAL_NOZZLE_NAMES, dualNozzleModelName, isDualNozzle, isH3C } from '../../utils/shared'
 
 const api = vi.hoisted(() => ({ testConnection: vi.fn() }))
 vi.mock('../../api', () => ({ printers: api, getPlugConfig: vi.fn().mockResolvedValue(null) }))
-vi.mock('../../permissions', () => ({ canDo: () => true }))
+vi.mock('../../permissions', () => ({ canDo: () => true, getCurrentUser: () => null }))
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 const HOST = '192.0.2.77'
@@ -233,6 +234,36 @@ it('keeps both dual-nozzle maps aligned with all identified models and firmware 
       expect(isH3C({ machine_type: spelling })).toBe(rack)
     }
   }
+})
+
+it.each(['', ...PRINTER_TYPE_OPTIONS.map(option => option.value).filter(type => type !== 'bambu')])(
+  'shows the original Vigil AI camera hint for protocol "%s"', protocol => {
+    render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={vi.fn()} />)
+    const menu = screen.getByRole('option', { name: 'Manual (no connection)' }).closest('select')!
+    fireEvent.change(menu, { target: { value: protocol } })
+    expect(screen.queryByText('MJPEG, RTSP, or HTTP snapshot URL for Vigil AI monitoring.')).toBeInTheDocument()
+  },
+)
+
+it.each([
+  { edit: undefined, expectedX: 180 },
+  { edit: '310', expectedX: 310 },
+  { edit: '', expectedX: null },
+])('refreshes automatic bed dimensions after a model change with X override $edit', ({ edit, expectedX }) => {
+  const submit = fillNewBambu()
+  const menu = screen.getByRole('option', { name: 'H3C' }).closest('select')!
+  fireEvent.change(menu, { target: { value: 'H3C' } })
+  const x = screen.getByPlaceholderText('X mm')
+  expect(x).toHaveValue(330)
+  if (edit !== undefined) fireEvent.change(x, { target: { value: edit } })
+  fireEvent.change(menu, { target: { value: 'A1 Mini' } })
+  expect(x).toHaveValue(expectedX)
+  expect(screen.getByPlaceholderText('Y mm')).toHaveValue(180)
+  fireEvent.click(screen.getByRole('button', { name: 'Add Printer' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save anyway' }))
+  const payload = submit.mock.calls[0][0]
+  expect(payload.bed_x_mm ?? null).toBe(expectedX)
+  expect(payload.bed_y_mm).toBe(180)
 })
 
 it.each(coverage)('matches the declared Add Printer options and defaults for $model', row => {
