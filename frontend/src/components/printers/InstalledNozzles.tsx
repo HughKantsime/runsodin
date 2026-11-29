@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import SlotLabel from './SlotLabel'
 import PrinterNumber from '../ui/PrinterNumber'
 import type { FilamentSlot, InstalledNozzle } from '../../types/printer'
-import { parseServerDate } from '../../utils/shared'
+import { materialLabel, parseServerDate } from '../../utils/shared'
 
 const rackToolNames: Record<string, string> = { HS01: 'Standard (1.75 mm)', HT01: 'TPU 2.85 mm' }
 
@@ -44,7 +44,7 @@ export default function InstalledNozzles({ nozzles, rack = false, slots, renderS
             {slot && (ledgerExternal ? <div className="flex items-center gap-1">
               {slot.color_hex && <span aria-label="Spool color" className="inline-block h-3 w-3 rounded-full"
                 style={{ backgroundColor: `#${slot.color_hex.replace(/^#/, '')}` }} />}
-              <SlotLabel text={slot.material_type || slot.filament_type || 'Material unknown'} />
+              <SlotLabel text={materialLabel(slot.material_type || slot.filament_type || 'Material unknown')} />
             </div> : renderSlot ? renderSlot(slot) : <div>ODIN slot: {[slot.material_type || slot.filament_type, slot.color,
               slot.color_hex && `#${slot.color_hex.replace(/^#/, '')}`, slot.remaining != null && `${slot.remaining}%`].filter(Boolean).join(', ')}</div>)}
           </li>

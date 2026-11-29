@@ -143,6 +143,28 @@ def external_material_warning(label, position):
             "O.D.I.N. cannot send to it yet.")
 
 
+def filament_compatibility_warning(printer, slots, filament_type: str) -> Optional[str]:
+    """Material advisory for job creation when the printer has recorded slots."""
+    from modules.printers.services import external_filament, identified_h3c
+
+    loaded_types = {
+        slot.filament_type.value.upper() for slot in slots
+        if slot.filament_type and slot.filament_type.value.upper() != 'EMPTY'
+    }
+    if filament_type.upper() in loaded_types:
+        return None
+    required = print_payload.canonical_material(filament_type)
+    if required and identified_h3c(printer) and all(
+            print_payload.canonical_loaded_material(label) != required for label in loaded_types):
+        for slot in slots:
+            external = external_filament(slot.slot_number, slot.filament_type, slot.tray_observation)
+            if external and print_payload.canonical_loaded_material(external['filament_type']) == required:
+                return external_material_warning(required, slot.slot_number)
+    if loaded_types:
+        return f"Job requires {filament_type} but printer has {', '.join(sorted(loaded_types))} loaded"
+    return f"Job requires {filament_type} but printer has no filament loaded"
+
+
 class MaterialPlan:
     """Per-run material facts: built once, consulted per (job, printer)."""
 

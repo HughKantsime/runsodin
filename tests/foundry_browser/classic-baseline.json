@@ -31,7 +31,7 @@
     "frontend/src/components/printers/EmergencyStop.tsx": "f5f7ab1554538526b5944ee7465424e92a39b7bf16e45bf7cd1389a69ca70a4b",
     "frontend/src/components/printers/FilamentSlotEditor.tsx": "fce0f961978c7b39eb8052e3855f8150bff3ccefd6c35ebf9255804e984744e5",
     "frontend/src/components/printers/HmsHistoryPanel.tsx": "bda2987c8eee769147fd6c6fd686901f7cd099445628f6b4ad23c9136a27dce2",
-    "frontend/src/components/printers/InstalledNozzles.tsx": "2029fa4998bbced14b766c92350dc1be10e0495a5435f7ed5d895ecdb64507e2",
+    "frontend/src/components/printers/InstalledNozzles.tsx": "6fabc039e447d131f271084f689cbb179c71ba51c7feb8d4b0d63e98b5cc624f",
     "frontend/src/components/printers/NozzleStatusCard.tsx": "829ffc24f6c22703767f8692765fbb3ae21df8f2e431e36b2366d0a9e2ef0f79",
     "frontend/src/components/printers/PrinterCard.tsx": "5c64dfd483b980e0e3f17ff9aa109b3f3672c1c266e39d75ef585a7935b7b984",
     "frontend/src/components/printers/PrinterPanels.tsx": "42121560fbaae1209b27e1378d488f2650bc707a25e6a338adbea0d739e3ed52",

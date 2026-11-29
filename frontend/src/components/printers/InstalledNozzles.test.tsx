@@ -47,3 +47,9 @@ it('labels only the externally fed position on the compact rack card', () => {
   expect(external).toHaveTextContent('TPU, #000000')
   expect(ordinary).not.toHaveTextContent('External feed')
 })
+
+it('formats the material label and tooltip on an externally fed Ledger position', () => {
+  const slot = { slot_number: 3, externally_fed: true, mapping_status: 'unmapped', filament_type: 'PETG_CF' } as FilamentSlot
+  render(<InstalledNozzles rack slots={[slot]} />)
+  expect(screen.getByText('PETG-CF')).toHaveAttribute('title', 'PETG-CF')
+})
