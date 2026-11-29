@@ -495,6 +495,28 @@ def merge(inventory, source, target=56):
             current_user=dict(id=1,role='operator',group_id=1), db=db)
 
 
+def test_sealed_roll_with_cleared_color_can_be_reviewed_and_merged(inventory, sync):
+    from modules.inventory.receiving import ReceiveRolls
+    from modules.inventory.routes._helpers import SpoolUpdate
+    from modules.inventory.routes.rfid_onboarding import rfid_onboarding
+    from modules.inventory.routes.spools import update_spool
+    from modules.inventory.routes.stock import receive_rolls
+
+    user = dict(id=1, role='operator', group_id=1)
+    with Session(inventory) as db:
+        received = receive_rolls(ReceiveRolls(filament_id=1, color_name='Nardo Gray',
+            quantity=1, storage_location='Shelf'), user, db)
+        target = received['spools'][0]['id']
+        update_spool(target, SpoolUpdate(color_name=None), user, db)
+
+    source = opened_roll(inventory, sync, tray_id_name='unknown')
+    assert source != target
+    with Session(inventory) as db:
+        [roll] = rfid_onboarding(current_user=user, db=db)
+        assert roll['possible_duplicate_spool_ids'] == [target]
+    assert merge(inventory, source, target) == dict(spool_id=target, archived_spool_id=source)
+
+
 def test_merge_moves_identity_basis_and_checklist(inventory, sync):
     from modules.inventory.routes.rfid_onboarding import rfid_onboarding
     source = ambiguous_roll(inventory, sync)
