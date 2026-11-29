@@ -607,7 +607,7 @@ def test_loaded_capture_printer_views(capture, v2_offline_monitor, offline_store
         assert printer['last_error_code'] is None
         notice, = json.loads(printer['hms_errors'])
         assert notice['severity'] == 'info'
-        assert notice['message'] == "O.D.I.N. has no description for printer code 0300-E400-0002-0007. Open Bambu's page for this code. (no description; the printer reports no error)"
+        assert notice['message'] == "O.D.I.N. has no description for printer code 0300-E400-0002-0007. (no description; the printer reports no error)"
         loaded = {1: ('PLA', 'GFA01', 'AE96D4FF'), 7: ('PLA', 'GFA01', 'AE835BFF'), 9: ('PLA', 'GFA00', 'FF6A13FF')}
         for n, slot in enumerate(slots, 1):
             assert slot['rack_filament'] is None

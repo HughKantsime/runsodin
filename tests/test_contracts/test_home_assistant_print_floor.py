@@ -383,6 +383,23 @@ def test_recorded_bambu_error_refreshes_in_status_and_pause_reason(ha_client, re
     assert review_db.execute(text('SELECT last_error_message FROM printers WHERE id=12')).scalar_one() == old
 
 
+@pytest.mark.parametrize('visible, reason', [(False, 'Printer error'), (True, 'Check filament in slot 7.')])
+def test_hidden_bambu_fault_text_stays_hidden_in_pause_reason(ha_client, review_db, fault_tables, monkeypatch, visible, reason):
+    from core import crypto
+    monkeypatch.setattr(crypto, 'decrypt', lambda _: '32XSYNTHETIC|synthetic')
+    old = 'Printer code 0306-0900-0002-0008'
+    entries = [{'code': '03060900_00020008', 'message': old}]
+    if visible:
+        entries.append({'code': '03060900_00020007', 'message': 'Printer code 0306-0900-0002-0007'})
+    review_db.execute(text("UPDATE printers SET api_type='bambu', last_error_code='03060900_00020008', "
+                           "last_error_message=:message, hms_errors=:entries WHERE id=12"),
+                      {'message': old, 'entries': json.dumps(entries)})
+    review_db.commit()
+    printer = _printers(_get(*ha_client))[12]
+    assert printer['bench']['reason'] == reason
+    assert printer['last_error']['message'] == ''
+
+
 def test_recorded_error_on_a_paused_non_bambu_printer_is_an_error_pause(ha_client):
     client, issue = ha_client
     bench = _printers(_get(client, issue))[12]['bench']  # fixture: PAUSED, unresolved 'Nozzle clog'

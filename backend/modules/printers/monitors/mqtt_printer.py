@@ -24,6 +24,7 @@ from typing import Dict, Optional, Any
 
 import core.crypto as crypto
 from modules.printers.adapters.bambu import BambuPrinter
+from modules.printers.bambu_hms_bundle import prefix_from_serial
 # Resolved at call time: never a stale get_db bound at import.
 from core.db_live import live_get_db as get_db
 from core.db_compat import sql
@@ -721,7 +722,8 @@ class PrinterMonitor:
 
         if new_state == 'PAUSE' and old_state != 'PAUSE':
             from modules.notifications.event_dispatcher import parse_hms_errors
-            errors = parse_hms_errors(self._state.get('hms') or [])
+            prefix = prefix_from_serial(getattr(self, 'serial', ''))
+            errors = parse_hms_errors(self._state.get('hms') or [], prefix)
             worst = max(errors, key=lambda e: {'critical': 3, 'error': 2, 'warning': 1}.get(e['severity'], 0)) if errors else None
             code = self._state.get('print_error') or (worst['code'] if worst else None)
             # Record runout before the pause so both lanes agree on its cause.

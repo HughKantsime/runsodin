@@ -28,7 +28,7 @@ describe('active Bambu notices', () => {
  })
  it('lists an undocumented running code as information on the printer page and leaves the card printing', () => {
   const entries = [{code:'0300E400_00020007', raw_code:0x20007, severity:'info', informational_only:true,
-    message:"O.D.I.N. has no description for printer code 0300-E400-0002-0007. Open Bambu's page for this code. (no description; the printer reports no error)"}]
+    message:"O.D.I.N. has no description for printer code 0300-E400-0002-0007. (no description; the printer reports no error)"}]
   render(<ActiveHms printer={{api_type:'bambu', hms_errors:JSON.stringify(entries)}} />)
   expect(needsYou({gcode_state:'RUNNING', hms_errors:JSON.stringify(entries)} as Printer)).toBe(false)
   expect(screen.getByText(entries[0].message)).toBeInTheDocument()

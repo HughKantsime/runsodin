@@ -7,18 +7,18 @@ from tests.test_telemetry.test_legacy_monitor_capture import capture_store, rows
 ERROR = [{'attr':0x05000200,'code':0x0003000A}]
 
 @pytest.fixture
-def hms_capture(capture_store, monkeypatch):
+def hms_capture(capture_store, monkeypatch, lists):
     from modules.notifications import event_dispatcher
     monkeypatch.setattr(event_dispatcher,'process_hms_errors',lambda *args,**kwargs:None)
     return capture_store
 
 
-def test_hms_history_translates_and_deduplicates_unchanged_errors(hms_capture, lists):
+def test_hms_history_translates_and_deduplicates_unchanged_errors(hms_capture):
     path, clock, send = hms_capture
     send(hms=ERROR)
     first = rows(path,'hms_error_history')
     assert len(first)==1
-    assert first[0][1:6] == (1,'05000200_0003000A',"O.D.I.N. has no description for printer code 0500-0200-0003-000A. Open Bambu's page for this code.",'info','bambu_notice')
+    assert first[0][1:6] == (1,'05000200_0003000A',"O.D.I.N. has no description for printer code 0500-0200-0003-000A.",'info','bambu_notice')
     clock[0]=1010
     send(hms=ERROR)
     assert rows(path,'hms_error_history')==first

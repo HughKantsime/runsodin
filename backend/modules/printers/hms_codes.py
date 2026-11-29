@@ -39,10 +39,13 @@ def warn_missing_fault_table(serial, report):
     if type(error) is int and 0 < error <= 0xFFFFFFFF:
         code = canonical(error)
     else:
-        words = next(_hms_words(report.get('hms')), None)
-        if words is None:
+        words = _hms_words(report.get('hms'))
+        first = next(words, None)
+        if first is None:
             return
-        attr, raw = words
+        attr, raw = first
+        if hms_severity(raw) not in ('critical', 'error'):
+            attr, raw = next((item for item in words if hms_severity(item[1]) in ('critical', 'error')), first)
         code = f'{attr:08X}{raw:08X}'
     prefix = prefix_from_serial(serial)
     if not prefix or load_bundle(prefix):
@@ -66,7 +69,7 @@ def _description(value, table, model_prefix):
 
 
 def _unknown(code):
-    return f"O.D.I.N. has no description for printer code {display_code(code)}. Open Bambu's page for this code."
+    return f'O.D.I.N. has no description for printer code {display_code(code)}.'
 
 
 def lookup_hms_code(code, model_prefix=''):
@@ -89,7 +92,8 @@ def display_last_error(printer):
     value = canonical(code)
     if not re.fullmatch(r'(?:[0-9A-F]{8}){1,2}', value):
         return message
-    if message not in (f'Printer code {display_code(value)}', _unknown(value)):
+    unknown = _unknown(value)
+    if message not in (f'Printer code {display_code(value)}', unknown, unknown + " Open Bambu's page for this code."):
         return message
     prefix = getattr(printer, 'hms_model_prefix', None)
     if prefix is None:
@@ -136,7 +140,7 @@ def display_hms_errors(entries, model_prefix):
         code = entry.get('code')
         raw = raw_word(entry)
         attr = entry.get('attr')
-        if (attr is None or raw is None) and isinstance(code, str):
+        if (type(attr) is not int or not 0 <= attr <= 0xFFFFFFFF or raw is None) and isinstance(code, str):
             value = canonical(code)
             if re.fullmatch(r'[A-F0-9]{16}', value):
                 attr, raw = int(value[:8], 16), int(value[8:], 16)
