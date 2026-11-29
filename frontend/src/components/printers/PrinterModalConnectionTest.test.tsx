@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import PrinterModal from './PrinterModal'
+import PrinterModal, { KNOWN_PRINTER_BEDS } from './PrinterModal'
+import coverage from '../../test-fixtures/bambu-model-coverage.json'
+import { DUAL_NOZZLE_MODELS, DUAL_NOZZLE_NAMES, dualNozzleModelName, isDualNozzle, isH3C } from '../../utils/shared'
 
 const api = vi.hoisted(() => ({ testConnection: vi.fn() }))
 vi.mock('../../api', () => ({ printers: api, getPlugConfig: vi.fn().mockResolvedValue(null) }))
@@ -216,4 +218,65 @@ it('tests and saves an Experimental CC2 with a serial number and an optional cod
   expect(api.testConnection).toHaveBeenCalledWith(expect.objectContaining({ api_type: 'elegoo_cc2', api_host: HOST, serial: SERIAL, access_code: '' }))
   fireEvent.click(screen.getByRole('button', { name: 'Add Printer' }))
   expect(submit.mock.calls[0][0]).toMatchObject({ api_type: 'elegoo_cc2', api_key: SERIAL + '|', model: 'Reported model' })
+})
+
+it('keeps both dual-nozzle maps aligned with all identified models and firmware codes', () => {
+  const names = Object.fromEntries(coverage.filter(row => row.dual).flatMap(({ model, code }) =>
+    [[model.toUpperCase(), model], [code, model]]))
+  expect(DUAL_NOZZLE_MODELS).toEqual(new Set(Object.keys(names)))
+  expect(DUAL_NOZZLE_NAMES).toEqual(names)
+  expect(DUAL_NOZZLE_MODELS).toEqual(new Set(['H2D', 'H2D PRO', 'H2C', 'O1D', 'O1E', 'O1C2']))
+  for (const { model, code, dual, rack } of coverage) {
+    for (const spelling of [model, code, 'Bambu Lab ' + model]) {
+      expect(isDualNozzle(spelling)).toBe(dual)
+      expect(dualNozzleModelName(spelling)).toBe(dual ? model : spelling)
+      expect(isH3C({ machine_type: spelling })).toBe(rack)
+    }
+  }
+})
+
+it.each(coverage)('matches the declared Add Printer options and defaults for $model', row => {
+  fillNewBambu()
+  const menu = screen.getByRole('option', { name: 'Will auto-detect on first connect' }).closest('select')!
+  expect(Array.from(menu.options).slice(1).map(option => option.value)).toEqual(coverage.map(item => item.model))
+  fireEvent.change(menu, { target: { value: row.model } })
+  expect(screen.getByPlaceholderText('X mm')).toHaveValue(row.bed?.[0] ?? null)
+  expect(screen.getByPlaceholderText('Y mm')).toHaveValue(row.bed?.[1] ?? null)
+  expect(Boolean(screen.queryByText('9 rack positions'))).toBe(row.rack)
+  const hints = {
+    chamber: /Leave blank to auto-detect the built-in camera on P1P/,
+    automatic: 'Leave blank to auto-detect built-in camera.',
+    manual: 'MJPEG, RTSP, or HTTP snapshot URL for Vigil AI monitoring.',
+  }
+  expect(screen.getByText(hints[row.hint as keyof typeof hints])).toBeInTheDocument()
+})
+
+it('preserves the original Bambu menu and model defaults independently of the shared fixture', () => {
+  expect(coverage.map(({ model, code, label, slots, bed, hint, dual, rack }) =>
+    [model, code, label, slots, bed, hint, dual, rack])).toEqual([
+    ['X1C', 'BL-P001', 'X1 Carbon', 4, [256, 256], 'automatic', false, false],
+    ['X1E', 'C13', 'X1E', 4, [256, 256], 'automatic', false, false],
+    ['X1', 'BL-P002', 'X1', 4, [256, 256], 'automatic', false, false],
+    ['P1S', 'C12', 'P1S', 4, [256, 256], 'chamber', false, false],
+    ['P1P', 'C11', 'P1P', 1, [256, 256], 'chamber', false, false],
+    ['P2S', 'N7', 'P2S', 4, [256, 256], 'manual', false, false],
+    ['A1', 'N2S', 'A1', 4, [256, 256], 'chamber', false, false],
+    ['A1 Mini', 'N1', 'A1 Mini', 4, [180, 180], 'chamber', false, false],
+    ['H2D', 'O1D', 'H2D', 4, [350, 320], 'automatic', true, false],
+    ['H2D Pro', 'O1E', 'H2D Pro', 4, [350, 320], 'automatic', true, false],
+    ['H2S', 'O1S', 'H2S', 4, [340, 320], 'manual', false, false],
+    ['H2C', 'O1C2', 'H2C', 4, [330, 320], 'manual', true, false],
+    ['H3C', 'N10', 'H3C', 9, null, 'automatic', false, true],
+  ])
+})
+
+it('preserves the exact ordered bed aliases, including entries that overlap', () => {
+  const bed = (model: string) => coverage.find(row => row.model === model)!.bed
+  expect(Object.entries(KNOWN_PRINTER_BEDS)).toEqual([
+    ['x1 carbon', bed('X1C')], ['x1c', bed('X1C')], ['x1e', bed('X1E')], ['x1', bed('X1')],
+    ['p1s', bed('P1S')], ['p1p', bed('P1P')], ['a1 mini', bed('A1 Mini')], ['a1', bed('A1')],
+    ['h2d pro', bed('H2D Pro')], ['h2d', bed('H2D')], ['h2s', bed('H2S')], ['h2c', bed('H2C')],
+    ['p2s', bed('P2S')], ['mk4', [250, 210]], ['mk3', [250, 210]], ['mini', [180, 180]],
+    ['ender 3', [220, 220]], ['ender-3', [220, 220]], ['voron', [300, 300]],
+  ])
 })

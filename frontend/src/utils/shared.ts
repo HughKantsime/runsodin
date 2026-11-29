@@ -292,7 +292,7 @@ export function amsSlotGroup(slotNumber: number): AmsSlotGroup | null {
 // ---- Nozzle capability ----
 // Mirrors backend printer_models.BAMBU_NOZZLE_COUNTS (Bambu Studio profiles'
 // nozzle_diameter length): H2D, H2D Pro and H2C have two nozzles.
-const DUAL_NOZZLE_MODELS = new Set(['H2D', 'H2D PRO', 'H2C', 'O1D', 'O1E', 'O1C2'])
+export const DUAL_NOZZLE_MODELS = new Set(['H2D', 'H2D PRO', 'H2C', 'O1D', 'O1E', 'O1C2'])
 
 export function isDualNozzle(machineType: string | null | undefined): boolean {
   const normalized = (machineType || '').trim().toUpperCase().replace(/^BAMBU LAB /, '')
@@ -300,7 +300,7 @@ export function isDualNozzle(machineType: string | null | undefined): boolean {
 }
 
 // Friendly names for dual-nozzle model codes (backend printer_models table).
-const DUAL_NOZZLE_NAMES: Record<string, string> = {
+export const DUAL_NOZZLE_NAMES: Record<string, string> = {
   'H2D': 'H2D', 'O1D': 'H2D', 'H2D PRO': 'H2D Pro', 'O1E': 'H2D Pro', 'H2C': 'H2C', 'O1C2': 'H2C',
 }
 

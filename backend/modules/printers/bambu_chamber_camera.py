@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 
 from core.itar import enforce_host_destination
 from core.webhook_utils import device_connect_ip
+from modules.printers.printer_models import BAMBU_CHAMBER_CAMERA_MODELS, bambu_model_name
 
 log = logging.getLogger("odin.camera_relay")
 PORT = 6000
@@ -24,10 +25,6 @@ MAX_BACKOFF = 8
 SOURCE = "bambu-chamber://auto"
 BOUNDARY = "odin-chamber"
 
-# P1S and A1 verified on hardware 2026-10-26; P1P and A1 Mini use the
-# same documented protocol (OpenBambuAPI / ha-bambulab).
-BAMBU_CHAMBER_CAMERA_MODELS = frozenset({"P1P", "P1S", "A1", "A1 Mini"})
-
 
 @dataclass(frozen=True)
 class ChamberSource:
@@ -38,7 +35,6 @@ class ChamberSource:
 def chamber_source(printer):
     """Derived only; a configured camera always takes precedence."""
     from core import crypto
-    from modules.printers.printer_models import bambu_model_name
     if (printer.camera_url or printer.api_type != "bambu"
             or bambu_model_name(printer.model) not in BAMBU_CHAMBER_CAMERA_MODELS
             or not printer.api_host or not printer.api_key):

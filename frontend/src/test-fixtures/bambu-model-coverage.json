@@ -1,0 +1,168 @@
+[
+  {
+    "bed": [
+      256,
+      256
+    ],
+    "code": "BL-P001",
+    "dual": false,
+    "hint": "automatic",
+    "label": "X1 Carbon",
+    "model": "X1C",
+    "rack": false,
+    "slots": 4
+  },
+  {
+    "bed": [
+      256,
+      256
+    ],
+    "code": "C13",
+    "dual": false,
+    "hint": "automatic",
+    "label": "X1E",
+    "model": "X1E",
+    "rack": false,
+    "slots": 4
+  },
+  {
+    "bed": [
+      256,
+      256
+    ],
+    "code": "BL-P002",
+    "dual": false,
+    "hint": "automatic",
+    "label": "X1",
+    "model": "X1",
+    "rack": false,
+    "slots": 4
+  },
+  {
+    "bed": [
+      256,
+      256
+    ],
+    "code": "C12",
+    "dual": false,
+    "hint": "chamber",
+    "label": "P1S",
+    "model": "P1S",
+    "rack": false,
+    "slots": 4
+  },
+  {
+    "bed": [
+      256,
+      256
+    ],
+    "code": "C11",
+    "dual": false,
+    "hint": "chamber",
+    "label": "P1P",
+    "model": "P1P",
+    "rack": false,
+    "slots": 1
+  },
+  {
+    "bed": [
+      256,
+      256
+    ],
+    "code": "N7",
+    "dual": false,
+    "hint": "manual",
+    "label": "P2S",
+    "model": "P2S",
+    "rack": false,
+    "slots": 4
+  },
+  {
+    "bed": [
+      256,
+      256
+    ],
+    "code": "N2S",
+    "dual": false,
+    "hint": "chamber",
+    "label": "A1",
+    "model": "A1",
+    "rack": false,
+    "slots": 4
+  },
+  {
+    "bed": [
+      180,
+      180
+    ],
+    "code": "N1",
+    "dual": false,
+    "hint": "chamber",
+    "label": "A1 Mini",
+    "model": "A1 Mini",
+    "rack": false,
+    "slots": 4
+  },
+  {
+    "bed": [
+      350,
+      320
+    ],
+    "code": "O1D",
+    "dual": true,
+    "hint": "automatic",
+    "label": "H2D",
+    "model": "H2D",
+    "rack": false,
+    "slots": 4
+  },
+  {
+    "bed": [
+      350,
+      320
+    ],
+    "code": "O1E",
+    "dual": true,
+    "hint": "automatic",
+    "label": "H2D Pro",
+    "model": "H2D Pro",
+    "rack": false,
+    "slots": 4
+  },
+  {
+    "bed": [
+      340,
+      320
+    ],
+    "code": "O1S",
+    "dual": false,
+    "hint": "manual",
+    "label": "H2S",
+    "model": "H2S",
+    "rack": false,
+    "slots": 4
+  },
+  {
+    "bed": [
+      330,
+      320
+    ],
+    "code": "O1C2",
+    "dual": true,
+    "hint": "manual",
+    "label": "H2C",
+    "model": "H2C",
+    "rack": false,
+    "slots": 4
+  },
+  {
+    "bed": null,
+    "code": "N10",
+    "dual": false,
+    "hint": "automatic",
+    "label": "H3C",
+    "model": "H3C",
+    "rack": true,
+    "slots": 9
+  }
+]

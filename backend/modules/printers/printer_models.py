@@ -15,6 +15,7 @@ Usage:
 
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Optional
 
 # ---------------------------------------------------------------------------
@@ -71,34 +72,141 @@ BAMBU_PRODUCT_NAMES = {
     "H3C": "H3C",
 }
 
-# Normalized model codes and product names whose AMS readings can update spool weight.
+
+@dataclass(frozen=True)
+class UNVERIFIED:
+    """No model-specific evidence. Keep the stated ODIN fallback."""
+    default: object
+
+
+@dataclass(frozen=True)
+class NOT_SUPPORTED:
+    """A documented limitation of this model."""
+    source: str
+
+
+def _by_model(*groups):
+    """Group identical cells without implicitly assigning future printers a default."""
+    cells = {}
+    for value, models in groups:
+        for model in models:
+            if model in cells:
+                raise ValueError(f'Duplicate Bambu coverage entry for {model}')
+            cells[model] = value
+    return cells
+
+
+# The identification tables above define the population independently. Every
+# column below must explicitly account for that population. Groups are fixed
+# tuples, never "all identified models minus the exceptions".
+_BED_256 = ('X1C', 'X1', 'X1E', 'P1P', 'P1S', 'P2S', 'A1')
+_FIXED_DUAL = ('H2D', 'H2D Pro')
+_SINGLE = ('X1C', 'X1', 'X1E', 'P1P', 'P1S', 'P2S', 'A1 Mini', 'A1', 'H3C', 'H2S')
+_STANDARD_SLICE = ('X1C', 'X1', 'X1E', 'P1P', 'P1S', 'P2S', 'A1 Mini', 'A1', 'H2S')
+_CHAMBER = ('P1P', 'P1S', 'A1', 'A1 Mini')
+_NONMEASURING = NOT_SUPPORTED(
+    'B158 requirement 2 and test_spool_rfid_identity: A1 reported 100% on a roll measured at 22%.'
+)
+
+BAMBU_MODEL_COVERAGE = {
+    # ID, OTA product spellings, canonical compatibility key, HMS serial prefix.
+    'identity': {
+        'X1C': ('BL-P001', ('X1 CARBON', 'X1C'), 'x1c', '00M'),
+        'X1': ('BL-P002', ('X1',), 'x1', '00W'),
+        'X1E': ('C13', ('X1E',), 'x1e', '03W'),
+        'P1P': ('C11', ('P1P',), 'p1p', '01S'),
+        'P1S': ('C12', ('P1S',), 'p1s', '01P'),
+        'A1 Mini': ('N1', ('A1 MINI',), 'a1-mini', '030'),
+        'A1': ('N2S', ('A1',), 'a1', '039'),
+        'P2S': ('N7', ('P2S',), 'p2s', '22E'),
+        'H3C': ('N10', ('H3C',), 'h3c', '32X'),
+        'H2C': ('O1C2', ('H2C',), 'h2c', '31B'),
+        'H2D': ('O1D', ('H2D',), 'h2d', '094'),
+        'H2D Pro': ('O1E', ('H2D PRO',), 'h2d-pro', '239'),
+        'H2S': ('O1S', ('H2S',), 'h2s', '093'),
+    },
+    # Total XY areas and nozzle_diameter counts from Studio machine profiles
+    # (docs/dispatch-capability.md). Rack positions are ODIN's one-based slots.
+    'bed': _by_model(((256, 256), _BED_256), ((180, 180), ('A1 Mini',)),
+                     ((350, 320), _FIXED_DUAL), ((330, 320), ('H2C', 'H3C')), ((340, 320), ('H2S',))),
+    'nozzles': _by_model((1, _SINGLE), (2, ('H2D', 'H2D Pro', 'H2C'))),
+    'rack_positions': _by_model((range(1, 10), ('H3C',)), (UNVERIFIED(None), ('H2C',)),
+                                (None, _STANDARD_SLICE + _FIXED_DUAL)),
+    'ams_weight': _by_model((True, ('X1C', 'X1', 'X1E', 'H2D', 'P2S')), (_NONMEASURING, ('A1',)),
+                            (UNVERIFIED(False), ('P1P', 'P1S', 'A1 Mini', 'H3C', 'H2D Pro', 'H2S', 'H2C'))),
+    # RTSPS confirmed on P2S (2026-11-02) and H3C (2026-11-22). P1S and A1
+    # chamber streams confirmed 2026-10-26; P1P and A1 Mini use the documented
+    # OpenBambuAPI / ha-bambulab chamber protocol.
+    'camera': _by_model(('rtsps', ('X1C', 'X1E', 'H2D', 'P2S', 'H3C')), ('chamber', _CHAMBER),
+                        (UNVERIFIED(None), ('X1', 'H2D Pro', 'H2S', 'H2C'))),
+    # Chamber models and H3C normalize machine IDs and OTA spellings. Other
+    # RTSPS models require these exact stored strings (including the Combo).
+    'camera_inputs': _by_model(('normalized', _CHAMBER + ('H3C',)),
+                               (('X1C', 'X1 Carbon', 'X1 Carbon Combo'), ('X1C',)),
+                               (('X1E',), ('X1E',)), (('H2D',), ('H2D',)), (('P2S',), ('P2S',)),
+                               ((), ('X1', 'H2D Pro', 'H2S', 'H2C'))),
+    'preview_front': _by_model(('bottom', ('P2S',)), (UNVERIFIED(None), (
+        'X1C', 'X1', 'X1E', 'P1P', 'P1S', 'A1 Mini', 'A1', 'H3C', 'H2C', 'H2D', 'H2D Pro', 'H2S'))),
+    # Distinct slicer layouts retain their original proof rules. Inputs with
+    # additional slicer/telemetry evidence can take a more restrictive path.
+    'slice_layout': _by_model(('fixed-dual', _FIXED_DUAL), ('switcher', ('H2C',)),
+                              ('onboard-rack', ('H3C',)), ('standard', _STANDARD_SLICE)),
+    'nozzle_reach': _by_model((((0, 325), (25, 350)), _FIXED_DUAL), (UNVERIFIED(None), ('H2C',)),
+                              (None, _SINGLE)),
+    'correct_320_bed': _by_model((True, _FIXED_DUAL), (False, _SINGLE + ('H2C',))),
+    'gcode_template': _by_model(('Bambu Lab P2S', ('P2S',)), (None, (
+        'X1C', 'X1', 'X1E', 'P1P', 'P1S', 'A1 Mini', 'A1', 'H3C', 'H2C', 'H2D', 'H2D Pro', 'H2S'))),
+    # Legacy import is a substring lookup, distinct from the dispatch bed.
+    'file_bed': _by_model(((256, 256), ('X1C', 'X1', 'X1E', 'P1P', 'P1S', 'A1')),
+                          ((180, 180), ('A1 Mini',)), ((320, 320), _FIXED_DUAL),
+                          (UNVERIFIED(None), ('P2S', 'H3C', 'H2C', 'H2S'))),
+    'file_api_exact': _by_model((True, _STANDARD_SLICE + _FIXED_DUAL + ('H2C',)), (UNVERIFIED(False), ('H3C',))),
+    # Stripping the friendly model suffix when grouping uploads by filename.
+    'variant_suffix': _by_model((True, ('X1C', 'X1', 'X1E', 'P1P', 'P1S', 'A1 Mini', 'A1', 'H2D')),
+                                (UNVERIFIED(False), ('P2S', 'H3C', 'H2C', 'H2D Pro', 'H2S'))),
+    # Additional substring markers independent of exact canonical identity.
+    # Three obsolete ids and the generic vendor marker have no identified model.
+    'file_markers': {
+        'X1C': ('x1 carbon', 'x1c', 'bl-p001'), 'X1': ('bl-p002',), 'X1E': ('x1e', 'c13'),
+        'P1P': ('p1p', 'c11'), 'P1S': ('p1s', 'c12'), 'A1 Mini': ('a1 mini',), 'A1': (),
+        'P2S': (), 'H3C': (), 'H2C': ('h2c',), 'H2D': ('h2d', 'o1d'), 'H2D Pro': (), 'H2S': ('h2s',),
+    },
+    # The two form menus share display order. Setup also supplies a label and
+    # initial slot count before a connection reports actual slots.
+    'menu': {
+        'X1C': (0, 'X1 Carbon', 4), 'X1E': (1, 'X1E', 4), 'X1': (2, 'X1', 4),
+        'P1S': (3, 'P1S', 4), 'P1P': (4, 'P1P', 1), 'P2S': (5, 'P2S', 4),
+        'A1': (6, 'A1', 4), 'A1 Mini': (7, 'A1 Mini', 4), 'H2D': (8, 'H2D', 4),
+        'H2D Pro': (9, 'H2D Pro', 4), 'H2S': (10, 'H2S', 4), 'H2C': (11, 'H2C', 4), 'H3C': (12, 'H3C', 9),
+    },
+    'modal_bed': _by_model(((256, 256), _BED_256), ((180, 180), ('A1 Mini',)), ((350, 320), _FIXED_DUAL),
+                           ((330, 320), ('H2C',)), ((340, 320), ('H2S',)), (UNVERIFIED(None), ('H3C',))),
+    'camera_hint': _by_model(('chamber', _CHAMBER), ('automatic', ('X1C', 'X1', 'X1E', 'H2D', 'H2D Pro', 'H3C')),
+                             ('manual', ('P2S', 'H2S', 'H2C'))),
+    'maintenance_filter': _by_model(('X1', ('X1C', 'X1', 'X1E')), ('P1S', ('P1S',)), ('A1', ('A1', 'A1 Mini')),
+                                    (None, ('P1P', 'P2S', 'H2D', 'H2D Pro', 'H2S', 'H2C', 'H3C'))),
+}
+
 BAMBU_AMS_MEASURING_IDS = frozenset(
     "".join(c for c in identifier if c.isalnum())
     for table in (BAMBU_MODEL_IDS, BAMBU_PRODUCT_NAMES)
     for identifier, model in table.items()
-    if model in {"X1C", "X1", "X1E", "H2D", "P2S"}
+    if BAMBU_MODEL_COVERAGE['ams_weight'].get(model) is True
 )
-
-# Total XY build areas, Bambu specifications (sources in docs/dispatch-capability.md).
-BAMBU_BEDS = {
-    'X1C': (256, 256), 'X1': (256, 256), 'X1E': (256, 256),
-    'P1P': (256, 256), 'P1S': (256, 256), 'P2S': (256, 256),
-    'A1': (256, 256), 'A1 Mini': (180, 180), 'H2D': (350, 320),
-    'H2D Pro': (350, 320), 'H2C': (330, 320), 'H3C': (330, 320), 'H2S': (340, 320),
-}
-
+BAMBU_CHAMBER_CAMERA_MODELS = frozenset(model for model, transport in BAMBU_MODEL_COVERAGE['camera'].items()
+                                      if transport == 'chamber')
+BAMBU_RTSPS_CAMERA_MODELS = frozenset(
+    spelling for model, inputs in BAMBU_MODEL_COVERAGE['camera_inputs'].items()
+    if BAMBU_MODEL_COVERAGE['camera'].get(model) == 'rtsps'
+    for spelling in ((model,) if inputs == 'normalized' else inputs)
+)
+BOTTOM_FRONT_MODELS = frozenset(model for model, edge in BAMBU_MODEL_COVERAGE['preview_front'].items()
+                                if edge == 'bottom')
+BAMBU_BEDS = {model: bed for model, bed in BAMBU_MODEL_COVERAGE['bed'].items() if isinstance(bed, tuple)}
 _BAMBU_FRIENDLY_NAMES = {name.upper(): name for name in BAMBU_PRODUCT_NAMES.values()}
-
-# One-based positions on the identified printer's onboard rack.
-BAMBU_RACK_POSITIONS = {'H3C': range(1, 10)}
-
-# Nozzle (extruder) count per model: the length of `nozzle_diameter` in the
-# Bambu Studio 02.05.00.66 machine profiles. Every other listed model has one.
-BAMBU_NOZZLE_COUNTS = {
-    "H2D": 2,
-    "H2D Pro": 2,
-    "H2C": 2,
-}
+BAMBU_RACK_POSITIONS = {model: slots for model, slots in BAMBU_MODEL_COVERAGE['rack_positions'].items()
+                        if isinstance(slots, range)}
+BAMBU_NOZZLE_COUNTS = {model: count for model, count in BAMBU_MODEL_COVERAGE['nozzles'].items() if isinstance(count, int) and count > 1}
 
 
 def bambu_nozzle_count(machine_type: Optional[str]) -> int:

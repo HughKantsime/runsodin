@@ -3,6 +3,7 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import Setup, { defaultSlotCount } from './Setup'
+import coverage from '../../test-fixtures/bambu-model-coverage.json'
 import Settings from '../admin/Settings'
 const api=vi.hoisted(()=>({refresh:vi.fn(),discover:vi.fn(),completeOK:true,branding:true}))
 vi.mock('../../permissions',()=>({refreshPermissions:api.refresh,getCurrentUser:()=>({id:1,role:'admin'}),canDo:(action:string)=>action==='printers.add'}))
@@ -306,4 +307,25 @@ test('offers H3C in Bambu setup', async () => {
  expect(screen.queryByTestId('experimental-opt-in')).not.toBeInTheDocument()
  expect(screen.queryByTestId('support-badge')).not.toBeInTheDocument()
  expect(defaultSlotCount('bambu', 'H3C')).toBe(9)
+})
+
+test('Setup lists every declared Bambu option in order with its original label and slot count', async () => {
+  mount()
+  await admin()
+  fireEvent.click(screen.getByText('Community (free)'))
+  fireEvent.click(screen.getByRole('button', { name: 'Start with Community' }))
+  const menu = (await screen.findByRole('option', { name: 'Select model...' })).closest('select')!
+  const options = Array.from(menu.options).slice(1)
+  expect(options.map(option => [option.value, option.label, defaultSlotCount('bambu', option.value)]))
+    .toEqual(coverage.map(({ model, label, slots }) => [model, label, slots]))
+  fireEvent.change(screen.getByPlaceholderText('192.168.1.100'), { target: { value: '192.0.2.45' } })
+  fireEvent.change(screen.getByPlaceholderText('From printer settings or Bambu app'), { target: { value: 'fixture' } })
+  fireEvent.change(screen.getByPlaceholderText('8-digit code from printer'), { target: { value: 'fixture' } })
+  vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ success: true, ams_slots: 4 }) } as Response)
+  fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }))
+  const connected = await screen.findByText(/^Connected!/)
+  for (const { model, rack } of coverage) {
+    fireEvent.change(menu, { target: { value: model } })
+    expect(connected).toHaveTextContent(rack ? '9 rack positions' : '4 AMS slots')
+  }
 })

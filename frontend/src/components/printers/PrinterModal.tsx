@@ -76,7 +76,7 @@ function connectionKey(form: Pick<FormData, 'api_type' | 'api_host' | 'serial' |
   return [form.api_type, form.api_host, form.serial, form.access_code, form.api_key_field || ''].join('\n')
 }
 
-const KNOWN_PRINTER_BEDS: Record<string, [number, number]> = {
+export const KNOWN_PRINTER_BEDS: Record<string, [number, number]> = {
   'x1 carbon': [256, 256],
   'x1c': [256, 256],
   'x1e': [256, 256],

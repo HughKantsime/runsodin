@@ -5,7 +5,7 @@ from urllib.parse import quote as urlquote
 from fastapi import HTTPException
 import core.crypto as crypto
 from modules.printers.bambu_chamber_camera import SOURCE as CHAMBER_CAMERA_SOURCE, chamber_source
-from modules.printers.printer_models import bambu_model_name
+from modules.printers.printer_models import BAMBU_RTSPS_CAMERA_MODELS, bambu_model_name
 log = logging.getLogger("odin.api")
 
 # '&' is a query-string separator (cameras take ?user=&password=); the URL is only ever
@@ -62,13 +62,6 @@ def _validate_camera_url(url: str) -> str:
         raise HTTPException(status_code=400, detail="Camera URL points to a blocked host")
 
     return sanitized
-
-
-# Bambu models with an RTSPS camera stream at :322/streaming/live/1 (auto
-# camera URL). Bambu Studio's machine profiles carry no camera data, so a model
-# is listed only with another real source. Hardware verified: P2S on 2026-11-02
-# and H3C on 2026-11-22. H2S, H2C and H2D Pro remain unverified.
-BAMBU_RTSPS_CAMERA_MODELS = frozenset({'X1C', 'X1 Carbon', 'X1E', 'X1 Carbon Combo', 'H2D', 'P2S', 'H3C'})
 
 
 # ====================================================================
