@@ -1810,7 +1810,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 212,
+      "line": 211,
       "path": "backend/modules/inventory/rfid_identity.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries.",
@@ -1818,7 +1818,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 221,
+      "line": 220,
       "path": "backend/modules/inventory/rfid_identity.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries.",
@@ -1826,7 +1826,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 223,
+      "line": 222,
       "path": "backend/modules/inventory/rfid_identity.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries.",
@@ -2938,7 +2938,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 303,
+      "line": 304,
       "path": "backend/modules/system/routes_admin.py",
       "pattern": "PRAGMA",
       "reason": "SQLite integrity-check branch; PostgreSQL uses provider-specific health checks",

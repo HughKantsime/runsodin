@@ -52,7 +52,7 @@ def rfid_onboarding(org_id: int | None = None,
                     current_user=Depends(require_role('viewer', scope='read:spools')),
                     db: Session = Depends(get_db)):
     org = _get_org_filter(current_user, org_id) if org_id is not None else get_org_scope(current_user)
-    query = rfid.review_records(db)
+    query = rfid.review_records(db).filter(Spool.status != SpoolStatus.ARCHIVED)
     if should_filter_org(current_user, org):
         query = query.filter(Spool.org_id == org)
     result = []
@@ -245,14 +245,19 @@ def _merge(db, user, source_id, target_id):
         for previous in assigned_slots(db, target):
             previous.assigned_spool_id = None
             previous.spool_confirmed = False
-    fields = ('tray_uuid', 'rfid_tag', 'location_printer_id', 'location_slot',
-              'storage_location')
+    fields = ('tray_uuid', 'rfid_tag', 'location_printer_id', 'location_slot')
     db.flush()
     transfer_rfid_balance(sqlalchemy_runner(db), source_id, target_id)
     db.expire(target, ['remaining_weight_g', 'remaining_measured_at',
                        'remaining_measured_g', 'remaining_measured_printer_id'])
     target.color_hex = source.color_hex or target.color_hex
     target.status = source.status
+    if slots:
+        target.storage_location = None
+        if (target.remaining_weight_g or 0) > 0:
+            target.status = SpoolStatus.ACTIVE
+    elif source.storage_location:
+        target.storage_location = source.storage_location
     values = {key: getattr(source, key) for key in fields}
     source.tray_uuid = source.rfid_tag = None
     source.location_printer_id = source.location_slot = source.storage_location = None

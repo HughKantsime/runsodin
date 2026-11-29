@@ -1053,15 +1053,31 @@ def test_merge_without_reported_hex_keeps_received_hex(inventory, sync):
 
 def test_retired_zero_percent_roll_can_be_confirmed(inventory, sync):
     seed(inventory)
+    with inventory.begin() as c:
+        c.execute(text("UPDATE spools SET storage_location='Drawer A' WHERE id=56"))
     source = opened_roll(inventory, sync, remain=0)
     sync(report(tray_type='', tag_uid='', tray_uuid=''))
     assert rows(inventory, f'SELECT status FROM spools WHERE id={source}') == [('empty',)]
     merge(inventory, source)
     assert rows(inventory, 'SELECT status,remaining_weight_g,location_slot FROM spools WHERE id=56') == [('empty', 0, None)]
+    assert rows(inventory, 'SELECT storage_location FROM spools WHERE id=56') == [('Drawer A',)]
 
 
-@pytest.mark.parametrize('audit_only', [False, True])
-def test_undo_survives_binding_audit_retention(inventory, sync, audit_only, monkeypatch):
+def test_merge_reloaded_roll_with_positive_balance_is_active(inventory, sync):
+    seed(inventory)
+    with inventory.begin() as c:
+        c.execute(text("UPDATE spools SET storage_location='Shelf A' WHERE id=56"))
+    source = opened_roll(inventory, sync, remain=0)
+    sync(report(tray_type='', tag_uid='', tray_uuid=''))
+    sync(report(remain=5))
+    merge(inventory, source)
+    assert rows(inventory, 'SELECT status,remaining_weight_g,location_printer_id,location_slot,storage_location '
+                           'FROM spools WHERE id=56') == [('active', 50, 1, 1, None)]
+    assert rows(inventory, 'SELECT assigned_spool_id FROM filament_slots') == [(56,)]
+
+
+@pytest.mark.parametrize('binding_state', ['durable', 'audit_only', 'archived_audit_only'])
+def test_undo_survives_binding_audit_retention(inventory, sync, binding_state, monkeypatch):
     import asyncio
     from datetime import datetime, timezone
     from modules.system import routes_config
@@ -1073,8 +1089,10 @@ def test_undo_survives_binding_audit_retention(inventory, sync, audit_only, monk
     sync()
     [before] = checklist(inventory)
     with inventory.begin() as c:
-        if audit_only:
+        if binding_state != 'durable':
             c.execute(text("DELETE FROM system_config WHERE key='inventory.rfid_binding.56'"))
+        if binding_state == 'archived_audit_only':
+            c.execute(text("UPDATE spools SET status='archived' WHERE id=56"))
     class FutureClock(datetime):
         @classmethod
         def now(cls, tz=None):
@@ -1084,6 +1102,10 @@ def test_undo_survives_binding_audit_retention(inventory, sync, audit_only, monk
     with Session(inventory) as db:
         asyncio.run(routes_config.run_retention_cleanup({}, db))
     assert not rows(inventory, "SELECT id FROM audit_logs WHERE action='inventory.rfid_bound'")
+    if binding_state == 'archived_audit_only':
+        assert checklist(inventory) == []
+        with inventory.begin() as c:
+            c.execute(text("UPDATE spools SET status='active' WHERE id=56"))
     assert checklist(inventory)[0]['bound_event_id'] == before['bound_event_id']
     sync(report(remain=60))
     [after] = checklist(inventory)
@@ -1095,6 +1117,33 @@ def test_undo_survives_binding_audit_retention(inventory, sync, audit_only, monk
     assert rows(inventory, 'SELECT color_hex,storage_location,remaining_weight_g FROM spools WHERE id=56') == [
         ('112233', 'Receipt shelf', 500)]
     assert rows(inventory, f'SELECT initial_weight_g,remaining_weight_g FROM spools WHERE id={opened}') == [(500, 300)]
+
+
+def test_support_bundle_omits_automatic_binding_and_sealed_stock(inventory, sync, monkeypatch):
+    import asyncio
+    import io
+    import zipfile
+    from modules.system import diagnostics, routes_admin
+
+    seed(inventory)
+    seed(inventory, 57)
+    with inventory.begin() as c:
+        c.execute(text("UPDATE spools SET storage_location='Private receipt shelf' WHERE id=56"))
+    sync()
+    assert rows(inventory, 'SELECT key FROM system_config ORDER BY key') == [
+        ('inventory.rfid_binding.56',), ('inventory.sealed.57',)]
+    monkeypatch.setattr(diagnostics, '_read_tail', lambda *_: [])
+    with Session(inventory) as db:
+        response = routes_admin.download_support_bundle({}, db)
+
+    async def collect():
+        return b''.join([chunk async for chunk in response.body_iterator])
+
+    with zipfile.ZipFile(io.BytesIO(asyncio.run(collect()))) as archive:
+        content = '\n'.join(archive.read(name).decode() for name in archive.namelist())
+    for private in (report()['tag_uid'], report()['tray_uuid'], 'Private receipt shelf',
+                    'inventory.rfid_binding.', 'inventory.sealed.'):
+        assert private not in content
 
 
 def test_recorded_sealed_candidate_survives_color_name_change(inventory, sync):

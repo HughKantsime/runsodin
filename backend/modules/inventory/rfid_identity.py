@@ -6,7 +6,6 @@ from datetime import datetime
 
 from sqlalchemy import String, cast, func
 
-from core.base import SpoolStatus
 from core.models import AuditLog, SystemConfig
 from core.log_redaction import redact_structure
 from core.filament_ledger import create_rfid_spool, record_ams_measurement
@@ -187,7 +186,7 @@ def review_records(db):
         latest, latest.c.entity_id == Spool.id).outerjoin(AuditLog, AuditLog.id == latest.c.id).outerjoin(
         SystemConfig, SystemConfig.key == BINDING_PREFIX + cast(Spool.id, String)).filter(
         (AuditLog.id.is_not(None) | SystemConfig.key.is_not(None)),
-        (Spool.rfid_tag.is_not(None) | Spool.tray_uuid.is_not(None)), Spool.status != SpoolStatus.ARCHIVED)
+        (Spool.rfid_tag.is_not(None) | Spool.tray_uuid.is_not(None)))
 
 
 def preserve_legacy_bindings(db):
