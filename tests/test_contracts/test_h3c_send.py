@@ -231,7 +231,7 @@ def test_offline_plate_checks_without_opt_in(target, review_db, problem, reason)
 
 
 @pytest.mark.parametrize('protocol', ['legacy', 'v2'])
-@pytest.mark.parametrize('outcome', ['manual', 'auto', 'farm_mapping', 'colour_changed', 'inventory_colour_changed', 'crossed', 'crossed_empty_tray', 'uncalibrated', 'timeout', 'busy', 'lock_unavailable', 'transfer', 'refused_connection', 'tls', 'no_suback', 'mqtt_down', 'mqtt_lost', 'sub_refused', 'write_failed', 'upload_rejected', 'start_rejected', 'no_reply', 'empty_tray', 'external_after_upload', 'changed_tool'])
+@pytest.mark.parametrize('outcome', ['manual', 'auto', 'farm_mapping', 'colour_changed', 'inventory_colour_changed', 'crossed', 'crossed_empty_tray', 'uncalibrated', 'timeout', 'busy', 'lock_unavailable', 'transfer', 'refused_connection', 'tls', 'no_suback', 'mqtt_down', 'mqtt_lost', 'sub_refused', 'write_failed', 'upload_rejected', 'start_rejected', 'no_reply', 'empty_tray', 'external_after_upload', 'live_external_only', 'cached_external_only', 'changed_tool'])
 def test_one_checked_dispatch(target, review_db, monkeypatch, caplog, protocol, outcome):
     from modules.printers.telemetry.bambu import ftp_upload, project_reply
     from tests.test_contracts.test_multi_source_ams_dispatch import transport
@@ -263,13 +263,15 @@ def test_one_checked_dispatch(target, review_db, monkeypatch, caplog, protocol, 
             report['3D']['uncalibrated_nozzles'] = [16]
         if outcome in ('colour_changed', 'write_failed', 'no_reply'):
             report['ams']['ams'][0]['tray'][MAPPING[0]]['tray_color'] = 'FFFFFF00'
-        if outcome == 'external_after_upload':
+        if outcome in ('external_after_upload', 'cached_external_only'):
             from datetime import datetime, timezone
             state = {'rack_filament_sources': {'vir_slot': {'type': 'TPU', 'observed_at': datetime.now(timezone.utc).isoformat()}}}
             review_db.execute(text("UPDATE filament_slots SET tray_observation=:state WHERE printer_id=59 AND slot_number=9"),
                               {'state': json.dumps(state)})
             review_db.commit()
-        if outcome in ('empty_tray', 'external_after_upload'):
+        if outcome in ('external_after_upload', 'live_external_only'):
+            next(s for s in report['vir_slot'] if s['id'] == '247')['tray_type'] = 'TPU'
+        if outcome in ('empty_tray', 'external_after_upload', 'live_external_only', 'cached_external_only'):
             report['ams']['tray_exist_bits'] = hex(255 << 28)
         if outcome == 'changed_tool':
             report['device']['nozzle']['exist'] &= ~(1 << 24)
@@ -415,11 +417,12 @@ def test_one_checked_dispatch(target, review_db, monkeypatch, caplog, protocol, 
         assert not ok and f'Position {selection[0] + 1} is empty.' in message and events == ['upload']
     elif outcome == 'changed_tool':
         assert not ok and 'Position 9' in message and events == ['upload']
-    elif outcome == 'external_after_upload':
-        assert not ok and 'Position 9 is fed from outside the AMS. O.D.I.N. cannot send to it yet.' in message
-        assert events == ['upload']
-    elif outcome == 'empty_tray':
-        assert not ok and 'empty' in message and events == ['upload']
+    elif outcome in ('external_after_upload', 'live_external_only'):
+        assert not ok and message == 'Position 9 is fed from outside the AMS. O.D.I.N. cannot send to it yet.'
+        assert 'code=external_feed' in caplog.text and events == ['upload']
+    elif outcome in ('empty_tray', 'cached_external_only'):
+        assert not ok and message == 'Position 9 is empty.'
+        assert 'code=tray_material_unreported' in caplog.text and events == ['upload']
     elif outcome == 'no_reply':
         assert 'colour differs' not in message
         assert not ok and 'reconciliation' in message and len(sent) == 1

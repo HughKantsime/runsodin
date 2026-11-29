@@ -950,3 +950,29 @@ def test_unix_socket_trailing_slash_is_not_normalized_away(fake, monkeypatch):
     monkeypatch.setattr(settings, "filament_ledger_url", "unix:///run/feed.sock/")
     assert refresh_and_wait() == (False, {})
     assert fake.calls == []
+
+
+@pytest.mark.parametrize('position,available', [(1, True), (2, True), (8, True), (2, False)])
+def test_ledger_rack_preserves_printer_reported_external_position(db, fake, position, available):
+    from datetime import datetime, timezone
+    from modules.printers.models import Printer
+
+    state = {'rack_filament_sources': {'ams': {}, 'vir_slot': {
+        'type': 'TPU', 'color': 'AABBCCFF', 'preset': 'GFU06', 'observed_at': datetime.now(timezone.utc).isoformat()}}}
+    db.execute(text("UPDATE printers SET model='H3C',api_type='bambu' WHERE id=9"))
+    db.execute(text("DELETE FROM filament_slots WHERE printer_id=9 AND slot_number=:n"), {'n': position})
+    db.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type,tray_observation) "
+                    "VALUES(9,:n,'empty',:state)"), {'n': position, 'state': json.dumps(state)})
+    db.commit()
+    before = db_snapshot(db)
+    if not available:
+        fake.status = 503
+    refresh_and_wait()
+    printer, = ledger_display.enrich_printers([db.get(Printer, 9)])
+    slot = next(s for s in printer.filament_slots if s.slot_number == position)
+    assert (slot.externally_fed, slot.material_type, slot.color_hex, slot.preset_id) == (True, 'TPU', 'AABBCC', 'GFU06')
+    assert slot.assigned_spool_id is None and slot.remaining is None
+    if not available:
+        assert printer.filament_source_status == 'unavailable'
+        assert printer.filament_slots == [slot]
+    assert db_snapshot(db) == before

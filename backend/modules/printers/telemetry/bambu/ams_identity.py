@@ -10,6 +10,7 @@ an HT selection to its wire representation.
 """
 import re
 
+from modules.printers.printer_models import BAMBU_RACK_POSITIONS
 from modules.printers.telemetry.validators import coerce_int_or_raise
 
 AMS_HT_FIRST_UNIT = 128
@@ -25,7 +26,7 @@ def ams_slot_number(unit_id, tray_id, *, h3c=False):
     except ValueError:
         return None
     if h3c:
-        return tray + 1 if unit == 32 and 0 <= tray < 9 else None
+        return tray + 1 if unit == 32 and tray + 1 in BAMBU_RACK_POSITIONS['H3C'] else None
     if 0 <= unit <= 3 and 0 <= tray <= 3:
         return unit * 4 + tray + 1
     if AMS_HT_FIRST_UNIT <= unit < AMS_HT_FIRST_UNIT + AMS_HT_UNIT_COUNT and tray == 0:
@@ -36,7 +37,7 @@ def ams_slot_number(unit_id, tray_id, *, h3c=False):
 def unit_and_tray(slot, *, h3c=False):
     """Inverse of ams_slot_number for a validated physical slot."""
     if h3c:
-        if 1 <= slot <= 9:
+        if slot in BAMBU_RACK_POSITIONS['H3C']:
             return 32, slot - 1
         raise ValueError('Unknown rack position')
     if 1 <= slot < AMS_HT_FIRST_SLOT:
@@ -69,6 +70,12 @@ def print_mapping_fields(mapping, *, h3c=False):
         flat.append(28 + tray if h3c else unit if unit >= AMS_HT_FIRST_UNIT else index)
         pairs.append({'ams_id': unit, 'slot_id': tray})
     return {'ams_mapping': flat, 'ams_mapping2': pairs}
+
+
+def named_filament(value):
+    """The reported label, including unknown materials, or None for an unload."""
+    label = value.strip() if isinstance(value, str) else ''
+    return label if label and label.lower() != 'empty' else None
 
 
 def is_rfid_tag(tag_uid):
@@ -114,7 +121,7 @@ def ams_connection_counts(units, slot_numbers, *, h3c=False):
         units = []
     if h3c:
         connected = any(isinstance(unit, dict) and str(unit.get('id')) == '32' for unit in units)
-        return {'ams_slots': 9 if connected else 0, 'ams_ht_slots': 0}
+        return {'ams_slots': len(BAMBU_RACK_POSITIONS['H3C']) if connected else 0, 'ams_ht_slots': 0}
     first_slots = {ams_slot_number(unit.get('id'), 0) for unit in units if isinstance(unit, dict)}
     return {"ams_slots": 4 * sum(n is not None and n <= 16 for n in first_slots),
             "ams_ht_slots": sum(17 <= n <= 24 for n in slot_numbers)}

@@ -138,6 +138,11 @@ def refusal_text(missing: Tuple[str, ...], pinned_name: Optional[str] = None, to
     return f"no printer has {labels} loaded"
 
 
+def external_material_warning(label, position):
+    return (f"{label} is fed from outside the AMS at position {position}. "
+            "O.D.I.N. cannot send to it yet.")
+
+
 class MaterialPlan:
     """Per-run material facts: built once, consulted per (job, printer)."""
 
@@ -167,10 +172,16 @@ class MaterialPlan:
             if kind == 'empty' and row['tray_observation'] and identified_h3c(row):
                 external = external_filament(row['slot_number'], kind, row['tray_observation'])
                 if external:
+                    positions = plan._external_positions.setdefault(pid, {})
                     label = print_payload.canonical_loaded_material(external['filament_type'])
                     if label:
-                        plan._external_positions.setdefault(pid, {}).setdefault(label, row['slot_number'])
+                        positions.setdefault(label, row['slot_number'])
         plan.loaded = {pid: loaded_materials(types) for pid, types in by_printer.items()}
+        # An external feed with every AMS row empty is a known empty set of
+        # sendable materials. Preserve the unknown policy for unrecognised spools.
+        for pid in plan._external_positions:
+            if all(kind == 'empty' for kind in by_printer[pid]):
+                plan.loaded[pid] = ()
         needed, params = _NEEDED_SQL, {}
         if job_ids is not None:
             # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- a fixed clause joined to the module's own constant statement; job ids are a bound expanding parameter
@@ -185,15 +196,13 @@ class MaterialPlan:
         if self.mode == OFF:
             return False
         needed, loaded = self.needed.get(job_id), self.loaded.get(printer_id)
-        gap = missing_materials(loaded, needed) if needed and loaded else ()
+        gap = missing_materials(loaded, needed) if needed and loaded is not None else ()
         if gap and self.mode == REQUIRE:
             self._refused.setdefault(job_id, []).append(gap)
             external = self._external_positions.get(printer_id, {})
             for label in gap:
                 if label in external:
-                    self._external_reasons.setdefault(job_id, (
-                        f"{label} is fed from outside the AMS at position {external[label]}. "
-                        "O.D.I.N. cannot send to it yet."))
+                    self._external_reasons.setdefault(job_id, external_material_warning(label, external[label]))
                     break
             return True
         self._passed.add(job_id)

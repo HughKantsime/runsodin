@@ -220,12 +220,10 @@ def create_ams_start_gate(engine, *, admission_inputs, staged_path, mapping, tar
             return refuse("tray_slot_mismatch", f"Reported slots={sorted(trays)}; expected slots={list(slots)}")
         if h3c:
             from modules.printers.nozzle_capability import rack_tool_refusal
-            empty = [tray.slot_number - 1 for tray in snapshot.trays if tray.material_state == 'explicit_empty']
-            if empty:
-                from modules.printers.h3c_mapping import mapped_external_refusal
-                with engine.connect() as conn:
-                    external = mapped_external_refusal(conn, job['printer_id'], empty, live_trays_empty=True)
-                if external:
+            from modules.printers.rack_filament import external_feed_refusal
+            for tray in snapshot.trays:
+                if tray.material_state == 'explicit_empty' and tray.externally_fed:
+                    external = external_feed_refusal(tray.slot_number)
                     return refuse(external.code, external)
             detail = rack_tool_refusal(sources, mapping, snapshot.nozzles)
             if detail:

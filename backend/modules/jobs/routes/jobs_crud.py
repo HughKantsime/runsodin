@@ -74,10 +74,26 @@ def check_filament_compatibility(
             s.filament_type.value.upper() for s in slots
             if s.filament_type and s.filament_type.value.upper() != 'EMPTY'
         }
-        if not loaded_types:
-            warnings.append(f"Job requires {filament_type} but printer has no filament loaded")
-        elif filament_type.upper() not in loaded_types:
-            warnings.append(f"Job requires {filament_type} but printer has {', '.join(sorted(loaded_types))} loaded")
+        if filament_type.upper() not in loaded_types:
+            from core.print_payload import canonical_loaded_material, canonical_material
+            from modules.jobs.scheduler_materials import external_material_warning
+            from modules.printers.services import external_filament, identified_h3c
+
+            required = canonical_material(filament_type)
+            external_warning = None
+            if required and identified_h3c(printer) and all(
+                    canonical_loaded_material(label) != required for label in loaded_types):
+                for slot in slots:
+                    external = external_filament(slot.slot_number, slot.filament_type, slot.tray_observation)
+                    if external and canonical_loaded_material(external['filament_type']) == required:
+                        external_warning = external_material_warning(required, slot.slot_number)
+                        break
+            if external_warning:
+                warnings.append(external_warning)
+            elif loaded_types:
+                warnings.append(f"Job requires {filament_type} but printer has {', '.join(sorted(loaded_types))} loaded")
+            else:
+                warnings.append(f"Job requires {filament_type} but printer has no filament loaded")
 
     if colors and slots:
         required = [c.strip().lower() for c in colors.split(',') if c.strip()]

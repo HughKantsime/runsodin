@@ -72,7 +72,11 @@ def test_tray_changes_and_hand_feed_use_separate_sources(inventory, offline_stor
     hand = {'id': '249', 'tray_type': 'TPU', 'tray_info_idx': 'hand-fed', 'tray_color': 'AB1293FF'}
     send({'ams': {'ams': [{'id': '32', 'tray': [{'id': '6', 'state': 0}]}]}, 'vir_slot': [hand]}, 2122)
     empty = slot()
-    assert (empty['filament_type'], empty['assigned_spool_id'], empty['remaining'], empty['color_hex']) == ('empty', None, None, None)
+    assert (empty['filament_type'], empty['assigned_spool_id'], empty['remaining'], empty['color_hex']) == ('TPU', None, None, 'AB1293')
+    assert empty['externally_fed']
+    stored = offline_store.execute(text("SELECT filament_type,assigned_spool_id,color_hex FROM filament_slots "
+                                        "WHERE printer_id=199 AND slot_number=7")).one()
+    assert stored == ('empty', None, None)
     assert empty['do_not_feed'] and empty['rack_filament']['type'] == 'TPU'
     # Either source can arrive alone, in either order.
     send({'ams': {'ams': [{'id': '32', 'tray': [tray]}]}}, 2183)
@@ -490,17 +494,48 @@ def test_external_feed_on_captured_rack(inventory, offline_store, token_client, 
 
 
 @pytest.mark.parametrize('model,age', [('H3C', 61), (None, 1), ('P1S', 1)])
-def test_stale_or_unidentified_external_feed_stays_empty(inventory, offline_store, model, age):
+def test_last_known_external_feed_requires_identified_rack(inventory, offline_store, model, age):
     import time
     send, view, _ = inventory
     offline_store.execute(text("UPDATE printers SET model='H3C' WHERE id=199"))
     offline_store.commit()
     capture = capture_packet('ams3h-loaded')
     next(t for t in capture['vir_slot'] if t['id'] == '248').update(tray_type='TPU', tray_info_idx='GFU06')
-    send(capture, time.time() - age)
+    at = time.time() - age
+    send(capture, at)
     offline_store.execute(text("UPDATE printers SET model=:model,machine_type=NULL WHERE id=199"), {'model': model})
     offline_store.commit()
     if model == 'P1S':
         send({'vt_tray': {'tray_type': 'TPU', 'tray_info_idx': 'GFU06', 'tray_color': '000000FF'}}, time.time())
     slot = next(s for s in view('/printers/199/slots') if s['slot_number'] == 8)
+    if model == 'H3C':
+        assert (slot['filament_type'], slot['externally_fed']) == ('TPU', True)
+        send({'vir_slot': [{'id': '248', 'tray_color': 'AABBCCFF'}]}, at + 61)
+        slot = next(s for s in view('/printers/199/slots') if s['slot_number'] == 8)
+        assert (slot['filament_type'], slot['color_hex']) == ('TPU', 'AABBCC')
+        send({'vir_slot': [{'id': '248', 'tray_type': ''}]}, at + 122)
+        send({'vir_slot': [{'id': '248', 'tray_color': '112233FF'}]}, at + 183)
+        slot = next(s for s in view('/printers/199/slots') if s['slot_number'] == 8)
     assert (slot['filament_type'], slot['color_hex'], slot['externally_fed']) == ('empty', None, False)
+
+
+@pytest.mark.parametrize('cached', [{'color': 'AABBCCFF'}, {'type': 'PLA'}])
+def test_empty_inventory_row_wins_over_cached_ams_fields(cached):
+    from datetime import datetime, timezone
+    from modules.printers.rack_filament import external_filament
+    observation = {'ams_unit': 32, 'observed': {'exists': False}, 'rack_filament_sources': {
+        'ams': cached, 'vir_slot': {'type': 'TPU', 'observed_at': datetime.now(timezone.utc).isoformat()}}}
+    assert external_filament(3, 'empty', observation)['filament_type'] == 'TPU'
+    assert external_filament(3, 'PLA', observation) is None
+
+
+def test_external_feed_follows_rack_model_positions(monkeypatch):
+    from modules.printers import printer_models
+    from modules.printers.rack_filament import external_filament
+    from modules.printers.telemetry.bambu.ams_identity import ams_slot_number
+    monkeypatch.setitem(printer_models.BAMBU_RACK_POSITIONS, 'H3C', range(1, 5))
+    state = {'rack_filament_sources': {'ams': {}, 'vir_slot': {'type': 'TPU'}}}
+    assert ams_slot_number(32, 3, h3c=True) == 4
+    assert external_filament(4, 'empty', state)['externally_fed']
+    assert ams_slot_number(32, 4, h3c=True) is None
+    assert external_filament(5, 'empty', state) is None

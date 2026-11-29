@@ -1,49 +1,35 @@
-"""Fresh printer-side filament on identified rack positions with an empty AMS tray."""
-from datetime import datetime, timezone
+"""Last reported printer-side filament on identified rack positions with an empty AMS tray."""
 
 from core.base import FilamentType, slot_filament_value
 from core.display_json import display_tray_state
 from core.h3c_plate import RackMessage
 from core.material_identity import canonical_reported_material
-from core.monitor_observations import fresh_report
-from modules.printers.telemetry.bambu.ams_identity import hex_color
+from modules.printers.printer_models import BAMBU_RACK_POSITIONS
+from modules.printers.telemetry.bambu.ams_identity import hex_color, named_filament
 
 
-def external_filament(position, stored_material, observation, *, live_tray_empty=False):
+def external_filament(position, stored_material, observation):
     """Call only for an identified rack. Missing AMS evidence is not an empty tray."""
-    if not 1 <= position <= 9 or (not live_tray_empty and stored_material != FilamentType.EMPTY):
+    if position not in BAMBU_RACK_POSITIONS['H3C'] or stored_material != FilamentType.EMPTY:
         return None
     state = display_tray_state(observation)
     sources = state.get('rack_filament_sources')
     if not isinstance(sources, dict):
         return None
-    if not live_tray_empty and not _empty_ams(sources, state):
+    # The inventory row incorporates tray_exist_bits. Cached AMS fields can
+    # describe the previous spool even after the printer reports an empty tray.
+    observed = state.get('observed')
+    if not isinstance(sources.get('ams'), dict) and not (
+            state.get('ams_unit') == 32 and isinstance(observed, dict) and observed.get('exists') is False):
         return None
     reading = sources.get('vir_slot')
-    if not isinstance(reading, dict) or not isinstance(reading.get('type'), str):
-        return None
-    label = reading['type'].strip()
-    if not label or label.lower() == 'empty':
-        return None
-    try:
-        stamp = datetime.fromisoformat(reading['observed_at'])
-        age = (datetime.now(timezone.utc) - stamp).total_seconds()
-    except (KeyError, TypeError, ValueError, OverflowError):
-        return None
-    if not fresh_report(report_age_seconds=age):
+    label = named_filament(reading.get('type')) if isinstance(reading, dict) else None
+    if not label:
         return None
     material = slot_filament_value(canonical_reported_material(label) or 'unknown')
     preset = reading.get('preset')
     return dict(filament_type=material, color_hex=hex_color(reading.get('color')),
                 preset_id=preset if isinstance(preset, str) and preset else None, externally_fed=True)
-
-
-def _empty_ams(sources, state):
-    ams = sources.get('ams')
-    observed = state.get('observed')
-    if isinstance(ams, dict):
-        return not (ams.get('type') or ams.get('preset') or ams.get('color') not in (None, '', '00000000'))
-    return state.get('ams_unit') == 32 and isinstance(observed, dict) and observed.get('exists') is False
 
 
 def external_feed_refusal(position):
