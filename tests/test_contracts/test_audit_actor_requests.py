@@ -283,3 +283,13 @@ def test_http_erasure_marker_outlives_physical_user_delete(client,review_db):
         db.execute(text("INSERT INTO users(id,username,password_hash,role,is_active,group_id) VALUES(80,'owned-new-account','fixture','viewer',1,1)"));db.commit()
     response=c.post('/stage',headers=bearer('owned-new-account'),json={});status=response.status_code;assert status==200
     assert tuple(audit(review_db)[-1][1:])==(None,None,None,None)
+
+
+def test_clear_errors_audits_authenticated_operator(client, review_db):
+    from modules.printers.routes_controls import router
+    app_client, bearer, _, _ = client
+    app_client.app.include_router(router)
+    review_db.execute(text("UPDATE printers SET api_type='moonraker',last_error_code='KLIPPER_ERROR' WHERE id=9"))
+    review_db.commit()
+    assert app_client.post('/printers/9/clear-errors', headers=bearer('admin')).status_code == 200
+    assert audit(review_db)[-1][:4] == ('printer.errors_cleared', 3, 'admin', 'bearer_jwt')

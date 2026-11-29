@@ -8,7 +8,7 @@ continue to work unchanged.
 Sub-modules:
   channels.py        — send_push_notification, send_webhook, send_email
   printer_health.py  — telemetry, online/offline, camera, care counters
-  error_handling.py  — record_error, clear_error, HMS parsing
+  error_handling.py  — record_error, HMS parsing
   job_events.py      — job_started, job_completed, progress, compat wrappers
   alert_dispatch.py  — dispatch_alert, check_low_spool, bed_cooled monitor
 """
@@ -34,7 +34,6 @@ from modules.notifications.printer_health import (
 # Error handling
 from modules.notifications.error_handling import (
     record_error,
-    clear_error,
     parse_hms_errors,
     process_hms_errors,
 )
@@ -64,7 +63,7 @@ __all__ = [
     "send_push_notification", "send_webhook", "send_email",
     "update_telemetry", "mark_online", "mark_offline", "discover_camera",
     "increment_care_counters", "increment_nozzle_lifecycle", "reset_maintenance_counters",
-    "record_error", "clear_error", "parse_hms_errors", "process_hms_errors",
+    "record_error", "parse_hms_errors", "process_hms_errors",
     "job_started", "job_completed", "update_job_progress",
     "remember_physical_job_id", "reconcile_unconfirmed_end",
     "on_print_start", "on_print_complete", "on_print_failed", "on_print_cancelled",

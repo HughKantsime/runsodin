@@ -1,4 +1,4 @@
-"""Repair only the extra empty rows created by counting AMS HT trays as standard trays."""
+"""Repair only the extra rows created by counting AMS HT trays as standard trays."""
 import json
 import logging
 import re
@@ -66,43 +66,78 @@ def _has_repair_history(run, printer_id, rows):
     return False
 
 
-# Empty rows also get a load timestamp when created. A later timestamp records an edit.
+def _has_tray_setting_history(run, params):
+    audits = run("""SELECT details FROM audit_logs WHERE entity_type='printer'
+                    AND entity_id=:printer AND action='printer.tray_set_requested'""", params)
+    for (details,) in audits:
+        try:
+            if isinstance(details, str):
+                details = json.loads(details)
+            number = ams_slot_number(details['ams_id'], details['slot_id'])
+        except (KeyError, TypeError, ValueError, RecursionError):
+            return True
+        if number is None or params['standard'] < number <= params['old']:
+            return True
+    return False
+
+
+# Recheck all mutable slot protections on the deleting write. The legacy
+# alternative is true only for a timestamp proven to predate HT numbering.
 _DELETE_UNUSED_SLOT = """DELETE FROM filament_slots WHERE id=:id AND printer_id=:printer AND slot_number=:number
-    AND (loaded_at IS NULL OR loaded_at=:loaded)
+    AND loaded_at IS NOT DISTINCT FROM :loaded
     AND tray_observation IS NULL
-    AND filament_type='empty' AND color IS NULL AND color_hex IS NULL
-    AND assigned_spool_id IS NULL AND spoolman_spool_id IS NULL AND spool_confirmed IS NOT TRUE
+    AND (:predates_ht OR (:creation_load AND filament_type='empty'
+         AND color IS NULL AND color_hex IS NULL AND spool_confirmed IS NOT TRUE))
+    AND assigned_spool_id IS NULL AND spoolman_spool_id IS NULL
     AND do_not_feed IS NOT TRUE AND do_not_feed_note IS NULL
     AND NOT EXISTS (SELECT 1 FROM spools WHERE location_printer_id=:printer AND location_slot=:number)
     AND NOT EXISTS (SELECT 1 FROM tray_confirmations WHERE slot_id=:id)
     AND NOT EXISTS (SELECT 1 FROM audit_logs WHERE entity_type='filament_slot' AND entity_id=:id)
     AND NOT EXISTS (SELECT 1 FROM audit_logs WHERE entity_type='spool'
         AND CAST(details->>'printer_id' AS TEXT)=CAST(:printer AS TEXT)
-        AND CAST(details->>'slot' AS TEXT)=CAST(:number AS TEXT)) RETURNING id"""
+        AND CAST(details->>'slot' AS TEXT)=CAST(:number AS TEXT)) RETURNING slot_number,filament_type,color,color_hex"""
 
 
 def _remove_unused_rows(run, params, created_at):
+    if _has_tray_setting_history(run, params):
+        return None
     if run("""SELECT 1 FROM ams_report_trays t
               JOIN ams_report_packets p ON p.packet_sequence=t.packet_sequence
               JOIN ams_read_generations g ON g.generation_id=p.generation_id
               WHERE g.printer_id=:printer AND t.slot_number>:standard AND t.slot_number<=:old
               LIMIT 1""", params).fetchone():
-        return False
+        return None
     rows = run("""SELECT id,slot_number,loaded_at FROM filament_slots WHERE printer_id=:printer
                   AND slot_number>:standard AND slot_number<=:old ORDER BY slot_number""", params).fetchall()
     if rows and _has_repair_history(run, params['printer'], rows):
-        return False
+        return None
+    # ams_report_trays can only store 1-16. The first build with HT numbering
+    # (7f2acbb9) required migration 027 before startup. Its application time
+    # on this database is a conservative lower bound for the first HT report.
+    cutoff = run("""SELECT applied_at FROM odin_schema_migrations
+                    WHERE migration_id='python:027-power-target-operations'""", {}).fetchone()
+    try:
+        first_possible_ht = as_utc_datetime(cutoff[0]) if cutoff else None
+    except (TypeError, ValueError, OverflowError):
+        first_possible_ht = None
+    removed = []
     for slot_id, number, loaded in rows:
+        creation_load = loaded is None
+        predates_ht = False
         if loaded is not None:
             try:
-                age = (as_utc_datetime(loaded) - as_utc_datetime(created_at)).total_seconds()
+                stamp = as_utc_datetime(loaded)
+                created = as_utc_datetime(created_at)
+                creation_load = 0 <= (stamp - created).total_seconds() <= 5
+                predates_ht = first_possible_ht is not None and created <= stamp < first_possible_ht
             except (TypeError, ValueError, OverflowError):
-                return False
-            if not 0 <= age <= 5:
-                return False
-        if not run(_DELETE_UNUSED_SLOT, {**params, 'id': slot_id, 'number': number, 'loaded': loaded}).fetchone():
-            return False
-    return True
+                return None
+        row = run(_DELETE_UNUSED_SLOT, {**params, 'id': slot_id, 'number': number, 'loaded': loaded,
+                                        'predates_ht': predates_ht, 'creation_load': creation_load}).fetchone()
+        if not row:
+            return None
+        removed.append(dict(zip(('slot_number', 'material', 'color', 'color_hex'), row)))
+    return removed
 
 
 def repair_phantom_slots(run, printer_id, numbers):
@@ -123,10 +158,12 @@ def repair_phantom_slots(run, printer_id, numbers):
     try:
         locked = run("""UPDATE printers SET slot_count=:standard WHERE id=:printer
                         AND lower(api_type)='bambu' AND slot_count=:old RETURNING id""", params).fetchone()
-        if locked and _remove_unused_rows(run, params, row[1]):
+        removed = _remove_unused_rows(run, params, row[1]) if locked else None
+        if removed is not None:
+            details = {'field': 'slot_count', 'old': row[0], 'new': standard, 'removed_slots': removed}
             run("""INSERT INTO audit_logs(action,entity_type,entity_id,details)
                    VALUES('printer.observed_config_changed','printer',:printer,:details)""",
-                {'printer': printer_id, 'details': json.dumps({'field': 'slot_count', 'old': row[0], 'new': standard})})
+                {'printer': printer_id, 'details': json.dumps(details)})
         else:
             run('ROLLBACK TO SAVEPOINT phantom_slot_repair', {})
     except Exception:
