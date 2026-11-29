@@ -33,6 +33,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Bambu printers, including the H3C, now show Bambu’s description when available and open the troubleshooting page for their model.
 - Shared spool cards now explain who can edit or archive the spool when those actions are unavailable.
 - Rack positions now show externally fed filament and explain why O.D.I.N. cannot send a job to that position yet.
 

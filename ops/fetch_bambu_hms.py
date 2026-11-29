@@ -11,13 +11,18 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'backend'))
-from modules.printers.bambu_hms_bundle import MAX_BYTES, payload_bytes, validate_response
+from modules.printers.bambu_hms_bundle import GENERAL_TABLE, MAX_BYTES, payload_bytes, valid_prefix, validate_response
 
-# Legacy serial families plus Bambu Studio HMS.cpp package_dev_id_types.
-# Fetch the full upstream family set (a superset of ODIN's models); runtime
-# selects directly by serial prefix and never needs a model-name guess.
-PREFIXES = ('00M', '00W', '03W', '01S', '01P', '030', '039',
-            '094', '239', '093', '20P', '22E', '31B', '26A')
+# Bambu Studio resources/printers/*.json sn_prefix, keyed by ODIN's model name.
+MODEL_PREFIXES = {
+    'X1C': ('00M',), 'X1': ('00W',), 'X1E': ('03W',),
+    'P1P': ('01S',), 'P1S': ('01P',), 'P2S': ('22E',),
+    'A1 Mini': ('030',), 'A1': ('039',),
+    'H2D': ('094',), 'H2D Pro': ('239',), 'H2S': ('093',), 'H2C': ('31B',),
+    'H3C': ('32X',),
+}
+# Includes H3C (32X) and the additional Studio families X2D and A2L.
+PREFIXES = tuple(p for family in MODEL_PREFIXES.values() for p in family) + ('20P', '26A')
 TIMEOUT = 20
 
 
@@ -27,10 +32,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def fetch(prefix, opener=None):
-    import re
-    if not re.fullmatch(r'[A-Z0-9]{3}', prefix):
+    if prefix != GENERAL_TABLE and not valid_prefix(prefix):
         raise ValueError('Expected a three-character model prefix')
-    url = f'https://e.bambulab.com/query.php?lang=en&d={prefix}'
+    url = 'https://e.bambulab.com/query.php?lang=en'
+    if prefix != GENERAL_TABLE:
+        url += f'&d={prefix}'
     opener = opener or urllib.request.build_opener(NoRedirect())
     request = urllib.request.Request(url, headers={'Accept': 'application/json', 'Accept-Encoding': 'identity', 'User-Agent': 'ODIN-release-fetch/1.0'})
     with opener.open(request, timeout=TIMEOUT) as response:
@@ -71,7 +77,7 @@ def main():
                         help='Additional serial family to include with the upstream set')
     args = parser.parse_args()
     try:
-        index = write_bundle(args.output, (*PREFIXES, *args.prefix))
+        index = write_bundle(args.output, (*PREFIXES, GENERAL_TABLE, *args.prefix))
     except Exception as exc:
         # Never emit response bodies, credentials or arbitrary exception messages.
         parser.exit(1, f'Bambu list fetch failed ({type(exc).__name__}); release data was not refreshed.\n')

@@ -6,7 +6,7 @@ from datetime import datetime
 from types import SimpleNamespace
 import pytest
 from modules.printers import bambu_hms_bundle as bundle
-from modules.printers.hms_codes import lookup_hms_code, lookup_print_error, parse_hms_errors
+from modules.printers.hms_codes import lookup_hms_code, lookup_print_error, parse_hms_errors, wiki_url
 from ops import fetch_bambu_hms as fetcher
 
 PRODUCTION = {
@@ -61,16 +61,16 @@ def test_production_meanings_from_recorded_envelope(lists, prefix, code, message
     assert bool(parsed) == bool(message)
     if message:
         assert parsed[0]['message'] == message
-        assert parsed[0]['wiki_url'] == 'https://wiki.bambulab.com/en/x1/troubleshooting/hmscode/' + '_'.join(code.replace('_','')[i:i+4] for i in range(0,16,4))
+        assert parsed[0]['wiki_url'] == f"https://e.bambulab.com/index.php?e={code.replace('_', '')}&d={prefix}&s=device_hms&lang=en"
 
 
 def test_prefix_isolation_plain_unknown_and_print_error(lists):
     assert lookup_hms_code('03000D00_0001000C', '00M') == 'Heatbed leveling data abnormal'
-    assert lookup_hms_code('03000D00_0001000C', '094') == 'Printer code 0300-0D00-0001-000C'
-    assert lookup_hms_code('03000D00_0001000C', '') == 'Printer code 0300-0D00-0001-000C'
+    assert lookup_hms_code('03000D00_0001000C', '094') == "O.D.I.N. has no description for printer code 0300-0D00-0001-000C."
+    assert lookup_hms_code('03000D00_0001000C', '') == "O.D.I.N. has no description for printer code 0300-0D00-0001-000C."
     assert lookup_print_error('0300_4002', '094') == 'Synthetic print action'
     assert lookup_print_error(0x03004002, '094') == 'Synthetic print action'
-    assert lookup_hms_code('DEADBEEF_CAFEBABE', '../') == 'Printer code DEAD-BEEF-CAFE-BABE'
+    assert lookup_hms_code('DEADBEEF_CAFEBABE', '../') == "O.D.I.N. has no description for printer code DEAD-BEEF-CAFE-BABE."
 
 
 @pytest.mark.parametrize('level,expected', [(1,'critical'),(2,'error'),(3,'info'),(4,'info'),(0,'unknown'),(5,'unknown')])
@@ -130,14 +130,14 @@ def test_timeout_preserves_bundle(tmp_path):
 def test_corrupt_bundle_falls_back(lists):
     path=lists/'094.json'; raw=json.loads(path.read_text()); raw['response']['data']['device_hms']['en'][0]['intro']='corrupt'
     path.write_text(json.dumps(raw))
-    assert lookup_hms_code('05010400_00030004','094') == 'Printer code 0501-0400-0003-0004'
+    assert lookup_hms_code('05010400_00030004','094') == "O.D.I.N. has no description for printer code 0501-0400-0003-0004."
 
 
 def test_runtime_never_opens_network(lists,monkeypatch):
     def forbidden(*args,**kwargs): raise AssertionError('runtime network')
     monkeypatch.setattr(fetcher.urllib.request.OpenerDirector,'open',forbidden)
     assert lookup_hms_code('05010400_00030004','094') == 'Clean and lubricate rails'
-    assert lookup_hms_code('05010400_00030004','ZZZ').startswith('Printer code')
+    assert lookup_hms_code('05010400_00030004','ZZZ').startswith('O.D.I.N. has no description for printer code ')
 
 
 def test_serial_credentials_and_api_decode(lists,monkeypatch):
@@ -183,19 +183,42 @@ def test_later_fetch_failure_keeps_all_last_good_files(tmp_path):
     assert {p.name:p.read_bytes() for p in tmp_path.iterdir()} == original
 
 
-def test_release_prefixes_cover_spec_and_upstream_families():
-    assert set(fetcher.PREFIXES) == {'00M','00W','03W','01S','01P','030','039','094','239','093','20P','22E','31B','26A'}
+def test_release_prefixes_cover_identified_models_and_upstream_families():
+    from modules.printers.printer_models import BAMBU_MODEL_IDS, BAMBU_PRODUCT_NAMES
+    assert set(fetcher.MODEL_PREFIXES) == set(BAMBU_MODEL_IDS.values()) | set(BAMBU_PRODUCT_NAMES.values())
+    assert fetcher.MODEL_PREFIXES['H3C'] == ('32X',)
+    assert all(fetcher.MODEL_PREFIXES.values())
+    mapped = {p for family in fetcher.MODEL_PREFIXES.values() for p in family}
+    assert set(fetcher.PREFIXES) == mapped | {'20P', '26A'}
+    assert all(bundle.valid_prefix(p) for p in fetcher.PREFIXES)
+
+
+def test_release_command_includes_h3c_and_general_tables(tmp_path, monkeypatch):
+    opener = Opener(json.dumps(response()).encode())
+    monkeypatch.setattr(fetcher.urllib.request, 'build_opener', lambda *_: opener)
+    monkeypatch.setattr(fetcher.sys, 'argv', ['fetch_bambu_hms', '--output', str(tmp_path)])
+    fetcher.main()
+    index = json.loads((tmp_path / 'index.json').read_text())['lists']
+    assert set(index) == set(fetcher.PREFIXES) | {'_ALL'}
+    assert index['32X']['source_url'] == 'https://e.bambulab.com/query.php?lang=en&d=32X'
+    assert index['_ALL']['source_url'] == 'https://e.bambulab.com/query.php?lang=en'
+
+
+def test_release_ships_valid_tables_for_every_identified_model_and_general_codes():
+    required = {p for family in fetcher.MODEL_PREFIXES.values() for p in family}
+    missing = sorted(p for p in required | {bundle.GENERAL_TABLE} if not bundle.load_bundle(p))
+    assert not missing, f"Release fetch required for missing or invalid Bambu tables: {missing}"
 
 
 def test_runtime_missing_corrupt_and_wrong_prefix_fail_plain(lists):
-    assert lookup_hms_code('05010400_00030002','ZZZ').startswith('Printer code ')
+    assert lookup_hms_code('05010400_00030002','ZZZ').startswith('O.D.I.N. has no description for printer code ')
     (lists/'094.json').write_text('{')
-    assert lookup_hms_code('05010400_00030002','094').startswith('Printer code ')
+    assert lookup_hms_code('05010400_00030002','094').startswith('O.D.I.N. has no description for printer code ')
     bundle.load_bundle.cache_clear()
     fetcher.write_bundle(lists,['094'],Opener(json.dumps(response()).encode()))
     raw=json.loads((lists/'094.json').read_text());raw['prefix']='00M'
     (lists/'094.json').write_text(json.dumps(raw))
-    assert lookup_hms_code('05010400_00030002','094').startswith('Printer code ')
+    assert lookup_hms_code('05010400_00030002','094').startswith('O.D.I.N. has no description for printer code ')
 
 
 def test_ledger_dto_preserves_model_lookup_without_exposing_context(lists,monkeypatch):
@@ -212,7 +235,7 @@ def test_ledger_dto_preserves_model_lookup_without_exposing_context(lists,monkey
 
 def test_oversize_runtime_bundle_falls_back(lists,monkeypatch):
     monkeypatch.setattr(bundle,'MAX_BYTES',10)
-    assert lookup_hms_code('05010400_00030002','094').startswith('Printer code ')
+    assert lookup_hms_code('05010400_00030002','094').startswith('O.D.I.N. has no description for printer code ')
 
 
 def test_pause_does_not_attribute_hidden_or_maintenance_notices(lists):
@@ -225,3 +248,96 @@ def test_pause_does_not_attribute_hidden_or_maintenance_notices(lists):
     monitor._pause_active_hms=[{'attr':0x05010400,'code':0x00030002}]
     assert stage(monitor, '') == 'Paused: Cause unavailable'
     assert display_stage('Paused: hms=05010400_00030002','094') == 'Paused: Cause unavailable'
+
+
+@pytest.fixture
+def fault_tables(lists):
+    # Model overrides, hidden entries and general-only entries for both kinds of code.
+    for name, descriptions in [
+        ('32X', ('Check filament in slot 7.', 'Check slot 7 before resuming.', '')),
+        ('_ALL', ('Check the filament path.', 'Check filament before resuming.', 'General instructions.')),
+    ]:
+        hms, error, hidden = descriptions
+        payload = response([('03060900_00020007', hms), ('03060900_00020008', hidden)])
+        payload['data']['device_error']['en'] = [
+            {'ecode': '0306802F', 'intro': error}, {'ecode': '03068030', 'intro': hidden}]
+        if name == '_ALL':
+            for section, code in [('device_hms', '0306090000020009'), ('device_error', '03068031')]:
+                payload['data'][section]['en'].append({'ecode': code, 'intro': 'General instructions.'})
+        opener = Opener(json.dumps(payload).encode())
+        index = fetcher.write_bundle(lists, [name], opener)
+        if name == '_ALL':
+            assert opener.calls == [('https://e.bambulab.com/query.php?lang=en', 20)]
+            envelope = json.loads((lists / '_ALL.json').read_text())
+            assert index['lists'][name] == {k:v for k,v in envelope.items() if k != 'response'}
+            assert envelope['sha256'] == hashlib.sha256(bundle.payload_bytes(payload)).hexdigest()
+
+
+@pytest.mark.parametrize('prefix,hms,error', [
+    ('32X', 'Check filament in slot 7.', 'Check slot 7 before resuming.'),
+    ('ZZZ', 'Check the filament path.', 'Check filament before resuming.'),
+    ('', 'Check the filament path.', 'Check filament before resuming.'),
+])
+def test_report_uses_model_then_general_for_fault_and_print_error(fault_tables, prefix, hms, error):
+    event, = parse_hms_errors([{'attr': 0x03060900, 'code': 0x00020007}], prefix, quiet_unknown=True)
+    assert (event['message'], event['severity']) == (hms, 'error')
+    assert event['wiki_url'] == (f'https://e.bambulab.com/index.php?e=0306090000020007&d={prefix}&s=device_hms&lang=en'
+                                 if prefix else None)
+    assert lookup_print_error('0306-802F', prefix) == error
+    assert wiki_url('0306-802F', prefix) is None
+
+
+def test_absent_entries_fall_through_but_explicitly_hidden_entries_stay_hidden(fault_tables):
+    assert lookup_hms_code('03060900_00020009', '32X') == 'General instructions.'
+    assert lookup_print_error(0x03068031, '32X') == 'General instructions.'
+    assert parse_hms_errors([{'attr': 0x03060900, 'code': 0x00020008}], '32X') == []
+    assert lookup_print_error(0x03068030, '32X') == ''
+    event, = parse_hms_errors([{'attr': 0xDEADBEEF, 'code': 0x00020007}], '../')
+    assert event['message'] == "O.D.I.N. has no description for printer code DEAD-BEEF-0002-0007."
+    assert event['wiki_url'] is None
+    assert wiki_url('invalid', '32X') is None
+
+
+@pytest.mark.parametrize('old', ['Printer code 0306-0900-0002-0007',
+    "O.D.I.N. has no description for printer code 0306-0900-0002-0007. Open Bambu's page for this code.",
+    'O.D.I.N. has no description for printer code 0306-0900-0002-0007.'])
+def test_printer_read_refreshes_old_fallback_and_keeps_original_row(fault_tables, monkeypatch, old):
+    from core import crypto
+    from modules.printers.schemas import PrinterResponse
+    monkeypatch.setattr(crypto, 'decrypt', lambda _: '32XSYNTHETIC|synthetic')
+    row = SimpleNamespace(id=1, name='Synthetic', api_type='bambu', api_key='encrypted', camera_url=None,
+                          api_host=None, model='H3C', machine_type='H3C', created_at=datetime.now(), updated_at=datetime.now(),
+                          last_error_code='03060900_00020007', last_error_message=old,
+                          hms_errors=json.dumps([
+                              {'code':'03060900_00020008', 'message':'Printer code 0306-0900-0002-0008'},
+                              {'code':'03060900_00020007', 'message':old}]))
+    wire = PrinterResponse.model_validate(row).model_dump()
+    visible, = json.loads(wire['hms_errors'])
+    assert wire['last_error_message'] == visible['message'] == 'Check filament in slot 7.'
+    assert row.last_error_message == old
+    row.api_type = 'moonraker'
+    assert PrinterResponse.model_validate(row).model_dump()['last_error_message'] == old
+    row.api_type, row.last_error_message = 'bambu', 'Operator supplied detail'
+    assert PrinterResponse.model_validate(row).model_dump()['last_error_message'] == 'Operator supplied detail'
+
+
+def test_hidden_stored_hms_code_with_unusable_raw_fields(fault_tables):
+    from modules.printers.hms_codes import display_hms_errors
+    stored = {'attr': '03060900', 'raw_code': 0x00020008, 'code': '03060900_00020008',
+              'message': 'Printer code 0306-0900-0002-0008'}
+    assert display_hms_errors([stored], '32X') == []
+
+
+def test_report_warns_once_per_missing_family(fault_tables, caplog, monkeypatch):
+    from modules.printers import hms_codes
+    monkeypatch.setattr(hms_codes, '_missing_prefixes', set())
+    notice = {'attr': 0x05010400, 'code': 0x00030002}
+    fault = {'hms': [notice, {'attr': 0x03060900, 'code': 0x00020007}]}
+    for serial, packet in [('ZZZ-FIRST', {'print_error': 0}), ('ZZZ-FIRST', fault),
+                           ('ZZZ-SECOND', {'print_error': 0x0306802F}), ('32X-THIRD', fault),
+                           ('XYZ-FOURTH', {'print_error': 0x0306802F}), ('ABC-FIFTH', {'hms': [notice]})]:
+        hms_codes.warn_missing_fault_table(serial, packet)
+    assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
+        ('WARNING', 'Missing Bambu fault table for prefix ZZZ (printer code 0306-0900-0002-0007)'),
+        ('WARNING', 'Missing Bambu fault table for prefix XYZ (printer code 0306-802F)'),
+        ('WARNING', 'Missing Bambu fault table for prefix ABC (printer code 0501-0400-0003-0002)')]

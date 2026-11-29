@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 
 from sqlalchemy import text
+from tests.test_telemetry.test_bundled_hms import lists
 
 from tests.test_contracts.test_cert_A_harness import (  # noqa: F401
     ACCESS, SERIAL, broker_socket, cert_client, fernet_env, load_frames, replay, review_db, wire_monitor,
@@ -63,7 +64,8 @@ def stamp(counter):
     return (datetime.fromisoformat(BASE) - timedelta(seconds=60 * (100 - counter[0]))).strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def test_capture_cert_A_printer_wire(cert_client, wire_monitor, proto, moonraker, prusalink, elegoo, review_db):
+def test_capture_cert_A_printer_wire(cert_client, wire_monitor, proto, moonraker, prusalink, elegoo, review_db, lists):
+    # Pin the offline catalog so a release data refresh cannot change this wire fixture.
     client = cert_client
     roles = client.roles
     monitor, sock, clock, events = wire_monitor

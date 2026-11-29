@@ -6,7 +6,7 @@ import type { Printer } from '../../types/printer'
 import { hmsEvents, hmsFaults } from '../../utils/hms'
 import { printerBadgeStatus } from '../ui/StatusBadge'
 
-const notice = {code:'05010400_00030002',raw_code:0x30002,severity:'info',message:'Lubricate threaded rods',wiki_url:'https://wiki.bambulab.com/en/x1/troubleshooting/hmscode/0501_0400_0003_0002'}
+const notice = {code:'05010400_00030002',raw_code:0x30002,severity:'info',message:'Lubricate threaded rods',wiki_url:'https://e.bambulab.com/index.php?e=0501040000030002&d=094&s=device_hms&lang=en'}
 describe('active Bambu notices', () => {
  it('excludes safety records from active text, fleet fault counts and badges', () => {
   const safety = [{display:false,hms_safety:{attr:0x05000300,code:0x20018}}, {display:false,hms_safety:null}]
@@ -28,12 +28,24 @@ describe('active Bambu notices', () => {
  })
  it('lists an undocumented running code as information on the printer page and leaves the card printing', () => {
   const entries = [{code:'0300E400_00020007', raw_code:0x20007, severity:'info', informational_only:true,
-    message:'Printer code 0300-E400-0002-0007 (no description; the printer reports no error)'}]
+    message:"O.D.I.N. has no description for printer code 0300-E400-0002-0007. (no description; the printer reports no error)"}]
   render(<ActiveHms printer={{api_type:'bambu', hms_errors:JSON.stringify(entries)}} />)
   expect(needsYou({gcode_state:'RUNNING', hms_errors:JSON.stringify(entries)} as Printer)).toBe(false)
   expect(screen.getByText(entries[0].message)).toBeInTheDocument()
   expect(screen.queryByText('Active faults')).not.toBeInTheDocument()
   expect(printerBadgeStatus({gcode_state:'RUNNING', hms_errors:entries}, true)).toBe('printing')
+ })
+ it('renders the general description and model help link in Active faults', () => {
+  const message = 'Check the filament path.'
+  const link = 'https://e.bambulab.com/index.php?e=0306090000020007&d=ZZZ&s=device_hms&lang=en'
+  const fault = {code:'03060900_00020007', severity:'error', message, wiki_url:link}
+  const {rerender} = render(<ActiveHms printer={{api_type:'bambu', hms_errors:[fault]}} />)
+  expect(screen.getByText('Active faults')).toBeVisible()
+  expect(screen.getByText(message)).toBeVisible()
+  expect(screen.getByRole('link', {name:'Bambu troubleshooting'})).toHaveAttribute('href',link)
+  rerender(<ActiveHms printer={{api_type:'bambu', hms_errors:[{...fault, wiki_url:null}]}} />)
+  expect(screen.getByText(message)).toBeVisible()
+  expect(screen.queryByRole('link')).toBeNull()
  })
  it('clears active notices without turning historical codes into faults', () => {
   const {rerender}=render(<ActiveHms printer={{api_type:'bambu',hms_errors:[notice]}} />)

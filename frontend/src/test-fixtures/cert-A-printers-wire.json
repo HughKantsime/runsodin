@@ -17,7 +17,7 @@
       "nozzle_target_temp": 220.0,
       "gcode_state": "RUNNING",
       "print_stage": "Idle",
-      "hms_errors": "[{\"code\": \"05010400_00030004\", \"attr\": 83952640, \"raw_code\": 196612, \"severity\": \"info\", \"message\": \"Printer code 0501-0400-0003-0004 (no description; the printer reports no error)\", \"wiki_url\": \"https://wiki.bambulab.com/en/x1/troubleshooting/hmscode/0501_0400_0003_0004\", \"informational_only\": true}, {\"code\": \"05000600_000200A0\", \"attr\": 83887616, \"raw_code\": 131232, \"severity\": \"info\", \"message\": \"Printer code 0500-0600-0002-00A0 (no description; the printer reports no error)\", \"wiki_url\": \"https://wiki.bambulab.com/en/x1/troubleshooting/hmscode/0500_0600_0002_00A0\", \"informational_only\": true}, {\"code\": \"05010400_00030002\", \"attr\": 83952640, \"raw_code\": 196610, \"severity\": \"info\", \"message\": \"Printer code 0501-0400-0003-0002 (no description; the printer reports no error)\", \"wiki_url\": \"https://wiki.bambulab.com/en/x1/troubleshooting/hmscode/0501_0400_0003_0002\", \"informational_only\": true}, {\"code\": \"05000200_0003000A\", \"attr\": 83886592, \"raw_code\": 196618, \"severity\": \"info\", \"message\": \"Printer code 0500-0200-0003-000A (no description; the printer reports no error)\", \"wiki_url\": \"https://wiki.bambulab.com/en/x1/troubleshooting/hmscode/0500_0200_0003_000A\", \"informational_only\": true}, {\"code\": \"0C000100_00020017\", \"attr\": 201326848, \"raw_code\": 131095, \"severity\": \"info\", \"message\": \"Printer code 0C00-0100-0002-0017 (no description; the printer reports no error)\", \"wiki_url\": \"https://wiki.bambulab.com/en/x1/troubleshooting/hmscode/0C00_0100_0002_0017\", \"informational_only\": true}]",
+      "hms_errors": "[{\"code\": \"05010400_00030004\", \"attr\": 83952640, \"raw_code\": 196612, \"severity\": \"info\", \"message\": \"O.D.I.N. has no description for printer code 0501-0400-0003-0004. (no description; the printer reports no error)\", \"wiki_url\": \"https://e.bambulab.com/index.php?e=0501040000030004&d=CER&s=device_hms&lang=en\", \"informational_only\": true}, {\"code\": \"05000600_000200A0\", \"attr\": 83887616, \"raw_code\": 131232, \"severity\": \"info\", \"message\": \"O.D.I.N. has no description for printer code 0500-0600-0002-00A0. (no description; the printer reports no error)\", \"wiki_url\": \"https://e.bambulab.com/index.php?e=05000600000200A0&d=CER&s=device_hms&lang=en\", \"informational_only\": true}, {\"code\": \"05010400_00030002\", \"attr\": 83952640, \"raw_code\": 196610, \"severity\": \"info\", \"message\": \"O.D.I.N. has no description for printer code 0501-0400-0003-0002. (no description; the printer reports no error)\", \"wiki_url\": \"https://e.bambulab.com/index.php?e=0501040000030002&d=CER&s=device_hms&lang=en\", \"informational_only\": true}, {\"code\": \"05000200_0003000A\", \"attr\": 83886592, \"raw_code\": 196618, \"severity\": \"info\", \"message\": \"O.D.I.N. has no description for printer code 0500-0200-0003-000A. (no description; the printer reports no error)\", \"wiki_url\": \"https://e.bambulab.com/index.php?e=050002000003000A&d=CER&s=device_hms&lang=en\", \"informational_only\": true}, {\"code\": \"0C000100_00020017\", \"attr\": 201326848, \"raw_code\": 131095, \"severity\": \"info\", \"message\": \"O.D.I.N. has no description for printer code 0C00-0100-0002-0017. (no description; the printer reports no error)\", \"wiki_url\": \"https://e.bambulab.com/index.php?e=0C00010000020017&d=CER&s=device_hms&lang=en\", \"informational_only\": true}]",
       "lights_on": false,
       "installed_nozzles": [
         {
@@ -780,7 +780,7 @@
         "id": 1,
         "printer_id": 301,
         "code": "05010400_00030004",
-        "message": "Printer code 0501-0400-0003-0004 (no description; the printer reports no error)",
+        "message": "O.D.I.N. has no description for printer code 0501-0400-0003-0004. (no description; the printer reports no error)",
         "severity": "info",
         "source": "bambu_notice",
         "occurred_at": "2026-10-14T11:02:00"
@@ -789,7 +789,7 @@
         "id": 2,
         "printer_id": 301,
         "code": "05000600_000200A0",
-        "message": "Printer code 0500-0600-0002-00A0 (no description; the printer reports no error)",
+        "message": "O.D.I.N. has no description for printer code 0500-0600-0002-00A0. (no description; the printer reports no error)",
         "severity": "info",
         "source": "bambu_notice",
         "occurred_at": "2026-10-14T11:03:00"
@@ -798,7 +798,7 @@
         "id": 3,
         "printer_id": 301,
         "code": "05010400_00030002",
-        "message": "Printer code 0501-0400-0003-0002 (no description; the printer reports no error)",
+        "message": "O.D.I.N. has no description for printer code 0501-0400-0003-0002. (no description; the printer reports no error)",
         "severity": "info",
         "source": "bambu_notice",
         "occurred_at": "2026-10-14T11:04:00"
@@ -807,7 +807,7 @@
         "id": 4,
         "printer_id": 301,
         "code": "05000200_0003000A",
-        "message": "Printer code 0500-0200-0003-000A (no description; the printer reports no error)",
+        "message": "O.D.I.N. has no description for printer code 0500-0200-0003-000A. (no description; the printer reports no error)",
         "severity": "info",
         "source": "bambu_notice",
         "occurred_at": "2026-10-14T11:05:00"
@@ -816,7 +816,7 @@
         "id": 5,
         "printer_id": 301,
         "code": "0C000100_00020017",
-        "message": "Printer code 0C00-0100-0002-0017 (no description; the printer reports no error)",
+        "message": "O.D.I.N. has no description for printer code 0C00-0100-0002-0017. (no description; the printer reports no error)",
         "severity": "info",
         "source": "bambu_notice",
         "occurred_at": "2026-10-14T11:06:00"

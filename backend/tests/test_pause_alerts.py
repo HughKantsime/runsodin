@@ -11,6 +11,7 @@ from sqlalchemy import text
 
 from backend.tests.test_alert_phone_delivery import alert_db, devices  # noqa: F401
 from tests.test_contracts.test_education_review_workflow import review_db  # noqa: F401
+from tests.test_telemetry.test_bundled_hms import fault_tables, lists
 from core.base import AlertType, AlertSeverity
 from modules.notifications import job_faults
 
@@ -133,6 +134,23 @@ def test_bambu_pause_transition_including_preprint(monkeypatch, previous):
         assert calls[0][0] == (9, 'paused')
         assert calls[0][1]['code'] == '07007000_00020002'
         assert calls[0][1]['context']['before_printing']
+
+
+def test_pause_attributes_only_faults_visible_to_the_model(fault_tables, monkeypatch):
+    from core import job_timeline
+    from modules.printers.monitors.mqtt_printer import PrinterMonitor
+    observed = Mock()
+    monkeypatch.setattr(job_timeline, 'for_printer', observed)
+    monitor = object.__new__(PrinterMonitor)
+    monitor.printer_id, monitor.name, monitor.serial = 9, 'H3C', '32XSYNTHETIC'
+    monitor._current_job_id = 42
+    monitor._state = {'print_error': 0, 'hms': [
+        {'attr': 0x03060900, 'code': 0x00020008},
+        {'attr': 0x03060900, 'code': 0x00020007},
+    ]}
+    monitor._on_state_change('RUNNING', 'PAUSE')
+    assert observed.call_args.kwargs['code'] == '03060900_00020007'
+    assert observed.call_args.kwargs['context']['hms_codes'] == ['03060900_00020007']
 
 
 def test_preferences_backfill_partial_users_preserves_opt_out(alert_db):
@@ -409,11 +427,16 @@ def test_numeric_print_error_uses_bundled_reason(code):
     assert reason_for(code, '01P') == PRINT_ERROR_REASON
 
 
-def test_unknown_numeric_print_error_does_not_invent_a_slot_reason():
+def test_alert_keeps_bambus_description_of_an_unknown_module():
+    from modules.notifications.alert_copy import reason_for
+    assert reason_for('05000400_0001004F', '094').startswith('Unknown module detected')
+
+
+def test_unknown_numeric_print_error_does_not_invent_a_slot_reason(lists):
     from modules.notifications.alert_copy import reason_for
     # The old structural decoder guessed a slot/feed fault for this code. It is
     # absent from the bundled list, so the exact code must survive without a guess.
-    assert reason_for(0x12028005, '01P') == 'Printer code 1202-8005'
+    assert reason_for(0x12028005, '01P') == "O.D.I.N. has no description for printer code 1202-8005."
 
 
 def test_numeric_pause_alert_uses_stored_model_prefix(bambu_alert_db, devices):
@@ -422,7 +445,7 @@ def test_numeric_pause_alert_uses_stored_model_prefix(bambu_alert_db, devices):
     bambu_alert_db.commit()
     deliver_staged_alert(bambu_alert_db, plan)
     assert PRINT_ERROR_REASON in plan.message
-    assert 'Printer code' not in plan.message
+    assert 'no description for printer code' not in plan.message
     devices.send_push_result.assert_called_once()
     assert PRINT_ERROR_REASON in devices.send_push_result.call_args.kwargs['body']
 

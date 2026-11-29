@@ -14,6 +14,7 @@ def capture_store(tmp_path, monkeypatch):
         CREATE TABLE printers(id INTEGER PRIMARY KEY, lights_toggled_at TEXT, last_seen TEXT,
           bed_temp REAL,bed_target_temp REAL,nozzle_temp REAL,nozzle_target_temp REAL,
           gcode_state TEXT,print_stage TEXT,hms_errors TEXT,lights_on INTEGER,
+          last_error_code TEXT,last_error_message TEXT,last_error_at TEXT,
           nozzle_type TEXT,nozzle_diameter REAL,fan_speed REAL,machine_type TEXT,
           created_at TEXT DEFAULT(datetime('now')),model TEXT);
         INSERT INTO printers(id) VALUES(1);

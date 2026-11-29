@@ -7,6 +7,7 @@ from sqlalchemy import text
 
 from tests.test_contracts.test_api_token_delegation_behavior import review_db, token_client
 from tests.test_contracts.test_h3c_readonly import capture_packet
+from tests.test_telemetry.test_bundled_hms import fault_tables, lists
 from tests.test_contracts.test_printer_offline_behavior import offline_store, v2_offline_monitor
 
 
@@ -88,7 +89,7 @@ def test_tray_changes_and_hand_feed_use_separate_sources(inventory, offline_stor
 
 
 @pytest.mark.parametrize('trigger', [{'gcode_state': 'PAUSE'}, {'gcode_state': 'FAILED'}, {'print_error': 1}])
-def test_unknown_hms_becomes_actionable_on_state_delta(inventory, offline_store, trigger):
+def test_unknown_hms_becomes_actionable_on_state_delta(inventory, offline_store, trigger, lists):
     send, view, alerts = inventory
     offline_store.execute(text("UPDATE printers SET model='H3C',last_error_code='previous',last_error_message='Earlier event',"
                                "last_error_at='2020-01-01' WHERE id=199"))
@@ -244,7 +245,7 @@ def test_bit_only_after_reconnect_preserves_slots(inventory, v2_offline_monitor,
 
 
 @pytest.mark.parametrize('prefix', ['01P', 'ZZZ'])
-def test_undescribed_level_one_alerts_with_or_without_bundle(inventory, monkeypatch, prefix):
+def test_undescribed_level_one_alerts_with_or_without_bundle(inventory, monkeypatch, prefix, lists):
     from modules.notifications import error_handling
     from modules.printers import bambu_hms_bundle
     monkeypatch.setattr(error_handling, 'credential_prefix', lambda _: prefix)
@@ -270,9 +271,20 @@ def test_printer_list_and_detail_return_described_notices(inventory, offline_sto
     for printer in (listed, view()):
         notices = json.loads(printer['hms_errors'])
         assert [e['message'] for e in notices] == ['Lubricate the rods', 'Clean the rails']
-        assert all(e['informational_only'] and e['severity'] == 'info' and e['wiki_url'] for e in notices)
+        assert all(e['informational_only'] and e['severity'] == 'info' for e in notices)
+        assert all(e['wiki_url'] is None for e in notices)  # No serial on this database row.
         assert printer['last_error_code'] is None
     assert alerts == []
+
+
+def test_printer_detail_reads_general_fault_text_without_a_model_bundle(inventory, fault_tables, monkeypatch):
+    from core import crypto
+    monkeypatch.setattr(crypto, 'decrypt', lambda _: 'ZZZSYNTHETIC|synthetic')
+    send, view, _ = inventory
+    send({'hms': [{'attr': 0x03060900, 'code': 0x00020007}], 'gcode_state': 'RUNNING'})
+    event, = json.loads(view()['hms_errors'])
+    assert (event['message'], event['severity']) == ('Check the filament path.', 'error')
+    assert event['wiki_url'] == 'https://e.bambulab.com/index.php?e=0306090000020007&d=ZZZ&s=device_hms&lang=en'
 
 
 @pytest.mark.parametrize('fault_first', [True, False])
@@ -298,7 +310,7 @@ def test_native_and_web_printer_fields_keep_legacy_notice_and_duplicate_fault(in
         assert (error['code'], error['severity']) == (fault['code'], 'error')
 
 
-def test_hms_notices_return_separately_and_parse_failure_retries(inventory, monkeypatch):
+def test_hms_notices_return_separately_and_parse_failure_retries(inventory, monkeypatch, lists):
     from modules.notifications import error_handling
     raw = [{'attr': 0x0300E400, 'code': 0x00020007}]
     result = error_handling.process_hms_errors(199, raw, quiet_unknown=True)
@@ -318,7 +330,7 @@ def test_hms_notices_return_separately_and_parse_failure_retries(inventory, monk
     assert error_handling.process_hms_errors(199, raw) == {'retryable': True}
 
 
-def test_mixed_hms_history_counts_each_activation_once(inventory, monkeypatch):
+def test_mixed_hms_history_counts_each_activation_once(inventory, monkeypatch, lists):
     from modules.printers import bambu_hms_bundle
     from modules.notifications import error_handling
     for module in (bambu_hms_bundle, error_handling):
@@ -345,7 +357,7 @@ def test_status_without_identification_uses_generic_ams(inventory, v2_offline_mo
     assert view()['filament_slots'][0]['filament_type'] == 'PLA'
 
 
-def test_history_parser_failure_is_logged_and_retried(inventory, monkeypatch, caplog):
+def test_history_parser_failure_is_logged_and_retried(inventory, monkeypatch, caplog, lists):
     import logging
     from modules.notifications import event_dispatcher
     send, view, _ = inventory
@@ -362,7 +374,7 @@ def test_history_parser_failure_is_logged_and_retried(inventory, monkeypatch, ca
     assert len(view('/printers/199/hms-history')['entries']) == 1
 
 
-def test_hms_reactivation_between_heartbeats(inventory):
+def test_hms_reactivation_between_heartbeats(inventory, lists):
     send, view, _ = inventory
     event = {'attr': 0x0300E400, 'code': 0x00020007}
     send({'hms': [event], 'print_error': 0, 'gcode_state': 'RUNNING'})

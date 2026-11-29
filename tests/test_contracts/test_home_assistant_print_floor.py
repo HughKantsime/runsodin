@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import event, text
 from tests.test_contracts.test_api_token_delegation_behavior import interactive_headers, token_client, review_db  # noqa: F401
+from tests.test_telemetry.test_bundled_hms import fault_tables, lists
 from tests.test_contracts.test_home_assistant_status import URL, _mark_controlled, _stamp, ha_client  # noqa: F401
 
 FILAMENTS = [{'slot': 1, 'type': 'PLA', 'color': '#000000', 'used_grams': 12.5},
@@ -370,6 +371,33 @@ def test_recent_unlinked_detection_needs_current_fault_evidence(ha_client, revie
     bench = _printers(_get(client, issue))[9]['bench']
     assert bench['pause_cause'] == cause
     assert bench['reason'] == reason
+
+
+def test_recorded_bambu_error_refreshes_in_status_and_pause_reason(ha_client, review_db, fault_tables):
+    old = 'Printer code 0306-0900-0002-0007'
+    review_db.execute(text("UPDATE printers SET api_type='bambu', api_key=NULL, last_error_code='03060900_00020007', "
+                           "last_error_message=:message WHERE id=12"), {'message':old})
+    review_db.commit()
+    printer = _printers(_get(*ha_client))[12]
+    assert printer['last_error']['message'] == printer['bench']['reason'] == 'Check the filament path.'
+    assert review_db.execute(text('SELECT last_error_message FROM printers WHERE id=12')).scalar_one() == old
+
+
+@pytest.mark.parametrize('visible, reason', [(False, 'Printer error'), (True, 'Check filament in slot 7.')])
+def test_hidden_bambu_fault_text_stays_hidden_in_pause_reason(ha_client, review_db, fault_tables, monkeypatch, visible, reason):
+    from core import crypto
+    monkeypatch.setattr(crypto, 'decrypt', lambda _: '32XSYNTHETIC|synthetic')
+    old = 'Printer code 0306-0900-0002-0008'
+    entries = [{'code': '03060900_00020008', 'message': old}]
+    if visible:
+        entries.append({'code': '03060900_00020007', 'message': 'Printer code 0306-0900-0002-0007'})
+    review_db.execute(text("UPDATE printers SET api_type='bambu', last_error_code='03060900_00020008', "
+                           "last_error_message=:message, hms_errors=:entries WHERE id=12"),
+                      {'message': old, 'entries': json.dumps(entries)})
+    review_db.commit()
+    printer = _printers(_get(*ha_client))[12]
+    assert printer['bench']['reason'] == reason
+    assert printer['last_error']['message'] == ''
 
 
 def test_recorded_error_on_a_paused_non_bambu_printer_is_an_error_pause(ha_client):

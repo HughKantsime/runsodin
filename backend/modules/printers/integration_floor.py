@@ -37,7 +37,8 @@ from core.print_outcomes import PRINT_DID_NOT_COMPLETE_SQL, print_outcome
 from core.physical_print import pause_identity
 from core.display_names import display_names
 from core.hms_state import distinct_entries, hms_code_parts, is_notice
-from modules.printers.hms_codes import is_spaghetti_code
+from modules.printers.bambu_hms_bundle import credential_prefix
+from modules.printers.hms_codes import display_hms_errors, display_last_error, is_spaghetti_code
 from core.rbac import should_filter_org
 
 HIDDEN_ERROR_MESSAGE = "Details hidden (controlled work)"
@@ -538,6 +539,24 @@ def _stage_code(stage):
     return None, None
 
 
+def _pause_hms_message(printer, entries):
+    prefix = credential_prefix(printer.api_key) if printer.api_type == 'bambu' else None
+    fallback = None
+    for item in entries:
+        attr, raw, message = _entry(item)
+        if prefix is not None:
+            shown = display_hms_errors([item], prefix)
+            if not shown:
+                continue
+            if message:
+                return shown[0]['message']
+        elif message:
+            return message
+        if fallback is None and attr is not None and raw is not None:
+            fallback = f"Printer error {attr:08X}_{raw:08X}"
+    return fallback or "Printer error"
+
+
 class Floor:
     """All floor data for one request, loaded in a fixed number of queries."""
 
@@ -825,14 +844,14 @@ class Floor:
     def _pause(self, printer, running, error_unresolved, redact):
         stored = _json(printer.hms_errors)
         displayed = distinct_entries(stored) if isinstance(stored, list) else []
-        faults = [_entry(item) for item in displayed if not is_notice(item)]
-        entries = [_entry(item) for item in displayed if isinstance(item, dict) and not item.get('informational_only')
+        faults = [item for item in displayed if not is_notice(item)]
+        entries = [item for item in displayed if isinstance(item, dict) and not item.get('informational_only')
                    and (item.get('code') is not None or item.get('raw_code') is not None)]
         stage = printer.print_stage or ""
         vision = running is not None and running["id"] in self.vision_paused
         episode = self.episodes.get(printer.id, {})
         recorded = bool(printer.last_error_code or printer.last_error_message) and error_unresolved
-        codes = [(a, c) for a, c, _ in entries]
+        codes = [_entry(item)[:2] for item in entries]
         codes.extend([_stage_code(stage), hms_code_parts(episode.get('code'))])
         if recorded and printer.api_type == 'bambu':
             codes.append(hms_code_parts(printer.last_error_code))
@@ -845,12 +864,8 @@ class Floor:
         if entries or stage.startswith("Paused: print_error=") or recorded:
             if redact:
                 return "error", HIDDEN_ERROR_MESSAGE
-            message = printer.last_error_message if recorded else None
-            message = message or next((m for _, _, m in entries if m), None)
-            if not message:
-                code = next((f"{a:08X}_{c:08X}" for a, c, _ in entries if a is not None and c is not None), None)
-                message = f"Printer error {code}" if code else "Printer error"
-            return "error", message
+            message = display_last_error(printer) if recorded else None
+            return "error", message or _pause_hms_message(printer, entries)
         if running is not None and running["id"] in self.vision_unattributed:
             return None, "Paused (Vigil flagged this print earlier; cause of this pause unknown)"
         layer = running["current_layer"] if running is not None else None
