@@ -6,7 +6,6 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [2.8.1] - 2026-11-29
 
-<!-- release-date placeholder: set by ops/bump-version.sh -->
 
 <!-- summary: Bambu printer fault codes now show Bambu's own description on every model, including the H3C, with a help link to the right model's page. Before, an H3C fault showed only a code number and a link that led nowhere. No migration and no setting to change. -->
 
