@@ -4,9 +4,21 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+## [2.8.1] - 2026-11-29
+
+<!-- release-date placeholder: set by ops/bump-version.sh -->
+
+<!-- summary: Bambu printer fault codes now show Bambu's own description on every model, including the H3C, with a help link to the right model's page. Before, an H3C fault showed only a code number and a link that led nowhere. No migration and no setting to change. -->
+
 ### Fixed
 
-- Bambu printers, including the H3C, now show Bambu’s description when available and open the troubleshooting page for their model.
+- Bambu Lab H3C: a printer fault now shows Bambu's description (for example "Air printing detected. Check for tangled filament in slot 7...") instead of only "Printer code ..." with a help link that led nowhere. Earlier versions shipped no fault descriptions for this model.
+- Every Bambu model: when a model has no description for a code, ODIN uses Bambu's general description; when there is none at all, it says so plainly. The help link on a fault opens Bambu's troubleshooting page for that printer's model.
+- Bambu fault descriptions are refreshed to Bambu's current lists.
+
+### Changed
+
+- PostgreSQL backups made with ODIN 2.8.0 can be restored after a later update changes the database schema.
 
 ## [2.8.0] - 2026-11-26
 
