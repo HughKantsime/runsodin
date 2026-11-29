@@ -3,101 +3,115 @@
   "lists": {
     "00M": {
       "prefix": "00M",
-      "version": 202611051719,
-      "fetched_at": "2026-11-05T13:22:45.998888+00:00",
+      "version": 202611242216,
+      "fetched_at": "2026-11-29T14:10:11.710482+00:00",
       "source_url": "https://e.bambulab.com/query.php?lang=en&d=00M",
-      "sha256": "0b2786f3b4570d92a4eaeaacc3d214c42e3d7686c4bd4a85aba3d9523738a1a0"
+      "sha256": "dff5b5fcf82844c00cbe33ad30f83036a05b423ecd58e69d228a3614b28a63a0"
     },
     "00W": {
       "prefix": "00W",
-      "version": 202611052110,
-      "fetched_at": "2026-11-05T13:22:46.293820+00:00",
+      "version": 202611242216,
+      "fetched_at": "2026-11-29T14:10:12.242851+00:00",
       "source_url": "https://e.bambulab.com/query.php?lang=en&d=00W",
-      "sha256": "6726249440765cbe382e5cd55be94a68e3d155694ef1f26218f306ec651ed319"
+      "sha256": "dc66752c115b9e466f6e01192d680a75bcc83864d14d92ee3bfd6061217358cf"
     },
     "01P": {
       "prefix": "01P",
-      "version": 202611052110,
-      "fetched_at": "2026-11-05T13:22:46.450893+00:00",
+      "version": 202611242216,
+      "fetched_at": "2026-11-29T14:10:12.481889+00:00",
       "source_url": "https://e.bambulab.com/query.php?lang=en&d=01P",
-      "sha256": "c7bae1008145a4253a389d603d5cc24ceb4aba0f0701936472c271e08eb90c12"
+      "sha256": "4fb85f9612d97c771419ddf3ceb2059dfc790c8611c2014a20aa84cf14cff22b"
     },
     "01S": {
       "prefix": "01S",
-      "version": 202611051719,
-      "fetched_at": "2026-11-05T13:22:46.609490+00:00",
+      "version": 202611242216,
+      "fetched_at": "2026-11-29T14:10:12.652595+00:00",
       "source_url": "https://e.bambulab.com/query.php?lang=en&d=01S",
-      "sha256": "b03e4ac383dcf432401af6e74e096931256f2234b2a3b70c9799e7f51d2a33db"
+      "sha256": "b81582459b8e295457e42cc8e5e7afadc707d23539dcb49a9197f0b16f8009d1"
     },
     "030": {
       "prefix": "030",
-      "version": 202611051719,
-      "fetched_at": "2026-11-05T13:22:46.765398+00:00",
+      "version": 202611242216,
+      "fetched_at": "2026-11-29T14:10:12.862948+00:00",
       "source_url": "https://e.bambulab.com/query.php?lang=en&d=030",
-      "sha256": "3238a77f25f63d56e7208f0c55c0dff21b266c4d1ca9ad1d529607556fef013f"
+      "sha256": "38af648a0ff805b79c794a9cb938196cd3b27bed6a66168d854d808e897475c6"
     },
     "039": {
       "prefix": "039",
-      "version": 202611052110,
-      "fetched_at": "2026-11-05T13:22:46.962762+00:00",
+      "version": 202611242216,
+      "fetched_at": "2026-11-29T14:10:13.029564+00:00",
       "source_url": "https://e.bambulab.com/query.php?lang=en&d=039",
-      "sha256": "5232f00d98f07200cc36c7b43a4c4d36de7f08d4c1a93feda53eafba5ad0be1b"
+      "sha256": "8bf5b5574b8be42ede2a2cbd9849fbb337c93de93eac759e77e6970778e09b85"
     },
     "03W": {
       "prefix": "03W",
-      "version": 202611052110,
-      "fetched_at": "2026-11-05T13:22:47.254166+00:00",
+      "version": 202611242216,
+      "fetched_at": "2026-11-29T14:10:13.306911+00:00",
       "source_url": "https://e.bambulab.com/query.php?lang=en&d=03W",
-      "sha256": "a7a145fd329da49e304629e35690e1496d52ebe6116c65010b5a71381b5c05bf"
+      "sha256": "217264eda79dc4d687195c31f754dfe1e4d22030c8e449e63f1f48923b0d472b"
     },
     "093": {
       "prefix": "093",
-      "version": 202611051719,
-      "fetched_at": "2026-11-05T13:22:47.557017+00:00",
+      "version": 202611242216,
+      "fetched_at": "2026-11-29T14:10:13.482572+00:00",
       "source_url": "https://e.bambulab.com/query.php?lang=en&d=093",
-      "sha256": "b698d35b161b955a61cccfc79a2ee3d15bffd75af5bc63db3044f1246010da4c"
+      "sha256": "27b6d51782ebe2c2481f7b7ff273599d8d7bd7459e6f1ce398ce799d51edd050"
     },
     "094": {
       "prefix": "094",
-      "version": 202611052110,
-      "fetched_at": "2026-11-05T13:22:47.735495+00:00",
+      "version": 202611242216,
+      "fetched_at": "2026-11-29T14:10:14.117892+00:00",
       "source_url": "https://e.bambulab.com/query.php?lang=en&d=094",
-      "sha256": "651df4821638be4c5a93c813a4d04d9e5ed317097776254f50993c2182c8d0b4"
+      "sha256": "46f054d16d7fa72ca85001337e7db576373fbcacf00e12a7f40bf80eb3500525"
     },
     "20P": {
       "prefix": "20P",
-      "version": 202611051719,
-      "fetched_at": "2026-11-05T13:22:50.245987+00:00",
+      "version": 202611242216,
+      "fetched_at": "2026-11-29T14:10:14.437751+00:00",
       "source_url": "https://e.bambulab.com/query.php?lang=en&d=20P",
-      "sha256": "c4419117a7f346d8f9e001da9c2d373d83a6a4fdbd284650e4e1e86b269cb0ba"
+      "sha256": "732a467a869e004be3b30d987a699d2d0b7d9560ee042d4458085b09cd3f35f7"
     },
     "22E": {
       "prefix": "22E",
-      "version": 202611051719,
-      "fetched_at": "2026-11-05T13:22:50.410028+00:00",
+      "version": 202611242216,
+      "fetched_at": "2026-11-29T14:10:14.667738+00:00",
       "source_url": "https://e.bambulab.com/query.php?lang=en&d=22E",
-      "sha256": "b2586624fe5d6b52d508d874d4c109b6f4f94ce4916d480d61beebdeb0915802"
+      "sha256": "056d065ebcf835ee035184da7ec5f625d108b90117d6a91be8a6dc8319b43e6b"
     },
     "239": {
       "prefix": "239",
-      "version": 202611051719,
-      "fetched_at": "2026-11-05T13:22:50.667438+00:00",
+      "version": 202611242216,
+      "fetched_at": "2026-11-29T14:10:14.989050+00:00",
       "source_url": "https://e.bambulab.com/query.php?lang=en&d=239",
-      "sha256": "c14f363994750d43a58cf32619299116f3a998f116fedfc3abbaa2ba49e77bbb"
+      "sha256": "2897d8078127261cfa4a1f6288b8b022d8fe56e65359760536f617256d71844c"
     },
     "26A": {
       "prefix": "26A",
-      "version": 202611051719,
-      "fetched_at": "2026-11-05T13:22:50.834571+00:00",
+      "version": 202611242216,
+      "fetched_at": "2026-11-29T14:10:15.195914+00:00",
       "source_url": "https://e.bambulab.com/query.php?lang=en&d=26A",
-      "sha256": "77dc94ee58a7abaced85370ecf50e232c3e09f8f4d47709f4ad1e9f832ed242f"
+      "sha256": "84cb951b3cdbdf5aafe9636190d15f89d81c4ef5ee93d2298fc725c3fdac541f"
     },
     "31B": {
       "prefix": "31B",
-      "version": 202611051719,
-      "fetched_at": "2026-11-05T13:22:51.015154+00:00",
+      "version": 202611242216,
+      "fetched_at": "2026-11-29T14:10:15.402542+00:00",
       "source_url": "https://e.bambulab.com/query.php?lang=en&d=31B",
-      "sha256": "a4452e09a3e25de9bc4445c62e6940dfe918c4b7652a2abfb8bf617881bf4041"
+      "sha256": "052f41122dd7426e51acb986af73256991fb47184f9882c7df83d3aacf3a377b"
+    },
+    "32X": {
+      "prefix": "32X",
+      "version": 202611242216,
+      "fetched_at": "2026-11-29T14:10:15.714685+00:00",
+      "source_url": "https://e.bambulab.com/query.php?lang=en&d=32X",
+      "sha256": "28897fef43509182aa557472bb3ce499e57e40dc6c1ea744150359e462694a46"
+    },
+    "_ALL": {
+      "prefix": "_ALL",
+      "version": 202611242216,
+      "fetched_at": "2026-11-29T14:10:15.885473+00:00",
+      "source_url": "https://e.bambulab.com/query.php?lang=en",
+      "sha256": "dff5b5fcf82844c00cbe33ad30f83036a05b423ecd58e69d228a3614b28a63a0"
     }
   }
 }
