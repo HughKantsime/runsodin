@@ -585,3 +585,26 @@ def test_a_raw_zero_humidity_is_a_reading_only_next_to_a_live_temperature(unit, 
     from modules.printers.monitors.mqtt_telemetry import parse_ams_env
     out = parse_ams_env({"ams": [{"id": "0", **unit}]})
     assert [(r["humidity"], r["temperature"]) for r in out] == ([expected] if expected else [])
+
+
+def test_empty_general_description_preserves_fault_without_model_prefix(wire_monitor, review_db, monkeypatch):
+    from modules.printers import hms_codes
+    from modules.printers.monitors.pause_cause import display_stage
+
+    monitor, sock, _, _ = wire_monitor
+    monitor.serial = ""
+    tables = {hms_codes.GENERAL_TABLE: {"device_hms": {"05000600000200A0": ""}}}
+    monkeypatch.setattr(hms_codes, "load_bundle", lambda prefix: tables.get(prefix, {}))
+    sock.deliver({"print": {"command": "push_status", "gcode_state": "PAUSE", "print_error": 0,
+                            "hms": [{"attr": 0x05000600, "code": 0x000200A0}]}})
+
+    message = "O.D.I.N. has no description for printer code 0500-0600-0002-00A0."
+    assert review_db.execute(text(
+        "SELECT code,severity,source,message FROM hms_error_history WHERE printer_id=301"
+    )).all() == [("05000600_000200A0", "error", "bambu_hms", message)]
+    alerts = review_db.scalars(text(
+        "SELECT message FROM alerts WHERE printer_id=301 AND alert_type='printer_error'"
+    )).all()
+    assert alerts and all(message in alert for alert in alerts)
+    stage = printer_row(review_db, "print_stage")["print_stage"]
+    assert display_stage(stage) == "Paused: " + message

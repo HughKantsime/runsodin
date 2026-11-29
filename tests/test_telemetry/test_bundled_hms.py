@@ -298,6 +298,12 @@ def test_absent_entries_fall_through_but_explicitly_hidden_entries_stay_hidden(f
     assert wiki_url('invalid', '32X') is None
 
 
+def test_model_missing_print_error_with_empty_general_description(fault_tables, monkeypatch):
+    general_errors = bundle.load_bundle(bundle.GENERAL_TABLE)['device_error']
+    monkeypatch.setitem(general_errors, '03068032', '')
+    assert lookup_print_error(0x03068032, '32X') == 'O.D.I.N. has no description for printer code 0306-8032.'
+
+
 @pytest.mark.parametrize('old', ['Printer code 0306-0900-0002-0007',
     "O.D.I.N. has no description for printer code 0306-0900-0002-0007. Open Bambu's page for this code.",
     'O.D.I.N. has no description for printer code 0306-0900-0002-0007.'])
