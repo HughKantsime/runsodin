@@ -51,7 +51,7 @@ def test_every_table_code_is_bundled_and_its_text_matches_its_kind():
         for sentence in found:
             assert any(word in sentence.lower() for word in native.KIND_KEYWORDS[kind]), (code, kind)
         # The alert and the title exist for every kind.
-        prefix = "Xena: the printer's camera saw " if code.startswith('0C') else "Xena: the printer reported "
+        prefix = "Xena: the printer reported " if code in native.EXTRUDER_DETECTION_CODES else "Xena: the printer's camera saw "
         assert native._ALERTS[kind] and native.alert_title('Xena', kind, code).startswith(prefix)
 
 
@@ -93,6 +93,17 @@ def test_32x_air_printing_codes_are_classified_by_operator_action():
 def test_32x_nozzle_clumping_sensor_circuit_faults_are_reviewed_as_non_detections():
     from modules.vision import printer_native as native
     assert {'0300F00100010001', '0300F00100010002'} <= native.NOT_DETECTION_CODES
+
+
+def test_extruder_codes_match_32x_vendor_text():
+    from modules.vision import printer_native as native
+    # These pre-B169 camera faults describe spaghetti and chute pile-up without naming the sensor.
+    implicit_camera = {'0C00030000030008', '0C00030000030006'}
+    camera_word = re.compile(r'\bAI\b|camera|lidar', re.I)
+    expected = {code for table in bundles()['32X'].values() for code, sentence in table.items()
+                if sentence and code in native.PRINTER_DETECTION_CODES and not camera_word.search(sentence)}
+    assert native.EXTRUDER_DETECTION_CODES == expected - implicit_camera
+    assert len(native.EXTRUDER_DETECTION_CODES) == 28
 
 
 @pytest.fixture
@@ -156,6 +167,7 @@ def test_hms_item_records_one_detection_and_one_alert(native):
 
 
 @pytest.mark.parametrize(('error', 'kind', 'keyword', 'title'), [
+    (0x03008003, 'spaghetti', 'spaghetti', "P1S-09: the printer's camera saw possible spaghetti"),
     (CLUMP_ERROR, 'nozzle_clump', 'clumping', "P1S-09: the printer's camera saw possible nozzle clumping"),
     (0x0C008040, 'air_print', 'air-printing', "P1S-09: the printer's camera saw possible air printing"),
 ])
@@ -168,6 +180,7 @@ def test_print_error_records_one_detection_and_one_alert(native, error, kind, ke
     assert keyword in row['meta']['text'].lower()
     [alert] = native.alerts
     assert alert['title'] == title
+    assert row['meta']['reported_by'] == 'camera'
     # A pause with a detection code never fails, cancels or completes the print.
     assert job_status(native.db) == 'running'
 
@@ -193,6 +206,7 @@ def test_32x_paired_air_print_pause_records_one_detection_and_preserves_pause_ca
     assert (row['detection_type'], row['meta']['source'], row['meta']['code']) == ('air_print', 'printer', '0306090000020007')
     [alert] = native.alerts
     assert alert['title'] == "H3C: the printer reported possible air printing"
+    assert row['meta']['reported_by'] == 'extruder'
     assert (alert['alert_type'], alert['severity']) == ('spaghetti_detected', 'critical')
     assert alert['message'] == row['meta']['text'] == table['device_hms']['0306090000020007']
     assert 'slot 7' in alert['message']

@@ -20,7 +20,7 @@ export default function PrinterDetectionLink({ printer }: { printer: { id: numbe
   const latest = bambu ? data?.items?.[0] : undefined
   // Newest first: once it has been reviewed there is nothing left to point at.
   if (!latest || latest.source !== 'printer' || !['pending', 'informational'].includes(latest.status)) return null
-  const reporter = printerReport(latest)?.code.startsWith('0C') ? "The printer's camera" : 'The printer'
+  const reporter = printerReport(latest)?.fromExtruder ? 'The printer' : "The printer's camera"
   return <p className="my-2 text-sm">
     <Link className="underline" to={`/detections?source=printer&printer=${printer.id}`}>
       {reporter} reported a problem: view the detection

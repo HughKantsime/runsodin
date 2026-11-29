@@ -13,8 +13,8 @@ function mount(printer: { id: number; api_type?: string }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(<QueryClientProvider client={client}><MemoryRouter><PrinterDetectionLink printer={printer} /></MemoryRouter></QueryClientProvider>)
 }
-const detection = (status: string, source = 'printer', code = '0C008040') => ({
-  items: [{ id: 5, printer_id: 9, status, source, detection_type: 'air_print', metadata_json: JSON.stringify({ code }) }], total: 1,
+const detection = (status: string, source = 'printer', code = '0C008040', reported_by?: string) => ({
+  items: [{ id: 5, printer_id: 9, status, source, detection_type: code === '03008003' ? 'spaghetti' : 'air_print', metadata_json: JSON.stringify({ code, reported_by }) }], total: 1,
 })
 
 describe('printer page link to a printer-camera detection', () => {
@@ -27,10 +27,15 @@ describe('printer page link to a printer-camera detection', () => {
     expect(link).toHaveAttribute('href', '/detections?source=printer&printer=9')
     expect(api.get).toHaveBeenCalledWith({ printer_id: 9, source: 'printer', limit: 1 })
   })
-  it('attributes an H3C extrusion fault to the printer', async () => {
-    api.get.mockResolvedValue(detection('informational', 'printer', '0306090000020007'))
+  it.each([
+    ['03008003', 'camera', "The printer's camera"],
+    ['03008003', undefined, "The printer's camera"],
+    ['0C008040', 'camera', "The printer's camera"],
+    ['0306090000020007', 'extruder', 'The printer'],
+  ] as const)('attributes %s (%s) in the link', async (code, reported_by, reporter) => {
+    api.get.mockResolvedValue(detection('informational', 'printer', code, reported_by))
     mount({ id: 9, api_type: 'bambu' })
-    expect(await screen.findByRole('link', { name: 'The printer reported a problem: view the detection' })).toBeVisible()
+    expect(await screen.findByRole('link', { name: `${reporter} reported a problem: view the detection` })).toBeVisible()
   })
   it.each([['reviewed', detection('dismissed')], ['none (or not a platform administrator)', { items: [], total: 0 }], ['a Vigil row from an older server', detection('pending', 'vigil')]])('shows nothing for %s', async (_, response) => {
     api.get.mockResolvedValue(response)

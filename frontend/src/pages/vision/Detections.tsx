@@ -43,7 +43,7 @@ const sourceOf = (det): 'printer' | 'vigil' => det.source === 'printer' ? 'print
 
 function SourceMarker({ det }) {
   const source = sourceOf(det)
-  const printerTitle = printerReport(det)?.code.startsWith('0C') ? "Reported by the printer's own camera" : 'Reported by the printer'
+  const printerTitle = printerReport(det)?.fromExtruder ? 'Reported by the printer' : "Reported by the printer's own camera"
   return <span data-source={source} title={source === 'printer' ? printerTitle : 'Detected by Vigil AI'}
     className="shrink-0 px-1.5 py-0.5 rounded-md text-xs font-medium border border-[var(--brand-card-border)] text-[var(--brand-text-secondary)]">
     {SOURCE_LABEL[source]}

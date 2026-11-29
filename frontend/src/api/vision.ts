@@ -28,7 +28,11 @@ export function printerReport(det: VisionDetection) {
   try {
     const meta = JSON.parse(det.metadata_json)
     if (!meta || typeof meta !== 'object') return null
-    return { code: typeof meta.code === 'string' ? meta.code : '', text: typeof meta.text === 'string' ? meta.text : '' }
+    return {
+      code: typeof meta.code === 'string' ? meta.code : '',
+      text: typeof meta.text === 'string' ? meta.text : '',
+      fromExtruder: meta.reported_by === 'extruder',
+    }
   } catch { return null }
 }
 

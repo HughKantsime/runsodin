@@ -35,6 +35,20 @@ MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
 # hand-maintained code list" (docs/bambu-hms.md): vendor lists lack a machine-readable class.
 # Contract tests catch missing codes, changes of meaning, and unreviewed siblings.
 # 16 hex digits = HMS item (attr + code); 8 hex digits = print_error.
+# H3C air-printing faults sensed by the extruder. Earlier detection codes use camera wording.
+EXTRUDER_DETECTION_CODES = frozenset({
+    '0300090000020007', '0301090000020007', '0302090000020007',
+    '0303090000020007', '0304090000020007', '0305090000020007',
+    '0306090000020007', '0307090000020007', '0308090000020007',
+    '0309090000020007',
+    '030009000002000B', '030109000002000B', '030209000002000B',
+    '030309000002000B', '030409000002000B', '030509000002000B',
+    '030609000002000B', '030709000002000B', '030809000002000B',
+    '0300802F', '0301802F', '0302802F',
+    '0303802F', '0304802F', '0305802F',
+    '0306802F', '0307802F', '0308802F',
+})
+
 PRINTER_DETECTION_CODES = {
     '0C00030000030008': 'spaghetti',
     '0C0003000003001B': 'spaghetti',
@@ -48,34 +62,7 @@ PRINTER_DETECTION_CODES = {
     '0C00803F': 'nozzle_clump',
     '0C008043': 'nozzle_clump',
     '0C008040': 'air_print',
-    '0300090000020007': 'air_print',
-    '0301090000020007': 'air_print',
-    '0302090000020007': 'air_print',
-    '0303090000020007': 'air_print',
-    '0304090000020007': 'air_print',
-    '0305090000020007': 'air_print',
-    '0306090000020007': 'air_print',
-    '0307090000020007': 'air_print',
-    '0308090000020007': 'air_print',
-    '0309090000020007': 'air_print',
-    '030009000002000B': 'air_print',
-    '030109000002000B': 'air_print',
-    '030209000002000B': 'air_print',
-    '030309000002000B': 'air_print',
-    '030409000002000B': 'air_print',
-    '030509000002000B': 'air_print',
-    '030609000002000B': 'air_print',
-    '030709000002000B': 'air_print',
-    '030809000002000B': 'air_print',
-    '0300802F': 'air_print',
-    '0301802F': 'air_print',
-    '0302802F': 'air_print',
-    '0303802F': 'air_print',
-    '0304802F': 'air_print',
-    '0305802F': 'air_print',
-    '0306802F': 'air_print',
-    '0307802F': 'air_print',
-    '0308802F': 'air_print',
+    **dict.fromkeys(EXTRUDER_DETECTION_CODES, 'air_print'),
     '05008099': 'shift_collapse',
     '0C00030000030006': 'chute_pileup',
     '0C008005': 'chute_pileup',
@@ -150,8 +137,12 @@ def source_of(metadata_json):
     return SOURCE if isinstance(value, dict) and value.get('source') == SOURCE else 'vigil'
 
 
+def _reported_by(code):
+    return 'extruder' if code in EXTRUDER_DETECTION_CODES else 'camera'
+
+
 def alert_title(printer_name, kind, code):
-    source = "the printer's camera saw" if code.startswith('0C') else "the printer reported"
+    source = "the printer reported" if _reported_by(code) == 'extruder' else "the printer's camera saw"
     return f"{printer_name}: {source} {_KIND_WORDS[kind]}"
 
 
@@ -307,7 +298,7 @@ def _observe(monitor, hms, error, job_id, filename, observation_id=None):
                     f' VALUES (:pid, :jid, :kind, 1.0, :status, :meta, {sql.now()})'),
                     {'pid': monitor.printer_id, 'jid': job_id, 'kind': kind, 'status': INFORMATIONAL,
                      'meta': json.dumps({'source': SOURCE, 'code': code, 'text': message,
-                                         'observation': identity})})
+                                         'reported_by': _reported_by(code), 'observation': identity})})
             created.append((detection_id, kind, code, message))
         conn.execute(text('INSERT INTO system_config(key,value) VALUES(:key,:value) '
                           'ON CONFLICT(key) DO UPDATE SET value=excluded.value'),

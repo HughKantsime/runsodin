@@ -49,7 +49,7 @@ describe.each(['classic', 'foundry'] as const)('%s Detections page', family => {
     const markers = [...container.querySelectorAll('[data-source]')]
     expect(markers.map(m => [m.getAttribute('data-source'), m.textContent])).toEqual([['printer', 'Printer'], ['printer', 'Printer'], ['vigil', 'Vigil'], ['vigil', 'Vigil']])
     expect(markers[0]).toHaveAttribute('title', "Reported by the printer's own camera")
-    expect(markers[1]).toHaveAttribute('title', 'Reported by the printer')
+    expect(markers[1]).toHaveAttribute('title', "Reported by the printer's own camera")
     const reports = container.querySelectorAll('[data-printer-report]')
     expect(reports).toHaveLength(1) // unreadable metadata shows the marker only; Vigil rows show none
     expect(reports[0]).toHaveTextContent(SENTENCE)
@@ -61,14 +61,18 @@ describe.each(['classic', 'foundry'] as const)('%s Detections page', family => {
     expect(screen.queryByText('100%')).not.toBeInTheDocument()
   })
 
-  it('attributes an H3C air-printing fault to the printer in the card and its details', async () => {
-    const code = '0306090000020007'
-    api.get.mockResolvedValue({ items: [row({ id: 5, detection_type: 'air_print', status: 'informational',
-      source: 'printer', metadata_json: JSON.stringify({ code, text: 'Air printing detected.' }) })], total: 1 })
+  it.each([
+    ['03008003', 'spaghetti', 'camera', "Reported by the printer's own camera"],
+    ['03008003', 'spaghetti', undefined, "Reported by the printer's own camera"],
+    ['0C008040', 'air_print', 'camera', "Reported by the printer's own camera"],
+    ['0306090000020007', 'air_print', 'extruder', 'Reported by the printer'],
+  ] as const)('attributes %s (%s, %s) in the card and its details', async (code, kind, reported_by, title) => {
+    api.get.mockResolvedValue({ items: [row({ id: 5, detection_type: kind, status: 'informational',
+      source: 'printer', metadata_json: JSON.stringify({ code, reported_by, text: SENTENCE }) })], total: 1 })
     mount()
-    expect(await screen.findByTitle('Reported by the printer')).toHaveTextContent('Printer')
+    expect(await screen.findByTitle(title)).toHaveTextContent('Printer')
     fireEvent.click(screen.getByText(code))
-    expect(within(screen.getByRole('dialog')).getByTitle('Reported by the printer')).toHaveTextContent('Printer')
+    expect(within(screen.getByRole('dialog')).getByTitle(title)).toHaveTextContent('Printer')
   })
 
   it('source filter is sent to the server and resets paging', async () => {
