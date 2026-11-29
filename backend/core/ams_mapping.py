@@ -58,6 +58,10 @@ def validate_for_printer(db, mapping, filaments_json, printer_id, actor, *, stor
             if exc.target_slot > 9:
                 raise HTTPException(400, 'Choose an onboard tray in positions 1 to 9.') from None
             raise
+        from modules.printers.services import mapped_external_refusal
+        external = mapped_external_refusal(db, printer_id, result)
+        if external:
+            raise HTTPException(400, external)
         sources = read_rack_sources(stored_path, plate_index)
         if not sources or {s['source_index'] for s in sources} != {i for i, n in enumerate(result) if n >= 0}:
             raise HTTPException(400, 'This mapping needs a verified H3C rack slice.')

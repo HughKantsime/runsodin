@@ -153,6 +153,7 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
         onPointerDown={event => event.stopPropagation()}
         onClick={event => { event.stopPropagation(); setConfirmFeed(false); setFeedNote(slot.do_not_feed_note || ''); setIsEditing(true) }}>
         <SlotTile expandable={false} slot={slot} apiType={apiType} label={label} />
+        {slot.externally_fed && <SlotLabel text="External feed" />}
         {showType && !slot.catalogue_name && <SlotLabel text={type} />}
       </button> : (      <div
         data-testid="filament-slot"
@@ -170,6 +171,7 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
         />
         {label && <SlotLabel text={label} />}
         <SlotLabel text={material} />
+        {slot.externally_fed && <SlotLabel text="External feed" />}
         {showType && <SlotLabel text={type} />}
         {!!slot.catalogue_choices?.length && <SlotLabel text="Choose catalogue name" />}
         {slot.do_not_feed && <span title={slot.do_not_feed_note || 'Do not feed'} className="text-xs font-semibold text-[var(--brand-text-primary)] border border-[var(--brand-border)] bg-[var(--brand-card-bg)] rounded px-1 break-words">Do not feed</span>}

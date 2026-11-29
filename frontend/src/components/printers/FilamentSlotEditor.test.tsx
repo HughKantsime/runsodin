@@ -111,3 +111,18 @@ it('shows restrictions to operators but hides the admin toggle', () => {
   expect(screen.queryByRole('switch')).not.toBeInTheDocument()
   expect(onSave).not.toHaveBeenCalled()
 })
+
+it.each(['classic', 'fjord', 'foundry'])('labels an external feed and keeps its picker available in %s', theme => {
+  document.documentElement.dataset.themeFamily = theme
+  const props = { rack: true, allFilaments: [], spools: [], printerId: 1, onSave: vi.fn() }
+  try {
+    const view = render(<FilamentSlotEditor {...props} slot={slot} />)
+    expect(screen.queryByText('External feed')).toBeNull()
+    view.rerender(<FilamentSlotEditor {...props} slot={{ ...slot, externally_fed: true,
+      filament_type: 'TPU', material_type: null, color_hex: '000000', remaining: null }} />)
+    expect(screen.getByTestId('filament-slot')).toHaveTextContent('TPU')
+    expect(screen.getByText('External feed')).toBeVisible()
+    fireEvent.click(screen.getByTestId('filament-slot'))
+    expect(screen.getByRole('dialog')).toBeVisible()
+  } finally { document.documentElement.dataset.themeFamily = 'classic' }
+})

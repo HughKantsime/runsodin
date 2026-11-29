@@ -436,15 +436,15 @@ def test_slots_report_what_is_loaded_with_clean_names(ams, review_db):
     review_db.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type) VALUES(9,3,'empty')"))
     review_db.commit()
     slots = _printers(_get(client, issue))[9]['slots']
-    assert [set(slot) for slot in slots] == [{'slot', 'color_hex', 'name', 'material', 'remaining_percent', 'remaining_g'}] * 3
+    assert [set(slot) for slot in slots] == [{'slot', 'color_hex', 'name', 'material', 'externally_fed', 'remaining_percent', 'remaining_g'}] * 3
     # Printer 9 is a Bambu: the percentage is the printer's own measurement, which this fixture
     # does not have, so it is unknown and the gram balance is not shown either (the Printers page's rule).
     assert slots[0] == {'slot': 1, 'color_hex': '#1A1A1A', 'name': 'Galaxy Black', 'material': 'PLA',
-                        'remaining_percent': None, 'remaining_g': None}
+                        'remaining_percent': None, 'remaining_g': None, 'externally_fed': False}
     assert slots[1] == {'slot': 2, 'color_hex': '#FFFFFF', 'name': None, 'material': 'PLA Support',
-                        'remaining_percent': None, 'remaining_g': None}
+                        'remaining_percent': None, 'remaining_g': None, 'externally_fed': False}
     assert slots[2] == {'slot': 3, 'color_hex': None, 'name': None, 'material': None,
-                        'remaining_percent': None, 'remaining_g': None}
+                        'remaining_percent': None, 'remaining_g': None, 'externally_fed': False}
 
 
 def test_slot_remaining_follows_the_printers_page(ha_client, review_db):
@@ -475,7 +475,7 @@ def test_slots_on_a_shared_printer_hide_the_owners_remaining_amounts(ha_client, 
     review_db.commit()
     assert _printers(_get(client, issue))[71]['slots'] == [
         {'slot': 1, 'color_hex': '#0000FF', 'name': 'blue', 'material': 'PETG',
-         'remaining_percent': None, 'remaining_g': None}]
+         'remaining_percent': None, 'remaining_g': None, 'externally_fed': False}]
     review_db.execute(text('UPDATE users SET group_id=NULL WHERE id=3'))  # the owner's side (a superadmin)
     review_db.commit()
     slot = _printers(_get(client, issue))[71]['slots'][0]

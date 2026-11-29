@@ -761,3 +761,20 @@ def test_h3c_colour_note_preserves_material_mismatch(ams, review_db):
     check = _printers(_get(client, issue))[9]['next_job']['ams_check']
     assert check['status'] == 'mismatch'
     assert check['slots'][0]['ok'] is False and check['slots'][0]['color_warning'] == 'Colour differs'
+
+
+def test_external_feed_is_shown_as_loaded_but_blocks_the_next_job(ams, review_db):
+    client, issue = ams
+    _job(review_db, 552, 'External feed', printer=9, model_id=12, ams_mapping='[0, 1]')
+    state = {'rack_filament_sources': {'ams': {'type': ''}, 'vir_slot':
+        {'type': 'PETG', 'color': '000000FF', 'observed_at': datetime.now(timezone.utc).isoformat()}}}
+    review_db.execute(text("UPDATE printers SET model='H3C' WHERE id=9"))
+    review_db.execute(text("UPDATE filament_slots SET filament_type='empty', color=NULL, tray_observation=:state "
+                           "WHERE printer_id=9 AND slot_number=2"), {'state': json.dumps(state)})
+    review_db.commit()
+    printer = _printers(_get(client, issue))[9]
+    check = printer['next_job']['ams_check']
+    slot = check['slots'][1]
+    assert slot['loaded']['material'] == 'PETG' and slot['loaded']['color_hex'] == '#000000'
+    assert check['status'] == 'mismatch' and slot['ok'] is False and printer['next_job']['ready'] is False
+    assert printer['bench']['reason'] == 'Position 2 is fed from outside the AMS. O.D.I.N. cannot send to it yet.'

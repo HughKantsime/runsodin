@@ -49,6 +49,7 @@ REFUSAL_WORDS = {
     "AMS_MAPPING_REQUIRED": "No AMS mapping chosen for this job",
     "MATERIAL_MISMATCH": "Loaded filament does not match the job",
     "TRAY_MATERIAL_UNREPORTED": "An AMS tray has no filament type set",
+    "EXTERNAL_FEED": "O.D.I.N. cannot send to a position fed from outside the AMS yet.",
     "TRAY_MISSING": "A required AMS tray is missing",
     "TRAY_SLOT_MISMATCH": "AMS trays do not match the job's mapping",
     "TRAY_COUNT": "AMS trays do not match the job's mapping",
@@ -382,6 +383,7 @@ def printer_slots(db, printers, actor):
             "color_hex": _color_hex(shown.color_hex),
             "name": slot_color_name(shown.color),
             "material": material_label(shown.filament_type),
+            "externally_fed": shown.externally_fed,
             **({"preset_id": shown.preset_id} if shown.preset_id else {}),
             "remaining_percent": _amount(shown.remaining) if owner else None,
             "remaining_g": _amount(shown.remaining_weight) if owner else None,
@@ -589,6 +591,11 @@ class Floor:
                 if identified_h3c(by_id[printer_id]):
                     loaded['color_hex'] = color_hex
                 self.loaded.setdefault(printer_id, {})[slot] = loaded
+            for printer_id, slots in self.slots.items():
+                for slot in slots:
+                    if slot.get('externally_fed') and printer_id in self.loaded:
+                        self.loaded[printer_id][slot['slot']] = dict(material=slot['material'], color=slot['name'],
+                            color_hex=slot['color_hex'], externally_fed=True)
         self.clear_plate = _clear_plate(db, actor, scope, controlled, ids) if ids else {}
         self.load_pauses(db, printers, running, now)
         self.hidden_pause_times = set()
@@ -746,6 +753,12 @@ class Floor:
             bad = next((s for s in slots if s["slot"] == failed), None)
             reason = (f"AMS slot {failed}: needs {_words(bad['need']) or 'a filament'}, has {_words(bad['loaded']) or 'empty'}"
                       if bad else f"AMS slot {failed}: filament does not match")
+        for entry in slots:
+            if (entry['loaded'] or {}).get('externally_fed'):
+                from modules.printers.rack_filament import external_feed_refusal
+                entry['ok'] = False
+                status = 'mismatch'
+                reason = external_feed_refusal(entry['slot'])
         return {"status": status, "slots": slots}, reason
 
     # -- per printer --------------------------------------------------------

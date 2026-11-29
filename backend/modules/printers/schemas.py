@@ -77,6 +77,7 @@ class FilamentSlotResponse(FilamentSlotBase):
     remaining_weight: Optional[float] = None  # grams left on the assigned spool
     spool_change_pending: bool = False
     observed_state: Optional[str] = None
+    externally_fed: bool = False
     rack_filament: Optional[dict] = None
     preset_id: Optional[str] = None
     preset: Optional[str] = None
@@ -138,6 +139,11 @@ class FilamentSlotResponse(FilamentSlotBase):
             values['color'] = f'{spool.filament.brand} {spool.filament.name}'.strip() if spool and spool.filament else values['preset']
             if observed.get('exists') is False:
                 values.update(color=None, brand=None, preset=None)
+        if identified:
+            from modules.printers.rack_filament import external_filament
+            external = external_filament(data.slot_number, data.filament_type, observation)
+            if external:
+                values.update(external, material_type=external['filament_type'], color=None, brand=None, preset=None)
         return values
 
 

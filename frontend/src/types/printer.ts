@@ -40,6 +40,7 @@ export type FilamentType =
 // ---- Filament Slots ----
 
 export interface FilamentSlot {
+  externally_fed?: boolean
   rack_filament?: { id: number; source?: 'printer'; type?: string; preset?: string | null; color?: string | null; observed_at: string } | null
   catalogue_name?: string | null;
   catalogue_choices?: { id: number; name: string }[];

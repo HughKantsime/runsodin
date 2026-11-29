@@ -16,7 +16,7 @@ DDL = (
     'CREATE TABLE system_config(key TEXT PRIMARY KEY, value TEXT)',
     'CREATE TABLE models(id INTEGER PRIMARY KEY, color_requirements TEXT)',
     'CREATE TABLE jobs(id INTEGER PRIMARY KEY, quantity INTEGER, model_id INTEGER, charged_to_org_id INTEGER)',
-    'CREATE TABLE printers(id INTEGER PRIMARY KEY, api_type TEXT, org_id INTEGER)',
+    'CREATE TABLE printers(id INTEGER PRIMARY KEY, api_type TEXT, org_id INTEGER, model TEXT, machine_type TEXT)',
     'CREATE TABLE spools(id INTEGER PRIMARY KEY, remaining_weight_g REAL)',
     'CREATE TABLE filament_slots(id INTEGER PRIMARY KEY, printer_id INTEGER, slot_number INTEGER, '
     'filament_type TEXT, color TEXT, tray_observation TEXT, assigned_spool_id INTEGER)',
@@ -380,3 +380,16 @@ def test_ht_mapping_checks_the_selected_spools_balance(engine):
     seed(engine, slots=((1, 'PLA', 'white', 1), (17, 'PLA', 'black', 2)), spools={1: 900, 2: 40})
     item, = evaluate(engine, job(BLACK_PLA, mapping=[16]))['slots']
     assert (item['slot'], item['needed_g'], item['status']) == (17, 55.0, 'short')
+
+
+def test_external_material_labels_a_mapped_position_without_a_spool_balance(engine):
+    from datetime import datetime, timezone
+    seed(engine, slots=[(1, 'empty', None, None)])
+    state = {'rack_filament_sources': {'ams': {'type': ''}, 'vir_slot': {'type': 'PLA', 'color': '000000FF',
+             'observed_at': datetime.now(timezone.utc).isoformat()}}}
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE printers SET model='H3C' WHERE id=1"))
+        conn.execute(text("UPDATE filament_slots SET tray_observation=:state"), {'state': json.dumps(state)})
+    item, = evaluate(engine, job(BLACK_PLA, [0]))['slots']
+    assert (item['material'], item['color'], item['spool_id'], item['remaining_g']) == ('PLA', '000000', None, None)
+    assert item['reason'] == 'no_spool' and 'PLA' in item['message']

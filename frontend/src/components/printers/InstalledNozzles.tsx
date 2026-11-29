@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import SlotLabel from './SlotLabel'
 import PrinterNumber from '../ui/PrinterNumber'
 import type { FilamentSlot, InstalledNozzle } from '../../types/printer'
 import { parseServerDate } from '../../utils/shared'
@@ -37,6 +38,7 @@ export default function InstalledNozzles({ nozzles, rack = false, slots, renderS
             {nozzle?.present === false && ' · Absent'}
             {feedingSlot === position && ' · In use'}
             {nozzle?.mounted && ' · In the tool head'}
+            {slot?.externally_fed && !renderSlot && <SlotLabel text="External feed" />}
             {position <= 9 && <RackFilamentReading slot={slot} rawId={nozzle?.virtual_slot_id ?? 256 - position} />}
             {slot && (renderSlot ? renderSlot(slot) : <div>ODIN slot: {[slot.material_type || slot.filament_type, slot.color,
               slot.color_hex && `#${slot.color_hex.replace(/^#/, '')}`, slot.remaining != null && `${slot.remaining}%`].filter(Boolean).join(', ')}</div>)}

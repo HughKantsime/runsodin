@@ -49,7 +49,11 @@ _NEEDED_SQL = text(
     "LEFT JOIN education_submissions s ON s.job_id = j.id "
     "LEFT JOIN print_files pf ON pf.id = (" + SELECTED_PRINT_FILE_ID_SQL + ") "
     "WHERE j.status = 'pending' AND j.hold IS FALSE")
-_LOADED_SQL = text("SELECT printer_id, filament_type FROM filament_slots")
+_LOADED_SQL = text(
+    "SELECT fs.printer_id, fs.slot_number, fs.filament_type, fs.tray_observation, p.api_type, p.model, p.machine_type "
+    "FROM filament_slots fs JOIN printers p ON p.id=fs.printer_id WHERE fs.printer_id IN :ids "
+    "ORDER BY fs.printer_id, fs.slot_number"
+).bindparams(bindparam("ids", expanding=True))
 
 
 def get_mode(db: Session) -> str:
@@ -145,6 +149,8 @@ class MaterialPlan:
         self.loaded = loaded or {}
         self._refused: Dict[int, List[Tuple[str, ...]]] = {}
         self._passed: Set[int] = set()
+        self._external_positions: Dict[int, Dict[str, int]] = {}
+        self._external_reasons: Dict[int, str] = {}
 
     @classmethod
     def load(cls, db: Session, printer_ids: Iterable[int], job_ids: Optional[Iterable[int]] = None) -> "MaterialPlan":
@@ -154,9 +160,16 @@ class MaterialPlan:
             return plan
         ids = set(printer_ids)
         by_printer: Dict[int, list] = {}
-        for printer_id, filament_type in db.execute(_LOADED_SQL):
-            if printer_id in ids:
-                by_printer.setdefault(printer_id, []).append(filament_type)
+        from modules.printers.services import identified_h3c, external_filament
+        for row in db.execute(_LOADED_SQL, {'ids': sorted(ids)}).mappings():
+            pid, kind = row['printer_id'], row['filament_type']
+            by_printer.setdefault(pid, []).append(kind)
+            if kind == 'empty' and row['tray_observation'] and identified_h3c(row):
+                external = external_filament(row['slot_number'], kind, row['tray_observation'])
+                if external:
+                    label = print_payload.canonical_loaded_material(external['filament_type'])
+                    if label:
+                        plan._external_positions.setdefault(pid, {}).setdefault(label, row['slot_number'])
         plan.loaded = {pid: loaded_materials(types) for pid, types in by_printer.items()}
         needed, params = _NEEDED_SQL, {}
         if job_ids is not None:
@@ -175,6 +188,13 @@ class MaterialPlan:
         gap = missing_materials(loaded, needed) if needed and loaded else ()
         if gap and self.mode == REQUIRE:
             self._refused.setdefault(job_id, []).append(gap)
+            external = self._external_positions.get(printer_id, {})
+            for label in gap:
+                if label in external:
+                    self._external_reasons.setdefault(job_id, (
+                        f"{label} is fed from outside the AMS at position {external[label]}. "
+                        "O.D.I.N. cannot send to it yet."))
+                    break
             return True
         self._passed.add(job_id)
         return False
@@ -194,6 +214,8 @@ class MaterialPlan:
         passed the other filters was refused for material."""
         if job_id in self._passed or job_id not in self._refused:
             return None
+        if job_id in self._external_reasons:
+            return self._external_reasons[job_id]
         gaps = self._refused[job_id]
         if pinned_name:
             return refusal_text(min(gaps, key=len), pinned_name)

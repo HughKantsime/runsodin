@@ -401,6 +401,8 @@ def test_reconnect_bit_removal_matches_base(inventory, v2_offline_monitor, offli
         slots = view()['filament_slots']
         rows = [(s['slot_number'], s['filament_type'], s['color_hex'], s['assigned_spool_id'], s['spool_confirmed'])
                 for s in slots]
+        for slot in slots:
+            assert slot.pop('externally_fed') is False
         normalized = [dict(s, loaded_at=bool(s['loaded_at']), observed_state=bool(s['observed_state'])) for s in slots]
         return rows, sha256(json.dumps(normalized, sort_keys=True).encode()).hexdigest()
 
@@ -446,3 +448,59 @@ def test_tagless_tray_change_releases_old_spool(inventory, offline_store, field,
     slot = view()['filament_slots'][6]
     assert slot['assigned_spool_id'] is None
     assert slot['filament_type'] == ('PETG' if field == 'tray_type' else 'PLA')
+
+
+@pytest.mark.parametrize('material,expected', [('TPU', 'TPU'), ('TPU-AMS', 'TPU_AMS'), ('TPU-unlisted', 'Unknown')])
+def test_external_feed_on_captured_rack(inventory, offline_store, token_client, monkeypatch, material, expected):
+    import time
+    from modules.printers import routes_integrations, routes_status
+    from modules.printers.telemetry import feature_flag
+
+    send, view, _ = inventory
+    offline_store.execute(text("UPDATE printers SET model='H3C',tags='[]',api_host='test.invalid',api_key='synthetic' WHERE id=199"))
+    offline_store.commit()
+    capture = capture_packet('ams3h-loaded')
+    for position in (1, 8):  # tray 1 is loaded; tray 8 is empty in this capture
+        virtual = next(t for t in capture['vir_slot'] if int(t['id']) == 256 - position)
+        virtual.update(tray_type=material, tray_info_idx='GFU06', tray_color='000000FF')
+    send(capture, time.time() - 1)
+    def stored():
+        return offline_store.execute(text("SELECT filament_type,color,color_hex,assigned_spool_id,tray_observation "
+                                          "FROM filament_slots WHERE printer_id=199 AND slot_number=8")).one()
+    before = stored()
+    assert before[:4] == ('empty', None, None, None)
+    monkeypatch.setattr(routes_status.crypto, 'decrypt', lambda _: 'synthetic|synthetic')
+    monkeypatch.setattr(feature_flag, 'is_v2_enabled', lambda: True)
+    monkeypatch.setattr(routes_status, '_fetch_live_status_v2', lambda *args: {'gcode_state': 'IDLE'})
+    for slots in (view()['filament_slots'], view('/printers/199/slots'), view('/printers/199/live-status')['filament_slots']):
+        by_position = {s['slot_number']: s for s in slots}
+        external = by_position[8]
+        assert external['material_type'] == expected
+        assert (external['filament_type'], external['color_hex'], external['preset_id'], external['externally_fed'],
+                external['assigned_spool_id']) == (expected, '000000', 'GFU06', True, None)
+        assert (by_position[1]['filament_type'], by_position[1]['externally_fed']) == ('PLA', False)
+        assert (by_position[2]['filament_type'], by_position[2]['externally_fed']) == ('empty', False)
+    client, issue = token_client
+    client.app.include_router(routes_integrations.router)
+    home = client.get('/integrations/home-assistant/status', headers=issue(['read'])).json()
+    rack = next(p for p in home['printers'] if p['id'] == 199)
+    ha = next(s for s in rack['slots'] if s['slot'] == 8)
+    assert ha['externally_fed'] and ha['color_hex'] == '#000000' and ha['preset_id'] == 'GFU06'
+    assert stored() == before
+
+
+@pytest.mark.parametrize('model,age', [('H3C', 61), (None, 1), ('P1S', 1)])
+def test_stale_or_unidentified_external_feed_stays_empty(inventory, offline_store, model, age):
+    import time
+    send, view, _ = inventory
+    offline_store.execute(text("UPDATE printers SET model='H3C' WHERE id=199"))
+    offline_store.commit()
+    capture = capture_packet('ams3h-loaded')
+    next(t for t in capture['vir_slot'] if t['id'] == '248').update(tray_type='TPU', tray_info_idx='GFU06')
+    send(capture, time.time() - age)
+    offline_store.execute(text("UPDATE printers SET model=:model,machine_type=NULL WHERE id=199"), {'model': model})
+    offline_store.commit()
+    if model == 'P1S':
+        send({'vt_tray': {'tray_type': 'TPU', 'tray_info_idx': 'GFU06', 'tray_color': '000000FF'}}, time.time())
+    slot = next(s for s in view('/printers/199/slots') if s['slot_number'] == 8)
+    assert (slot['filament_type'], slot['color_hex'], slot['externally_fed']) == ('empty', None, False)

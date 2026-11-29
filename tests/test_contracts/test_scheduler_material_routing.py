@@ -284,7 +284,7 @@ def test_material_queries_do_not_grow_with_jobs_or_printers(fleet):
             run(fleet)
         finally:
             event.remove(engine, 'before_cursor_execute', spy)
-        return (sum('SELECT printer_id, filament_type FROM filament_slots' in s for s in seen),
+        return (sum('FROM filament_slots fs JOIN printers p' in s for s in seen),
                 sum('scheduler material plan' in s for s in seen))
 
     assert counts([920]) == (1, 1)
