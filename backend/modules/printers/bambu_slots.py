@@ -66,13 +66,28 @@ def _has_repair_history(run, printer_id, rows):
     return False
 
 
+def _has_tray_setting_history(run, params):
+    audits = run("""SELECT details FROM audit_logs WHERE entity_type='printer'
+                    AND entity_id=:printer AND action='printer.tray_set_requested'""", params)
+    for (details,) in audits:
+        try:
+            if isinstance(details, str):
+                details = json.loads(details)
+            number = ams_slot_number(details['ams_id'], details['slot_id'])
+        except (KeyError, TypeError, ValueError, RecursionError):
+            return True
+        if number is None or params['standard'] < number <= params['old']:
+            return True
+    return False
+
+
 # Recheck all mutable slot protections on the deleting write. The legacy
 # alternative is true only for a timestamp proven to predate HT numbering.
 _DELETE_UNUSED_SLOT = """DELETE FROM filament_slots WHERE id=:id AND printer_id=:printer AND slot_number=:number
     AND loaded_at IS NOT DISTINCT FROM :loaded
     AND tray_observation IS NULL
-    AND CASE WHEN filament_type='empty' AND color IS NULL AND color_hex IS NULL AND spool_confirmed IS NOT TRUE
-             THEN :creation_load ELSE :predates_ht END
+    AND (:predates_ht OR (:creation_load AND filament_type='empty'
+         AND color IS NULL AND color_hex IS NULL AND spool_confirmed IS NOT TRUE))
     AND assigned_spool_id IS NULL AND spoolman_spool_id IS NULL
     AND do_not_feed IS NOT TRUE AND do_not_feed_note IS NULL
     AND NOT EXISTS (SELECT 1 FROM spools WHERE location_printer_id=:printer AND location_slot=:number)
@@ -84,6 +99,8 @@ _DELETE_UNUSED_SLOT = """DELETE FROM filament_slots WHERE id=:id AND printer_id=
 
 
 def _remove_unused_rows(run, params, created_at):
+    if _has_tray_setting_history(run, params):
+        return None
     if run("""SELECT 1 FROM ams_report_trays t
               JOIN ams_report_packets p ON p.packet_sequence=t.packet_sequence
               JOIN ams_read_generations g ON g.generation_id=p.generation_id

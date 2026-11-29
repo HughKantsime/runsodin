@@ -305,6 +305,7 @@ def test_clear_stored_error(cert_app, broker_socket, review_db, printer_id, stor
 
 
 def test_fresh_repeat_hms_restores_cleared_error(cert_client, wire_monitor, review_db, monkeypatch):
+    from core.db_utils import _CursorAdapter, _ConnectionAdapter
     from modules.notifications import error_handling
     from modules.printers import routes_controls
     from modules.printers.adapters import bambu
@@ -328,6 +329,25 @@ def test_fresh_repeat_hms_restores_cleared_error(cert_client, wire_monitor, revi
     assert len(alerts) == 1
     assert review_db.execute(text("SELECT count(*) FROM hms_error_history WHERE printer_id=301 AND code=:code"),
                              {"code": before[0]}).scalar_one() == 1
+
+    # A second fresh packet between heartbeats needs no write transaction.
+    statements = []
+    execute = _CursorAdapter.execute
+    commit = _ConnectionAdapter.commit
+
+    def record_execute(cursor, statement, parameters=None):
+        statements.append(statement.split()[0].upper())
+        return execute(cursor, statement, parameters)
+
+    def record_commit(connection):
+        statements.append('COMMIT')
+        return commit(connection)
+
+    monkeypatch.setattr(_CursorAdapter, 'execute', record_execute)
+    monkeypatch.setattr(_ConnectionAdapter, 'commit', record_commit)
+    sock.deliver(packet)
+    assert 'SELECT' in statements
+    assert set(statements).isdisjoint({'BEGIN', 'INSERT', 'UPDATE', 'DELETE', 'COMMIT'})
 
 
 def test_clear_preserves_fault_reported_during_command(cert_app, review_db, monkeypatch):

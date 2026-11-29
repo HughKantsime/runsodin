@@ -512,9 +512,11 @@ def test_printer_list_statement_count_constant_for_2_vs_20_bambu_printers(graph)
 
 def test_monitor_only_printer_can_clear_its_stored_error(experimental_app, review_db):
     client, headers, sent = experimental_app
-    review_db.execute(text("UPDATE printers SET api_type='octoprint',last_error_code='FAULT' WHERE id=9"))
+    review_db.execute(text("UPDATE printers SET api_type='ultimaker',last_error_code='FAULT' WHERE id=9"))
     review_db.commit()
+    assert review_db.get(Printer, 9).api_type in support_levels.MONITOR_ONLY
     response = client.post('/printers/9/clear-errors', headers=headers)
     assert response.status_code == 200
     assert response.json()['stored_error_cleared'] and not response.json()['command_sent']
+    assert review_db.execute(text("SELECT last_error_code FROM printers WHERE id=9")).scalar_one() is None
     assert sent == []

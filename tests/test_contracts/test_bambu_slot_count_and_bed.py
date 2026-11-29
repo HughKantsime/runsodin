@@ -348,12 +348,16 @@ def seed_legacy_slot(db, number=9):
     db.commit()
 
 
+@pytest.mark.parametrize('printer_audit', ['sync', 'printer.created'])
 @both_databases
-def test_monitor_removes_legacy_material_and_audits_its_contents(wire_monitor, review_db):
+def test_monitor_removes_legacy_material_and_audits_its_contents(wire_monitor, review_db, printer_audit):
     _, sock, clock, _ = wire_monitor
     review_db.execute(text("UPDATE printers SET created_at='2020-01-01' WHERE id=301"))
     seed_legacy_slot(review_db)
-    review_db.execute(text("INSERT INTO audit_logs(action,entity_type,entity_id) VALUES('sync','printer',301)"))
+    # The Bambu sync in routes_ams and creation in routes_crud both audit the
+    # printer. Neither writes a filament_slot creation/sync audit for the row.
+    review_db.execute(text("INSERT INTO audit_logs(action,entity_type,entity_id) VALUES(:action,'printer',301)"),
+                      {'action': printer_audit})
     review_db.commit()
     for _ in range(2):
         sock.deliver(h2d_packet())
@@ -364,6 +368,40 @@ def test_monitor_removes_legacy_material_and_audits_its_contents(wire_monitor, r
         'field': 'slot_count', 'old': 9, 'new': 8,
         'removed_slots': [{'slot_number': 9, 'material': 'PLA_SUPPORT', 'color': 'Support', 'color_hex': 'ABCDEF'}],
     }]
+
+
+@both_databases
+def test_empty_slot_loaded_after_creation_but_before_ht_cutoff_is_repaired(review_db):
+    db = review_db
+    db.execute(text("INSERT INTO printers(id,name,api_type,created_at) VALUES(301,'Fixture','bambu','2020-01-01')"))
+    seed_extra(db, 301, 5)
+    db.execute(text("UPDATE filament_slots SET loaded_at='2020-02-01' WHERE printer_id=301 AND slot_number=5"))
+    repair_phantom_slots(sqlalchemy_runner(db), 301, {1, 2, 3, 4, 17})
+    assert slots(db, 301) == []
+    assert db.execute(text("SELECT slot_count FROM printers WHERE id=301")).scalar_one() == 4
+    assert count_changes(db, 301) == [empty_repair(4)]
+
+
+@pytest.mark.parametrize('printer_id,details,blocks', [
+    (301, {'ams_id': 2, 'slot_id': 0}, True),   # slot 9
+    (301, {'ams_id': 1, 'slot_id': 0}, False),  # slot 5 on this printer
+    (302, {'ams_id': 2, 'slot_id': 0}, False),  # slot 9 on another printer
+    (301, [], True),
+    (301, {'ams_id': 2}, True),
+    (301, {'ams_id': 2, 'slot_id': 4}, True),
+])
+@both_databases
+def test_printer_tray_setting_audit_protects_legacy_slot(review_db, printer_id, details, blocks):
+    db = review_db
+    db.execute(text("INSERT INTO printers(id,name,api_type,created_at) VALUES(301,'Fixture','bambu','2020-01-01')"))
+    seed_legacy_slot(db)
+    db.execute(text("INSERT INTO audit_logs(action,entity_type,entity_id,details) "
+                    "VALUES('printer.tray_set_requested','printer',:printer,:details)"),
+               {'printer': printer_id, 'details': json.dumps(details)})
+    repair_phantom_slots(sqlalchemy_runner(db), 301, {*range(1, 9), 17})
+    assert slots(db, 301) == ([9] if blocks else [])
+    assert db.execute(text('SELECT slot_count FROM printers WHERE id=301')).scalar_one() == (9 if blocks else 8)
+    assert bool(count_changes(db, 301)) == (not blocks)
 
 
 _SHARED_BLOCKERS = [
@@ -689,6 +727,9 @@ def test_h2d_bed_respects_changed_fields_on_both_databases(review_db, fields):
 ])
 @both_databases
 def test_creation_stamp_window(review_db, stamp, repaired):
+    # Use a post-cutover printer so only the five-second creation rule applies.
+    review_db.execute(text("UPDATE odin_schema_migrations SET applied_at='2026-11-18' "
+                           "WHERE migration_id='python:027-power-target-operations'"))
     review_db.execute(text("INSERT INTO printers(id,name,api_type,slot_count,created_at) "
                          "VALUES(9000,'Fixture','bambu',5,'2026-11-19 12:00:00.250000')"))
     review_db.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type,loaded_at) "
