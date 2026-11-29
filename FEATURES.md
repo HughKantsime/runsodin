@@ -21,7 +21,7 @@
 - Progress percentage and ETA displayed on printer cards and job views
 
 ### 1.3 HMS Error System (Bambu)
-- Bambu error descriptions come from bundled, model-specific English tables. Unknown codes are displayed without an inferred description
+- Bambu error descriptions come from the model’s bundled English table, then Bambu’s general table. Health codes link to troubleshooting for the printer’s model.
 - Clear HMS errors from UI — `POST /api/printers/{id}/clear-errors` sends reset via MQTT (operator/admin)
 - HMS error history logging on change detection (90-day retention)
 - HMS history panel on printer cards with toggle button

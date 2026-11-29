@@ -1,4 +1,4 @@
-export type HmsEvent = { attr?: number; code?: string | number; message?: string; severity?: string; wiki_url?: string; raw_code?: number; informational_only?: boolean }
+export type HmsEvent = { attr?: number; code?: string | number; message?: string; severity?: string; wiki_url?: string | null; raw_code?: number; informational_only?: boolean }
 
 function isCodeWord(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 0xffffffff

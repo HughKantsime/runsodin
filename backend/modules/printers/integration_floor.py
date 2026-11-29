@@ -37,7 +37,7 @@ from core.print_outcomes import PRINT_DID_NOT_COMPLETE_SQL, print_outcome
 from core.physical_print import pause_identity
 from core.display_names import display_names
 from core.hms_state import distinct_entries, hms_code_parts, is_notice
-from modules.printers.hms_codes import is_spaghetti_code
+from modules.printers.hms_codes import display_last_error, is_spaghetti_code
 from core.rbac import should_filter_org
 
 HIDDEN_ERROR_MESSAGE = "Details hidden (controlled work)"
@@ -832,7 +832,7 @@ class Floor:
         if entries or stage.startswith("Paused: print_error=") or recorded:
             if redact:
                 return "error", HIDDEN_ERROR_MESSAGE
-            message = printer.last_error_message if recorded else None
+            message = display_last_error(printer) if recorded else None
             message = message or next((m for _, _, m in entries if m), None)
             if not message:
                 code = next((f"{a:08X}_{c:08X}" for a, c, _ in entries if a is not None and c is not None), None)

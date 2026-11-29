@@ -4,6 +4,10 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Bambu printers, including the H3C, now show Bambu’s description when available and open the troubleshooting page for their model.
+
 ## [2.8.0] - 2026-11-26
 
 

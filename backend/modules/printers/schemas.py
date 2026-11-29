@@ -277,6 +277,11 @@ class PrinterResponse(PrinterBase):
     training_warnings: list[str] = Field(default_factory=list)
     hms_model_prefix: str = Field(default='', exclude=True)
 
+    @field_serializer('last_error_message')
+    def _last_error_text(self, value):
+        from modules.printers.hms_codes import display_last_error
+        return display_last_error(self)
+
     @field_serializer('hms_errors')
     def _active_hms(self, value):
         import json
