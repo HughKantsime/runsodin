@@ -12,10 +12,12 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-async function showInventory(role: string, sealed: boolean, orgWriteAllowed = true) {
+async function showInventory(role: string, sealed: boolean, orgWriteAllowed?: boolean) {
   const spool = { ...fixture.spools[0], sealed, org_write_allowed: orgWriteAllowed }
   const request = vi.fn(async (url: string, options?: RequestInit) => {
-    if (url === '/api/permissions') return Response.json({ action_access: { 'spools.edit': ['operator'] } })
+    if (url === '/api/permissions') return Response.json({ action_access: {
+      'spools.edit': ['operator'], 'spools.delete': ['operator'],
+    } })
     if (url === '/api/spools/' + spool.id + '/seal') {
       spool.sealed = options?.method === 'POST'
       return Response.json({ sealed: spool.sealed })
@@ -32,7 +34,7 @@ async function showInventory(role: string, sealed: boolean, orgWriteAllowed = tr
 }
 
 it('an editor can mark a shelf spool sealed and opened on its card', async () => {
-  const request = await showInventory('operator', false)
+  const request = await showInventory('operator', false, true)
   fireEvent.click(screen.getByRole('button', { name: 'Mark as sealed' }))
   expect(await screen.findByText('Sealed', { selector: 'p' })).toBeInTheDocument()
   expect(request).toHaveBeenCalledWith('/api/spools/1/seal', expect.objectContaining({ method: 'POST' }))
@@ -43,7 +45,7 @@ it('an editor can mark a shelf spool sealed and opened on its card', async () =>
 })
 
 it('a viewer can see that a spool is sealed and has no action to change it', async () => {
-  await showInventory('viewer', true)
+  await showInventory('viewer', true, true)
   expect(screen.getByText('Sealed', { selector: 'p' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /Mark as (opened|sealed)/ })).toBeNull()
 })
@@ -51,4 +53,33 @@ it('a viewer can see that a spool is sealed and has no action to change it', asy
 it.each([true, false])('an editor cannot change the seal on a shared read-only spool (sealed=%s)', async sealed => {
   await showInventory('operator', sealed, false)
   expect(screen.queryByRole('button', { name: /Mark as (opened|sealed)/ })).toBeNull()
+})
+
+const sharedNotice = 'Shared spool. A platform administrator can edit or archive it.'
+
+it('an editor can operate a shared spool and sees who can edit or archive it', async () => {
+  await showInventory('operator', false, false)
+  expect(screen.queryByTitle('Edit spool')).toBeNull()
+  expect(screen.queryByTitle('Archive')).toBeNull()
+  expect(screen.getByText(sharedNotice)).toBeInTheDocument()
+  for (const title of ['Load into printer', 'Record usage', 'Log drying session']) {
+    expect(screen.getByTitle(title)).toBeInTheDocument()
+  }
+  expect(screen.getByRole('link', { name: 'Print label for Test PETG' })).toBeInTheDocument()
+})
+
+it.each([true, undefined])('an editor sees Edit and Archive when org_write_allowed is %s', async allowed => {
+  await showInventory('operator', false, allowed)
+  expect(screen.getByTitle('Edit spool')).toBeInTheDocument()
+  expect(screen.getByTitle('Archive')).toBeInTheDocument()
+  expect(screen.queryByText(sharedNotice)).toBeNull()
+})
+
+it('a viewer can print a shared spool label without seeing change actions or the editor notice', async () => {
+  await showInventory('viewer', false, false)
+  for (const title of ['Edit spool', 'Archive', 'Load into printer', 'Unload from printer', 'Record usage', 'Log drying session']) {
+    expect(screen.queryByTitle(title)).toBeNull()
+  }
+  expect(screen.queryByText(sharedNotice)).toBeNull()
+  expect(screen.getByRole('link', { name: 'Print label for Test PETG' })).toBeInTheDocument()
 })

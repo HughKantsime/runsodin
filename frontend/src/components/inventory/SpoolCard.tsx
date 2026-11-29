@@ -42,6 +42,9 @@ export default function SpoolCard({ spool, onLoad, onUnload, onUse, onArchive, o
   const isLow = !unknownRemaining && (spool.is_low_stock === true || percentRemaining < 20)
   const isEmpty = spool.status === 'empty'
   const isArchived = spool.status === 'archived'
+  const canEdit = canDo('spools.edit')
+  const canArchive = canDo('spools.delete') && !isArchived
+  const orgWriteAllowed = spool.org_write_allowed !== false
 
   return (
     <div
@@ -143,12 +146,15 @@ export default function SpoolCard({ spool, onLoad, onUnload, onUse, onArchive, o
       <PurchaseEvidenceAction spool={spool} />
 
       {/* Actions */}
+      {!orgWriteAllowed && (canEdit || canArchive) && (
+        <p className="mb-2 text-xs text-[var(--brand-text-muted)]">Shared spool. A platform administrator can edit or archive it.</p>
+      )}
       <div className="flex gap-1.5 md:gap-2 flex-wrap">
-        {canDo('spools.edit') && spool.location_printer_id ? (
+        {canEdit && spool.location_printer_id ? (
           <Button variant="secondary" size="sm" icon={Package} onClick={() => onUnload(spool)} title="Unload from printer">
             <span className="hidden lg:inline">Unload</span>
           </Button>
-        ) : canDo('spools.edit') ? (
+        ) : canEdit ? (
           <Button variant="primary" size="sm" icon={PrinterIcon} onClick={() => onLoad(spool)} title="Load into printer">
             <span className="hidden lg:inline">Load</span>
           </Button>
@@ -163,20 +169,20 @@ export default function SpoolCard({ spool, onLoad, onUnload, onUse, onArchive, o
           <QrCode size={14} />
           <span className="hidden lg:inline">Label</span>
         </a>
-        {onSetSealed && spool.org_write_allowed && canDo('spools.edit') && <Button variant="secondary" size="sm"
+        {onSetSealed && spool.org_write_allowed && canEdit && <Button variant="secondary" size="sm"
           onClick={() => onSetSealed({ id: spool.id, sealed: !spool.sealed })}>
           {spool.sealed ? 'Mark as opened' : 'Mark as sealed'}
         </Button>}
-        {canDo('spools.edit') && <Button variant="secondary" size="sm" icon={Pencil} onClick={() => onEdit(spool)} title="Edit spool">
+        {orgWriteAllowed && canEdit && <Button variant="secondary" size="sm" icon={Pencil} onClick={() => onEdit(spool)} title="Edit spool">
           <span className="hidden lg:inline">Edit</span>
         </Button>}
-        {canDo('spools.edit') && <Button variant="secondary" size="sm" icon={Scale} onClick={() => onUse(spool)} title="Record usage">
+        {canEdit && <Button variant="secondary" size="sm" icon={Scale} onClick={() => onUse(spool)} title="Record usage">
           <span className="hidden lg:inline">Use</span>
         </Button>}
-        {canDo('spools.edit') && <Button variant="secondary" size="sm" icon={Droplets} onClick={() => onDry(spool)} title="Log drying session" className="hover:bg-amber-900 hover:text-amber-400">
+        {canEdit && <Button variant="secondary" size="sm" icon={Droplets} onClick={() => onDry(spool)} title="Log drying session" className="hover:bg-amber-900 hover:text-amber-400">
           <span className="hidden lg:inline">Dry</span>
         </Button>}
-        {canDo('spools.delete') && spool.status !== 'archived' && (
+        {orgWriteAllowed && canArchive && (
           <Button variant="secondary" size="sm" icon={Archive} onClick={() => onArchive(spool)} title="Archive" className="hover:bg-red-900 hover:text-red-400">
             <span className="hidden lg:inline">Archive</span>
           </Button>
