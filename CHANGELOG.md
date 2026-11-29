@@ -38,7 +38,6 @@ All notable changes to O.D.I.N. are documented here.
 - A partly used roll, or one without a usable reading, gets its own record showing any possible sealed matches.
 - You can confirm the correct sealed roll or undo a mistaken tag assignment before the roll has recorded use.
 - When a tag may belong to an older opened spool, you can merge the two records and keep the older spool’s history.
-
 - New uploads with a P2S, H3C, H2C, H2D Pro, or H2S suffix now group with other versions of the same model.
 - Add Printer now fills in the H3C bed size as 330 × 320 mm.
 - Add Printer now tells you when a Bambu printer can use its built-in camera and when to enter a camera address.
