@@ -10,10 +10,8 @@ from core.rbac import _check_token_scope, _is_platform_superadmin, check_org_acc
 from core.rbac_policy import action_roles
 from modules.models_library.services import stored_print_objects
 from modules.printers import monitor_commands, support_levels
-from modules.printers.printer_models import bambu_model_name, rack_printer_refusal
+from modules.printers.printer_models import BOTTOM_FRONT_MODELS, bambu_model_name, rack_printer_refusal
 from modules.printers.routes_plate_thumbnail import _RUNNING_PRINT
-
-BOTTOM_FRONT_MODELS = frozenset({'P2S'})
 
 REASONS = {
     'unsupported_rack_printer': 'Identify the rack printer model before skipping an object.',
