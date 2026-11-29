@@ -16,11 +16,24 @@ export interface VisionDetection {
   frame_path: string | null;
   bbox_json: string | null;
   metadata_json: string | null;
-  /** 'printer' = reported by the printer's own camera (metadata_json carries code and text); 'vigil' = ODIN's detector. */
+  /** 'printer' = reported by the printer (metadata_json carries code and text); 'vigil' = ODIN's detector. */
   source?: 'printer' | 'vigil';
   reviewed_by: number | null;
   reviewed_at: string | null;
   created_at: string;
+}
+
+export function printerReport(det: VisionDetection) {
+  if (det.source !== 'printer' || typeof det.metadata_json !== 'string') return null
+  try {
+    const meta = JSON.parse(det.metadata_json)
+    if (!meta || typeof meta !== 'object') return null
+    return {
+      code: typeof meta.code === 'string' ? meta.code : '',
+      text: typeof meta.text === 'string' ? meta.text : '',
+      fromExtruder: meta.reported_by === 'extruder',
+    }
+  } catch { return null }
 }
 
 export interface VisionSettings {

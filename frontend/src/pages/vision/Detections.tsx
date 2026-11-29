@@ -6,6 +6,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { Eye, Check, X, AlertTriangle, Camera, Filter, ChevronDown, CheckCircle2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { auth, vision, printers } from '../../api'
+import { printerReport } from '../../api/vision'
 import { canDo } from '../../permissions'
 import type { User } from '../../types'
 import TrainingDataset from '../../components/vision/TrainingDataset'
@@ -21,7 +22,7 @@ const TYPE_META = {
   first_layer: { label: 'First Layer', color: 'text-amber-400', bg: 'bg-amber-500/20' },
   detachment: { label: 'Detachment', color: 'text-orange-400', bg: 'bg-orange-500/20' },
   build_plate_empty: { label: 'Plate Ready', color: 'text-green-400', bg: 'bg-green-500/20' },
-  // Reported by a Bambu printer's own camera (source "printer").
+  // Reported by a Bambu printer (source "printer").
   nozzle_clump: { label: 'Nozzle Clumping', color: 'text-red-400', bg: 'bg-red-500/20' },
   air_print: { label: 'Air Printing', color: 'text-red-400', bg: 'bg-red-500/20' },
   shift_collapse: { label: 'Shift or Collapse', color: 'text-orange-400', bg: 'bg-orange-500/20' },
@@ -40,19 +41,10 @@ const STATUS_META = {
 const SOURCE_LABEL = { printer: 'Printer', vigil: 'Vigil' }
 const sourceOf = (det): 'printer' | 'vigil' => det.source === 'printer' ? 'printer' : 'vigil'
 
-/** The code and the printer's own sentence, for a detection its camera reported. */
-function printerReport(det) {
-  if (sourceOf(det) !== 'printer' || typeof det.metadata_json !== 'string') return null
-  try {
-    const meta = JSON.parse(det.metadata_json)
-    if (!meta || typeof meta !== 'object') return null
-    return { code: typeof meta.code === 'string' ? meta.code : '', text: typeof meta.text === 'string' ? meta.text : '' }
-  } catch { return null }
-}
-
 function SourceMarker({ det }) {
   const source = sourceOf(det)
-  return <span data-source={source} title={source === 'printer' ? "Reported by the printer's own camera" : 'Detected by Vigil AI'}
+  const printerTitle = printerReport(det)?.fromExtruder ? 'Reported by the printer' : "Reported by the printer's own camera"
+  return <span data-source={source} title={source === 'printer' ? printerTitle : 'Detected by Vigil AI'}
     className="shrink-0 px-1.5 py-0.5 rounded-md text-xs font-medium border border-[var(--brand-card-border)] text-[var(--brand-text-secondary)]">
     {SOURCE_LABEL[source]}
   </span>

@@ -27,9 +27,10 @@ CLUMP_ERROR = 0x0C008043
 
 
 def bundles():
-    from modules.printers.bambu_hms_bundle import BUNDLE_DIR, load_bundle
+    from modules.printers.bambu_hms_bundle import BUNDLE_DIR, GENERAL_TABLE, load_bundle
     families = {path.stem: load_bundle(path.stem) for path in sorted(BUNDLE_DIR.glob('???.json'))}
-    assert len(families) >= 14 and all(families.values())
+    families[GENERAL_TABLE] = load_bundle(GENERAL_TABLE)
+    assert len(families) >= 15 and all(families.values())
     return families
 
 
@@ -50,24 +51,59 @@ def test_every_table_code_is_bundled_and_its_text_matches_its_kind():
         for sentence in found:
             assert any(word in sentence.lower() for word in native.KIND_KEYWORDS[kind]), (code, kind)
         # The alert and the title exist for every kind.
-        assert native._ALERTS[kind] and native.alert_title('Xena', kind).startswith("Xena: the printer's camera saw ")
+        prefix = "Xena: the printer reported " if code in native.EXTRUDER_DETECTION_CODES else "Xena: the printer's camera saw "
+        assert native._ALERTS[kind] and native.alert_title('Xena', kind, code).startswith(prefix)
+
+
+def assert_subjects_reviewed(families, reviewed):
+    subject = re.compile(r'AI (?:print )?monitor|spaghetti|first layer defect|clump|air[- ]?printing|collapse|pile-?up|piled up|pileup', re.I)
+    unreviewed = sorted({code for family in families.values() for table in family.values()
+                         for code, sentence in table.items() if subject.search(sentence)} - reviewed)
+    assert not unreviewed, f"Unreviewed printer codes: {', '.join(unreviewed)}"
 
 
 def test_ratchet_every_bundled_detection_sentence_is_reviewed():
     """A refreshed vendor list that adds a camera-detection code fails here until it is classified."""
     from modules.vision import printer_native as native
-    subject = re.compile(r'AI (?:print )?monitor|spaghetti|first layer defect|clump|air-?printing|collapse|pile-?up|piled up|pileup', re.I)
-    reviewed = set(native.PRINTER_DETECTION_CODES) | native.NOT_DETECTION_CODES
-    unreviewed = sorted({code for family in bundles().values() for table in family.values()
-                         for code, sentence in table.items() if subject.search(sentence)} - reviewed)
-    assert unreviewed == []
+    families = bundles()
+    assert_subjects_reviewed(families, set(native.PRINTER_DETECTION_CODES) | native.NOT_DETECTION_CODES)
     for code in native.NOT_DETECTION_CODES:
-        assert texts(bundles(), code), f'{code} is no longer bundled: remove it from NOT_DETECTION_CODES'
+        assert texts(families, code), f'{code} is no longer bundled: remove it from NOT_DETECTION_CODES'
+
+
+def test_ratchet_names_a_missing_air_printing_code(monkeypatch):
+    from modules.vision import printer_native as native
+    code = '0306090000020007'
+    monkeypatch.delitem(native.PRINTER_DETECTION_CODES, code)
+    with pytest.raises(AssertionError, match=code):
+        assert_subjects_reviewed(bundles(), set(native.PRINTER_DETECTION_CODES) | native.NOT_DETECTION_CODES)
+
+
+def test_32x_air_printing_codes_are_classified_by_operator_action():
+    from modules.vision import printer_native as native
+    for table in bundles()['32X'].values():
+        for code, sentence in table.items():
+            if 'air printing' in sentence.lower():
+                if 'automatic retry' in sentence.lower():
+                    assert code in native.NOT_DETECTION_CODES, code
+                else:
+                    assert native.PRINTER_DETECTION_CODES.get(code) == 'air_print', code
 
 
 def test_32x_nozzle_clumping_sensor_circuit_faults_are_reviewed_as_non_detections():
     from modules.vision import printer_native as native
     assert {'0300F00100010001', '0300F00100010002'} <= native.NOT_DETECTION_CODES
+
+
+def test_extruder_codes_match_32x_vendor_text():
+    from modules.vision import printer_native as native
+    # These pre-B169 camera faults describe spaghetti and chute pile-up without naming the sensor.
+    implicit_camera = {'0C00030000030008', '0C00030000030006'}
+    camera_word = re.compile(r'\bAI\b|camera|lidar', re.I)
+    expected = {code for table in bundles()['32X'].values() for code, sentence in table.items()
+                if sentence and code in native.PRINTER_DETECTION_CODES and not camera_word.search(sentence)}
+    assert native.EXTRUDER_DETECTION_CODES == expected - implicit_camera
+    assert len(native.EXTRUDER_DETECTION_CODES) == 28
 
 
 @pytest.fixture
@@ -130,17 +166,71 @@ def test_hms_item_records_one_detection_and_one_alert(native):
     assert native.hms_alerts == [] and job_status(native.db) == 'running'
 
 
-def test_print_error_records_one_detection_and_one_alert(native):
+@pytest.mark.parametrize(('error', 'kind', 'keyword', 'title'), [
+    (0x03008003, 'spaghetti', 'spaghetti', "P1S-09: the printer's camera saw possible spaghetti"),
+    (CLUMP_ERROR, 'nozzle_clump', 'clumping', "P1S-09: the printer's camera saw possible nozzle clumping"),
+    (0x0C008040, 'air_print', 'air-printing', "P1S-09: the printer's camera saw possible air printing"),
+])
+def test_print_error_records_one_detection_and_one_alert(native, error, kind, keyword, title):
     monitor = native.monitor()
-    for value in (CLUMP_ERROR, CLUMP_ERROR, str(CLUMP_ERROR)):
+    for value in (error, error, str(error)):
         send(monitor, gcode_state='PAUSE', gcode_file='current.3mf', print_error=value)
     [row] = detections(native.db)
-    assert (row['detection_type'], row['print_job_id'], row['meta']['code']) == ('nozzle_clump', 201, '0C008043')
-    assert 'clumping' in row['meta']['text'].lower()
+    assert (row['detection_type'], row['print_job_id'], row['meta']['code']) == (kind, 201, f'{error:08X}')
+    assert keyword in row['meta']['text'].lower()
     [alert] = native.alerts
-    assert alert['title'] == "P1S-09: the printer's camera saw possible nozzle clumping"
+    assert alert['title'] == title
+    assert row['meta']['reported_by'] == 'camera'
     # A pause with a detection code never fails, cancels or completes the print.
     assert job_status(native.db) == 'running'
+
+
+def test_32x_paired_air_print_pause_records_one_detection_and_preserves_pause_cause(native, monkeypatch):
+    from core import crypto
+    from modules.printers.models import Printer
+    from modules.printers.schemas import PrinterResponse
+    monitor = native.monitor()
+    monitor.serial = '32XSYNTHETIC'
+    monkeypatch.setattr(crypto, 'decrypt', lambda _: monitor.serial + '|synthetic')
+    native.db.execute(text("UPDATE printers SET name='H3C', model='H3C', machine_type='H3C', "
+                           "slot_count=9, api_key='fixture' WHERE id=9"))
+    native.db.commit()
+    snapshots = []
+    monkeypatch.setattr(native.module, '_snapshot', lambda pid, kind: snapshots.append((pid, kind)))
+    monitor._last_heartbeat = 0
+    send(monitor, gcode_state='PAUSE', hms=[{'attr': 0x03060900, 'code': 0x00020007}],
+         print_error=0x0306802F)
+
+    table = bundles()['32X']
+    [row] = detections(native.db)
+    assert (row['detection_type'], row['meta']['source'], row['meta']['code']) == ('air_print', 'printer', '0306090000020007')
+    [alert] = native.alerts
+    assert alert['title'] == "H3C: the printer reported possible air printing"
+    assert row['meta']['reported_by'] == 'extruder'
+    assert (alert['alert_type'], alert['severity']) == ('spaghetti_detected', 'critical')
+    assert alert['message'] == row['meta']['text'] == table['device_hms']['0306090000020007']
+    assert 'slot 7' in alert['message']
+
+    assert snapshots == [(9, 'air_print')]
+    printer = PrinterResponse.model_validate(native.db.get(Printer, 9))
+    assert printer.model_dump()['print_stage'] == 'Paused: ' + table['device_error']['0306802F']
+
+
+def test_32x_low_hotend_temperature_records_air_print(native):
+    monitor = native.monitor()
+    monitor.serial = '32XSYNTHETIC'
+    send(monitor, hms=[{'attr': 0x03020900, 'code': 0x0002000B}])
+    [row] = detections(native.db)
+    assert row['detection_type'] == 'air_print'
+    assert row['meta']['text'] == bundles()['32X']['device_hms']['030209000002000B']
+
+
+def test_32x_automatic_retry_is_reviewed_and_silent(native):
+    monitor = native.monitor()
+    monitor.serial = '32XSYNTHETIC'
+    send(monitor, hms=[{'attr': 0x03040900, 'code': 0x00030009}])
+    assert detections(native.db) == [] and native.alerts == [] and native.hms_alerts == []
+    assert '0304090000030009' in native.module.NOT_DETECTION_CODES
 
 
 def test_reconnect_and_restart_do_not_repeat(native):

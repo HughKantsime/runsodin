@@ -1,4 +1,4 @@
-"""Detections reported by a Bambu printer's own camera: recorded and alerted, nothing else.
+"""Detections reported by a Bambu printer: recorded and alerted, nothing else.
 
 The Bambu monitor calls observe() for every status packet. A reviewed code that becomes
 active is stored once as a vision detection (metadata source "printer") and raises the
@@ -32,10 +32,23 @@ SNAPSHOT_SECONDS = 3.0
 MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
 
 # Reviewed against backend/data/bambu_hms/*.json. The deliberate exception to "no
-# hand-maintained code list" (docs/bambu-hms.md): only the printer knows what its camera
-# saw, and the vendor lists carry no machine-readable class. Contract tests fail when a
-# refreshed list drops one of these, changes its meaning, or adds an unreviewed sibling.
+# hand-maintained code list" (docs/bambu-hms.md): vendor lists lack a machine-readable class.
+# Contract tests catch missing codes, changes of meaning, and unreviewed siblings.
 # 16 hex digits = HMS item (attr + code); 8 hex digits = print_error.
+# H3C air-printing faults sensed by the extruder. Earlier detection codes use camera wording.
+EXTRUDER_DETECTION_CODES = frozenset({
+    '0300090000020007', '0301090000020007', '0302090000020007',
+    '0303090000020007', '0304090000020007', '0305090000020007',
+    '0306090000020007', '0307090000020007', '0308090000020007',
+    '0309090000020007',
+    '030009000002000B', '030109000002000B', '030209000002000B',
+    '030309000002000B', '030409000002000B', '030509000002000B',
+    '030609000002000B', '030709000002000B', '030809000002000B',
+    '0300802F', '0301802F', '0302802F',
+    '0303802F', '0304802F', '0305802F',
+    '0306802F', '0307802F', '0308802F',
+})
+
 PRINTER_DETECTION_CODES = {
     '0C00030000030008': 'spaghetti',
     '0C0003000003001B': 'spaghetti',
@@ -49,6 +62,7 @@ PRINTER_DETECTION_CODES = {
     '0C00803F': 'nozzle_clump',
     '0C008043': 'nozzle_clump',
     '0C008040': 'air_print',
+    **dict.fromkeys(EXTRUDER_DETECTION_CODES, 'air_print'),
     '05008099': 'shift_collapse',
     '0C00030000030006': 'chute_pileup',
     '0C008005': 'chute_pileup',
@@ -68,6 +82,10 @@ NOT_DETECTION_CODES = frozenset({
     '030018000001000D', '030018000001000E', '03001A0000020003', '03001A0000030004',
     '0300F00100010001', '0300F00100010002',
     '03004015', '03004037', '0300802C', '03008014',
+    # printer is retrying by itself
+    '0300090000030009', '0301090000030009', '0302090000030009',
+    '0303090000030009', '0304090000030009', '0305090000030009',
+    '0306090000030009', '0307090000030009', '0308090000030009',
 })
 
 # Every bundled text for a code of this kind must contain one of these (lower case).
@@ -75,7 +93,7 @@ KIND_KEYWORDS = {
     'spaghetti': ('spaghetti',),
     'first_layer': ('first layer',),
     'nozzle_clump': ('clumping',),
-    'air_print': ('air-printing',),
+    'air_print': ('air-printing', 'air printing'),
     'shift_collapse': ('collapse',),
     'chute_pileup': ('piled up', 'pile-up'),
 }
@@ -107,7 +125,7 @@ NOT_PRINTER_SOURCE_SQL = ("(metadata_json IS NULL OR (metadata_json NOT LIKE '%\
 
 
 def source_clause(column):
-    """SQLAlchemy predicate: this detection row came from the printer's own camera."""
+    """SQLAlchemy predicate: this detection row came from the printer."""
     return or_(*(column.like(pattern) for pattern in _SOURCE_PATTERNS))
 
 
@@ -119,8 +137,13 @@ def source_of(metadata_json):
     return SOURCE if isinstance(value, dict) and value.get('source') == SOURCE else 'vigil'
 
 
-def alert_title(printer_name, kind):
-    return f"{printer_name}: the printer's camera saw {_KIND_WORDS[kind]}"
+def _reported_by(code):
+    return 'extruder' if code in EXTRUDER_DETECTION_CODES else 'camera'
+
+
+def alert_title(printer_name, kind, code):
+    source = "the printer reported" if _reported_by(code) == 'extruder' else "the printer's camera saw"
+    return f"{printer_name}: {source} {_KIND_WORDS[kind]}"
 
 
 def _state_key(printer_id):
@@ -275,7 +298,7 @@ def _observe(monitor, hms, error, job_id, filename, observation_id=None):
                     f' VALUES (:pid, :jid, :kind, 1.0, :status, :meta, {sql.now()})'),
                     {'pid': monitor.printer_id, 'jid': job_id, 'kind': kind, 'status': INFORMATIONAL,
                      'meta': json.dumps({'source': SOURCE, 'code': code, 'text': message,
-                                         'observation': identity})})
+                                         'reported_by': _reported_by(code), 'observation': identity})})
             created.append((detection_id, kind, code, message))
         conn.execute(text('INSERT INTO system_config(key,value) VALUES(:key,:value) '
                           'ON CONFLICT(key) DO UPDATE SET value=excluded.value'),
@@ -406,7 +429,7 @@ def _alert(printer_id, job_id, detection_id, kind, code, message, filename, sche
     # Keep the originating scheduled job's audience even if the print ended while
     # fetching the picture. No 'vision_detection' live
     # event: that one is broadcast, and each recipient already gets the alert itself.
-    dispatch_alert(alert_type=AlertType(alert_type), severity=AlertSeverity(severity), title=alert_title(name, kind),
+    dispatch_alert(alert_type=AlertType(alert_type), severity=AlertSeverity(severity), title=alert_title(name, kind, code),
                    message=message, printer_id=printer_id, job_id=scheduled_job_id,
                    metadata={'detection_id': detection_id, 'detection_type': kind, 'confidence': 1.0,
                              'source': SOURCE, 'code': code})
