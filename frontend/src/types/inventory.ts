@@ -33,6 +33,8 @@ export interface Spool {
   vendor: string | null;
   lot_number: string | null;
   status: SpoolStatus;
+  sealed: boolean;
+  org_write_allowed?: boolean;
   location_printer_id: number | null;
   location_slot: number | null;
   storage_location: string | null;

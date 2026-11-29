@@ -1,0 +1,54 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, expect, it, vi } from 'vitest'
+import { clearSensitiveBrowserState, refreshPermissions } from '../../permissions'
+import Spools from './Spools'
+import fixture from '../../test-fixtures/cert-C-spools-wire.json'
+
+afterEach(async () => {
+  cleanup()
+  await clearSensitiveBrowserState()
+  vi.unstubAllGlobals()
+})
+
+async function showInventory(role: string, sealed: boolean, orgWriteAllowed = true) {
+  const spool = { ...fixture.spools[0], sealed, org_write_allowed: orgWriteAllowed }
+  const request = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === '/api/permissions') return Response.json({ action_access: { 'spools.edit': ['operator'] } })
+    if (url === '/api/spools/' + spool.id + '/seal') {
+      spool.sealed = options?.method === 'POST'
+      return Response.json({ sealed: spool.sealed })
+    }
+    if (url.startsWith('/api/spools?')) return Response.json([spool])
+    return Response.json([])
+  })
+  vi.stubGlobal('fetch', request)
+  await refreshPermissions(Response.json({ id: 3, role, username: role }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><MemoryRouter><Spools /></MemoryRouter></QueryClientProvider>)
+  await screen.findByText(spool.qr_code)
+  return request
+}
+
+it('an editor can mark a shelf spool sealed and opened on its card', async () => {
+  const request = await showInventory('operator', false)
+  fireEvent.click(screen.getByRole('button', { name: 'Mark as sealed' }))
+  expect(await screen.findByText('Sealed', { selector: 'p' })).toBeInTheDocument()
+  expect(request).toHaveBeenCalledWith('/api/spools/1/seal', expect.objectContaining({ method: 'POST' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Mark as opened' }))
+  await screen.findByRole('button', { name: 'Mark as sealed' })
+  expect(request).toHaveBeenCalledWith('/api/spools/1/seal', expect.objectContaining({ method: 'DELETE' }))
+  expect(screen.queryByText('Sealed', { selector: 'p' })).toBeNull()
+})
+
+it('a viewer can see that a spool is sealed and has no action to change it', async () => {
+  await showInventory('viewer', true)
+  expect(screen.getByText('Sealed', { selector: 'p' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Mark as (opened|sealed)/ })).toBeNull()
+})
+
+it.each([true, false])('an editor cannot change the seal on a shared read-only spool (sealed=%s)', async sealed => {
+  await showInventory('operator', sealed, false)
+  expect(screen.queryByRole('button', { name: /Mark as (opened|sealed)/ })).toBeNull()
+})

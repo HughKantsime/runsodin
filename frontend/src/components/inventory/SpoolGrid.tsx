@@ -19,9 +19,10 @@ interface SpoolGridProps {
   onUse: (spool: Spool) => void
   onArchive: (spool: Spool) => void
   onEdit: (spool: Spool) => void
+  onSetSealed?: (change: { id: number; sealed: boolean }) => void
   onDry: (spool: Spool) => void
 }
-export default function SpoolGrid({ spools, printers, sortBy, groupByPrinter, searchQuery, selectedSpools, onToggleSelect, onLoad, onUnload, onUse, onArchive, onEdit, onDry }: SpoolGridProps) {
+export default function SpoolGrid({ spools, printers, sortBy, groupByPrinter, searchQuery, selectedSpools, onToggleSelect, onLoad, onUnload, onUse, onArchive, onEdit, onSetSealed, onDry }: SpoolGridProps) {
   if (!spools || spools.length === 0) return null
 
   let sorted = [...spools]
@@ -56,7 +57,7 @@ export default function SpoolGrid({ spools, printers, sortBy, groupByPrinter, se
           <CheckTarget className="absolute top-3 left-3 z-10"><input type="checkbox" aria-label={`Select ${spool.filament_name || spool.qr_code || `spool ${spool.id}`}`} checked={selectedSpools.has(spool.id)} onChange={() => onToggleSelect(spool.id)} className="absolute top-3 left-3 z-10 rounded border-[var(--brand-card-border)]" /></CheckTarget>
         )}
         <div className={canDo('spools.edit') ? 'pl-7' : ''}>
-          <SpoolCard spool={spool} onLoad={onLoad} onUnload={onUnload} onUse={onUse} onArchive={onArchive} onEdit={onEdit} onDry={onDry} printers={printers} />
+          <SpoolCard spool={spool} onLoad={onLoad} onUnload={onUnload} onUse={onUse} onArchive={onArchive} onEdit={onEdit} onDry={onDry} onSetSealed={onSetSealed} printers={printers} />
         </div>
       </div>
     )

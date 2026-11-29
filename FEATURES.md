@@ -345,6 +345,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 ## 6. Filament & Spool Inventory
 
 ### 6.1 Spool Management
+- Mark a full, unused shelf spool as sealed so a matching Bambu RFID roll uses its existing inventory record when loaded.
 - Track material type, color, brand, batch, starting weight, current weight remaining, cost per gram, status (active/empty/archived)
 - Stat cards: total spools, total weight remaining, low-stock warnings
 - Create/edit/delete spools (operator/admin)

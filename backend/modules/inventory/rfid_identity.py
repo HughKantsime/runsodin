@@ -6,10 +6,7 @@ from core.log_redaction import redact_structure
 from core.filament_ledger import create_rfid_spool, record_ams_measurement
 from core.print_attempts import qmark_runner, sqlalchemy_runner
 from core.material_identity import canonical_reported_material
-from core.models import SystemConfig
-from modules.inventory.models import Spool, FilamentLibrary
-from modules.printers.models import FilamentSlot
-from modules.inventory.receiving import seal_key
+from modules.inventory.stock import SEAL_FACTS, seal_refusal
 from modules.printers.telemetry.bambu.ams_identity import is_rfid_tag, reported_color
 
 # Observed SKU/name pairs from captured tags, not a hex-distance guess:
@@ -63,28 +60,27 @@ def match_id(matches, tray):
     return matches.get('uuid:' + (identity(tray.get('tray_uuid')) or '')) or matches.get(identity(tray.get('tag_uid')))
 
 
+def _candidate_rows(run, org):
+    rows = run(f"""SELECT s.id, f.name, f.material, f.brand, {SEAL_FACTS}
+        FROM spools s JOIN filament_library f ON f.id=s.filament_id
+        JOIN system_config c ON c.key='inventory.sealed.' || CAST(s.id AS VARCHAR)
+        WHERE (s.org_id=:org OR (s.org_id IS NULL AND CAST(:org AS INTEGER) IS NULL))
+        AND CAST(c.value AS VARCHAR)='true'
+        ORDER BY s.id""", {'org': org}).fetchall()
+    candidates = []
+    for spool_id, line, material, brand, *facts, color_name in rows:
+        if seal_refusal(*facts, color_name) is None:
+            candidates.append((spool_id, color_name, line, material, brand))
+    return candidates
+
+
 def candidate_rows(db, org):
     """Snapshot includes color/library facts; recheck it after graph locks."""
-    seals = {r.key for r in db.query(SystemConfig).filter(SystemConfig.key.startswith('inventory.sealed.')).all() if r.value is True}
-    rows = db.query(Spool.id, Spool.color_name, FilamentLibrary.name, FilamentLibrary.material, FilamentLibrary.brand).join(
-        FilamentLibrary, Spool.filament_id == FilamentLibrary.id).filter(
-        Spool.org_id == org, Spool.status == 'active', Spool.rfid_tag.is_(None), Spool.tray_uuid.is_(None),
-        Spool.location_printer_id.is_(None), Spool.location_slot.is_(None),
-        ~Spool.id.in_(db.query(FilamentSlot.assigned_spool_id).filter(
-            FilamentSlot.assigned_spool_id.isnot(None)))).order_by(Spool.id).all()
-    return [tuple(r) for r in rows if seal_key(r[0]) in seals]
+    return _candidate_rows(sqlalchemy_runner(db), org)
 
 
 def raw_candidate_rows(conn, org):
-    rows = conn.execute('''SELECT s.id,s.color_name,f.name,f.material,f.brand,c.value
-        FROM spools s JOIN filament_library f ON f.id=s.filament_id
-        JOIN system_config c ON c.key='inventory.sealed.' || CAST(s.id AS VARCHAR)
-        WHERE (s.org_id=? OR (s.org_id IS NULL AND CAST(? AS INTEGER) IS NULL))
-        AND s.status='active' AND s.rfid_tag IS NULL AND s.tray_uuid IS NULL
-        AND s.location_printer_id IS NULL AND s.location_slot IS NULL
-        AND NOT EXISTS (SELECT 1 FROM filament_slots fs WHERE fs.assigned_spool_id=s.id)
-        ORDER BY s.id''', (org, org)).fetchall()
-    return [tuple(r[:5]) for r in rows if r[5] is True or r[5] == 'true']
+    return _candidate_rows(qmark_runner(conn), org)
 
 
 def choose_candidates(rows, tray, used=()):

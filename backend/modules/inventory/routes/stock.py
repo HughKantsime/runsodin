@@ -1,5 +1,5 @@
 """Storage receiving and tenant-owned material/color reorder totals."""
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 from core.db import get_db
@@ -7,9 +7,10 @@ from core.base import SpoolStatus
 from core.dependencies import log_audit
 from core.errors import ErrorCode, OdinError
 from core.models import SystemConfig
-from core.rbac import require_action, require_role, get_org_scope, should_filter_org, _get_org_filter
+from core.rbac import require_action, require_role, require_org_write, get_org_scope, should_filter_org, _get_org_filter
 from modules.inventory.models import Spool, FilamentLibrary
-from modules.inventory.stock import stock_identity, policy_prefix, policy_key, seal_key
+from modules.inventory.stock import stock_identity, policy_prefix, policy_key, seal_key, spool_seal_refusal
+from modules.inventory.slot_assignments import lock_slot_graph
 from ._helpers import SpoolCreate
 from .spools import _create_spool_record
 
@@ -33,6 +34,46 @@ def receive_rolls(body: ReceiveRolls,
     except Exception:
         db.rollback()
         raise
+
+
+def _set_spool_seal(db, user, spool_id, sealed):
+    # SQLite needs the writer lock before reading. PostgreSQL slot assignments
+    # and RFID binding both lock the spool before changing its location or seal.
+    lock_slot_graph(db)
+    spool = db.query(Spool).filter_by(id=spool_id).with_for_update().one_or_none()
+    if spool is None:
+        raise HTTPException(404, 'Spool not found')
+    require_org_write(user, spool.org_id, 'spool')
+    if sealed:
+        reason = spool_seal_refusal(db, spool_id)
+        if reason:
+            raise HTTPException(409, reason)
+
+    key = seal_key(spool_id)
+    flag = db.get(SystemConfig, key)
+    if (flag is not None and flag.value is True) != sealed:
+        if flag is None:
+            db.add(SystemConfig(key=key, value=True))
+        elif sealed:
+            flag.value = True
+        else:
+            db.delete(flag)
+        action = 'inventory.spool_sealed' if sealed else 'inventory.spool_unsealed'
+        log_audit(db, action, 'spool', spool_id)
+    db.commit()
+    return {'sealed': sealed}
+
+
+@router.post('/{spool_id}/seal')
+def seal_spool(spool_id: int, current_user=Depends(require_action('spools.edit', scope='write:spools')),
+               db: Session = Depends(get_db)):
+    return _set_spool_seal(db, current_user, spool_id, True)
+
+
+@router.delete('/{spool_id}/seal')
+def unseal_spool(spool_id: int, current_user=Depends(require_action('spools.edit', scope='write:spools')),
+                 db: Session = Depends(get_db)):
+    return _set_spool_seal(db, current_user, spool_id, False)
 
 
 class ReorderPolicy(BaseModel):

@@ -29,6 +29,7 @@ from core.rbac import (
 )
 from core.responses import build_next_actions, next_action
 from core.base import SpoolStatus
+from modules.inventory.stock import break_seal, read_spool_seal, spools_with_seals
 from modules.inventory.models import Spool
 from modules.inventory.services import OTHER_ORG_SPOOL, spoolman_link_conflicts, visible_spoolman_link_conflicts  # noqa: F401
 from modules.printers.models import FilamentSlot, Printer
@@ -88,7 +89,7 @@ def list_spools(
     db: Session = Depends(get_db),
 ):
     """List all spools with optional filters."""
-    query = db.query(Spool)
+    query = spools_with_seals(db)
 
     if status:
         query = query.filter(Spool.status == enum_filter(status, SpoolStatus, "status"))
@@ -104,8 +105,10 @@ def list_spools(
     spools = query.all()
 
     result = []
-    for s in spools:
+    for s, flag, assigned, used in spools:
         spool_dict = {
+            "sealed": read_spool_seal(s, flag, assigned, used),
+            "org_write_allowed": check_org_write(current_user, s.org_id),
             "id": s.id,
             "filament_id": s.filament_id,
             "catalogue_code": s.filament.catalogue_code if s.filament else None,
@@ -249,6 +252,8 @@ def _create_spool_record(spool, current_user, db, *, commit=True):
     elif owner is None and global_authority:
         attestation = {"owner_org_id": None, "global_authority": True}
     created = _create_spool(db, values, **attestation)
+    # A recycled SQLite id may still have a seal from an older deletion.
+    break_seal(db, created.id)
     if spool.purchase_evidence is not None:
         write_purchase(db, created.id, current_user, spool.purchase_evidence, 0)
     db_spool = db.get(Spool, created.id)
@@ -281,13 +286,16 @@ def get_spool_purchase_evidence(spool_id: int, current_user: dict = Depends(requ
 @router.get("/{spool_id}", tags=["Spools"])
 def get_spool(spool_id: int, current_user: dict = Depends(require_role("viewer", scope="read:spools")), db: Session = Depends(get_db)):
     """Get a single spool with details."""
-    spool = db.query(Spool).filter(Spool.id == spool_id).first()
-    if not spool:
+    row = spools_with_seals(db).filter(Spool.id == spool_id).first()
+    if not row:
         raise HTTPException(status_code=404, detail="Spool not found")
+    spool, flag, assigned, used = row
     if not check_org_access(current_user, spool.org_id):
         raise HTTPException(status_code=404, detail="Spool not found")
 
     return {
+        "sealed": read_spool_seal(spool, flag, assigned, used),
+        "org_write_allowed": check_org_write(current_user, spool.org_id),
         "id": spool.id,
         "filament_id": spool.filament_id,
         "catalogue_code": spool.filament.catalogue_code if spool.filament else None,

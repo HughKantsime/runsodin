@@ -99,7 +99,7 @@ def reference_reason(db, spool, *, sealed_record=False):
             return 'a captured print reference'
     if spool.spoolman_spool_id is not None:
         return 'Spoolman link'
-    creation = (['create', 'spool.purchase_evidence_updated'] if sealed_record
+    creation = (['create', 'spool.purchase_evidence_updated', 'inventory.spool_sealed', 'inventory.spool_unsealed'] if sealed_record
                 else ['inventory.rfid_created', 'inventory.rfid_identified'])
     event = db.query(AuditLog.id).filter(AuditLog.entity_type == 'spool', AuditLog.entity_id == spool.id,
         ~AuditLog.action.in_(creation)).first()
@@ -115,8 +115,6 @@ def later_sealed_refusal(db, source, target):
     """
     if target.id <= source.id:
         return 'Sealed candidate is no longer eligible for this line and material'
-    if target.id not in {row[0] for row in rfid.candidate_rows(db, source.org_id)}:
-        return 'Sealed record is not unassigned sealed shelf stock'
     roll, sealed = source.filament, target.filament
     if (not roll or not sealed or (roll.brand or '').casefold() != 'bambu lab'
             or (sealed.brand or '').casefold() != 'bambu lab' or roll.name != sealed.name):
@@ -137,7 +135,11 @@ def later_sealed_refusal(db, source, target):
     if target.remaining_measured_at is not None or target.remaining_weight_g != target.initial_weight_g:
         return 'Cannot merge: sealed record has a balance history'
     reason = reference_reason(db, target, sealed_record=True)
-    return 'Cannot merge: sealed record has ' + reason if reason else None
+    if reason:
+        return 'Cannot merge: sealed record has ' + reason
+    if target.id not in {row[0] for row in rfid.candidate_rows(db, source.org_id)}:
+        return 'Sealed record is not unassigned sealed shelf stock'
+    return None
 
 
 @router.post('/rfid-onboarding/{spool_id}/merge', dependencies=[Depends(require_role('operator', scope='write:spools'))])

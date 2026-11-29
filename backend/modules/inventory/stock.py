@@ -1,10 +1,66 @@
 """Tenant-specific reorder policy and explicit receiving seals in the config store.
 
 Keys are bounded hashes; values retain the human-readable material/color pair.
-Existing rolls are open unless explicitly received sealed. Loading breaks a seal.
+Rolls are open unless explicitly marked as sealed. Loading breaks a seal.
 """
 import hashlib
+from sqlalchemy import String, case, cast, literal_column, text
+from sqlalchemy.orm import joinedload
+
 from core.models import SystemConfig
+from core.print_attempts import sqlalchemy_runner
+from core.spool_seals import break_spool_seal, seal_key
+from modules.inventory.models import Spool
+
+SEALED_COLOR_REQUIRED = 'Color name is required for sealed shelf stock'
+
+# Both the live RFID snapshot and the seal action read these facts in one statement.
+_ASSIGNED = 'EXISTS (SELECT 1 FROM filament_slots fs WHERE fs.assigned_spool_id={spool}.id)'
+_USED = 'EXISTS (SELECT 1 FROM spool_usage WHERE spool_id={spool}.id AND weight_used_g > 0)'
+SEAL_FACTS = f"""s.status, s.rfid_tag, s.tray_uuid, s.location_printer_id, s.location_slot,
+    {_ASSIGNED.format(spool='s')}, {_USED.format(spool='s')},
+    s.initial_weight_g, s.remaining_weight_g, s.color_name"""
+
+
+def seal_refusal(status, tag, tray, printer, slot, assigned, used, initial, remaining, color):
+    if status != 'active':
+        return 'Only active spools can be marked as sealed.'
+    if tag is not None:
+        return 'This spool already has an RFID tag.'
+    if tray is not None:
+        return 'This spool already has a tray identity.'
+    if printer is not None or slot is not None:
+        return 'This spool has a printer location.'
+    if assigned:
+        return 'This spool is assigned to a filament slot.'
+    if not (color or '').strip():
+        return SEALED_COLOR_REQUIRED
+    if used:
+        return 'This spool has recorded filament use.'
+    if remaining is None or remaining != initial:
+        return 'The remaining weight must match the starting weight.'
+    return None
+
+
+def spool_seal_refusal(db, spool_id):
+    facts = db.execute(text(f'SELECT {SEAL_FACTS} FROM spools s WHERE s.id=:id'),
+                       {'id': spool_id}).one()
+    return seal_refusal(*facts)
+
+
+def spools_with_seals(db):
+    # Look up slot and usage history only for spools carrying a flag.
+    flagged = SystemConfig.key.is_not(None)
+    assigned = case((flagged, literal_column(_ASSIGNED.format(spool='spools'))), else_=False)
+    used = case((flagged, literal_column(_USED.format(spool='spools'))), else_=False)
+    return db.query(Spool, SystemConfig.value, assigned, used).options(joinedload(Spool.filament)).outerjoin(
+        SystemConfig, SystemConfig.key == 'inventory.sealed.' + cast(Spool.id, String))
+
+
+def read_spool_seal(spool, flag, assigned, used):
+    return flag is True and seal_refusal(
+        spool.status, spool.rfid_tag, spool.tray_uuid, spool.location_printer_id, spool.location_slot,
+        assigned, used, spool.initial_weight_g, spool.remaining_weight_g, spool.color_name) is None
 
 
 def stock_identity(material, color):
@@ -21,9 +77,5 @@ def policy_key(org, material, color):
     return policy_prefix(org) + digest
 
 
-def seal_key(spool_id):
-    return f'inventory.sealed.{spool_id}'
-
-
 def break_seal(db, spool_id):
-    db.query(SystemConfig).filter_by(key=seal_key(spool_id)).delete(synchronize_session=False)
+    break_spool_seal(sqlalchemy_runner(db), spool_id)

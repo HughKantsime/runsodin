@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- You can mark an existing spool as sealed or opened. A matching Bambu RFID roll uses the sealed spool record when loaded.
 - During first-time setup, signed-in administrators can find Klipper printers on the local network and select one to fill in its address.
 - Klipper discovery now tells you when a printer needs a manually entered address because it advertises a route prefix or its plain HTTP check fails while it advertises HTTPS.
 - The add-printer dialog shows Klipper discovery only to administrators with permission to add printers.

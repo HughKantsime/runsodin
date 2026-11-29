@@ -29,7 +29,9 @@
       "low_stock_threshold_g": 50,
       "spoolman_spool_id": null,
       "is_low_stock": true,
-      "catalogue_code": null
+      "catalogue_code": null,
+      "sealed": false,
+      "org_write_allowed": true
     },
     {
       "id": 2,
@@ -59,7 +61,9 @@
       "low_stock_threshold_g": 100,
       "spoolman_spool_id": null,
       "is_low_stock": false,
-      "catalogue_code": null
+      "catalogue_code": null,
+      "sealed": false,
+      "org_write_allowed": true
     },
     {
       "id": 3,
@@ -89,7 +93,9 @@
       "low_stock_threshold_g": 50,
       "spoolman_spool_id": null,
       "is_low_stock": false,
-      "catalogue_code": null
+      "catalogue_code": null,
+      "sealed": false,
+      "org_write_allowed": true
     }
   ],
   "low_stock": [

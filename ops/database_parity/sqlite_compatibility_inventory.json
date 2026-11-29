@@ -1810,15 +1810,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 79,
-      "path": "backend/modules/inventory/rfid_identity.py",
-      "pattern": "qmark-parameter",
-      "reason": "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries.",
-      "source": "rows = conn.execute('''SELECT s.id,s.color_name,f.name,f.material,f.brand,c.value"
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 117,
+      "line": 113,
       "path": "backend/modules/inventory/rfid_identity.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries.",
@@ -1826,7 +1818,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 124,
+      "line": 120,
       "path": "backend/modules/inventory/rfid_identity.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries.",
@@ -1834,7 +1826,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 126,
+      "line": 122,
       "path": "backend/modules/inventory/rfid_identity.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries.",
@@ -1842,15 +1834,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 231,
-      "path": "backend/modules/inventory/slot_assignments.py",
-      "pattern": "qmark-parameter",
-      "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
-      "source": "conn.execute('DELETE FROM system_config WHERE key=?', (seal_key(spool_id),))"
-    },
-    {
-      "classification": "sqlite-provider-only",
-      "line": 239,
+      "line": 240,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -1858,7 +1842,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 242,
+      "line": 243,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -1866,7 +1850,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 251,
+      "line": 252,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -1874,7 +1858,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 255,
+      "line": 256,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -1882,7 +1866,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 256,
+      "line": 257,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -1890,7 +1874,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 260,
+      "line": 261,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
@@ -1898,7 +1882,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 263,
+      "line": 264,
       "path": "backend/modules/inventory/slot_assignments.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite BEGIN IMMEDIATE establishes the assignment writer boundary; PostgreSQL uses sorted NOWAIT row locks and a graph recheck.",
