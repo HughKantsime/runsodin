@@ -32,7 +32,7 @@ export default function StockReliability({ orgId }: { orgId?: number | null }) {
       {editable && <Button onClick={() => { setReceived([]); setBulk(true) }}>Bulk receive CSV</Button>}
       {editable && <Button onClick={() => { receive.reset(); setReceived([]); setReceiving(true) }}>Receive rolls</Button>}
     </div>
-    <p className="text-sm text-[var(--brand-text-muted)]">Sealed rolls plus open grams, including loaded stock. Existing rolls count as open. Default reorder threshold: 1000 g.</p>
+    <p className="text-sm text-[var(--brand-text-muted)]">Sealed rolls plus open grams, including loaded stock. Default reorder threshold: 1000 g.</p>
     {rollup.isPending && <p>Loading reorder stock…</p>}
     {rollup.isError && <p role="alert">Could not load reorder stock. <button onClick={() => rollup.refetch()}>Retry</button></p>}
     {rollup.data?.length === 0 && <p>No active stock or configured thresholds.</p>}

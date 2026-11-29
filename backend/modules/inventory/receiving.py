@@ -5,7 +5,7 @@ from core.errors import ErrorCode, OdinError
 from core.material_identity import canonical_reported_material
 from core.models import SystemConfig
 from modules.inventory.models import FilamentLibrary
-from modules.inventory.stock import seal_key
+from modules.inventory.stock import SEALED_COLOR_REQUIRED, seal_key
 
 
 class ReceiveRolls(BaseModel):
@@ -47,7 +47,7 @@ class ReceiveRolls(BaseModel):
     @model_validator(mode='after')
     def required_facts(self):
         if self.sealed and not self.color_name:
-            raise ValueError('Color name is required for sealed shelf stock')
+            raise ValueError(SEALED_COLOR_REQUIRED)
         if self.filament_id is None and not all((self.brand, self.product_line, self.material)):
             raise ValueError('Select a filament or supply brand, product_line and material')
         if self.filament_id is not None and any((self.brand, self.product_line, self.material)):

@@ -1810,15 +1810,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 79,
-      "path": "backend/modules/inventory/rfid_identity.py",
-      "pattern": "qmark-parameter",
-      "reason": "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries.",
-      "source": "rows = conn.execute('''SELECT s.id,s.color_name,f.name,f.material,f.brand,c.value"
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 117,
+      "line": 113,
       "path": "backend/modules/inventory/rfid_identity.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries.",
@@ -1826,7 +1818,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 124,
+      "line": 120,
       "path": "backend/modules/inventory/rfid_identity.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries.",
@@ -1834,7 +1826,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 126,
+      "line": 122,
       "path": "backend/modules/inventory/rfid_identity.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries.",

@@ -23,10 +23,11 @@ interface SpoolCardProps {
   onUse: (spool: Spool) => void
   onArchive: (spool: Spool) => void
   onEdit: (spool: Spool) => void
+  onSetSealed?: (change: { id: number; sealed: boolean }) => void
   onDry: (spool: Spool) => void
   printers?: Printer[]
 }
-export default function SpoolCard({ spool, onLoad, onUnload, onUse, onArchive, onEdit, onDry, printers }: SpoolCardProps) {
+export default function SpoolCard({ spool, onLoad, onUnload, onUse, onArchive, onEdit, onSetSealed, onDry, printers }: SpoolCardProps) {
   const foundry = useFoundry()
   const fullName = `${spool.filament_brand || ''} ${spool.filament_name || ''}`.trim()
   const { ref: titleRef, overflow: titleClamped } = useTextOverflow<HTMLSpanElement>(fullName)
@@ -82,6 +83,7 @@ export default function SpoolCard({ spool, onLoad, onUnload, onUse, onArchive, o
         </span>
       </div>
 
+      {spool.sealed && <p className="mb-2 text-xs font-medium">Sealed</p>}
       {nameControl}
       {nameOpen && createPortal(<Modal isOpen title="Filament name" onClose={() => setNameOpen(false)}>
         <p className="break-words">{fullName}</p>
@@ -161,6 +163,10 @@ export default function SpoolCard({ spool, onLoad, onUnload, onUse, onArchive, o
           <QrCode size={14} />
           <span className="hidden lg:inline">Label</span>
         </a>
+        {onSetSealed && canDo('spools.edit') && <Button variant="secondary" size="sm"
+          onClick={() => onSetSealed({ id: spool.id, sealed: !spool.sealed })}>
+          {spool.sealed ? 'Mark as opened' : 'Mark as sealed'}
+        </Button>}
         {canDo('spools.edit') && <Button variant="secondary" size="sm" icon={Pencil} onClick={() => onEdit(spool)} title="Edit spool">
           <span className="hidden lg:inline">Edit</span>
         </Button>}

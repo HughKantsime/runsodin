@@ -139,6 +139,12 @@ export default function Spools() {
     onError: (err) => toast.error(err.message || 'Failed to record usage')
   })
 
+  const sealMutation = useMutation({
+    mutationFn: ({ id, sealed }: { id: number; sealed: boolean }) => spoolsApi.setSealed(id, sealed),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['spools'] }),
+    onError: err => toast.error(err.message || 'Could not update the spool.')
+  })
+
   const archiveMutation = useMutation({
     mutationFn: spoolsApi.archive,
     onSuccess: () => {
@@ -364,6 +370,7 @@ export default function Spools() {
               onLoad={setLoadingSpool}
               onUnload={handleUnload}
               onUse={setUsingSpool}
+              onSetSealed={sealMutation.mutate}
               onArchive={handleArchive}
               onEdit={setEditingSpool}
               onDry={setDryingSpool}

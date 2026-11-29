@@ -221,6 +221,8 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
     "spools.edit": [
         ("POST", "/api/spools/rfid-onboarding/{spool_id}/merge"),
         ("POST", "/api/spools/receive"),
+        ("POST", "/api/spools/{spool_id}/seal"),
+        ("DELETE", "/api/spools/{spool_id}/seal"),
         ("POST", "/api/spools/receive/bulk"),
         ("PUT", "/api/spools/reorder-policy"),
         ("POST", "/api/spools"),

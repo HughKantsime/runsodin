@@ -158,6 +158,38 @@ def test_bind_lowest_id_clear_seal_audit_and_keep_other(inventory, sync):
     assert detail == dict(spool_id=56, tray_uuid='a'*32, printer_id=1, slot=1, candidates=2)
 
 
+def mark_existing_spool(inventory):
+    from modules.inventory.routes._helpers import SpoolCreate
+    from modules.inventory.routes.spools import create_spool
+    from modules.inventory.routes.stock import seal_spool
+    user = dict(id=1, role='operator', group_id=1)
+    with Session(inventory) as db:
+        spool_id = create_spool(SpoolCreate(filament_id=1, color_name='Nardo Gray'), user, db)['id']
+        assert seal_spool(spool_id, user, db) == {'sealed': True}
+    return spool_id
+
+
+def test_mark_existing_spool_then_bind_unknown_rfid(inventory, sync):
+    spool_id = mark_existing_spool(inventory)
+    sync()
+    assert rows(inventory, 'SELECT id,rfid_tag FROM spools') == [(spool_id, '1111111111111111')]
+    assert rows(inventory, "SELECT entity_id FROM audit_logs WHERE action='inventory.rfid_bound'") == [(spool_id,)]
+    assert rows(inventory, "SELECT key FROM system_config WHERE key LIKE 'inventory.sealed.%'") == []
+
+
+@pytest.mark.parametrize('color,remaining', [('Nardo Gray', 990), ('Nardo Gray', None), ('  ', 1000)])
+def test_stale_seal_ineligible_for_unknown_rfid(inventory, sync, color, remaining):
+    seed(inventory, color=color)
+    with inventory.begin() as c:
+        c.execute(text('UPDATE spools SET remaining_weight_g=:weight WHERE id=56'), {'weight': remaining})
+    sync(report(tray_id_name='unknown'))
+    assert rows(inventory, 'SELECT tray_uuid FROM spools WHERE id=56') == [(None,)]
+    events = rows(inventory, "SELECT details FROM audit_logs WHERE action='inventory.rfid_created'")
+    assert len(events) == 1
+    details = json.loads(events[0][0]) if isinstance(events[0][0], str) else events[0][0]
+    assert 'possible_duplicate_spool_ids' not in details
+
+
 def test_unknown_creates_and_repeats_once(inventory, sync):
     sync()
     sync()
@@ -623,6 +655,12 @@ def test_merge_into_later_sealed_record_keeps_balance_and_purchase_link(inventor
     # The RFID identity now resolves to the surviving record.
     sync(report(tag_uid='2222222222222222'), printer=2)
     assert rows(inventory, 'SELECT assigned_spool_id FROM filament_slots WHERE printer_id=2') == [(target,)]
+
+
+def test_merge_accepts_a_later_record_marked_as_sealed(inventory, sync):
+    source = opened_roll(inventory, sync)
+    target = mark_existing_spool(inventory)
+    assert merge(inventory, source, target) == dict(spool_id=target, archived_spool_id=source)
 
 
 def test_merge_into_later_record_matches_reported_hex_when_roll_has_no_colour_name(inventory, sync):
