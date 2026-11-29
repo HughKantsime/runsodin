@@ -39,7 +39,7 @@ def refresh_ams_remain(self):
 def handle_status(self, status, generation, runtime):
     """Handle incoming MQTT status update."""
     import modules.notifications.event_dispatcher as printer_events
-    from modules.printers.hms_codes import printer_reports_no_error
+    from modules.printers.hms_codes import printer_reports_no_error, warn_missing_fault_table
     from core.printer_display_facts import AttentionUpdateFailed, persist_attention
     from modules.printers.dispatch_readiness import display_state, state_needs_attention
     with self._lock:
@@ -48,8 +48,8 @@ def handle_status(self, status, generation, runtime):
         raw = status.raw_data.get('print', {})
         if not isinstance(raw, dict):
             return
-        # Keep the live delta seed across a refused status commit, but publish
-        # no evidence until status persistence below succeeds (or is throttled).
+        warn_missing_fault_table(getattr(self, 'serial', ''), raw)
+        # Keep the live delta seed across a refused commit. Publish only after persistence or throttling.
         from modules.printers.monitors.live_state import stage_mqtt
         stage_mqtt(self, status, raw)
         from modules.printers.monitors.terminal_evidence import capture

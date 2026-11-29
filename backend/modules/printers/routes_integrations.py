@@ -206,7 +206,8 @@ def home_assistant_status(
         remaining = _number(job["remaining_minutes"]) if job else None
         last_error = None
         if printer.last_error_code or printer.last_error_message:
-            message = printer.last_error_message
+            from modules.printers.hms_codes import display_last_error
+            message = display_last_error(printer)
             # Monitors write job and file names into error text ("Print failed:
             # <name>"); never pass that text to a caller who cannot see all work.
             if message and (hidden_details or not names_allowed):

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from zipfile import ZipFile
 
 import pytest
+from tests.test_telemetry.test_bundled_hms import lists
 from fastapi import Depends
 from sqlalchemy import text
 
@@ -573,7 +574,7 @@ def test_mounted_tool_overrides_lagging_source(capture):
 
 
 @pytest.mark.parametrize('capture', ['ams3h-loaded'], indirect=True)
-def test_loaded_capture_printer_views(capture, v2_offline_monitor, offline_store, token_client, monkeypatch):
+def test_loaded_capture_printer_views(capture, v2_offline_monitor, offline_store, token_client, monkeypatch, lists):
     from modules.printers import routes_crud
     from modules.printers.telemetry.bambu.raw import BambuPrintSection
     from modules.printers.telemetry.events import BambuReportEvent
@@ -606,7 +607,7 @@ def test_loaded_capture_printer_views(capture, v2_offline_monitor, offline_store
         assert printer['last_error_code'] is None
         notice, = json.loads(printer['hms_errors'])
         assert notice['severity'] == 'info'
-        assert notice['message'] == 'Printer code 0300-E400-0002-0007 (no description; the printer reports no error)'
+        assert notice['message'] == "O.D.I.N. has no description for printer code 0300-E400-0002-0007. Open Bambu's page for this code. (no description; the printer reports no error)"
         loaded = {1: ('PLA', 'GFA01', 'AE96D4FF'), 7: ('PLA', 'GFA01', 'AE835BFF'), 9: ('PLA', 'GFA00', 'FF6A13FF')}
         for n, slot in enumerate(slots, 1):
             assert slot['rack_filament'] is None

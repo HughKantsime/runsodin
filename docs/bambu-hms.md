@@ -1,9 +1,20 @@
 # Bambu health and print codes
 
-O.D.I.N. reads Bambu Lab's per-model English lists bundled in each release.
-There is no runtime fetch, scheduler, network fallback or user data sent to
-Bambu. Missing, malformed or hash-mismatched data produces a plain code with
-a Bambu troubleshooting link. Empty descriptions are intentionally hidden.
+O.D.I.N. looks up health codes and print errors in the printer model's bundled
+English table. When the model file is missing or invalid, or its table has no
+entry for the code, O.D.I.N. checks Bambu Lab's general English table. An entry
+with an empty description hides the code, including when the general table
+would otherwise describe it. If neither table has an entry, O.D.I.N. displays
+the code and says that it has no description. When a release adds a description,
+the printer API displays it for a previously saved fallback message on the next read.
+
+For a 16-digit health code and a valid model prefix, the troubleshooting link
+opens Bambu's model-specific redirect in the operator's browser at
+`https://e.bambulab.com/index.php?e=<16 hex digits>&d=<prefix>&s=device_hms&lang=en`.
+The server uses local files for every lookup. Print errors and health codes
+without a valid prefix have no troubleshooting link. When a printer reports
+a code and its model file is unavailable, the monitor logs the prefix and code
+once per prefix per process.
 
 The model comes from the first three characters of the printer serial in the
 encrypted `printers.api_key` (`serial|access_code`). Neither credential is
@@ -66,16 +77,16 @@ Run from the repository root using Python 3 (standard library only):
 python3 ops/fetch_bambu_hms.py
 ```
 
-The default prefix set is the legacy families (00M, 00W, 03W, 01S, 01P,
-030, 039) plus Bambu Studio's current packaged families (094, 239, 093,
-20P, 22E, 31B, 26A). This is a superset of ODIN's supported Bambu models.
-It deliberately fetches the entire upstream set without inferring a serial
-family from a display model name. Add future families with `--prefix ABC`.
-The spec verifies 00M, 01P, 039, 22E and 094 directly. The current Studio
-family set was verified from the cached November 1 upstream `HMS.cpp`
-research accompanying this spec; the older local Studio checkout contains
-only 094, 239, 093 and 22E. Source:
-https://github.com/bambulab/BambuStudio/blob/master/src/slic3r/GUI/HMS.cpp
+The release fetch covers X1C (00M), X1 (00W), X1E (03W), P1P (01S), P1S
+(01P), P2S (22E), A1 Mini (030), A1 (039), H2D (094), H2D Pro (239), H2S
+(093), H2C (31B) and H3C (32X). It also includes Studio families 20P and 26A.
+The mapping follows `sn_prefix` in Bambu Studio's `resources/printers/*.json`.
+Add extra families with `--prefix ABC`.
+
+The release fetcher also requests `https://e.bambulab.com/query.php?lang=en`
+without a model parameter and saves it as `_ALL.json`. The underscore and
+four-character name distinguish it from every three-character serial prefix.
+It has the same envelope, hash validation and index metadata as model files.
 
 The fetcher allows only the fixed HTTPS endpoint with validated three-character
 prefixes, rejects redirects, uses a 20-second socket timeout, reads at most

@@ -1,6 +1,7 @@
 """Actual history persistence; notification/job effects are tested separately."""
 import sqlite3
 import pytest
+from tests.test_telemetry.test_bundled_hms import lists
 from tests.test_telemetry.test_legacy_monitor_capture import capture_store, rows
 
 ERROR = [{'attr':0x05000200,'code':0x0003000A}]
@@ -12,12 +13,12 @@ def hms_capture(capture_store, monkeypatch):
     return capture_store
 
 
-def test_hms_history_translates_and_deduplicates_unchanged_errors(hms_capture):
+def test_hms_history_translates_and_deduplicates_unchanged_errors(hms_capture, lists):
     path, clock, send = hms_capture
     send(hms=ERROR)
     first = rows(path,'hms_error_history')
     assert len(first)==1
-    assert first[0][1:6] == (1,'05000200_0003000A','Printer code 0500-0200-0003-000A','info','bambu_notice')
+    assert first[0][1:6] == (1,'05000200_0003000A',"O.D.I.N. has no description for printer code 0500-0200-0003-000A. Open Bambu's page for this code.",'info','bambu_notice')
     clock[0]=1010
     send(hms=ERROR)
     assert rows(path,'hms_error_history')==first

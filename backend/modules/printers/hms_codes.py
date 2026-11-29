@@ -1,7 +1,15 @@
-"""Exact per-model Bambu lookups. Unknown codes never imply a device or fault."""
-from urllib.parse import quote
+"""Offline Bambu fault descriptions and model-specific help links."""
+import logging
+import re
+from threading import Lock
+
 from core.hms_state import distinct_entries, hms_severity, raw_word, stored_severity
-from modules.printers.bambu_hms_bundle import canonical, load_bundle, credential_prefix
+from modules.printers.bambu_hms_bundle import (
+    GENERAL_TABLE, canonical, credential_prefix, load_bundle, prefix_from_serial, valid_prefix,
+)
+
+_missing_prefixes = set()
+_warning_lock = Lock()
 
 
 def display_code(code):
@@ -9,27 +17,89 @@ def display_code(code):
     return '-'.join(value[i:i + 4] for i in range(0, len(value), 4))
 
 
-def wiki_url(code):
-    return 'https://wiki.bambulab.com/en/x1/troubleshooting/hmscode/' + quote(display_code(code).replace('-', '_'), safe='_')
+def wiki_url(code, model_prefix=''):
+    value = canonical(code)
+    if valid_prefix(model_prefix) and re.fullmatch(r'[0-9A-F]{16}', value):
+        return f'https://e.bambulab.com/index.php?e={value}&d={model_prefix}&s=device_hms&lang=en'
+    return None
+
+
+def _hms_words(items):
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, dict):
+            attr, raw = item.get('attr'), item.get('code')
+            if all(type(v) is int and 0 <= v <= 0xFFFFFFFF for v in (attr, raw)):
+                yield attr, raw
+
+
+def warn_missing_fault_table(serial, report):
+    error = report.get('print_error')
+    if isinstance(error, str) and re.fullmatch(r'[0-9]{1,10}', error):
+        error = int(error)
+    if type(error) is int and 0 < error <= 0xFFFFFFFF:
+        code = canonical(error)
+    else:
+        words = next(_hms_words(report.get('hms')), None)
+        if words is None:
+            return
+        attr, raw = words
+        code = f'{attr:08X}{raw:08X}'
+    prefix = prefix_from_serial(serial)
+    if not prefix or load_bundle(prefix):
+        return
+    with _warning_lock:
+        if prefix in _missing_prefixes:
+            return
+        _missing_prefixes.add(prefix)
+    logging.getLogger(__name__).warning('Missing Bambu fault table for prefix %s (printer code %s)', prefix, display_code(code))
 
 
 def is_spaghetti_code(attr, raw):
     return type(attr) is int and type(raw) is int and attr >> 24 == 0x0C and raw == 0x00030008
 
 
+def _description(value, table, model_prefix):
+    entries = load_bundle(model_prefix).get(table, {})
+    if value in entries:
+        return entries[value]  # An empty description explicitly hides this code.
+    return load_bundle(GENERAL_TABLE).get(table, {}).get(value)
+
+
+def _unknown(code):
+    return f"O.D.I.N. has no description for printer code {display_code(code)}. Open Bambu's page for this code."
+
+
 def lookup_hms_code(code, model_prefix=''):
     value = canonical(code)
     table = 'device_hms' if len(value) == 16 else 'device_error'
-    return load_bundle(model_prefix).get(table, {}).get(value, f'Printer code {display_code(code)}')
+    message = _description(value, table, model_prefix)
+    return _unknown(value) if message is None else message
 
 
 def lookup_print_error(code, model_prefix=''):
     value = canonical(code)
-    return load_bundle(model_prefix).get('device_error', {}).get(value, f'Printer code {display_code(code)}')
+    message = _description(value, 'device_error', model_prefix)
+    return _unknown(value) if message is None else message
+
+
+def display_last_error(printer):
+    code, message = printer.last_error_code, printer.last_error_message
+    if printer.api_type != 'bambu' or not message or not code:
+        return message
+    value = canonical(code)
+    if not re.fullmatch(r'(?:[0-9A-F]{8}){1,2}', value):
+        return message
+    if message not in (f'Printer code {display_code(value)}', _unknown(value)):
+        return message
+    prefix = getattr(printer, 'hms_model_prefix', None)
+    if prefix is None:
+        prefix = credential_prefix(getattr(printer, 'api_key', None))
+    return lookup_hms_code(value, prefix)
 
 
 def get_code_count(model_prefix=''):
-    return sum(len(table) for table in load_bundle(model_prefix).values())
+    tables = load_bundle(model_prefix) or load_bundle(GENERAL_TABLE)
+    return sum(len(table) for table in tables.values())
 
 
 def printer_reports_no_error(print_error, state):
@@ -39,21 +109,19 @@ def printer_reports_no_error(print_error, state):
 
 def parse_hms_errors(hms_data, model_prefix='', *, quiet_unknown=False):
     errors = {}
-    for item in hms_data if isinstance(hms_data, list) else []:
-        if not isinstance(item, dict):
-            continue
-        attr, code = item.get('attr'), item.get('code')
-        if any(type(v) is not int or not 0 <= v <= 0xFFFFFFFF for v in (attr, code)):
-            continue
+    for attr, code in _hms_words(hms_data):
         full_code = f'{attr:08X}_{code:08X}'
-        message = lookup_hms_code(full_code, model_prefix)
-        if not message:
+        message = _description(canonical(full_code), 'device_hms', model_prefix)
+        if message == '':
             continue
+        unknown = message is None
+        if unknown:
+            message = _unknown(full_code)
         level = code >> 16
         errors[full_code] = dict(code=full_code, attr=attr, raw_code=code,
             severity=hms_severity(code),
-            message=message, wiki_url=wiki_url(full_code))
-        if quiet_unknown and level != 1 and canonical(full_code) not in load_bundle(model_prefix).get('device_hms', {}):
+            message=message, wiki_url=wiki_url(full_code, model_prefix))
+        if quiet_unknown and level != 1 and unknown:
             errors[full_code].update(severity='info', informational_only=True,
                                      message=message + ' (no description; the printer reports no error)')
     return list(errors.values())
@@ -68,6 +136,10 @@ def display_hms_errors(entries, model_prefix):
         code = entry.get('code')
         raw = raw_word(entry)
         attr = entry.get('attr')
+        if (attr is None or raw is None) and isinstance(code, str):
+            value = canonical(code)
+            if re.fullmatch(r'[A-F0-9]{16}', value):
+                attr, raw = int(value[:8], 16), int(value[8:], 16)
         decoded = parse_hms_errors([{'attr': attr, 'code': raw}], model_prefix,
                                    quiet_unknown=entry.get('informational_only') is True)
         if decoded:
@@ -79,7 +151,7 @@ def display_hms_errors(entries, model_prefix):
             event = {'message': message if isinstance(message, str) and message else 'Unrecognized printer code'}
             if isinstance(code, str):
                 event['code'] = code
-                event['wiki_url'] = wiki_url(code)
+                event['wiki_url'] = wiki_url(code, model_prefix)
         event['severity'] = stored_severity(entry)
         if event['severity'] == 'info':
             event['informational_only'] = True

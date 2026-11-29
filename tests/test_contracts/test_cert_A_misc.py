@@ -2,6 +2,7 @@
 import pytest
 from sqlalchemy import text
 
+from tests.test_telemetry.test_bundled_hms import lists, fault_tables
 from tests._frozen_bundles import is_frozen_source
 from tests.test_contracts.test_cert_A_harness import (  # noqa: F401
     ACCESS, SERIAL, broker_socket, cert_app, cert_client, fernet_env, load_frames, replay, review_db, wire_monitor,
@@ -38,17 +39,17 @@ def test_bambu_monitor_loader_decrypts_credentials_for_mqtt(cert_app, review_db,
     assert loaded[301]["serial"] == SERIAL and loaded[301]["access_code"] == ACCESS
 
 
-def test_hms_without_model_context_uses_plain_codes():
+def test_hms_without_model_or_general_table_uses_plain_codes(lists):
     from modules.printers.hms_codes import get_code_count
     from modules.notifications.error_handling import parse_hms_errors
     assert get_code_count() == 0
     hms = [h for _, p in load_frames("bambu-h2d-failure") for h in (p.get("print", {}).get("hms") or [])][:5]
     parsed = parse_hms_errors(hms)
-    assert parsed and all(e['message'].startswith('Printer code ') for e in parsed)
+    assert parsed and all(e['message'].startswith('O.D.I.N. has no description for printer code ') for e in parsed)
     assert len({e['code'] for e in parsed}) == len(parsed)
 
 
-def test_hms_lookup_api_returns_translation(review_db, fernet_env):
+def test_hms_lookup_api_returns_translation(review_db, fernet_env, fault_tables):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from sqlalchemy.orm import Session
@@ -63,9 +64,9 @@ def test_hms_lookup_api_returns_translation(review_db, fernet_env):
             yield db
     app.dependency_overrides[get_db] = database
     client = TestClient(app)
-    body = client.get("/hms-codes/05010400_00030004", headers=bearer("student", "viewer")).json()
-    assert body["message"] == "Printer code 0501-0400-0003-0004"
-    assert body["total_codes"] == 0
+    body = client.get("/hms-codes/03060900_00020007", headers=bearer("student", "viewer")).json()
+    assert body["message"] == 'Check the filament path.'
+    assert body["total_codes"] == 6
 
 
 def test_telemetry_and_hms_retention_is_90_days_on_real_schema(wire_monitor, review_db):

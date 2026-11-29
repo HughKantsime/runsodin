@@ -35,10 +35,7 @@ def reason_for(code, model_prefix=''):
     if isinstance(code, int) or str(code).isdigit():
         value = f'{int(code):08X}'
         code = value[:4] + '_' + value[4:]
-    reason = lookup_hms_code(str(code), model_prefix)
-    if reason.startswith(('Unknown', 'HMS error:')) or '0x' in reason:
-        return 'The printer needs attention.'
-    return reason
+    return lookup_hms_code(str(code), model_prefix)
 
 
 def humanize(db, alert_type, title, message, printer_id, job_id, metadata=None):

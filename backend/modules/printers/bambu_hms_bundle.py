@@ -6,12 +6,17 @@ from functools import lru_cache
 from pathlib import Path
 
 BUNDLE_DIR = Path(__file__).resolve().parents[2] / 'data' / 'bambu_hms'
+GENERAL_TABLE = '_ALL'
 MAX_BYTES = 8 * 1024 * 1024
+
+
+def valid_prefix(value):
+    return isinstance(value, str) and re.fullmatch(r'[A-Z0-9]{3}', value) is not None
 
 
 def prefix_from_serial(serial):
     value = serial.strip().upper()[:3] if isinstance(serial, str) else ''
-    return value if re.fullmatch(r'[A-Z0-9]{3}', value) else ''
+    return value if valid_prefix(value) else ''
 
 
 def credential_prefix(credential):
@@ -64,8 +69,8 @@ def validate_response(raw):
 
 @lru_cache(maxsize=64)
 def load_bundle(prefix):
-    """Missing/corrupt bundles fail to plain codes; a release restart reloads data."""
-    if not isinstance(prefix, str) or not re.fullmatch(r'[A-Z0-9]{3}', prefix):
+    """Return no tables for a missing or invalid bundle. A release restart reloads data."""
+    if prefix != GENERAL_TABLE and not valid_prefix(prefix):
         return {}
     try:
         path = BUNDLE_DIR / f'{prefix}.json'
