@@ -1,16 +1,16 @@
 {
   "prefix": "030",
-  "version": 202611051719,
-  "fetched_at": "2026-11-05T13:22:46.765398+00:00",
+  "version": 202611242216,
+  "fetched_at": "2026-11-29T14:10:12.862948+00:00",
   "source_url": "https://e.bambulab.com/query.php?lang=en&d=030",
-  "sha256": "3238a77f25f63d56e7208f0c55c0dff21b266c4d1ca9ad1d529607556fef013f",
+  "sha256": "38af648a0ff805b79c794a9cb938196cd3b27bed6a66168d854d808e897475c6",
   "response": {
     "result": 0,
-    "t": 1793883589,
-    "ver": 202611051719,
+    "t": 1795961325,
+    "ver": 202611242216,
     "data": {
       "device_error": {
-        "ver": 202611051719,
+        "ver": 202611242216,
         "en": [
           {
             "ecode": "07038012",
@@ -878,7 +878,7 @@
           },
           {
             "ecode": "0500402E",
-            "intro": "The file system of the current MicroSD card is not supported. Please replace the card or format it to FAT32."
+            "intro": "The current SD card format is not supported. Please format the SD card."
           },
           {
             "ecode": "1805C06C",
@@ -2011,8 +2011,180 @@
         ]
       },
       "device_hms": {
-        "ver": 202611051719,
+        "ver": 202611242216,
         "en": [
+          {
+            "ecode": "0703010000020010",
+            "intro": "AMS D The assist motor resistance is abnormal. The assist motor may be faulty."
+          },
+          {
+            "ecode": "0300180000010002",
+            "intro": "The sensitivity of the extruder eddy current sensor is low; the nozzle may not be installed correctly."
+          },
+          {
+            "ecode": "0700200000020017",
+            "intro": "AMS A slot 1 assist motor is stalled, due to excessive resistance in the tube between AMS and the printer."
+          },
+          {
+            "ecode": "0703130000010003",
+            "intro": "The AMS D slot 4 motor torque control is malfunctioning. The current sensor may be faulty."
+          },
+          {
+            "ecode": "0300900000010004",
+            "intro": "Chamber heating failed. The speed of the heating fan is too low."
+          },
+          {
+            "ecode": "0703230000020022",
+            "intro": "AMS D slot 4 assist motor is stalled, due to excessive resistance in the tube near the toolhead."
+          },
+          {
+            "ecode": "0700560000030001",
+            "intro": "AMS A is undergoing dry cooling; please wait for it to cool down before operating."
+          },
+          {
+            "ecode": "0702210000020022",
+            "intro": "AMS C slot 2 assist motor is stalled, due to excessive resistance in the tube near the toolhead."
+          },
+          {
+            "ecode": "0700210000020017",
+            "intro": "AMS A slot 2 assist motor is stalled, due to excessive resistance in the tube between AMS and the printer."
+          },
+          {
+            "ecode": "0702200000020017",
+            "intro": "AMS C slot 1 assist motor is stalled, due to excessive resistance in the tube between AMS and the printer."
+          },
+          {
+            "ecode": "0700960000010001",
+            "intro": "AMS A The drying process may experience thermal runaway. Please turn off the AMS power supply."
+          },
+          {
+            "ecode": "0702210000010081",
+            "intro": "Failed to read the filament information from AMS C slot 2. The AMS main board may be malfunctioning."
+          },
+          {
+            "ecode": "0703710000020004",
+            "intro": "Failed to pull back the AMS D Slot 2 filament from the Toolhead. Possible cause: filament or spool stuck."
+          },
+          {
+            "ecode": "0700220000020010",
+            "intro": "AMS A slot 3 feeds filament out of AMS timeout."
+          },
+          {
+            "ecode": "0700910000010002",
+            "intro": "AMS A The coil resistance of exhaust valve 2 is abnormal, which may be due to abnormal wiring or damage."
+          },
+          {
+            "ecode": "0700930000010001",
+            "intro": "AMS A The cooling fan of heater 2 is blocked, which may be due to the fan being stuck."
+          },
+          {
+            "ecode": "0703200000020012",
+            "intro": "AMS D slot 1 feeder unit motor is stalled, cannot rotate the spool."
+          },
+          {
+            "ecode": "0701960000020002",
+            "intro": "AMS B Environmental temperature is too low, which will affect the drying capability."
+          },
+          {
+            "ecode": "0300160000010001",
+            "intro": "The extruder servo motor's current sensor is abnormal. A failure of the hardware sampling circuit may cause this."
+          },
+          {
+            "ecode": "0701220000020005",
+            "intro": "AMS B Slot 3 filament has run out, and purging the old filament went abnormally; please check whether the filament is stuck in the tool head."
+          },
+          {
+            "ecode": "0700210000020024",
+            "intro": "AMS A slot 2 failed to rotate the filament spool when pulling filament back to AMS."
+          },
+          {
+            "ecode": "0701220000030001",
+            "intro": "AMS B Slot 3 filament has run out. Please wait while old filament is purged."
+          },
+          {
+            "ecode": "0700230000020013",
+            "intro": "AMS A slot 4 feeder unit motor has no signal, which may be due to poor contact in the motor connector or a motor fault."
+          },
+          {
+            "ecode": "0700700000020005",
+            "intro": "Failed to feed the AMS A Slot 1 filament. Please trim the end of the filament and check if the spool is stuck."
+          },
+          {
+            "ecode": "0702210000020002",
+            "intro": "AMS C Slot 2 is empty; please insert a new filament."
+          },
+          {
+            "ecode": "0500040000030009",
+            "intro": "The bed temperature exceeds filament's vitrification temperature, which may cause nozzle clog. Please keep the front door of the printer open. Door open detection has been temporarily turned off."
+          },
+          {
+            "ecode": "0703230000010081",
+            "intro": "Failed to read the filament information from AMS D slot 4. The AMS main board may be malfunctioning."
+          },
+          {
+            "ecode": "0701910000010003",
+            "intro": "AMS B The exhaust valve 2 is not connected, which may be due to poor connector contact."
+          },
+          {
+            "ecode": "0702800000010002",
+            "intro": "AMS C The heater 1 is disconnected, which may be due to poor connector contact."
+          },
+          {
+            "ecode": "0701220000010086",
+            "intro": "Failed to read the filament information from AMS B slot 3. The RFID tag cannot rotate due to a jam during the filament loading or unloading. Please pull out the filament and try again."
+          },
+          {
+            "ecode": "1805240000010007",
+            "intro": "AMS-HT F door detection is abnormal, the Hall sensor connection may be loose or disconnected."
+          },
+          {
+            "ecode": "0703230000020017",
+            "intro": "AMS D slot 4 assist motor is stalled, due to excessive resistance in the tube between AMS and the printer."
+          },
+          {
+            "ecode": "0700200000020009",
+            "intro": "Failed to extrude AMS A Slot 1 filament; the extruder may be clogged or the filament may be too thin, causing the extruder to slip."
+          },
+          {
+            "ecode": "0701220000020002",
+            "intro": "AMS B Slot 3 is empty; please insert a new filament."
+          },
+          {
+            "ecode": "0702210000020004",
+            "intro": "AMS C Slot 2 filament may be broken in the tool head."
+          },
+          {
+            "ecode": "0702020000020002",
+            "intro": "AMS C The odometer has no signal. The odometer connector may have poor contact."
+          },
+          {
+            "ecode": "0500040000020020",
+            "intro": ""
+          },
+          {
+            "ecode": "0702700000020004",
+            "intro": "Failed to pull back the AMS C Slot 1 filament from the Toolhead. Possible cause: filament or spool stuck."
+          },
+          {
+            "ecode": "0703220000020021",
+            "intro": "AMS D slot 3 assist motor is stalled, due to excessive resistance in the tube between the filament buffer and the toolhead."
+          },
+          {
+            "ecode": "0300930000010008",
+            "intro": "Chamber temperature is abnormal. The temperature sensor at power supply may have an open circuit."
+          },
+          {
+            "ecode": "0701710000020001",
+            "intro": "Failed to pull out the AMS B Slot 2 filament from the extruder. Possible cause: clogged extruder or broken filament inside the extruder."
+          },
+          {
+            "ecode": "0701230000020013",
+            "intro": "AMS B slot 4 feeder unit motor has no signal, which may be due to poor contact in the motor connector or a motor fault."
+          },
+          {
+            "ecode": "1200730000010001",
+            "intro": "AMS lite filament speed and length error: The slot 4 filament odometry may be faulty."
+          },
           {
             "ecode": "0702200000020004",
             "intro": "AMS C Slot 1 filament may be broken in the tool head."
@@ -2696,190 +2868,6 @@
           {
             "ecode": "0702920000020003",
             "intro": "The AMS C heater 1 cooling fan cannot start because the power adapter is not connected."
-          },
-          {
-            "ecode": "0584040000010045",
-            "intro": "The firmware of AMS-HT E does not match the printer. Please upgrade it on the \"Firmware\" page."
-          },
-          {
-            "ecode": "0501040000010044",
-            "intro": "The firmware of AMS B does not match the printer. Please upgrade it on the \"Firmware\" page."
-          },
-          {
-            "ecode": "0583050000010017",
-            "intro": "AMS-HT D certification failed. Please reconnect the cable or restart the printer."
-          },
-          {
-            "ecode": "0580050000010017",
-            "intro": "AMS-HT A certification failed. Please reconnect the cable or restart the printer."
-          },
-          {
-            "ecode": "0585040000010045",
-            "intro": "The firmware of AMS-HT F does not match the printer. Please upgrade it on the \"Firmware\" page."
-          },
-          {
-            "ecode": "0702980000020002",
-            "intro": "AMS C The power adapter voltage is too high, which may damage the heater circuit. Please replace the power adapter."
-          },
-          {
-            "ecode": "0500050000010014",
-            "intro": "AMS A certification failed. Please reconnect the cable or restart the printer."
-          },
-          {
-            "ecode": "0701980000020001",
-            "intro": "AMS B The power adapter voltage is too low, which may result in insufficient drying temperature. Please replace the power adapter."
-          },
-          {
-            "ecode": "0581050000010017",
-            "intro": "AMS-HT B certification failed. Please reconnect the cable or restart the printer."
-          },
-          {
-            "ecode": "0585050000010017",
-            "intro": "AMS-HT F certification failed. Please reconnect the cable or restart the printer."
-          },
-          {
-            "ecode": "0703980000020001",
-            "intro": "AMS D The power adapter voltage is too low, which may result in insufficient drying temperature. Please replace the power adapter."
-          },
-          {
-            "ecode": "0701980000020002",
-            "intro": "AMS B The power adapter voltage is too high, which may damage the heater circuit. Please replace the power adapter."
-          },
-          {
-            "ecode": "0501050000010014",
-            "intro": "AMS B certification failed. Please reconnect the cable or restart the printer."
-          },
-          {
-            "ecode": "0584050000010017",
-            "intro": "AMS-HT E certification failed. Please reconnect the cable or restart the printer."
-          },
-          {
-            "ecode": "0502050000010014",
-            "intro": "AMS C certification failed. Please reconnect the cable or restart the printer."
-          },
-          {
-            "ecode": "0586050000010017",
-            "intro": "AMS-HT G certification failed. Please reconnect the cable or restart the printer."
-          },
-          {
-            "ecode": "0700980000020002",
-            "intro": "AMS A The power adapter voltage is too high, which may damage the heater circuit. Please replace the power adapter."
-          },
-          {
-            "ecode": "0700980000020001",
-            "intro": "AMS A The power adapter voltage is too low, which may result in insufficient drying temperature. Please replace the power adapter."
-          },
-          {
-            "ecode": "0503050000010014",
-            "intro": "AMS D certification failed. Please reconnect the cable or restart the printer."
-          },
-          {
-            "ecode": "0503040000010044",
-            "intro": "The firmware of AMS D does not match the printer. Please upgrade it on the \"Firmware\" page."
-          },
-          {
-            "ecode": "0702980000020001",
-            "intro": "AMS C The power adapter voltage is too low, which may result in insufficient drying temperature. Please replace the power adapter."
-          },
-          {
-            "ecode": "0502040000010044",
-            "intro": "The firmware of AMS C does not match the printer. Please upgrade it on the \"Firmware\" page."
-          },
-          {
-            "ecode": "0703980000020002",
-            "intro": "AMS D The power adapter voltage is too high, which may damage the heater circuit. Please replace the power adapter."
-          },
-          {
-            "ecode": "0586040000010045",
-            "intro": "The firmware of AMS-HT G does not match the printer. Please upgrade it on the \"Firmware\" page."
-          },
-          {
-            "ecode": "0582050000010017",
-            "intro": "AMS-HT C certification failed. Please reconnect the cable or restart the printer."
-          },
-          {
-            "ecode": "0583040000010045",
-            "intro": "The firmware of AMS-HT D does not match the printer. Please upgrade it on the \"Firmware\" page."
-          },
-          {
-            "ecode": "0580040000010045",
-            "intro": "The firmware of AMS-HT A does not match the printer. Please upgrade it on the \"Firmware\" page."
-          },
-          {
-            "ecode": "0587050000010017",
-            "intro": "AMS-HT H certification failed. Please reconnect the cable or restart the printer."
-          },
-          {
-            "ecode": "0587040000010045",
-            "intro": "The firmware of AMS-HT H does not match the printer. Please upgrade it on the \"Firmware\" page."
-          },
-          {
-            "ecode": "0500040000010044",
-            "intro": "The firmware of AMS A does not match the printer. Please upgrade it on the \"Firmware\" page."
-          },
-          {
-            "ecode": "0582040000010045",
-            "intro": "The firmware of AMS-HT C does not match the printer. Please upgrade it on the \"Firmware\" page."
-          },
-          {
-            "ecode": "0581040000010045",
-            "intro": "The firmware of AMS-HT B does not match the printer. Please upgrade it on the \"Firmware\" page."
-          },
-          {
-            "ecode": "0701400000020001",
-            "intro": "AMS B Filament buffer position signal lost: the cable or position sensor may be malfunctioning."
-          },
-          {
-            "ecode": "050003000001000E",
-            "intro": "Some external modules are incompatible with the device's firmware version, which may affect normal operation. Please go to the \"Firmware\" page while connected to the internet to upgrade."
-          },
-          {
-            "ecode": "0702400000020001",
-            "intro": "AMS C Filament buffer position signal lost: the cable or position sensor may be malfunctioning."
-          },
-          {
-            "ecode": "0703400000020001",
-            "intro": "AMS D Filament buffer position signal lost: the cable or position sensor may be malfunctioning."
-          },
-          {
-            "ecode": "0700210000020006",
-            "intro": "AMS A has detected a breakage of the PTFE tube during filament loading. Please check whether the PTFE tubes inside and outside the AMS have fallen off or been damaged."
-          },
-          {
-            "ecode": "0701230000020006",
-            "intro": "AMS B has detected a breakage of the PTFE tube during filament loading. Please check whether the PTFE tubes inside and outside the AMS have fallen off or been damaged."
-          },
-          {
-            "ecode": "0702220000020006",
-            "intro": "AMS C has detected a breakage of the PTFE tube during filament loading. Please check whether the PTFE tubes inside and outside the AMS have fallen off or been damaged."
-          },
-          {
-            "ecode": "0700220000020006",
-            "intro": "AMS A has detected a breakage of the PTFE tube during filament loading. Please check whether the PTFE tubes inside and outside the AMS have fallen off or been damaged."
-          },
-          {
-            "ecode": "0701210000020006",
-            "intro": "AMS B has detected a breakage of the PTFE tube during filament loading. Please check whether the PTFE tubes inside and outside the AMS have fallen off or been damaged."
-          },
-          {
-            "ecode": "0703220000020006",
-            "intro": "AMS D has detected a breakage of the PTFE tube during filament loading. Please check whether the PTFE tubes inside and outside the AMS have fallen off or been damaged."
-          },
-          {
-            "ecode": "0702230000020006",
-            "intro": "AMS C has detected a breakage of the PTFE tube during filament loading. Please check whether the PTFE tubes inside and outside the AMS have fallen off or been damaged."
-          },
-          {
-            "ecode": "0703230000020006",
-            "intro": "AMS D has detected a breakage of the PTFE tube during filament loading. Please check whether the PTFE tubes inside and outside the AMS have fallen off or been damaged."
-          },
-          {
-            "ecode": "0701220000020006",
-            "intro": "AMS B has detected a breakage of the PTFE tube during filament loading. Please check whether the PTFE tubes inside and outside the AMS have fallen off or been damaged."
-          },
-          {
-            "ecode": "0702210000020006",
-            "intro": "AMS C has detected a breakage of the PTFE tube during filament loading. Please check whether the PTFE tubes inside and outside the AMS have fallen off or been damaged."
           },
           {
             "ecode": "0703200000020013",
@@ -5303,7 +5291,7 @@
           },
           {
             "ecode": "0300180000010003",
-            "intro": "The extruder eddy current sensor is not responding. The MC–TH communication link may be broken, or the sensor may be damaged."
+            "intro": "The extruder eddy current sensor is not responding. The communication link may be broken, or the sensor may be damaged."
           },
           {
             "ecode": "0701930000010001",
@@ -6626,176 +6614,188 @@
             "intro": "AMS B Slot 2 filament has run out, and purging the old filament went abnormally; please check whether the filament is stuck in the tool head."
           },
           {
-            "ecode": "0703010000020010",
-            "intro": "AMS D The assist motor resistance is abnormal. The assist motor may be faulty."
+            "ecode": "0584040000010045",
+            "intro": "The firmware of AMS-HT E does not match the printer. Please upgrade it on the \"Firmware\" page."
           },
           {
-            "ecode": "0300180000010002",
-            "intro": "The sensitivity of the extruder eddy current sensor is low; the nozzle may not be installed correctly."
+            "ecode": "0501040000010044",
+            "intro": "The firmware of AMS B does not match the printer. Please upgrade it on the \"Firmware\" page."
           },
           {
-            "ecode": "0700200000020017",
-            "intro": "AMS A slot 1 assist motor is stalled, due to excessive resistance in the tube between AMS and the printer."
+            "ecode": "0583050000010017",
+            "intro": "AMS-HT D certification failed. Please reconnect the cable or restart the printer."
           },
           {
-            "ecode": "0703130000010003",
-            "intro": "The AMS D slot 4 motor torque control is malfunctioning. The current sensor may be faulty."
+            "ecode": "0580050000010017",
+            "intro": "AMS-HT A certification failed. Please reconnect the cable or restart the printer."
           },
           {
-            "ecode": "0300900000010004",
-            "intro": "Chamber heating failed. The speed of the heating fan is too low."
+            "ecode": "0585040000010045",
+            "intro": "The firmware of AMS-HT F does not match the printer. Please upgrade it on the \"Firmware\" page."
           },
           {
-            "ecode": "0703230000020022",
-            "intro": "AMS D slot 4 assist motor is stalled, due to excessive resistance in the tube near the toolhead."
+            "ecode": "0702980000020002",
+            "intro": "AMS C The power adapter voltage is too high, which may damage the heater circuit. Please replace the power adapter."
           },
           {
-            "ecode": "0700560000030001",
-            "intro": "AMS A is undergoing dry cooling; please wait for it to cool down before operating."
+            "ecode": "0500050000010014",
+            "intro": "AMS A certification failed. Please reconnect the cable or restart the printer."
           },
           {
-            "ecode": "0702210000020022",
-            "intro": "AMS C slot 2 assist motor is stalled, due to excessive resistance in the tube near the toolhead."
+            "ecode": "0701980000020001",
+            "intro": "AMS B The power adapter voltage is too low, which may result in insufficient drying temperature. Please replace the power adapter."
           },
           {
-            "ecode": "0700210000020017",
-            "intro": "AMS A slot 2 assist motor is stalled, due to excessive resistance in the tube between AMS and the printer."
+            "ecode": "0581050000010017",
+            "intro": "AMS-HT B certification failed. Please reconnect the cable or restart the printer."
           },
           {
-            "ecode": "0702200000020017",
-            "intro": "AMS C slot 1 assist motor is stalled, due to excessive resistance in the tube between AMS and the printer."
+            "ecode": "0585050000010017",
+            "intro": "AMS-HT F certification failed. Please reconnect the cable or restart the printer."
           },
           {
-            "ecode": "0700960000010001",
-            "intro": "AMS A The drying process may experience thermal runaway. Please turn off the AMS power supply."
+            "ecode": "0703980000020001",
+            "intro": "AMS D The power adapter voltage is too low, which may result in insufficient drying temperature. Please replace the power adapter."
           },
           {
-            "ecode": "0702210000010081",
-            "intro": "Failed to read the filament information from AMS C slot 2. The AMS main board may be malfunctioning."
+            "ecode": "0701980000020002",
+            "intro": "AMS B The power adapter voltage is too high, which may damage the heater circuit. Please replace the power adapter."
           },
           {
-            "ecode": "0703710000020004",
-            "intro": "Failed to pull back the AMS D Slot 2 filament from the Toolhead. Possible cause: filament or spool stuck."
+            "ecode": "0501050000010014",
+            "intro": "AMS B certification failed. Please reconnect the cable or restart the printer."
           },
           {
-            "ecode": "0700220000020010",
-            "intro": "AMS A slot 3 feeds filament out of AMS timeout."
+            "ecode": "0584050000010017",
+            "intro": "AMS-HT E certification failed. Please reconnect the cable or restart the printer."
           },
           {
-            "ecode": "0700910000010002",
-            "intro": "AMS A The coil resistance of exhaust valve 2 is abnormal, which may be due to abnormal wiring or damage."
+            "ecode": "0502050000010014",
+            "intro": "AMS C certification failed. Please reconnect the cable or restart the printer."
           },
           {
-            "ecode": "0700930000010001",
-            "intro": "AMS A The cooling fan of heater 2 is blocked, which may be due to the fan being stuck."
+            "ecode": "0586050000010017",
+            "intro": "AMS-HT G certification failed. Please reconnect the cable or restart the printer."
           },
           {
-            "ecode": "0703200000020012",
-            "intro": "AMS D slot 1 feeder unit motor is stalled, cannot rotate the spool."
+            "ecode": "0700980000020002",
+            "intro": "AMS A The power adapter voltage is too high, which may damage the heater circuit. Please replace the power adapter."
           },
           {
-            "ecode": "0701960000020002",
-            "intro": "AMS B Environmental temperature is too low, which will affect the drying capability."
+            "ecode": "0700980000020001",
+            "intro": "AMS A The power adapter voltage is too low, which may result in insufficient drying temperature. Please replace the power adapter."
           },
           {
-            "ecode": "0300160000010001",
-            "intro": "The extruder servo motor's current sensor is abnormal. A failure of the hardware sampling circuit may cause this."
+            "ecode": "0503050000010014",
+            "intro": "AMS D certification failed. Please reconnect the cable or restart the printer."
           },
           {
-            "ecode": "0701220000020005",
-            "intro": "AMS B Slot 3 filament has run out, and purging the old filament went abnormally; please check whether the filament is stuck in the tool head."
+            "ecode": "0503040000010044",
+            "intro": "The firmware of AMS D does not match the printer. Please upgrade it on the \"Firmware\" page."
           },
           {
-            "ecode": "0700210000020024",
-            "intro": "AMS A slot 2 failed to rotate the filament spool when pulling filament back to AMS."
+            "ecode": "0702980000020001",
+            "intro": "AMS C The power adapter voltage is too low, which may result in insufficient drying temperature. Please replace the power adapter."
           },
           {
-            "ecode": "0701220000030001",
-            "intro": "AMS B Slot 3 filament has run out. Please wait while old filament is purged."
+            "ecode": "0502040000010044",
+            "intro": "The firmware of AMS C does not match the printer. Please upgrade it on the \"Firmware\" page."
           },
           {
-            "ecode": "0700230000020013",
-            "intro": "AMS A slot 4 feeder unit motor has no signal, which may be due to poor contact in the motor connector or a motor fault."
+            "ecode": "0703980000020002",
+            "intro": "AMS D The power adapter voltage is too high, which may damage the heater circuit. Please replace the power adapter."
           },
           {
-            "ecode": "0700700000020005",
-            "intro": "Failed to feed the AMS A Slot 1 filament. Please trim the end of the filament and check if the spool is stuck."
+            "ecode": "0586040000010045",
+            "intro": "The firmware of AMS-HT G does not match the printer. Please upgrade it on the \"Firmware\" page."
           },
           {
-            "ecode": "0702210000020002",
-            "intro": "AMS C Slot 2 is empty; please insert a new filament."
+            "ecode": "0582050000010017",
+            "intro": "AMS-HT C certification failed. Please reconnect the cable or restart the printer."
           },
           {
-            "ecode": "0500040000030009",
-            "intro": "The bed temperature exceeds filament's vitrification temperature, which may cause nozzle clog. Please keep the front door of the printer open. Door open detection has been temporarily turned off."
+            "ecode": "0583040000010045",
+            "intro": "The firmware of AMS-HT D does not match the printer. Please upgrade it on the \"Firmware\" page."
           },
           {
-            "ecode": "0703230000010081",
-            "intro": "Failed to read the filament information from AMS D slot 4. The AMS main board may be malfunctioning."
+            "ecode": "0580040000010045",
+            "intro": "The firmware of AMS-HT A does not match the printer. Please upgrade it on the \"Firmware\" page."
           },
           {
-            "ecode": "0701910000010003",
-            "intro": "AMS B The exhaust valve 2 is not connected, which may be due to poor connector contact."
+            "ecode": "0587050000010017",
+            "intro": "AMS-HT H certification failed. Please reconnect the cable or restart the printer."
           },
           {
-            "ecode": "0702800000010002",
-            "intro": "AMS C The heater 1 is disconnected, which may be due to poor connector contact."
+            "ecode": "0587040000010045",
+            "intro": "The firmware of AMS-HT H does not match the printer. Please upgrade it on the \"Firmware\" page."
           },
           {
-            "ecode": "0701220000010086",
-            "intro": "Failed to read the filament information from AMS B slot 3. The RFID tag cannot rotate due to a jam during the filament loading or unloading. Please pull out the filament and try again."
+            "ecode": "0500040000010044",
+            "intro": "The firmware of AMS A does not match the printer. Please upgrade it on the \"Firmware\" page."
           },
           {
-            "ecode": "1805240000010007",
-            "intro": "AMS-HT F door detection is abnormal, the Hall sensor connection may be loose or disconnected."
+            "ecode": "0582040000010045",
+            "intro": "The firmware of AMS-HT C does not match the printer. Please upgrade it on the \"Firmware\" page."
           },
           {
-            "ecode": "0703230000020017",
-            "intro": "AMS D slot 4 assist motor is stalled, due to excessive resistance in the tube between AMS and the printer."
+            "ecode": "0581040000010045",
+            "intro": "The firmware of AMS-HT B does not match the printer. Please upgrade it on the \"Firmware\" page."
           },
           {
-            "ecode": "0700200000020009",
-            "intro": "Failed to extrude AMS A Slot 1 filament; the extruder may be clogged or the filament may be too thin, causing the extruder to slip."
+            "ecode": "0701400000020001",
+            "intro": "AMS B Filament buffer position signal lost: the cable or position sensor may be malfunctioning."
           },
           {
-            "ecode": "0701220000020002",
-            "intro": "AMS B Slot 3 is empty; please insert a new filament."
+            "ecode": "050003000001000E",
+            "intro": "Some external modules are incompatible with the device's firmware version, which may affect normal operation. Please go to the \"Firmware\" page while connected to the internet to upgrade."
           },
           {
-            "ecode": "0702210000020004",
-            "intro": "AMS C Slot 2 filament may be broken in the tool head."
+            "ecode": "0702400000020001",
+            "intro": "AMS C Filament buffer position signal lost: the cable or position sensor may be malfunctioning."
           },
           {
-            "ecode": "0702020000020002",
-            "intro": "AMS C The odometer has no signal. The odometer connector may have poor contact."
+            "ecode": "0703400000020001",
+            "intro": "AMS D Filament buffer position signal lost: the cable or position sensor may be malfunctioning."
           },
           {
-            "ecode": "0500040000020020",
-            "intro": ""
+            "ecode": "0700210000020006",
+            "intro": "AMS A has detected a breakage of the PTFE tube during filament loading. Please check whether the PTFE tubes inside and outside the AMS have fallen off or been damaged."
           },
           {
-            "ecode": "0702700000020004",
-            "intro": "Failed to pull back the AMS C Slot 1 filament from the Toolhead. Possible cause: filament or spool stuck."
+            "ecode": "0701230000020006",
+            "intro": "AMS B has detected a breakage of the PTFE tube during filament loading. Please check whether the PTFE tubes inside and outside the AMS have fallen off or been damaged."
           },
           {
-            "ecode": "0703220000020021",
-            "intro": "AMS D slot 3 assist motor is stalled, due to excessive resistance in the tube between the filament buffer and the toolhead."
+            "ecode": "0702220000020006",
+            "intro": "AMS C has detected a breakage of the PTFE tube during filament loading. Please check whether the PTFE tubes inside and outside the AMS have fallen off or been damaged."
           },
           {
-            "ecode": "0300930000010008",
-            "intro": "Chamber temperature is abnormal. The temperature sensor at power supply may have an open circuit."
+            "ecode": "0700220000020006",
+            "intro": "AMS A has detected a breakage of the PTFE tube during filament loading. Please check whether the PTFE tubes inside and outside the AMS have fallen off or been damaged."
           },
           {
-            "ecode": "0701710000020001",
-            "intro": "Failed to pull out the AMS B Slot 2 filament from the extruder. Possible cause: clogged extruder or broken filament inside the extruder."
+            "ecode": "0701210000020006",
+            "intro": "AMS B has detected a breakage of the PTFE tube during filament loading. Please check whether the PTFE tubes inside and outside the AMS have fallen off or been damaged."
           },
           {
-            "ecode": "0701230000020013",
-            "intro": "AMS B slot 4 feeder unit motor has no signal, which may be due to poor contact in the motor connector or a motor fault."
+            "ecode": "0703220000020006",
+            "intro": "AMS D has detected a breakage of the PTFE tube during filament loading. Please check whether the PTFE tubes inside and outside the AMS have fallen off or been damaged."
           },
           {
-            "ecode": "1200730000010001",
-            "intro": "AMS lite filament speed and length error: The slot 4 filament odometry may be faulty."
+            "ecode": "0702230000020006",
+            "intro": "AMS C has detected a breakage of the PTFE tube during filament loading. Please check whether the PTFE tubes inside and outside the AMS have fallen off or been damaged."
+          },
+          {
+            "ecode": "0703230000020006",
+            "intro": "AMS D has detected a breakage of the PTFE tube during filament loading. Please check whether the PTFE tubes inside and outside the AMS have fallen off or been damaged."
+          },
+          {
+            "ecode": "0701220000020006",
+            "intro": "AMS B has detected a breakage of the PTFE tube during filament loading. Please check whether the PTFE tubes inside and outside the AMS have fallen off or been damaged."
+          },
+          {
+            "ecode": "0702210000020006",
+            "intro": "AMS C has detected a breakage of the PTFE tube during filament loading. Please check whether the PTFE tubes inside and outside the AMS have fallen off or been damaged."
           },
           {
             "ecode": "0700230000020006",
@@ -10235,7 +10235,7 @@
           },
           {
             "ecode": "0500010000020015",
-            "intro": "Insufficient internal storage may prevent printing. Please format the SD card to free up space."
+            "intro": "Insufficient internal storage. Printing may fail. Please format the SD card to free up space."
           }
         ]
       }
