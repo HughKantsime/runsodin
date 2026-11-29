@@ -15,10 +15,17 @@ from modules.orders import square_delivery_client as wire, stock_delivery, stock
 from modules.orders.stock_settlement import settle, Settlement
 from tests.test_contracts.test_batch_acceptance import batch
 from tests.test_contracts.test_education_review_workflow import review_db
-from tests.test_contracts.test_post027_migration_039 import pg_engine
 from tests.test_contracts.test_square_delivery import prepared
 from tests.test_contracts.test_square_readonly_workflow import shop
 from tests.test_contracts.test_stock_addition_settle import STATEMENT, unknown, audits
+
+
+@pytest.fixture
+def pg_engine():
+    # These tests commit across independent connections. Each case needs its own database.
+    from tests.test_contracts.test_post027_migration_033_postgres import pg_engine as owned_postgres
+    pytest.importorskip('psycopg')
+    yield from owned_postgres.__wrapped__()
 
 
 @pytest.mark.postgresql

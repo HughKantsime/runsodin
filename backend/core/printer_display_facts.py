@@ -8,7 +8,6 @@ import math
 from datetime import datetime, timezone
 from datetime import timedelta
 from sqlalchemy import bindparam, text
-from core.rbac import check_org_access, is_scoped_token, token_scope_granted
 
 MAX_AGE_SECONDS = 300
 
@@ -23,6 +22,7 @@ def plate_clear_key(printer_id):
 
 def stored_plate_clear_times(db, printer_ids, actor):
     """Printer-owned confirmations; job predicates do not apply to unlinked prints."""
+    from core.rbac import check_org_access
     if not printer_ids:
         return {}
     printers = db.execute(text('SELECT id,created_at FROM printers WHERE id IN :ids')
@@ -49,6 +49,7 @@ def stored_plate_clear_times(db, printer_ids, actor):
 
 
 def may_read(actor, resource):
+    from core.rbac import is_scoped_token, token_scope_granted
     return not is_scoped_token(actor) or any(token_scope_granted(actor.get('_token_scopes', []), scope)
         for scope in ('admin', 'agent:read', 'agent:write', f'read:{resource}'))
 
@@ -209,6 +210,7 @@ def plate_clear_times(db, printer_ids, actor, job_clauses=(), job_params=None):
     ``job_clauses`` are further source-owned predicates on the job (alias ``j``) with their
     bound ``job_params``: the Home Assistant status feed passes its own job visibility rule.
     """
+    from core.rbac import check_org_access
     if not printer_ids or not may_read(actor, 'jobs'):
         return {}
     extra = ''.join(' AND (' + clause + ')' for clause in job_clauses)

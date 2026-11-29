@@ -946,7 +946,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 101,
+      "line": 102,
       "path": "backend/core/printer_display_facts.py",
       "pattern": "qmark-parameter",
       "reason": "Display-only JSON cache uses portable UPSERT through the shared monitor qmark adapter; API reads use bound SQLAlchemy parameters.",
@@ -954,7 +954,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 104,
+      "line": 105,
       "path": "backend/core/printer_display_facts.py",
       "pattern": "qmark-parameter",
       "reason": "Display-only JSON cache uses portable UPSERT through the shared monitor qmark adapter; API reads use bound SQLAlchemy parameters.",
@@ -962,7 +962,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 112,
+      "line": 113,
       "path": "backend/core/printer_display_facts.py",
       "pattern": "qmark-parameter",
       "reason": "Display-only JSON cache uses portable UPSERT through the shared monitor qmark adapter; API reads use bound SQLAlchemy parameters.",
@@ -970,7 +970,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 136,
+      "line": 137,
       "path": "backend/core/printer_display_facts.py",
       "pattern": "qmark-parameter",
       "reason": "Display-only JSON cache uses portable UPSERT through the shared monitor qmark adapter; API reads use bound SQLAlchemy parameters.",
@@ -978,7 +978,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 152,
+      "line": 153,
       "path": "backend/core/printer_display_facts.py",
       "pattern": "qmark-parameter",
       "reason": "Display-only JSON cache uses portable UPSERT through the shared monitor qmark adapter; API reads use bound SQLAlchemy parameters.",
@@ -2778,7 +2778,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 143,
+      "line": 147,
       "path": "backend/modules/printers/monitors/nozzle_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",
@@ -2786,7 +2786,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 181,
+      "line": 185,
       "path": "backend/modules/printers/monitors/nozzle_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",
@@ -2794,7 +2794,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 190,
+      "line": 194,
       "path": "backend/modules/printers/monitors/nozzle_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",
@@ -2802,7 +2802,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 191,
+      "line": 195,
       "path": "backend/modules/printers/monitors/nozzle_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",
@@ -2810,7 +2810,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 196,
+      "line": 200,
       "path": "backend/modules/printers/monitors/nozzle_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",
@@ -2818,7 +2818,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 205,
+      "line": 209,
       "path": "backend/modules/printers/monitors/nozzle_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",

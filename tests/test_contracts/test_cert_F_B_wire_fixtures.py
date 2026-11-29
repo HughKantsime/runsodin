@@ -54,11 +54,13 @@ def _current_printer(graph):
 
 def test_embedded_printer_wire_matches_current_route_without_capture_dependency(graph):
     """The printer fixture also has a self-contained live producer check."""
+    from modules.printers.schemas import PrinterResponse
     live = _current_printer(graph)
     source = (ROOT / FILES[-1]).read_text()
     embedded = json.loads(re.search(r"const WIRE: any = (\{.*?\})\n// WIRE-END", source, re.S)[1])
     for printer in embedded['printers_list']:
         assert sorted(printer) == sorted(live)
+        assert printer['display_state'] == PrinterResponse.model_validate(printer).display_state
         assert printer['state_needs_attention'] is live['state_needs_attention'] is False
         for slot in printer['filament_slots']:
             assert slot.keys() == live['filament_slots'][0].keys()

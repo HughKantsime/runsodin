@@ -50,7 +50,8 @@ F["orders"] = call("post", "/api/orders", json={"order_number": "CERTG-1", "cust
 F["products"] = call("post", "/api/products", json={"name": "CertG product"})
 F["analytics"] = call("get", "/api/analytics")
 F["maintenance"] = call("post", "/api/maintenance/tasks", json={"name": "CertG task", "interval_print_hours": 10})
-F["branding"] = call("put", "/api/branding", json={"app_name": "CertG Farm"})
+OUT["farm_name"] = "CertG Farm"
+F["branding"] = call("put", "/api/branding", json={"app_name": OUT["farm_name"]})
 F["webhooks"] = call("get", "/api/webhooks")
 # Enterprise: MFA, IP allowlist, organizations, GDPR, compliance (audit export)
 F["mfa"] = call("post", "/api/auth/mfa/setup")
@@ -412,7 +413,8 @@ def test_report_runner_skips_analytics_schedules_without_the_entitlement(tiers):
     # Community has no email_notifications: no report email at all (review O6).
     assert tiers["community"]["runner_sent"] == []
     for t in ("pro", "education", "enterprise"):
-        assert tiers[t]["runner_sent"] == ["O.D.I.N. Report: due-fa", "O.D.I.N. Report: due-js"]
+        farm = tiers[t]["farm_name"]
+        assert tiers[t]["runner_sent"] == [f"{farm} Report: due-fa", f"{farm} Report: due-js"]
         assert tiers[t]["runner_log"] == []
 
 

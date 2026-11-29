@@ -444,6 +444,8 @@ def test_caller_owned_audit_needs_each_route_commit(service, helper, route, comm
 
 
 @pytest.mark.parametrize("operation, file, original, changed", [
+    ("record", "stock_recovery.py", "db.commit()\n    return {**result", "return {**result"),
+    ("record", "stock_recovery.py", "record(db, user, current", "record(other, user, current"),
     ("set_scopes", "routes_sessions.py", "scopes, body.enabled, current_user)\n        db.commit()",
      "scopes, body.enabled, current_user)"),
     ("set_scopes", "square_setup_grants.py", "set_scopes(db, row, scopes, False", "set_scopes(other, row, scopes, False"),

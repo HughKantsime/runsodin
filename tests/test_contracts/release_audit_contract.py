@@ -7,6 +7,9 @@ BIOMETRIC = 'modules/push/routes/biometric.py'
 RECOVERY = 'modules/system/allowlist_recovery.py'
 STARTUP = 'core/app_maintenance.py'
 PROTOCOLS = {
+    ('modules/orders/stock_settlement.py', 'record'): {
+        'modules/orders/stock_recovery.py': ('record', {'reconcile_unknown'}),
+    },
     (SQUARE, 'set_scopes'): {
         ORG + 'routes_sessions.py': ('set_scopes', {'set_square_setup_grant'}),
         ORG + 'routes_users.py': ('revoke_owner_grants', {'update_user', 'delete_user'}),

@@ -352,6 +352,7 @@ def test_incomplete_rack_list_cannot_establish_identity(mask, offline_store, v2_
 
 
 @pytest.mark.parametrize('ids,present', [
+    ((16,), ()),
     ((16, 17, 18), ()),
     ((25, 26, 27), (25, 26, 27)),
     ((16, 17, 18, 25), (16, 17, 18)),

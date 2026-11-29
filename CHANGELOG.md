@@ -32,6 +32,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Incomplete or invalid nozzle rack reports now preserve the last known nozzle on unidentified Bambu printers. Offline database setup and restore work without a sign-in key.
 - When a Bambu Lab H3C job is refused for a missing filament mapping, the next-step guidance now asks you to choose a filament position instead of a slot.
 - Printer error alerts raised while no print is running now name the printer instead of titling the alert with "print".
 - Kept additional webhook addresses (including Slack workflow and trigger URLs, and webhook query secrets) out of log output, including in helper worker processes, and handled malformed stored nozzle lists without breaking nozzle updates or display.

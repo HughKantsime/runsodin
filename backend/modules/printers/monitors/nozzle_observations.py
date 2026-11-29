@@ -113,11 +113,15 @@ def observe(monitor, packet, status, runtime):
         monitor._pending_rack_filaments = readings
     dual = bambu_nozzle_count(model) == 2 or any(
         row.get('side') in ('left', 'right') for row in pending.values())
+    # Rack addresses alone cannot update a fixed extruder on an unidentified printer,
+    # even when the mask is invalid and cannot establish a rack identity either.
+    only_rack_rows = isinstance(info, list) and bool(info) and all(
+        isinstance(row, dict) and type(row.get('id')) is int and row['id'] >= 16 for row in info)
     for nozzle in installed_nozzles(packet, dual=dual, include_rack=bool(fresh and rack)):
         key = _key(nozzle)
         if nozzle['side'] == 'rack':
             pending[key] = _merge(pending.get(key, {}), nozzle)
-        elif not rack and not (identity is None and rack_only_mask):
+        elif not rack and not (identity is None and only_rack_rows):
             pending[key] = nozzle
     monitor._pending_installed_nozzles = pending
     if ids and identity is None and not getattr(monitor, '_rack_rows_stored', False):
