@@ -48,6 +48,8 @@ describe.each(['classic', 'foundry'] as const)('%s Detections page', family => {
     await screen.findByText(SENTENCE)
     const markers = [...container.querySelectorAll('[data-source]')]
     expect(markers.map(m => [m.getAttribute('data-source'), m.textContent])).toEqual([['printer', 'Printer'], ['printer', 'Printer'], ['vigil', 'Vigil'], ['vigil', 'Vigil']])
+    expect(markers[0]).toHaveAttribute('title', "Reported by the printer's own camera")
+    expect(markers[1]).toHaveAttribute('title', 'Reported by the printer')
     const reports = container.querySelectorAll('[data-printer-report]')
     expect(reports).toHaveLength(1) // unreadable metadata shows the marker only; Vigil rows show none
     expect(reports[0]).toHaveTextContent(SENTENCE)
@@ -57,6 +59,16 @@ describe.each(['classic', 'foundry'] as const)('%s Detections page', family => {
     // The printer gives no score: only Vigil rows carry a confidence badge.
     expect(screen.getByText('82%')).toBeInTheDocument()
     expect(screen.queryByText('100%')).not.toBeInTheDocument()
+  })
+
+  it('attributes an H3C air-printing fault to the printer in the card and its details', async () => {
+    const code = '0306090000020007'
+    api.get.mockResolvedValue({ items: [row({ id: 5, detection_type: 'air_print', status: 'informational',
+      source: 'printer', metadata_json: JSON.stringify({ code, text: 'Air printing detected.' }) })], total: 1 })
+    mount()
+    expect(await screen.findByTitle('Reported by the printer')).toHaveTextContent('Printer')
+    fireEvent.click(screen.getByText(code))
+    expect(within(screen.getByRole('dialog')).getByTitle('Reported by the printer')).toHaveTextContent('Printer')
   })
 
   it('source filter is sent to the server and resets paging', async () => {

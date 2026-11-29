@@ -51,7 +51,8 @@ def test_every_table_code_is_bundled_and_its_text_matches_its_kind():
         for sentence in found:
             assert any(word in sentence.lower() for word in native.KIND_KEYWORDS[kind]), (code, kind)
         # The alert and the title exist for every kind.
-        assert native._ALERTS[kind] and native.alert_title('Xena', kind).startswith("Xena: the printer's camera saw ")
+        prefix = "Xena: the printer's camera saw " if code.startswith('0C') else "Xena: the printer reported "
+        assert native._ALERTS[kind] and native.alert_title('Xena', kind, code).startswith(prefix)
 
 
 def assert_subjects_reviewed(families, reviewed):
@@ -154,15 +155,19 @@ def test_hms_item_records_one_detection_and_one_alert(native):
     assert native.hms_alerts == [] and job_status(native.db) == 'running'
 
 
-def test_print_error_records_one_detection_and_one_alert(native):
+@pytest.mark.parametrize(('error', 'kind', 'keyword', 'title'), [
+    (CLUMP_ERROR, 'nozzle_clump', 'clumping', "P1S-09: the printer's camera saw possible nozzle clumping"),
+    (0x0C008040, 'air_print', 'air-printing', "P1S-09: the printer's camera saw possible air printing"),
+])
+def test_print_error_records_one_detection_and_one_alert(native, error, kind, keyword, title):
     monitor = native.monitor()
-    for value in (CLUMP_ERROR, CLUMP_ERROR, str(CLUMP_ERROR)):
+    for value in (error, error, str(error)):
         send(monitor, gcode_state='PAUSE', gcode_file='current.3mf', print_error=value)
     [row] = detections(native.db)
-    assert (row['detection_type'], row['print_job_id'], row['meta']['code']) == ('nozzle_clump', 201, '0C008043')
-    assert 'clumping' in row['meta']['text'].lower()
+    assert (row['detection_type'], row['print_job_id'], row['meta']['code']) == (kind, 201, f'{error:08X}')
+    assert keyword in row['meta']['text'].lower()
     [alert] = native.alerts
-    assert alert['title'] == "P1S-09: the printer's camera saw possible nozzle clumping"
+    assert alert['title'] == title
     # A pause with a detection code never fails, cancels or completes the print.
     assert job_status(native.db) == 'running'
 
@@ -187,7 +192,7 @@ def test_32x_paired_air_print_pause_records_one_detection_and_preserves_pause_ca
     [row] = detections(native.db)
     assert (row['detection_type'], row['meta']['source'], row['meta']['code']) == ('air_print', 'printer', '0306090000020007')
     [alert] = native.alerts
-    assert alert['title'] == "H3C: the printer's camera saw possible air printing"
+    assert alert['title'] == "H3C: the printer reported possible air printing"
     assert (alert['alert_type'], alert['severity']) == ('spaghetti_detected', 'critical')
     assert alert['message'] == row['meta']['text'] == table['device_hms']['0306090000020007']
     assert 'slot 7' in alert['message']

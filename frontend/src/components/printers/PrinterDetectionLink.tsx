@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { vision } from '../../api'
+import { printerReport } from '../../api/vision'
 
 /**
  * Printer page: next to the unchanged notice, a link to the detection ODIN recorded when
- * the printer's own camera reported a problem. Detections are listed for platform
+ * the printer reported a problem. Detections are listed for platform
  * administrators only, so everyone else gets an empty list and no link.
  */
 export default function PrinterDetectionLink({ printer }: { printer: { id: number; api_type?: string | null } }) {
@@ -19,9 +20,10 @@ export default function PrinterDetectionLink({ printer }: { printer: { id: numbe
   const latest = bambu ? data?.items?.[0] : undefined
   // Newest first: once it has been reviewed there is nothing left to point at.
   if (!latest || latest.source !== 'printer' || !['pending', 'informational'].includes(latest.status)) return null
+  const reporter = printerReport(latest)?.code.startsWith('0C') ? "The printer's camera" : 'The printer'
   return <p className="my-2 text-sm">
     <Link className="underline" to={`/detections?source=printer&printer=${printer.id}`}>
-      The printer&apos;s camera reported a problem: view the detection
+      {reporter} reported a problem: view the detection
     </Link>
   </p>
 }

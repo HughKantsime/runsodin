@@ -210,7 +210,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 - Filter by printer, detection type, and review status (pending/confirmed/dismissed/auto_paused)
 - Frame viewer showing captured image with detection overlay
 - Review workflow: confirm, dismiss, or label detections for training data
-- Printer-reported failures: when a Bambu printer's own camera reports a problem (spaghetti, first-layer defects, nozzle clumping, air printing, a shifted print, a full waste chute), ODIN raises an alert and lists it under Detections. ODIN does not pause the print itself.
+- Printer-reported failures: when a Bambu printer reports a problem (spaghetti, first-layer defects, nozzle clumping, air printing, a shifted print, a full waste chute), ODIN raises an alert and lists it under Detections. ODIN does not pause the print itself.
 
 ### 3.3 Vigil API
 - `GET /api/vision/detections` lists detections; `PATCH /api/vision/detections/{id}` reviews one

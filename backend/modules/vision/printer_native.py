@@ -1,4 +1,4 @@
-"""Detections reported by a Bambu printer's own camera: recorded and alerted, nothing else.
+"""Detections reported by a Bambu printer: recorded and alerted, nothing else.
 
 The Bambu monitor calls observe() for every status packet. A reviewed code that becomes
 active is stored once as a vision detection (metadata source "printer") and raises the
@@ -32,9 +32,8 @@ SNAPSHOT_SECONDS = 3.0
 MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
 
 # Reviewed against backend/data/bambu_hms/*.json. The deliberate exception to "no
-# hand-maintained code list" (docs/bambu-hms.md): only the printer knows what its camera
-# saw, and the vendor lists carry no machine-readable class. Contract tests fail when a
-# refreshed list drops one of these, changes its meaning, or adds an unreviewed sibling.
+# hand-maintained code list" (docs/bambu-hms.md): vendor lists lack a machine-readable class.
+# Contract tests catch missing codes, changes of meaning, and unreviewed siblings.
 # 16 hex digits = HMS item (attr + code); 8 hex digits = print_error.
 PRINTER_DETECTION_CODES = {
     '0C00030000030008': 'spaghetti',
@@ -139,7 +138,7 @@ NOT_PRINTER_SOURCE_SQL = ("(metadata_json IS NULL OR (metadata_json NOT LIKE '%\
 
 
 def source_clause(column):
-    """SQLAlchemy predicate: this detection row came from the printer's own camera."""
+    """SQLAlchemy predicate: this detection row came from the printer."""
     return or_(*(column.like(pattern) for pattern in _SOURCE_PATTERNS))
 
 
@@ -151,8 +150,9 @@ def source_of(metadata_json):
     return SOURCE if isinstance(value, dict) and value.get('source') == SOURCE else 'vigil'
 
 
-def alert_title(printer_name, kind):
-    return f"{printer_name}: the printer's camera saw {_KIND_WORDS[kind]}"
+def alert_title(printer_name, kind, code):
+    source = "the printer's camera saw" if code.startswith('0C') else "the printer reported"
+    return f"{printer_name}: {source} {_KIND_WORDS[kind]}"
 
 
 def _state_key(printer_id):
@@ -438,7 +438,7 @@ def _alert(printer_id, job_id, detection_id, kind, code, message, filename, sche
     # Keep the originating scheduled job's audience even if the print ended while
     # fetching the picture. No 'vision_detection' live
     # event: that one is broadcast, and each recipient already gets the alert itself.
-    dispatch_alert(alert_type=AlertType(alert_type), severity=AlertSeverity(severity), title=alert_title(name, kind),
+    dispatch_alert(alert_type=AlertType(alert_type), severity=AlertSeverity(severity), title=alert_title(name, kind, code),
                    message=message, printer_id=printer_id, job_id=scheduled_job_id,
                    metadata={'detection_id': detection_id, 'detection_type': kind, 'confidence': 1.0,
                              'source': SOURCE, 'code': code})
