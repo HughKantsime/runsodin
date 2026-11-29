@@ -64,8 +64,8 @@ def is_spaghetti_code(attr, raw):
 def _description(value, table, model_prefix):
     entries = load_bundle(model_prefix).get(table, {})
     if value in entries:
-        return entries[value]  # An empty description explicitly hides this code.
-    return load_bundle(GENERAL_TABLE).get(table, {}).get(value)
+        return entries[value]  # Only the printer's model can explicitly hide a code.
+    return load_bundle(GENERAL_TABLE).get(table, {}).get(value) or None
 
 
 def _unknown(code):

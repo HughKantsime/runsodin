@@ -2,10 +2,10 @@
 
 O.D.I.N. looks up health codes and print errors in the printer model's bundled
 English table. When the model file is missing or invalid, or its table has no
-entry for the code, O.D.I.N. checks Bambu Lab's general English table. An entry
-with an empty description hides the code, including when the general table
-would otherwise describe it. If neither table has an entry, O.D.I.N. displays
-the code and says that it has no description. When a release adds a description,
+entry for the code, O.D.I.N. checks Bambu Lab's general English table. An empty
+description in the printer's own model table hides the code. If the general
+lookup finds an empty description or no entry, O.D.I.N. displays the code
+and says that it has no description. When a release adds a description,
 the printer API displays it for a previously saved fallback message on the next read.
 
 For a 16-digit health code and a valid model prefix, the troubleshooting link
