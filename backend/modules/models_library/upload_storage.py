@@ -9,7 +9,9 @@ from typing import Optional
 from fastapi import HTTPException
 from sqlalchemy import text
 from core.api_token_policy import parse_token_scopes, token_scope_granted
+from core.display_names import filename_stem
 from core.model_preview_access import accessible_preview_file
+from core.printer_identity import BAMBU_VARIANT_SUFFIXES
 from core.rbac import require_role
 
 
@@ -111,20 +113,17 @@ def _new_upload_path(file_id, filename):
     return path
 
 
+# Preserve compact suffixes such as "A1Mini" and "KobraS1".
+_SUFFIX_NAMES = '|'.join(
+    re.escape(model).replace(r'\ ', r'\s*')
+    for model in sorted((*BAMBU_VARIANT_SUFFIXES, 'Kobra S1'), key=len, reverse=True)
+)
+_MODEL_SUFFIX = re.compile(rf'\s*[(\[_-]\s*(?:{_SUFFIX_NAMES})\s*[)\]]?\s*$', re.IGNORECASE)
+
 
 def _normalize_model_name(name: str) -> str:
     """Strip printer model suffixes for variant matching."""
-    # Patterns: " (X1C)", " (H2D)", "_P1S", " - A1", etc.
-    patterns = [
-        r'\s*[\(\[\-_]\s*(X1C?|X1E|H2D|P1[SP]|A1(\s*Mini)?|Kobra\s*S1)\s*[\)\]]?\s*$',
-    ]
-    from core.display_names import filename_stem
-    result = filename_stem(name)
-    for p in patterns:
-        result = re.sub(p, '', result, flags=re.IGNORECASE)
-    return result.strip()
-
-
+    return _MODEL_SUFFIX.sub('', filename_stem(name)).strip()
 
 
 def _studio_print_notes(note: Optional[str], profile_metadata: Optional[dict]) -> Optional[str]:

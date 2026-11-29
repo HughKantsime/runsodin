@@ -4,6 +4,11 @@
       256,
       256
     ],
+    "cameraInputs": [
+      "X1C",
+      "X1 Carbon",
+      "X1 Carbon Combo"
+    ],
     "code": "BL-P001",
     "dual": false,
     "hint": "automatic",
@@ -16,6 +21,9 @@
     "bed": [
       256,
       256
+    ],
+    "cameraInputs": [
+      "X1E"
     ],
     "code": "C13",
     "dual": false,
@@ -30,9 +38,10 @@
       256,
       256
     ],
+    "cameraInputs": [],
     "code": "BL-P002",
     "dual": false,
-    "hint": "automatic",
+    "hint": "manual",
     "label": "X1",
     "model": "X1",
     "rack": false,
@@ -43,6 +52,7 @@
       256,
       256
     ],
+    "cameraInputs": "normalized",
     "code": "C12",
     "dual": false,
     "hint": "chamber",
@@ -56,6 +66,7 @@
       256,
       256
     ],
+    "cameraInputs": "normalized",
     "code": "C11",
     "dual": false,
     "hint": "chamber",
@@ -69,9 +80,12 @@
       256,
       256
     ],
+    "cameraInputs": [
+      "P2S"
+    ],
     "code": "N7",
     "dual": false,
-    "hint": "manual",
+    "hint": "automatic",
     "label": "P2S",
     "model": "P2S",
     "rack": false,
@@ -82,6 +96,7 @@
       256,
       256
     ],
+    "cameraInputs": "normalized",
     "code": "N2S",
     "dual": false,
     "hint": "chamber",
@@ -95,6 +110,7 @@
       180,
       180
     ],
+    "cameraInputs": "normalized",
     "code": "N1",
     "dual": false,
     "hint": "chamber",
@@ -107,6 +123,9 @@
     "bed": [
       350,
       320
+    ],
+    "cameraInputs": [
+      "H2D"
     ],
     "code": "O1D",
     "dual": true,
@@ -121,9 +140,10 @@
       350,
       320
     ],
+    "cameraInputs": [],
     "code": "O1E",
     "dual": true,
-    "hint": "automatic",
+    "hint": "manual",
     "label": "H2D Pro",
     "model": "H2D Pro",
     "rack": false,
@@ -134,6 +154,7 @@
       340,
       320
     ],
+    "cameraInputs": [],
     "code": "O1S",
     "dual": false,
     "hint": "manual",
@@ -147,6 +168,7 @@
       330,
       320
     ],
+    "cameraInputs": [],
     "code": "O1C2",
     "dual": true,
     "hint": "manual",
@@ -156,7 +178,11 @@
     "slots": 4
   },
   {
-    "bed": null,
+    "bed": [
+      330,
+      320
+    ],
+    "cameraInputs": "normalized",
     "code": "N10",
     "dual": false,
     "hint": "automatic",

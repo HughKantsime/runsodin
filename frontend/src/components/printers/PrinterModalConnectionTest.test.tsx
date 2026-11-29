@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import PrinterModal, { KNOWN_PRINTER_BEDS } from './PrinterModal'
-import coverage from '../../test-fixtures/bambu-model-coverage.json'
+import coverage from '../../utils/bambuModels.json'
 import { DUAL_NOZZLE_MODELS, DUAL_NOZZLE_NAMES, dualNozzleModelName, isDualNozzle, isH3C } from '../../utils/shared'
 
 const api = vi.hoisted(() => ({ testConnection: vi.fn() }))
@@ -245,28 +245,28 @@ it.each(coverage)('matches the declared Add Printer options and defaults for $mo
   expect(Boolean(screen.queryByText('9 rack positions'))).toBe(row.rack)
   const hints = {
     chamber: /Leave blank to auto-detect the built-in camera on P1P/,
-    automatic: 'Leave blank to auto-detect built-in camera.',
-    manual: 'MJPEG, RTSP, or HTTP snapshot URL for Vigil AI monitoring.',
+    automatic: 'Leave blank to use the printer’s built-in camera.',
+    manual: 'To use a camera, enter its rtsp:// or rtsps:// address.',
   }
   expect(screen.getByText(hints[row.hint as keyof typeof hints])).toBeInTheDocument()
 })
 
-it('preserves the original Bambu menu and model defaults independently of the shared fixture', () => {
+it('pins the Bambu menu and model defaults independently of the declaration', () => {
   expect(coverage.map(({ model, code, label, slots, bed, hint, dual, rack }) =>
     [model, code, label, slots, bed, hint, dual, rack])).toEqual([
     ['X1C', 'BL-P001', 'X1 Carbon', 4, [256, 256], 'automatic', false, false],
     ['X1E', 'C13', 'X1E', 4, [256, 256], 'automatic', false, false],
-    ['X1', 'BL-P002', 'X1', 4, [256, 256], 'automatic', false, false],
+    ['X1', 'BL-P002', 'X1', 4, [256, 256], 'manual', false, false],
     ['P1S', 'C12', 'P1S', 4, [256, 256], 'chamber', false, false],
     ['P1P', 'C11', 'P1P', 1, [256, 256], 'chamber', false, false],
-    ['P2S', 'N7', 'P2S', 4, [256, 256], 'manual', false, false],
+    ['P2S', 'N7', 'P2S', 4, [256, 256], 'automatic', false, false],
     ['A1', 'N2S', 'A1', 4, [256, 256], 'chamber', false, false],
     ['A1 Mini', 'N1', 'A1 Mini', 4, [180, 180], 'chamber', false, false],
     ['H2D', 'O1D', 'H2D', 4, [350, 320], 'automatic', true, false],
-    ['H2D Pro', 'O1E', 'H2D Pro', 4, [350, 320], 'automatic', true, false],
+    ['H2D Pro', 'O1E', 'H2D Pro', 4, [350, 320], 'manual', true, false],
     ['H2S', 'O1S', 'H2S', 4, [340, 320], 'manual', false, false],
     ['H2C', 'O1C2', 'H2C', 4, [330, 320], 'manual', true, false],
-    ['H3C', 'N10', 'H3C', 9, null, 'automatic', false, true],
+    ['H3C', 'N10', 'H3C', 9, [330, 320], 'automatic', false, true],
   ])
 })
 
@@ -275,8 +275,17 @@ it('preserves the exact ordered bed aliases, including entries that overlap', ()
   expect(Object.entries(KNOWN_PRINTER_BEDS)).toEqual([
     ['x1 carbon', bed('X1C')], ['x1c', bed('X1C')], ['x1e', bed('X1E')], ['x1', bed('X1')],
     ['p1s', bed('P1S')], ['p1p', bed('P1P')], ['a1 mini', bed('A1 Mini')], ['a1', bed('A1')],
-    ['h2d pro', bed('H2D Pro')], ['h2d', bed('H2D')], ['h2s', bed('H2S')], ['h2c', bed('H2C')],
+    ['h2d pro', bed('H2D Pro')], ['h2d', bed('H2D')], ['h2s', bed('H2S')], ['h2c', bed('H2C')], ['h3c', bed('H3C')],
     ['p2s', bed('P2S')], ['mk4', [250, 210]], ['mk3', [250, 210]], ['mini', [180, 180]],
     ['ender 3', [220, 220]], ['ender-3', [220, 220]], ['voron', [300, 300]],
   ])
+})
+
+it.each([
+  ['X1 Carbon Combo', 'Leave blank to use'], ['Bambu Lab H2D', 'To use a camera'],
+  ['N10', 'Leave blank to use'], ['Bambu Lab A1-Mini', 'Leave blank to auto-detect'],
+  ['P1S Plus', 'To use a camera'], ['H2D Prototype', 'To use a camera'],
+])('matches camera setup to the stored model spelling %s', (model, hint) => {
+  render(<PrinterModal isOpen printer={{ ...saved, model }} onClose={vi.fn()} onSubmit={vi.fn()} />)
+  expect(screen.getByText(new RegExp('^' + hint))).toBeInTheDocument()
 })

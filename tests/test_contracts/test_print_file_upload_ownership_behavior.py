@@ -34,6 +34,18 @@ def test_upload_actor_ownership_and_exact_hash_persist_for_all_formats(upload_cl
  assert review_db.execute(text('SELECT org_id FROM models WHERE id=:id'),{'id':body['model_id']}).scalar_one()==1
  assert any(path.read_bytes()==content for path in storage.rglob('*') if path.is_file())
 
+def test_suffixed_3mf_joins_the_existing_model(upload_client):
+    client, issue, _ = upload_client
+    headers = issue(['write:models'])
+    original = upload(client, headers, 'Bracket.gcode', GCODE)
+    assert original.status_code == 200, original.text
+    content = Path('tests/fixtures/release_gate/candidate-calibration-cube.3mf').read_bytes()
+    variant = upload(client, headers, 'Bracket (P2S).3mf', content)
+    assert variant.status_code == 200, variant.text
+    assert variant.json()['model_id'] == original.json()['model_id']
+    assert variant.json()['is_new_model'] is False
+
+
 @pytest.mark.parametrize('existing_org,should_warn',[(1,True),(2,False)])
 def test_duplicate_response_never_reveals_foreign_file(upload_client,review_db,existing_org,should_warn):
  client,issue,storage=upload_client

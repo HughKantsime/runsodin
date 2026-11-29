@@ -162,10 +162,18 @@ def test_ams_weight_exclusions_distinguish_evidence_from_fallback():
 def test_upload_variant_suffix(model):
     from modules.models_library.upload_storage import _normalize_model_name
 
-    stripped = model in {'X1C', 'X1', 'X1E', 'H2D', 'P1S', 'P1P', 'A1', 'A1 Mini'}
-    stem = f'Bracket ({model})'
-    assert _normalize_model_name(stem + '.3mf') == ('Bracket' if stripped else stem)
-    assert COVERAGE['variant_suffix'][model] == (True if stripped else UNVERIFIED(False))
+    assert COVERAGE['variant_suffix'][model] is True
+    for suffix in (f' ({model})', f'_{model}', f' - {model}', f'[{model}]'):
+        assert _normalize_model_name(f'Bracket{suffix}.3mf') == 'Bracket', suffix
+
+
+def test_upload_suffix_boundaries_and_existing_spellings():
+    from modules.models_library.upload_storage import _normalize_model_name
+
+    for suffix in (' (Kobra S1)', '_KobraS1', '_a1mini', ' - h2d pro'):
+        assert _normalize_model_name(f'Bracket{suffix}.gcode.3mf') == 'Bracket'
+    for name in ('Bracket - Pro', 'Bracket (P2S XL)', 'Bracket-H3C-holder', 'BracketH2S', 'Bracket'):
+        assert _normalize_model_name(name + '.3mf') == name
 
 
 @pytest.mark.parametrize('model', sorted(set(BAMBU_MODEL_IDS.values())))
@@ -278,9 +286,9 @@ def test_import_lists(monkeypatch):
     # A substring can mask loss of an exact entry. Exercise exact recognition
     # independently of the legacy fallback as well as with it enabled.
     from modules.printers.printer_models import bambu_model_name
-    assert literal_groups(meta._api_types_for_machine) == [
-        {COVERAGE['identity'][m][2] for m in models_with('file_api_exact', True)}
-    ]
+    assert all(cell is True for cell in COVERAGE['file_api_exact'].values())
+    assert meta._api_types_for_machine('k1') == []
+    assert meta._api_types_for_machine('H3C Prototype') == []
     for model, group in COVERAGE['file_markers'].items():
         assert all(bambu_model_name(marker) == model for marker in group)
     for model, (code, _, _, _) in COVERAGE['identity'].items():
@@ -309,10 +317,12 @@ def test_seeded_maintenance_filters():
 
 
 def test_web_model_fixture():
+    assert COVERAGE['modal_bed'] == BAMBU_BEDS
     rows = []
     for model, (_, label, slots) in sorted(COVERAGE['menu'].items(), key=lambda entry: entry[1][0]):
         rows.append(dict(model=model, code=COVERAGE['identity'][model][0], label=label, slots=slots,
                          bed=effective(COVERAGE['modal_bed'][model]), hint=COVERAGE['camera_hint'][model],
+                         cameraInputs=COVERAGE['camera_inputs'][model],
                          dual=COVERAGE['nozzles'][model] == 2, rack=COVERAGE['slice_layout'][model] == 'onboard-rack'))
     assert [(row['model'], row['label'], row['slots']) for row in rows] == [
         ('X1C', 'X1 Carbon', 4), ('X1E', 'X1E', 4), ('X1', 'X1', 4), ('P1S', 'P1S', 4),
@@ -320,4 +330,4 @@ def test_web_model_fixture():
         ('H2D', 'H2D', 4), ('H2D Pro', 'H2D Pro', 4), ('H2S', 'H2S', 4), ('H2C', 'H2C', 4),
         ('H3C', 'H3C', 9),
     ]
-    publish('frontend/src/test-fixtures/bambu-model-coverage.json', rows)
+    publish('frontend/src/utils/bambuModels.json', rows)

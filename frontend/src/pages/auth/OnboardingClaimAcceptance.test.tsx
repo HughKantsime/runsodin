@@ -3,7 +3,7 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import Setup, { defaultSlotCount } from './Setup'
-import coverage from '../../test-fixtures/bambu-model-coverage.json'
+import coverage from '../../utils/bambuModels.json'
 import Settings from '../admin/Settings'
 const api=vi.hoisted(()=>({refresh:vi.fn(),discover:vi.fn(),completeOK:true,branding:true}))
 vi.mock('../../permissions',()=>({refreshPermissions:api.refresh,getCurrentUser:()=>({id:1,role:'admin'}),canDo:(action:string)=>action==='printers.add'}))

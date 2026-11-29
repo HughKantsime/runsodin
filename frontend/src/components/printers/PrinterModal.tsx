@@ -7,6 +7,7 @@ import { canDo } from '../../permissions'
 import { PRINTER_TYPE_OPTIONS, printerTypeLabel, supportLevelOfType, experimentalWarning } from '../../utils/supportLevels'
 import { Modal } from '../ui'
 import { BAMBU_LAN_NOTE, connectionFailureMessage, isH3C } from '../../utils/shared'
+import bambuModels from '../../utils/bambuModels.json'
 import MoonrakerDiscovery from './MoonrakerDiscovery'
 
 // TODO: type this properly — runtime printer has extra fields
@@ -89,6 +90,7 @@ export const KNOWN_PRINTER_BEDS: Record<string, [number, number]> = {
   'h2d': [350, 320],
   'h2s': [340, 320],
   'h2c': [330, 320],
+  'h3c': [330, 320],
   'p2s': [256, 256],
   'mk4': [250, 210],
   'mk3': [250, 210],
@@ -96,6 +98,16 @@ export const KNOWN_PRINTER_BEDS: Record<string, [number, number]> = {
   'ender 3': [220, 220],
   'ender-3': [220, 220],
   'voron': [300, 300],
+}
+
+// Match the stored spellings accepted by the camera relay. Only chamber
+// cameras and the H3C also accept firmware codes and normalized product names.
+function bambuCameraHint(model: string) {
+  const value = model.trim()
+  const product = value.toUpperCase().replace(/[-_\s]+/g, ' ').trim().replace(/^BAMBU LAB /, '')
+  return bambuModels.find(row => row.cameraInputs === 'normalized'
+    ? row.code === value.toUpperCase() || row.model.toUpperCase() === product
+    : Array.isArray(row.cameraInputs) && row.cameraInputs.includes(value))?.hint
 }
 
 function lookupBedSize(modelStr: string): [number, number] | null {
@@ -160,8 +172,6 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
   const [confirmSave, setConfirmSave] = useState(false)
   const [modelOverride, setModelOverride] = useState(false)
   const [slotOverride, setSlotOverride] = useState(false)
-
-  const BAMBU_MODELS = ['X1C', 'X1E', 'X1', 'P1S', 'P1P', 'P2S', 'A1', 'A1 Mini', 'H2D', 'H2D Pro', 'H2S', 'H2C', 'H3C']
 
   useEffect(() => {
     setSubmitError(null)
@@ -296,6 +306,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
   // changed since) is saved only after the user confirms.
   const connectionUnverified = !!formData.api_type && connectionKey(formData) !== verifiedConnection
 
+  const cameraHint = formData.api_type === 'bambu' ? bambuCameraHint(formData.model) : undefined
   const rack = isH3C({ ...formData, machine_type: printer?.machine_type })
   const slotCount = rack ? 9 : formData.slot_count
 
@@ -381,7 +392,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
             ) : (
               <select value={formData.model} onChange={(e) => setFormData(prev => ({ ...prev, model: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-amber-600 rounded-md px-3 py-2 text-sm mt-2">
                 <option value="">Select model</option>
-                {BAMBU_MODELS.map(m => <option key={m} value={m}>{m}</option>)}
+                {bambuModels.map(({ model }) => <option key={model} value={model}>{model}</option>)}
               </select>
             )}
           </div>
@@ -390,7 +401,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
             <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Model</label>
             <select value={formData.model} onChange={e => setFormData(prev => ({ ...prev, model: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">
               <option value="">Will auto-detect on first connect</option>
-              {BAMBU_MODELS.map(m => <option key={m} value={m}>{m}</option>)}
+              {bambuModels.map(({ model }) => <option key={model} value={model}>{model}</option>)}
             </select>
           </div>
         ) : (
@@ -606,13 +617,13 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
         {/* Camera URL */}
         <div className="border-t border-[var(--brand-card-border)] pt-4 mt-4">
           <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Camera URL (optional)</label>
-          <input type="text" value={formData.camera_url} onChange={(e) => setFormData(prev => ({ ...prev, camera_url: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g. http://192.168.1.50:8080/?action=stream" />
-          {formData.api_type === 'bambu' && /^(P1S|P1P|A1)/i.test(formData.model) ? (
+          <input type="text" value={formData.camera_url} onChange={(e) => setFormData(prev => ({ ...prev, camera_url: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g. rtsp://192.168.1.50/live" />
+          {cameraHint === 'chamber' ? (
             <p className="text-xs text-[var(--brand-text-muted)] mt-1">Leave blank to auto-detect the built-in camera on P1P, P1S, A1 and A1 Mini. These cameras run at about 1 frame every 2 seconds. ODIN uses one of the printer's two camera connections.</p>
-          ) : formData.api_type === 'bambu' && (rack || /^(X1|H2D)/i.test(formData.model)) ? (
-            <p className="text-xs text-[var(--brand-text-muted)] mt-1">Leave blank to auto-detect built-in camera.</p>
+          ) : cameraHint === 'automatic' ? (
+            <p className="text-xs text-[var(--brand-text-muted)] mt-1">Leave blank to use the printer’s built-in camera.</p>
           ) : (
-            <p className="text-xs text-[var(--brand-text-muted)] mt-1">MJPEG, RTSP, or HTTP snapshot URL for Vigil AI monitoring.</p>
+            <p className="text-xs text-[var(--brand-text-muted)] mt-1">To use a camera, enter its rtsp:// or rtsps:// address.</p>
           )}
         </div>
 
