@@ -99,12 +99,61 @@ def choose_candidates(rows, tray, used=()):
     return [], [r[0] for r in rows]
 
 
-def audit_details(spool_id, tray, printer_id, slot, candidates=(), possible=()):
-    result = dict(spool_id=spool_id, tray_uuid=identity(tray.get('tray_uuid')), printer_id=printer_id,
+# Reinserted rolls typically vary by 5 points. Allow a 10-point margin for a full roll.
+SEALED_MIN_REMAINING_PERCENT = 90
+
+
+def opened_matches(run, org, line, material, name, color_hex):
+    rows = run("""SELECT s.id, f.material, s.color_name, s.color_hex FROM spools s
+        JOIN filament_library f ON f.id=s.filament_id
+        WHERE (s.org_id=:org OR (s.org_id IS NULL AND CAST(:org AS INTEGER) IS NULL))
+          AND LOWER(f.brand)='bambu lab' AND f.name=:line AND s.status='active'
+          AND s.rfid_tag IS NULL AND s.tray_uuid IS NULL
+          AND NOT EXISTS (SELECT 1 FROM system_config c
+              WHERE c.key='inventory.sealed.' || CAST(s.id AS VARCHAR) AND CAST(c.value AS VARCHAR)='true')
+        ORDER BY s.id""", {'org': org, 'line': line}).fetchall()
+    return [sid for sid, mat, cname, chex in rows
+            if canonical_reported_material(mat) == material
+            and ((name.strip().casefold() == cname.strip().casefold()) if name and cname
+                 else bool(color_hex and chex and color_hex.upper() == chex.lstrip('#').upper()))]
+
+
+def decide_unknown(run, org, rows, tray, used, model, machine_type, percent):
+    candidates, possible = choose_candidates(rows, tray, used)
+    can_be_full = type(percent) is int and SEALED_MIN_REMAINING_PERCENT <= percent <= 100
+    if candidates and can_be_full and measures_remaining(model, machine_type):
+        # Save the shelf facts before either caller replaces them. A mistaken
+        # first binding can then return this exact record to inventory.
+        shelf = run("""SELECT storage_location,color_hex,remaining_measured_at,
+            remaining_measured_g,remaining_measured_printer_id FROM spools WHERE id=:id""",
+            {'id': candidates[0]}).fetchone()
+        return candidates, dict(sealed_before=dict(storage_location=shelf[0], color_hex=shelf[1],
+            measured_at=str(shelf[2]) if shelf[2] is not None else None,
+            measured_g=shelf[3], measured_printer_id=shelf[4]),
+            bound_tag=identity(tray.get('tag_uid')), reported_color_name=color_name(tray),
+            reported_color_hex=reported_color(tray))
+    sealed = candidates or possible
+    opened = opened_matches(run, org, tray.get('tray_sub_brands') or tray.get('tray_type'),
+                            canonical_reported_material(tray.get('tray_type')), color_name(tray), reported_color(tray))
+    details = {}
+    if sealed:
+        # Older checklist clients use this list for their sealed-record action.
+        details.update(possible_duplicate=True, possible_duplicate_spool_ids=sealed,
+                       possible_sealed_spool_ids=sealed)
+    if opened:
+        details['possible_opened_spool_ids'] = opened
+    return [], details
+
+
+def match_note(review):
+    lines = [f'Possible sealed match: spool #{sid}.' for sid in review.get('possible_sealed_spool_ids', [])]
+    lines.extend(f'Possible duplicate of opened spool #{sid}.' for sid in review.get('possible_opened_spool_ids', []))
+    return '\n'.join(lines) or None
+
+
+def audit_details(spool_id, tray, printer_id, slot, candidates=()):
+    return dict(spool_id=spool_id, tray_uuid=identity(tray.get('tray_uuid')), printer_id=printer_id,
                   slot=slot, candidates=len(candidates))
-    if possible:
-        result.update(possible_duplicate=True, possible_duplicate_spool_ids=list(possible))
-    return result
 
 
 def raw_audit(conn, action, details):
