@@ -508,3 +508,13 @@ def test_printer_list_statement_count_constant_for_2_vs_20_bambu_printers(graph)
     assert len(stmts_gated_on) == len(stmts_2) + 1
     assert next(v for v in views_gated_on if v.id == 9).experimental_actions_enabled
     assert not next(v for v in views_gated_on if v.id == 10).experimental_actions_enabled
+
+
+def test_monitor_only_printer_can_clear_its_stored_error(experimental_app, review_db):
+    client, headers, sent = experimental_app
+    review_db.execute(text("UPDATE printers SET api_type='octoprint',last_error_code='FAULT' WHERE id=9"))
+    review_db.commit()
+    response = client.post('/printers/9/clear-errors', headers=headers)
+    assert response.status_code == 200
+    assert response.json()['stored_error_cleared'] and not response.json()['command_sent']
+    assert sent == []

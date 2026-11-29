@@ -93,6 +93,8 @@ def experimental_controls_guard(
     printer = db.get(Printer, printer_id)
     if printer is None or not check_org_access(current_user, printer.org_id):
         return
+    if action == 'clear-errors' and support_levels.normalize(printer.api_type) != 'bambu':
+        return  # Only the local error record changes.
     support_levels.require_control_capable_model(printer)
     if action in _EXEMPT_SUFFIXES and support_levels.normalize(printer.api_type) != "elegoo_cc2" and not support_levels.is_monitor_only(printer.api_type):
         return

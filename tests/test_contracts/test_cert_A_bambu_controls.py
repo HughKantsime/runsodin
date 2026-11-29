@@ -5,11 +5,13 @@ real Fernet decrypt, real route helper and real legacy BambuPrinter adapter
 (the shipped default, ODIN_TELEMETRY_V2=0). Only paho's Client object is
 replaced, recording exactly what would be written to the printer's broker.
 """
+import json
+
 import pytest
 from sqlalchemy import text
 
 from tests.test_contracts.test_cert_A_harness import (  # noqa: F401
-    ACCESS, SERIAL, broker_socket, cert_app, cert_client, commands, fernet_env, review_db,
+    ACCESS, SERIAL, broker_socket, cert_app, cert_client, commands, fernet_env, review_db, wire_monitor,
 )
 
 REQUEST_TOPIC = f"device/{SERIAL}/request"
@@ -82,7 +84,7 @@ def test_broker_refusal_returns_503_without_state_change(cert_app, broker_socket
 
 
 @pytest.mark.parametrize("endpoint,body", [
-    ("clear-errors", None), ("speed", {"speed": 2}),
+    ("speed", {"speed": 2}),
     ("fan", {"fan": "chamber", "speed": 10}), ("ams/refresh", None), ("lights", None),
 ])
 def test_bambu_only_controls_reject_non_bambu_printers(cert_app, broker_socket, endpoint, body):
@@ -266,3 +268,80 @@ def test_non_bambu_skip_is_structured_refusal(cert_app,broker_socket,review_db):
     response=cert_app.post('/printers/302/skip-objects',headers=cert_app.roles['operator'],json=dict(print_job_id=913,object_ids=[15]))
     assert response.status_code==409 and response.json()['error']['code']=='printer_type_unsupported'
     assert broker_socket.instances==[]
+
+
+@pytest.mark.parametrize("printer_id,stored,reachable,foreign", [
+    (301, True, True, False), (301, True, False, False),
+    (302, True, True, False), (302, False, True, False), (301, True, True, True),
+])
+def test_clear_stored_error(cert_app, broker_socket, review_db, printer_id, stored, reachable, foreign):
+    params = {"pid": printer_id}
+    if stored:
+        review_db.execute(text("UPDATE printers SET last_error_code='FAULT',last_error_message='Old message',"
+                               "last_error_at='2026-01-01' WHERE id=:pid"), params)
+    if foreign:
+        review_db.execute(text("UPDATE printers SET org_id=2 WHERE id=:pid"), params)
+    review_db.commit()
+    query = text("SELECT last_error_code,last_error_message,last_error_at FROM printers WHERE id=:pid")
+    before = review_db.execute(query, params).one()
+    broker_socket.refuse = not reachable
+    response = cert_app.post(f"/printers/{printer_id}/clear-errors", headers=cert_app.roles["operator"])
+    assert response.status_code == (404 if foreign else 503 if not reachable else 200)
+    after = review_db.execute(query, params).one()
+    audit = review_db.execute(text("SELECT details FROM audit_logs WHERE action='printer.errors_cleared' "
+                                   "AND entity_id=:pid"), params).scalars().all()
+    if foreign or not reachable:
+        assert after == before and audit == [] and commands() == []
+        if not reachable:
+            assert "stored error" in response.json()["detail"].lower()
+        return
+    assert after == (None, None, None)
+    body = response.json()
+    assert body["success"] and body["message"]
+    assert body["stored_error_cleared"] is stored
+    assert body["command_sent"] is (printer_id == 301)
+    assert len(commands()) == int(body["command_sent"])
+    assert [json.loads(row) for row in audit] == [{"error_code": before[0]}]
+
+
+def test_fresh_repeat_hms_restores_cleared_error(cert_client, wire_monitor, review_db, monkeypatch):
+    from modules.notifications import error_handling
+    from modules.printers import routes_controls
+    from modules.printers.adapters import bambu
+    from modules.printers.monitors import mqtt_printer
+    monkeypatch.setattr(bambu, "time", mqtt_printer.time)
+    monkeypatch.setattr(routes_controls, "_bambu_command_direct", lambda *_: True)
+    alerts = []
+    monkeypatch.setattr(error_handling, "dispatch_alert", lambda **kw: alerts.append(kw))
+    _, sock, _, _ = wire_monitor
+    packet = {"print": {"gcode_state": "IDLE", "hms": [{"attr": 0x03003100, "code": 0x00010001}]}}
+    query = text("SELECT last_error_code,last_error_message FROM printers WHERE id=301")
+    sock.deliver(packet)
+    before = review_db.execute(query).one()
+    assert before[0] == "03003100_00010001" and before[1]
+    assert cert_client.post("/printers/301/clear-errors", headers=cert_client.roles["operator"]).status_code == 200
+    assert review_db.execute(query).one() == (None, None)
+    sock.deliver(packet, retain=True)
+    assert review_db.execute(query).one() == (None, None)
+    sock.deliver(packet)
+    assert review_db.execute(query).one() == before
+    assert len(alerts) == 1
+    assert review_db.execute(text("SELECT count(*) FROM hms_error_history WHERE printer_id=301 AND code=:code"),
+                             {"code": before[0]}).scalar_one() == 1
+
+
+def test_clear_preserves_fault_reported_during_command(cert_app, review_db, monkeypatch):
+    from modules.printers import routes_controls
+    review_db.execute(text("UPDATE printers SET last_error_code='FIRST' WHERE id=301"))
+    review_db.commit()
+
+    def report_new_fault(printer, command):
+        review_db.execute(text("UPDATE printers SET last_error_code='SECOND' WHERE id=301"))
+        review_db.commit()
+        return True
+
+    monkeypatch.setattr(routes_controls, "_bambu_command_direct", report_new_fault)
+    response = cert_app.post("/printers/301/clear-errors", headers=cert_app.roles["operator"])
+    assert response.status_code == 409
+    assert review_db.execute(text("SELECT last_error_code FROM printers WHERE id=301")).scalar_one() == 'SECOND'
+    assert review_db.execute(text("SELECT count(*) FROM audit_logs WHERE action='printer.errors_cleared'")).scalar_one() == 0

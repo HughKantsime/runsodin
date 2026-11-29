@@ -68,6 +68,11 @@ def count_changes(db, pid):
     return [d for raw, in rows if (d := json.loads(raw) if isinstance(raw, str) else raw).get('field') == 'slot_count']
 
 
+def empty_repair(standard):
+    return {'field': 'slot_count', 'old': standard + 1, 'new': standard, 'removed_slots': [
+        {'slot_number': standard + 1, 'material': 'empty', 'color': None, 'color_hex': None}]}
+
+
 def partial_ams():
     packet = single_ams_and_ht()
     packet['print']['ams']['ams'][0]['tray'] = [{'id': '0'}, {'id': '1'}]
@@ -174,7 +179,7 @@ def test_monitor_repairs_once_and_keeps_real_trays(wire_monitor, review_db, stan
         clock[0] += 61
     assert slots(review_db, 301) == [*range(1, standard + 1), 17]
     assert review_db.execute(text('SELECT slot_count FROM printers WHERE id=301')).scalar_one() == standard
-    assert count_changes(review_db, 301) == [{'field': 'slot_count', 'old': standard + 1, 'new': standard}]
+    assert count_changes(review_db, 301) == [empty_repair(standard)]
 
 
 @pytest.mark.parametrize('case', ['no-ht', 'delta', 'retained', 'mask-disagrees', 'no-mask', 'partial', 'equal',
@@ -244,7 +249,7 @@ def test_manual_sync_requires_fresh_full_v2_section(sync_client, review_db, monk
     assert result.status_code == 200, result.text
     repaired = v2 and case == 'full'
     assert 17 in slots(review_db, 199) and (9 not in slots(review_db, 199)) == repaired
-    assert count_changes(review_db, 199) == ([{'field': 'slot_count', 'old': 9, 'new': 8}] if repaired else [])
+    assert count_changes(review_db, 199) == ([empty_repair(8)] if repaired else [])
 
 
 def test_removed_stored_mapping_names_slot_before_upload(review_db, tmp_path, monkeypatch):
@@ -335,18 +340,55 @@ def test_printer_update_service_distinguishes_rotated_and_reencrypted_values(fer
     assert vars(printer) == updates
 
 
-@pytest.mark.parametrize('history', [
-    'material', 'color', 'color-hex', 'assigned', 'spoolman', 'confirmed', 'feed-flag', 'feed-note',
-    'later-load', 'observation', 'location', 'confirmation', 'reported', 'reported-missing', 'slot-audit', 'spool-audit', 'repair-history',
+def seed_legacy_slot(db, number=9):
+    seed_extra(db, 301, number)
+    db.execute(text("UPDATE filament_slots SET filament_type='PLA_SUPPORT',color='Support',color_hex='ABCDEF',"
+                    "spool_confirmed=TRUE,loaded_at='2020-02-01' WHERE printer_id=301 AND slot_number=:n"),
+               {'n': number})
+    db.commit()
+
+
+@both_databases
+def test_monitor_removes_legacy_material_and_audits_its_contents(wire_monitor, review_db):
+    _, sock, clock, _ = wire_monitor
+    review_db.execute(text("UPDATE printers SET created_at='2020-01-01' WHERE id=301"))
+    seed_legacy_slot(review_db)
+    review_db.execute(text("INSERT INTO audit_logs(action,entity_type,entity_id) VALUES('sync','printer',301)"))
+    review_db.commit()
+    for _ in range(2):
+        sock.deliver(h2d_packet())
+        clock[0] += 61
+    assert slots(review_db, 301) == [*range(1, 9), 17]
+    assert review_db.execute(text('SELECT slot_count FROM printers WHERE id=301')).scalar_one() == 8
+    assert count_changes(review_db, 301) == [{
+        'field': 'slot_count', 'old': 9, 'new': 8,
+        'removed_slots': [{'slot_number': 9, 'material': 'PLA_SUPPORT', 'color': 'Support', 'color_hex': 'ABCDEF'}],
+    }]
+
+
+_SHARED_BLOCKERS = [
+    'assigned', 'spoolman', 'feed-flag', 'feed-note', 'later-load', 'observation',
+    'location', 'confirmation', 'reported', 'reported-missing', 'slot-audit', 'spool-audit', 'repair-history',
+]
+
+
+@pytest.mark.parametrize('history,legacy_material', [
+    *((history, False) for history in [*_SHARED_BLOCKERS, 'material', 'color', 'color-hex', 'confirmed']),
+    *((history, True) for history in [*_SHARED_BLOCKERS, 'no-cutoff', 'at-cutoff', 'no-load']),
 ])
 @both_databases
-def test_any_used_row_protects_whole_range(review_db, history, monkeypatch, caplog):
+def test_any_used_row_protects_whole_range(review_db, history, monkeypatch, caplog, legacy_material):
     # Slot 5 is eligible on its own. Finding history on 6 must also preserve 5.
     monkeypatch.setattr('modules.printers.bambu_slots._repair_warning_claims', {})
-    review_db.execute(text("INSERT INTO printers(id,name,api_type) VALUES(301,'Fixture','bambu')"))
-    seed_extra(review_db, 301, 5)
-    seed_extra(review_db, 301, 6)
     db = review_db
+    db.execute(text("INSERT INTO printers(id,name,api_type) VALUES(301,'Fixture','bambu')"))
+    if legacy_material:
+        db.execute(text("UPDATE printers SET created_at='2020-01-01' WHERE id=301"))
+    for number in (5, 6):
+        if legacy_material:
+            seed_legacy_slot(db, number)
+        else:
+            seed_extra(db, 301, number)
     db.execute(text("INSERT INTO filament_library(id,brand,name) VALUES(980,'Test','Fixture')"))
     db.execute(text("INSERT INTO spools(id,filament_id,qr_code,org_id) VALUES(980,980,'fixture',1)"))
     slot = db.execute(text('SELECT id FROM filament_slots WHERE printer_id=301 AND slot_number=6')).scalar_one()
@@ -358,6 +400,12 @@ def test_any_used_row_protects_whole_range(review_db, history, monkeypatch, capl
     }
     if history in edits:
         db.execute(text('UPDATE filament_slots SET ' + edits[history] + ' WHERE id=:id'), {'id': slot})
+    elif history == 'no-cutoff':
+        db.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id='python:027-power-target-operations'"))
+    elif history in ('at-cutoff', 'no-load'):
+        stamp = db.execute(text("SELECT applied_at FROM odin_schema_migrations WHERE migration_id='python:027-power-target-operations'")).scalar_one()
+        db.execute(text('UPDATE filament_slots SET loaded_at=:stamp WHERE id=:id'),
+                   {'stamp': stamp if history == 'at-cutoff' else None, 'id': slot})
     elif history == 'location':
         db.execute(text('UPDATE spools SET location_printer_id=301, location_slot=6 WHERE id=980'))
     elif history == 'confirmation':
@@ -415,7 +463,7 @@ def test_failed_repair_warns_once_per_printer_and_retries(review_db, caplog, mon
     for pid in ids:
         repair_phantom_slots(sqlalchemy_runner(db), pid, {1, 2, 3, 4, 17})
         assert slots(db, pid) == []
-        assert count_changes(db, pid) == [{'field': 'slot_count', 'old': 5, 'new': 4}]
+        assert count_changes(db, pid) == [empty_repair(4)]
 
 
 @pytest.mark.parametrize('next_report,delay,repairs', [
@@ -446,7 +494,7 @@ def test_attention_update_keeps_next_regular_ams_repair_due(wire_monitor, review
     clock[0] += 1
     sock.deliver({'print': {'bed_temper': 32}})
     assert slots(review_db, 301) == [1, 2, 3, 4, 17]
-    assert count_changes(review_db, 301) == [{'field': 'slot_count', 'old': 5, 'new': 4}]
+    assert count_changes(review_db, 301) == [empty_repair(4)]
 
 
 def test_v2_retained_flag_and_arrival_belong_to_returned_section(monkeypatch):
@@ -613,7 +661,7 @@ def test_created_slot_repair_respects_database_stamps_and_spool_audit(review_db,
     conn = _ConnectionAdapter(db.connection().connection, not sqlite)
     repair_phantom_slots(qmark_runner(conn), pid, {1, 2, 3, 4, 17})
     assert slots(db, pid) == list(range(1, 6 if spool_audit else 5))
-    assert count_changes(db, pid) == ([] if spool_audit else [{'field': 'slot_count', 'old': 5, 'new': 4}])
+    assert count_changes(db, pid) == ([] if spool_audit else [empty_repair(4)])
 
 
 @pytest.mark.parametrize('fields', [['name'], ['bed_x_mm']])

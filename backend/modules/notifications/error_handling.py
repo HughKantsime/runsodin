@@ -1,7 +1,7 @@
 """
 Printer error recording and HMS error parsing.
 
-Provides record_error(), clear_error(), parse_hms_errors(), process_hms_errors().
+Provides record_error(), parse_hms_errors(), process_hms_errors().
 Normalizes error handling across all printer brands.
 """
 
@@ -84,24 +84,6 @@ def record_error(
 
     except Exception as e:
         log.error(f"Failed to record error for printer {printer_id}: {e}")
-
-
-def clear_error(printer_id: int):
-    """Clear the last error after it's resolved."""
-    try:
-        with get_db() as conn:
-            cur = conn.cursor()
-            cur.execute(
-                """UPDATE printers SET
-                    last_error_code = NULL,
-                    last_error_message = NULL,
-                    last_error_at = NULL
-                WHERE id = ?""",
-                (printer_id,)
-            )
-            conn.commit()
-    except Exception as e:
-        log.error(f"Failed to clear error for printer {printer_id}: {e}")
 
 
 def _hms_filename_matches(observed: str | None, stored: str | None) -> bool:

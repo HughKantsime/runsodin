@@ -1962,15 +1962,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 95,
-      "path": "backend/modules/notifications/error_handling.py",
-      "pattern": "qmark-parameter",
-      "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
-      "source": "\"\"\"UPDATE printers SET"
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 132,
+      "line": 114,
       "path": "backend/modules/notifications/error_handling.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -1978,7 +1970,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 135,
+      "line": 117,
       "path": "backend/modules/notifications/error_handling.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -1986,7 +1978,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 170,
+      "line": 152,
       "path": "backend/modules/notifications/error_handling.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -1994,7 +1986,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 213,
+      "line": 195,
       "path": "backend/modules/notifications/error_handling.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2002,7 +1994,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 284,
+      "line": 266,
       "path": "backend/modules/notifications/error_handling.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2010,7 +2002,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 305,
+      "line": 287,
       "path": "backend/modules/notifications/error_handling.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2018,7 +2010,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 327,
+      "line": 309,
       "path": "backend/modules/notifications/error_handling.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2026,7 +2018,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 333,
+      "line": 315,
       "path": "backend/modules/notifications/error_handling.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2034,7 +2026,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 368,
+      "line": 350,
       "path": "backend/modules/notifications/error_handling.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2234,7 +2226,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 70,
+      "line": 71,
       "path": "backend/modules/printers/bambu_slots.py",
       "pattern": "delete-json-extraction",
       "reason": "Slot deletion reads audit_logs.details (JSON) with ->> on both providers and compares the extracted values as text.",
@@ -2730,7 +2722,15 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 668,
+      "line": 673,
+      "path": "backend/modules/printers/monitors/mqtt_status.py",
+      "pattern": "qmark-parameter",
+      "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
+      "source": "hconn.execute(\"\"\"UPDATE printers SET last_error_code=?,last_error_message=?,"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 678,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2738,7 +2738,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 708,
+      "line": 718,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2746,7 +2746,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 717,
+      "line": 727,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2754,7 +2754,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 731,
+      "line": 741,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2762,7 +2762,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 732,
+      "line": 742,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",

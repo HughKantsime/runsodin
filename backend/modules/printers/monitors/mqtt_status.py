@@ -662,11 +662,21 @@ def handle_status(self, status, generation, runtime):
                         severity = 'error' if code in previous else err['severity']
                         rows.append((self.printer_id, code, err['message'], severity,
                                      'bambu_notice' if notice else 'bambu_hms'))
-                if rows:
+                # Only an explicit, fresh HMS report can restore a cleared fault.
+                # Recording it again leaves alert and history deduplication intact.
+                fault = None
+                if resolved and current_report_fresh and isinstance(raw.get('hms'), list):
+                    fault = next((err for err in reversed(parsed) if not is_notice(err)), None)
+                if rows or fault:
                     with runtime.get_db() as hconn:
-                        for row in rows:
-                            hconn.execute("INSERT INTO hms_error_history (printer_id, code, message, severity, source) VALUES (?, ?, ?, ?, ?)", row)
-                        hconn.execute(f"DELETE FROM hms_error_history WHERE occurred_at < {runtime.sql.now_offset('-90 days')}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query,python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- constant interval
+                        if fault:
+                            hconn.execute("""UPDATE printers SET last_error_code=?,last_error_message=?,
+                                             last_error_at=CURRENT_TIMESTAMP WHERE id=? AND last_error_code IS NULL""",
+                                          (fault['code'], fault['message'], self.printer_id))
+                        if rows:
+                            for row in rows:
+                                hconn.execute("INSERT INTO hms_error_history (printer_id, code, message, severity, source) VALUES (?, ?, ?, ?, ?)", row)
+                            hconn.execute(f"DELETE FROM hms_error_history WHERE occurred_at < {runtime.sql.now_offset('-90 days')}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query,python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- constant interval
                         hconn.commit()
                 self._last_hms_key = active
             except Exception as e:

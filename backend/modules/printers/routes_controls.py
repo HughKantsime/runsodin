@@ -5,7 +5,7 @@ import logging
 import time
 
 from fastapi import Body, APIRouter, Depends, HTTPException, Request
-from sqlalchemy import text
+from sqlalchemy import String, cast, text
 from sqlalchemy.orm import Session
 
 from core.db import get_db
@@ -293,17 +293,35 @@ async def resume_printer(
 
 @router.post("/printers/{printer_id}/clear-errors", tags=["Printers"])
 async def clear_printer_errors(printer_id: int, current_user: dict = Depends(require_action("printers.edit", scope="write:printers")), db: Session = Depends(get_db)):
-    """Clear HMS/print errors on a Bambu printer."""
-    printer = db.query(Printer).filter(Printer.id == printer_id).first()
-    if not printer:
+    """Clear the stored error and send the clear command to Bambu printers."""
+    from core.audit import log_audit
+    from modules.printers.support_levels import normalize
+    # Compare the database's timestamp representation exactly, including older
+    # SQLite values written with different fractional-second precision.
+    error_stamp = cast(Printer.last_error_at, String)
+    target = db.query(Printer).filter_by(id=printer_id)
+    row = target.add_columns(error_stamp).first()
+    if not row or not check_org_write(current_user, row[0].org_id, operate=True):
         raise HTTPException(status_code=404, detail="Printer not found")
-    if not check_org_write(current_user, printer.org_id, operate=True):
-        raise HTTPException(status_code=404, detail="Printer not found")
-    if printer.api_type != "bambu":
-        raise HTTPException(status_code=400, detail="Clear errors is only supported on Bambu printers")
-    if _bambu_command_direct(printer, "clear_print_errors"):
-        return {"success": True, "message": "Error clear command sent"}
-    raise HTTPException(status_code=503, detail="Printer unreachable or command failed")
+    printer, stamp = row
+    code, detail = printer.last_error_code, printer.last_error_message
+    command_sent = normalize(printer.api_type) == "bambu"
+    if command_sent and not _bambu_command_direct(printer, "clear_print_errors"):
+        raise HTTPException(503, "Could not send the clear command to the printer. ODIN kept the stored error.")
+
+    # Preserve a new fault reported while the command was in flight.
+    observed = target.filter_by(org_id=printer.org_id, api_type=printer.api_type,
+                                last_error_code=code, last_error_message=detail).filter(error_stamp == stamp)
+    if observed.update({Printer.last_error_code: None, Printer.last_error_message: None,
+                        Printer.last_error_at: None}, synchronize_session=False) != 1:
+        raise HTTPException(409, "The printer record changed. Refresh the printer before clearing errors again.")
+    cleared = any(value is not None for value in (code, detail, stamp))
+    log_audit(db, "printer.errors_cleared", "printer", printer_id, {"error_code": code})
+    db.commit()
+    message = "Stored error cleared." if cleared else "There was no stored error to clear."
+    if command_sent:
+        message += " Clear command sent to the printer."
+    return {"success": True, "stored_error_cleared": cleared, "command_sent": command_sent, "message": message}
 
 
 @router.post("/printers/{printer_id}/skip-objects", tags=["Printers"])
