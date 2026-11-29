@@ -89,6 +89,20 @@ def test_missing_materials_and_reason_text():
     assert sm.refusal_text(('PETG',), 'Voron-12') == 'printer Voron-12 does not have PETG loaded'
 
 
+def test_external_feed_advisory_requires_an_identified_rack():
+    from core.base import FilamentType
+    from modules.printers.models import FilamentSlot, Printer
+
+    slot = FilamentSlot(slot_number=3, filament_type=FilamentType.EMPTY, tray_observation={
+        'rack_filament_sources': {'ams': {}, 'vir_slot': {'type': 'TPU'}}})
+    printer = Printer(api_type='bambu', model='H3C')
+    assert sm.filament_compatibility_warning(printer, [slot], 'tpu') == (
+        'TPU is fed from outside the AMS at position 3. O.D.I.N. cannot send to it yet.')
+    printer.model = None
+    assert sm.filament_compatibility_warning(printer, [slot], 'tpu') == (
+        'Job requires tpu but printer has no filament loaded')
+
+
 # ---------------- one equivalence rule (the gate's) ----------------
 
 @pytest.mark.parametrize('source,target', [('PLA', 'pla'), ('PLA', 'PETG'), ('PLA-CF', 'PLA_CF'), ('PLA', 'PLA-CF'),
@@ -284,7 +298,7 @@ def test_material_queries_do_not_grow_with_jobs_or_printers(fleet):
             run(fleet)
         finally:
             event.remove(engine, 'before_cursor_execute', spy)
-        return (sum('SELECT printer_id, filament_type FROM filament_slots' in s for s in seen),
+        return (sum('FROM filament_slots fs JOIN printers p' in s for s in seen),
                 sum('scheduler material plan' in s for s in seen))
 
     assert counts([920]) == (1, 1)

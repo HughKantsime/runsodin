@@ -210,7 +210,7 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
   const selectedSpeed = currentDraft?.level ?? reportedLevel ?? 2
 
   const slotsNeedingAttention = externallyManagedFilament ? 0 : printer.filament_slots?.filter((s: any) =>
-    (s.assigned_spool_id && !s.spool_confirmed) || (!s.assigned_spool_id && s.color_hex)
+    (s.assigned_spool_id && !s.spool_confirmed) || (!s.externally_fed && !s.assigned_spool_id && s.color_hex)
   ).length || 0
 
   const renderSlot = (slot: any) => externallyManagedFilament ? <LedgerFilamentSlot key={slot.slot_number} slot={slot} /> : (

@@ -37,3 +37,19 @@ it('shows an unrecognized rack tool code as reported', () => {
   expect(row).not.toHaveTextContent('Hand-fed at the tool')
   expect(row).not.toHaveTextContent('In the tool head')
 })
+
+it('labels only the externally fed position on the compact rack card', () => {
+  const slots = [{ slot_number: 2, filament_type: 'TPU', color_hex: '000000', externally_fed: true },
+    { slot_number: 3, filament_type: 'empty', externally_fed: false }] as FilamentSlot[]
+  render(<InstalledNozzles rack slots={slots} />)
+  const [external, ordinary] = screen.getAllByRole('listitem')
+  expect(external).toHaveTextContent('External feed')
+  expect(external).toHaveTextContent('TPU, #000000')
+  expect(ordinary).not.toHaveTextContent('External feed')
+})
+
+it('formats the material label and tooltip on an externally fed Ledger position', () => {
+  const slot = { slot_number: 3, externally_fed: true, mapping_status: 'unmapped', filament_type: 'PETG_CF' } as FilamentSlot
+  render(<InstalledNozzles rack slots={[slot]} />)
+  expect(screen.getByText('PETG-CF')).toHaveAttribute('title', 'PETG-CF')
+})

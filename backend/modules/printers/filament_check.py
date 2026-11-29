@@ -262,7 +262,9 @@ def evaluate(conn, *, job, printer_id, mapping=None, settings=None, derive=True)
     prints = 1 if type(quantity) is int and quantity >= 1 else None
     model_grams = _model_grams(row[1] if row else None)
     indexed = indexed_materials(_as_json(job.get('filaments_json')))
-    api_type = conn.execute(text('SELECT api_type FROM printers WHERE id = :id'), {'id': printer_id}).scalar()
+    printer = conn.execute(text('SELECT api_type, model, machine_type FROM printers WHERE id = :id'),
+                           {'id': printer_id}).mappings().first() or {}
+    api_type = printer.get('api_type')
     slots = _printer_slots(conn, printer_id)
     mapping = _mapping(mapping if mapping is not None or not derive else job.get('ams_mapping'))
     if (derive and mapping is None and str(api_type or '').lower() == 'bambu' and len(slots) > 1
@@ -282,6 +284,13 @@ def evaluate(conn, *, job, printer_id, mapping=None, settings=None, derive=True)
             grouped[key] = []
             order.append(key)
         grouped[key].append(demand)
+    from modules.printers.printer_models import identified_h3c
+    if identified_h3c(printer):
+        from modules.printers.rack_filament import external_filament
+        for key in order:
+            tray = slots.get(key)
+            if tray and (external := external_filament(key, tray['filament_type'], tray['tray_observation'])):
+                tray.update(filament_type=external['filament_type'], color=external['color_hex'])
     items = [_judge(key if isinstance(key, int) else None, grouped[key],
                     slots.get(key) if isinstance(key, int) else None, prints, settings['margin_pct'])
              for key in order]

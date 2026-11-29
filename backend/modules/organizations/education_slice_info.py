@@ -28,14 +28,21 @@ def slice_info(submission_id: int, printer_id: int | None = Query(default=None, 
         "AND f.blob_state='present'"), {'job': row.job_id, 'file': row.print_file_id, 'org': row.org_id}).one()
     slots = []
     if printer_id is not None:
-        allowed = db.execute(text('SELECT 1 FROM education_cost_center_printers e JOIN printers p '
+        allowed = db.execute(text('SELECT p.api_type,p.model,p.machine_type FROM education_cost_center_printers e JOIN printers p '
             'ON p.id=e.printer_id AND p.org_id=e.org_id WHERE e.org_id=:org AND e.cost_center_id=:center '
             "AND e.printer_id=:printer AND e.state='active' AND p.is_active IS TRUE AND p.shared IS NOT TRUE"),
             {'org': row.org_id, 'center': row.cost_center_id, 'printer': printer_id}).first()
         if not allowed:
             raise HTTPException(404, 'Printer not found')
-        slots = [dict(r) for r in db.execute(text('SELECT slot_number,filament_type,color_hex,loaded_at '
+        slots = [dict(r) for r in db.execute(text('SELECT slot_number,filament_type,color_hex,loaded_at,tray_observation '
             'FROM filament_slots WHERE printer_id=:printer ORDER BY slot_number'), {'printer': printer_id}).mappings()]
+        from modules.printers.services import identified_h3c, external_filament
+        rack = identified_h3c(allowed._mapping)
+        for slot in slots:
+            observation = slot.pop('tray_observation')
+            slot['externally_fed'] = False
+            if rack and (external := external_filament(slot['slot_number'], slot['filament_type'], observation)):
+                slot.update(external)
     # Capture authority in the read transaction; metadata never grants dispatch authority.
     path, digest, size, selected = file.stored_path, file.file_hash, file.storage_bytes, file.plate_index or 0
     db.rollback()

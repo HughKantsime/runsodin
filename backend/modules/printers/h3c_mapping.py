@@ -17,6 +17,19 @@ def onboard_inventory(db, printer_id):
     ), {'id': printer_id}).mappings()]
 
 
+def mapped_external_refusal(db, printer_id, mapping):
+    """An external reading can explain a refusal, never authorize a mapping."""
+    from modules.printers.rack_filament import external_filament, external_feed_refusal
+    rows = db.execute(text(
+        "SELECT slot_number, filament_type, tray_observation FROM filament_slots "
+        "WHERE printer_id=:id AND slot_number BETWEEN 1 AND 9 ORDER BY slot_number"
+    ), {'id': printer_id})
+    targets = {n + 1 for n in mapping if n >= 0}
+    for position, material, observation in rows:
+        if position in targets and external_filament(position, material, observation):
+            return external_feed_refusal(position)
+
+
 def material_refusal(source, position, loaded):
     if loaded == 'empty':
         return RackMessage('tray_material_unreported', f'Position {position} is empty.')

@@ -30,6 +30,7 @@ from core.responses import build_next_actions, next_action
 from core.quota import charge_job_quota
 from core.base import JobStatus, AlertType, AlertSeverity
 from modules.jobs.models import Job
+from modules.jobs.scheduler_materials import filament_compatibility_warning
 from modules.jobs.write_access import bulk_job_writable, require_job_write
 from modules.jobs.services import deleting_job_links, JobLinkConflict, rollback_on_integrity_error
 from modules.printers.models import Printer
@@ -69,15 +70,9 @@ def check_filament_compatibility(
     slots = db.query(FilamentSlot).filter(FilamentSlot.printer_id == printer_id).all()
 
     if filament_type and slots:
-        # Empty/unknown slots carry no material; judge only the loaded ones.
-        loaded_types = {
-            s.filament_type.value.upper() for s in slots
-            if s.filament_type and s.filament_type.value.upper() != 'EMPTY'
-        }
-        if not loaded_types:
-            warnings.append(f"Job requires {filament_type} but printer has no filament loaded")
-        elif filament_type.upper() not in loaded_types:
-            warnings.append(f"Job requires {filament_type} but printer has {', '.join(sorted(loaded_types))} loaded")
+        warning = filament_compatibility_warning(printer, slots, filament_type)
+        if warning:
+            warnings.append(warning)
 
     if colors and slots:
         required = [c.strip().lower() for c in colors.split(',') if c.strip()]

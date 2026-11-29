@@ -365,34 +365,28 @@ def _to_printer_dto(row: Any, ledger_printer: dict[str, Any] | None, available: 
     base = response.model_dump()
     # Preserve private model context across DTO rebuilding; never the credential.
     base['hms_model_prefix'] = response.hms_model_prefix
-    if not available or ledger_printer is None:
-        # An outage or absent configured printer must not reveal stale local slots.
-        base.update({
-            "filament_slots": [],
-            "loaded_colors": [],
-            "filament_source": "filament-ledger",
-            "filament_source_status": "unavailable",
-        })
-        return PrinterResponse.model_validate(base)
+    tools = ledger_printer["tools"] if available and ledger_printer else []
+    slots = {tool["tool_index"] + 1: _slot_from_tool(tool) for tool in tools}
 
-    if not ledger_printer["tools"]:
-        base.update({
-            "filament_slots": [],
-            "loaded_colors": [],
-            "filament_source": "filament-ledger",
-            "filament_source_status": "unavailable",
-        })
-        return PrinterResponse.model_validate(base)
-    slots = [_slot_from_tool(tool) for tool in ledger_printer["tools"]]
-    partial = any(slot["mapping_status"] != "mapped" for slot in slots)
-    base.update({
-        "filament_slots": slots,
-        "loaded_colors": [],
-        "filament_source": "filament-ledger",
-        "filament_source_status": "partial" if partial else "fresh",
-    })
-    for slot in slots:
+    # A printer-side feed has no local spool. Expose just its observation,
+    # including positions the ledger has no tool for.
+    for reading in response.filament_slots:
+        if not reading.externally_fed:
+            continue
+        number = reading.slot_number
+        slot = slots.setdefault(number, {"id": -number, "slot_number": number,
+                                         "mapping_status": "unmapped" if tools else "unavailable"})
+        slot.update(externally_fed=True, filament_type=reading.filament_type, material_type=reading.material_type,
+                    color_hex=reading.color_hex, color=None, preset_id=reading.preset_id, remaining=None,
+                    rack_filament=reading.rack_filament)
+
+    for slot in slots.values():
         slot["printer_id"] = printer_id
+    status = "fresh" if tools else "unavailable"
+    if tools and any(slot["mapping_status"] != "mapped" for slot in slots.values()):
+        status = "partial"
+    base.update(filament_slots=list(slots.values()), loaded_colors=[],
+                filament_source="filament-ledger", filament_source_status=status)
     return PrinterResponse.model_validate(base)
 
 

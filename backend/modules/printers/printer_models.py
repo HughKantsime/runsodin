@@ -89,6 +89,9 @@ BAMBU_BEDS = {
 
 _BAMBU_FRIENDLY_NAMES = {name.upper(): name for name in BAMBU_PRODUCT_NAMES.values()}
 
+# One-based positions on the identified printer's onboard rack.
+BAMBU_RACK_POSITIONS = {'H3C': range(1, 10)}
+
 # Nozzle (extruder) count per model: the length of `nozzle_diameter` in the
 # Bambu Studio 02.05.00.66 machine profiles. Every other listed model has one.
 BAMBU_NOZZLE_COUNTS = {

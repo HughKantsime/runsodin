@@ -41,6 +41,8 @@ class BambuConnectionTest(PydanticBaseModel):
 
 
 class AMSSlotResponse(PydanticBaseModel):
+    externally_fed: bool = False
+    preset_id: Optional[str] = None
     do_not_feed: bool = False
     do_not_feed_note: Optional[str] = None
     ams_id: int
@@ -127,7 +129,8 @@ async def sync_bambu_ams(printer_id: int, current_user: dict = Depends(require_a
         if h3c and not 1 <= slot.slot_number <= 9:
             continue
         unit, tray = unit_and_tray(slot.slot_number, h3c=True) if h3c else divmod(slot.slot_number - 1, 4)
-        slots.append(dict(do_not_feed=slot.do_not_feed, do_not_feed_note=slot.do_not_feed_note, ams_id=unit, tray_id=tray,
+        slots.append(dict(externally_fed=slot.externally_fed, preset_id=slot.preset_id,
+                          do_not_feed=slot.do_not_feed, do_not_feed_note=slot.do_not_feed_note, ams_id=unit, tray_id=tray,
                           slot_number=slot.slot_number, filament_type_raw=slot.material_type or '',
                           filament_type=slot.filament_type.value, color_hex=slot.color_hex,
                           remaining_percent=slot.remaining, brand=slot.brand, color_name=slot.color,

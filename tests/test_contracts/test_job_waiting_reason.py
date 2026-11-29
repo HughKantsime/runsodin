@@ -519,3 +519,25 @@ def test_failed_recovery_hint_preserves_job_list_and_detail(db, bom_client, monk
     assert bool(jobs[1000].get('printer_has_dispatch_claim')) == (failure != 'policy_database')
     response = bom_client.get('/jobs/999')
     assert response.status_code == 200 and not response.json().get('printer_has_dispatch_claim')
+
+
+@pytest.mark.parametrize('empty_ams', [False, True])
+def test_waiting_reason_names_externally_fed_material(db, empty_ams):
+    if empty_ams:
+        run(db, "UPDATE filament_slots SET filament_type='empty' WHERE printer_id=9")
+    add_job(db, 962, 'pending', filament_type='PETG', target_type='specific', target_filter='9')
+    run(db, "UPDATE printers SET model='H3C' WHERE id=9")
+    state = {'rack_filament_sources': {'ams': {'type': ''},
+             'vir_slot': {'type': 'PETG', 'observed_at': utcnow().isoformat()}}}
+    run(db, "INSERT INTO filament_slots(printer_id,slot_number,filament_type,tray_observation) "
+            "VALUES(9,3,'empty',:state)", state=json.dumps(state))
+    assert reasons(db)[962] == {'code': 'no_printer_can_run_it', 'detail':
+        'PETG is fed from outside the AMS at position 3. O.D.I.N. cannot send to it yet.'}
+    from modules.jobs.routes.jobs_crud import check_filament_compatibility
+    advisory = check_filament_compatibility(9, 'PETG', current_user=OPERATOR, db=db)
+    assert advisory['filament_warnings'] == [reasons(db)[962]['detail']]
+    if empty_ams:
+        run(db, "UPDATE jobs SET filament_type='ABS' WHERE id=962")
+        assert reasons(db)[962]['detail'] == 'printer pinned to this job does not have ABS loaded'
+    run(db, "UPDATE filament_slots SET filament_type='PETG' WHERE printer_id=9 AND slot_number=1")
+    assert check_filament_compatibility(9, 'PETG', current_user=OPERATOR, db=db)['filament_warnings'] == []

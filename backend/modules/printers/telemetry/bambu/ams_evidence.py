@@ -5,9 +5,10 @@ from typing import Literal
 
 from core.filament_color import hex_color
 from core.material_identity import canonical_reported_material
+from modules.printers.nozzle_capability import rack_slot_id
 
 from modules.printers.telemetry.bambu.ams_identity import (
-    AMS_HT_FIRST_SLOT, AMS_HT_UNIT_COUNT, ams_trays_by_slot, ams_slot_number, tray_exists, unit_and_tray,
+    AMS_HT_FIRST_SLOT, AMS_HT_UNIT_COUNT, ams_trays_by_slot, ams_slot_number, named_filament, tray_exists, unit_and_tray,
 )
 
 @dataclass(frozen=True)
@@ -21,6 +22,7 @@ class RawTrayFact:
     mechanically_ready: None = None
     extruder: int | None = None
     color_hex: str | None = None
+    externally_fed: bool = False
 
 
 def parse_raw_ams_facts(print_packet, *, h3c=False) -> tuple[RawTrayFact, ...]:
@@ -61,6 +63,11 @@ def parse_raw_ams_facts(print_packet, *, h3c=False) -> tuple[RawTrayFact, ...]:
         info = None if h3c else unit.get('info')  # A rack position is not a dual-nozzle binding.
         extruder = (int(info, 16) >> 8) & 0xf if type(info) is str and re.fullmatch('[0-9a-fA-F]{1,8}', info) else None
         bindings[int(unit['id'])] = extruder if extruder in (0, 1) else None
+    virtual = print_packet.get('vir_slot')
+    external_ids = set()
+    if h3c and isinstance(virtual, list):
+        external_ids = {str(reading.get('id')) for reading in virtual
+                        if isinstance(reading, dict) and named_filament(reading.get('tray_type'))}
     result = []
     for slot, tray in entries:
         unit, tray_id = unit_and_tray(slot, h3c=h3c)
@@ -83,5 +90,6 @@ def parse_raw_ams_facts(print_packet, *, h3c=False) -> tuple[RawTrayFact, ...]:
         else:
             state = 'invalid'
         result.append(RawTrayFact(slot, unit, tray_id, material, state, extruder=bindings.get(unit),
-                                  color_hex=hex_color(tray.get('tray_color')) if h3c else None))
+                                  color_hex=hex_color(tray.get('tray_color')) if h3c else None,
+                                  externally_fed=state == 'explicit_empty' and str(rack_slot_id(slot)) in external_ids))
     return tuple(sorted(result, key=lambda fact: fact.slot_number))

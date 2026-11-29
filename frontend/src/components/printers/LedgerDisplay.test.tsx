@@ -49,3 +49,19 @@ it('ordinary local printer retains editable slot and QR scanning',()=>{
  const color=screen.getByText('Test blue');fireEvent.click(color.parentElement!)
  expect(screen.getByRole('dialog',{name:'Select filament for slot 1'})).toBeInTheDocument()
 })
+
+it.each(['classic', 'foundry', 'fjord'])('shows a read-only external rack position in %s', family => {
+  document.documentElement.dataset.themeFamily = family
+  try {
+    setup({ model: 'H3C', machine_type: 'H3C', api_type: 'bambu', filament_source: 'filament-ledger',
+      filament_source_status: 'partial', filament_slots: [{ ...localSlot, externally_fed: true,
+        filament_type: 'TPU', material_type: 'TPU', mapping_status: 'unmapped', color_hex: 'AABBCC' }] })
+    const slot = within(screen.getByRole('listitem'))
+    expect(slot.getByText('External feed')).toBeVisible()
+    expect(slot.getByText('TPU')).toBeVisible()
+    expect(slot.getByLabelText('Spool color')).toHaveStyle({ backgroundColor: '#AABBCC' })
+    expect(slot.queryByRole('button')).toBeNull()
+  } finally {
+    document.documentElement.dataset.themeFamily = 'classic'
+  }
+})

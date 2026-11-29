@@ -139,9 +139,9 @@ def _mapping_error(job, mapping, *, slot_details=False, rack_sources=(), install
         if any(slot != -1 and index not in used for index, slot in enumerate(mapping)):
             return "Stored AMS mapping is invalid; no command was sent"
         from modules.printers.nozzle_capability import rack_tool_refusal
-        detail = rack_tool_refusal(rack_sources, mapping, installed)
-        if detail:
-            return detail
+        tool_refusal = rack_tool_refusal(rack_sources, mapping, installed)
+        if tool_refusal and tool_refusal.code != 'nozzle_mismatch':
+            return tool_refusal
     from core.db import engine
     from core.ams_mapping import mapping_materials
     from modules.printers.slot_feed_policy import flagged_mapping_reason
@@ -149,7 +149,10 @@ def _mapping_error(job, mapping, *, slot_details=False, rack_sources=(), install
         slots = mapping_materials(conn, job['printer_id'], 'bambu')
         reason = flagged_mapping_reason(conn, job['printer_id'], mapping)
         if rack_sources:
-            from modules.printers.h3c_mapping import material_refusal
+            from modules.printers.h3c_mapping import mapped_external_refusal, material_refusal
+            external = mapped_external_refusal(conn, job['printer_id'], mapping)
+            if external or tool_refusal:
+                return external or tool_refusal
             for source in rack_sources:
                 position = mapping[source['source_index']] + 1
                 detail = material_refusal(source, position, slots.get(position))
