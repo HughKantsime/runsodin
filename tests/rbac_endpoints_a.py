@@ -163,6 +163,8 @@ ENDPOINTS = [
     # 11. Spools
     # =========================================================================
     ("GET", "/api/spools/rfid-onboarding", _api_read(), None, "Organization-scoped RFID checklist"),
+    ("POST", "/api/spools/rfid-onboarding/{spool_id}/undo-binding", _op_write(),
+     {"bound_event_id": 2147483647}, "Restore a sealed spool after a mistaken tag assignment"),
     ("POST", "/api/spools/rfid-onboarding/{spool_id}/merge", _op_write(),
      {"sealed_spool_id": 2147483647}, "Merge unused RFID roll — spools.edit; absent target avoids changing stock"),
     ("GET",  "/api/spools/export", _api_read(), None, "Export spools CSV"),

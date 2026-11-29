@@ -1,3 +1,4 @@
+import { SpoolMatchNotice } from './RfidMatchNotice'
 import { materialLabel } from '../../utils/shared'
 import CataloguePicker from './CataloguePicker'
 import { useState, useEffect } from 'react'
@@ -98,6 +99,7 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
         </div>
       </div>
 
+      <SpoolMatchNotice spool={spool} onResolved={onClose} />
       <form onSubmit={handleSubmit} className="space-y-4">
         {filaments.length > 0 && <>
           <CataloguePicker filaments={choices} value={form.filament_id} onChange={filament_id => setForm({ ...form, filament_id })} />

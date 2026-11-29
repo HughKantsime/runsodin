@@ -1,3 +1,4 @@
+import { SpoolMatchNotice } from './RfidMatchNotice'
 import { materialLabel } from '../../utils/shared'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -143,6 +144,7 @@ export default function SpoolCard({ spool, onLoad, onUnload, onUse, onArchive, o
         </div>
       )}
 
+      <SpoolMatchNotice spool={spool} />
       <PurchaseEvidenceAction spool={spool} />
 
       {/* Actions */}

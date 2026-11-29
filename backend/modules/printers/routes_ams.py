@@ -491,10 +491,11 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
 
         if not ams_slot.empty:
             rfid_match = rfid.match_id(locked_rfid, tray)
-            candidates, possible = [], []
+            candidates, review = [], {}
             bound = False
             if rfid_match is None and (tray['tag_uid'] or tray['tray_uuid']):
-                candidates, possible = rfid.choose_candidates(sealed_rows, tray, used_candidates)
+                candidates, review = rfid.decide_unknown(sqlalchemy_runner(db), printer.org_id, sealed_rows,
+                    tray | {'tray_color': color_hex}, used_candidates, printer.model, printer.machine_type, ams_slot.remaining_percent)
                 if candidates:
                     rfid_match = db.get(Spool, candidates[0])
                     used_candidates.add(rfid_match.id)
@@ -503,8 +504,10 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
                     if color_hex is not None:
                         rfid_match.color_hex = color_hex
                     bound = True
-                    log_audit(db, 'inventory.rfid_bound', 'spool', rfid_match.id,
-                              rfid.audit_details(rfid_match.id, tray, printer_id, ams_slot.slot_number, candidates))
+                    details = rfid.audit_details(rfid_match.id, tray, printer_id, ams_slot.slot_number, candidates) | review
+                    event = log_audit(db, 'inventory.rfid_bound', 'spool', rfid_match.id, details)
+                    db.flush()
+                    rfid.save_binding(sqlalchemy_runner(db), details, event.id, event.timestamp)
             if rfid_match and not rfid_match.tray_uuid and tray['tray_uuid']:
                 rfid_match.tray_uuid = tray['tray_uuid']
 
@@ -579,7 +582,7 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
                 new_spool = db.get(Spool, new_id)
                 rfid.accept_measurement(db, new_spool, printer, ams_slot.remaining_percent)
                 log_audit(db, "inventory.rfid_created", "spool", new_spool.id,
-                          rfid.audit_details(new_spool.id, tray, printer_id, ams_slot.slot_number, possible=possible))
+                          rfid.audit_details(new_spool.id, tray, printer_id, ams_slot.slot_number) | review)
                 color_name = f"{library_entry.brand} {library_entry.name}".strip()
                 slot_color_hex = _slot_color_hex(db, ams_slot, tray, ftype, previous, new_spool.id)
                 db_slot.filament_type = FilamentType(slot_filament_value(ftype))
@@ -592,7 +595,7 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
                     "slot": ams_slot.slot_number, "type": ftype.value, "color": color_name,
                     "color_hex": slot_color_hex, "spool_id": new_spool.id,
                     "rfid": tray["tag_uid"], "tray_uuid": new_spool.tray_uuid, "matched": "rfid_auto_created",
-                    "possible_duplicate_spool_ids": possible,
+                    "possible_duplicate_spool_ids": review.get("possible_duplicate_spool_ids", []),
                 })
                 continue
 

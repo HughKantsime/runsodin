@@ -743,12 +743,33 @@ def transfer_rfid_balance(run, source_id, target_id):
     The merge caller verifies that the source has no usage/history references.
     An unmeasured source must leave the target's existing balance untouched.
     """
-    row = run("""SELECT remaining_weight_g,remaining_measured_g,remaining_measured_at,
-        remaining_measured_printer_id FROM spools WHERE id=:id""", {"id": source_id}).fetchone()
-    if row is not None and row[2] is not None:
-        run("""UPDATE spools SET remaining_weight_g=:weight,remaining_measured_g=:measured,
-            remaining_measured_at=:at,remaining_measured_printer_id=:printer,updated_at=CURRENT_TIMESTAMP WHERE id=:id""",
-            dict(weight=row[0], measured=row[1], at=row[2], printer=row[3], id=target_id))
+    row = run("""SELECT s.remaining_weight_g,s.remaining_measured_g,s.remaining_measured_at,
+        s.remaining_measured_printer_id,s.initial_weight_g,t.initial_weight_g
+        FROM spools s JOIN spools t ON t.id=:target WHERE s.id=:source""",
+        {"source": source_id, "target": target_id}).fetchone()
+    if row is None or row[2] is None:
+        return
+
+    weight, measured, measured_at, printer, source_capacity, target_capacity = row
+
+    def target_grams(grams):
+        if grams is None or target_capacity is None:
+            return grams
+        if source_capacity is not None and source_capacity > 0 and source_capacity != target_capacity:
+            grams = (grams / source_capacity) * target_capacity
+        return min(grams, target_capacity)
+
+    run("""UPDATE spools SET remaining_weight_g=:weight,remaining_measured_g=:measured,
+        remaining_measured_at=:at,remaining_measured_printer_id=:printer,updated_at=CURRENT_TIMESTAMP WHERE id=:id""",
+        dict(weight=target_grams(weight), measured=target_grams(measured), at=measured_at, printer=printer, id=target_id))
+
+
+def restore_sealed_rfid_balance(run, spool_id, shelf):
+    """Restore the full shelf balance and its measurement basis when undoing a binding."""
+    run("""UPDATE spools SET remaining_weight_g=initial_weight_g,remaining_measured_at=:measured_at,
+        remaining_measured_g=:measured_g,remaining_measured_printer_id=:measured_printer_id WHERE id=:id""",
+        dict(id=spool_id, measured_at=shelf['measured_at'], measured_g=shelf['measured_g'],
+             measured_printer_id=shelf['measured_printer_id']))
 
 
 def flag_reconciliation(run, job_id, print_job_id, *, reason, source):

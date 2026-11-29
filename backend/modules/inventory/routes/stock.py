@@ -36,7 +36,7 @@ def receive_rolls(body: ReceiveRolls,
         raise
 
 
-def _set_spool_seal(db, user, spool_id, sealed):
+def _set_spool_seal(db, user, spool_id, sealed, *, commit=True):
     # SQLite needs the writer lock before reading. PostgreSQL slot assignments
     # and RFID binding both lock the spool before changing its location or seal.
     lock_slot_graph(db)
@@ -60,7 +60,8 @@ def _set_spool_seal(db, user, spool_id, sealed):
             db.delete(flag)
         action = 'inventory.spool_sealed' if sealed else 'inventory.spool_unsealed'
         log_audit(db, action, 'spool', spool_id)
-    db.commit()
+    if commit:
+        db.commit()
     return {'sealed': sealed}
 
 

@@ -164,6 +164,8 @@ def test_rfid_onboarding_is_in_live_matrix_and_declares_scopes_on_both_aliases(t
     endpoints = {(method, path): (roles, body) for method, path, roles, body, _ in ENDPOINTS}
     read_path = '/api/spools/rfid-onboarding'
     merge_path = read_path + '/{spool_id}/merge'
+    undo_path = read_path + '/{spool_id}/undo-binding'
+    assert ('POST', undo_path) in ACTION_ROUTES['spools.edit']
     assert endpoints[('GET', read_path)][0]['viewer'] == 200
     assert endpoints[('POST', merge_path)][0]['viewer'] == 403
     assert endpoints[('POST', merge_path)][0]['operator'] == 200

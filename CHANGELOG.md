@@ -6,7 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
-- You can mark an existing spool as sealed or opened. A matching Bambu RFID roll uses the sealed spool record when loaded.
+- You can mark an existing spool as sealed or opened.
 - During first-time setup, signed-in administrators can find Klipper printers on the local network and select one to fill in its address.
 - Klipper discovery now tells you when a printer needs a manually entered address because it advertises a route prefix or its plain HTTP check fails while it advertises HTTPS.
 - The add-printer dialog shows Klipper discovery only to administrators with permission to add printers.
@@ -34,6 +34,11 @@ All notable changes to O.D.I.N. are documented here.
 ### Fixed
 
 - When a Bambu H3C reports air printing that needs attention, Vigil now sends one alert with the printer’s explanation. Automatic retries stay quiet.
+- A new Bambu tag uses a matching sealed spool record only when a measuring printer reports at least 90% remaining.
+- A partly used roll, or one without a usable reading, gets its own record showing any possible sealed matches.
+- You can confirm the correct sealed roll or undo a mistaken tag assignment before the roll has recorded use.
+- When a tag may belong to an older opened spool, you can merge the two records and keep the older spool’s history.
+
 - New uploads with a P2S, H3C, H2C, H2D Pro, or H2S suffix now group with other versions of the same model.
 - Add Printer now fills in the H3C bed size as 330 × 320 mm.
 - Add Printer now tells you when a Bambu printer can use its built-in camera and when to enter a camera address.

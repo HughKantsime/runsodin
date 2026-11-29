@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -12,12 +12,19 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-async function showInventory(role: string, sealed: boolean, orgWriteAllowed?: boolean) {
+async function showInventory(role: string, sealed: boolean, orgWriteAllowed?: boolean, possibleSealed: number[] = []) {
   const spool = { ...fixture.spools[0], sealed, org_write_allowed: orgWriteAllowed }
   const request = vi.fn(async (url: string, options?: RequestInit) => {
     if (url === '/api/permissions') return Response.json({ action_access: {
       'spools.edit': ['operator'], 'spools.delete': ['operator'],
     } })
+    if (url.startsWith('/api/spools/rfid-onboarding/' + spool.id + '/merge')) {
+      possibleSealed = []
+      return Response.json({ spool_id: 42, archived_spool_id: spool.id })
+    }
+    if (url.startsWith('/api/spools/rfid-onboarding')) return Response.json([{
+      spool_id: spool.id, outcome: 'created', possible_duplicate_spool_ids: possibleSealed,
+    }])
     if (url === '/api/spools/' + spool.id + '/seal') {
       spool.sealed = options?.method === 'POST'
       return Response.json({ sealed: spool.sealed })
@@ -82,4 +89,18 @@ it('a viewer can print a shared spool label without seeing change actions or the
   }
   expect(screen.queryByText(sharedNotice)).toBeNull()
   expect(screen.getByRole('link', { name: 'Print label for Test PETG' })).toBeInTheDocument()
+})
+
+
+it('offers the same sealed match on the spool card and in its details', async () => {
+  const request = await showInventory('operator', false, true, [42])
+  expect(await screen.findByRole('button', { name: 'This is the sealed roll (#42)' })).toBeInTheDocument()
+  fireEvent.click(screen.getByTitle('Edit spool'))
+  const dialog = await screen.findByRole('dialog')
+  expect(within(dialog).getByText(/Possible sealed match: spool #42/)).toBeInTheDocument()
+  fireEvent.click(within(dialog).getByRole('button', { name: 'This is the sealed roll (#42)' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(request).toHaveBeenCalledWith('/api/spools/rfid-onboarding/1/merge', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ sealed_spool_id: 42 }),
+  }))
 })

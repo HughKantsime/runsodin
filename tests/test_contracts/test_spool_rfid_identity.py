@@ -102,7 +102,7 @@ def seed(engine, spool_id=56, color='Nardo Gray', org=1, filament=1, sealed=True
 
 def report(**changes):
     return {'id':'0', 'tray_type':'PLA', 'tray_sub_brands':'PLA Matte', 'tray_color':'9F9F9FFF',
-            'tag_uid':'1111111111111111', 'tray_uuid':'a'*32, 'tray_id_name':'A01-D0', 'remain':73, **changes}
+            'tag_uid':'1111111111111111', 'tray_uuid':'a'*32, 'tray_id_name':'A01-D0', 'remain':95, **changes}
 
 
 @pytest.fixture(params=['api', 'monitor'])
@@ -150,11 +150,15 @@ def test_bind_lowest_id_clear_seal_audit_and_keep_other(inventory, sync):
     seed(inventory, 57)
     seed(inventory, 56, color='nArDo gRaY')
     sync()
-    assert rows(inventory, 'SELECT id,tray_uuid,color_hex,remaining_weight_g,location_printer_id,location_slot FROM spools ORDER BY id') == [(56,'a'*32,'9F9F9F',730,1,1),(57,None,None,1000,None,None)]
-    assert rows(inventory, 'SELECT key FROM system_config') == [('inventory.sealed.57',)]
+    assert rows(inventory, 'SELECT id,tray_uuid,color_hex,remaining_weight_g,location_printer_id,location_slot FROM spools ORDER BY id') == [(56,'a'*32,'9F9F9F',950,1,1),(57,None,None,1000,None,None)]
+    assert rows(inventory, 'SELECT key FROM system_config ORDER BY key') == [('inventory.rfid_binding.56',), ('inventory.sealed.57',)]
     assert rows(inventory, 'SELECT assigned_spool_id FROM filament_slots') == [(56,)]
     event = rows(inventory, "SELECT action,details FROM audit_logs WHERE action='inventory.rfid_bound'")[0]
     detail = json.loads(event[1]) if isinstance(event[1], str) else event[1]
+    assert detail.pop('sealed_before')['storage_location'] is None
+    assert detail.pop('bound_tag') == report()['tag_uid']
+    assert detail.pop('reported_color_name') == 'Nardo Gray'
+    assert detail.pop('reported_color_hex') == '9F9F9F'
     assert detail == dict(spool_id=56, tray_uuid='a'*32, printer_id=1, slot=1, candidates=2)
 
 
@@ -193,7 +197,7 @@ def test_stale_seal_ineligible_for_unknown_rfid(inventory, sync, color, remainin
 def test_unknown_creates_and_repeats_once(inventory, sync):
     sync()
     sync()
-    assert rows(inventory, 'SELECT tray_uuid,rfid_tag,remaining_weight_g FROM spools') == [('a'*32,'1111111111111111',730)]
+    assert rows(inventory, 'SELECT tray_uuid,rfid_tag,remaining_weight_g FROM spools') == [('a'*32,'1111111111111111',950)]
     assert rows(inventory, "SELECT action FROM audit_logs WHERE action LIKE 'inventory.rfid_%'") == [('inventory.rfid_created',)]
 
 
@@ -201,7 +205,7 @@ def test_uuid_moves_to_other_printer_with_second_tag(inventory, sync):
     seed(inventory)
     sync()
     sync(report(tag_uid='2222222222222222', remain=25), printer=2)
-    assert rows(inventory, 'SELECT id,location_printer_id,location_slot,remaining_weight_g FROM spools') == [(56,2,1,730)]
+    assert rows(inventory, 'SELECT id,location_printer_id,location_slot,remaining_weight_g FROM spools') == [(56,2,1,950)]
     assert rows(inventory, 'SELECT printer_id,assigned_spool_id FROM filament_slots ORDER BY printer_id') == [(1,None),(2,56)]
 
 
@@ -274,7 +278,7 @@ def test_invalid_remaining_preserves_deductions(inventory, sync, remain):
 
 
 def test_valid_zero_overrides_retained_weight(inventory, sync):
-    seed(inventory)
+    seed(inventory, sealed=False, tag=report()['tag_uid'])
     sync(report(remain=0))
     assert rows(inventory, 'SELECT remaining_weight_g FROM spools') == [(0,)]
 
@@ -384,7 +388,7 @@ def test_same_batch_unknown_rolls_consume_distinct_lowest_candidates(inventory, 
     sync(trays=[report(), report(id='1', tag_uid='2222222222222222', tray_uuid='b'*32)])
     assert rows(inventory, 'SELECT id,tray_uuid FROM spools ORDER BY id') == [(56,'a'*32),(57,'b'*32)]
     assert rows(inventory, 'SELECT slot_number,assigned_spool_id FROM filament_slots ORDER BY slot_number') == [(1,56),(2,57)]
-    assert rows(inventory, 'SELECT count(*) FROM system_config') == [(0,)]
+    assert rows(inventory, 'SELECT key FROM system_config ORDER BY key') == [('inventory.rfid_binding.56',), ('inventory.rfid_binding.57',)]
 
 
 @pytest.mark.parametrize('model,machine_type', [('X1C', None), ('Bambu Lab X1 Carbon', None),
@@ -395,7 +399,7 @@ def test_same_batch_unknown_rolls_consume_distinct_lowest_candidates(inventory, 
     ('P1S', 'bl-p001'), ('A1', 'bl-p002'), ('P1P', 'c13'), ('A1 mini', 'o1d'),
     ('display name', ' Bambu Lab BL-P001 '), ('display name', ' Bambu O1D ')])
 def test_measurements_record_basis(inventory, sync, model, machine_type):
-    seed(inventory)
+    seed(inventory, sealed=False, tag=report()['tag_uid'])
     with inventory.begin() as c:
         c.execute(text('UPDATE printers SET model=:model,machine_type=:machine WHERE id=1'), dict(model=model, machine=machine_type))
     sync(report(remain=80))
@@ -413,7 +417,7 @@ def test_measurements_record_basis(inventory, sync, model, machine_type):
 def test_nonmeasuring_printers_preserve_basis_and_job_grams(inventory, sync, model, machine_type):
     from core.filament_ledger import record_job_filament
     from core.print_attempts import sqlalchemy_runner
-    seed(inventory)
+    seed(inventory, sealed=False, tag=report()['tag_uid'])
     sync(report(remain=80))
     basis = rows(inventory, 'SELECT remaining_measured_at,remaining_measured_g,remaining_measured_printer_id FROM spools')[0]
     with inventory.begin() as c:
@@ -656,7 +660,7 @@ def test_merge_into_later_sealed_record_keeps_balance_and_purchase_link(inventor
     source = opened_roll(inventory, sync)
     assert rows(inventory, f"SELECT details FROM audit_logs WHERE action='inventory.rfid_created' AND entity_id={source}")
     measured = rows(inventory, f'SELECT remaining_weight_g,remaining_measured_g,remaining_measured_at,remaining_measured_printer_id FROM spools WHERE id={source}')
-    assert measured[0][2] is not None and measured[0][0] == 730
+    assert measured[0][2] is not None and measured[0][0] == 950
     target = receive_sealed(inventory)
     assert target > source
     link = rows(inventory, PURCHASE_LINK.format(id=target))
@@ -809,14 +813,22 @@ def test_null_brand_never_raises(monkeypatch, side):
     ('operator','user_api_token',['write:spools'],True,200),
     ('operator','user_api_token',['read:spools'],True,403),
 ])
-def test_merge_http_roles_permissions_and_scope(inventory, sync, monkeypatch, role, auth_kind, scopes, allowed, expected):
+@pytest.mark.parametrize('action', ['merge', 'undo-binding'])
+def test_merge_http_roles_permissions_and_scope(inventory, sync, monkeypatch, role, auth_kind, scopes, allowed, expected, action):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from core.db import get_db
     from core.dependencies import get_current_user
     from core import rbac_policy
     from modules.inventory.routes.rfid_onboarding import router
-    source = ambiguous_roll(inventory, sync)
+    if action == 'merge':
+        source = ambiguous_roll(inventory, sync)
+        body = {'sealed_spool_id': 56}
+    else:
+        seed(inventory)
+        sync()
+        source = 56
+        body = {'bound_event_id': checklist(inventory)[0]['bound_event_id']}
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_current_user] = lambda: dict(id=1, role=role, group_id=1,
@@ -830,7 +842,7 @@ def test_merge_http_roles_permissions_and_scope(inventory, sync, monkeypatch, ro
             yield db
     app.dependency_overrides[get_db] = database
     with TestClient(app) as client:
-        result = client.post(f'/spools/rfid-onboarding/{source}/merge', json={'sealed_spool_id':56})
+        result = client.post(f'/spools/rfid-onboarding/{source}/{action}', json=body)
     assert result.status_code == expected, result.text
     if expected == 403:
         assert rows(inventory, 'SELECT id FROM spools WHERE tray_uuid IS NOT NULL') == [(source,)]
@@ -845,3 +857,315 @@ def test_identity_policy_uses_registered_provider(monkeypatch):
     provider = object()
     registry.register_provider(INTERFACE_NAME, provider)
     assert rfid_identity() is provider
+
+
+def checklist(inventory):
+    from modules.inventory.routes.rfid_onboarding import rfid_onboarding
+    with Session(inventory) as db:
+        return rfid_onboarding(current_user=dict(role='operator', group_id=1), db=db)
+
+
+@pytest.mark.parametrize('printer,percent,grams', [(1, 60, 600), (2, 100, None), (1, None, None), (1, 89, 890)])
+def test_opened_or_unmeasured_roll_preserves_sealed_stock(inventory, sync, printer, percent, grams):
+    seed(inventory)
+    sync(report(remain=percent), printer=printer)
+    [roll] = checklist(inventory)
+    source = roll['spool_id']
+    assert source != 56 and roll['possible_duplicate_spool_ids'] == [56]
+    assert rows(inventory, f'SELECT notes FROM spools WHERE id={source}') == [(None,)]
+    assert rows(inventory, 'SELECT remaining_weight_g,rfid_tag,tray_uuid FROM spools WHERE id=56') == [(1000,None,None)]
+    assert rows(inventory, 'SELECT key FROM system_config') == [('inventory.sealed.56',)]
+    audit, = rows(inventory, "SELECT entity_id,details FROM audit_logs WHERE action='inventory.rfid_created'")
+    details = json.loads(audit[1]) if isinstance(audit[1], str) else audit[1]
+    assert details['spool_id'] == audit[0] == source and details['possible_sealed_spool_ids'] == [56]
+    assert rows(inventory, f'SELECT remaining_weight_g FROM spools WHERE id={source}') == [(grams,)]
+    assert merge(inventory, source)['spool_id'] == 56
+    assert rows(inventory, 'SELECT remaining_weight_g,rfid_tag FROM spools WHERE id=56') == [(grams if grams is not None else 1000, report()['tag_uid'])]
+    assert rows(inventory, 'SELECT key FROM system_config') == []
+
+
+@pytest.mark.parametrize('percent', [90, 100])
+def test_undo_binding_restores_shelf_and_moves_measured_identity(inventory, sync, percent):
+    from fastapi import HTTPException
+    from modules.inventory.routes.rfid_onboarding import undo_binding, UndoBinding
+    seed(inventory)
+    with inventory.begin() as c:
+        c.execute(text("UPDATE spools SET storage_location='Shelf A',color_hex='999999' WHERE id=56"))
+    sync(report(remain=percent))
+    [bound] = checklist(inventory)
+    assert bound['spool_id'] == 56 and bound['outcome'] == 'bound'
+    body = UndoBinding(bound_event_id=bound['bound_event_id'])
+    sync(report(remain=60))
+    user = dict(id=1,role='operator',group_id=1)
+    with Session(inventory) as db:
+        with pytest.raises(HTTPException) as foreign:
+            undo_binding(56, body, dict(user, group_id=2), db)
+        assert foreign.value.status_code == 404
+        new = undo_binding(56, body, user, db)['spool_id']
+        with pytest.raises(HTTPException) as stale:
+            undo_binding(56, body, user, db)
+        assert stale.value.status_code == 409
+    assert rows(inventory, 'SELECT storage_location,color_hex,remaining_weight_g,remaining_measured_g,rfid_tag,tray_uuid,location_slot FROM spools WHERE id=56') == [('Shelf A','999999',1000,None,None,None,None)]
+    assert rows(inventory, 'SELECT key FROM system_config') == [('inventory.sealed.56',)]
+    assert rows(inventory, f'SELECT rfid_tag,tray_uuid,remaining_weight_g,remaining_measured_g,location_slot FROM spools WHERE id={new}') == [(report()['tag_uid'],'a'*32,600,600,1)]
+    sync(report(remain=55))
+    assert rows(inventory, 'SELECT assigned_spool_id FROM filament_slots') == [(new,)]
+    assert rows(inventory, "SELECT entity_id FROM audit_logs WHERE action='inventory.rfid_binding_undone'") == [(56,)]
+    assert [r['spool_id'] for r in checklist(inventory)] == [new]
+
+
+def test_undo_refuses_used_spool(inventory, sync):
+    from fastapi import HTTPException
+    from modules.inventory.routes.rfid_onboarding import undo_binding, UndoBinding
+    seed(inventory)
+    sync()
+    [bound] = checklist(inventory)
+    with inventory.begin() as c:
+        c.execute(text('INSERT INTO spool_usage(spool_id,weight_used_g) VALUES(56,10)'))
+    assert checklist(inventory)[0]['bound_event_id'] is None
+    with Session(inventory) as db, pytest.raises(HTTPException) as exc:
+        undo_binding(56, UndoBinding(bound_event_id=bound['bound_event_id']), dict(role='operator',group_id=1), db)
+    assert exc.value.status_code == 409 and 'usage' in exc.value.detail
+    assert rows(inventory, 'SELECT id,rfid_tag FROM spools') == [(56,report()['tag_uid'])]
+
+
+def test_independent_opened_rolls_only_merge_on_request(inventory, sync):
+    seed(inventory, sealed=False)
+    seed(inventory, 57, sealed=False, color='Blue')
+    seed(inventory, 58, sealed=False, org=2)
+    with inventory.begin() as c:
+        c.execute(text('INSERT INTO spool_usage(spool_id,weight_used_g) VALUES(56,150)'))
+    sync(report(remain=60))
+    sync(report(remain=60))
+    [roll] = checklist(inventory)
+    assert roll['possible_opened_spool_ids'] == [56]
+    assert rows(inventory, 'SELECT notes FROM spools WHERE tray_uuid IS NOT NULL') == [(None,)]
+    source = roll['spool_id']
+    assert rows(inventory, 'SELECT rfid_tag FROM spools WHERE id=56') == [(None,)]
+    assert rows(inventory, 'SELECT count(*) FROM spools') == [(4,)]
+    assert merge(inventory, source)['archived_spool_id'] == source
+    assert rows(inventory, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(56,150)]
+    assert rows(inventory, 'SELECT rfid_tag,remaining_weight_g FROM spools WHERE id=56') == [(report()['tag_uid'],600)]
+    assert rows(inventory, 'SELECT assigned_spool_id FROM filament_slots') == [(56,)]
+
+
+def test_empty_tray_ignores_stale_tag_zero_loaded_roll_retires_on_departure(inventory, sync):
+    sync(report(tray_type='', remain=0))
+    assert rows(inventory, 'SELECT count(*) FROM spools') == [(0,)]
+    sync(report(remain=0))
+    assert rows(inventory, 'SELECT status,remaining_weight_g FROM spools') == [('active',0)]
+    sync(report(tray_type='', tag_uid='', tray_uuid='', remain=0))
+    assert rows(inventory, 'SELECT status,remaining_weight_g FROM spools') == [('empty',0)]
+
+
+def test_unloaded_opened_roll_can_still_be_confirmed(inventory, sync):
+    seed(inventory)
+    source = opened_roll(inventory, sync, remain=60)
+    sync(report(tray_type='', tag_uid='', tray_uuid=''))
+    assert merge(inventory, source) == dict(spool_id=56, archived_spool_id=source)
+    assert rows(inventory, 'SELECT rfid_tag,remaining_weight_g,location_slot FROM spools WHERE id=56') == [
+        (report()['tag_uid'], 600, None)]
+
+
+def test_suggested_opened_spool_is_rechecked_before_merge(inventory, sync):
+    from fastapi import HTTPException
+    seed(inventory, sealed=False)
+    source = opened_roll(inventory, sync, remain=60)
+    [roll] = checklist(inventory)
+    assert roll['possible_opened_spool_ids'] == [56]
+    with inventory.begin() as c:
+        c.execute(text("UPDATE spools SET rfid_tag='a-different-roll' WHERE id=56"))
+    with pytest.raises(HTTPException) as exc:
+        merge(inventory, source)
+    assert exc.value.status_code == 409
+    assert checklist(inventory)[0]['possible_opened_spool_ids'] == []
+    assert rows(inventory, 'SELECT rfid_tag FROM spools ORDER BY id') == [('a-different-roll',), (report()['tag_uid'],)]
+
+
+def test_undo_binding_audit_failure_keeps_original_assignment(inventory, sync, monkeypatch):
+    from modules.inventory.routes import rfid_onboarding as route
+    seed(inventory)
+    sync(report(remain=100))
+    [bound] = checklist(inventory)
+    def fail(*args, **kwargs):
+        raise RuntimeError('fixture audit failure')
+    monkeypatch.setattr(route, 'log_audit', fail)
+    with Session(inventory) as db, pytest.raises(RuntimeError, match='fixture audit failure'):
+        route.undo_binding(56, route.UndoBinding(bound_event_id=bound['bound_event_id']),
+                           dict(role='operator', group_id=1), db)
+    assert rows(inventory, 'SELECT id,rfid_tag,location_slot FROM spools') == [(56,report()['tag_uid'],1)]
+    assert rows(inventory, 'SELECT assigned_spool_id FROM filament_slots') == [(56,)]
+    assert rows(inventory, 'SELECT key FROM system_config') == [('inventory.rfid_binding.56',)]
+
+
+@pytest.mark.parametrize('capacity,source_weight,expected', [(500, 600, 300), (1000, 1100, 1000)])
+def test_merge_respects_confirmed_capacity(inventory, sync, capacity, source_weight, expected):
+    seed(inventory)
+    with inventory.begin() as c:
+        c.execute(text("UPDATE spools SET initial_weight_g=:g,remaining_weight_g=:g WHERE id=56"), {'g': capacity})
+    source = opened_roll(inventory, sync, remain=60)
+    with inventory.begin() as c:
+        c.execute(text("UPDATE spools SET remaining_weight_g=:g,remaining_measured_g=:g WHERE id=:id"),
+                  {'g': source_weight, 'id': source})
+    merge(inventory, source)
+    assert rows(inventory, 'SELECT remaining_weight_g,remaining_measured_g FROM spools WHERE id=56') == [(expected, expected)]
+
+
+def test_reported_cols_color_matches_opened_stock(inventory, sync):
+    seed(inventory, sealed=False, color=None)
+    with inventory.begin() as c:
+        c.execute(text("UPDATE spools SET color_hex='112233' WHERE id=56"))
+    source = opened_roll(inventory, sync, tray_id_name='unknown', tray_color='00000000', cols=['112233FF'])
+    assert checklist(inventory)[0]['possible_opened_spool_ids'] == [56]
+    assert merge(inventory, source)['spool_id'] == 56
+
+
+def test_opened_stock_uses_inventory_card_color(inventory, sync):
+    seed(inventory, sealed=False, color=None)
+    seed(inventory, 57, sealed=False, color='Unrelated named colour')
+    with inventory.begin() as c:
+        c.execute(text("UPDATE filament_library SET color_hex='9F9F9F' WHERE id=1"))
+    source = opened_roll(inventory, sync, tray_id_name='unknown')
+    assert checklist(inventory)[0]['possible_opened_spool_ids'] == [56]
+    assert merge(inventory, source)['spool_id'] == 56
+
+
+def test_empty_opened_candidate_returns_to_active_when_loaded(inventory, sync):
+    seed(inventory, sealed=False)
+    with inventory.begin() as c:
+        c.execute(text("UPDATE spools SET status='empty',remaining_weight_g=0 WHERE id=56"))
+        c.execute(text('INSERT INTO spool_usage(spool_id,weight_used_g) VALUES(56,1000)'))
+    source = opened_roll(inventory, sync, remain=60)
+    assert checklist(inventory)[0]['possible_opened_spool_ids'] == [56]
+    merge(inventory, source)
+    assert rows(inventory, 'SELECT status,remaining_weight_g FROM spools WHERE id=56') == [('active', 600)]
+    assert rows(inventory, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(56, 1000)]
+
+
+def test_merge_without_reported_hex_keeps_received_hex(inventory, sync):
+    seed(inventory)
+    with inventory.begin() as c:
+        c.execute(text("UPDATE spools SET color_hex='AABBCC' WHERE id=56"))
+    source = opened_roll(inventory, sync, tray_color='00000000', remain=60)
+    merge(inventory, source)
+    assert rows(inventory, 'SELECT color_hex FROM spools WHERE id=56') == [('AABBCC',)]
+
+
+def test_retired_zero_percent_roll_can_be_confirmed(inventory, sync):
+    seed(inventory)
+    with inventory.begin() as c:
+        c.execute(text("UPDATE spools SET storage_location='Drawer A' WHERE id=56"))
+    source = opened_roll(inventory, sync, remain=0)
+    sync(report(tray_type='', tag_uid='', tray_uuid=''))
+    assert rows(inventory, f'SELECT status FROM spools WHERE id={source}') == [('empty',)]
+    merge(inventory, source)
+    assert rows(inventory, 'SELECT status,remaining_weight_g,location_slot FROM spools WHERE id=56') == [('empty', 0, None)]
+    assert rows(inventory, 'SELECT storage_location FROM spools WHERE id=56') == [('Drawer A',)]
+
+
+def test_merge_reloaded_roll_with_positive_balance_is_active(inventory, sync):
+    seed(inventory)
+    with inventory.begin() as c:
+        c.execute(text("UPDATE spools SET storage_location='Shelf A' WHERE id=56"))
+    source = opened_roll(inventory, sync, remain=0)
+    sync(report(tray_type='', tag_uid='', tray_uuid=''))
+    sync(report(remain=5))
+    merge(inventory, source)
+    assert rows(inventory, 'SELECT status,remaining_weight_g,location_printer_id,location_slot,storage_location '
+                           'FROM spools WHERE id=56') == [('active', 50, 1, 1, None)]
+    assert rows(inventory, 'SELECT assigned_spool_id FROM filament_slots') == [(56,)]
+
+
+@pytest.mark.parametrize('binding_state', ['durable', 'audit_only', 'archived_audit_only'])
+def test_undo_survives_binding_audit_retention(inventory, sync, binding_state, monkeypatch):
+    import asyncio
+    from datetime import datetime, timezone
+    from modules.system import routes_config
+    from modules.inventory.routes.rfid_onboarding import UndoBinding, undo_binding
+    seed(inventory)
+    with inventory.begin() as c:
+        c.execute(text("UPDATE spools SET storage_location='Receipt shelf',color_hex='112233',"
+                       "initial_weight_g=500,remaining_weight_g=500 WHERE id=56"))
+    sync()
+    [before] = checklist(inventory)
+    with inventory.begin() as c:
+        if binding_state != 'durable':
+            c.execute(text("DELETE FROM system_config WHERE key='inventory.rfid_binding.56'"))
+        if binding_state == 'archived_audit_only':
+            c.execute(text("UPDATE spools SET status='archived' WHERE id=56"))
+    class FutureClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2100, 1, 1, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(routes_config, 'datetime', FutureClock)
+    with Session(inventory) as db:
+        asyncio.run(routes_config.run_retention_cleanup({}, db))
+    assert not rows(inventory, "SELECT id FROM audit_logs WHERE action='inventory.rfid_bound'")
+    if binding_state == 'archived_audit_only':
+        assert checklist(inventory) == []
+        with inventory.begin() as c:
+            c.execute(text("UPDATE spools SET status='active' WHERE id=56"))
+    assert checklist(inventory)[0]['bound_event_id'] == before['bound_event_id']
+    sync(report(remain=60))
+    [after] = checklist(inventory)
+    assert after['bound_event_id'] == before['bound_event_id']
+    assert after['outcome'] == 'bound'
+    with Session(inventory) as db:
+        opened = undo_binding(56, UndoBinding(bound_event_id=before['bound_event_id']),
+                              dict(role='operator', group_id=1), db)['spool_id']
+    assert rows(inventory, 'SELECT color_hex,storage_location,remaining_weight_g FROM spools WHERE id=56') == [
+        ('112233', 'Receipt shelf', 500)]
+    assert rows(inventory, f'SELECT initial_weight_g,remaining_weight_g FROM spools WHERE id={opened}') == [(500, 300)]
+
+
+def test_support_bundle_omits_automatic_binding_and_sealed_stock(inventory, sync, monkeypatch):
+    import asyncio
+    import io
+    import zipfile
+    from modules.system import diagnostics, routes_admin
+
+    seed(inventory)
+    seed(inventory, 57)
+    with inventory.begin() as c:
+        c.execute(text("UPDATE spools SET storage_location='Private receipt shelf' WHERE id=56"))
+    sync()
+    assert rows(inventory, 'SELECT key FROM system_config ORDER BY key') == [
+        ('inventory.rfid_binding.56',), ('inventory.sealed.57',)]
+    monkeypatch.setattr(diagnostics, '_read_tail', lambda *_: [])
+    with Session(inventory) as db:
+        response = routes_admin.download_support_bundle({}, db)
+
+    async def collect():
+        return b''.join([chunk async for chunk in response.body_iterator])
+
+    with zipfile.ZipFile(io.BytesIO(asyncio.run(collect()))) as archive:
+        content = '\n'.join(archive.read(name).decode() for name in archive.namelist())
+    for private in (report()['tag_uid'], report()['tray_uuid'], 'Private receipt shelf',
+                    'inventory.rfid_binding.', 'inventory.sealed.'):
+        assert private not in content
+
+
+def test_recorded_sealed_candidate_survives_color_name_change(inventory, sync):
+    seed(inventory)
+    source = opened_roll(inventory, sync, remain=60)
+    with inventory.begin() as c:
+        c.execute(text("UPDATE spools SET color_name='Corrected name' WHERE id=56"))
+    assert checklist(inventory)[0]['possible_duplicate_spool_ids'] == [56]
+    assert merge(inventory, source)['spool_id'] == 56
+
+
+def test_undo_with_opened_match_keeps_operator_notes(inventory, sync):
+    from modules.inventory.routes.rfid_onboarding import UndoBinding, undo_binding
+    seed(inventory)
+    seed(inventory, 57, sealed=False)
+    with inventory.begin() as c:
+        c.execute(text("UPDATE spools SET notes='Operator note' WHERE id=57"))
+    sync()
+    [bound] = checklist(inventory)
+    with Session(inventory) as db:
+        result = undo_binding(56, UndoBinding(bound_event_id=bound['bound_event_id']),
+                              dict(role='operator', group_id=1), db)
+    assert result['possible_opened_spool_ids'] == [57]
+    assert rows(inventory, 'SELECT notes FROM spools WHERE tray_uuid IS NOT NULL') == [(None,)]
+    assert rows(inventory, 'SELECT notes FROM spools WHERE id=57') == [('Operator note',)]

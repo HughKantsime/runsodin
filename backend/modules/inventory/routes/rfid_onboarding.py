@@ -1,5 +1,7 @@
 """Durable, organization-scoped opened-roll checklist and sealed-stock correction."""
 import json
+import uuid
+from contextlib import contextmanager
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -9,10 +11,12 @@ from sqlalchemy.orm import Session
 from core.audit import log_audit
 from core.base import SpoolStatus
 from core.db import get_db
-from core.models import AuditLog
-from core.rbac import require_role, require_action, check_org_access, require_org_write, get_org_scope, should_filter_org, _get_org_filter
+from core.models import AuditLog, SystemConfig
+from core.rbac import require_role, require_action, check_org_access, require_org_write, check_org_write, get_org_scope, should_filter_org, _get_org_filter
 from core.material_identity import canonical_reported_material
-from modules.inventory.models import Spool
+from core.print_attempts import sqlalchemy_runner
+from core.filament_ledger import create_rfid_spool, restore_sealed_rfid_balance, transfer_rfid_balance
+from modules.inventory.models import Spool, SpoolUsage
 from modules.inventory import rfid_identity as rfid
 from modules.inventory.slot_assignments import lock_slot_graph, _involved_graph
 from modules.inventory.stock import break_seal
@@ -25,7 +29,7 @@ router = APIRouter(prefix='/spools', tags=['Spools'])
 def eligible_candidates(db, spool, details):
     ids = details.get('possible_duplicate_spool_ids', []) if details.get('possible_duplicate') else []
     filament = spool.filament
-    if not filament or (filament.brand or '').casefold() != 'bambu lab':
+    if not ids or not filament or (filament.brand or '').casefold() != 'bambu lab':
         return []
     return [row[0] for row in rfid.candidate_rows(db, spool.org_id)
             if row[0] in ids and row[0] != spool.id and row[2] == filament.name
@@ -33,35 +37,53 @@ def eligible_candidates(db, spool, details):
             and canonical_reported_material(row[3]) == canonical_reported_material(filament.material)]
 
 
+def eligible_opened(db, spool, details):
+    ids = details.get('possible_opened_spool_ids', [])
+    filament = spool.filament
+    if not ids or not filament or (filament.brand or '').casefold() != 'bambu lab':
+        return []
+    current = rfid.opened_matches(sqlalchemy_runner(db), spool.org_id, filament.name,
+        canonical_reported_material(filament.material), spool.color_name, spool.color_hex)
+    return [sid for sid in current if sid in ids and sid != spool.id]
+
+
 @router.get('/rfid-onboarding')
 def rfid_onboarding(org_id: int | None = None,
                     current_user=Depends(require_role('viewer', scope='read:spools')),
                     db: Session = Depends(get_db)):
     org = _get_org_filter(current_user, org_id) if org_id is not None else get_org_scope(current_user)
-    query = db.query(AuditLog, Spool).join(Spool, Spool.id == AuditLog.entity_id).filter(
-        AuditLog.entity_type == 'spool', Spool.status != SpoolStatus.ARCHIVED,
-        AuditLog.action.in_(['inventory.rfid_bound', 'inventory.rfid_created', 'inventory.rfid_identified', 'inventory.rfid_merged']))
+    query = rfid.review_records(db).filter(Spool.status != SpoolStatus.ARCHIVED)
     if should_filter_org(current_user, org):
         query = query.filter(Spool.org_id == org)
-    result = {}
-    for event, spool in query.order_by(AuditLog.id.desc()).all():
-        if spool.id in result:
+    result = []
+    for spool, event, saved, has_usage in query:
+        binding = rfid.current_binding(spool, saved, event)
+        if not binding and (not event or event.action == 'inventory.rfid_binding_undone'):
             continue
-        details = event.details or {}
-        result[spool.id] = dict(spool_id=spool.id, tray_uuid=spool.tray_uuid,
+        details = binding or event.details or {}
+        order = binding['bound_event_id'] if binding else event.id
+        item = dict(spool_id=spool.id, tray_uuid=spool.tray_uuid,
+            org_write_allowed=check_org_write(current_user, spool.org_id),
             color_name=spool.color_name, filament_name=spool.filament.name,
-            outcome=event.action.removeprefix('inventory.rfid_'),
-            printer_id=details.get('printer_id'), slot=details.get('slot'), found_at=event.timestamp,
+            outcome='bound' if binding else event.action.removeprefix('inventory.rfid_'),
+            printer_id=details.get('printer_id'), slot=details.get('slot'), found_at=binding['found_at'] if binding else event.timestamp,
             possible_duplicate=bool(details.get('possible_duplicate')), checked=True,
-            possible_duplicate_spool_ids=eligible_candidates(db, spool, details))
-    return list(reversed(result.values()))
+            possible_duplicate_spool_ids=eligible_candidates(db, spool, details),
+            possible_opened_spool_ids=eligible_opened(db, spool, details),
+            bound_event_id=binding['bound_event_id'] if binding and not has_usage else None)
+        result.append((order, item))
+    return [item for _, item in sorted(result, key=lambda entry: entry[0])]
 
 
 class MergeRoll(BaseModel):
     sealed_spool_id: int = Field(gt=0)
 
 
-def reference_reason(db, spool, *, sealed_record=False):
+class UndoBinding(BaseModel):
+    bound_event_id: int = Field(gt=0)
+
+
+def reference_reason(db, spool, *, sealed_record=False, allow_departure=False):
     """The first usage, ledger or other history reference, or None.
 
     A sealed merge target keeps its own purchase link: for it, its creation and
@@ -75,13 +97,29 @@ def reference_reason(db, spool, *, sealed_record=False):
         UNION ALL SELECT 'queued notifications' FROM quiet_hours_deferred_deliveries WHERE spool_id=:id
         UNION ALL SELECT 'pending consumption delivery' FROM filament_delivery_outbox WHERE spool_id=:id
         UNION ALL SELECT 'inventory repairs' FROM inventory_repairs WHERE spool_id=:id
+            AND (:departure=0 OR action NOT IN ('telemetry.relocate','telemetry.retire'))
         UNION ALL SELECT 'costing history' FROM filament_cost_events
             WHERE spool_uid=(SELECT economic_uid FROM spools WHERE id=:id)
         UNION ALL SELECT 'purchase evidence' FROM spool_purchase_evidence
             WHERE :purchase=1 AND spool_uid=(SELECT economic_uid FROM spools WHERE id=:id)
-        LIMIT 1'''), {'id': spool.id, 'purchase': int(not sealed_record)}).first()
+        LIMIT 1'''), {'id': spool.id, 'purchase': int(not sealed_record), 'departure': int(allow_departure)}).first()
     if references:
         return references[0]
+    reason = captured_print_reason(db, spool)
+    if reason:
+        return reason
+    if spool.spoolman_spool_id is not None:
+        return 'Spoolman link'
+    creation = (['create', 'spool.purchase_evidence_updated', 'inventory.spool_sealed', 'inventory.spool_unsealed'] if sealed_record
+                else ['inventory.rfid_created', 'inventory.rfid_identified'])
+    if allow_departure:
+        creation.extend(('telemetry.relocate', 'telemetry.retire'))  # Taking the roll back out is part of onboarding.
+    event = db.query(AuditLog.id).filter(AuditLog.entity_type == 'spool', AuditLog.entity_id == spool.id,
+        ~AuditLog.action.in_(creation)).first()
+    return 'other inventory history' if event else None
+
+
+def captured_print_reason(db, spool):
     # A captured running/finished print is a reference even before deduction.
     uid = db.execute(text('SELECT economic_uid FROM spools WHERE id=:id'), {'id': spool.id}).scalar_one()
     def mentions(value):
@@ -97,13 +135,7 @@ def reference_reason(db, spool, *, sealed_record=False):
             return 'an unreadable print snapshot; resolve it before merging'
         if mentions(snapshot):
             return 'a captured print reference'
-    if spool.spoolman_spool_id is not None:
-        return 'Spoolman link'
-    creation = (['create', 'spool.purchase_evidence_updated', 'inventory.spool_sealed', 'inventory.spool_unsealed'] if sealed_record
-                else ['inventory.rfid_created', 'inventory.rfid_identified'])
-    event = db.query(AuditLog.id).filter(AuditLog.entity_type == 'spool', AuditLog.entity_id == spool.id,
-        ~AuditLog.action.in_(creation)).first()
-    return 'other inventory history' if event else None
+    return None
 
 
 def later_sealed_refusal(db, source, target):
@@ -146,8 +178,15 @@ def later_sealed_refusal(db, source, target):
 def merge_rfid_roll(spool_id: int, body: MergeRoll,
                     current_user=Depends(require_action('spools.edit', scope='write:spools')),
                     db: Session = Depends(get_db)):
-    try:
+    with correction_transaction(db):
         return _merge(db, current_user, spool_id, body.sealed_spool_id)
+
+
+@contextmanager
+def correction_transaction(db):
+    try:
+        yield
+        db.commit()
     except OperationalError as exc:
         db.rollback()
         if getattr(exc.orig, 'sqlstate', None) == '55P03' or getattr(exc.orig, 'sqlite_errorcode', None) in (5, 6, 517):
@@ -158,54 +197,67 @@ def merge_rfid_roll(spool_id: int, body: MergeRoll,
         raise
 
 
-def _merge(db, user, source_id, target_id):
+def locked_spools(db, user, *ids):
     lock_slot_graph(db)  # SQLite writer boundary before reading; PostgreSQL graph below.
-    source, target = db.get(Spool, source_id), db.get(Spool, target_id)
-    if not source or not target or not all(check_org_access(user, s.org_id) for s in (source, target)):
+    spools = [db.get(Spool, sid) for sid in ids]
+    if not all(s and check_org_access(user, s.org_id) for s in spools):
         raise HTTPException(404, 'Spool not found')
-    for spool in (source, target):
+    for spool in spools:
         require_org_write(user, spool.org_id, "spool")
-    before = (_involved_graph(db, spool_id=source_id), _involved_graph(db, spool_id=target_id))
+    before = [_involved_graph(db, spool_id=sid) for sid in ids]
     printer_ids = sorted({p for graph in before for p in graph[0]})
     slot_ids = sorted({s[0] for graph in before for s in graph[1]})
     # Same global lock order as AMS: printers, slots, spools, each in id order.
-    for model, ids in ((Printer, printer_ids), (FilamentSlot, slot_ids), (Spool, sorted({source_id, target_id}))):
-        db.query(model).filter(model.id.in_(ids)).order_by(model.id).populate_existing().with_for_update(nowait=True).all()
-    if before != (_involved_graph(db, spool_id=source_id), _involved_graph(db, spool_id=target_id)):
+    for model, row_ids in ((Printer, printer_ids), (FilamentSlot, slot_ids), (Spool, sorted(ids))):
+        db.query(model).filter(model.id.in_(row_ids)).order_by(model.id).populate_existing().with_for_update(nowait=True).all()
+    if before != [_involved_graph(db, spool_id=sid) for sid in ids]:
         raise HTTPException(409, 'Spool assignments changed; retry')
-    for spool in (source, target):
+    for spool in spools:
         require_org_write(user, spool.org_id, "spool")
-    if source.org_id != target.org_id:
+    if len({s.org_id for s in spools}) != 1:
         raise HTTPException(409, 'Spools must belong to the same organization')
     for printer in db.query(Printer).filter(Printer.id.in_(printer_ids)).all():
-        if printer.org_id != source.org_id or not check_org_access(user, printer.org_id):
+        if printer.org_id != spools[0].org_id or not check_org_access(user, printer.org_id):
             raise HTTPException(409, 'Printer organization differs')
         ensure_local_filament_management(printer.id)
+    return spools
+
+
+def _merge(db, user, source_id, target_id):
+    source, target = locked_spools(db, user, source_id, target_id)
     event = db.query(AuditLog).filter_by(entity_type='spool', entity_id=source_id,
         action='inventory.rfid_created').order_by(AuditLog.id).first()
     if source.status == SpoolStatus.ARCHIVED or not (source.tray_uuid or source.rfid_tag) or not event:
         raise HTTPException(409, 'Source is no longer an auto-created RFID spool')
-    later = target_id not in eligible_candidates(db, source, event.details or {})
+    details = event.details or {}
+    opened = target_id in eligible_opened(db, source, details)
+    later = not opened and target_id not in eligible_candidates(db, source, details)
     if later:
         refusal = later_sealed_refusal(db, source, target)
         if refusal:
             raise HTTPException(409, refusal)
-    reason = reference_reason(db, source)
+    reason = reference_reason(db, source, allow_departure=bool(
+        details.get('possible_sealed_spool_ids') or details.get('possible_opened_spool_ids')))
     if reason:
         raise HTTPException(409, 'Cannot merge: source has ' + reason)
-    slots = db.query(FilamentSlot).filter_by(assigned_spool_id=source_id).all()
-    if len(slots) > 1 or (slots and (source.location_printer_id, source.location_slot) != (slots[0].printer_id, slots[0].slot_number)):
-        raise HTTPException(409, 'Source spool assignment is inconsistent')
-    if not slots and (source.location_printer_id is not None or source.location_slot is not None):
-        raise HTTPException(409, 'Source spool assignment is inconsistent')
-    fields = ('tray_uuid', 'rfid_tag', 'color_hex', 'location_printer_id', 'location_slot',
-              'storage_location')
-    from core.filament_ledger import transfer_rfid_balance
-    from core.print_attempts import sqlalchemy_runner
+    slots = assigned_slots(db, source)
+    if opened:
+        for previous in assigned_slots(db, target):
+            previous.assigned_spool_id = None
+            previous.spool_confirmed = False
+    fields = ('tray_uuid', 'rfid_tag', 'location_printer_id', 'location_slot')
     db.flush()
     transfer_rfid_balance(sqlalchemy_runner(db), source_id, target_id)
     db.expire(target, ['remaining_weight_g', 'remaining_measured_at',
                        'remaining_measured_g', 'remaining_measured_printer_id'])
+    target.color_hex = source.color_hex or target.color_hex
+    target.status = source.status
+    if slots:
+        target.storage_location = None
+        if (target.remaining_weight_g or 0) > 0:
+            target.status = SpoolStatus.ACTIVE
+    elif source.storage_location:
+        target.storage_location = source.storage_location
     values = {key: getattr(source, key) for key in fields}
     source.tray_uuid = source.rfid_tag = None
     source.location_printer_id = source.location_slot = source.storage_location = None
@@ -220,6 +272,70 @@ def _merge(db, user, source_id, target_id):
     log_audit(db, 'inventory.rfid_merged', 'spool', target_id,
               dict(spool_id=target_id, source_spool_id=source_id, tray_uuid=target.tray_uuid,
                    printer_id=target.location_printer_id, slot=target.location_slot,
-                   basis='later_sealed_record' if later else 'possible_duplicate'))
-    db.commit()
+                   basis='opened_record' if opened else 'later_sealed_record' if later else 'possible_duplicate'))
     return dict(spool_id=target_id, archived_spool_id=source_id)
+
+
+def assigned_slots(db, source):
+    slots = db.query(FilamentSlot).filter_by(assigned_spool_id=source.id).all()
+    if len(slots) > 1 or (slots and (source.location_printer_id, source.location_slot) != (slots[0].printer_id, slots[0].slot_number)):
+        raise HTTPException(409, 'Source spool assignment is inconsistent')
+    if not slots and (source.location_printer_id is not None or source.location_slot is not None):
+        raise HTTPException(409, 'Source spool assignment is inconsistent')
+    return slots
+
+
+@router.post('/rfid-onboarding/{spool_id}/undo-binding', dependencies=[Depends(require_role('operator', scope='write:spools'))])
+def undo_binding(spool_id: int, body: UndoBinding,
+                 current_user=Depends(require_action('spools.edit', scope='write:spools')),
+                 db: Session = Depends(get_db)):
+    from .stock import _set_spool_seal
+    with correction_transaction(db):
+        (source,) = locked_spools(db, current_user, spool_id)
+        saved = db.get(SystemConfig, rfid.BINDING_PREFIX + str(spool_id))
+        event = db.query(AuditLog).filter_by(entity_type='spool', entity_id=spool_id).filter(
+            AuditLog.action.in_(rfid.IDENTITY_ACTIONS)).order_by(AuditLog.id.desc()).first()
+        details = rfid.current_binding(source, saved.value if saved else None, event)
+        if not details or details['bound_event_id'] != body.bound_event_id or source.status == SpoolStatus.ARCHIVED:
+            raise HTTPException(409, 'The tag assignment has changed. Refresh the spool.')
+        shelf = details['sealed_before']
+        if db.query(SpoolUsage.id).filter_by(spool_id=spool_id).first():
+            raise HTTPException(409, 'This spool already has recorded usage.')
+        reason = captured_print_reason(db, source)
+        if reason:
+            raise HTTPException(409, 'Cannot move this tag: ' + reason)
+        slots = assigned_slots(db, source)
+        tag, tray = source.rfid_tag, source.tray_uuid
+        printer, slot, storage = source.location_printer_id, source.location_slot, source.storage_location
+        if saved:
+            db.delete(saved)
+        source.rfid_tag = source.tray_uuid = source.location_printer_id = source.location_slot = None
+        db.flush()
+        run = sqlalchemy_runner(db)
+        new_id = create_rfid_spool(run, filament_id=source.filament_id, org_id=source.org_id,
+            qr_code='SPL-' + uuid.uuid4().hex[:8].upper(), tag=tag, tray_uuid=tray,
+            color_name=details['reported_color_name'], color_hex=details['reported_color_hex'])
+        opened = db.get(Spool, new_id)
+        opened.initial_weight_g = source.initial_weight_g
+        db.flush()
+        transfer_rfid_balance(run, source.id, new_id)
+        opened.location_printer_id, opened.location_slot, opened.storage_location = printer, slot, storage
+        opened.status = source.status
+        for assigned in slots:
+            assigned.assigned_spool_id = new_id
+        source.status = SpoolStatus.ACTIVE
+        restore_sealed_rfid_balance(run, source.id, shelf)
+        db.expire(source, ['remaining_weight_g', 'remaining_measured_at',
+                           'remaining_measured_g', 'remaining_measured_printer_id'])
+        source.color_hex, source.storage_location = shelf['color_hex'], shelf['storage_location']
+        db.flush()
+        _set_spool_seal(db, current_user, spool_id, True, commit=False)
+        db.flush()
+        matches = rfid.opened_matches(run, opened.org_id, opened.filament.name,
+            canonical_reported_material(opened.filament.material), opened.color_name, opened.color_hex)
+        result = dict(spool_id=new_id, restored_spool_id=spool_id, tray_uuid=tray, printer_id=printer, slot=slot)
+        if matches:
+            result['possible_opened_spool_ids'] = matches
+        log_audit(db, 'inventory.rfid_created', 'spool', new_id, result)
+        log_audit(db, 'inventory.rfid_binding_undone', 'spool', spool_id, dict(opened_spool_id=new_id))
+        return result

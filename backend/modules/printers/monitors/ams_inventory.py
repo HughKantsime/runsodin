@@ -175,7 +175,8 @@ def sync_ams_inventory(conn, printer_id, units, *, h3c=False):
     for number, tray in identified:
         if not tray.get('tray_type') or destinations.get(number) is not None or not (tray['tag_uid'] or tray['tray_uuid']):
             continue
-        candidates, possible = rfid.choose_candidates(before[4], tray, used_candidates)
+        candidates, review = rfid.decide_unknown(qmark_runner(conn), org, before[4], tray, used_candidates,
+            *printer_model, remaining_percent(tray.get('remain')))
         if candidates:
             spool_id = candidates[0]
             used_candidates.add(spool_id)
@@ -188,7 +189,7 @@ def sync_ams_inventory(conn, printer_id, units, *, h3c=False):
             spools[spool_id] = _rows(conn, 'spools', {spool_id}, _SPOOL_COLUMNS)[0]
             action = 'inventory.rfid_created'
         destinations[number] = spool_id
-        rfid.raw_audit(conn, action, rfid.audit_details(spool_id, tray, printer_id, number, candidates, possible))
+        rfid.raw_audit(conn, action, rfid.audit_details(spool_id, tray, printer_id, number, candidates) | review)
     from core.interfaces.inventory_moves import inventory_moves
     moves = inventory_moves()
     from core.tray_identity import advance, observe

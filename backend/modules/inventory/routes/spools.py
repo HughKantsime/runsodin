@@ -29,7 +29,7 @@ from core.rbac import (
 )
 from core.responses import build_next_actions, next_action
 from core.base import SpoolStatus
-from modules.inventory.stock import break_seal, read_spool_seal, spools_with_seals
+from modules.inventory.stock import break_seal, read_spool_seal, spool_color_hex, spools_with_seals
 from modules.inventory.models import Spool
 from modules.inventory.services import OTHER_ORG_SPOOL, spoolman_link_conflicts, visible_spoolman_link_conflicts  # noqa: F401
 from modules.printers.models import FilamentSlot, Printer
@@ -132,7 +132,7 @@ def list_spools(
             "filament_brand": s.filament.brand if s.filament else None,
             "filament_name": s.filament.name if s.filament else None,
             "filament_material": s.filament.material if s.filament else None,
-            "filament_color_hex": s.color_hex or (s.filament.color_hex if s.filament and not s.color_name else None),
+            "filament_color_hex": spool_color_hex(s.color_hex, s.color_name, s.filament.color_hex if s.filament else None),
             "pa_profile": s.pa_profile,
             "low_stock_threshold_g": s.low_stock_threshold_g,
             "spoolman_spool_id": s.spoolman_spool_id,
@@ -325,7 +325,7 @@ def get_spool(spool_id: int, current_user: dict = Depends(require_role("viewer",
         "filament_brand": spool.filament.brand if spool.filament else None,
         "filament_name": spool.filament.name if spool.filament else None,
         "filament_material": spool.filament.material if spool.filament else None,
-        "filament_color_hex": spool.color_hex or (spool.filament.color_hex if spool.filament and not spool.color_name else None),
+        "filament_color_hex": spool_color_hex(spool.color_hex, spool.color_name, spool.filament.color_hex if spool.filament else None),
         "usage_history": [
             {
                 "id": u.id,

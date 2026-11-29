@@ -244,7 +244,9 @@ async def run_retention_cleanup(current_user: dict = Depends(require_superadmin(
 
         if config["audit_logs_days"] > 0:
             from core.audit_retention import retain
+            from core.interfaces.rfid_identity import rfid_identity
             cutoff = now - timedelta(days=config["audit_logs_days"])
+            rfid_identity().preserve_legacy_bindings(db)
             deleted["audit_logs"] = retain(db, expired("timestamp"), cutoff)
 
         if config["alert_history_days"] > 0:

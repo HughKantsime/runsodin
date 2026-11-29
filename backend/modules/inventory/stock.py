@@ -66,6 +66,10 @@ def read_spool_seal(spool, flag, assigned, used):
         assigned, used, spool.initial_weight_g, spool.remaining_weight_g, spool.color_name) is None
 
 
+def spool_color_hex(hex_value, color_name, library_hex):
+    return hex_value or (library_hex if not color_name else None)
+
+
 def stock_identity(material, color):
     return (str(material or 'UNKNOWN').strip().upper(),
             str(color or 'UNKNOWN').strip().lstrip('#').upper())
