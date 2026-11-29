@@ -33,6 +33,11 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- New uploads with a P2S, H3C, H2C, H2D Pro, or H2S suffix now group with other versions of the same model.
+- Add Printer now fills in the H3C bed size as 330 × 320 mm.
+- Add Printer now tells you when a Bambu printer can use its built-in camera and when to enter a camera address.
+- ODIN now recognizes Bambu print files that identify the H3C as either H3C or N10.
+
 - Bambu printers, including the H3C, now show Bambu’s description when available and open the troubleshooting page for their model.
 - Shared spool cards now explain who can edit or archive the spool when those actions are unavailable.
 - Rack positions now show externally fed filament and explain why O.D.I.N. cannot send a job to that position yet.

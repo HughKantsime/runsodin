@@ -108,6 +108,14 @@ _NONMEASURING = NOT_SUPPORTED(
     'B158 requirement 2 and test_spool_rfid_identity: A1 reported 100% on a roll measured at 22%.'
 )
 
+# RTSPS confirmed on P2S (2026-11-02) and H3C (2026-11-22). P1S and A1
+# chamber streams confirmed 2026-10-26; P1P and A1 Mini use the documented
+# OpenBambuAPI / ha-bambulab chamber protocol.
+_CAMERAS = _by_model(('rtsps', ('X1C', 'X1E', 'H2D', 'P2S', 'H3C')), ('chamber', _CHAMBER),
+                     (UNVERIFIED(None), ('X1', 'H2D Pro', 'H2S', 'H2C')))
+
+_FILE_MODELS = ('X1C', 'X1', 'X1E', 'P1P', 'P1S', 'P2S', 'A1 Mini', 'A1', 'H2D', 'H2D Pro', 'H2S', 'H2C', 'H3C')
+
 BAMBU_MODEL_COVERAGE = {
     # ID, OTA product spellings, canonical compatibility key, HMS serial prefix.
     'identity': {
@@ -134,11 +142,7 @@ BAMBU_MODEL_COVERAGE = {
                                 (None, _STANDARD_SLICE + _FIXED_DUAL)),
     'ams_weight': _by_model((True, ('X1C', 'X1', 'X1E', 'H2D', 'P2S')), (_NONMEASURING, ('A1',)),
                             (UNVERIFIED(False), ('P1P', 'P1S', 'A1 Mini', 'H3C', 'H2D Pro', 'H2S', 'H2C'))),
-    # RTSPS confirmed on P2S (2026-11-02) and H3C (2026-11-22). P1S and A1
-    # chamber streams confirmed 2026-10-26; P1P and A1 Mini use the documented
-    # OpenBambuAPI / ha-bambulab chamber protocol.
-    'camera': _by_model(('rtsps', ('X1C', 'X1E', 'H2D', 'P2S', 'H3C')), ('chamber', _CHAMBER),
-                        (UNVERIFIED(None), ('X1', 'H2D Pro', 'H2S', 'H2C'))),
+    'camera': _CAMERAS,
     # Chamber models and H3C normalize machine IDs and OTA spellings. Other
     # RTSPS models require these exact stored strings (including the Combo).
     'camera_inputs': _by_model(('normalized', _CHAMBER + ('H3C',)),
@@ -160,10 +164,8 @@ BAMBU_MODEL_COVERAGE = {
     'file_bed': _by_model(((256, 256), ('X1C', 'X1', 'X1E', 'P1P', 'P1S', 'A1')),
                           ((180, 180), ('A1 Mini',)), ((320, 320), _FIXED_DUAL),
                           (UNVERIFIED(None), ('P2S', 'H3C', 'H2C', 'H2S'))),
-    'file_api_exact': _by_model((True, _STANDARD_SLICE + _FIXED_DUAL + ('H2C',)), (UNVERIFIED(False), ('H3C',))),
-    # Stripping the friendly model suffix when grouping uploads by filename.
-    'variant_suffix': _by_model((True, ('X1C', 'X1', 'X1E', 'P1P', 'P1S', 'A1 Mini', 'A1', 'H2D')),
-                                (UNVERIFIED(False), ('P2S', 'H3C', 'H2C', 'H2D Pro', 'H2S'))),
+    'file_api_exact': dict.fromkeys(_FILE_MODELS, True),
+    'variant_suffix': dict.fromkeys(_FILE_MODELS, True),
     # Additional substring markers independent of exact canonical identity.
     # Three obsolete ids and the generic vendor marker have no identified model.
     'file_markers': {
@@ -180,9 +182,9 @@ BAMBU_MODEL_COVERAGE = {
         'H2D Pro': (9, 'H2D Pro', 4), 'H2S': (10, 'H2S', 4), 'H2C': (11, 'H2C', 4), 'H3C': (12, 'H3C', 9),
     },
     'modal_bed': _by_model(((256, 256), _BED_256), ((180, 180), ('A1 Mini',)), ((350, 320), _FIXED_DUAL),
-                           ((330, 320), ('H2C',)), ((340, 320), ('H2S',)), (UNVERIFIED(None), ('H3C',))),
-    'camera_hint': _by_model(('chamber', _CHAMBER), ('automatic', ('X1C', 'X1', 'X1E', 'H2D', 'H2D Pro', 'H3C')),
-                             ('manual', ('P2S', 'H2S', 'H2C'))),
+                           ((330, 320), ('H2C', 'H3C')), ((340, 320), ('H2S',))),
+    'camera_hint': {model: {'rtsps': 'automatic', 'chamber': 'chamber'}.get(transport, 'manual')
+                    for model, transport in _CAMERAS.items()},
     'maintenance_filter': _by_model(('X1', ('X1C', 'X1', 'X1E')), ('P1S', ('P1S',)), ('A1', ('A1', 'A1 Mini')),
                                     (None, ('P1P', 'P2S', 'H2D', 'H2D Pro', 'H2S', 'H2C', 'H3C'))),
 }

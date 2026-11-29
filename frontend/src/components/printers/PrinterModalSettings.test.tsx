@@ -38,7 +38,7 @@ it.each([
  ['bambu', 'P2S', true], ['moonraker', 'Klipper', true],
 ])('omits an empty camera URL on save for %s %s with enabled=%s', (api_type, model, camera_enabled) => {
  const submit = modal({ api_type, model, camera_url: null, camera_enabled })
- if (model === 'H3C') expect(screen.getByText('Leave blank to auto-detect built-in camera.')).toBeInTheDocument()
+ if (model === 'H3C') expect(screen.getByText('Leave blank to use the printer’s built-in camera.')).toBeInTheDocument()
  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
  expect(submit).toHaveBeenCalledOnce()
  expect(submit.mock.calls[0][0]).not.toHaveProperty('camera_url')
@@ -46,7 +46,7 @@ it.each([
 })
 it.each(['', 'http://192.0.2.2/snapshot'])('saves an explicit camera replacement or removal %s', value => {
  const submit = modal({ camera_url: 'rtsp://synthetic:***@192.0.2.1/live' })
- fireEvent.change(screen.getByPlaceholderText('e.g. http://192.168.1.50:8080/?action=stream'), { target: { value } })
+ fireEvent.change(screen.getByPlaceholderText('e.g. rtsp://192.168.1.50/live'), { target: { value } })
  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
  expect(submit.mock.calls[0][0].camera_url).toBe(value || null)
 })
@@ -54,7 +54,7 @@ it('blocks changed redacted camera input without echoing it and resets on printe
  const submit = vi.fn()
  const props = { isOpen: true, onClose: vi.fn(), onSubmit: submit }
  const view = render(<PrinterModal {...props} printer={{ ...printer, camera_url: 'rtsp://synthetic:***@192.0.2.1/live' }} />)
- fireEvent.change(screen.getByPlaceholderText('e.g. http://192.168.1.50:8080/?action=stream'), { target: { value: 'rtsp://synthetic:***@192.0.2.2/changed' } })
+ fireEvent.change(screen.getByPlaceholderText('e.g. rtsp://192.168.1.50/live'), { target: { value: 'rtsp://synthetic:***@192.0.2.2/changed' } })
  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
  expect(submit).not.toHaveBeenCalled()
  expect(screen.getByRole('alert')).toHaveTextContent('Enter a complete replacement camera URL or clear the field.')
@@ -81,7 +81,7 @@ it('accepts Anycubic LAN with IP only and omits credentials left from another pr
 })
 it.each(['P1P', 'P1S', 'A1', 'A1 Mini'])('preserves the auto camera when saving %s', model => {
  const submit = modal({ model, camera_source: 'auto', camera_url: 'bambu-chamber://auto' })
- expect(screen.getByPlaceholderText('e.g. http://192.168.1.50:8080/?action=stream')).toHaveValue('')
+ expect(screen.getByPlaceholderText('e.g. rtsp://192.168.1.50/live')).toHaveValue('')
  expect(screen.getByText(/1 frame every 2 seconds/)).toHaveTextContent("one of the printer's two camera connections")
  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
  expect(submit).toHaveBeenCalledOnce()
@@ -89,7 +89,7 @@ it.each(['P1P', 'P1S', 'A1', 'A1 Mini'])('preserves the auto camera when saving 
 })
 it('allows an external camera to override the automatic chamber camera', () => {
  const submit = modal({ camera_source: 'auto', camera_url: 'bambu-chamber://auto' })
- fireEvent.change(screen.getByPlaceholderText('e.g. http://192.168.1.50:8080/?action=stream'), { target: { value: 'rtsp://192.0.2.2/live' } })
+ fireEvent.change(screen.getByPlaceholderText('e.g. rtsp://192.168.1.50/live'), { target: { value: 'rtsp://192.0.2.2/live' } })
  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
  expect(submit.mock.calls[0][0].camera_url).toBe('rtsp://192.0.2.2/live')
 })

@@ -322,9 +322,14 @@ def test_lookup_known_bed_no_match():
     assert result == (None, None)
 
 
-def test_3mf_safety_facts_preserve_exact_sources_without_defaults():
+@pytest.mark.parametrize('key,machine', [
+    ('printer_model', 'Bambu Lab X1 Carbon'),
+    ('printer_model', 'H3C'),
+    ('printer_model_id', 'N10'),
+])
+def test_3mf_safety_facts_preserve_exact_sources_without_defaults(key, machine):
     project = {
-        "printer_model": "Bambu Lab X1 Carbon",
+        key: machine,
         "nozzle_diameter": ["0.4"],
         "filament_type": ["PLA"],
     }
@@ -334,7 +339,7 @@ def test_3mf_safety_facts_preserve_exact_sources_without_defaults():
         facts = result["safety_facts"]
         assert result["compatible_api_types"] == "bambu"
         assert facts["api_types"]["source_member"] == "Metadata/project_settings.config"
-        assert facts["api_types"]["source_key"] == "printer_model"
+        assert facts["api_types"]["source_key"] == key
         assert facts["nozzle"]["value"] == 0.4
         assert facts["materials"]["value"] == ["PLA"]
         assert facts["bed"]["present"] is False

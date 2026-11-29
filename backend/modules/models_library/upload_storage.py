@@ -9,7 +9,9 @@ from typing import Optional
 from fastapi import HTTPException
 from sqlalchemy import text
 from core.api_token_policy import parse_token_scopes, token_scope_granted
+from core.display_names import filename_stem
 from core.model_preview_access import accessible_preview_file
+from core.printer_identity import BAMBU_VARIANT_SUFFIXES
 from core.rbac import require_role
 
 
@@ -80,20 +82,27 @@ def _visible_upload_duplicate(db, file_hash, principal):
 
 
 def _own_upload_model(db, normalized_name, raw_name, org_id):
-    rows = db.execute(text(
-        "SELECT m.id FROM models m WHERE (m.name=:name OR m.name=:raw) "
+    from core.print_file_binding import job_file_id, target_printer
+    from core.controlled_parts import policies
+    candidates = text(
+        "SELECT m.id FROM models m WHERE m.name=:name "
         "AND (m.org_id=:org OR (m.org_id IS NULL AND :org IS NULL)) "
         "AND NOT EXISTS (SELECT 1 FROM education_submissions s WHERE s.model_id=m.id) "
         "AND NOT EXISTS (SELECT 1 FROM print_files p WHERE (p.model_id=m.id OR p.id=m.print_file_id) "
         "AND (EXISTS (SELECT 1 FROM education_submissions s WHERE s.print_file_id=p.id) "
         "OR EXISTS (SELECT 1 FROM education_upload_operations o WHERE o.final_path=p.stored_path AND o.final_path IS NOT NULL))) "
-        "ORDER BY m.id LIMIT 2"
-    ), {"name": normalized_name, "raw": raw_name, "org": org_id}).fetchall()
-    from core.print_file_binding import job_file_id, target_printer
-    from core.controlled_parts import policies
-    rows = [row for row in rows if target_printer(db, job_file_id(db, row[0])) is None and not policies(db, 'model', row[0])]
-    # An ambiguous namespace requires a new model, not an arbitrary attachment.
-    return rows[0] if len(rows) == 1 else None
+    )
+    # An upload may already belong to a raw-name model from before suffix normalization.
+    for name in dict.fromkeys((raw_name, normalized_name)):
+        matches = []
+        for row in db.execute(candidates, {"name": name, "org": org_id}):
+            if target_printer(db, job_file_id(db, row.id)) is None and not policies(db, 'model', row.id):
+                matches.append(row)
+                if len(matches) == 2:
+                    break
+        if len(matches) == 1:
+            return matches[0]
+    return None
 
 
 def print_file_storage_root():
@@ -111,20 +120,18 @@ def _new_upload_path(file_id, filename):
     return path
 
 
+# Preserve compact suffixes such as "A1Mini" and "KobraS1".
+_SUFFIX_NAMES = '|'.join(
+    re.escape(model).replace(r'\ ', r'\s*')
+    for model in sorted((*BAMBU_VARIANT_SUFFIXES, 'Kobra S1'), key=len, reverse=True)
+)
+_MODEL_SUFFIX = re.compile(rf'\s*[(\[_-]\s*(?:{_SUFFIX_NAMES})\s*[)\]]?\s*$', re.IGNORECASE)
+
 
 def _normalize_model_name(name: str) -> str:
     """Strip printer model suffixes for variant matching."""
-    # Patterns: " (X1C)", " (H2D)", "_P1S", " - A1", etc.
-    patterns = [
-        r'\s*[\(\[\-_]\s*(X1C?|X1E|H2D|P1[SP]|A1(\s*Mini)?|Kobra\s*S1)\s*[\)\]]?\s*$',
-    ]
-    from core.display_names import filename_stem
-    result = filename_stem(name)
-    for p in patterns:
-        result = re.sub(p, '', result, flags=re.IGNORECASE)
-    return result.strip()
-
-
+    stem = filename_stem(name)
+    return _MODEL_SUFFIX.sub('', stem).strip() or stem
 
 
 def _studio_print_notes(note: Optional[str], profile_metadata: Optional[dict]) -> Optional[str]:
