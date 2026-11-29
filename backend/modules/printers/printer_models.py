@@ -132,8 +132,8 @@ BAMBU_MODEL_COVERAGE = {
     'nozzles': _by_model((1, _SINGLE), (2, ('H2D', 'H2D Pro', 'H2C'))),
     'rack_positions': _by_model((range(1, 10), ('H3C',)), (UNVERIFIED(None), ('H2C',)),
                                 (None, _STANDARD_SLICE + _FIXED_DUAL)),
-    'ams_weight': _by_model((True, ('X1C', 'X1', 'X1E', 'H2D', 'P2S')), (_NONMEASURING, ('P1P', 'P1S', 'A1', 'A1 Mini')),
-                            (UNVERIFIED(False), ('H3C', 'H2D Pro', 'H2S', 'H2C'))),
+    'ams_weight': _by_model((True, ('X1C', 'X1', 'X1E', 'H2D', 'P2S')), (_NONMEASURING, ('A1',)),
+                            (UNVERIFIED(False), ('P1P', 'P1S', 'A1 Mini', 'H3C', 'H2D Pro', 'H2S', 'H2C'))),
     # RTSPS confirmed on P2S (2026-11-02) and H3C (2026-11-22). P1S and A1
     # chamber streams confirmed 2026-10-26; P1P and A1 Mini use the documented
     # OpenBambuAPI / ha-bambulab chamber protocol.
@@ -161,6 +161,9 @@ BAMBU_MODEL_COVERAGE = {
                           ((180, 180), ('A1 Mini',)), ((320, 320), _FIXED_DUAL),
                           (UNVERIFIED(None), ('P2S', 'H3C', 'H2C', 'H2S'))),
     'file_api_exact': _by_model((True, _STANDARD_SLICE + _FIXED_DUAL + ('H2C',)), (UNVERIFIED(False), ('H3C',))),
+    # Stripping the friendly model suffix when grouping uploads by filename.
+    'variant_suffix': _by_model((True, ('X1C', 'X1', 'X1E', 'P1P', 'P1S', 'A1 Mini', 'A1', 'H2D')),
+                                (UNVERIFIED(False), ('P2S', 'H3C', 'H2C', 'H2D Pro', 'H2S'))),
     # Additional substring markers independent of exact canonical identity.
     # Three obsolete ids and the generic vendor marker have no identified model.
     'file_markers': {

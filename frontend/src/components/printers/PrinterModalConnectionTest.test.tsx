@@ -251,6 +251,25 @@ it.each(coverage)('matches the declared Add Printer options and defaults for $mo
   expect(screen.getByText(hints[row.hint as keyof typeof hints])).toBeInTheDocument()
 })
 
+it('preserves the original Bambu menu and model defaults independently of the shared fixture', () => {
+  expect(coverage.map(({ model, code, label, slots, bed, hint, dual, rack }) =>
+    [model, code, label, slots, bed, hint, dual, rack])).toEqual([
+    ['X1C', 'BL-P001', 'X1 Carbon', 4, [256, 256], 'automatic', false, false],
+    ['X1E', 'C13', 'X1E', 4, [256, 256], 'automatic', false, false],
+    ['X1', 'BL-P002', 'X1', 4, [256, 256], 'automatic', false, false],
+    ['P1S', 'C12', 'P1S', 4, [256, 256], 'chamber', false, false],
+    ['P1P', 'C11', 'P1P', 1, [256, 256], 'chamber', false, false],
+    ['P2S', 'N7', 'P2S', 4, [256, 256], 'manual', false, false],
+    ['A1', 'N2S', 'A1', 4, [256, 256], 'chamber', false, false],
+    ['A1 Mini', 'N1', 'A1 Mini', 4, [180, 180], 'chamber', false, false],
+    ['H2D', 'O1D', 'H2D', 4, [350, 320], 'automatic', true, false],
+    ['H2D Pro', 'O1E', 'H2D Pro', 4, [350, 320], 'automatic', true, false],
+    ['H2S', 'O1S', 'H2S', 4, [340, 320], 'manual', false, false],
+    ['H2C', 'O1C2', 'H2C', 4, [330, 320], 'manual', true, false],
+    ['H3C', 'N10', 'H3C', 9, null, 'automatic', false, true],
+  ])
+})
+
 it('preserves the exact ordered bed aliases, including entries that overlap', () => {
   const bed = (model: string) => coverage.find(row => row.model === model)!.bed
   expect(Object.entries(KNOWN_PRINTER_BEDS)).toEqual([

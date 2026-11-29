@@ -18,7 +18,7 @@ from tests.test_contracts.cert_D_capture import publish
 CAPABILITIES = (
     'identity', 'bed', 'nozzles', 'rack_positions', 'ams_weight', 'camera', 'camera_inputs',
     'preview_front', 'slice_layout', 'nozzle_reach', 'correct_320_bed', 'gcode_template',
-    'file_bed', 'file_api_exact', 'file_markers', 'menu', 'modal_bed', 'camera_hint', 'maintenance_filter',
+    'file_bed', 'file_api_exact', 'file_markers', 'variant_suffix', 'menu', 'modal_bed', 'camera_hint', 'maintenance_filter',
 )
 
 
@@ -148,6 +148,24 @@ def test_hardware_lists_match_declaration():
         inputs = COVERAGE['camera_inputs'][model]
         rtsps.update((model,) if inputs == 'normalized' else inputs)
     assert BAMBU_RTSPS_CAMERA_MODELS == rtsps
+
+
+def test_ams_weight_exclusions_distinguish_evidence_from_fallback():
+    weights = COVERAGE['ams_weight']
+    assert isinstance(weights['A1'], NOT_SUPPORTED)
+    assert 'A1' in weights['A1'].source
+    for model in ('P1P', 'P1S', 'A1 Mini', 'H3C', 'H2D Pro', 'H2S', 'H2C'):
+        assert weights[model] == UNVERIFIED(False), model
+
+
+@pytest.mark.parametrize('model', sorted(set(BAMBU_MODEL_IDS.values()) | set(BAMBU_PRODUCT_NAMES.values())))
+def test_upload_variant_suffix(model):
+    from modules.models_library.upload_storage import _normalize_model_name
+
+    stripped = model in {'X1C', 'X1', 'X1E', 'H2D', 'P1S', 'P1P', 'A1', 'A1 Mini'}
+    stem = f'Bracket ({model})'
+    assert _normalize_model_name(stem + '.3mf') == ('Bracket' if stripped else stem)
+    assert COVERAGE['variant_suffix'][model] == (True if stripped else UNVERIFIED(False))
 
 
 @pytest.mark.parametrize('model', sorted(set(BAMBU_MODEL_IDS.values())))
