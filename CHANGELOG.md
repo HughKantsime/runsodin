@@ -33,6 +33,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- When a Bambu H3C reports air printing that needs attention, Vigil now sends one alert with the printer’s explanation. Automatic retries stay quiet.
 - New uploads with a P2S, H3C, H2C, H2D Pro, or H2S suffix now group with other versions of the same model.
 - Add Printer now fills in the H3C bed size as 330 × 320 mm.
 - Add Printer now tells you when a Bambu printer can use its built-in camera and when to enter a camera address.
