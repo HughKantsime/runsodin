@@ -220,6 +220,7 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
     "archives.settle_filament": [("POST", "/api/archives/{archive_id}/settle-filament")],
     "spools.edit": [
         ("POST", "/api/spools/rfid-onboarding/{spool_id}/merge"),
+        ("POST", "/api/spools/rfid-onboarding/{spool_id}/undo-binding"),
         ("POST", "/api/spools/receive"),
         ("POST", "/api/spools/{spool_id}/seal"),
         ("DELETE", "/api/spools/{spool_id}/seal"),

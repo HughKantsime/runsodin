@@ -1,12 +1,19 @@
 """Shared RFID identity and sealed-stock policy; callers own locks/transactions."""
 import json
-import uuid
 import math
+import uuid
+from datetime import datetime
+
+from sqlalchemy import String, cast, func
+
+from core.base import SpoolStatus
+from core.models import AuditLog, SystemConfig
 from core.log_redaction import redact_structure
 from core.filament_ledger import create_rfid_spool, record_ams_measurement
 from core.print_attempts import qmark_runner, sqlalchemy_runner
 from core.material_identity import canonical_reported_material
-from modules.inventory.stock import SEAL_FACTS, seal_refusal
+from modules.inventory.models import Spool, SpoolUsage
+from modules.inventory.stock import SEAL_FACTS, seal_refusal, spool_color_hex
 from modules.printers.telemetry.bambu.ams_identity import is_rfid_tag, reported_color
 
 # Observed SKU/name pairs from captured tags, not a hex-distance guess:
@@ -104,15 +111,17 @@ SEALED_MIN_REMAINING_PERCENT = 90
 
 
 def opened_matches(run, org, line, material, name, color_hex):
-    rows = run("""SELECT s.id, f.material, s.color_name, s.color_hex FROM spools s
+    rows = run("""SELECT s.id, f.material, s.color_name, s.color_hex, f.color_hex FROM spools s
         JOIN filament_library f ON f.id=s.filament_id
         WHERE (s.org_id=:org OR (s.org_id IS NULL AND CAST(:org AS INTEGER) IS NULL))
-          AND LOWER(f.brand)='bambu lab' AND f.name=:line AND s.status='active'
+          AND LOWER(f.brand)='bambu lab' AND f.name=:line AND s.status IN ('active','empty')
           AND s.rfid_tag IS NULL AND s.tray_uuid IS NULL
           AND NOT EXISTS (SELECT 1 FROM system_config c
               WHERE c.key='inventory.sealed.' || CAST(s.id AS VARCHAR) AND CAST(c.value AS VARCHAR)='true')
         ORDER BY s.id""", {'org': org, 'line': line}).fetchall()
-    return [sid for sid, mat, cname, chex in rows
+    colors = ((sid, mat, cname, spool_color_hex(chex, cname, library_hex))
+              for sid, mat, cname, chex, library_hex in rows)
+    return [sid for sid, mat, cname, chex in colors
             if canonical_reported_material(mat) == material
             and ((name.strip().casefold() == cname.strip().casefold()) if name and cname
                  else bool(color_hex and chex and color_hex.upper() == chex.lstrip('#').upper()))]
@@ -145,22 +154,65 @@ def decide_unknown(run, org, rows, tray, used, model, machine_type, percent):
     return [], details
 
 
-def match_note(review):
-    lines = [f'Possible sealed match: spool #{sid}.' for sid in review.get('possible_sealed_spool_ids', [])]
-    lines.extend(f'Possible duplicate of opened spool #{sid}.' for sid in review.get('possible_opened_spool_ids', []))
-    return '\n'.join(lines) or None
-
-
 def audit_details(spool_id, tray, printer_id, slot, candidates=()):
     return dict(spool_id=spool_id, tray_uuid=identity(tray.get('tray_uuid')), printer_id=printer_id,
                   slot=slot, candidates=len(candidates))
 
 
+BINDING_PREFIX = 'inventory.rfid_binding.'
+IDENTITY_ACTIONS = ('inventory.rfid_bound', 'inventory.rfid_created', 'inventory.rfid_identified',
+                    'inventory.rfid_merged', 'inventory.rfid_binding_undone')
+
+
+def current_binding(spool, saved, event):
+    # A fresh sighting after audit pruning can emit an 'identified' event for the same tag.
+    if saved and (not event or event.action == 'inventory.rfid_identified' or event.id <= saved['bound_event_id']):
+        binding = saved
+    elif event and event.action == 'inventory.rfid_bound' and (event.details or {}).get('sealed_before') is not None:
+        # Bindings made before durable snapshots still have their original audit evidence.
+        binding = dict(event.details, bound_event_id=event.id, found_at=event.timestamp.isoformat())
+    else:
+        return None
+    if (spool.rfid_tag == binding['bound_tag'] and (spool.rfid_tag or spool.tray_uuid)
+            and (not binding['tray_uuid'] or spool.tray_uuid == binding['tray_uuid'])):
+        return binding
+    return None
+
+
+def review_records(db):
+    used = db.query(SpoolUsage.id).filter(SpoolUsage.spool_id == Spool.id).correlate(Spool).exists()
+    latest = db.query(AuditLog.entity_id, func.max(AuditLog.id).label('id')).filter(
+        AuditLog.entity_type == 'spool', AuditLog.action.in_(IDENTITY_ACTIONS)).group_by(AuditLog.entity_id).subquery()
+    return db.query(Spool, AuditLog, SystemConfig.value, used).select_from(Spool).outerjoin(
+        latest, latest.c.entity_id == Spool.id).outerjoin(AuditLog, AuditLog.id == latest.c.id).outerjoin(
+        SystemConfig, SystemConfig.key == BINDING_PREFIX + cast(Spool.id, String)).filter(
+        (AuditLog.id.is_not(None) | SystemConfig.key.is_not(None)),
+        (Spool.rfid_tag.is_not(None) | Spool.tray_uuid.is_not(None)), Spool.status != SpoolStatus.ARCHIVED)
+
+
+def preserve_legacy_bindings(db):
+    # An upgrade may still have pending corrections stored only in their expiring audit rows.
+    pending = review_records(db).filter(SystemConfig.key.is_(None), AuditLog.action == 'inventory.rfid_bound')
+    for spool, event, _, has_usage in pending.yield_per(128):
+        if not has_usage and current_binding(spool, None, event):
+            save_binding(sqlalchemy_runner(db), event.details, event.id, event.timestamp, legacy=True)
+
+
+def save_binding(run, details, event_id, found_at, *, legacy=False):
+    # A pending correction is inventory state. Audit retention may prune its event.
+    timestamp = datetime.fromisoformat(str(found_at)).isoformat()
+    run("""INSERT INTO system_config(key,value) VALUES(:key,:value)
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE :replace_existing""",
+        {'key': BINDING_PREFIX + str(details['spool_id']), 'replace_existing': not legacy,
+         'value': json.dumps(dict(details, bound_event_id=event_id, found_at=timestamp))})
+
+
 def raw_audit(conn, action, details):
     # Raw monitor audits share the business transaction, like inventory repairs.
-    # No detached ORM session or independent commit; the monitor commits both.
-    conn.execute('INSERT INTO audit_logs(action,entity_type,entity_id,details) VALUES(?,?,?,?)',
-                 (action, 'spool', details['spool_id'], json.dumps(redact_structure(details))))
+    row = conn.execute('INSERT INTO audit_logs(action,entity_type,entity_id,details) VALUES(?,?,?,?) RETURNING id,timestamp',
+                       (action, 'spool', details['spool_id'], json.dumps(redact_structure(details)))).fetchone()
+    if action == 'inventory.rfid_bound':
+        save_binding(qmark_runner(conn), details, *row)
 
 
 def create_raw_spool(conn, org, tray):

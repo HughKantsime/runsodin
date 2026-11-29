@@ -186,9 +186,6 @@ def sync_ams_inventory(conn, printer_id, units, *, h3c=False):
             action = 'inventory.rfid_bound'
         else:
             spool_id = rfid.create_raw_spool(conn, org, tray)
-            note = rfid.match_note(review)
-            if note:
-                conn.execute('UPDATE spools SET notes=? WHERE id=?', (note, spool_id))
             spools[spool_id] = _rows(conn, 'spools', {spool_id}, _SPOOL_COLUMNS)[0]
             action = 'inventory.rfid_created'
         destinations[number] = spool_id

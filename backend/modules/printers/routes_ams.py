@@ -494,8 +494,8 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
             candidates, review = [], {}
             bound = False
             if rfid_match is None and (tray['tag_uid'] or tray['tray_uuid']):
-                candidates, review = rfid.decide_unknown(sqlalchemy_runner(db), printer.org_id, sealed_rows, tray,
-                    used_candidates, printer.model, printer.machine_type, ams_slot.remaining_percent)
+                candidates, review = rfid.decide_unknown(sqlalchemy_runner(db), printer.org_id, sealed_rows,
+                    tray | {'tray_color': color_hex}, used_candidates, printer.model, printer.machine_type, ams_slot.remaining_percent)
                 if candidates:
                     rfid_match = db.get(Spool, candidates[0])
                     used_candidates.add(rfid_match.id)
@@ -504,8 +504,10 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
                     if color_hex is not None:
                         rfid_match.color_hex = color_hex
                     bound = True
-                    log_audit(db, 'inventory.rfid_bound', 'spool', rfid_match.id,
-                              rfid.audit_details(rfid_match.id, tray, printer_id, ams_slot.slot_number, candidates) | review)
+                    details = rfid.audit_details(rfid_match.id, tray, printer_id, ams_slot.slot_number, candidates) | review
+                    event = log_audit(db, 'inventory.rfid_bound', 'spool', rfid_match.id, details)
+                    db.flush()
+                    rfid.save_binding(sqlalchemy_runner(db), details, event.id, event.timestamp)
             if rfid_match and not rfid_match.tray_uuid and tray['tray_uuid']:
                 rfid_match.tray_uuid = tray['tray_uuid']
 
@@ -578,7 +580,6 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
                         raise HTTPException(409, "Spool association changed; retry synchronization") from None
                     raise
                 new_spool = db.get(Spool, new_id)
-                new_spool.notes = rfid.match_note(review)
                 rfid.accept_measurement(db, new_spool, printer, ams_slot.remaining_percent)
                 log_audit(db, "inventory.rfid_created", "spool", new_spool.id,
                           rfid.audit_details(new_spool.id, tray, printer_id, ams_slot.slot_number) | review)
