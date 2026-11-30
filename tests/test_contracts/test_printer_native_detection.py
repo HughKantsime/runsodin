@@ -106,6 +106,11 @@ def test_extruder_codes_match_32x_vendor_text():
     assert len(native.EXTRUDER_DETECTION_CODES) == 28
 
 
+def test_32x_nozzle_clumping_sensor_circuit_faults_are_reviewed_as_non_detections():
+    from modules.vision import printer_native as native
+    assert {'0300F00100010001', '0300F00100010002'} <= native.NOT_DETECTION_CODES
+
+
 @pytest.fixture
 def native(hms_boundary, monkeypatch):
     """Real monitor + real schema; the worker runs inline, no camera, alerts captured."""

@@ -43,7 +43,6 @@ All notable changes to O.D.I.N. are documented here.
 - Add Printer now tells you when a Bambu printer can use its built-in camera and when to enter a camera address.
 - ODIN now recognizes Bambu print files that identify the H3C as either H3C or N10.
 
-- Bambu printers, including the H3C, now show Bambu’s description when available and open the troubleshooting page for their model.
 - Shared spool cards now explain who can edit or archive the spool when those actions are unavailable.
 - Rack positions now show externally fed filament and explain why O.D.I.N. cannot send a job to that position yet.
 
@@ -55,6 +54,21 @@ All notable changes to O.D.I.N. are documented here.
 - Administrators can close an uncertain Square stock addition after checking its history and record what they found without sending stock again.
 - AMS mapping refusals now say what was wrong: the file's filament IDs and the numbers sent, a repeated filament, or a target outside 1 to 24.
 - Printer cards and the fleet counts now agree for every printer brand: a Bambu printer preparing a job or a Kobra S1 heating or levelling for one shows Printing, an idle Klipper printer shows Ready, and a paused Kobra S1 or a Prusa printer asking for attention shows Needs you. An Elegoo printer that reports heating, homing or levelling shows Busy because it can also do these tasks between prints. Before, these showed the printer's own status word and some were left out of the counts.
+
+## [2.8.1] - 2026-11-29
+
+
+<!-- summary: Bambu printer fault codes now show Bambu's own description on every model, including the H3C, with a help link to the right model's page. Before, an H3C fault showed only a code number and a link that led nowhere. No migration and no setting to change. -->
+
+### Fixed
+
+- Bambu Lab H3C: a printer fault now shows Bambu's description (for example "Air printing detected. Check for tangled filament in slot 7...") instead of only "Printer code ..." with a help link that led nowhere. Earlier versions shipped no fault descriptions for this model.
+- Every Bambu model: when a model has no description for a code, ODIN uses Bambu's general description; when there is none at all, it says so plainly. The help link on a fault opens Bambu's troubleshooting page for that printer's model.
+- Bambu fault descriptions are refreshed to Bambu's current lists.
+
+### Changed
+
+- PostgreSQL backups made with ODIN 2.8.0 can be restored after a later update changes the database schema.
 
 ## [2.8.0] - 2026-11-26
 
