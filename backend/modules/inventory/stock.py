@@ -46,7 +46,7 @@ def seal_refusal(status, tag, tray, printer, slot, assigned, used, initial, rema
 
 
 def spool_seal_refusal(db, spool_id):
-    facts = db.execute(text(f'SELECT {SEAL_FACTS} FROM spools s WHERE s.id=:id'),
+    facts = db.execute(text(f'SELECT {SEAL_FACTS} FROM spools s WHERE s.id=:id'),  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- verified safe: SEAL_FACTS is a module constant (fixed column list); the spool id is bound as :id
                        {'id': spool_id}).one()
     return seal_refusal(*facts)
 

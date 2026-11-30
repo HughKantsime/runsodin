@@ -1366,7 +1366,7 @@
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
-      "source": "cur.execute(\"UPDATE print_jobs SET id=id WHERE id=? AND printer_id=? AND \" + _ARCHIVABLE,"
+      "source": "cur.execute(\"UPDATE print_jobs SET id=id WHERE id=? AND printer_id=? AND \" + _ARCHIVABLE,  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- verified safe: concatenates only the module cons"
     },
     {
       "classification": "dialect-neutral",

@@ -39,3 +39,6 @@ d6fbccb45ebf703d02d910cb0e3857820df95f7b:frontend/src/pages/Printers.jsx:generic
 cfdcbf64dcfd85cd4d90ab7c2ca4ac999968555e:tests/test_contracts/test_anycubic_lan.py:generic-api-key:290
 # 'branding_amber_default_2_2': the system_config marker name of a one-time step, in a SQL "WHERE key='...'"; a config key, not a credential.
 88830b135d78e0f65bb0b3a7c5d677d7caf48fbb:tests/test_contracts/test_branding_amber_default.py:generic-api-key:78
+# Synthetic secrets in test_http_client_log_tokens.py (fixture values that must NOT appear in logs; no real credential).
+36db3a945ee7d8c1374da4a8f420079d39794126:tests/test_contracts/test_http_client_log_tokens.py:generic-api-key:414
+36db3a945ee7d8c1374da4a8f420079d39794126:tests/test_contracts/test_http_client_log_tokens.py:generic-api-key:433

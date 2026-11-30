@@ -39,7 +39,7 @@ def create_print_archive(print_job_id: int, printer_id: int, success: bool,
         with get_db() as conn:
             cur = conn.cursor()
             try:
-                cur.execute("UPDATE print_jobs SET id=id WHERE id=? AND printer_id=? AND " + _ARCHIVABLE,
+                cur.execute("UPDATE print_jobs SET id=id WHERE id=? AND printer_id=? AND " + _ARCHIVABLE,  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- verified safe: concatenates only the module constants _ARCHIVABLE / _MISSING_ARCHIVE (fixed SQL text); every value is bound via ?
                             (print_job_id, printer_id, *_UNKNOWN_OUTCOMES))
                 if cur.rowcount != 1:
                     conn.rollback()
@@ -369,7 +369,7 @@ def recover_missing_archives(limit: int = 100, *, after_attempt_id: int = 0):
         raise ValueError('Archive recovery cursor must be a nonnegative attempt ID')
     with get_db() as conn:
         cur = conn.cursor()
-        cur.execute("SELECT pj.id,pj.printer_id,pj.status" + _MISSING_ARCHIVE +
+        cur.execute("SELECT pj.id,pj.printer_id,pj.status" + _MISSING_ARCHIVE +  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- verified safe: concatenates only the module constants _ARCHIVABLE / _MISSING_ARCHIVE (fixed SQL text); every value is bound via ?
                     " AND pj.id>? ORDER BY pj.id LIMIT ?", (*_UNKNOWN_OUTCOMES, after_attempt_id, limit))
         pending = cur.fetchall()
     recovered = 0
@@ -377,6 +377,6 @@ def recover_missing_archives(limit: int = 100, *, after_attempt_id: int = 0):
         if create_print_archive(attempt_id, printer_id, status == 'completed', result_status=status) is not None:
             recovered += 1
     with get_db() as conn:
-        remaining = conn.execute("SELECT COUNT(*)" + _MISSING_ARCHIVE, _UNKNOWN_OUTCOMES).fetchone()[0]
+        remaining = conn.execute("SELECT COUNT(*)" + _MISSING_ARCHIVE, _UNKNOWN_OUTCOMES).fetchone()[0]  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- verified safe: concatenates only the module constants _ARCHIVABLE / _MISSING_ARCHIVE (fixed SQL text); every value is bound via ?
     return {'attempted': len(pending), 'recovered': recovered, 'pending_count': remaining,
             'next_after_id': pending[-1][0] if pending else None}
