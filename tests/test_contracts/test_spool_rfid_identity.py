@@ -998,6 +998,61 @@ def test_undo_binding_audit_failure_keeps_original_assignment(inventory, sync, m
     assert rows(inventory, 'SELECT key FROM system_config') == [('inventory.rfid_binding.56',)]
 
 
+def correction_state(engine):
+    return [rows(engine, sql) for sql in (
+        'SELECT * FROM spools ORDER BY id', 'SELECT * FROM filament_slots ORDER BY id',
+        'SELECT key,value FROM system_config ORDER BY key', 'SELECT id,action,entity_id FROM audit_logs ORDER BY id')]
+
+
+def fail_after_audit_staged(monkeypatch, route, action):
+    """Write the route's audit rows, then fail once `action` is in the transaction."""
+    original = route.log_audit
+    def staged_then_fail(db, *args, **kwargs):
+        entry = original(db, *args, **kwargs)
+        db.flush()  # The row is really inserted in the open transaction.
+        if args[0] == action:
+            raise RuntimeError('fixture failure after audit')
+        return entry
+    monkeypatch.setattr(route, 'log_audit', staged_then_fail)
+    return original
+
+
+def test_merge_failure_after_audit_staged_leaves_no_audit_or_change(inventory, sync, monkeypatch):
+    from modules.inventory.routes import rfid_onboarding as route
+    seed(inventory)
+    source = opened_roll(inventory, sync, remain=60)
+    before = correction_state(inventory)
+    original = fail_after_audit_staged(monkeypatch, route, 'inventory.rfid_merged')
+    with pytest.raises(RuntimeError, match='fixture failure after audit'):
+        merge(inventory, source)
+    assert correction_state(inventory) == before
+    assert rows(inventory, "SELECT count(*) FROM audit_logs WHERE action='inventory.rfid_merged'") == [(0,)]
+    assert ('inventory.sealed.56',) in rows(inventory, 'SELECT key FROM system_config')
+    monkeypatch.setattr(route, 'log_audit', original)
+    assert merge(inventory, source) == dict(spool_id=56, archived_spool_id=source)
+
+
+def test_undo_binding_failure_after_audits_staged_leaves_no_audit_or_change(inventory, sync, monkeypatch):
+    from modules.inventory.routes import rfid_onboarding as route
+    seed(inventory)
+    sync(report(remain=100))
+    [bound] = checklist(inventory)
+    before = correction_state(inventory)
+    # Fails after the new record's audit, the seal audit and the undo audit are all written.
+    original = fail_after_audit_staged(monkeypatch, route, 'inventory.rfid_binding_undone')
+    body, user = route.UndoBinding(bound_event_id=bound['bound_event_id']), dict(id=1, role='operator', group_id=1)
+    with Session(inventory) as db, pytest.raises(RuntimeError, match='fixture failure after audit'):
+        route.undo_binding(56, body, user, db)
+    assert correction_state(inventory) == before
+    assert rows(inventory, "SELECT count(*) FROM audit_logs WHERE action IN "
+                "('inventory.rfid_created','inventory.spool_sealed','inventory.rfid_binding_undone')") == [(0,)]
+    assert rows(inventory, 'SELECT id,rfid_tag,location_slot FROM spools') == [(56, report()['tag_uid'], 1)]
+    monkeypatch.setattr(route, 'log_audit', original)
+    with Session(inventory) as db:
+        assert route.undo_binding(56, body, user, db)['restored_spool_id'] == 56
+    assert rows(inventory, 'SELECT key FROM system_config') == [('inventory.sealed.56',)]
+
+
 @pytest.mark.parametrize('capacity,source_weight,expected', [(500, 600, 300), (1000, 1100, 1000)])
 def test_merge_respects_confirmed_capacity(inventory, sync, capacity, source_weight, expected):
     seed(inventory)

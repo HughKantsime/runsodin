@@ -296,6 +296,127 @@ def _retirement_audit_transaction_is_atomic(source: str) -> bool:
     return True
 
 
+RFID_ONBOARDING = BACKEND_DIR / "modules/inventory/routes/rfid_onboarding.py"
+
+
+def _rfid_correction_audit_is_atomic(source: str, others=()) -> bool:
+    """Recognize the RFID correction routes' caller-owned transaction (B173).
+
+    `_merge` (reached only from `merge_rfid_roll`) and `undo_binding` stage
+    their audit rows inside `with correction_transaction(db):`, which commits
+    after the body and rolls back and re-raises on any exception. Accept only
+    that closed shape; `others` are the remaining backend sources, none of
+    which may reach `_merge`.
+    """
+    tree = ast.parse(source)
+    functions = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    merge, undo, manager = (functions.get(name) for name in ("_merge", "undo_binding", "correction_transaction"))
+    if merge is None or undo is None or manager is None:
+        return False
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+
+    def named_call(node, name):
+        return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == name
+
+    def db_first(call):
+        return bool(call.args) and isinstance(call.args[0], ast.Name) and call.args[0].id == "db"
+
+    def db_call(node, name):
+        return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == name and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "db")
+
+    def ends_transaction(node, names=("commit", "rollback")):
+        # Any receiver: an alias of db may not end the transaction either.
+        return isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in names
+
+    def transaction_block(node):
+        """The enclosing `with correction_transaction(db):` in the same function, or None."""
+        ancestor = parents.get(node)
+        while ancestor is not None and not isinstance(ancestor, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            if isinstance(ancestor, ast.With) and any(
+                    named_call(item.context_expr, "correction_transaction") and db_first(item.context_expr)
+                    and len(item.context_expr.args) == 1 and not item.context_expr.keywords
+                    and item.optional_vars is None for item in ancestor.items):
+                return ancestor
+            ancestor = parents.get(ancestor)
+        return None
+
+    def clean(node):
+        # No commit or rollback, no rebinding of db, and the one helper with a
+        # commit switch (_set_spool_seal) keeps it explicitly off.
+        if any(ends_transaction(n) for n in ast.walk(node)):
+            return False
+        if any(isinstance(n, ast.Name) and n.id == "db" and isinstance(n.ctx, (ast.Store, ast.Del)) for n in ast.walk(node)):
+            return False
+        for call in (n for n in ast.walk(node) if named_call(n, "_set_spool_seal")):
+            flags = [k for k in call.keywords if k.arg == "commit"]
+            if (not db_first(call) or len(flags) != 1 or not isinstance(flags[0].value, ast.Constant)
+                    or flags[0].value.value is not False):
+                return False
+        return True
+
+    # The manager: commit after the yield; roll back and re-raise on any exception.
+    if not any(isinstance(d, ast.Name) and d.id == "contextmanager" for d in manager.decorator_list):
+        return False
+    if [a.arg for a in manager.args.args] != ["db"] or len(manager.body) != 1 or not isinstance(manager.body[0], ast.Try):
+        return False
+    transaction = manager.body[0]
+    body = transaction.body
+    if (transaction.orelse or transaction.finalbody or len(body) != 2
+            or not isinstance(body[0], ast.Expr) or not isinstance(body[0].value, ast.Yield) or body[0].value.value is not None
+            or not isinstance(body[1], ast.Expr) or not db_call(body[1].value, "commit")):
+        return False
+    if sum(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in ast.walk(manager)) != 1:
+        return False
+    if sum(ends_transaction(n, ("commit",)) for n in ast.walk(manager)) != 1:
+        return False
+    if any(isinstance(n, (ast.Return, ast.Break, ast.Continue)) for n in ast.walk(manager)):
+        return False
+    if not any(isinstance(h.type, ast.Name) and h.type.id in ("Exception", "BaseException") for h in transaction.handlers):
+        return False
+    for handler in transaction.handlers:
+        if (len(handler.body) < 2 or not isinstance(handler.body[0], ast.Expr)
+                or not db_call(handler.body[0].value, "rollback")
+                or not isinstance(handler.body[-1], ast.Raise) or handler.body[-1].exc is not None):
+            return False
+
+    # _merge: one audit on the caller's session, no transaction end of its own.
+    merge_audits = [n for n in ast.walk(merge) if named_call(n, "log_audit")]
+    if len(merge_audits) != 1 or not db_first(merge_audits[0]) or not clean(merge):
+        return False
+    # Every use of _merge is a call inside a clean correction transaction.
+    calls = [n for n in ast.walk(tree) if named_call(n, "_merge")]
+    names = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "_merge"]
+    if not calls or len(names) != len(calls):
+        return False
+    for call in calls:
+        block = transaction_block(call)
+        if not db_first(call) or block is None or not clean(block):
+            return False
+    for other in others:
+        for node in ast.walk(ast.parse(other)):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").endswith("rfid_onboarding") and any(
+                    alias.name in ("_merge", "*") for alias in node.names):
+                return False
+            if isinstance(node, ast.Attribute) and node.attr == "_merge":
+                return False
+
+    # undo_binding: both audits on the caller's session inside one clean transaction.
+    undo_audits = [n for n in ast.walk(undo) if named_call(n, "log_audit")]
+    if len(undo_audits) != 2 or not all(db_first(n) for n in undo_audits):
+        return False
+    blocks = {transaction_block(n) for n in undo_audits}
+    if len(blocks) != 1 or None in blocks or not clean(next(iter(blocks))):
+        return False
+    return True
+
+
+def _rfid_correction_others():
+    return [path.read_text() for path in BACKEND_DIR.rglob("*.py")
+            if path != RFID_ONBOARDING and not is_frozen_source(path) and "_merge" in path.read_text()]
+
+
 class TestLogAuditDoesNotCommitInternally:
     """log_audit itself must not commit — caller owns the transaction."""
 
@@ -529,6 +650,8 @@ class TestEveryCallSiteCommitsAfter:
             if (not has_commit and py == BACKEND_DIR / "modules/inventory/slot_assignments.py"
                     and fn_name == "observe_slots"):
                 has_commit = _telemetry_audit_transaction_is_atomic(_telemetry_sources())
+            if not has_commit and py == RFID_ONBOARDING and fn_name in ("_merge", "undo_binding"):
+                has_commit = _rfid_correction_audit_is_atomic(source, _rfid_correction_others())
             if (not has_commit and py == BACKEND_DIR / "modules/organizations/education_classes_service.py"
                     and fn_name == "audit"):
                 from tests.test_contracts.education_classes_audit_contract import FILES, classes_audit_is_atomic
@@ -711,3 +834,75 @@ def test_controlled_retirement_audit_cannot_use_another_session():
     changed=source.replace("log_audit(db,'controlled_part.timelapse_purged'", "log_audit(other_db,'controlled_part.timelapse_purged'")
     assert changed != source
     assert not _retirement_audit_transaction_is_atomic(changed)
+
+
+_MERGE_ROUTE = "    with correction_transaction(db):\n        return _merge(db, current_user, spool_id, body.sealed_spool_id)\n"
+_UNDO_AUDITS = ("        log_audit(db, 'inventory.rfid_created', 'spool', new_id, result)\n"
+                "        log_audit(db, 'inventory.rfid_binding_undone', 'spool', spool_id, dict(opened_spool_id=new_id))\n"
+                "        return result")
+
+
+def test_rfid_correction_audit_protocol_recognizes_both_routes():
+    assert _rfid_correction_audit_is_atomic(RFID_ONBOARDING.read_text(), _rfid_correction_others())
+
+
+@pytest.mark.parametrize("before, after", [
+    # _merge reached outside the correction transaction, or with another session.
+    (_MERGE_ROUTE, "    return _merge(db, current_user, spool_id, body.sealed_spool_id)\n"),
+    (_MERGE_ROUTE, _MERGE_ROUTE.replace("with correction_transaction(db):", "if True:")),
+    (_MERGE_ROUTE, _MERGE_ROUTE.replace("correction_transaction(db)", "correction_transaction(other_db)")),
+    (_MERGE_ROUTE, _MERGE_ROUTE.replace("_merge(db,", "_merge(other_db,")),
+    # An undo-binding audit call outside the with block, or the block removed.
+    (_UNDO_AUDITS, _UNDO_AUDITS.replace("        log_audit(db, 'inventory.rfid_binding_undone'", "    log_audit(db, 'inventory.rfid_binding_undone'")
+                               .replace("        return result", "    return result")),
+    (_UNDO_AUDITS, _UNDO_AUDITS.replace("        log_audit", "    log_audit").replace("        return result", "    return result")),
+    ("    with correction_transaction(db):\n        (source,) = locked_spools", "    if True:\n        (source,) = locked_spools"),
+    # An audit staged on another session.
+    ("log_audit(db, 'inventory.rfid_merged'", "log_audit(other_db, 'inventory.rfid_merged'"),
+    ("log_audit(db, 'inventory.rfid_binding_undone'", "log_audit(other_db, 'inventory.rfid_binding_undone'"),
+    # _merge or a with body ending the transaction itself (directly or through an alias).
+    ("    log_audit(db, 'inventory.rfid_merged'", "    db.commit()\n    log_audit(db, 'inventory.rfid_merged'"),
+    ("    log_audit(db, 'inventory.rfid_merged'", "    db.rollback()\n    log_audit(db, 'inventory.rfid_merged'"),
+    ("    log_audit(db, 'inventory.rfid_merged'", "    session = db\n    session.commit()\n    log_audit(db, 'inventory.rfid_merged'"),
+    ("    log_audit(db, 'inventory.rfid_merged'", "    db = other_db\n    log_audit(db, 'inventory.rfid_merged'"),
+    ("        return _merge(db,", "        db.commit()\n        return _merge(db,"),
+    ("        log_audit(db, 'inventory.rfid_created'", "        db.commit()\n        log_audit(db, 'inventory.rfid_created'"),
+    ("        log_audit(db, 'inventory.rfid_created'", "        db.rollback()\n        log_audit(db, 'inventory.rfid_created'"),
+    ("_set_spool_seal(db, current_user, spool_id, True, commit=False)", "_set_spool_seal(db, current_user, spool_id, True)"),
+    ("_set_spool_seal(db, current_user, spool_id, True, commit=False)", "_set_spool_seal(db, current_user, spool_id, True, commit=True)"),
+    # correction_transaction no longer commits after the yield.
+    ("        yield\n        db.commit()\n", "        yield\n"),
+    ("        yield\n        db.commit()\n", "        db.commit()\n        yield\n"),
+    ("        yield\n        db.commit()\n", "        yield\n        if ready:\n            db.commit()\n"),
+    ("@contextmanager\ndef correction_transaction", "def correction_transaction"),
+    # ... or no longer rolls back and re-raises.
+    ("    except Exception:\n        db.rollback()\n        raise", "    except Exception:\n        raise"),
+    ("    except Exception:\n        db.rollback()\n        raise", "    except Exception:\n        db.rollback()"),
+    ("    except Exception:\n        db.rollback()\n        raise", "    except Exception:\n        db.rollback()\n        return"),
+    ("    except Exception:\n", "    except ValueError:\n"),
+    ("    except OperationalError as exc:\n        db.rollback()\n", "    except OperationalError as exc:\n"),
+    ("        raise\n    except Exception:", "        return\n    except Exception:"),
+])
+def test_rfid_correction_audit_protocol_rejects_broken_boundaries(before, after):
+    source = RFID_ONBOARDING.read_text()
+    assert source.count(before) == 1
+    assert not _rfid_correction_audit_is_atomic(source.replace(before, after), _rfid_correction_others())
+
+
+@pytest.mark.parametrize("extra", [
+    "\ndef replay(db, user):\n    return _merge(db, user, 1, 2)\n",
+    "\ndef replay(db, user):\n    with correction_transaction(db):\n        db.commit()\n        return _merge(db, user, 1, 2)\n",
+    "\nreplay = _merge\n",
+])
+def test_rfid_correction_audit_protocol_rejects_new_unwrapped_merge_caller(extra):
+    assert not _rfid_correction_audit_is_atomic(RFID_ONBOARDING.read_text() + extra, _rfid_correction_others())
+
+
+@pytest.mark.parametrize("other", [
+    "from modules.inventory.routes.rfid_onboarding import _merge\n",
+    "from .rfid_onboarding import *\n",
+    "from modules.inventory.routes import rfid_onboarding\nrfid_onboarding._merge(db, user, 1, 2)\n",
+])
+def test_rfid_correction_audit_protocol_rejects_merge_caller_in_another_module(other):
+    source = RFID_ONBOARDING.read_text()
+    assert not _rfid_correction_audit_is_atomic(source, [*_rfid_correction_others(), other])

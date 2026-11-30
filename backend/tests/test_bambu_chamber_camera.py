@@ -268,11 +268,21 @@ def in_memory_frames(monkeypatch):
             closed.append(source)
     monkeypatch.setattr(chamber, "frames", stream)
     monkeypatch.setattr(chamber, "IDLE_GRACE", 0.02)
-    monkeypatch.setattr(chamber, "FRAME_TIMEOUT", 0.1)
+    # These tests do not test the frame timeout: it must not expire on a loaded runner.
+    monkeypatch.setattr(chamber, "FRAME_TIMEOUT", 30)
     return opened, closed
 
 
-def test_latest_frame_fanout_and_grace_without_sockets(in_memory_frames):
+async def eventually(condition, timeout=10):
+    """Wait for a condition with a generous bound instead of a fixed sleep."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not condition():
+        assert loop.time() < deadline, "condition not reached within the bound"
+        await asyncio.sleep(0.005)
+
+
+def test_latest_frame_fanout_and_grace_without_sockets(in_memory_frames, monkeypatch):
     opened, closed = in_memory_frames
     async def run():
         manager = chamber.ChamberCameraHub()
@@ -280,17 +290,20 @@ def test_latest_frame_fanout_and_grace_without_sockets(in_memory_frames):
         first = await asyncio.gather(anext(a), anext(b))
         assert first[0] == first[1] and opened == [SOURCE]
         await a.aclose()
-        await asyncio.sleep(0.04)
+        # b is a slow viewer: frames go by while it is not reading.
+        await eventually(lambda: manager.hubs[7].sequence >= 3)
         latest = manager.hubs[7].latest
         assert latest in await anext(b)
         assert not closed
+        # A grace that cannot expire before the new consumer joins.
+        monkeypatch.setattr(chamber, "IDLE_GRACE", 30)
         await b.aclose()
         c = manager.multipart(7, SOURCE)
         await anext(c)
-        assert opened == [SOURCE]
+        assert opened == [SOURCE] and not closed
+        monkeypatch.setattr(chamber, "IDLE_GRACE", 0.02)
         await c.aclose()
-        await asyncio.sleep(0.04)
-        assert closed == [SOURCE] and not manager.hubs
+        await eventually(lambda: closed == [SOURCE] and not manager.hubs)
     asyncio.run(run())
 
 
@@ -307,8 +320,7 @@ def test_configuration_change_closes_old_stream_before_opening_new(in_memory_fra
         with pytest.raises(StopAsyncIteration):
             await anext(a)
         await b.aclose()
-        await asyncio.sleep(0.04)
-        assert closed == [SOURCE, updated] and not manager.hubs
+        await eventually(lambda: closed == [SOURCE, updated] and not manager.hubs)
     asyncio.run(run())
 
 
@@ -326,8 +338,7 @@ def test_asgi_disconnect_during_send_releases_subscription(in_memory_frames):
             await sent.wait()
             return {"type": "http.disconnect"}
         await response({"type": "http", "asgi": {"spec_version": "2.0"}}, receive, send)
-        await asyncio.sleep(0.04)
-        assert opened == closed == [SOURCE] and not manager.hubs
+        await eventually(lambda: opened == closed == [SOURCE] and not manager.hubs)
     asyncio.run(run())
 
 
