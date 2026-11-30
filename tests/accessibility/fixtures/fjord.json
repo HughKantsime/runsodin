@@ -180,6 +180,7 @@
     "username": ""
   },
   "GET /api/spools/reorder": [],
+  "GET /api/spools/rfid-onboarding": [],
   "GET /api/spools/spoolman-link-conflicts": [],
   "GET /api/vision/models": [],
   "GET /api/vision/monitor-status": {

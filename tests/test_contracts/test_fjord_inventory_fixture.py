@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from core.base import Base
 from core.schema.bootstrap import import_all_models
 from modules.inventory.routes.conflicts import conflicts
+from modules.inventory.routes.rfid_onboarding import rfid_onboarding
 from modules.inventory.routes.spools import get_spoolman_link_conflicts
 from modules.inventory.routes.stock import reorder_rollup
 
@@ -33,6 +34,12 @@ def test_empty_inventory_fixture_matches_handler(empty_inventory, path, handler)
     fixture = Path(__file__).resolve().parents[1] / "accessibility/fixtures/fjord.json"
     expected = handler(current_user={"id": 1, "role": "admin", "group_id": None}, db=empty_inventory)
     assert json.loads(fixture.read_text())[f"GET {path}"] == expected
+
+
+def test_rfid_onboarding_fixture_matches_handler(empty_inventory):
+    fixture = Path(__file__).resolve().parents[1] / "accessibility/fixtures/fjord.json"
+    expected = rfid_onboarding(org_id=None, current_user={"id": 1, "role": "admin", "group_id": None}, db=empty_inventory)
+    assert json.loads(fixture.read_text())["GET /api/spools/rfid-onboarding"] == expected
 
 
 def test_notifications_quiet_hours_fixture_matches_handler(empty_inventory):

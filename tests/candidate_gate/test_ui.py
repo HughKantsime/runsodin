@@ -128,7 +128,13 @@ def test_mobile_navigation_and_horizontal_layout(role_page_factory):
 def test_foundry_phone_header_name(role_page_factory, width, app_name):
     page = role_page_factory("admin", mobile=True)
     page.set_viewport_size({"width": width, "height": 844})
-    page.evaluate("localStorage.setItem('odin-theme-family', 'foundry')")
+    # Foundry only applies in the dark appearance (effectiveFamily), so store that choice too.
+    page.evaluate("localStorage.setItem('odin-theme-family', 'foundry'); localStorage.setItem('odin-theme', 'dark')")
+    # The account copy of `mode` wins over local storage once GET /auth/me/theme loads, and the
+    # admin may have saved light (test_theme_persists_...): answer dark without touching the account.
+    page.route("**/api/auth/me/theme", lambda route: route.fulfill(json={
+        "accent_color": "#6366f1", "sidebar_style": "dark", "background": "default", "mode": "dark",
+    }) if route.request.method == "GET" else route.fallback())
     custom = app_name != "O.D.I.N."
     if custom:
         page.route("**/api/branding", lambda route: route.fulfill(json={"app_name": app_name}))
