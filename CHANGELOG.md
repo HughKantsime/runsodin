@@ -4,6 +4,12 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-11-30
+
+<!-- release-date placeholder: set by ops/bump-version.sh -->
+
+<!-- summary: Weekly train release. You can tell ODIN when someone is at the printers, and jobs show whether they will finish while someone is there. A maintenance task can apply to all printers, to chosen models or to chosen printers. You can mark an existing spool as sealed or opened, and a new Bambu tag only takes a sealed spool's record when the roll reads at least 90% full, with a way to undo a wrong match. Klipper printers can be found on the network during setup. The Elegoo Centauri Carbon 2 can be added as an Experimental printer. Bambu H3C air-printing alerts carry the printer's own explanation. Many smaller fixes. One database migration runs on update; no setting to change. -->
+
 ### Added
 
 - You can mark an existing spool as sealed or opened.
