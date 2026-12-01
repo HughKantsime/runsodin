@@ -91,6 +91,23 @@ def delete_org_jobs(db, org_id):
     return removed.rowcount
 
 
+def viewer_approval_required(db, user):
+    if not user or user.get("role") != "viewer":
+        return False
+    from core.models import SystemConfig
+    setting = db.query(SystemConfig).filter(SystemConfig.key == "require_job_approval").first()
+    if not setting or setting.value not in (True, "true", "True", "1"):
+        return False
+    from core.license_manager import require_feature
+    require_feature("job_approval")
+    return True
+
+
+def assign_quick_print(db, job_id):
+    from modules.jobs.scheduler import configured_scheduler
+    return configured_scheduler(db).assign_new_job(db, job_id)
+
+
 def scheduler_material_modes():
     """Service-layer entry for other modules (settings): the allowed scheduler material modes."""
     from modules.jobs.scheduler_materials import MODES

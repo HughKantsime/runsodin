@@ -30,7 +30,7 @@ from .pricing import calculate_job_cost
 from modules.models_library.library_search import LibraryFilters, apply_model_filters
 from ._models_helpers import (  # noqa: F401
     _locked_revision_model, _new_revision_file, _next_revision_number, _plate_summaries, _revision_directory,
-    _require_viewer_submission, _stage_submission_alert,
+    _stage_submission_alert,
 )
 
 log = logging.getLogger("odin.api")
@@ -235,16 +235,10 @@ def schedule_from_model(
     options: Optional[ModelScheduleOptions] = None,
     current_user: dict = Depends(require_action("jobs.submit", scope="write:jobs")), db: Session = Depends(get_db)
 ):
-    """Create a print job from a model.
-
-    Operators/admins queue a pending job. Viewers may only submit when the job
-    approval workflow is enabled; their job is created 'submitted' and waits
-    for an operator/admin to approve it (same rule as POST /jobs).
-    """
+    """Queue a model, or submit it for review when viewer approval is enabled."""
     from core.interfaces.queue_creation import require_queue_creation_provider
-    submission = current_user.get("role") == "viewer"
-    if submission:
-        _require_viewer_submission(db)
+    from modules.jobs.services import assign_quick_print, viewer_approval_required
+    submission = viewer_approval_required(db, current_user)
     queue_creator = require_queue_creation_provider()
     model = db.query(Model).filter(Model.id == model_id).first()
     if not model:
@@ -361,7 +355,11 @@ def schedule_from_model(
     if submission:
         alert_plan = _stage_submission_alert(db, current_user, model, job_id)
         log_audit(db, "job.created", "job", job_id, {"item_name": model.name, "status": "submitted"})
-    log_audit(db, "model.scheduled", "model", model.id, {"job_id": job_id, "print_file_id": file_id, "plate_index": plate_index, "printer_id": printer_id})
+    assignment = {}
+    if opts.quick_print and not submission:
+        assignment = {"waiting_reason": "The job is on hold."} if opts.hold else assign_quick_print(db, job_id)
+    log_audit(db, "model.scheduled", "model", model.id, {"job_id": job_id, "print_file_id": file_id,
+              "plate_index": plate_index, "printer_id": assignment.get("printer_id", printer_id)})
     db.commit()
     if alert_plan is not None:
         from modules.notifications.alert_dispatcher import deliver_staged_alert
@@ -373,6 +371,7 @@ def schedule_from_model(
         "model_name": model.name,
         "status": "submitted" if submission else "pending",
         "hold": opts.hold,
+        **assignment,
         # model = plate 1 / model-level numbers; selected_plate = that plate's numbers;
         # plate_unknown = the 3MF records no grams/time for that plate (estimate left empty).
         "estimate_basis": estimate_basis,

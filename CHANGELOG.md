@@ -4,8 +4,14 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Quick Print assigns a printer straight away when one fits and tells you why the job is waiting when none does.
+
 ### Fixed
 
+- The upload page lists every accepted file type.
+- Viewers can queue jobs from the model library when approval is turned off.
 - The possible-match notice on the Spools page can now be settled from a phone browser.
 
 ### Added

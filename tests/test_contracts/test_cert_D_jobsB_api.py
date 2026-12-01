@@ -1,7 +1,7 @@
 """cert-D jobsB: real jobs/models/presets/scheduler HTTP routers on a bootstrapped SQLite store.
 
 Claims: F04-4.2-06 (Upload -> Model Library -> Schedule -> Jobs), F04-4.2-07 (Quick Print
-creates a pending job immediately), F04-4.2-08 (quick-schedule presets), F04-4.2-09 (due
+assigns a printer or explains the wait), F04-4.2-08 (quick-schedule presets), F04-4.2-09 (due
 dates and priority levels), F04-4.2-10 (GET /api/jobs/filament-check). Producer responses
 used by the frontend wire tests are captured into a certD fixture file.
 """
@@ -283,10 +283,10 @@ def wire_upload(body):
     return {k: body[k] for k in keep if k in body}
 
 
-def test_quick_print_without_options_creates_pending_job_immediately(pipeline):
+def test_quick_print_without_a_compatible_printer_returns_pending_with_reason(pipeline):
     client, headers, db, uploaded = pipeline
     before = db.execute(text('SELECT COUNT(*) FROM jobs')).scalar_one()
-    response = client.post(f"/models/{uploaded['model_id']}/schedule", headers=headers)  # exactly what Quick Print sends
+    response = client.post(f"/models/{uploaded['model_id']}/schedule", headers=headers, json={"quick_print": True})
     assert response.status_code == 200, response.text
     body = response.json()
     assert body['status'] == 'pending' and body['model_id'] == uploaded['model_id']
@@ -297,8 +297,42 @@ def test_quick_print_without_options_creates_pending_job_immediately(pipeline):
     listed = client.get('/jobs', headers=headers, params={'status': 'pending'})
     assert body['job_id'] in {j['id'] for j in listed.json()}
     record_wire('quick_print_upload', wire_upload(uploaded))
-    record_wire('quick_print_schedule', {'status': body['status'], 'model_id': body['model_id'],
+    assert body['waiting_reason'] == 'No A1 printer is available for this file.'
+    record_wire('quick_print_schedule', {'waiting_reason': body['waiting_reason'], 'status': body['status'], 'model_id': body['model_id'],
                                          'has_job_id': isinstance(body['job_id'], int)})
+
+
+def test_quick_print_assigns_only_its_job_in_queue_order_without_dispatch(pipeline, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from modules.jobs.scheduler import Scheduler
+    from modules.printers import dispatch
+    client, headers, db, uploaded = pipeline
+    monkeypatch.setenv("AUTO_DISPATCH", "true")
+
+    def unexpected_dispatch(*args, **kwargs):
+        pytest.fail("Quick Print attempted dispatch")
+
+    for entry in ("dispatch_job", "attempt_dispatch", "stage_dispatch"):
+        monkeypatch.setattr(dispatch, entry, unexpected_dispatch)
+    db.execute(text("INSERT INTO printers(id,name,model,api_type,is_active,org_id) "
+                    "VALUES(20,'Library A1','N2S','bambu',1,1)"))
+    db.execute(text("INSERT INTO jobs(id,item_name,status,printer_id,priority,duration_hours,quantity,hold,charged_to_org_id) "
+                    "VALUES(80,'Earlier job','pending',20,1,3,1,0,1)"))
+    db.commit()
+    # Start at noon so the blackout window cannot account for the three-hour wait.
+    start = datetime(2026, 10, 12, 12, tzinfo=timezone.utc)
+    monkeypatch.setattr(Scheduler, "_round_up_to_next_slot", lambda self, now: start)
+    response = client.post(f"/models/{uploaded['model_id']}/schedule", headers=headers, json={"quick_print": True})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["status"], body["printer_id"], body["printer_name"]) == ("scheduled", 20, "Library A1")
+    prior, new = db.execute(text("SELECT status,printer_id,scheduled_start FROM jobs "
+                                 "WHERE id IN (80,:new) ORDER BY id"), {"new": body["job_id"]}).all()
+    assert tuple(prior) == ("pending", 20, None)
+    assert tuple(new[:2]) == ("scheduled", 20)
+    assert datetime.fromisoformat(str(new.scheduled_start)).replace(tzinfo=timezone.utc) >= start + timedelta(hours=3)
+    assert db.execute(text("SELECT COUNT(*) FROM printer_dispatch_claims")).scalar_one() == 0
+    record_wire("quick_print_assigned", {key: body[key] for key in ("status", "printer_id", "printer_name")})
 
 
 def _pipeline_to_scheduled(pipeline, printer_model):

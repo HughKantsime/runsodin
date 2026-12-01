@@ -22,6 +22,26 @@ from modules.printers.services import evaluate_submission_compatibility, matches
 from modules.jobs.models import Job, SchedulerRun
 
 
+SKIP_MESSAGES = {
+    'printer_dispatch_unsupported': 'This printer does not support automatic dispatch. Kobra S1 requires an explicit Start next confirmation.',
+    "upload_binding_mismatch": "The file is bound to a different printer.",
+    "unknown_quantity": "Set the job quantity before scheduling. The job remains queued.",
+    "no_fit": "No compatible printer has capacity within the scheduling horizon. Check job requirements and printer availability.",
+    "material_mismatch": "No eligible printer has the filament this job needs loaded (a job pinned to one printer only counts that printer). Load that material, or change Filament routing under Settings > General > Scheduler Settings; the job remains queued.",
+    "no_active_printers": "No active printers are available. Check which printers are enabled; the job remains queued.",
+    "policy_unavailable": "The Education scheduling policy is unavailable. Check server diagnostics before scheduling.",
+    "policy_context_unavailable": "The Education approval context could not be validated. Review the submission before scheduling.",
+    "policy_denied": "The current Education policy does not authorize scheduling. Review the submission approval.",
+    "compatibility_denied": "The approved printer no longer meets the submission requirements. Review compatibility and approval.",
+    "revision_changed": "The approval changed during scheduling. Review its current state before scheduling again.",
+    "current_state_changed": "The job changed during scheduling. Review its current state before scheduling again.",
+    "pinned_printer_inactive": "The printer this job is pinned to is inactive. Re-activate it or change the job's printer; the job remains queued.",
+    "pinned_printer_missing": "The printer this job is pinned to no longer exists. Choose another printer; the job remains queued.",
+    "pinned_printer_deleted": "The printer this job was pinned to was deleted. Choose another printer; the job remains queued.",
+    "pinned_printer_inaccessible": "Your organization can no longer use the printer this job is pinned to. Choose another printer; the job remains queued.",
+}
+
+
 def needs_person_between_jobs(printer) -> bool:
     """Manual dispatch requires a person to start each job on this printer."""
     from core.scheduler_settings import auto_dispatch_enabled
@@ -107,6 +127,7 @@ class SchedulerResult:
     total_duration: float = 0
     assignments: List[SlotAssignment] = field(default_factory=list)
     errors: List[str] = field(default_factory=list)
+    waiting_reason: Optional[str] = None
     
     @property
     def avg_match_score(self) -> float:
@@ -419,23 +440,6 @@ class Scheduler(SchedulerPlanning):
         from modules.notifications.alert_dispatcher import lock_queue_alert, stage_alert, deliver_staged_alert
         plans = []
         from modules.printers.services import KOBRA_DISPATCH_DETAIL
-        messages = {
-            'printer_dispatch_unsupported': 'This printer does not support automatic dispatch. Kobra S1 requires an explicit Start next confirmation.',
-            "unknown_quantity": "Set the job quantity before scheduling. The job remains queued.",
-            "no_fit": "No compatible printer has capacity within the scheduling horizon. Check job requirements and printer availability.",
-            "material_mismatch": "No eligible printer has the filament this job needs loaded (a job pinned to one printer only counts that printer). Load that material, or change Filament routing under Settings > General > Scheduler Settings; the job remains queued.",
-            "no_active_printers": "No active printers are available. Check which printers are enabled; the job remains queued.",
-            "policy_unavailable": "The Education scheduling policy is unavailable. Check server diagnostics before scheduling.",
-            "policy_context_unavailable": "The Education approval context could not be validated. Review the submission before scheduling.",
-            "policy_denied": "The current Education policy does not authorize scheduling. Review the submission approval.",
-            "compatibility_denied": "The approved printer no longer meets the submission requirements. Review compatibility and approval.",
-            "revision_changed": "The approval changed during scheduling. Review its current state before scheduling again.",
-            "current_state_changed": "The job changed during scheduling. Review its current state before scheduling again.",
-            "pinned_printer_inactive": "The printer this job is pinned to is inactive. Re-activate it or change the job's printer; the job remains queued.",
-            "pinned_printer_missing": "The printer this job is pinned to no longer exists. Choose another printer; the job remains queued.",
-            "pinned_printer_deleted": "The printer this job was pinned to was deleted. Choose another printer; the job remains queued.",
-            "pinned_printer_inaccessible": "Your organization can no longer use the printer this job is pinned to. Choose another printer; the job remains queued.",
-        }
         for job_id, reason in sorted(skipped, key=lambda item: item[0]):
             if not lock_queue_alert(db, job_id, AlertType.QUEUE_SKIPPED):
                 continue
@@ -448,7 +452,7 @@ class Scheduler(SchedulerPlanning):
                 continue
             plans.append(stage_alert(db, AlertType.QUEUE_SKIPPED, AlertSeverity.WARNING,
                 f"Job could not be scheduled: {row['item_name'] or 'Untitled'}",
-                messages[reason],
+                SKIP_MESSAGES[reason],
                 job_id=job_id, metadata={"reason": reason}, target_user_ids=[creator]))
         db.add(SchedulerRun(total_jobs=total_jobs, scheduled_count=result.scheduled_count,
             skipped_count=result.skipped_count, setup_blocks=result.setup_blocks,
@@ -652,8 +656,7 @@ class Scheduler(SchedulerPlanning):
             state.last_end_slot = max(state.last_end_slot, ready_slot)
 
 
-def run_scheduler(db: Session, config: Optional[SchedulerConfig] = None) -> SchedulerResult:
-    """Run the scheduler; without an explicit config it uses the saved blackout and attended hours."""
+def configured_scheduler(db: Session, config: Optional[SchedulerConfig] = None) -> Scheduler:
     if config is None:
         from core.scheduler_settings import get_blackout, get_blackout_timezone
         from core.attended_hours import get_attended_hours
@@ -666,5 +669,8 @@ def run_scheduler(db: Session, config: Optional[SchedulerConfig] = None) -> Sche
             attended_hours=get_attended_hours(db),
             attended_timezone=farm_zone_source(db)[0],
         )
-    scheduler = Scheduler(config)
-    return scheduler.run(db)
+    return Scheduler(config)
+
+
+def run_scheduler(db: Session, config: Optional[SchedulerConfig] = None) -> SchedulerResult:
+    return configured_scheduler(db, config).run(db)

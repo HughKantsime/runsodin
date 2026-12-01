@@ -280,7 +280,7 @@ def test_F04_4_6_02_viewer_upload_submit_for_approval_path_creates_submitted_job
     client.app.include_router(models_crud.router)
     review_db.execute(text("INSERT INTO models(id,name,build_time_hours,org_id) VALUES(77,'Synthetic model',1.0,1)"))
     review_db.commit()
-    response = client.post("/models/77/schedule", headers=as_user("student"))
+    response = client.post("/models/77/schedule", headers=as_user("student"), json={"quick_print": True})
     assert response.status_code in (200, 201), response.text
     assert response.json()["status"] == "submitted"
     job_id = response.json()["job_id"]
@@ -289,9 +289,12 @@ def test_F04_4_6_02_viewer_upload_submit_for_approval_path_creates_submitted_job
     # The submission waits for an operator: it is in the approval queue and can be approved.
     assert client.post(f"/jobs/{job_id}/approve", headers=as_user("operator1")).status_code == 200
     assert _status(review_db, job_id) == "pending"
-    # Without approval mode a viewer still cannot queue from the library.
     _set_approval(review_db, False)
-    assert client.post("/models/77/schedule", headers=as_user("student")).status_code == 403
+    queued = client.post("/models/77/schedule", headers=as_user("student"))
+    assert queued.status_code == 200
+    direct = client.post("/jobs", headers=as_user("student"), json={"item_name": "Viewer queue check"})
+    assert direct.status_code == 201
+    assert queued.json()["status"] == direct.json()["status"] == _status(review_db, queued.json()["job_id"]) == "pending"
 
 
 # ---------------------------------------------------------------- F04-4.6-04 approve/reject + notification dispatch

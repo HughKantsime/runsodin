@@ -23,3 +23,11 @@ def test_numbered_sections_put_bullets_under_a_subsection():
         elif section and not in_subsection and line.startswith("- "):
             orphans.append((section, line))
     assert orphans == []
+
+
+def test_documented_job_states_match_the_lifecycle():
+    from core.base import JobStatus
+
+    line, = [line.removeprefix("- States: ") for line in FEATURES.splitlines() if line.startswith("- States: ")]
+    names = [re.sub(r" \([^()]*\)$", "", entry).lower() for entry in line.split(", ")]
+    assert sorted(names) == sorted(status.value for status in JobStatus)

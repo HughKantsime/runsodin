@@ -16,7 +16,7 @@ vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() 
 
 type Call = { method: string; url: string }
 let calls: Call[] = []
-let approval: unknown = wire.approval_setting
+let approval = wire.approval_setting
 
 function reply(status: number, body: unknown) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }))
@@ -34,7 +34,9 @@ beforeEach(() => {
     if (url === '/api/config/require-job-approval') return reply(200, approval)
     if (method === 'GET' && url.startsWith('/api/models-with-pricing')) return reply(200, [wire.library_model])
     if (method === 'GET' && url === '/api/models/78/schedule-options') return reply(wire.library_schedule_options.status, wire.library_schedule_options.body)
-    if (method === wire.library_submit.method && url === '/api' + wire.library_submit.path) return reply(wire.library_submit.status, wire.library_submit.body)
+    if (method === wire.library_submit.method && url === '/api' + wire.library_submit.path) return reply(wire.library_submit.status, {
+      ...wire.library_submit.body, status: approval.require_job_approval ? 'submitted' : 'pending',
+    })
     if (method === 'GET') return reply(200, [])
     return reply(500, { detail: 'unrecorded request ' + method + ' ' + url })
   }))
@@ -62,9 +64,14 @@ it('F04-4.6-02 student submits a library model for approval and the producer cre
   expect(wire.library_submit.body.status).toBe('submitted')
 })
 
-it('F04-4.6-02 without approval mode the student gets no library submit control', async () => {
+it('F04-4.6-02 without approval mode the student queues a library model', async () => {
   approval = { require_job_approval: false }
   await show()
   expect(screen.queryByRole('button', { name: 'Submit for approval' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Schedule print job' })).not.toBeInTheDocument()
+  fireEvent.click(await screen.findByRole('button', { name: 'Schedule print job' }))
+  const dialog = await screen.findByRole('dialog')
+  const create = within(dialog).getByRole('button', { name: 'Create Job' })
+  await waitFor(() => expect(create).toBeEnabled())
+  fireEvent.click(create)
+  await waitFor(() => expect(calls.filter(c => c.method === 'POST').map(c => c.url)).toEqual(['/api/models/78/schedule']))
 })
