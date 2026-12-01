@@ -2154,7 +2154,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 128,
+      "line": 129,
       "path": "backend/modules/notifications/printer_health.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2162,7 +2162,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 158,
+      "line": 157,
       "path": "backend/modules/notifications/printer_health.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2170,7 +2170,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 183,
+      "line": 182,
       "path": "backend/modules/notifications/printer_health.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2178,7 +2178,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 205,
+      "line": 204,
       "path": "backend/modules/notifications/printer_health.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2186,7 +2186,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 225,
+      "line": 224,
       "path": "backend/modules/notifications/printer_health.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2222,11 +2222,11 @@
       "path": "backend/modules/printers/camera_relay.py",
       "pattern": "qmark-parameter",
       "reason": "Single read-only qmark lookup through the shared get_db DBAPI adapter, which binds qmark SQL on both providers; IS TRUE boolean predicates are valid on SQLite and PostgreSQL",
-      "source": "\"SELECT camera_url FROM printers WHERE id = ? AND is_active IS TRUE AND camera_enabled IS TRUE\","
+      "source": "\"SELECT camera_url, api_type FROM printers WHERE id = ? AND is_active IS TRUE AND camera_enabled IS TRUE\","
     },
     {
       "classification": "dialect-neutral",
-      "line": 256,
+      "line": 258,
       "path": "backend/modules/printers/camera_relay.py",
       "pattern": "qmark-parameter",
       "reason": "Single read-only qmark lookup through the shared get_db DBAPI adapter, which binds qmark SQL on both providers; IS TRUE boolean predicates are valid on SQLite and PostgreSQL",

@@ -151,3 +151,18 @@ def test_discovery_checks_own_service_port_before_storage(discovery_store, monke
     discover_camera(199, "http://192.168.50.20:1984/stream")
     assert store.execute(text("SELECT camera_url FROM printers WHERE id=199")).scalar_one() is None
     assert not configs
+
+
+def test_discovery_honors_shared_camera_validator(discovery_store, monkeypatch):
+    from unittest.mock import Mock
+    from modules.notifications.printer_health import discover_camera
+    from modules.printers import route_utils
+
+    store, configs = discovery_store
+    source = "http://192.168.50.20/video"
+    validator = Mock(side_effect=ValueError("camera refused"))
+    monkeypatch.setattr(route_utils, "_validate_camera_url", validator)
+    discover_camera(199, source)
+    validator.assert_called_once_with(source, allow_http=True)
+    assert store.execute(text("SELECT camera_url FROM printers WHERE id=199")).scalar_one() is None
+    assert not configs

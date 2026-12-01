@@ -116,9 +116,9 @@ def discover_camera(printer_id: int, rtsp_url: str):
     """
     try:
         from core import crypto
-        from modules.printers.camera_urls import _validate_camera_url
         from modules.printers.route_utils import (
             _CAMERA_DIRECTIVE_RE as _CAMERA_SHELL_METACHAR_RE,
+            _validate_camera_url,
             sync_go2rtc_config_raw,
         )
         from urllib.parse import urlsplit
