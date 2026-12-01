@@ -223,7 +223,9 @@ def _required_sqlite_guards(columns, allowed, present=()):
                          or 'total_filament_g' in columns.get('printers', ())
                          or any(name.startswith('maintenance_filament_') for name in present))
     if filament_odometer:
-        require('spool_usage', 'spool_id charged_printer_id weight_used_g')
+        require('spool_usage', 'spool_id charged_printer_id weight_used_g used_at')
+        require('maintenance_logs', 'printer_id filament_g_at_service performed_at')
+        require('system_config', 'key value')
         if 'id' not in columns.get('spools', ()):
             raise BackupValidationError('Backup has incomplete supported trigger dependencies')
         require('printers', 'id total_filament_g')

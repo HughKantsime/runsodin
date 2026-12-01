@@ -11,20 +11,52 @@ COLUMNS = {
     'spool_usage': {'charged_printer_id': 'INTEGER REFERENCES printers(id) ON DELETE SET NULL'},
 }
 
+
 # A signed delta follows each charge in the same transaction, including direct
 # corrections and reversals. Job deletion or reassignment never moves a charge.
-ADD = 'UPDATE printers SET total_filament_g = total_filament_g + NEW.weight_used_g WHERE id = NEW.charged_printer_id;'
-SUB = 'UPDATE printers SET total_filament_g = total_filament_g - OLD.weight_used_g WHERE id = OLD.charged_printer_id;'
-# A hard-deleted spool cascades its usage history away but does not undo
-# extrusion. An explicit reversal deletes the charge while the spool exists.
-REVERSE = SUB.removesuffix(';') + ' AND EXISTS (SELECT 1 FROM spools WHERE id = OLD.spool_id);'
+def _charge_delta(row, sign, *, reversal=False):
+    # Keep each known service reading consistent with the charge's current
+    # attribution at its original use time. Status still reads two odometers.
+    live_spool = ' AND EXISTS (SELECT 1 FROM spools WHERE id = OLD.spool_id)' if reversal else ''
+    return (
+        f'UPDATE printers SET total_filament_g = total_filament_g {sign} {row}.weight_used_g '
+        f'WHERE id = {row}.charged_printer_id{live_spool}; '
+        f'UPDATE maintenance_logs SET filament_g_at_service = filament_g_at_service {sign} {row}.weight_used_g '
+        f'WHERE printer_id = {row}.charged_printer_id AND filament_g_at_service IS NOT NULL '
+        f'AND performed_at >= {row}.used_at{live_spool};'
+    )
+
+
+ADD = _charge_delta('NEW', '+')
+SUB = _charge_delta('OLD', '-')
+# Deleting a spool erases its rows but does not reverse extrusion.
+REVERSE = _charge_delta('OLD', '-', reversal=True)
 EVENTS = {'insert': ('INSERT', ADD), 'delete': ('DELETE', REVERSE),
-          'update': ('UPDATE OF charged_printer_id, weight_used_g', SUB + ' ' + ADD)}
+          'update': ('UPDATE OF charged_printer_id, weight_used_g, used_at', SUB + ' ' + ADD)}
+
+
+# A hard delete loses the dates needed for a subsequently backdated log.
+# Retain only the latest lost use time per printer, atomically with the cascade.
+def _remember_lost_use(pg):
+    timestamp = "to_char(OLD.used_at, 'YYYY-MM-DD HH24:MI:SS.US')" if pg else "OLD.used_at"
+    stamp = f"COALESCE({timestamp}, '9999-12-31 23:59:59.999999')"
+    value = f'to_json({stamp})' if pg else f'json_quote({stamp})'
+    return (
+        "INSERT INTO system_config (key, value) "
+        f"SELECT 'maintenance_lost_use:' || OLD.charged_printer_id, {value} "
+        "WHERE OLD.charged_printer_id IS NOT NULL AND NOT EXISTS "
+        "(SELECT 1 FROM spools WHERE id = OLD.spool_id) "
+        "ON CONFLICT (key) DO UPDATE SET value = excluded.value "
+        "WHERE CAST(excluded.value AS TEXT) > CAST(system_config.value AS TEXT);"
+    )
+
+
 FUNCTION = 'odin_maintenance_filament_charge'
-PG_BODY = f"""
+PG_BODY = (f"""
 BEGIN
     IF TG_OP = 'DELETE' THEN
         {REVERSE}
+        {_remember_lost_use(True)}
     ELSE
         IF TG_OP = 'UPDATE' THEN
             {SUB}
@@ -33,12 +65,17 @@ BEGIN
     END IF;
     RETURN NULL;
 END;
-""".replace('UPDATE printers', 'UPDATE public.printers').replace('FROM spools', 'FROM public.spools')
+""".replace('UPDATE printers', 'UPDATE public.printers')
+    .replace('FROM spools', 'FROM public.spools')
+    .replace('UPDATE maintenance_logs', 'UPDATE public.maintenance_logs')
+    .replace('INSERT INTO system_config', 'INSERT INTO public.system_config'))
 
 
 def triggers(dialect):
     definitions = {}
     for op, (event, delta) in EVENTS.items():
+        if dialect == 'sqlite' and op == 'delete':
+            delta += ' ' + _remember_lost_use(False)
         name = 'maintenance_filament_' + op
         prefix = f'CREATE TRIGGER {name} AFTER {event} ON '
         definitions[name] = (prefix + 'spool_usage BEGIN ' + delta + ' END' if dialect == 'sqlite'
@@ -95,8 +132,9 @@ def apply(connection):
 def validate(connection):
     dialect = connection.dialect.name
     inspector = inspect(connection)
+    schema = 'public' if dialect == 'postgresql' else None
     for table, fields in COLUMNS.items():
-        existing = {c['name']: c for c in inspector.get_columns(table)}
+        existing = {c['name']: c for c in inspector.get_columns(table, schema=schema)}
         for name, definition in fields.items():
             column = existing.get(name)
             is_odometer = name == 'total_filament_g'
@@ -110,7 +148,7 @@ def validate(connection):
                 raise MigrationError(f'Maintenance column {table}.{name} differs')
     if not any(fk['constrained_columns'] == ['charged_printer_id'] and fk['referred_table'] == 'printers'
                and fk['referred_columns'] == ['id'] and fk['options'].get('ondelete') == 'SET NULL'
-               for fk in inspector.get_foreign_keys('spool_usage')):
+               for fk in inspector.get_foreign_keys('spool_usage', schema=schema)):
         # SQLite reflection can omit ON DELETE for inline column references.
         if dialect != 'sqlite' or not any(r[2:5] == ('printers', 'charged_printer_id', 'id') and r[6] == 'SET NULL'
                                           for r in connection.exec_driver_sql('PRAGMA foreign_key_list(spool_usage)')):
@@ -119,9 +157,15 @@ def validate(connection):
         actual = dict(connection.exec_driver_sql(
             "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='spool_usage'").all())
     else:
-        actual = dict(connection.execute(text(
+        from modules.system.postgres_canonical_executables import canonical_trigger_definition
+        # Pin the target function by OID before accepting either spelling
+        # pg_get_triggerdef uses for that same function under search_path.
+        rows = connection.execute(text(
             "SELECT tgname, pg_get_triggerdef(oid) FROM pg_trigger WHERE tgrelid='public.spool_usage'::regclass "
-            "AND NOT tgisinternal AND tgenabled='O'")).all())
+            "AND tgfoid=to_regprocedure(:function) AND NOT tgisinternal AND tgenabled='O'"),
+            {'function': f'public.{FUNCTION}()'})
+        actual = {name: canonical_trigger_definition(ddl, FUNCTION, 'public')
+                  for name, ddl in rows}
         body = connection.exec_driver_sql(
             f"SELECT prosrc FROM pg_proc WHERE oid='public.{FUNCTION}()'::regprocedure").scalar_one()
         if body != PG_BODY:

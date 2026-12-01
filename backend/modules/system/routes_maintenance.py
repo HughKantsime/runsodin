@@ -6,12 +6,13 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel as PydanticBaseModel, Field, StrictInt, StrictStr, field_validator
-from sqlalchemy import cast, func, literal, or_, text
+from sqlalchemy import DateTime, bindparam, cast, func, literal, or_, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from core.db import get_db
 from core.errors import ErrorCode, OdinError
+from core.system_config_values import config_text
 from core.middleware.dry_run import dry_run_preview, is_dry_run
 from core.rbac import (AGENT_READ_SCOPE, AGENT_WRITE_SCOPE, require_any_scope, require_role, require_action,
                        check_org_access, require_org_write)
@@ -385,11 +386,17 @@ def create_maintenance_log(
         since_hours, since_prints = _printed_since(db, printer.id, data.performed_at)
         total_hours = max(0.0, total_hours - since_hours)
         total_prints = max(0, total_prints - since_prints)
-        since_grams = db.execute(text(
-            "SELECT COALESCE(SUM(weight_used_g), 0) FROM spool_usage "
-            "WHERE charged_printer_id = :printer AND used_at > :floor"
-        ), {"printer": printer.id, "floor": data.performed_at}).scalar_one()
-        total_grams = max(0.0, total_grams - since_grams)
+        # Read the deletion marker and dated charges in one snapshot: a concurrent
+        # cascade must not disappear between the history check and the sum.
+        since_grams, undated, last_lost = db.execute(text(
+            "SELECT COALESCE(SUM(CASE WHEN used_at > :floor THEN weight_used_g END), 0), "
+            "COUNT(*) - COUNT(used_at), (SELECT value FROM system_config WHERE key=:lost_key) "
+            "FROM spool_usage WHERE charged_printer_id = :printer"
+        ).bindparams(bindparam("floor", type_=DateTime)), {
+            "printer": printer.id, "floor": data.performed_at, "lost_key": f"maintenance_lost_use:{printer.id}",
+        }).one()
+        unknown = undated or (last_lost is not None and datetime.fromisoformat(config_text(last_lost)) > data.performed_at)
+        total_grams = None if unknown else max(0.0, total_grams - since_grams)
 
     if is_dry_run(request):
         return dry_run_preview(
@@ -429,7 +436,7 @@ def create_maintenance_log(
         print_hours_at_service=total_hours,
         print_count_at_service=total_prints,
         filament_g_at_service=total_grams,
-        **({"performed_at": data.performed_at} if data.performed_at else {}),
+        performed_at=data.performed_at or datetime.now(timezone.utc).replace(tzinfo=None),
     )
     db.add(log_entry)
     # Completing maintenance resets the printer's care counters in the same

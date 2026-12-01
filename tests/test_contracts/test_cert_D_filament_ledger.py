@@ -531,6 +531,12 @@ ALLOWED = {
     },
     "spool_usage": {
         **SHARED_DYNAMIC,
+        ("backend/modules/jobs/services.py", "clear_job_links", "sql update"):
+            (1, "unlinking a deleted job preserves the charged printer",
+             _exact("UPDATE spool_usage SET job_id=NULL WHERE job_id IN :ids")),
+        ("backend/core/schema/migrations/067_maintenance_intervals.py", "apply", "sql update"):
+            (1, "historical attribution during upgrade",
+             lambda sites: "UPDATE spool_usage SET charged_printer_id = a.printer_id" in sites[0].detail),
         ("backend/core/economic_source_creation.py", "_insert_inside", "sql insert (dynamic table)"):
             (1, "the source factory inserts spools and print_jobs, never spool_usage", _source_factory_not_usage),
     },
@@ -548,6 +554,12 @@ def test_census_no_filament_stock_writer_outside_the_ledger(target):
     assert set(allowed) - set(found) == set(), f"stale allowance: {set(allowed) - set(found)}"
     for key, (count, reason, check) in allowed.items():
         assert check([w for w in outside if w[:3] == key]), (key, reason)
+    if target == job_census.SPOOL_USAGE:
+        assert job_census.counts([w for w in writes if w.path == LEDGER]) == {
+            (LEDGER, "_deduct", "sql insert"): 1,
+            (LEDGER, "_record_balance", "sql insert"): 1,
+            (LEDGER, "_append_evidence", "sql update"): 1,
+        }
     assert any(w.path == LEDGER for w in writes)  # the ledger itself is seen
 
 
@@ -1472,3 +1484,16 @@ def test_census_every_physical_deduction_writes_evidence():
             physical_writers.add(function.name)
             assert any(node.func.id == '_append_evidence' for node in calls), function.name
     assert physical_writers == {'record_print_usage', 'record_settlement'}
+
+
+@pytest.mark.parametrize('statement', [
+    "db.execute(text('UPDATE spool_usage SET charged_printer_id=9'))",
+    "db.execute(text('UPDATE spool_usage SET notes=NULL'))",
+    "usage.charged_printer_id = 9",
+    "usage.notes = 'changed'",
+])
+def test_census_detects_usage_row_updates(statement):
+    path = 'backend/modules/inventory/services.py'
+    writes, _, _ = job_census.scan({path: 'def sync(db, usage: SpoolUsage):\n    ' + statement},
+                                  job_census.SPOOL_USAGE)
+    assert len(writes) == 1 and writes[0][:3] not in ALLOWED['spool_usage']

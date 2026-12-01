@@ -264,3 +264,23 @@ it('shows the interval that made a task overdue and explains a missing service r
   expect(await screen.findByText('Overdue · 512 of 500 prints')).toBeVisible()
   expect(screen.getByText(/1000 g of filament · counting starts at the next service/)).toBeVisible()
 })
+
+it('shows fractional usage in whole grams and hours to one decimal', async () => {
+  const task = { ...status[0].tasks[0], interval_print_hours: 10, hours_since_service: 12.8333333333,
+    interval_filament_g: 1, filament_g_since_service: 0.1 + 0.2 }
+  transport.mockImplementation(async (url: string) => json(url.endsWith('/status') ? [{ ...status[0], tasks: [task] }] : []))
+  renderPage()
+  expect(await screen.findByText('0 / 1 g of filament')).toBeVisible()
+  expect(screen.getByText('12.8h / 10h')).toBeVisible()
+})
+
+it.each([
+  { interval: { interval_print_count: 50, prints_since_service: 20 }, label: '20 / 50 prints' },
+  { interval: { interval_filament_g: 100, filament_g_since_service: 40 }, label: '40 / 100 g of filament' },
+])('shows $label for a task with one interval', async ({ interval, label }) => {
+  const task = { ...status[0].tasks[0], interval_print_hours: null, next_due_print_hours: null, ...interval }
+  transport.mockImplementation(async (url: string) => json(url.endsWith('/status') ? [{ ...status[0], tasks: [task] }] : []))
+  renderPage()
+  expect(await screen.findByText(label)).toBeVisible()
+  expect(screen.queryByText(/Next due:/)).toBeNull()
+})

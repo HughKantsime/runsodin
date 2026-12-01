@@ -1266,7 +1266,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 116,
+      "line": 154,
       "path": "backend/core/schema/migrations/067_maintenance_intervals.py",
       "pattern": "PRAGMA",
       "reason": "SQLite trigger definitions and reference actions are validated against sqlite_master and PRAGMA. PostgreSQL uses its catalogs.",

@@ -299,3 +299,27 @@ def test_assessment_history_guards_are_registered_for_current_restore():
     assert functions[migration.FUNCTION][1] == ['search_path=pg_catalog, public']
     for key, definition in migration.pg_triggers().items():
         assert triggers[key] == (definition, migration.FUNCTION, 'public', 'O')
+
+
+@pytest.mark.parametrize('kind', ['function', 'trigger'])
+def test_interval_registry_refuses_collision(monkeypatch, kind):
+    import importlib
+    intervals = importlib.import_module('core.schema.migrations.067_maintenance_intervals')
+    if kind == 'function':
+        monkeypatch.setattr(intervals, 'FUNCTION', 'odin_print_filament_evidence_immutable')
+        with pytest.raises(BackupValidationError, match='function registry collision'):
+            canonical_functions()
+    else:
+        # An earlier registry entry on the same table and trigger name.
+        evidence = importlib.import_module('core.schema.migrations.061_print_filament_evidence')
+        monkeypatch.setattr(evidence, 'pg_triggers', lambda: {('spool_usage', 'maintenance_filament_insert'): 'prior'})
+        with pytest.raises(BackupValidationError, match='trigger registry collision'):
+            canonical_triggers()
+
+
+def test_trigger_qualification_uses_catalog_function_identity():
+    from modules.system.postgres_canonical_executables import canonical_trigger_definition
+    ddl = 'CREATE TRIGGER t AFTER INSERT ON public.spool_usage FOR EACH ROW EXECUTE FUNCTION '
+    for source in ('charge()', 'public.charge()'):
+        assert canonical_trigger_definition(ddl + source, 'charge', 'public') == ddl + 'charge()'
+    assert canonical_trigger_definition(ddl + 'other.charge()', 'charge', 'other') == ddl + 'other.charge()'

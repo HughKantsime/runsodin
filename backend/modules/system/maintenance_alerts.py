@@ -17,7 +17,7 @@ from sqlalchemy import text
 
 from core.base import AlertSeverity, AlertType
 from core.system_config_values import config_text, write_config_text
-from modules.system.maintenance_status import STAGE_RANK, compute_status, task_key
+from modules.system.maintenance_status import STAGE_RANK, compute_status, display_interval, task_key
 
 log = logging.getLogger("odin.maintenance_alerts")
 
@@ -80,7 +80,7 @@ def alert_text(printer, task, stage):
     verb = "overdue" if stage == "overdue" else "due soon"
     parts = []
     if task.get("interval_print_hours"):
-        parts.append((f"{_num(task['interval_print_hours'])} print hours", _num(task["hours_since_service"]), "print hours"))
+        parts.append((f"{_num(display_interval(task['interval_print_hours'], 1))} print hours", _num(task["hours_since_service"]), "print hours"))
     if task.get("interval_days"):
         parts.append((f"{_num(task['interval_days'])} days", _num(task["days_since_service"]), "days"))
     if task.get("interval_print_count") or task.get("interval_filament_g") or len(parts) > 1:

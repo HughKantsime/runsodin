@@ -60,3 +60,58 @@ def test_missing_odometer_trigger_stops_bootstrap():
             bootstrap_database(engine)
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+@pytest.mark.parametrize('start', ['027', '060'])
+def test_released_history_upgrades_before_evidence_adoption(native_engine, start, tmp_path):
+    import subprocess
+    import sys
+    from pathlib import Path
+    from core.schema.bootstrap import POST027_MIGRATIONS
+
+    # The released 029 source bundle is the 027 producer used by the restore harness.
+    frozen = importlib.import_module('core.schema.preserved' + ('029' if start == '027' else '060'))
+    runner = Path(frozen.__file__).with_name('runner.py')
+    code = """
+import runpy, sys
+runpy.run_path(sys.argv[1])['prepare_sources']()
+from core.schema import bootstrap_database
+from sqlalchemy import create_engine
+bootstrap_database(create_engine(sys.stdin.read()))
+"""
+    subprocess.run([sys.executable, '-I', '-c', code, str(runner)], check=True, text=True, cwd=tmp_path, timeout=90,
+                   input=native_engine.url.render_as_string(hide_password=False))
+    with native_engine.begin() as c:
+        old_ids = set(c.exec_driver_sql("SELECT migration_id FROM odin_schema_migrations").scalars())
+        assert max(mid.split(":")[1][:3] for mid in old_ids if mid.startswith("python:")) == start
+        c.exec_driver_sql("INSERT INTO printers(id,name) VALUES(1,'A'),(2,'B')")
+        c.exec_driver_sql("INSERT INTO jobs(id,item_name,printer_id) VALUES(10,'Assigned',1)")
+        c.exec_driver_sql("INSERT INTO print_jobs(id,printer_id,started_at) VALUES(20,2,CURRENT_TIMESTAMP)")
+        c.exec_driver_sql("INSERT INTO filament_library(id,name,brand) VALUES(1,'Test','Test')")
+        c.exec_driver_sql("INSERT INTO spools(id,filament_id) VALUES(1,1)")
+        c.exec_driver_sql("INSERT INTO spool_usage(spool_id,job_id,print_job_id,weight_used_g) "
+                          "VALUES(1,10,20,40),(1,10,NULL,12)")
+    result = bootstrap_database(native_engine)
+    expected = {mid for mid, _ in POST027_MIGRATIONS if mid not in old_ids}
+    assert set(result['applied']) == expected
+    assert result['applied'].index('python:061-print-filament-evidence') < result['applied'].index(M.MIGRATION_ID)
+    with native_engine.connect() as c:
+        assert c.exec_driver_sql('SELECT total_filament_g FROM printers ORDER BY id').scalars().all() == [12, 40]
+        assert c.exec_driver_sql("SELECT print_job_id,grams FROM print_filament_evidence WHERE kind='usage'").one() == (20, 40)
+
+
+@pytest.mark.postgresql
+def test_charge_trigger_search_path_and_function_identity(pg_engine):
+    bootstrap_database(pg_engine)
+    with pg_engine.connect() as c:
+        c.exec_driver_sql('CREATE SCHEMA charge_shadow')
+        c.exec_driver_sql(f'CREATE FUNCTION charge_shadow.{M.FUNCTION}() RETURNS trigger LANGUAGE plpgsql AS $$'
+                          + M.PG_BODY + '$$')
+        c.exec_driver_sql('SET LOCAL search_path = charge_shadow')
+        M.validate(c)
+        name = 'maintenance_filament_insert'
+        c.exec_driver_sql(f'DROP TRIGGER {name} ON public.spool_usage')
+        c.exec_driver_sql(M.triggers('postgresql')[name])
+        with pytest.raises(MigrationError, match='charge triggers differ'):
+            M.validate(c)

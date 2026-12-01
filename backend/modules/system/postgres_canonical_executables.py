@@ -61,6 +61,7 @@ def canonical_functions(*, _contract=None):
             if name in functions:raise BackupValidationError('Canonical function registry collision')
             functions[name]=(source,None,False,'v','u','trigger','','plpgsql',False,False,'f',False,0,100.0,0.0,'-')
         intervals=importlib.import_module('core.schema.migrations.067_maintenance_intervals')
+        if intervals.FUNCTION in functions:raise BackupValidationError('Canonical function registry collision')
         functions[intervals.FUNCTION]=(intervals.PG_BODY,None,False,'v','u','trigger','','plpgsql',False,False,'f',False,0,100.0,0.0,'-')
         measured=importlib.import_module('core.schema.migrations.039_measured_filament')
         for name,source in measured.pg_functions().items():
@@ -152,7 +153,9 @@ def canonical_triggers(*, _contract=None):
             triggers[key]=(definition,'odin_print_filament_evidence_immutable','public','O')
         intervals=importlib.import_module('core.schema.migrations.067_maintenance_intervals')
         for name,definition in intervals.triggers('postgresql').items():
-            triggers[('spool_usage',name)]=(definition,intervals.FUNCTION,'public','O')
+            key=('spool_usage',name)
+            if key in triggers:raise BackupValidationError('Canonical trigger registry collision')
+            triggers[key]=(definition,intervals.FUNCTION,'public','O')
         measured=importlib.import_module('core.schema.migrations.039_measured_filament')
         for key,definition in measured.pg_triggers().items():
             if key in triggers:raise BackupValidationError('Canonical trigger registry collision')
@@ -299,6 +302,15 @@ def validate_schema_sql(original,canonical):
         raise BackupValidationError('Archive schema/executables differ from source-pinned canonical schema; unsupported historical/client compatibility')
 
 
+def canonical_trigger_definition(ddl, function, schema):
+    # The catalog provides the actual function identity independently of the
+    # search_path-dependent qualification in pg_get_triggerdef.
+    suffix = f' EXECUTE FUNCTION public.{function}()'
+    if schema == 'public' and ddl.endswith(suffix):
+        return ddl[:-len(suffix)] + f' EXECUTE FUNCTION {function}()'
+    return ddl
+
+
 def validate_executables(connection, *, _contract=None):
     actual={}
     rows=connection.execute(text("""SELECT p.proname,p.prosrc,p.proconfig,p.prosecdef,p.provolatile,p.proparallel,
@@ -320,7 +332,8 @@ def validate_executables(connection, *, _contract=None):
         FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
         JOIN pg_proc f ON f.oid=t.tgfoid JOIN pg_namespace fn ON fn.oid=f.pronamespace
         WHERE n.nspname='public' AND NOT t.tgisinternal ORDER BY c.relname,t.tgname""")).all()
-    actual={(r[0],r[1]):tuple(r[2:]) for r in rows}
+    actual={(table,name):(canonical_trigger_definition(ddl,function,schema),function,schema,enabled)
+            for table,name,ddl,function,schema,enabled in rows}
     if actual!=(canonical_triggers() if _contract is None else canonical_triggers(_contract=_contract)) or len(actual)!=len(rows):
         raise BackupValidationError('PostgreSQL schema contains noncanonical executable objects')
 

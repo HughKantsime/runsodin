@@ -111,3 +111,82 @@ def test_fractional_gram_charges_reach_the_interval(maintenance_client, review_d
     review_db.execute(text('UPDATE printers SET total_filament_g=:g WHERE id=9'), {'g': sum([0.1] * 10)})
     review_db.commit()
     assert _task(client, task)['status'] == 'overdue'
+
+
+def stock(db):
+    db.execute(text("INSERT INTO filament_library(id,brand,name,material) VALUES(111,'Test','Grey','PLA')"))
+    db.execute(text("INSERT INTO spools(id,filament_id,remaining_weight_g) VALUES(111,111,1000)"))
+
+
+def charge(db, grams, used_at, printer=9):
+    return db.execute(text("INSERT INTO spool_usage(spool_id,weight_used_g,used_at,charged_printer_id) "
+                           "VALUES(111,:g,:at,:p) RETURNING id"),
+                      {'g': grams, 'at': used_at, 'p': printer}).scalar_one()
+
+
+def test_move_pre_service_charge_between_two_serviced_printers(maintenance_client, review_db):
+    client, _ = maintenance_client
+    task = new_task(client, interval_filament_g=100)
+    assert client.patch(f'{TASKS}/{task}', json={'applies_to': 'all'}).is_success
+    stock(review_db)
+    usage = charge(review_db, 100, '2026-11-29 12:00:00')
+    review_db.commit()
+    for printer in (9, 12):
+        assert client.post(LOGS, json={'printer_id': printer, 'task_id': task, 'task_name': 'Plate service',
+                                      'performed_at': '2026-11-30T12:00:00Z'}).is_success
+    charge(review_db, 15, '2026-11-30 18:00:00')
+    from core.filament_ledger import close_print, note_candidates
+    from core.print_attempts import sqlalchemy_runner
+    run = sqlalchemy_runner(review_db)
+    review_db.execute(text("INSERT INTO print_jobs(id,printer_id,started_at) VALUES(210,12,'2026-11-29')"))
+    note_candidates(run, 210, [usage], kind='manual', source='manual_use')
+    close_print(run, 210, source='settlement', reason='counted', counted_usage_ids=[usage])
+    review_db.commit()
+    assert [_task(client, task, p)['filament_g_since_service'] for p in (9, 12)] == [15, 0]
+
+
+def test_backdated_service_with_deleted_usage_is_unknown(maintenance_client, review_db):
+    client, _ = maintenance_client
+    task = new_task(client, interval_filament_g=100)
+    stock(review_db)
+    charge(review_db, 100, '2026-11-30 18:00:00')
+    review_db.execute(text('DELETE FROM spools WHERE id=111'))
+    review_db.commit()
+    assert review_db.execute(text('SELECT COUNT(*) FROM spool_usage WHERE spool_id=111')).scalar_one() == 0
+    assert _task(client, task)['filament_g_since_service'] == 100
+    assert service(client, task, performed_at='2026-11-30T09:00:00-08:00')['filament_g_at_service'] is None
+    assert _task(client, task)['filament_g_since_service'] is None
+    assert service(client, task, performed_at='2026-11-30T18:00:00Z')['filament_g_at_service'] == 100
+    assert service(client, task)['filament_g_at_service'] == 100
+
+
+def test_backdated_service_compares_offset_at_utc_instant(maintenance_client, review_db):
+    client, _ = maintenance_client
+    task = new_task(client, interval_filament_g=100)
+    stock(review_db)
+    for grams, hour in [(30, 16), (10, 17), (60, 18)]:
+        charge(review_db, grams, f'2026-11-30 {hour}:00:00.000000')
+    review_db.commit()
+    log = service(client, task, performed_at='2026-11-30T09:00:00-08:00')
+    assert (log['performed_at'], log['filament_g_at_service']) == ('2026-11-30T17:00:00', 40)
+    assert _task(client, task)['filament_g_since_service'] == 60
+
+
+@pytest.mark.parametrize(('field', 'used', 'limit', 'detail'), [
+    ('interval_print_hours', 12 + 50/60, 10, '12.8 of 10 print hours'),
+    ('interval_print_hours', 9.95, 10, '10 of 10 print hours'),
+    ('interval_filament_g', 100.5, 101, '101 of 101 g of filament'),
+    ('interval_filament_g', sum([10.1] * 10), 101, '101 of 101 g of filament'),
+])
+def test_displayed_threshold_and_alert_agree(maintenance_client, review_db, checker, field, used, limit, detail):
+    client, _ = maintenance_client
+    task = new_task(client, **{field: limit})
+    column = 'total_print_hours' if field == 'interval_print_hours' else 'total_filament_g'
+    review_db.execute(text(f'UPDATE printers SET {column}=:used WHERE id=9'), {'used': used})
+    review_db.commit()
+    status = _task(client, task)
+    assert (status['status'], status['due_detail']) == ('overdue', detail)
+    checker()
+    expected = detail if field == 'interval_filament_g' else f'every 10 print hours; {detail.split()[0]} since last service'
+    assert any(a['meta'].get('task_id') == task and a['meta']['stage'] == 'overdue' and expected in a['message']
+               for a in _alerts(review_db))

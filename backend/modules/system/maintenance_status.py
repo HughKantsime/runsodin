@@ -5,6 +5,7 @@ Used by GET /maintenance/status (the page) and by the hourly notifier
 and the per-printer failure rate. No rows are written.
 """
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from types import SimpleNamespace
 
 import sqlalchemy as sa
@@ -130,6 +131,16 @@ def _empty_failure_rate():
     return {"last_30_days": _window(0, 0), "last_90_days": _window(0, 0)}
 
 
+def _rounded(value, digits):
+    scaled = Decimal(str(value)).scaleb(digits)
+    return float(scaled.to_integral_value(rounding=ROUND_HALF_UP).scaleb(-digits))
+
+
+def display_interval(value, digits):
+    # Positive limits smaller than one display unit still have a reachable threshold.
+    return max(10 ** -digits, _rounded(value, digits))
+
+
 def _entry(task, last_log, printer, total_hours, now):
     if last_log and last_log.performed_at:
         hours_since = max(0.0, total_hours - (last_log.print_hours_at_service or 0))
@@ -154,8 +165,9 @@ def _entry(task, last_log, printer, total_hours, now):
     # printer's start when never serviced).
     next_due_hours = hours_until_due = next_due_date = None
     if task.interval_print_hours and task.interval_print_hours > 0:
-        next_due_hours = round(total_hours - hours_since + task.interval_print_hours, 1)
-        hours_until_due = round(task.interval_print_hours - hours_since, 1)
+        interval_hours = display_interval(task.interval_print_hours, 1)
+        next_due_hours = _rounded(total_hours - hours_since + interval_hours, 1)
+        hours_until_due = _rounded(interval_hours - _rounded(hours_since, 1), 1)
     if task.interval_days and task.interval_days > 0 and service_anchor:
         next_due_date = (service_anchor + timedelta(days=task.interval_days)).isoformat()
 
@@ -180,12 +192,16 @@ def _entry(task, last_log, printer, total_hours, now):
     for used, limit, unit in intervals:
         if used is None or not limit or limit <= 0:
             continue
-        # Repeated fractional-gram charges may land one floating-point bit
-        # below an exact threshold (e.g. ten 0.1 g charges against 1 g).
-        percent = round(used / limit * 100, 12) if unit == "g of filament" else used / limit * 100
+        if unit in ("print hours", "g of filament"):
+            digits = 1 if unit == "print hours" else 0
+            used = _rounded(used, digits)
+            limit = display_interval(limit, digits)
+        percent = used / limit * 100
         if percent > progress:
             progress = percent
-            detail = f"{used:,.12g} of {limit:,.12g} {unit}"
+            digits = 1 if unit == "print hours" else 0
+            amounts = [f"{value:,.{digits}f}".removesuffix(".0") for value in (used, limit)]
+            detail = f"{amounts[0]} of {amounts[1]} {unit}"
     task_status = "overdue" if progress >= 100 else "due_soon" if progress >= 80 else "ok"
 
     return {
@@ -199,7 +215,7 @@ def _entry(task, last_log, printer, total_hours, now):
         "prints_since_service": prints_since,
         "filament_g_since_service": grams_since,
         "due_detail": detail if task_status != "ok" else None,
-        "hours_since_service": round(hours_since, 1),
+        "hours_since_service": _rounded(hours_since, 1),
         "days_since_service": days_since,
         "last_serviced": last_serviced,
         "last_by": last_by,
