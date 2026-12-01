@@ -468,12 +468,12 @@ def _on_alert_dispatched(event) -> None:
         from sqlalchemy.orm import Session
         from core.db import concrete_engine
         from modules.notifications.recipient_policy import resolve_alert_scope
-        from modules.notifications.quiet_hours import should_suppress_notification
+        from modules.notifications.quiet_hours import critical_bypasses_quiet_hours, should_suppress_notification
         with Session(bind=concrete_engine(engine)) as db:
             _, org_id = resolve_alert_scope(db, printer_id=data.get("printer_id"),
                                            job_id=data.get("job_id"), spool_id=data.get("spool_id"))
-        if should_suppress_notification(org_id=org_id):
-            return
+            if should_suppress_notification(org_id=org_id, db=db) and not critical_bypasses_quiet_hours(data.get("severity"), org_id, db):
+                return
     except Exception:
         log.warning("MQTT alert scope or suppression check failed; delivery refused")
         return

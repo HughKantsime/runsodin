@@ -289,20 +289,12 @@ async def run_retention_cleanup(current_user: dict = Depends(require_superadmin(
 async def get_quiet_hours_config(db: Session = Depends(get_db), current_user: dict = Depends(require_superadmin())):
     """Get quiet hours settings."""
     from core.farm_time import alert_local_timezone
-    keys = ["quiet_hours_enabled", "quiet_hours_start", "quiet_hours_end", "quiet_hours_digest", "quiet_hours_timezone_confirmed"]
-    config = {}
-    defaults = {"enabled": False, "start": "22:00", "end": "07:00", "digest": True, "timezone_confirmed": False}
-    for key in keys:
-        row = db.execute(text("SELECT value FROM system_config WHERE key = :k"), {"k": key}).fetchone()
-        short_key = key.replace("quiet_hours_", "")
-        if row:
-            val = config_text(row[0])
-            if short_key in ("enabled", "digest", "timezone_confirmed"):
-                config[short_key] = config_bool(val)
-            else:
-                config[short_key] = val
-        else:
-            config[short_key] = defaults.get(short_key, "")
+    config = {"enabled": False, "start": "22:00", "end": "07:00", "digest": True,
+              "timezone_confirmed": False, "critical_override": False}
+    for key, value in db.execute(text("SELECT key,value FROM system_config WHERE key LIKE 'quiet_hours_%'")):
+        name = key.removeprefix("quiet_hours_")
+        if name in config:
+            config[name] = config_bool(value) if isinstance(config[name], bool) else config_text(value)
     config["local_timezone"] = alert_local_timezone(db)
     return config
 
@@ -311,17 +303,25 @@ async def get_quiet_hours_config(db: Session = Depends(get_db), current_user: di
 async def update_quiet_hours_config(request: Request, current_user: dict = Depends(require_superadmin()), db: Session = Depends(get_db)):
     """Update quiet hours settings. Admin only."""
     body = await request.json()
-    if "timezone_confirmed" in body and not isinstance(body["timezone_confirmed"], bool):
-        raise HTTPException(422, "Choose whether to use local time for alert quiet hours.")
+    if not isinstance(body, dict):
+        raise HTTPException(422, "Enter quiet hours settings.")
+    for key in ("enabled", "digest", "critical_override", "timezone_confirmed"):
+        if key in body and not isinstance(body[key], bool):
+            raise HTTPException(422, "Choose on or off for each quiet hours setting.")
+    if "start" in body or "end" in body:
+        from modules.notifications.services import validate_quiet_window
+        current = await get_quiet_hours_config(db, current_user)
+        validate_quiet_window(body.get("start", current["start"]), body.get("end", current["end"]))
     for short_key, value in body.items():
         if short_key == "local_timezone":
             continue  # Displayed by GET, resolved from the farm settings.
         db_key = f"quiet_hours_{short_key}"
         str_val = str(value).lower() if isinstance(value, bool) else str(value)
         write_config_text(db, db_key, str_val)
+    log_audit(db, "quiet_hours_updated", "system", details={"keys": sorted(body)})
     db.commit()
     try:
-        from modules.notifications.quiet_hours import invalidate_cache
+        from modules.notifications.services import invalidate_quiet_hours as invalidate_cache
         invalidate_cache()
     except Exception as e:
         log.debug(f"Failed to invalidate quiet hours cache: {e}")

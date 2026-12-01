@@ -1,12 +1,15 @@
+import { useLicense } from '../../LicenseContext'
+import catalog from './webhookCatalog.json'
 import PageState from '../ui/PageState'
 import { useState, useEffect } from 'react';
 import { Webhook, Plus, Trash2, TestTube, Check, X, MessageSquare } from 'lucide-react';
 import toast from 'react-hot-toast';
 
+const titleCase = (id: string) => String(id).toLowerCase().split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
 const API_BASE = '/api';
 
 /**
- * Webhook Settings Component - Configure Discord/Slack webhooks
+ * Configure webhook destinations and the events they receive
  */
 export default function WebhookSettings() {
   const [webhooks, setWebhooks] = useState([]);
@@ -16,15 +19,9 @@ export default function WebhookSettings() {
   const [testing, setTesting] = useState(null);
   const [testResult, setTestResult] = useState(null);
 
-  // Canonical dispatched event ids (backend AlertType values).
-  const alertTypes = [
-    { id: 'print_complete', label: 'Print Complete' },
-    { id: 'print_failed', label: 'Print Failed' },
-    { id: 'spool_low', label: 'Low Spool' },
-    { id: 'maintenance_overdue', label: 'Maintenance Due' },
-    { id: 'printer_error', label: 'Printer Errors' },
-  ];
-  const labelFor = (type) => alertTypes.find(t => t.id === String(type).toLowerCase())?.label || type;
+  const enabled = useLicense().hasFeature('webhooks')
+  const kindLabel = (id: string) => ({ ntfy: 'ntfy', whatsapp: 'WhatsApp', generic: 'Generic JSON' }[id] ?? titleCase(id))
+  const labelFor = (id: string) => ({ spool_low: 'Low Spool', maintenance_overdue: 'Maintenance Due', printer_error: 'Printer Errors' }[id] ?? titleCase(id))
 
   useEffect(() => {
     loadWebhooks();
@@ -135,10 +132,11 @@ export default function WebhookSettings() {
           <Webhook className="text-[var(--brand-primary)]" size={24} />
           <div>
             <h3 className="text-lg font-semibold">Webhooks</h3>
-            <p className="text-sm text-[var(--brand-text-secondary)]">Send alerts to Discord, Slack, ntfy, or Telegram</p>
+            <p className="text-sm text-[var(--brand-text-secondary)]">Send alerts to {catalog.kinds.map(kindLabel).join(', ')}</p>
           </div>
         </div>
         <button
+          disabled={!enabled}
           onClick={() => setShowAdd(true)}
           className="flex items-center gap-2 px-3 py-1.5 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary)] rounded-md text-sm transition-colors"
         >
@@ -146,6 +144,8 @@ export default function WebhookSettings() {
           Add Webhook
         </button>
       </div>
+
+      {!enabled && <p>Webhook alerts are not part of this plan.</p>}
 
       {/* Add Webhook Form */}
       {showAdd && (
@@ -168,13 +168,7 @@ export default function WebhookSettings() {
                 onChange={e => setNewWebhook(prev => ({ ...prev, webhook_type: e.target.value }))}
                 className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm"
               >
-                <option value="discord">Discord</option>
-                <option value="slack">Slack</option>
-                <option value="ntfy">ntfy</option>
-                <option value="telegram">Telegram</option>
-                <option value="pushover">Pushover</option>
-                <option value="whatsapp">WhatsApp</option>
-                <option value="generic">Generic JSON</option>
+                {catalog.kinds.map(id => <option key={id} value={id}>{kindLabel(id)}</option>)}
               </select>
             </div>
           </div>
@@ -213,17 +207,17 @@ export default function WebhookSettings() {
           <div>
             <label className="block text-sm font-medium mb-2">Alert Types</label>
             <div className="flex flex-wrap gap-2">
-              {alertTypes.map(type => (
+              {catalog.alertTypes.map(type => (
                 <button
-                  key={type.id}
-                  onClick={() => toggleAlertType(type.id)}
+                  key={type}
+                  onClick={() => toggleAlertType(type)}
                   className={`px-3 py-1 rounded-md text-sm transition-colors ${
-                    newWebhook.alert_types.includes(type.id)
+                    newWebhook.alert_types.includes(type)
                       ? 'bg-[var(--brand-primary)] text-white'
                       : 'bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)] hover:bg-[var(--brand-input-bg)]'
                   }`}
                 >
-                  {type.label}
+                  {labelFor(type)}
                 </button>
               ))}
             </div>
@@ -276,19 +270,20 @@ export default function WebhookSettings() {
                 )}
                 <button
                   onClick={() => testWebhook(webhook.id)}
-                  disabled={testing === webhook.id}
+                  disabled={!enabled || testing === webhook.id}
                   className="p-2 text-[var(--brand-text-secondary)] hover:text-[var(--brand-primary)] hover:bg-[var(--brand-input-bg)] rounded-md transition-colors"
                   title="Test"
                 >
                   <TestTube size={16} className={testing === webhook.id ? 'animate-pulse' : ''} />
                 </button>
                 <button
+                  disabled={!enabled}
                   onClick={() => toggleWebhook(webhook.id, webhook.is_enabled)}
                   className={`px-3 py-1 rounded-md text-xs ${
                     webhook.is_enabled ? 'bg-green-900/50 text-green-400' : 'bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)]'
                   }`}
                 >
-                  {webhook.is_enabled ? 'Enabled' : 'Disabled'}
+                  {enabled && webhook.is_enabled ? 'Enabled' : 'Disabled'}
                 </button>
                 <button aria-label="Delete webhook"
                   onClick={() => deleteWebhook(webhook.id)}

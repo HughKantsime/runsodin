@@ -10,6 +10,7 @@ import logging
 import time
 
 import httpx
+from core.spool_weight_changes import notify_after_spool_commit
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel as PydanticBaseModel
 from sqlalchemy.orm import Session
@@ -179,6 +180,7 @@ def _slot_color_hex(db, ams_slot, tray, ftype, previous, destination):
 
 
 @router.post("/printers/{printer_id}/sync-ams", tags=["Printers"])
+@notify_after_spool_commit()
 def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action("printers.edit", scope="write:printers")), db: Session = Depends(get_db)):
     """Sync AMS filament state from printer."""
     rfid = rfid_identity()

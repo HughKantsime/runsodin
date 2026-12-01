@@ -25,7 +25,7 @@ from dataclasses import dataclass
 try:
     from modules.notifications.quiet_hours import should_suppress_notification
 except ImportError:
-    def should_suppress_notification(org_id=None): return False
+    def should_suppress_notification(org_id=None, db=None): return False
 import smtplib
 import threading
 from datetime import datetime, timedelta, timezone
@@ -423,6 +423,12 @@ def stage_alert(
 
     # Quiet hours: save alert to DB but suppress external notifications
     _suppress_external = not admin_database_alert and should_suppress_notification(org_id=_printer_org_id, db=db)
+
+    if severity == AlertSeverity.CRITICAL and (_suppress_external or admin_database_alert):
+        from modules.notifications.quiet_hours import critical_bypasses_quiet_hours
+        if critical_bypasses_quiet_hours(severity, _printer_org_id, db):
+            _suppress_external = False
+            metadata = {**(metadata or {}), "quiet_hours_bypassed": True}
 
     db.flush()  # Pending alerts must participate even with SessionLocal(autoflush=False).
     from core.alert_preferences import seed_attention_preferences

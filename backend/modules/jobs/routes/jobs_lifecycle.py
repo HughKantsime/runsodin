@@ -1,5 +1,6 @@
 """Job lifecycle, approval workflow, dispatch, and print-job tracking."""
 
+from core.spool_weight_changes import notify_after_spool_commit
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 from sqlalchemy import text
@@ -88,6 +89,7 @@ def start_job(job_id: int, current_user: dict = Depends(require_action("jobs.sta
 
 
 @router.post("/{job_id}/complete", response_model=JobResponse, tags=["Jobs"])
+@notify_after_spool_commit()
 def complete_job(job_id: int, current_user: dict = Depends(require_action("jobs.complete", scope="write:jobs")), db: Session = Depends(get_db)):
     """Mark a job as completed and auto-deduct filament from loaded spools.
 

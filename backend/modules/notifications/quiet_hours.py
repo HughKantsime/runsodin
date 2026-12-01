@@ -17,7 +17,7 @@ from functools import lru_cache
 from typing import Optional, Dict, Any, Tuple
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select, table, text
+from sqlalchemy import JSON, column, select, table, text
 
 # Resolved at use time: never a stale engine bound at import.
 from core.db import live_engine as engine
@@ -52,6 +52,7 @@ def _get_config() -> Dict[str, Any]:
             "enabled": rows.get("quiet_hours_enabled", "false").lower() in ("true", "1"),
             "start": rows.get("quiet_hours_start", "22:00"),  # 24h format HH:MM
             "end": rows.get("quiet_hours_end", "07:00"),
+            "critical_override": config_bool(rows.get("quiet_hours_critical_override")),
             "digest_enabled": rows.get("quiet_hours_digest", "true").lower() in ("true", "1"),
         }
         _config_ts = now
@@ -140,6 +141,17 @@ def governed_by(owner, digest_org_id, conn=None) -> bool:
     return owner is None or governing_scope(owner, conn) == "system"
 
 
+def critical_bypasses_quiet_hours(severity, org_id, db):
+    if severity != "critical":
+        return False
+    if org_id:
+        raw = db.execute(text("SELECT settings_json FROM groups WHERE id=:org"), {"org": org_id}).scalar()
+        settings = json.loads(raw) if isinstance(raw, str) else raw
+        if settings and settings.get("quiet_hours_enabled"):
+            return settings.get("quiet_hours_critical_override") is True
+    return _get_config().get("critical_override", False)
+
+
 def should_suppress_notification(org_id: int = None, db=None) -> bool:
     """Returns True if real-time notifications should be suppressed.
     Checks org-level quiet hours first (if org_id given), then system-level.
@@ -171,7 +183,7 @@ def get_queued_alerts_for_digest() -> list:
         with engine.connect() as conn:
             predicate, bounds = _alert_window_filter(conn, quiet_start, quiet_end)
             query = (select(text("alert_type, severity, title, message, created_at")).select_from(table("alerts"))
-                     .where(predicate).order_by(text("created_at DESC")))
+                     .where(predicate, column("metadata_json", JSON)["quiet_hours_bypassed"].as_boolean().is_not(True)).order_by(text("created_at DESC")))
             result = conn.execute(query, bounds)
             alerts = [dict(r._mapping) for r in result.fetchall()]
 
@@ -377,7 +389,7 @@ def get_suppressed_alerts_for_window(
         with engine.connect() as conn:
             predicate, bounds = _alert_window_filter(conn, window_start, window_end)
             query = (select(text("id,user_id,alert_type,severity,title,message,printer_id,job_id,spool_id,created_at"))
-                     .select_from(table("alerts")).where(predicate).order_by(text("created_at DESC")))
+                     .select_from(table("alerts")).where(predicate, column("metadata_json", JSON)["quiet_hours_bypassed"].as_boolean().is_not(True)).order_by(text("created_at DESC")))
             rows = conn.execute(query, bounds).mappings().all()
             result = []
             for row in rows:

@@ -145,7 +145,6 @@ def test_callback_retries_unresolved_classification_then_deduplicates_success(hm
     monitor._current_job_id=201
     monitor._camera_discovered=True
     monkeypatch.setattr(monitor,'_on_state_change',lambda *args:None)
-    monkeypatch.setattr(monitor,'_check_spool_levels',lambda:None)
     packet=SimpleNamespace(raw_data={'print':{'gcode_state':'IDLE','subtask_name':'current.3mf','hms':STOPPING_ERROR}})
     monitor._on_status(packet)
     assert outgoing==[]

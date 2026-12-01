@@ -7,6 +7,7 @@ from core.rbac import should_filter_org, require_action
 from typing import Optional
 import logging
 
+from core.spool_weight_changes import notify_after_spool_commit
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -340,6 +341,7 @@ def get_spool(spool_id: int, current_user: dict = Depends(require_role("viewer",
 
 
 @router.patch("/{spool_id}", tags=["Spools"])
+@notify_after_spool_commit()
 def update_spool(spool_id: int, updates: SpoolUpdate, current_user: dict = Depends(require_action("spools.edit", scope="write:spools")), db: Session = Depends(get_db)):
     """Update spool details."""
     spool = db.query(Spool).filter(Spool.id == spool_id).first()
@@ -498,6 +500,7 @@ def unload_spool(
 
 @router.post("/{spool_id}/use", tags=["Spools"])
 @router.patch("/{spool_id}/use", tags=["Spools"])
+@notify_after_spool_commit()
 def use_spool(
     spool_id: int,
     body: SpoolUseRequest,
@@ -563,8 +566,7 @@ def use_spool(
             notes="Would update spools.remaining_weight_g and insert a spool_usage row.",
         )
 
-    # The filament ledger records it as a manual adjustment: it never counts as
-    # the named job's automatic deduction (that job's completion still deducts).
+    # A manual adjustment leaves the automatic job deduction available.
     from core.filament_ledger import record_manual_usage
     from core.print_attempts import sqlalchemy_runner
     db.flush()
@@ -586,6 +588,7 @@ def use_spool(
 
 
 @router.post("/{spool_id}/weigh", tags=["Spools"])
+@notify_after_spool_commit()
 def weigh_spool(spool_id: int, request: SpoolWeighRequest, current_user: dict = Depends(require_action("spools.edit", scope="write:spools")), db: Session = Depends(get_db)):
     """Update spool weight from scale measurement."""
     spool = db.query(Spool).filter(Spool.id == spool_id).first()
@@ -598,10 +601,8 @@ def weigh_spool(spool_id: int, request: SpoolWeighRequest, current_user: dict = 
             "This spool has no empty-spool weight on record. Edit the spool, enter the "
             "weight of the empty spool, then weigh it again."))
 
-    # Calculate net filament weight
     old_weight = spool.remaining_weight_g
     new_weight = max(0, request.gross_weight_g - spool.spool_weight_g)
-    # The ledger sets the net weight and records a decrease as a manual adjustment.
     from core.filament_ledger import record_weighed_spool
     from core.print_attempts import sqlalchemy_runner
     db.flush()

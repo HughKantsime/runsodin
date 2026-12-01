@@ -9,10 +9,13 @@ import { FarmAlertQuietHours } from './AlertQuietHoursZone'
 import WebhookSettings from './WebhookSettings'
 import NotificationsTab from './NotificationsTab'
 import orgFixture from '../../test-fixtures/cert-E-notif-org-settings.json'
+import catalog from './webhookCatalog.json'
+import tiers from '../../test-fixtures/alert-channel-entitlements.json'
 import adminFixture from '../../test-fixtures/cert-E-notif-admin.json'
 
 vi.mock('../../permissions', async (importOriginal) => ({ ...(await importOriginal<any>()), canDo: () => true }))
-vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ isPro: true, hasFeature: () => true }) }))
+let features: string[] = tiers.pro
+vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ isPro: features.includes('email_notifications'), hasFeature: (feature: string) => features.includes(feature) }) }))
 vi.mock('../../hooks/usePushNotifications', () => ({ default: () => ({ isSupported: false, isSubscribed: false, permission: 'default', loading: false, subscribe: vi.fn(), unsubscribe: vi.fn() }) }))
 
 type Call = { method: string; path: string; body: any }
@@ -28,7 +31,7 @@ function wire(routes: Record<string, unknown>) {
   }) as any
 }
 const withQuery = (node: React.ReactNode) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{node}</QueryClientProvider>
-afterEach(() => { cleanup(); vi.clearAllMocks() })
+afterEach(() => { features = tiers.pro; cleanup(); vi.clearAllMocks() })
 
 // ---------------- Per-org quiet hours ----------------
 
@@ -45,6 +48,8 @@ test.each([orgFixture.settings, { ...orgFixture.settings, quiet_hours_local_time
   expect(within(card).getByText(`These hours are still read as UTC. Confirm your time zone to apply them in local time. After confirmation, these hours will use ${settings.quiet_hours_local_timezone}.`)).toBeVisible()
   fireEvent.click(within(card).getByRole('button', { name: `Confirm time zone (${settings.quiet_hours_local_timezone})` }))
   expect(calls.some(c => c.method === 'PUT')).toBe(false)
+  fireEvent.click(within(card).getByLabelText('Critical alerts ignore quiet hours'))
+  fireEvent.click(within(card).getByLabelText('Send a digest when quiet hours end'))
   fireEvent.change(within(card).getByDisplayValue('06:45'), { target: { value: '07:15' } })
   fireEvent.click(within(card).getByRole('button', { name: 'Save Settings' }))
   await waitFor(() => expect(calls.find(c => c.method === 'PUT')).toBeTruthy())
@@ -52,6 +57,7 @@ test.each([orgFixture.settings, { ...orgFixture.settings, quiet_hours_local_time
   expect(put.path).toBe('/orgs/1/settings')
   expect(put.body).not.toHaveProperty('timezone')
   expect(put.body).toMatchObject({ quiet_hours_enabled: true, quiet_hours_start: '21:30', quiet_hours_end: '07:15', quiet_hours_timezone_confirmed: true,
+                                   quiet_hours_critical_override: true, quiet_hours_digest_enabled: false,
                                    webhook_url: 'https://hooks.cert-e.test/org-1', webhook_type: 'discord' })
   // The sibling org's settings were never touched.
   expect(calls.some(c => c.path === '/orgs/2/settings')).toBe(false)
@@ -113,7 +119,15 @@ test('CertENotif: webhook type selector offers every advertised channel', async 
   render(<WebhookSettings />)
   fireEvent.click(await screen.findByRole('button', { name: /Add Webhook/ }))
   const options = within(screen.getAllByRole('combobox')[0]).getAllByRole('option').map(o => (o as HTMLOptionElement).value)
-  expect(options).toEqual(expect.arrayContaining(['discord', 'slack', 'ntfy', 'telegram', 'pushover', 'whatsapp']))
+  expect(options).toEqual(catalog.kinds)
+  const subtitle = screen.getByText(/^Send alerts to /)
+  for (const option of within(screen.getAllByRole('combobox')[0]).getAllByRole('option')) {
+    expect(subtitle).toHaveTextContent(option.textContent!)
+  }
+  for (const id of catalog.alertTypes) {
+    const label = { spool_low: 'Low Spool', maintenance_overdue: 'Maintenance Due', printer_error: 'Printer Errors' }[id] ?? id.split('_').join(' ')
+    expect(screen.getByRole('button', { name: new RegExp('^' + label + '$', 'i') })).toBeVisible()
+  }
 })
 
 test('CertENotif: no selected event submits no selection (receive all alerts)', async () => {
@@ -165,4 +179,43 @@ test('pause and cancellation preferences are visible, default on, and preserve a
   const saved = calls.find(c => c.path === '/alert-preferences' && c.method === 'PUT')!.body.preferences
   expect(saved).toContainEqual(expect.objectContaining({ alert_type: 'print_paused', in_app: false, browser_push: false }))
   expect(saved).toContainEqual(expect.objectContaining({ alert_type: 'print_cancelled', in_app: true, browser_push: true }))
+})
+
+test('farm administrator can enable quiet hours and save a window, digest and critical alert choice', async () => {
+  const hours = { enabled: false, start: '22:00', end: '07:00', digest: true, critical_override: false, timezone_confirmed: true, local_timezone: 'UTC' }
+  wire({ 'GET /config/quiet-hours': hours, 'PUT /config/quiet-hours': { status: 'ok' } })
+  render(<FarmAlertQuietHours />)
+  fireEvent.click(await screen.findByLabelText('Enable farm alert quiet hours'))
+  fireEvent.change(screen.getByLabelText('Start'), { target: { value: '21:30' } })
+  fireEvent.change(screen.getByLabelText('End'), { target: { value: '06:15' } })
+  fireEvent.click(screen.getByLabelText('Send a digest when quiet hours end'))
+  fireEvent.click(screen.getByLabelText('Critical alerts ignore quiet hours'))
+  fireEvent.click(screen.getByRole('button', { name: 'Save quiet hours' }))
+  await waitFor(() => expect(calls.find(c => c.method === 'PUT')?.body).toEqual({
+    enabled: true, start: '21:30', end: '06:15', digest: false, critical_override: true,
+  }))
+})
+
+test('a phone shows the saved farm settings without editing controls', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  try {
+    wire({ 'GET /config/quiet-hours': { enabled: true, start: '22:00', end: '07:00', digest: true, critical_override: true } })
+    render(<FarmAlertQuietHours />)
+    expect(await screen.findByText('22:00 to 07:00 (UTC)')).toBeVisible()
+    expect(screen.getByText('Digest on. Critical alerts ignore quiet hours.')).toBeVisible()
+    expect(screen.queryByRole('button')).toBeNull()
+  } finally { vi.unstubAllGlobals() }
+})
+
+test.each(Object.entries(tiers))('%s channel controls match the server licence', async (_, channels) => {
+  features = channels
+  wire({ 'GET /alert-preferences': [], 'GET /webhooks': adminFixture.webhooks })
+  render(<><NotificationsTab /><WebhookSettings /></>)
+  expect((await screen.findByRole('switch', { name: 'Email alerts for Spool Low' }) as HTMLButtonElement).disabled)
+    .toBe(!features.includes('email_notifications'))
+  expect((screen.getByRole('switch', { name: 'Push alerts for Spool Low' }) as HTMLButtonElement).disabled)
+    .toBe(!features.includes('push_notifications'))
+  expect((await screen.findByRole('button', { name: /^(Enabled|Disabled)$/ }) as HTMLButtonElement).disabled)
+    .toBe(!features.includes('webhooks'))
+  if (!features.includes('email_notifications')) expect(screen.getByText('Email alerts are not part of this plan.')).toBeVisible()
 })

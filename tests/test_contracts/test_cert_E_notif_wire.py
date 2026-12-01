@@ -194,3 +194,25 @@ def test_dismissed_alerts_are_excluded_before_paging(wire_app, notif_env):
     assert len(client.get('/alerts?is_dismissed=false&limit=50').json()) == 28
     assert client.get('/alerts/unread-count').json() == {'unread_count': 28}
     assert client.get('/alerts/summary').json()['print_failed'] == 28
+
+
+def test_generated_webhook_choices_match_server_and_detect_new_kinds(monkeypatch):
+    import ast
+    import inspect
+    from types import SimpleNamespace
+    from modules.notifications import channels, webhook_catalog
+    from modules.notifications.routes import webhooks
+    web = json.loads((FIXTURES.parent / 'components/admin/webhookCatalog.json').read_text())
+    assert web == webhook_catalog.catalog()
+    # Older real-time senders and the Test button have their own provider branches.
+    # A new branch there must also appear in Settings, even if it bypasses the enum.
+    for sender in (channels.send_webhook, webhooks.test_webhook, webhooks._dispatch_to_webhooks):
+        kinds = {'generic'}  # Unspecified destinations receive the generic JSON payload.
+        for comparison in ast.walk(ast.parse(inspect.getsource(sender))):
+            if (isinstance(comparison, ast.Compare) and isinstance(comparison.left, ast.Name)
+                    and comparison.left.id == 'wtype' and isinstance(comparison.ops[0], ast.Eq)
+                    and isinstance(comparison.comparators[0], ast.Constant)):
+                kinds.add(comparison.comparators[0].value)
+        assert kinds == set(web['kinds']), sender.__name__
+    monkeypatch.setattr(webhook_catalog, 'WebhookKind', [*webhook_catalog.WebhookKind, SimpleNamespace(value='future_service')])
+    assert web != webhook_catalog.catalog()

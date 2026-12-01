@@ -147,7 +147,6 @@ def v2_offline_monitor(offline_store, monkeypatch):
     monitor._camera_discovered=True
     monkeypatch.setattr(monitor,'_recover_orphaned_jobs',lambda:None)
     monkeypatch.setattr(monitor,'_on_state_change',lambda *a:None)
-    monkeypatch.setattr(monitor,'_check_spool_levels',lambda:None)
     assert monitor._connect_v2()
     return monitor,emitters,module
 

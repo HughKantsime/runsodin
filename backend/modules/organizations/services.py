@@ -51,6 +51,8 @@ class OrgSettingsService(OrgSettingsProvider):
         return {
             "timezone": settings["quiet_hours_local_timezone"] if settings.get("quiet_hours_timezone_confirmed") is True else "UTC",
             "enabled": settings.get("quiet_hours_enabled", False),
+            "critical_override": settings.get("quiet_hours_critical_override", False),
+            "digest_enabled": settings.get("quiet_hours_digest_enabled", True),
             "start": settings.get("quiet_hours_start", "22:00"),
             "end": settings.get("quiet_hours_end", "07:00"),
         }

@@ -1,4 +1,4 @@
-import { AlertQuietHoursZone } from './AlertQuietHoursZone'
+import { AlertQuietHoursZone, usePhoneAlertSettings } from './AlertQuietHoursZone'
 import PageState from '../ui/PageState'
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -157,6 +157,7 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
   const [draft, setDraft] = useState(null)
 
   // Sync draft when settings load
+  const phone = usePhoneAlertSettings()
   const activeDraft = { ...settings, ...draft }
   const set = (key, val) => setDraft(previous => ({ ...previous, [key]: val }))
 
@@ -284,44 +285,55 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
           <fieldset>
             <legend className="text-sm font-medium text-[var(--brand-text-secondary)] mb-2">Notifications</legend>
             <div className="space-y-3">
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={activeDraft.quiet_hours_enabled || false}
-                  onChange={(e) => set('quiet_hours_enabled', e.target.checked)}
-                  className="rounded border-[var(--brand-card-border)]"
-                />
-                Quiet hours
-              </label>
-              {activeDraft.quiet_hours_enabled && (
-                <div className="grid grid-cols-2 gap-3 ml-6">
-                  <div>
-                    <div className={labelCls}>Start</div>
-                    <input
-                      type="time"
-                      value={activeDraft.quiet_hours_start || '22:00'}
-                      onChange={(e) => set('quiet_hours_start', e.target.value)}
-                      className={inputCls}
-                    />
+              {phone ? <div className="space-y-1 text-sm">
+                <p>{settings?.quiet_hours_enabled
+                  ? `Quiet hours: ${settings.quiet_hours_start} to ${settings.quiet_hours_end} (${settings.quiet_hours_timezone_confirmed ? settings.quiet_hours_local_timezone : 'UTC'}).`
+                  : 'Organization quiet hours are off.'}</p>
+                <p>Digest {settings?.quiet_hours_digest_enabled === false ? 'off' : 'on'}. Critical alerts {settings?.quiet_hours_critical_override ? 'ignore' : 'follow'} quiet hours.</p>
+              </div> : <>
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={activeDraft.quiet_hours_enabled || false}
+                    onChange={(e) => set('quiet_hours_enabled', e.target.checked)}
+                    className="rounded border-[var(--brand-card-border)]"
+                  />
+                  Quiet hours
+                </label>
+                {activeDraft.quiet_hours_enabled && (
+                  <div className="grid grid-cols-2 gap-3 ml-6">
+                    <div>
+                      <div className={labelCls}>Start</div>
+                      <input
+                        type="time"
+                        value={activeDraft.quiet_hours_start || '22:00'}
+                        onChange={(e) => set('quiet_hours_start', e.target.value)}
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <div className={labelCls}>End</div>
+                      <input
+                        type="time"
+                        value={activeDraft.quiet_hours_end || '07:00'}
+                        onChange={(e) => set('quiet_hours_end', e.target.value)}
+                        className={inputCls}
+                      />
+                    </div>
+                    <label className="col-span-2"><input type="checkbox" checked={activeDraft.quiet_hours_digest_enabled ?? true}
+                      onChange={e => set('quiet_hours_digest_enabled', e.target.checked)} /> Send a digest when quiet hours end</label>
+                    <label className="col-span-2"><input type="checkbox" checked={activeDraft.quiet_hours_critical_override ?? false}
+                      onChange={e => set('quiet_hours_critical_override', e.target.checked)} /> Critical alerts ignore quiet hours</label>
+                    <div className="col-span-2">
+                      <AlertQuietHoursZone
+                        zone={draft?.timezone ?? settings?.quiet_hours_local_timezone ?? 'UTC'}
+                        confirmed={activeDraft.quiet_hours_timezone_confirmed === true}
+                        pending={activeDraft.quiet_hours_timezone_confirmed && (!settings?.quiet_hours_timezone_confirmed || draft?.timezone !== undefined)}
+                        confirm={() => set('quiet_hours_timezone_confirmed', true)} />
+                    </div>
                   </div>
-                  <div>
-                    <div className={labelCls}>End</div>
-                    <input
-                      type="time"
-                      value={activeDraft.quiet_hours_end || '07:00'}
-                      onChange={(e) => set('quiet_hours_end', e.target.value)}
-                      className={inputCls}
-                    />
-                  </div>
-                  <div className="col-span-2">
-                    <AlertQuietHoursZone
-                      zone={draft?.timezone ?? settings?.quiet_hours_local_timezone ?? 'UTC'}
-                      confirmed={activeDraft.quiet_hours_timezone_confirmed === true}
-                      pending={activeDraft.quiet_hours_timezone_confirmed && (!settings?.quiet_hours_timezone_confirmed || draft?.timezone !== undefined)}
-                      confirm={() => set('quiet_hours_timezone_confirmed', true)} />
-                  </div>
-                </div>
-              )}
+                )}
+              </>}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <div className={labelCls}>Webhook URL</div>

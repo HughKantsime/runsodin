@@ -1,5 +1,4 @@
 """Phone delivery contracts using disposable databases and mocked transports."""
-from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -37,34 +36,20 @@ def alert_db(review_db, monkeypatch):
     return db
 
 
-def mqtt_check(db, monkeypatch):
-    from modules.printers.monitors import mqtt_printer
-
-    @contextmanager
-    def connection():
-        conn = db.get_bind().raw_connection()
-        try:
-            yield conn
-        finally:
-            conn.close()
-
-    monkeypatch.setattr(mqtt_printer, 'get_db', connection)
-    monitor = object.__new__(mqtt_printer.PrinterMonitor)
-    monitor.printer_id = 9
-    monitor.name = 'Test printer'
-    monitor._state = {'ams': {'present': True}}
-    monitor._check_spool_levels()
+def check_crossing(db):
+    from modules.notifications.alert_dispatch import check_low_spool
+    check_low_spool(db.info['alert_spool_id'], 500, 60)
 
 
-def test_mqtt_unread_spool_dedupes_beyond_five_minute_window(alert_db, monkeypatch):
+def test_unread_spool_dedupes_beyond_five_minute_window(alert_db):
     """MQTT used a separate five-minute title check, bypassing unread-spool dedupe."""
-    mqtt_check(alert_db, monkeypatch)
-    assert alert_db.execute(text('SELECT count(*) FROM alerts')).scalar_one() == 1
+    check_crossing(alert_db)
+    assert alert_db.execute(text('SELECT count(*) FROM alerts')).scalar_one() == 4
     alert_db.execute(text('UPDATE alerts SET created_at=:old'),
                      {'old': datetime.now(timezone.utc) - timedelta(minutes=6)})
     alert_db.commit()
-    mqtt_check(alert_db, monkeypatch)
-    assert alert_db.execute(text('SELECT count(*) FROM alerts')).scalar_one() == 1
+    check_crossing(alert_db)
+    assert alert_db.execute(text('SELECT count(*) FROM alerts')).scalar_one() == 4
 
 
 def send(db, path, kind='printer_error', message='[bambu_hms:123] original', **kwargs):
@@ -110,15 +95,15 @@ def test_legacy_spool_and_duplicate_preferences(alert_db, monkeypatch, path):
     alert_db.commit()
     def dispatch():
         if path == 'mqtt':
-            mqtt_check(alert_db, monkeypatch)
+            check_crossing(alert_db)
         else:
             send(alert_db, path, 'spool_low', spool_id=alert_db.info['alert_spool_id'])
     dispatch()
-    assert alert_db.execute(text('SELECT count(*) FROM alerts')).scalar_one() == 1
+    assert alert_db.execute(text('SELECT count(*) FROM alerts')).scalar_one() == (4 if path == 'mqtt' else 1)
     alert_db.execute(text("UPDATE alerts SET alert_type='SPOOL_LOW',severity='WARNING',created_at='2020-01-01'"))
     alert_db.commit()
     dispatch()
-    assert alert_db.execute(text('SELECT count(*) FROM alerts')).scalar_one() == 1
+    assert alert_db.execute(text('SELECT count(*) FROM alerts')).scalar_one() == (4 if path == 'mqtt' else 1)
 
 
 @pytest.fixture
@@ -147,7 +132,7 @@ def test_operational_push_and_fully_deduped_external_silence(alert_db, monkeypat
         dispatch = lambda: monitor._dispatch_alert(AlertType.PRINTER_ERROR, AlertSeverity.WARNING,
                                                    'Error on Test printer', '[hms:123] detail')
     elif path == 'mqtt':
-        dispatch = lambda: mqtt_check(alert_db, monkeypatch)
+        dispatch = lambda: check_crossing(alert_db)
     else:
         dispatch = lambda: send(alert_db, path, kind,
                                 spool_id=alert_db.info['alert_spool_id'] if kind == 'spool_low' else None)
@@ -299,3 +284,74 @@ def test_push_rechecks_eligibility_after_commit(alert_db, devices, change):
     alert_db.commit()
     deliver_staged_alert(alert_db, plan)
     devices.send_push_result.assert_not_called()
+
+
+def test_loaded_spool_crossings_use_scoped_personal_thresholds(alert_db, monkeypatch):
+    from modules.notifications import alert_dispatch, alert_dispatcher
+    from modules.organizations.services import OrgSettingsService
+    from core.registry import registry
+    from core.filament_ledger import record_balance_edit
+    from core.print_attempts import sqlalchemy_runner
+    from core.spool_weight_changes import notify_after_spool_commit
+    db = alert_db
+    sid = db.info['alert_spool_id']
+    record_balance_edit(sqlalchemy_runner(db), sid, 500)
+    db.execute(text("INSERT INTO alert_preferences(user_id,alert_type,in_app,browser_push,email) "
+                    "SELECT id,'spool_low',1,0,0 FROM users WHERE id<>3"))
+    db.execute(text("UPDATE groups SET settings_json=:s WHERE id=1"), {"s": '{"webhook_url":"https://example.invalid"}'})
+    db.execute(text("UPDATE alert_preferences SET in_app=1,threshold_value=CASE user_id "
+                    "WHEN 1 THEN 250 WHEN 2 THEN 50 WHEN 5 THEN 1 END WHERE alert_type='spool_low'"))
+    # User 4 has no preference row at all. User 3's threshold is NULL.
+    db.execute(text("DELETE FROM alert_preferences WHERE user_id=4 AND alert_type='spool_low'"))
+    db.commit()
+    monkeypatch.setitem(registry._providers, 'OrgSettingsProvider', OrgSettingsService())
+    def weigh(value):
+        with notify_after_spool_commit():
+            record_balance_edit(sqlalchemy_runner(db), sid, value)
+            db.commit()
+        return dict(db.execute(text('SELECT user_id,message FROM alerts ORDER BY user_id')).all())
+    assert weigh(200) == {1: '200g remaining (threshold: 250g)'}
+    assert weigh(100) == {1: '200g remaining (threshold: 250g)', 3: '100g remaining (threshold: 100g)',
+                          4: '100g remaining (threshold: 100g)'}
+    alert_dispatcher._send_org_webhook.assert_not_called()
+    assert weigh(40)[2] == '40g remaining (threshold: 50g)'
+    weigh(30)
+    assert db.execute(text('SELECT count(*) FROM alerts')).scalar_one() == 4
+    alert_dispatcher._send_org_webhook.assert_called_once()
+    db.execute(text('UPDATE filament_slots SET assigned_spool_id=NULL WHERE assigned_spool_id=:id'), {'id': sid})
+    db.execute(text('DELETE FROM alerts'))
+    db.commit()
+    weigh(500)
+    assert weigh(40) == {}
+    # A printer without a feeder can have a directly loaded spool and no assigned slot.
+    db.execute(text('UPDATE spools SET location_printer_id=9 WHERE id=:id'), {'id': sid})
+    db.commit()
+    weigh(500)
+    assert weigh(200) == {1: '200g remaining (threshold: 250g)'}
+
+
+def test_rolled_back_measurement_never_dispatches(alert_db, monkeypatch):
+    from core.spool_weight_changes import notify_after_spool_commit
+    from core.filament_ledger import record_ams_measurement
+    from core.print_attempts import sqlalchemy_runner
+    from modules.notifications import services
+    delivery = Mock()
+    monkeypatch.setattr(services, 'check_low_spool', delivery)
+    with pytest.raises(ValueError), notify_after_spool_commit(), alert_db.begin():
+        record_ams_measurement(sqlalchemy_runner(alert_db), alert_db.info['alert_spool_id'], 10, 9)
+        raise ValueError('rollback')
+    delivery.assert_not_called()
+
+
+def test_external_only_spool_recipient_gets_just_their_crossing(alert_db):
+    from modules.notifications import alert_dispatch, channels
+    db = alert_db
+    db.execute(text("UPDATE alert_preferences SET threshold_value=250,in_app=0 WHERE user_id=3 AND alert_type='spool_low'"))
+    db.commit()
+    for before, after in [(500, 200), (200, 50), (50, 40)]:
+        alert_dispatch.check_low_spool(db.info['alert_spool_id'], before, after)
+    for deliver in (channels.send_push_notification, channels.send_email):
+        deliver.assert_called_once()
+        assert deliver.call_args.args[0] == 3
+        assert 'threshold: 250g' in deliver.call_args.args[3]
+    assert db.execute(text('SELECT count(*) FROM alerts WHERE user_id=3')).scalar_one() == 0

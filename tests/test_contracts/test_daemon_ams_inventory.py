@@ -25,7 +25,7 @@ def daemon_ams(sync_client, review_db, monkeypatch):
     monkeypatch.setattr(module,'ws_push',lambda *args,**kwargs:events.append((args,kwargs)))
     monitor=module.PrinterMonitor(199,'Synthetic daemon','127.0.0.1','synthetic-serial','')
     monitor._camera_discovered=True
-    for method in ['_on_state_change','_check_spool_levels','_update_progress']:
+    for method in ['_on_state_change','_update_progress']:
         monkeypatch.setattr(monitor,method,lambda *args,**kwargs:None)
     def send(remaining=0, trays=None, units=None):
         packet={'gcode_state':'IDLE','bed_temper':60,'nozzle_temper':210,'ams':{'ams':[{'id':'0','tray':[{'id':'0','tray_type':'PLA','tray_color':'123ABCFF','tag_uid':'synthetic-own-tag','remain':remaining}]}]}}
@@ -388,3 +388,16 @@ def test_slots_created_after_partial_reports_have_physical_api_order(sync_client
     response = client.get('/printers/199/slots', headers=headers)
     assert response.status_code == 200
     assert [slot['slot_number'] for slot in response.json()] == [1,3,4]
+
+
+def test_committed_bambu_weight_crossing_alerts_once(daemon_ams, review_db, monkeypatch):
+    from modules.notifications import alert_dispatch
+    monkeypatch.setattr(alert_dispatch, 'engine', review_db.get_bind())
+    from modules.printers.monitors import mqtt_printer
+    send = daemon_ams[0]
+    send(5)
+    monkeypatch.setattr(mqtt_printer, 'time', SimpleNamespace(time=lambda: 1100.0))
+    send(4)
+    assert review_db.execute(text('SELECT remaining_weight_g FROM spools WHERE id=199')).scalar_one() == 40
+    rows = review_db.execute(text("SELECT user_id FROM alerts WHERE alert_type='spool_low' AND spool_id=199")).scalars().all()
+    assert rows and len(rows) == len(set(rows))

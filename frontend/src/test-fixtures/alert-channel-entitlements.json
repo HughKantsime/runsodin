@@ -1,0 +1,20 @@
+{
+  "community": [
+    "push_notifications"
+  ],
+  "pro": [
+    "push_notifications",
+    "email_notifications",
+    "webhooks"
+  ],
+  "education": [
+    "push_notifications",
+    "email_notifications",
+    "webhooks"
+  ],
+  "enterprise": [
+    "push_notifications",
+    "email_notifications",
+    "webhooks"
+  ]
+}

@@ -39,6 +39,7 @@ def dispatch_alert(
     job_id: int = None,
     spool_id: int = None,
     metadata: dict = None,
+    *, target_users: Optional[set[int]] = None, webhook: bool = True,
 ):
     """
     Create alert records and deliver to all notification channels.
@@ -63,12 +64,24 @@ def dispatch_alert(
             from modules.notifications.alert_copy import humanize
             seed_attention_preferences(conn)
             title, message, metadata = humanize(conn, alert_type, title, message, printer_id, job_id, metadata)
+            from modules.notifications.quiet_hours import should_suppress_notification, critical_bypasses_quiet_hours
+            suppress = should_suppress_notification(org_id=resource_org_id, db=conn)
+            if suppress and critical_bypasses_quiet_hours(severity, resource_org_id, conn):
+                suppress = False
+                metadata = {**(metadata or {}), "quiet_hours_bypassed": True}
+            if target_users is not None:
+                eligible_users &= target_users
+                if not eligible_users:
+                    return
+                # Serialize competing post-commit checks for the same spool.
+                conn.execute(text("UPDATE spools SET id=id WHERE id=:id"), {"id": spool_id})
             # Get all users with preferences for this alert type
             pref_rows = preferences_for(conn, alert_type)
-            had_preferences = bool(pref_rows)
+            default_in_app = not pref_rows or target_users is not None
             pref_rows = [r for r in pref_rows if r.user_id in eligible_users]
             # Deduplicate per user before selecting ANY external recipients.
-            candidates = {r.user_id for r in pref_rows} if had_preferences else eligible_users
+            configured = {r.user_id for r in pref_rows}
+            candidates = eligible_users if default_in_app else configured
             deduped = {uid for uid in candidates if active_resource_duplicate(
                 conn, uid, alert_type, printer_id, spool_id, message)}
             if candidates and deduped == candidates:
@@ -78,9 +91,8 @@ def dispatch_alert(
             _push_users = [r.user_id for r in pref_rows if r.browser_push]
             _email_users = [r.user_id for r in pref_rows if r.email]
 
-            # If no preferences exist, alert all users in-app (default on)
-            if not had_preferences:
-                in_app_users = sorted(eligible_users - deduped)
+            if default_in_app:
+                in_app_users.extend(sorted(candidates - configured - deduped))
 
             # Check for duplicate (same type, printer, title in last 5 minutes)
             # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- verified safe — see docs/SEMGREP_TRIAGE.md (params bound, f-string interpolates only allowlisted/internal symbols)
@@ -110,7 +122,7 @@ def dispatch_alert(
                     INSERT INTO alerts (user_id, alert_type, severity, title, message,
                                         printer_id, job_id, spool_id, metadata_json,
                                         is_read, is_dismissed, created_at)
-                    VALUES (:uid, :atype, :sev, :title, :msg, :pid, :jid, :sid, :meta, 0, 0, {sql.now()})
+                    VALUES (:uid, :atype, :sev, :title, :msg, :pid, :jid, :sid, :meta, FALSE, FALSE, {sql.now()})
                 """), {"uid": user_id, "atype": alert_type.lower(), "sev": severity.lower(),
                        "title": title, "msg": message, "pid": printer_id, "jid": job_id,
                        "sid": spool_id, "meta": metadata_json})
@@ -135,12 +147,6 @@ def dispatch_alert(
         ))
 
         # --- External channel delivery (webhooks, push, email) ---
-        try:
-            from modules.notifications.quiet_hours import should_suppress_notification
-            suppress = should_suppress_notification(org_id=resource_org_id)
-        except Exception:
-            suppress = False
-
         if suppress:
             log.info("Push skip reason=quiet_hours alert_type=%s", alert_type)
             # Quiet hours: record what was suppressed so the digest of the scope
@@ -159,7 +165,7 @@ def dispatch_alert(
                 with engine.begin() as conn:
                     record_suppressed(conn, org_id=resource_org_id, scope=governing_scope(resource_org_id, conn),
                                       recipients=deferred,
-                                      webhook=webhook_destination_exists(conn, resource_org_id, alert_type),
+                                      webhook=webhook and webhook_destination_exists(conn, resource_org_id, alert_type),
                                       alert_type=alert_type, severity=severity, title=title, message=message,
                                       printer_id=printer_id, job_id=job_id, spool_id=spool_id)
             except Exception as e:
@@ -181,10 +187,10 @@ def dispatch_alert(
             # Webhooks (system-wide, not per-user)
             try:
                 from modules.notifications.channels import send_webhook
-                if resource_org_id is None:
+                if webhook and resource_org_id is None:
                     send_webhook(alert_type, title, message, severity,
                                  printer_id=printer_id, job_id=job_id)
-                else:
+                elif webhook:
                     from core.registry import registry
                     from modules.notifications.alert_dispatcher import _send_org_webhook
                     provider = registry.get_provider("OrgSettingsProvider")
@@ -230,50 +236,39 @@ def dispatch_alert(
         log.error(f"Failed to dispatch alert: {e}")
 
 
-def check_low_spool(
-    printer_id: int,
-    slot_number: int,
-    remaining_grams: float,
-    threshold_grams: float = 100,
-):
-    """
-    Check if spool is low and create alert if needed.
-    Works for any printer type that reports filament weight.
-    """
-    if remaining_grams is None or remaining_grams >= threshold_grams:
-        return
+def check_low_spool(spool_id, before, remaining):
+    """Deliver each downward crossing to its recipients after the weight commits."""
+    from modules.notifications.recipient_policy import resolve_alert_scope
+    with engine.connect() as conn:
+        row = conn.execute(text("""
+            SELECT p.id, COALESCE(p.nickname,p.name), fs.slot_number, fl.brand, fl.name
+            FROM spools s LEFT JOIN filament_slots fs ON fs.assigned_spool_id=s.id
+            JOIN printers p ON p.id=COALESCE(fs.printer_id,s.location_printer_id)
+            LEFT JOIN filament_library fl ON fl.id=s.filament_id
+            WHERE s.id=:id ORDER BY p.id, fs.slot_number LIMIT 1
+        """), {"id": spool_id}).first()
+        if not row:
+            return
+        printer, name, slot, brand, filament = row
+        eligible, _ = resolve_alert_scope(conn, printer_id=printer, spool_id=spool_id)
+        thresholds = {uid: 100 for uid in eligible}
+        for pref in preferences_for(conn, AlertType.SPOOL_LOW):
+            if pref.user_id in eligible and pref.threshold_value is not None:
+                thresholds[pref.user_id] = pref.threshold_value
 
-    try:
-        with engine.connect() as conn:
-            row = conn.execute(text("""
-                SELECT p.name, p.nickname, fs.id as slot_id, s.id as spool_id,
-                       fl.brand, fl.material, s.color
-                FROM printers p
-                LEFT JOIN filament_slots fs ON fs.printer_id = p.id AND fs.slot_number = :sn
-                LEFT JOIN spools s ON s.id = fs.assigned_spool_id
-                LEFT JOIN filament_library fl ON fl.id = s.filament_id
-                WHERE p.id = :pid
-            """), {"sn": slot_number, "pid": printer_id}).mappings().fetchone()
-
-            if not row:
-                return
-
-            printer_name = row['nickname'] or row['name']
-            spool_desc = f"{row['brand'] or ''} {row['material'] or ''} {row['color'] or ''}".strip() or "Unknown"
-            spool_id = row['spool_id']
-
-        dispatch_alert(
-            alert_type=AlertType.SPOOL_LOW,
-            severity=AlertSeverity.WARNING,
-            title=f"Low Filament: {spool_desc}",
-            message=f"{remaining_grams:.0f}g remaining on {printer_name} slot {slot_number}",
-            printer_id=printer_id,
-            spool_id=spool_id,
-            metadata={"slot": slot_number, "remaining_g": remaining_grams}
-        )
-
-    except Exception as e:
-        log.error(f"Failed to check low spool for printer {printer_id}: {e}")
+    label = f"{brand} {filament}" if brand and filament else f"Spool #{spool_id}"
+    location = f"{name} slot {slot}" if slot is not None else name
+    groups = {}
+    for uid, threshold in thresholds.items():
+        if remaining <= threshold and (before is None or before > threshold):
+            groups.setdefault(threshold, set()).add(uid)
+    for threshold, users in groups.items():
+        dispatch_alert(AlertType.SPOOL_LOW, AlertSeverity.WARNING,
+            f"Low Spool: {label} ({location})",
+            f"{remaining:g}g remaining (threshold: {threshold:g}g)",
+            printer_id=printer, spool_id=spool_id, target_users=users,
+            webhook=threshold == min(thresholds.values()),
+            metadata={"remaining_g": remaining, "threshold_g": threshold, "slot": slot})
 
 
 def _start_bed_cooled_monitor(printer_id: int, printer_name: str):

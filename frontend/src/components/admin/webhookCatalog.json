@@ -1,0 +1,31 @@
+{
+  "kinds": [
+    "discord",
+    "slack",
+    "ntfy",
+    "telegram",
+    "pushover",
+    "whatsapp",
+    "generic"
+  ],
+  "alertTypes": [
+    "print_complete",
+    "print_failed",
+    "print_paused",
+    "print_cancelled",
+    "printer_error",
+    "spool_low",
+    "maintenance_overdue",
+    "job_submitted",
+    "job_approved",
+    "job_rejected",
+    "spaghetti_detected",
+    "first_layer_issue",
+    "detachment_detected",
+    "bed_cooled",
+    "queue_added",
+    "queue_skipped",
+    "queue_failed_start",
+    "audit_integrity"
+  ]
+}
