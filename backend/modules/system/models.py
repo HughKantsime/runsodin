@@ -47,6 +47,9 @@ class MaintenanceTask(Base):
     applies_to = Column(Text, nullable=True)
     applies_to_values = Column(TargetValues, nullable=True)
 
+    interval_print_count = Column(Integer)
+    interval_filament_g = Column(Float)
+
     logs = relationship("MaintenanceLog", back_populates="task")
 
 
@@ -64,6 +67,9 @@ class MaintenanceLog(Base):
     cost = Column(Float, default=0)
     downtime_minutes = Column(Integer, default=0)
     print_hours_at_service = Column(Float, default=0)  # Odometer reading when serviced
+
+    print_count_at_service = Column(Integer)
+    filament_g_at_service = Column(Float)
 
     printer = relationship("Printer")
     task = relationship("MaintenanceTask", back_populates="logs")

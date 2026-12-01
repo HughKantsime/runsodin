@@ -341,6 +341,7 @@ function MaintenanceWidget() {
           taskName: task.task_name,
           status: task.status,
           progress: task.progress_percent,
+          detail: task.due_detail,
           hoursSince: task.hours_since_service,
           daysSince: task.days_since_service,
         })
@@ -368,7 +369,7 @@ function MaintenanceWidget() {
               <div className="text-xs text-[var(--brand-text-secondary)] mb-2">{item.taskName}</div>
               <ProgressBar value={Math.min(item.progress, 100)} color={isOverdue ? 'red' : item.progress >= 90 ? 'yellow' : 'blue'} size="sm" />
               <div className="text-xs text-[var(--brand-text-muted)] mt-1">
-                {item.daysSince}d since service{item.hoursSince > 0 ? ` · ${item.hoursSince.toFixed(0)}h printed` : ''}
+                {item.detail ?? <>{item.daysSince}d since service{item.hoursSince > 0 ? ` · ${item.hoursSince.toFixed(0)}h printed` : ''}</>}
               </div>
             </div>
           )

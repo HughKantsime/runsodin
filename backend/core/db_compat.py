@@ -31,6 +31,18 @@ def as_utc_datetime(value):
     return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
 
 
+def sqlite_utc_timestamp(value):
+    """SQL for a sortable UTC timestamp, retaining all six stored fractional digits."""
+    # SQLite's date functions accept offsets and either separator, but round
+    # fractional seconds to milliseconds. Convert only the whole seconds.
+    zone = (f"CASE WHEN substr({value},-6,1) IN ('+','-') AND substr({value},-3,1)=':' "
+            f"THEN substr({value},-6) ELSE '' END")
+    seconds = f"strftime('%Y-%m-%d %H:%M:%S', substr({value},1,19) || {zone})"
+    micros = (f"CASE WHEN substr({value},20,1)='.' THEN "
+              f"round(CAST('0.' || substr({value},21,6) AS REAL) * 1000000) ELSE 0 END")
+    return f"({seconds} || printf('.%06d', {micros}))"
+
+
 def execute_insert_returning_id(executor, statement: str, parameters: dict) -> int:
     """Execute an INSERT and return its integer identity on either dialect."""
     dialect = (executor.dialect.name if hasattr(executor, "dialect")

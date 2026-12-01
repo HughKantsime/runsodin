@@ -80,14 +80,13 @@ def alert_text(printer, task, stage):
     verb = "overdue" if stage == "overdue" else "due soon"
     parts = []
     if task.get("interval_print_hours"):
-        parts.append((f"{_num(task['interval_print_hours'])} print hours", _num(task["hours_since_service"]), "print hours"))
+        parts.append((f"{_num(task['display_interval_print_hours'])} print hours", _num(task["hours_since_service"]), "print hours"))
     if task.get("interval_days"):
         parts.append((f"{_num(task['interval_days'])} days", _num(task["days_since_service"]), "days"))
-    if len(parts) == 1:
+    if task.get("interval_print_count") or task.get("interval_filament_g") or len(parts) > 1:
+        detail = task.get("due_detail")
+    elif len(parts) == 1:
         detail = f"every {parts[0][0]}; {parts[0][1]} since last service"
-    elif parts:
-        detail = ("every " + " or ".join(p[0] for p in parts) + "; "
-                  + " and ".join(f"{p[1]} {p[2]}" for p in parts) + " since last service")
     else:
         detail = ""
     message = f"Maintenance {verb} on {printer['printer_name']}: {task['task_name']}"
@@ -111,6 +110,10 @@ def _stage(db, printer, task, stage):
         "hours_since_service": task.get("hours_since_service"),
         "interval_days": task.get("interval_days"),
         "days_since_service": task.get("days_since_service"),
+        "interval_print_count": task.get("interval_print_count"),
+        "prints_since_service": task.get("prints_since_service"),
+        "interval_filament_g": task.get("interval_filament_g"),
+        "filament_g_since_service": task.get("filament_g_since_service"),
     }
     severity = AlertSeverity.CRITICAL if stage == "overdue" else AlertSeverity.INFO
     return alert_dispatcher.stage_alert(db, AlertType.MAINTENANCE_OVERDUE, severity, title, message,

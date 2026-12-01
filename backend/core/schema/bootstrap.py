@@ -246,6 +246,8 @@ for _source_table in ('spools', 'print_jobs'):
     RAW_REQUIRED_COLUMNS[_source_table] = RAW_REQUIRED_COLUMNS.get(_source_table, frozenset()) | frozenset({'economic_uid', 'economic_birth_nonce'})
 RAW_REQUIRED_COLUMNS['dispatch_recovery_history'] = frozenset('id created_at audit_id actor_id actor_identity owner_org_id charged_org_id printer_id job_id attempt_handle snapshot_handle decision reason_category facts'.split())
 RAW_REQUIRED_TABLES = RAW_REQUIRED_TABLES | frozenset({'dispatch_recovery_global_history', 'print_filament_evidence'})
+RAW_REQUIRED_COLUMNS['spool_usage'] = RAW_REQUIRED_COLUMNS.get('spool_usage', frozenset()) | {'charged_printer_id'}
+RAW_REQUIRED_COLUMNS['print_jobs'] |= {'completed_counted_at'}
 RAW_REQUIRED_COLUMNS['print_filament_evidence'] = frozenset('id print_job_id print_birth_nonce kind claim source usage_id spool_id grams used_at reason recorded_at'.split())
 RAW_REQUIRED_COLUMNS['dispatch_recovery_global_history'] = frozenset('id created_at audit_id actor_id actor_identity printer_id job_id attempt_handle snapshot_handle decision reason_category facts'.split())
 RAW_REQUIRED_COLUMNS['terminal_filament_measurements'] = frozenset('observation_id attempt_uid attempt_birth owner_scope owner_key order_uid item_uid allocation_key outcome measurement_basis measured_grams reported_value reconciliation_reason snapshot_json created_at'.split())
@@ -349,7 +351,7 @@ def _orm_checksum() -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-CURRENT_ORM_BASELINE = "maintenance_task_targets_066"
+CURRENT_ORM_BASELINE = "maintenance_intervals_067"
 
 # Post-027 migrations, applied in this order on the current path only. Each must be
 # additive and must never fail because of existing user data (data-dependent
@@ -392,7 +394,11 @@ POST027_MIGRATIONS = (
     ("python:064-mfa-code-attempts", "core.schema.migrations.064_mfa_code_attempts"),
     ("python:065-mfa-last-totp-step", "core.schema.migrations.065_mfa_last_totp_step"),
     ("python:066-maintenance-task-targets", "core.schema.migrations.066_maintenance_task_targets"),
+<<<<<<< HEAD
     ("python:067-printer-offline-alert", "core.schema.migrations.067_printer_offline_alert"),
+=======
+    ("python:067-maintenance-intervals", "core.schema.migrations.067_maintenance_intervals"),
+>>>>>>> feat/f31-maintenance-intervals
 )
 
 
@@ -656,7 +662,11 @@ def _bootstrap_database_contract(
             applied.append("python:027-power-target-operations")
         if contract is None:
             for migration_id, module_name in POST027_MIGRATIONS:
+<<<<<<< HEAD
                 if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert"}:
+=======
+                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-maintenance-intervals"}:
+>>>>>>> feat/f31-maintenance-intervals
                     continue
                 if apply_python_migration(connection, module_name):
                     applied.append(migration_id)
@@ -695,7 +705,11 @@ def _bootstrap_database_contract(
             applied.append("python:052-traceability")
         # Keep the release tail ordered after Education rebuilds and identity guards.
         for migration_id, module_name in POST027_MIGRATIONS if contract is None else ():
+<<<<<<< HEAD
             if migration_id in {"python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert"} and apply_python_migration(connection, module_name):
+=======
+            if migration_id in {"python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-maintenance-intervals"} and apply_python_migration(connection, module_name):
+>>>>>>> feat/f31-maintenance-intervals
                 applied.append(migration_id)
         if _record_orm_baseline(connection):
             applied.append("orm-baseline:1")

@@ -6,18 +6,20 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel as PydanticBaseModel, Field, StrictInt, StrictStr, field_validator
-from sqlalchemy import cast, func, literal, or_, text
+from sqlalchemy import DateTime, bindparam, cast, func, literal, or_, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from core.db import get_db
+from core.db_compat import sqlite_utc_timestamp
 from core.errors import ErrorCode, OdinError
+from core.system_config_values import config_text
 from core.middleware.dry_run import dry_run_preview, is_dry_run
 from core.rbac import (AGENT_READ_SCOPE, AGENT_WRITE_SCOPE, require_any_scope, require_role, require_action,
                        check_org_access, require_org_write)
 from core.responses import build_next_actions, next_action
 from modules.printers.models import Printer
-from modules.system.maintenance_status import _applies, compute_status, visible_printer_query
+from modules.system.maintenance_status import _applies, compute_status, display_interval, visible_printer_query
 from modules.system.models import MaintenanceTask, MaintenanceLog
 
 log = logging.getLogger("odin.api")
@@ -28,8 +30,14 @@ def _visible_printer_query(query, user):
     return visible_printer_query(query, user)
 
 
-def _authorized_printer(db, printer_id, user, *, operate):
-    printer = db.query(Printer).filter(Printer.id == printer_id).first()
+def _authorized_printer(db, printer_id, user, *, operate, lock=False):
+    query = db.query(Printer).filter(Printer.id == printer_id)
+    if lock:
+        connection = db.connection()
+        if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        query = query.with_for_update()
+    printer = query.first()
     if not printer or not (check_org_access(user, printer.org_id) or printer.shared):
         raise OdinError(ErrorCode.printer_not_found, "Printer not found", status=404)
     if printer.org_id is None:
@@ -116,6 +124,8 @@ class MaintenanceTaskCreate(MaintenanceTarget):
     description: Optional[str] = None
     interval_print_hours: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
     interval_days: Optional[int] = Field(default=None, gt=0)
+    interval_print_count: Optional[int] = Field(default=None, gt=0, strict=True, le=2147483647)
+    interval_filament_g: Optional[float] = Field(default=None, gt=0, strict=True, allow_inf_nan=False)
     estimated_cost: float = Field(default=0, ge=0, allow_inf_nan=False)
     estimated_downtime_min: int = Field(default=30, ge=0)
 
@@ -133,6 +143,8 @@ class MaintenanceTaskUpdate(MaintenanceTarget):
     description: Optional[str] = None
     interval_print_hours: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
     interval_days: Optional[int] = Field(default=None, gt=0)
+    interval_print_count: Optional[int] = Field(default=None, gt=0, strict=True, le=2147483647)
+    interval_filament_g: Optional[float] = Field(default=None, gt=0, strict=True, allow_inf_nan=False)
     estimated_cost: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
     estimated_downtime_min: Optional[int] = Field(default=None, ge=0)
     is_active: Optional[bool] = None
@@ -218,6 +230,10 @@ def _task_response(t, printers):
         "printer_model_filter": t.printer_model_filter,
         "interval_print_hours": t.interval_print_hours,
         "interval_days": t.interval_days,
+        "interval_print_count": t.interval_print_count,
+        "interval_filament_g": t.interval_filament_g,
+        "display_interval_print_hours": display_interval(t.interval_print_hours, 1),
+        "display_interval_filament_g": display_interval(t.interval_filament_g, 0),
         "estimated_cost": t.estimated_cost,
         "estimated_downtime_min": t.estimated_downtime_min,
         "is_active": t.is_active,
@@ -225,28 +241,26 @@ def _task_response(t, printers):
 
 
 def _printed_since(db, printer_id, since):
-    """(hours, prints) this printer completed since `since`.
-
-    Only completed prints count, because only those are added to the printer's odometer
-    (printer_health.increment_care_counters); failed, cancelled and retired rows never were.
-    """
-    from sqlalchemy import text
-    floor = since.astimezone(timezone.utc).replace(tzinfo=None) if since.tzinfo else since
+    """Count odometer increments strictly after service and sum overlapping print hours."""
+    from core.db_compat import as_utc_datetime
+    floor = as_utc_datetime(since)
+    # SQLite stores both ISO and space-separated UTC dates. julianday handles
+    # both, but rounds subseconds, so check its boundary candidates at full precision.
+    after = ('julianday(completed_counted_at) >= julianday(:since)' if db.get_bind().dialect.name == 'sqlite'
+             else 'completed_counted_at > :since')
     rows = db.execute(text(
-        "SELECT started_at, ended_at FROM print_jobs WHERE printer_id = :p AND status = 'completed' "
-        "AND started_at IS NOT NULL AND ended_at IS NOT NULL AND ended_at > :since"),
-        {"p": printer_id, "since": floor}).all()
+        "SELECT started_at, ended_at, completed_counted_at FROM print_jobs WHERE printer_id = :p AND " + after).bindparams(
+            bindparam("since", type_=DateTime(timezone=True))),
+        {"p": printer_id, "since": floor})
     hours, prints = 0.0, 0
-    for started, ended in rows:
+    for started, ended, counted_at in rows:
         try:
-            if isinstance(started, str): started = datetime.fromisoformat(started.replace("Z", "+00:00"))
-            if isinstance(ended, str): ended = datetime.fromisoformat(ended.replace("Z", "+00:00"))
-            started = started.astimezone(timezone.utc).replace(tzinfo=None) if started.tzinfo else started
-            ended = ended.astimezone(timezone.utc).replace(tzinfo=None) if ended.tzinfo else ended
-            begin = max(started, floor)
-            if ended > begin:
-                hours += (ended - begin).total_seconds() / 3600.0
-                prints += 1
+            if as_utc_datetime(counted_at) <= floor:
+                continue
+            prints += 1
+            if ended is not None:
+                begin = max(as_utc_datetime(started), floor)
+                hours += max(0.0, (as_utc_datetime(ended) - begin).total_seconds()) / 3600.0
         except (ValueError, TypeError, AttributeError):
             continue
     return hours, prints
@@ -261,6 +275,8 @@ def create_maintenance_task(data: MaintenanceTaskCreate, current_user: dict = De
         **data.target_fields(db, current_user),
         interval_print_hours=data.interval_print_hours,
         interval_days=data.interval_days,
+        interval_print_count=data.interval_print_count,
+        interval_filament_g=data.interval_filament_g,
         estimated_cost=data.estimated_cost,
         estimated_downtime_min=data.estimated_downtime_min,
     )
@@ -340,6 +356,8 @@ def list_maintenance_logs(
         "cost": l.cost,
         "downtime_minutes": l.downtime_minutes,
         "print_hours_at_service": l.print_hours_at_service,
+        "print_count_at_service": l.print_count_at_service,
+        "filament_g_at_service": l.filament_g_at_service,
     } for l in logs]
 
 
@@ -356,16 +374,38 @@ def create_maintenance_log(
 
     Agent-surface (v1.9.0 Phase 2): honors X-Dry-Run, emits next_actions.
     """
-    printer = _authorized_printer(db, data.printer_id, current_user, operate=True)
+    printer = _authorized_printer(db, data.printer_id, current_user, operate=True, lock=not is_dry_run(request))
     if data.task_id is not None and not db.query(MaintenanceTask).filter(MaintenanceTask.id == data.task_id).first():
         raise HTTPException(404, "Task not found")
     # Snapshot the same lifetime odometer used by the status calculation.
     total_hours = max(0.0, float(printer.total_print_hours or 0))
+    total_prints = printer.total_print_count or 0
+    total_grams = printer.total_filament_g
     if data.performed_at is not None:
         # A back-dated service happened at an earlier odometer reading: take off the
         # hours printed since then, so hour-based tasks don't restart from today.
         since_hours, since_prints = _printed_since(db, printer.id, data.performed_at)
         total_hours = max(0.0, total_hours - since_hours)
+        # A counted row retains its completion stamp even if its status changes.
+        # Missing stamps leave no way to place all increments on the service timeline.
+        recorded_prints = db.scalar(text(
+            "SELECT COUNT(completed_counted_at) FROM print_jobs WHERE printer_id = :printer"
+        ), {"printer": printer.id})
+        total_prints = None if recorded_prints < total_prints else max(0, total_prints - since_prints)
+        # Read the deletion marker and dated charges in one snapshot: a concurrent
+        # cascade must not disappear between the history check and the sum.
+        used, floor = 'used_at', ':floor'
+        if db.get_bind().dialect.name == 'sqlite':
+            used, floor = sqlite_utc_timestamp(used), sqlite_utc_timestamp(floor)
+        since_grams, undated, last_lost = db.execute(text(
+            f"SELECT COALESCE(SUM(CASE WHEN {used} > {floor} THEN weight_used_g END), 0), "
+            "COUNT(*) - COUNT(used_at), (SELECT value FROM system_config WHERE key=:lost_key) "
+            "FROM spool_usage WHERE charged_printer_id = :printer"
+        ).bindparams(bindparam("floor", type_=DateTime)), {
+            "printer": printer.id, "floor": data.performed_at, "lost_key": f"maintenance_lost_use:{printer.id}",
+        }).one()
+        unknown = undated or (last_lost is not None and datetime.fromisoformat(config_text(last_lost)) > data.performed_at)
+        total_grams = None if unknown else max(0.0, total_grams - since_grams)
 
     if is_dry_run(request):
         return dry_run_preview(
@@ -379,6 +419,8 @@ def create_maintenance_log(
                 "cost": data.cost,
                 "downtime_minutes": data.downtime_minutes,
                 "print_hours_at_service": total_hours,
+                "print_count_at_service": total_prints,
+                "filament_g_at_service": total_grams,
                 "performed_at": data.performed_at.isoformat() if data.performed_at else None,
             },
             next_actions=[
@@ -401,7 +443,9 @@ def create_maintenance_log(
         cost=data.cost,
         downtime_minutes=data.downtime_minutes,
         print_hours_at_service=total_hours,
-        **({"performed_at": data.performed_at} if data.performed_at else {}),
+        print_count_at_service=total_prints,
+        filament_g_at_service=total_grams,
+        performed_at=data.performed_at or datetime.now(timezone.utc).replace(tzinfo=None),
     )
     db.add(log_entry)
     # Completing maintenance resets the printer's care counters in the same

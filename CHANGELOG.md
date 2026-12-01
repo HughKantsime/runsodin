@@ -13,6 +13,7 @@ All notable changes to O.D.I.N. are documented here.
 - Alert settings now show which delivery channels are included in your plan.
 - On non-Bambu printers, you can now enter an HTTP or HTTPS camera address, even when the camera has a different address from the printer.
 - Spools and filament slots now show how many grams the printer reports and when it last reported them.
+- Maintenance tasks can now come due after a number of completed prints or grams of filament used.
 
 ### Changed
 

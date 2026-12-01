@@ -15,7 +15,8 @@ MIGRATION = importlib.import_module('core.schema.migrations.066_maintenance_task
 def test_upgrade_retains_legacy_task_and_converges_with_fresh_database(native_engine):
     def shape(connection):
         return {c['name']: (str(c['type']), c['nullable'], c['default'])
-                for c in inspect(connection).get_columns('maintenance_tasks')}
+                for c in inspect(connection).get_columns('maintenance_tasks')
+                if c['name'] not in ('interval_print_count', 'interval_filament_g')}  # columns added after 066
 
     bootstrap_database(native_engine)
     with native_engine.begin() as db:

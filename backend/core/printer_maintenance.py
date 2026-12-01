@@ -23,7 +23,8 @@ def hold_reason(db, printer_id):
 
 
 def delete_maintenance(db, printer_id):
-    db.execute(text('DELETE FROM system_config WHERE key=:key'), {'key': maintenance_key(printer_id)})
+    db.execute(text('DELETE FROM system_config WHERE key IN (:hold, :lost)'),
+               {'hold': maintenance_key(printer_id), 'lost': f'maintenance_lost_use:{printer_id}'})
 
 
 def enrich_maintenance(db, printers):

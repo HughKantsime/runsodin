@@ -5,7 +5,7 @@ modules/system/schemas.py — Pydantic schemas for the system domain.
 from datetime import datetime
 from typing import Optional, List, Any
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class MaintenanceTaskBase(BaseModel):
@@ -14,6 +14,8 @@ class MaintenanceTaskBase(BaseModel):
     printer_model_filter: Optional[str] = None
     interval_print_hours: Optional[float] = None
     interval_days: Optional[int] = None
+    interval_print_count: Optional[int] = Field(default=None, gt=0, strict=True, le=2147483647)
+    interval_filament_g: Optional[float] = Field(default=None, gt=0, strict=True, allow_inf_nan=False)
     estimated_cost: float = 0
     estimated_downtime_min: int = 30
     is_active: bool = True
@@ -29,6 +31,8 @@ class MaintenanceTaskUpdate(BaseModel):
     printer_model_filter: Optional[str] = None
     interval_print_hours: Optional[float] = None
     interval_days: Optional[int] = None
+    interval_print_count: Optional[int] = Field(default=None, gt=0, strict=True, le=2147483647)
+    interval_filament_g: Optional[float] = Field(default=None, gt=0, strict=True, allow_inf_nan=False)
     estimated_cost: Optional[float] = None
     estimated_downtime_min: Optional[int] = None
     is_active: Optional[bool] = None
@@ -50,6 +54,8 @@ class MaintenanceLogBase(BaseModel):
     cost: float = 0
     downtime_minutes: int = 0
     print_hours_at_service: float = 0
+    print_count_at_service: Optional[int] = None
+    filament_g_at_service: Optional[float] = None
 
 
 class MaintenanceLogCreate(MaintenanceLogBase):

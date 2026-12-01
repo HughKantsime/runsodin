@@ -5,6 +5,7 @@ Used by GET /maintenance/status (the page) and by the hourly notifier
 and the per-printer failure rate. No rows are written.
 """
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from types import SimpleNamespace
 
 import sqlalchemy as sa
@@ -27,6 +28,8 @@ _DEFAULT_TASK = SimpleNamespace(
     description="Default service interval, used until a maintenance task is added for this printer",
     interval_print_hours=DEFAULT_INTERVAL_PRINT_HOURS,
     interval_days=None,
+    interval_print_count=None,
+    interval_filament_g=None,
 )
 
 _PRINT_JOBS = sa.table(
@@ -128,6 +131,16 @@ def _empty_failure_rate():
     return {"last_30_days": _window(0, 0), "last_90_days": _window(0, 0)}
 
 
+def _rounded(value, digits):
+    scaled = Decimal(str(value)).scaleb(digits)
+    return float(scaled.to_integral_value(rounding=ROUND_HALF_UP).scaleb(-digits))
+
+
+def display_interval(value, digits):
+    # Positive limits smaller than one display unit still have a reachable threshold.
+    return max(10 ** -digits, _rounded(value, digits)) if value is not None and value > 0 else None
+
+
 def _entry(task, last_log, printer, total_hours, now):
     if last_log and last_log.performed_at:
         hours_since = max(0.0, total_hours - (last_log.print_hours_at_service or 0))
@@ -151,31 +164,44 @@ def _entry(task, last_log, printer, total_hours, now):
     # Next due point: the interval measured from the last service (or from the
     # printer's start when never serviced).
     next_due_hours = hours_until_due = next_due_date = None
+    interval_hours = display_interval(task.interval_print_hours, 1)
+    interval_grams = display_interval(task.interval_filament_g, 0)
+    display_hours = _rounded(hours_since, 1)
     if task.interval_print_hours and task.interval_print_hours > 0:
-        next_due_hours = round(total_hours - hours_since + task.interval_print_hours, 1)
-        hours_until_due = round(task.interval_print_hours - hours_since, 1)
+        next_due_hours = _rounded(total_hours - hours_since + interval_hours, 1)
+        hours_until_due = _rounded(interval_hours - display_hours, 1)
     if task.interval_days and task.interval_days > 0 and service_anchor:
         next_due_date = (service_anchor + timedelta(days=task.interval_days)).isoformat()
 
-    task_status = "ok"
+    # A NULL reading on an older service is unknown. Only that interval waits
+    # for a new baseline. A never-serviced task uses the lifetime odometer.
+    prints_since = printer.total_print_count or 0
+    grams_since = printer.total_filament_g
+    if last_log:
+        count_anchor = last_log.print_count_at_service
+        gram_anchor = last_log.filament_g_at_service
+        prints_since = None if count_anchor is None else max(0, prints_since - count_anchor)
+        grams_since = None if gram_anchor is None else max(0.0, grams_since - gram_anchor)
+
+    display_grams = None if grams_since is None else _rounded(grams_since, 0)
+    intervals = (
+        (display_hours, interval_hours, "print hours"),
+        (days_since, task.interval_days, "days"),
+        (prints_since, task.interval_print_count, "prints"),
+        (display_grams, interval_grams, "g of filament"),
+    )
     progress = 0.0
-
-    if task.interval_print_hours and task.interval_print_hours > 0:
-        pct = (hours_since / task.interval_print_hours) * 100
-        progress = max(progress, pct)
-        if hours_since >= task.interval_print_hours:
-            task_status = "overdue"
-        elif hours_since >= task.interval_print_hours * 0.8:
-            task_status = "due_soon"
-
-    if task.interval_days and task.interval_days > 0:
-        pct = (days_since / task.interval_days) * 100
-        progress = max(progress, pct)
-        if days_since >= task.interval_days:
-            task_status = "overdue"
-        elif days_since >= task.interval_days * 0.8:
-            if task_status != "overdue":
-                task_status = "due_soon"
+    detail = None
+    for used, limit, unit in intervals:
+        if used is None or not limit or limit <= 0:
+            continue
+        percent = used / limit * 100
+        if percent > progress:
+            progress = percent
+            digits = 1 if unit == "print hours" else 0
+            amounts = [f"{value:,.{digits}f}".removesuffix(".0") for value in (used, limit)]
+            detail = f"{amounts[0]} of {amounts[1]} {unit}"
+    task_status = "overdue" if progress >= 100 else "due_soon" if progress >= 80 else "ok"
 
     return {
         "task_id": task.id,
@@ -183,7 +209,15 @@ def _entry(task, last_log, printer, total_hours, now):
         "description": task.description,
         "interval_print_hours": task.interval_print_hours,
         "interval_days": task.interval_days,
-        "hours_since_service": round(hours_since, 1),
+        "interval_print_count": task.interval_print_count,
+        "interval_filament_g": task.interval_filament_g,
+        "prints_since_service": prints_since,
+        "filament_g_since_service": grams_since,
+        "due_detail": detail if task_status != "ok" else None,
+        "hours_since_service": display_hours,
+        "display_interval_print_hours": interval_hours,
+        "display_interval_filament_g": interval_grams,
+        "display_filament_g_since_service": display_grams,
         "days_since_service": days_since,
         "last_serviced": last_serviced,
         "last_by": last_by,
@@ -246,6 +280,8 @@ def compute_status(db, user=None, *, include_failure_rate=True, now=None, servic
             if service_cycle:
                 entry["service_cycle"] = "|".join(str(v if v is not None else "") for v in (
                     getattr(last_log, "id", None), task.interval_print_hours, task.interval_days))
+                if task.interval_print_count is not None or task.interval_filament_g is not None:
+                    entry["service_cycle"] += f"|{task.interval_print_count}|{task.interval_filament_g}"
             if entry["status"] == "overdue":
                 worst_status = "overdue"
             elif entry["status"] == "due_soon" and worst_status == "ok":
@@ -260,6 +296,7 @@ def compute_status(db, user=None, *, include_failure_rate=True, now=None, servic
             # Care counters: lifetime prints plus prints/hours since the last
             # logged maintenance (reset by POST /maintenance/logs).
             "total_print_count": printer.total_print_count or 0,
+            "total_filament_g": printer.total_filament_g,
             "prints_since_maintenance": printer.prints_since_maintenance or 0,
             "hours_since_maintenance": round(float(printer.hours_since_maintenance or 0), 1),
             "tasks": sorted(printer_tasks, key=lambda t: {"overdue": 0, "due_soon": 1, "ok": 2}.get(t["status"], 3)),

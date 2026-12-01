@@ -60,6 +60,10 @@ def canonical_functions(*, _contract=None):
         for name,source in (recovery.pg_functions() | global_recovery.pg_functions() | evidence.pg_functions()).items():
             if name in functions:raise BackupValidationError('Canonical function registry collision')
             functions[name]=(source,None,False,'v','u','trigger','','plpgsql',False,False,'f',False,0,100.0,0.0,'-')
+        intervals=importlib.import_module('core.schema.migrations.067_maintenance_intervals')
+        for name,source in [(intervals.FUNCTION,intervals.PG_BODY),(intervals.PRINT_FUNCTION,intervals.PRINT_BODY)]:
+            if name in functions:raise BackupValidationError('Canonical function registry collision')
+            functions[name]=(source,None,False,'v','u','trigger','','plpgsql',False,False,'f',False,0,100.0,0.0,'-')
         measured=importlib.import_module('core.schema.migrations.039_measured_filament')
         for name,source in measured.pg_functions().items():
             if name in functions:raise BackupValidationError('Canonical function registry collision')
@@ -148,6 +152,13 @@ def canonical_triggers(*, _contract=None):
         for key,definition in evidence.pg_triggers().items():
             if key in triggers:raise BackupValidationError('Canonical trigger registry collision')
             triggers[key]=(definition,'odin_print_filament_evidence_immutable','public','O')
+        intervals=importlib.import_module('core.schema.migrations.067_maintenance_intervals')
+        for table,function,definitions in [('spool_usage',intervals.FUNCTION,intervals.triggers('postgresql')),
+                                           ('print_jobs',intervals.PRINT_FUNCTION,intervals.print_triggers('postgresql'))]:
+            for name,definition in definitions.items():
+                key=(table,name)
+                if key in triggers:raise BackupValidationError('Canonical trigger registry collision')
+                triggers[key]=(definition,function,'public','O')
         measured=importlib.import_module('core.schema.migrations.039_measured_filament')
         for key,definition in measured.pg_triggers().items():
             if key in triggers:raise BackupValidationError('Canonical trigger registry collision')
@@ -294,6 +305,15 @@ def validate_schema_sql(original,canonical):
         raise BackupValidationError('Archive schema/executables differ from source-pinned canonical schema; unsupported historical/client compatibility')
 
 
+def canonical_trigger_definition(ddl, function, schema):
+    # The catalog provides the actual function identity independently of the
+    # search_path-dependent qualification in pg_get_triggerdef.
+    suffix = f' EXECUTE FUNCTION public.{function}()'
+    if schema == 'public' and ddl.endswith(suffix):
+        return ddl[:-len(suffix)] + f' EXECUTE FUNCTION {function}()'
+    return ddl
+
+
 def validate_executables(connection, *, _contract=None):
     actual={}
     rows=connection.execute(text("""SELECT p.proname,p.prosrc,p.proconfig,p.prosecdef,p.provolatile,p.proparallel,
@@ -315,7 +335,8 @@ def validate_executables(connection, *, _contract=None):
         FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
         JOIN pg_proc f ON f.oid=t.tgfoid JOIN pg_namespace fn ON fn.oid=f.pronamespace
         WHERE n.nspname='public' AND NOT t.tgisinternal ORDER BY c.relname,t.tgname""")).all()
-    actual={(r[0],r[1]):tuple(r[2:]) for r in rows}
+    actual={(table,name):(canonical_trigger_definition(ddl,function,schema),function,schema,enabled)
+            for table,name,ddl,function,schema,enabled in rows}
     if actual!=(canonical_triggers() if _contract is None else canonical_triggers(_contract=_contract)) or len(actual)!=len(rows):
         raise BackupValidationError('PostgreSQL schema contains noncanonical executable objects')
 

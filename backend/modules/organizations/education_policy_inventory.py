@@ -127,6 +127,7 @@ POLICY_INVENTORY = (
     _entry("archives.materials", "add_materials", "archive/spool/file/job", "read material evidence", "archive audience and scoped spool, file and job evidence", ("archive list, log, detail, compare and CSV",), "test_archive_material.py", "guarded"),
     _entry("models_library.plate_backfill", "start/_run", "file", "read missing slice facts", "platform admin; excludes Education submission files and upload paths", ("Settings System",), "test_plate_backfill.py", "guarded"),
     _entry("models_library.library_search", "model_clause/apply_model_filters/file_clause/completed_file_jobs", "model/file/job/printer", "narrow the library list queries (read only)", "narrows only: callers keep their organization, controlled-audience and Education predicates; files matched only when organization-fenced, canonical file audience and not Education-owned; printed-on needs a visible printer and visible completed job", ("models list", "priced models list", "print-files list"), "test_library_search.py", "guarded"),
+    _entry("core.schema.migrations.067_maintenance_intervals", "apply", "printer/job/filament usage", "backfill printer odometers", "startup migration aggregates charges by printer; no user-facing job read", (), "test_post027_migration_067.py", "excluded_internal"),
     _entry("core.filament_evidence_backfill", "backfill/_print", "physical print/job/usage/archive", "retain evidence", "database setup only before workers; no stock writes or audience changes; missing or unreadable evidence requires settlement review", (), "test_print_filament_evidence.py", "excluded_internal"),
     _entry("archives.filament_settlement", "settle", "archive/physical print/manual use/spools", "settle", "archive visibility and no Education marker, including superadmin; locked physical job linkage", ("ledger", "audit", "outbox"), "test_archive_filament_settlement.py", "guarded"),
     _entry("archives.settlement_data", "preview", "archive/physical print/manual use/spools", "read", "visible spools for previews; settlement requires spool write access; Education settlement refused", (), "test_archive_filament_settlement.py", "guarded"),
@@ -259,6 +260,7 @@ _SENSITIVE_SQL = re.compile(
 _EXPLICIT_SURFACE_PATHS = (
     "modules/printers/routes_print_objects.py",
     "core/filament_evidence_backfill.py",
+    "core/schema/migrations/067_maintenance_intervals.py",
     "modules/archives/filament_settlement.py",
     "modules/archives/settlement_data.py",
     "modules/archives/routes/filament_settlement.py",

@@ -175,7 +175,8 @@ def discover_camera(printer_id: int, rtsp_url: str):
 
 def increment_care_counters(printer_id: int, print_hours: float, print_count: int = 1):
     """
-    Increment care counters after job completion.
+    Increment measured hours and nozzle usage after job completion.
+    Migration 067 counts prints atomically when print_jobs records success.
     Called by all monitors when a print finishes successfully.
     """
     try:
@@ -184,14 +185,12 @@ def increment_care_counters(printer_id: int, print_hours: float, print_count: in
             cur.execute(
                 """UPDATE printers SET
                     total_print_hours = COALESCE(total_print_hours, 0) + ?,
-                    total_print_count = COALESCE(total_print_count, 0) + ?,
-                    hours_since_maintenance = COALESCE(hours_since_maintenance, 0) + ?,
-                    prints_since_maintenance = COALESCE(prints_since_maintenance, 0) + ?
+                    hours_since_maintenance = COALESCE(hours_since_maintenance, 0) + ?
                 WHERE id = ?""",
-                (print_hours, print_count, print_hours, print_count, printer_id)
+                (print_hours, print_hours, printer_id)
             )
             conn.commit()
-        log.debug(f"Incremented care counters for printer {printer_id}: +{print_hours:.2f}h, +{print_count} prints")
+        log.debug(f"Incremented care hours for printer {printer_id}: +{print_hours:.2f}h")
         # Also increment nozzle lifecycle counters
         increment_nozzle_lifecycle(printer_id, print_hours, print_count)
     except Exception as e:

@@ -73,7 +73,7 @@ JOBS = Target("jobs", "Job", frozenset({"status"}),
               naming=r"(?:\w+_)?job(?:_\w+)?|j", exclude=r".*print_job.*")
 SPOOLS = Target("spools", "Spool", frozenset({"remaining_weight_g"}), creation=True, any_owner=True,
                 naming=r"(?:\w+_)?spool(?:_\w+)?")
-SPOOL_USAGE = Target("spool_usage", "SpoolUsage", frozenset({"weight_used_g"}), inserts=True, any_owner=True,
+SPOOL_USAGE = Target("spool_usage", "SpoolUsage", frozenset({"weight_used_g", "charged_printer_id"}), inserts=True, any_owner=True,
                      naming=r"(?:\w+_)?usage(?:_\w+)?")
 
 
@@ -153,7 +153,7 @@ def sql_writes(sql, target=JOBS):
     kinds = []
     for match in re.finditer(rf"\bUPDATE\s+(?:ONLY\s+)?{table}{alias}\s+SET\b", sql, re.I):
         clause = _set_clause(sql, match.end())
-        if _sets_column(clause, target, match.group(1)):
+        if target.inserts or _sets_column(clause, target, match.group(1)):
             kinds.append("sql update")
         elif clause.strip().startswith(DYNAMIC) or clause.strip() == "":
             kinds.append("sql update (dynamic SET)")
@@ -288,8 +288,9 @@ class _Scanner(ast.NodeVisitor):
     def _targets(self, targets, node):
         for target in targets:
             for leaf in ast.walk(target):
-                if isinstance(leaf, ast.Attribute) and isinstance(leaf.ctx, ast.Store) and leaf.attr in self.t.columns and (
-                        self.t.any_owner or self._is_instance(leaf.value)):
+                if isinstance(leaf, ast.Attribute) and isinstance(leaf.ctx, ast.Store) and (
+                        (self.t.inserts and self._is_instance(leaf.value)) or
+                        (leaf.attr in self.t.columns and (self.t.any_owner or self._is_instance(leaf.value)))):
                     self._write("orm attribute", node)
 
     def visit_Assign(self, node):
@@ -321,7 +322,7 @@ class _Scanner(ast.NodeVisitor):
         if func == "setattr" and len(node.args) >= 2 and (self._is_instance(node.args[0]) or (
                 self.t.any_owner and isinstance(node.args[1], ast.Constant) and node.args[1].value in self.t.columns)):
             field = node.args[1]
-            if not (isinstance(field, ast.Constant) and field.value not in self.t.columns):
+            if self.t.inserts or not (isinstance(field, ast.Constant) and field.value not in self.t.columns):
                 self._write("setattr", node)
         if func == model or func.endswith("." + model):
             if self.t.inserts:
