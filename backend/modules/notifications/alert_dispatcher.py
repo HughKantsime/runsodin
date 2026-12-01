@@ -614,6 +614,9 @@ def _send_org_webhook(url: str, wtype: str, alert_type_value: str,
     private-address checks happen at dispatch time, defeating DNS rebinding
     and split-horizon DNS on user-configured org webhooks.
     """
+    from modules.notifications.event_selection import selects_event
+    if not selects_event(None, alert_type_value):
+        return
     severity_colors = {"critical": 0xef4444, "warning": 0xf59e0b, "info": 0x3b82f6}
     severity_emoji = {"critical": "\U0001f534", "warning": "\U0001f7e1", "info": "\U0001f535"}
     emoji = severity_emoji.get(severity, "\U0001f535")

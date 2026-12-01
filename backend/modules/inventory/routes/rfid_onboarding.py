@@ -3,7 +3,7 @@ import json
 import uuid
 from contextlib import contextmanager
 
-from core.spool_weight_changes import notify_after_spool_session_commit
+from core.spool_weight_changes import clear_spool_crossings, notify_after_spool_session_commit
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import text
@@ -266,6 +266,7 @@ def _merge(db, user, source_id, target_id):
     source.remaining_measured_at = source.remaining_measured_g = source.remaining_measured_printer_id = None
     source.status = SpoolStatus.ARCHIVED
     db.flush()  # Release unique RFID identity before moving it to the sealed record.
+    clear_spool_crossings(db, source_id)
     for key, value in values.items():
         setattr(target, key, value)
     for slot in slots:

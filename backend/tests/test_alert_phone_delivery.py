@@ -428,11 +428,166 @@ def test_spool_jitter_needs_clear_recovery_for_external_only(alert_db):
         assert sink.call_args.args[3].startswith('0 g remaining')
 
 
-def test_spool_exact_threshold_and_fractional_reading(alert_db):
+@pytest.mark.parametrize(("remaining", "display"), [(95.6321, 95), (99.6, 99)])
+def test_spool_exact_threshold_and_fractional_reading(alert_db, remaining, display):
     from modules.notifications import alert_dispatch
     db = alert_db
     sid = db.info['alert_spool_id']
     alert_dispatch.check_low_spool(sid, 120, 100)
     assert db.execute(text('SELECT count(*) FROM alerts')).scalar_one() == 0
-    alert_dispatch.check_low_spool(sid, 100, 95.6321)
-    assert set(db.execute(text('SELECT message FROM alerts')).scalars()) == {'96 g remaining (threshold: 100 g)'}
+    alert_dispatch.check_low_spool(sid, 100, remaining)
+    assert set(db.execute(text('SELECT message FROM alerts')).scalars()) == {f'{display} g remaining (threshold: 100 g)'}
+
+
+def test_fractional_threshold_stays_distinct_from_displayed_balance(alert_db):
+    from modules.notifications import alert_dispatch
+    db = alert_db
+    db.execute(text("UPDATE alert_preferences SET threshold_value=100.0001 WHERE user_id=3 AND alert_type='spool_low'"))
+    db.commit()
+    alert_dispatch.check_low_spool(db.info["alert_spool_id"], 110, 100)
+    assert db.execute(text("SELECT message FROM alerts WHERE user_id=3")).scalar_one() == (
+        "100 g remaining (threshold: 100.0001 g)")
+
+
+def test_personal_latch_does_not_claim_future_shared_threshold(alert_db, monkeypatch):
+    from modules.notifications import alert_dispatch, alert_dispatcher, channels
+    from modules.organizations.services import OrgSettingsService
+    from core.registry import registry
+    db = alert_db
+    sid = db.info["alert_spool_id"]
+    db.execute(text("UPDATE alert_preferences SET threshold_value=250 WHERE user_id=3 AND alert_type='spool_low'"))
+    db.execute(text("""UPDATE groups SET settings_json='{"webhook_url":"https://example.invalid"}' WHERE id=1"""))
+    db.commit()
+    monkeypatch.setitem(registry._providers, 'OrgSettingsProvider', OrgSettingsService())
+    events = Mock()
+    monkeypatch.setattr(alert_dispatch, "get_event_bus", lambda: events)
+    alert_dispatch.check_low_spool(sid, 260, 249)
+    assert events.publish.call_args.args[0].data["_skip_mqtt"]
+    alert_dispatcher._send_org_webhook.assert_not_called()
+    db.execute(text("INSERT INTO alert_preferences(user_id,alert_type,threshold_value,in_app) "
+                    "SELECT id,'spool_low',250,TRUE FROM users WHERE id IN (1,2,4)"))
+    db.commit()
+    alert_dispatch.check_low_spool(sid, 249, 251)  # below the re-arm margin
+    for _ in range(2):
+        alert_dispatch.check_low_spool(sid, 251, 249)
+    alert_dispatcher._send_org_webhook.assert_called_once()
+    assert sum(not c.args[0].data.get("_skip_mqtt") for c in events.publish.call_args_list) == 1
+    channels.send_email.assert_called_once()
+
+
+@pytest.mark.parametrize("previous", [None, 300])
+def test_recovered_balance_rearms_even_without_observed_rise(alert_db, previous):
+    from modules.notifications import alert_dispatch, channels
+    db = alert_db
+    sid = db.info["alert_spool_id"]
+    db.execute(text("UPDATE alert_preferences SET in_app=FALSE WHERE user_id=3 AND alert_type='spool_low'"))
+    db.commit()
+    alert_dispatch.check_low_spool(sid, 110, 90)
+    alert_dispatch.check_low_spool(sid, previous, 200)
+    alert_dispatch.check_low_spool(sid, 200, 90)
+    assert channels.send_email.call_count == 2
+
+
+def test_restored_rfid_spool_rearms_before_its_next_slot_crossing(alert_db):
+    from core.filament_ledger import record_balance_edit, restore_sealed_rfid_balance
+    from core.print_attempts import sqlalchemy_runner
+    from core.spool_weight_changes import notify_after_spool_commit
+    from modules.notifications import alert_dispatch, channels
+
+    db = alert_db
+    sid = db.info["alert_spool_id"]
+    db.execute(text("UPDATE alert_preferences SET in_app=FALSE WHERE user_id=3 AND alert_type='spool_low'"))
+    db.execute(text("UPDATE spools SET initial_weight_g=500 WHERE id=:id"), {"id": sid})
+    db.commit()
+    alert_dispatch.check_low_spool(sid, 110, 60)
+    with notify_after_spool_commit(), db.get_bind().begin() as conn:
+        conn.execute(text("UPDATE filament_slots SET assigned_spool_id=NULL WHERE assigned_spool_id=:id"), {"id": sid})
+        restore_sealed_rfid_balance(sqlalchemy_runner(conn), sid, dict(measured_at=None, measured_g=None, measured_printer_id=None))
+    channels.send_email.assert_called_once()
+    with notify_after_spool_commit(), db.get_bind().begin() as conn:
+        conn.execute(text("UPDATE filament_slots SET assigned_spool_id=:id WHERE printer_id=9"), {"id": sid})
+        record_balance_edit(sqlalchemy_runner(conn), sid, 80)
+    assert channels.send_email.call_count == 2
+
+
+@pytest.mark.parametrize("action", ["archive", "update", "bulk_archive", "bulk_delete"])
+def test_retiring_spool_clears_only_its_latches(alert_db, action):
+    import asyncio
+    from modules.inventory.routes.spools import delete_spool, update_spool, SpoolUpdate
+    from modules.inventory.routes.spool_ops import bulk_update_spools
+    db = alert_db
+    sid = db.info["alert_spool_id"]
+    db.execute(text("UPDATE spools SET status='active' WHERE id=:id"), {"id": sid})
+    keys = [f"spool-low:{sid}:legacy:100.0", f"spool-low:{sid}:legacy:100.0:shared", f"spool-low:{sid}0:legacy:100.0"]
+    for key in keys:
+        db.execute(text("INSERT INTO system_config(key,value) VALUES(:key,'true')"), {"key": key})
+    if action == "bulk_delete":
+        db.execute(text("UPDATE filament_slots SET assigned_spool_id=NULL WHERE assigned_spool_id=:id"), {"id": sid})
+        db.execute(text("UPDATE spools SET status='empty' WHERE id=:id"), {"id": sid})
+    db.commit()
+    admin = {"id": 3, "role": "admin", "group_id": 1}
+    if action == "archive":
+        delete_spool(sid, admin, db)
+    elif action == "update":
+        update_spool(sid, SpoolUpdate(status="archived"), admin, db)
+    else:
+        assert asyncio.run(bulk_update_spools({"action": action.removeprefix("bulk_"), "spool_ids": [sid]}, admin, db))["affected"] == 1
+    assert db.execute(text("SELECT key FROM system_config WHERE key LIKE 'spool-low:%'")).scalars().all() == keys[2:]
+
+
+@pytest.mark.parametrize("abort", [False, True])
+def test_route_change_after_session_commit_waits_until_route_returns(alert_db, monkeypatch, abort):
+    from core.filament_ledger import record_balance_edit
+    from core.print_attempts import sqlalchemy_runner
+    from core.spool_weight_changes import notify_after_spool_session_commit
+    from modules.notifications import services
+    check = Mock()
+    monkeypatch.setattr(services, "check_low_spool", check)
+
+    @notify_after_spool_session_commit
+    def route(db):
+        db.commit()
+        with db.get_bind().begin() as conn:
+            record_balance_edit(sqlalchemy_runner(conn), db.info["alert_spool_id"], 55)
+            check.assert_not_called()
+            if abort:
+                raise ValueError("rollback")
+
+    if abort:
+        with pytest.raises(ValueError, match="rollback"):
+            route(alert_db)
+        check.assert_not_called()
+    else:
+        route(alert_db)
+        check.assert_called_once_with(alert_db.info["alert_spool_id"], 60, 55)
+
+
+@pytest.mark.parametrize("rollback", [False, True])
+def test_independent_connection_owns_its_alert_inside_session_route(alert_db, monkeypatch, rollback):
+    from core.filament_ledger import record_balance_edit
+    from core.print_attempts import sqlalchemy_runner
+    from core.spool_weight_changes import notify_after_spool_commit, notify_after_spool_session_commit
+    from modules.notifications import services
+    sid = alert_db.info["alert_spool_id"]
+    check = Mock()
+    monkeypatch.setattr(services, "check_low_spool", check)
+
+    @notify_after_spool_session_commit
+    def route(db):
+        db.begin()
+        try:
+            with notify_after_spool_commit(), db.get_bind().begin() as conn:
+                record_balance_edit(sqlalchemy_runner(conn), sid, 55)
+                check.assert_not_called()
+                if rollback:
+                    raise ValueError("abort separate write")
+        finally:
+            db.rollback()
+
+    if rollback:
+        with pytest.raises(ValueError, match="abort separate write"):
+            route(alert_db)
+        check.assert_not_called()
+    else:
+        route(alert_db)
+        check.assert_called_once_with(sid, 60, 55)

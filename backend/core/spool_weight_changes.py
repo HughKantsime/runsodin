@@ -5,11 +5,17 @@ from functools import wraps
 from inspect import signature
 import logging
 
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
 _changes = ContextVar("spool_weight_changes", default=None)
 log = logging.getLogger(__name__)
+
+
+def clear_spool_crossings(db, spool_id):
+    """Retire every threshold latch in the same transaction as this spool."""
+    db.execute(text("DELETE FROM system_config WHERE key LIKE :pattern"),
+               {"pattern": f"spool-low:{int(spool_id)}:%"})
 
 
 def _merge(changes, spool_id, before, after):
@@ -22,9 +28,11 @@ def weight_changed(spool_id, before, after):
     owner = _changes.get()
     if owner is None or before == after:
         return
-    if isinstance(owner, Session):
-        transaction = owner.get_nested_transaction() or owner.get_transaction()
-        changes = transaction.__dict__.setdefault("_spool_changes", {})
+    if isinstance(owner, tuple):
+        session, changes = owner
+        transaction = session.get_nested_transaction() or session.get_transaction()
+        if transaction is not None:
+            changes = transaction.__dict__.setdefault("_spool_changes", {})
     else:
         changes = owner
     _merge(changes, spool_id, before, after)
@@ -69,11 +77,16 @@ def notify_after_spool_session_commit(route):
     @wraps(route)
     def wrapped(*args, **kwargs):
         db = params.bind(*args, **kwargs).arguments["db"]
-        token = _changes.set(db)
+        # Session SQL autobegins. A change reported between transactions belongs
+        # to a completed write, not the next unrelated session commit.
+        committed = {}
+        token = _changes.set((db, committed))
         try:
-            return route(*args, **kwargs)
+            result = route(*args, **kwargs)
         finally:
             _changes.reset(token)
+        _dispatch(committed)
+        return result
     return wrapped
 
 
@@ -89,7 +102,7 @@ def _collect_changes():
 
 @contextmanager
 def notify_after_spool_commit():
-    """For raw connections, enclose the caller's successful commit."""
+    """Enclose the raw connection's commit, even inside a session-decorated route."""
     with _collect_changes() as changes:
         yield
     _dispatch(changes)

@@ -295,6 +295,18 @@ def test_global_and_tenant_webhooks_do_not_mix_content(deferral_table,review_db,
         if deferral_table=='registered':
             assert deferred_deliveries.record_suppressed(review_db,org_id=owner,scope=scope,recipients={},alert_type='print_complete',
                                                          severity='info',title=title,printer_id=printer,job_id=job)==1
+    review_db.execute(text("INSERT INTO users(id,username,password_hash,role,is_active,group_id) "
+                           "VALUES(6,'platform-admin','fixture','admin',TRUE,NULL)"))
+    for owner, printer, scope in [(None, 12, 'system'), (1, 9, 'org:1')]:
+        review_db.execute(text("INSERT INTO alerts(user_id,alert_type,severity,title,message,printer_id,created_at) "
+                               "VALUES(6,'audit_integrity','critical','Private title','Private message',:pid,:ts)"),
+                          {"pid": printer, "ts": start + timedelta(hours=1)})
+        if deferral_table == 'registered':
+            # A pending row left by an earlier version must be filtered at delivery.
+            review_db.execute(text("INSERT INTO quiet_hours_deferred_deliveries "
+                "(id,org_id,scope_key,channel,alert_type,severity,title,message,printer_id,state) "
+                "VALUES(:id,:owner,:scope,'webhook','audit_integrity','critical','Private title','Private message',:pid,'pending')"),
+                {"id": f"private-{printer}", "owner": owner, "scope": scope, "pid": printer})
     if deferral_table=='registered':
         review_db.execute(text("UPDATE quiet_hours_deferred_deliveries SET created_at=:stamp"),{'stamp':(start+timedelta(hours=1)).replace(tzinfo=None).isoformat(sep=' ')})
     review_db.commit()
@@ -312,16 +324,28 @@ def test_global_and_tenant_webhooks_do_not_mix_content(deferral_table,review_db,
     real_purge=deferred_deliveries.purge
     monkeypatch.setattr(channels,'purge_deferred',lambda executor,now=None:real_purge(executor,now=now or END))
     runner.process_quiet_hours_digest(review_db);runner.process_quiet_hours_digest(review_db)
+    for owner in (None, 1):
+        rows = quiet_hours.get_suppressed_alerts_for_window(start, END, org_id=owner)
+        assert any(row["alert_type"] == "audit_integrity" and row["user_id"] == 6 for row in rows)
+    if deferral_table == 'registered':
+        assert review_db.execute(text("SELECT DISTINCT state FROM quiet_hours_deferred_deliveries WHERE alert_type='audit_integrity'")).scalars().all() == ['failed']
     assert deliveries==[('Tenant',['Tenant secret']),('Global',['Global state'])]
     assert {r[0] for r in review_db.execute(text('SELECT scope_key FROM quiet_hours_digest_sends'))}=={'org:1','system'}
 
 
-def test_org_digest_opt_out_applies_to_recipients_of_farm_digest(review_db, monkeypatch):
+@pytest.mark.parametrize("org_hours", [True, False])
+def test_org_digest_opt_out_applies_to_recipients_of_farm_digest(review_db, monkeypatch, org_hours):
+    import json
+    from modules.notifications import deferred_deliveries, channels
     from unittest.mock import Mock
     from modules.notifications import quiet_hours
     from modules.reporting import report_runner
     review_db.execute(text("UPDATE groups SET settings_json=:settings WHERE id=1"),
-                      {"settings": '{"quiet_hours_digest_enabled":false}'})
+                      {"settings": json.dumps({"quiet_hours_enabled": org_hours, "quiet_hours_digest_enabled": False})})
+    assert deferred_deliveries.record_suppressed(review_db, scope="system", org_id=None, recipients={3: {"push"}},
+        alert_type="print_complete", severity="info", title="Deferred print", webhook=False) == 1
+    review_db.execute(text("UPDATE quiet_hours_deferred_deliveries SET created_at=:ts"), {"ts": END.replace(hour=5)})
+    monkeypatch.setattr(channels, "purge_deferred", lambda db: deferred_deliveries.purge(db, now=END))
     for uid in (3, 5):
         review_db.execute(text("INSERT INTO alert_preferences(user_id,alert_type,browser_push) VALUES(:uid,'bed_cooled',TRUE)"), {"uid": uid})
         review_db.execute(text("INSERT INTO alerts(user_id,alert_type,severity,title,created_at) "
@@ -334,4 +358,7 @@ def test_org_digest_opt_out_applies_to_recipients_of_farm_digest(review_db, monk
     push = Mock(return_value=True)
     monkeypatch.setattr(report_runner, '_deliver_digest_push', push)
     report_runner.process_quiet_hours_digest(review_db)
-    assert [call.args[1] for call in push.call_args_list] == [5]
+    report_runner.process_quiet_hours_digest(review_db)
+    assert sorted(call.args[1] for call in push.call_args_list) == ([5] if org_hours else [3, 5])
+    assert review_db.execute(text("SELECT state FROM quiet_hours_deferred_deliveries")).scalar_one() == (
+        "pending" if org_hours else "sent")

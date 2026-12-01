@@ -219,11 +219,29 @@ def test_generated_webhook_choices_match_server_and_detect_new_kinds(monkeypatch
 
 
 def test_audit_integrity_is_private_even_for_wildcard_webhooks():
+    from core.base import AlertType
     from modules.notifications.event_selection import canonical_selection, selects_event, serialize_event_selection
     from modules.notifications.webhook_catalog import catalog
     assert 'audit_integrity' not in catalog()['alertTypes']
     assert canonical_selection(['AUDIT_INTEGRITY', 'spool_low']) == ['spool_low']
     for selection in (None, ['all'], ['AUDIT_INTEGRITY']):
         assert not selects_event(selection, 'audit_integrity')
+        assert not selects_event(selection, AlertType.AUDIT_INTEGRITY)
     with pytest.raises(ValueError):
         serialize_event_selection(['AUDIT_INTEGRITY'])
+
+@pytest.mark.parametrize("enum", [False, True])
+def test_private_org_event_cannot_queue_or_start_webhook(review_db, monkeypatch, enum):
+    from unittest.mock import Mock
+    from core.base import AlertType
+    from modules.notifications import alert_dispatcher, deferred_deliveries
+
+    kind = AlertType.AUDIT_INTEGRITY if enum else "audit_integrity"
+    review_db.execute(text("""UPDATE groups SET settings_json='{"webhook_url":"https://example.invalid"}' WHERE id=1"""))
+    assert not deferred_deliveries.webhook_destination_exists(review_db, 1, kind)
+    assert deferred_deliveries.record_suppressed(review_db, org_id=1, scope="org:1", recipients={},
+        alert_type=kind, severity="critical", title="Private title", webhook=True) == 0
+    thread = Mock()
+    monkeypatch.setattr(alert_dispatcher.threading, "Thread", thread)
+    alert_dispatcher._send_org_webhook("https://example.invalid", "generic", kind, "Private title", "Details", "critical")
+    thread.assert_not_called()

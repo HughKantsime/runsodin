@@ -7,7 +7,7 @@ from core.rbac import should_filter_org, require_action
 from typing import Optional
 import logging
 
-from core.spool_weight_changes import notify_after_spool_session_commit
+from core.spool_weight_changes import clear_spool_crossings, notify_after_spool_session_commit
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -412,6 +412,9 @@ def update_spool(spool_id: int, updates: SpoolUpdate, current_user: dict = Depen
     for field, value in update_data.items():
         setattr(spool, field, value)
 
+    if spool.status == SpoolStatus.ARCHIVED:
+        db.flush()
+        clear_spool_crossings(db, spool_id)
     db.commit()
     db.refresh(spool)
 
@@ -428,6 +431,8 @@ def delete_spool(spool_id: int, current_user: dict = Depends(require_action("spo
 
     # Archive instead of delete
     spool.status = SpoolStatus.ARCHIVED
+    db.flush()
+    clear_spool_crossings(db, spool_id)
     db.commit()
 
     return {"success": True, "message": "Spool archived"}

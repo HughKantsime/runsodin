@@ -281,7 +281,7 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
           </fieldset>
 
           {/* Notifications */}
-          <fieldset>
+          <fieldset className="min-w-0">
             <legend className="text-sm font-medium text-[var(--brand-text-secondary)] mb-2">Notifications</legend>
             <div className="space-y-3">
               <label className="flex min-h-11 items-center gap-2 text-sm">
@@ -326,15 +326,15 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
                   </div>
                 </div>
               )}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="min-w-0">
                   <div className={labelCls}>Webhook URL</div>
                   <input
                     type="url"
                     value={activeDraft.webhook_url || ''}
                     onChange={(e) => set('webhook_url', e.target.value || null)}
                     placeholder="https://..."
-                    className={inputCls}
+                    className={inputCls + " min-w-0 truncate focus:text-clip"}
                   />
                 </div>
                 <div>

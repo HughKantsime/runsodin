@@ -1,5 +1,6 @@
 """Spool label/QR generation, CSV export, lookup, scan-assign, and bulk operations."""
 from license_manager import require_feature
+from core.spool_weight_changes import clear_spool_crossings
 from core.base import slot_filament_value
 
 from modules.inventory.slot_assignments import assign_slot, lock_slot_graph
@@ -271,6 +272,8 @@ async def bulk_update_spools(body: dict, current_user: dict = Depends(require_ac
         for sid in writable_ids:
             result = db.execute(text("UPDATE spools SET status = 'archived' WHERE id = :id AND status != 'archived'"),
                        {"id": sid})
+            if result.rowcount:
+                clear_spool_crossings(db, sid)
             count += result.rowcount
     elif action == "activate":
         for sid in writable_ids:
@@ -283,6 +286,7 @@ async def bulk_update_spools(body: dict, current_user: dict = Depends(require_ac
                        {"id": sid})
             if result.rowcount:
                 break_seal(db, sid)
+                clear_spool_crossings(db, sid)
             count += result.rowcount
     else:
         raise HTTPException(status_code=400, detail=f"Unknown action: {action}")

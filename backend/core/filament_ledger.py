@@ -775,10 +775,14 @@ def transfer_rfid_balance(run, source_id, target_id):
 
 def restore_sealed_rfid_balance(run, spool_id, shelf):
     """Restore the full shelf balance and its measurement basis when undoing a binding."""
+    balances = run("SELECT remaining_weight_g, initial_weight_g FROM spools WHERE id=:id",
+                   {"id": spool_id}).fetchone()
     run("""UPDATE spools SET remaining_weight_g=initial_weight_g,remaining_measured_at=:measured_at,
         remaining_measured_g=:measured_g,remaining_measured_printer_id=:measured_printer_id WHERE id=:id""",
         dict(id=spool_id, measured_at=shelf['measured_at'], measured_g=shelf['measured_g'],
              measured_printer_id=shelf['measured_printer_id']))
+    if balances:
+        weight_changed(spool_id, balances[0], balances[1])
 
 
 def flag_reconciliation(run, job_id, print_job_id, *, reason, source):

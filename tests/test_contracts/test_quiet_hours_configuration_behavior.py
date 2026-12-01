@@ -11,6 +11,7 @@ def quiet_config(review_db,monkeypatch):
     monkeypatch.setattr(quiet_hours,'engine',review_db.get_bind())
     monkeypatch.setattr(quiet_hours,'_config_cache',None)
     monkeypatch.setattr(quiet_hours,'_config_ts',0)
+    monkeypatch.setattr(quiet_hours, '_invalid_orgs_warned', set())
     review_db.execute(text("INSERT INTO system_config(key,value) VALUES('quiet_hours_enabled','true'),('quiet_hours_start','22:00'),('quiet_hours_end','07:00')"));review_db.commit()
     return quiet_hours
 
@@ -337,7 +338,8 @@ def test_unknown_quiet_setting_rejects_entire_update(quiet_config, review_db):
 
 @pytest.mark.parametrize("path", ["orm", "daemon"])
 @pytest.mark.parametrize("severity", ["critical", "warning"])
-def test_bad_org_settings_still_deliver_alert(quiet_config, review_db, monkeypatch, caplog, severity, path):
+@pytest.mark.parametrize("farm_quiet", [False, True])
+def test_bad_org_settings_follow_farm_window(quiet_config, review_db, monkeypatch, caplog, severity, path, farm_quiet):
     from unittest.mock import Mock
     from core.base import AlertType, AlertSeverity
     from modules.notifications import alert_dispatch, alert_dispatcher, channels
@@ -345,7 +347,7 @@ def test_bad_org_settings_still_deliver_alert(quiet_config, review_db, monkeypat
     review_db.execute(text("INSERT INTO alert_preferences(user_id,alert_type,in_app,browser_push) "
                            "VALUES(3,'bed_cooled',TRUE,TRUE)"))
     review_db.commit()
-    monkeypatch.setattr(quiet_config, 'is_quiet_time', lambda: True)
+    monkeypatch.setattr(quiet_config, 'is_quiet_time', lambda: farm_quiet)
     monkeypatch.setattr(alert_dispatch, 'engine', review_db.get_bind())
     push = Mock()
     monkeypatch.setattr(channels, 'send_push_notification', push)
@@ -355,5 +357,9 @@ def test_bad_org_settings_still_deliver_alert(quiet_config, review_db, monkeypat
     else:
         alert_dispatch.dispatch_alert('bed_cooled', severity, 'Cooled', printer_id=9)
     assert review_db.execute(text("SELECT user_id FROM alerts WHERE title='Cooled'")).scalars().all() == [3]
-    push.assert_called_once()
+    if farm_quiet:
+        push.assert_not_called()
+    else:
+        push.assert_called_once()
+    assert quiet_config.should_suppress_notification(org_id=1, db=review_db) is farm_quiet
     assert sum('quiet hours' in r.getMessage().lower() for r in caplog.records if r.levelno >= 30) == 1

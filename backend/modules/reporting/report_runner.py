@@ -251,10 +251,18 @@ def _deliver_webhook_digests(session, org_id, org_name, config, window_end, entr
     """Route each suppressed alert to the webhook(s) it would have reached in real
     time: its owning org's settings webhook, or the global webhooks for unscoped
     alerts. One claimed digest per destination per window; rows marked once."""
-    from modules.notifications.channels import mark_deferred
+    from modules.notifications.channels import mark_deferred, selects_event
     by_owner = {}
+    private_rows = []
     for entry in entries:
+        if not selects_event(None, entry.get("alert_type")):
+            if from_rows:
+                private_rows.append(entry["id"])
+            continue
         by_owner.setdefault(entry.get("org_id"), []).append(entry)
+    if private_rows:
+        mark_deferred(session, private_rows, "failed", "webhook:private_event")
+        session.commit()
     for owner, items in sorted(by_owner.items(), key=lambda kv: (kv[0] is not None, kv[0] or 0)):
         if owner is None:
             outcome = _deliver_global_webhook_digests(session, items, window_end)
@@ -427,7 +435,8 @@ def process_quiet_hours_digest(session):
                     org_settings = json.loads(org_settings)
                 except ValueError:
                     org_settings = None
-            if isinstance(org_settings, dict) and org_settings.get("quiet_hours_digest_enabled") is False:
+            if (isinstance(org_settings, dict) and org_settings.get("quiet_hours_enabled")
+                    and org_settings.get("quiet_hours_digest_enabled") is False):
                 continue
             if not _claim_digest_send(session, user_id, org_id, window_end):
                 continue  # another worker won the race; they own delivery

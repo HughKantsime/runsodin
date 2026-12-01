@@ -27,6 +27,7 @@ log = logging.getLogger("quiet_hours")
 
 _config_cache: Optional[Dict] = None
 _config_ts: float = 0
+_invalid_orgs_warned: set[int] = set()
 CONFIG_TTL = 30  # seconds
 
 
@@ -103,16 +104,27 @@ def _org_window(conn, settings):
     }
 
 
-def _org_quiet_hours_enabled(conn, org_id) -> bool:
-    row = conn.execute(text("SELECT settings_json FROM groups WHERE id = :oid"), {"oid": org_id}).mappings().fetchone()
-    if not row or not row["settings_json"]:
-        return False
-    raw = row["settings_json"]
+def _parse_org_settings(raw, org_id):
     try:
         settings = json.loads(raw) if isinstance(raw, str) else raw
-    except ValueError:
-        return False
-    return bool(isinstance(settings, dict) and settings.get("quiet_hours_enabled"))
+        if isinstance(settings, dict) or raw is None:
+            _invalid_orgs_warned.discard(org_id)
+            return settings or {}
+    except (ValueError, RecursionError):
+        pass
+    if org_id not in _invalid_orgs_warned:
+        log.warning("Invalid organization quiet hours for org %s; using farm settings", org_id)
+        _invalid_orgs_warned.add(org_id)
+    return {}
+
+
+def _org_quiet_settings(conn, org_id):
+    raw = conn.execute(text("SELECT settings_json FROM groups WHERE id = :oid"), {"oid": org_id}).scalar()
+    return _parse_org_settings(raw, org_id)
+
+
+def _org_quiet_hours_enabled(conn, org_id) -> bool:
+    return bool(_org_quiet_settings(conn, org_id).get("quiet_hours_enabled"))
 
 
 def governing_scope(org_id=None, conn=None) -> str:
@@ -145,9 +157,8 @@ def critical_bypasses_quiet_hours(severity, org_id, db):
     if severity != "critical":
         return False
     if org_id:
-        raw = db.execute(text("SELECT settings_json FROM groups WHERE id=:org"), {"org": org_id}).scalar()
-        settings = json.loads(raw) if isinstance(raw, str) else raw
-        if settings and settings.get("quiet_hours_enabled"):
+        settings = _org_quiet_settings(db, org_id)
+        if settings.get("quiet_hours_enabled"):
             return settings.get("quiet_hours_critical_override") is True
     return _get_config().get("critical_override", False)
 
@@ -160,15 +171,9 @@ def should_suppress_notification(org_id: int = None, db=None, *, raise_on_error=
         try:
             from contextlib import nullcontext
             with (nullcontext(db) if db is not None else engine.connect()) as conn:
-                row = conn.execute(text("SELECT settings_json FROM groups WHERE id = :oid"), {"oid": org_id}).mappings().fetchone()
-                if row and row["settings_json"]:
-                    raw = row["settings_json"]
-                    settings = json.loads(raw) if isinstance(raw, str) else raw
-                    if settings.get("quiet_hours_enabled"):
-                        return _is_quiet_time_for_config(_org_window(conn, settings))
-        except (ValueError, TypeError, AttributeError, RecursionError) as exc:
-            log.warning("Invalid organization quiet hours (%s); delivering alert", type(exc).__name__)
-            return False
+                settings = _org_quiet_settings(conn, org_id)
+                if settings.get("quiet_hours_enabled"):
+                    return _is_quiet_time_for_config(_org_window(conn, settings))
         except Exception as e:
             if raise_on_error:
                 raise
@@ -463,10 +468,7 @@ def iter_orgs_with_digest_enabled() -> list:
             )).mappings().fetchall()
             for r in rows:
                 try:
-                    raw = r["settings_json"]
-                    s = json.loads(raw) if isinstance(raw, str) else raw
-                    if not isinstance(s, dict):
-                        continue
+                    s = _parse_org_settings(r["settings_json"], r["id"])
                     if not s.get("quiet_hours_enabled"):
                         continue
                     if s.get("quiet_hours_digest_enabled") is False:
