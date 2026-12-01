@@ -38,9 +38,9 @@ from modules.printers.slot_feed_policy import POLICY_FIELDS, policy_change, refu
 from modules.printers.schemas import (
     PrinterCreate, PrinterUpdate, PrinterResponse, FilamentSlotUpdate, FilamentSlotResponse,
 )
-from modules.printers.support_levels import enrich_response_opt_ins, printer_type_for_write
+from modules.printers.support_levels import enrich_response_opt_ins, matches_protocol_target, printer_type_for_write
 from modules.printers.ledger_display import enrich_printers, ensure_local_filaments
-from modules.printers.camera_urls import camera_url_for_storage, get_camera_url
+from modules.printers.camera_urls import camera_url_for_storage, masked_camera_url
 from modules.printers.route_utils import TestConnectionRequest, _check_ssrf_blocklist
 
 log = logging.getLogger("odin.api")
@@ -286,9 +286,9 @@ def update_printer(
         else:
             del update_data['camera_url']
 
-    if (update_data.get('api_type') == 'bambu' and printer.api_type != 'bambu'
+    if (update_data.get('api_type') == 'bambu' and not matches_protocol_target(printer.api_type, 'bambu')
             and 'camera_url' not in update_data and printer.camera_url
-            and (get_camera_url(printer) or '').lower().startswith(('http://', 'https://'))):
+            and (masked_camera_url(printer.camera_url) or '').lower().startswith(('http://', 'https://'))):
         raise HTTPException(400, "Clear the HTTP camera address or enter an rtsp:// or rtsps:// address for this Bambu printer.")
 
     if 'api_key' in update_data and update_data['api_key']:

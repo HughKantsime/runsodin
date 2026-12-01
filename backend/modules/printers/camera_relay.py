@@ -232,17 +232,19 @@ def _is_local_peer(request: Request) -> bool:
 
 
 def _stored_http_camera_url(printer_id: int):
-    import core.crypto as crypto
+    from modules.printers.camera_urls import usable_stored_camera_url
     from core.db_utils import get_db
     with get_db() as conn:
         row = conn.execute(
-            "SELECT camera_url FROM printers WHERE id = ? AND is_active IS TRUE AND camera_enabled IS TRUE",
+            "SELECT camera_url, api_type FROM printers WHERE id = ? AND is_active IS TRUE AND camera_enabled IS TRUE",
             (printer_id,),
         ).fetchone()
     if not row or not row[0]:
         return None
-    url = crypto.decrypt(row[0]) if crypto.is_encrypted(row[0]) else row[0]
-    if not isinstance(url, str) or url.split("://", 1)[0].lower() not in ("http", "https"):
+    url = usable_stored_camera_url(printer_id, row[1], row[0])
+    if url is None:
+        raise HTTPException(status_code=502)
+    if not url.startswith(("http://", "https://")):
         return None
     return url
 

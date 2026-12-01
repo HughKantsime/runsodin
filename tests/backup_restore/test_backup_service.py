@@ -122,37 +122,6 @@ def test_backup_and_offline_restore_round_trip(tmp_path: Path):
         connection.close()
 
 
-@pytest.mark.parametrize("kind,url,outcome", [
-    ("bambu", "https://192.0.2.80/stream", "blocked"),
-    ("moonraker", "http://192.0.2.200:1984/stream", "blocked"),
-    ("moonraker", "https://192.0.2.80/stream", "wrong-key"),
-    ("moonraker", "https://192.0.2.80/stream", "allowed"),
-    ("bambu", "rtsp://192.0.2.80/stream", "allowed"),
-])
-def test_restored_http_cameras_follow_printer_policy(tmp_path, monkeypatch, kind, url, outcome):
-    from core import crypto
-    monkeypatch.setenv("ENCRYPTION_KEY", crypto.generate_key())
-    monkeypatch.setenv("ODIN_HOST_IP", "192.0.2.200")
-    live, candidate = tmp_path / "odin.db", tmp_path / "candidate.db"
-    _database(live, "before")
-    _database(candidate, "after")
-    with sqlite3.connect(candidate) as conn:
-        conn.execute("ALTER TABLE printers ADD COLUMN camera_url TEXT")
-        conn.execute("UPDATE printers SET api_type=?, camera_url=?", (kind, crypto.encrypt(url)))
-    database_url = f"sqlite:///{live}"
-    stage_restore(candidate, database_url)
-    if outcome == "wrong-key":
-        monkeypatch.setenv("ENCRYPTION_KEY", crypto.generate_key())
-    if outcome == "allowed":
-        apply_pending_restore(database_url, pid_file=None)
-        assert finalize_pending_restore(database_url, pid_file=None)["status"] == "restored"
-        assert _marker(live) == "after"
-    else:
-        with pytest.raises(BackupValidationError, match="camera"):
-            apply_pending_restore(database_url, pid_file=None)
-        assert _marker(live) == "before"
-
-
 def test_backup_fails_before_copy_when_disk_capacity_is_insufficient(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

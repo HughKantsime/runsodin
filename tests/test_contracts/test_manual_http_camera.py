@@ -259,3 +259,147 @@ def test_manual_http_camera_relay_response(cert_app, review_db, configs, monkeyp
         assert response.status_code == 200 and response.headers["content-type"] == content_type
         assert response.content == body
     assert calls == [(url, False, False)]
+
+
+def _check_named_frame_readers(streams, monkeypatch):
+    """Exercise a running Vigil thread and timelapse reader against the generated stream map."""
+    import httpx
+    from PIL import Image
+    from modules.archives.timelapse_frame_capture import _frame_request
+    from modules.printers.go2rtc_access import go2rtc_target
+    from modules.vision.detection_thread import PrinterVisionThread
+
+    jpeg = BytesIO()
+    Image.new("RGB", (2, 2)).save(jpeg, "JPEG")
+    target = go2rtc_target().url
+    calls = []
+
+    def frame(request):
+        calls.append(str(request.url))
+        if request.url.params["src"] in streams:
+            return httpx.Response(200, content=jpeg.getvalue())
+        return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(frame)) as go2rtc:
+        monkeypatch.setattr(httpx, "get", go2rtc.get)
+        for pid, available in ((301, False), (302, True)):
+            reader = PrinterVisionThread(pid, "Test printer", None, {}, None, None)
+            assert (reader._capture_frame() is not None) is available
+            with _frame_request(go2rtc, target, pid) as response:
+                assert response.status_code == (200 if available else 404)
+    assert calls == [f"{target}/api/frame.jpeg?src=printer_{pid}" for pid in (301, 301, 302, 302)]
+
+
+@pytest.mark.parametrize("kind,url", [
+    ("bambu", "http://192.0.2.80/camera"),
+    (" BaMbU ", "https://192.0.2.80/camera"),
+    ("moonraker", "http://127.0.0.1/camera"),
+    ("moonraker", "https://192.0.2.200:1984/camera"),
+    ("moonraker", "rtsp://169.254.1.2/camera"),
+    ("moonraker", "rtsps://169.254.169.254/camera"),
+    ("moonraker", None),
+])
+def test_restored_camera_consumers(cert_app, review_db, configs, monkeypatch, caplog, kind, url):
+    from cryptography.fernet import Fernet
+    from core import webhook_utils
+    from modules.printers import camera_relay, camera_routes, routes_camera_snapshot, routes_overlay, route_utils
+    from modules.printers import routes_integrations, routes_timelapse_status
+    from modules.printers import camera_urls
+    from modules.vision.monitor import VisionMonitorDaemon
+    from modules.vision import printer_native
+    from modules.vision.routes import detections
+    from tests.test_contracts.test_cert_B_camera_fixes import _mint
+
+    bind_engine(monkeypatch, review_db.get_bind())
+    monkeypatch.setattr(printer_native, "engine", review_db.get_bind())
+    monkeypatch.setattr(camera_urls, "_warned_camera_ids", {})
+    if url is None:
+        url = Fernet(Fernet.generate_key()).encrypt(b"https://192.0.2.80/camera").decode()
+    healthy = "http://192.0.2.81/camera"
+    review_db.execute(text("UPDATE printers SET api_type=:kind, camera_url=:url, camera_enabled=1, "
+                           "timelapse_enabled=1 WHERE id=301"), {"kind": kind, "url": url})
+    review_db.execute(text("UPDATE printers SET camera_url=:url, camera_enabled=1 WHERE id=302"), {"url": healthy})
+    review_db.commit()
+    for router in (camera_routes.router, routes_camera_snapshot.router, routes_overlay.router,
+                   routes_integrations.router, routes_timelapse_status.router, detections.router):
+        cert_app.app.include_router(router)
+    headers = cert_app.roles["admin"]
+
+    route_utils.sync_go2rtc_config_raw()
+    streams = configs[-1]["streams"]
+    assert {"printer_301", "printer_301_mjpeg"}.isdisjoint(streams.keys())
+    assert streams["printer_302"] == streams["printer_302_mjpeg"] == camera_relay.relay_url(302)
+    _check_named_frame_readers(streams, monkeypatch)
+    cameras = cert_app.get("/cameras", headers=headers).json()
+    camera_ids = {p["id"] for p in cameras}
+    assert 302 in camera_ids and 301 not in camera_ids
+    assert cert_app.get("/cameras/302/stream", headers=headers).status_code == 200
+    for path in ("stream", "snapshot", "mjpeg"):
+        assert cert_app.get(f"/cameras/301/{path}", headers=headers).status_code == 404
+    assert cert_app.post("/cameras/301/webrtc", headers=headers, content="offer").status_code == 404
+    assert cert_app.get("/overlay/301").json()["camera_url"] is None
+    params = {"token": _mint(review_db, 6, "restored-camera-test")}
+    for path in ("camera", "snapshot"):
+        response = cert_app.get(f"/overlay/301/{path}", params=params)
+        assert response.status_code == 404 and response.json()["detail"] == "Camera not found"
+
+    status = cert_app.get("/printers/301/timelapse-status", headers=headers)
+    assert status.json()["last_error"] == routes_timelapse_status.MSG_NO_CAMERA
+    health = cert_app.get("/integrations/home-assistant/status", headers=headers)
+    availability = {row["id"]: row["camera_available"] for row in health.json()["printers"]}
+    assert not availability[301] and availability[302]
+
+    vision = cert_app.get("/vision/printers", headers=headers)
+    vision_ids = {row["printer_id"] for row in vision.json()}
+    assert 302 in vision_ids and 301 not in vision_ids
+    rows = review_db.execute(text("SELECT * FROM printers WHERE id IN (301,302) ORDER BY id")).mappings()
+    assert [VisionMonitorDaemon._has_effective_camera(row) for row in rows] == [False, True]
+    monkeypatch.setattr(printer_native, "_snapshot_bytes", lambda *a: pytest.fail("unexpected native snapshot"))
+    assert printer_native._snapshot(301, "spaghetti") is None
+
+    def fetch(method, address, **kwargs):
+        assert address == healthy
+        response = requests.Response()
+        response.status_code = 200
+        response.headers["Content-Type"] = "image/jpeg"
+        response.raw = BytesIO(b"\xff\xd8synthetic-frame")
+        return response
+
+    monkeypatch.setattr(webhook_utils, "device_request", fetch)
+    relay = FastAPI()
+    relay.include_router(camera_relay.router)
+    client = TestClient(relay, client=("127.0.0.1", 1234))
+    assert client.get(urlsplit(camera_relay.relay_url(301)).path).status_code == 502
+    assert client.get(urlsplit(camera_relay.relay_url(302)).path).content == b"\xff\xd8synthetic-frame"
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "301" in r.getMessage()]
+    assert len(warnings) == 1
+    assert all(url not in record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.parametrize("kind,stored", [
+    (" BaMbU ", "https://192.0.2.80/camera"),
+    ("moonraker", "rtsp://127.0.0.1/camera"),
+    ("moonraker", "gAAAAA" + "x" * 64),
+])
+def test_unrelated_edit_preserves_unusable_camera(cert_app, review_db, configs, kind, stored):
+    headers = cert_app.roles["admin"]
+    review_db.execute(text("UPDATE printers SET api_type=:kind, camera_url=:url, camera_enabled=1 WHERE id=301"),
+                      {"kind": kind, "url": stored})
+    review_db.commit()
+    listed = cert_app.get("/printers", headers=headers)
+    assert listed.status_code == 200
+    before = next(row for row in listed.json() if row["id"] == 301)
+    edited = cert_app.patch("/printers/301", headers=headers, json={"name": "Renamed", "api_type": kind})
+    assert edited.status_code == 200
+    for row in (before, edited.json()):
+        assert row["camera_source"] is None and row["camera_url"] is None
+    assert review_db.execute(text("SELECT name, camera_url FROM printers WHERE id=301")).one() == ("Renamed", stored)
+    assert not configs
+
+
+def test_switching_to_bambu_still_requires_clearing_an_unusable_http_camera(cert_app, review_db, configs):
+    review_db.execute(text("UPDATE printers SET camera_url='http://127.0.0.1/stream' WHERE id=302"))
+    review_db.commit()
+    response = cert_app.patch("/printers/302", headers=cert_app.roles["admin"], json={"api_type": "bambu"})
+    assert response.status_code == 400
+    assert not configs

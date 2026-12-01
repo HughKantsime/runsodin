@@ -175,28 +175,7 @@ def restore_lock(path: Path):
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
-RESTORED_CAMERAS = "SELECT id, api_type, camera_url FROM printers WHERE camera_url IS NOT NULL AND camera_url <> ''"
-
-
-def validate_restored_cameras(rows) -> None:
-    """Check HTTP camera sources while the restored database is still offline."""
-    from fastapi import HTTPException
-    from core import crypto
-    from modules.printers.camera_urls import _validate_camera_url
-    from modules.printers.support_levels import matches_protocol_target
-
-    for printer_id, kind, stored in rows:
-        url = crypto.decrypt(stored) if crypto.is_encrypted(stored) else stored
-        if crypto.is_encrypted(url):
-            raise BackupValidationError(f"Cannot verify printer {printer_id}'s camera. Restore the original encryption key.")
-        if isinstance(url, str) and url.strip().lower().startswith(("http://", "https://")):
-            try:
-                _validate_camera_url(url, allow_http=not matches_protocol_target(kind, "bambu"))
-            except HTTPException as exc:
-                raise BackupValidationError(f"Invalid camera for restored printer {printer_id}. {exc.detail}") from None
-
-
-def validate_database(path: Path, *, check_cameras: bool = False) -> dict[str, object]:
+def validate_database(path: Path) -> dict[str, object]:
     if not path.is_file():
         raise BackupValidationError("Backup file does not exist")
     size = path.stat().st_size
@@ -257,8 +236,6 @@ def validate_database(path: Path, *, check_cameras: bool = False) -> dict[str, o
             required_guards = _required_sqlite_guards(all_columns, allowed_triggers, present_guards)
             if required_guards - present_guards:
                 raise BackupValidationError('Backup is missing required canonical trigger guards')
-            if check_cameras and "camera_url" in all_columns["printers"]:
-                validate_restored_cameras(connection.execute(RESTORED_CAMERAS))
         finally:
             connection.close()
     except sqlite3.Error as exc:
@@ -581,7 +558,7 @@ def apply_pending_restore(
             os.replace(paths.pending, paths.database)
             _secure(paths.database)
             _remove_sidecars(paths.database)
-            validate_database(paths.database, check_cameras=True)
+            validate_database(paths.database)
             preserve_job_identity(paths.database, live_job_floor)
             validate_database(paths.database)
             manifest.update(

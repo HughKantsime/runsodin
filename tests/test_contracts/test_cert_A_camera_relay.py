@@ -117,7 +117,7 @@ def relay(cert_app, review_db, fernet_env, monkeypatch, tmp_path):
 
 def _set_camera(review_db, url):
     import core.crypto as crypto
-    updated = review_db.execute(text("UPDATE printers SET camera_url=:u,camera_enabled=1,is_active=1 WHERE id=301"),
+    updated = review_db.execute(text("UPDATE printers SET api_type='moonraker',camera_url=:u,camera_enabled=1,is_active=1 WHERE id=301"),
                                 {"u": crypto.encrypt(url)})
     review_db.commit()
     assert updated.rowcount == 1

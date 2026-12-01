@@ -23,8 +23,8 @@ def test_postgres_identity_sequence_state(native_pg, previous, restored, expecte
         assert db.execute(text("INSERT INTO jobs(item_name) VALUES('next') RETURNING id")).scalar_one() == expected
 
 
-@pytest.mark.parametrize('failure', [None, 'post-restore', 'invalid-camera'])
-def test_staged_postgres_restore_keeps_pre_restore_sequence(tmp_path, monkeypatch, failure):
+@pytest.mark.parametrize('fail_after_restore', [False, True])
+def test_staged_postgres_restore_keeps_pre_restore_sequence(tmp_path, monkeypatch, fail_after_restore):
     from tests.test_contracts._controlled_restore_clients import install
     state, calls, create_jobs, connection = install(monkeypatch, backup)
     # Prove the contract still runs when neither PostgreSQL client is installed.
@@ -38,31 +38,25 @@ def test_staged_postgres_restore_keeps_pre_restore_sequence(tmp_path, monkeypatc
     maintenance = 'postgresql://owned@localhost/postgres'
     options = dict(password_file=str(secret), maintenance_password_file=str(maintenance_secret), base_dir=data)
     assert create_jobs(10) == list(range(1, 11))
-    if failure == 'invalid-camera':
-        state['cameras'] = [(1, 'bambu', 'http://192.0.2.80/stream')]
     candidate, _ = backup.create_postgres_backup(target, maintenance_url=maintenance, **options)
-    state['cameras'] = []
     state['jobs'] = [identifier for identifier in state['jobs'] if identifier < 6]
     staged = backup.stage_postgres_restore(candidate, target, maintenance, **options)
     # IDs issued after staging must be captured at offline apply, even if deleted.
     assert create_jobs(5) == list(range(11, 16))
     state['jobs'] = [identifier for identifier in state['jobs'] if identifier < 11]
     assert job_identity_floor(connection()) == (15, True)
-    if failure:
-        error, message = ((backup.BackupValidationError, 'camera') if failure == 'invalid-camera'
-                          else (RuntimeError, 'Injected post-restore failure'))
-        with pytest.raises(error, match=message):
+    if fail_after_restore:
+        with pytest.raises(RuntimeError, match='Injected post-restore failure'):
             backup.apply_pending_postgres_restore(target, maintenance,
-                acknowledgement=staged['candidate_sha256'], fail_after_restore=failure == 'post-restore', **options)
+                acknowledgement=staged['candidate_sha256'], fail_after_restore=True, **options)
     else:
         result = backup.apply_pending_postgres_restore(target, maintenance,
             acknowledgement=staged['candidate_sha256'], **options)
         assert result['status'] == 'restored'
-    assert not state.get('cameras')
-    assert state['jobs'] == list(range(1, 6 if failure else 11))
+    assert state['jobs'] == list(range(1, 6 if fail_after_restore else 11))
     assert create_jobs(1) == [16]
     assert create_jobs(1) == [17]
-    expected_restores = 2 if failure else 1
+    expected_restores = 2 if fail_after_restore else 1
     assert [name for name, _ in calls].count('pg_dump') == 2
     assert [name for name, _ in calls].count('pg_restore') == expected_restores
     assert [floor for name, floor in calls if name == 'preserve'] == [(15, True)] * expected_restores

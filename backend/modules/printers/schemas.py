@@ -384,7 +384,7 @@ class PrinterResponse(PrinterBase):
             return data
         if not hasattr(data, 'api_type'):
             return data
-        from modules.printers.route_utils import effective_camera_url
+        from modules.printers.camera_urls import get_camera_url, split_url_userinfo
         values = {name: getattr(data, name) for name in cls.model_fields if name != 'camera_source' and hasattr(data, name)}
         from modules.printers.printer_models import identified_h3c, is_h3c_printer
         rack = is_h3c_printer(data)
@@ -394,10 +394,13 @@ class PrinterResponse(PrinterBase):
         if rack:
             values['unidentified_rack'] = not identified_h3c(data)
             values['model'] = 'H3C'
-        url = effective_camera_url(data)
+        url = get_camera_url(data)
         from modules.printers.bambu_hms_bundle import credential_prefix
         values['hms_model_prefix'] = credential_prefix(getattr(data, 'api_key', None)) if data.api_type == 'bambu' else ''
+        # Legacy plaintext userinfo can still be shown masked for editing.
         values['camera_url'] = url
+        if not url and isinstance(data.camera_url, str) and split_url_userinfo(data.camera_url)[1] is not None:
+            values['camera_url'] = data.camera_url
         values['camera_source'] = None if not url else ('configured' if data.camera_url else 'auto')
         return values
 

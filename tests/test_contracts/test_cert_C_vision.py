@@ -50,7 +50,7 @@ def vision_http(review_db):
 
 @pytest.fixture
 def camera_printers(review_db):
-    review_db.execute(text("UPDATE printers SET camera_enabled=1, camera_url='rtsp://cert.invalid/stream', gcode_state='RUNNING', is_active=1 WHERE id IN (9,10)"))
+    review_db.execute(text("UPDATE printers SET camera_enabled=1, camera_url='rtsp://192.0.2.80/stream', gcode_state='RUNNING', is_active=1 WHERE id IN (9,10)"))
     review_db.execute(text("INSERT INTO vision_settings(printer_id,enabled,spaghetti_threshold,capture_interval_sec) VALUES(9,1,0.65,1),(10,1,0.8,1)"))
     review_db.commit()
     return review_db
@@ -133,7 +133,7 @@ def test_supervised_command_runs_daemon_until_sigterm(tmp_path):
 def test_daemon_starts_one_capture_thread_per_running_camera_printer(daemon, camera_printers):
     instance, calls = daemon
     # A third printer without a camera and an idle printer must not get threads.
-    camera_printers.execute(text("INSERT INTO printers(id,name,model,is_active,api_type,camera_enabled,camera_url,gcode_state) VALUES(11,'No camera','X',1,'bambu',0,NULL,'RUNNING'),(12,'Idle cam','X',1,'bambu',1,'rtsp://cert.invalid/idle','IDLE')"))
+    camera_printers.execute(text("INSERT INTO printers(id,name,model,is_active,api_type,camera_enabled,camera_url,gcode_state) VALUES(11,'No camera','X',1,'bambu',0,NULL,'RUNNING'),(12,'Idle cam','X',1,'bambu',1,'rtsp://192.0.2.80/idle','IDLE')"))
     camera_printers.commit()
     instance._scan_printers()
     assert set(instance._threads) == {9, 10}
@@ -599,7 +599,7 @@ def test_stop_arriving_while_interval_is_read_is_not_lost(daemon, camera_printer
 def _more_camera_printers(db, ids):
     for pid in ids:
         db.execute(text("INSERT INTO printers(id,name,model,is_active,api_type,camera_enabled,camera_url,gcode_state) "
-                        "VALUES(:id,:n,'P1S',1,'bambu',1,'rtsp://cert.invalid/s','RUNNING')"), {'id': pid, 'n': f'Cam {pid}'})
+                        "VALUES(:id,:n,'P1S',1,'bambu',1,'rtsp://192.0.2.80/s','RUNNING')"), {'id': pid, 'n': f'Cam {pid}'})
     db.commit()
 
 

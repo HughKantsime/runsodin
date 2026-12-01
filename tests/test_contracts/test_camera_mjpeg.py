@@ -279,7 +279,17 @@ PROBE = r'''
 from sqlalchemy.orm import Session
 from modules.printers.models import Printer
 from modules.printers import mjpeg_relay
+from core import webhook_utils
 import httpx
+
+# The harness forbids even getaddrinfo on a numeric device fixture.
+original_resolver = webhook_utils._real_getaddrinfo
+def resolve_fixture(host, port, *args, **kwargs):
+    if host == '192.0.2.20':
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (host, port))]
+    return original_resolver(host, port, *args, **kwargs)
+webhook_utils._real_getaddrinfo = resolve_fixture
+
 sql("INSERT INTO groups(id,name,is_org) VALUES(1,'own',1),(2,'other',1)")
 uid = seed_user('camera-viewer','viewer',1)
 seed_user('camera-outsider','viewer',2)

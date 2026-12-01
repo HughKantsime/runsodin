@@ -38,6 +38,14 @@ test('printer without an enabled camera: copies the plain status overlay URL, no
   expect(writes[0]).toBe(`${window.location.origin}/overlay/7`)
 })
 
+test('an unavailable masked camera copies a status-only overlay', async () => {
+  mount(printer({ camera_source: null, camera_url: 'http://***@192.0.2.80/stream' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Copy OBS overlay URL' }))
+  await waitFor(() => expect(writes).toHaveLength(1))
+  expect(state.create).not.toHaveBeenCalled()
+  expect(writes[0]).toBe(`${window.location.origin}/overlay/7`)
+})
+
 function render(ui: Parameters<typeof rtlRender>[0]) {
  const client = new QueryClient({defaultOptions:{queries:{retry:false}}})
  return rtlRender(ui, {wrapper:({children})=><QueryClientProvider client={client}>{children}</QueryClientProvider>})

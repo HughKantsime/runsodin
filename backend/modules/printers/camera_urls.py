@@ -2,6 +2,7 @@
 import logging
 import re
 from urllib.parse import quote as urlquote, urlsplit
+from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 import core.crypto as crypto
 from modules.printers.bambu_chamber_camera import SOURCE as CHAMBER_CAMERA_SOURCE, chamber_source
@@ -84,15 +85,30 @@ def camera_url_for_storage(url: str, api_type: str | None) -> str:
 # Camera / go2rtc helpers
 # ====================================================================
 
+_warned_camera_ids = {}
+
+
+def usable_stored_camera_url(printer_id, api_type, stored):
+    """Resolve one stored source under the current policy every time it is used."""
+    try:
+        if crypto.is_encrypted(stored):
+            key = crypto.get_fernet()
+            stored = key.decrypt(stored.encode()).decode() if key else None
+        if isinstance(stored, str) and stored:
+            return _validate_camera_url(stored, allow_http=not matches_protocol_target(api_type, "bambu"))
+    except (InvalidToken, UnicodeError, HTTPException):
+        pass
+    # Only the first reader logs. Never retain addresses or cache validation results.
+    first = object()
+    if _warned_camera_ids.setdefault(printer_id, first) is first:
+        log.warning("Stored camera unavailable for printer %s", printer_id)
+    return None
+
+
 def get_camera_url(printer):
     """Stored/derived URL, or a credential-free chamber marker resolved only by the relay."""
     if printer.camera_url:
-        url = printer.camera_url
-        try:
-            url = crypto.decrypt(url)
-        except Exception:
-            log.debug("Failed to decrypt camera URL (using raw)")
-        return url
+        return usable_stored_camera_url(printer.id, printer.api_type, printer.camera_url)
     if chamber_source(printer):
         return CHAMBER_CAMERA_SOURCE
     if printer.api_type == "bambu" and printer.api_key and printer.api_host:
