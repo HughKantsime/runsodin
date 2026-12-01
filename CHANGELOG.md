@@ -4,6 +4,10 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- On non-Bambu printers, you can now enter an HTTP or HTTPS camera address, even when the camera has a different address from the printer.
+
 ## [2.9.0] - 2026-11-30
 
 

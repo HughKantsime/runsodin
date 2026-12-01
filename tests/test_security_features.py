@@ -556,21 +556,21 @@ class TestNumericBounds:
 class TestCameraURLValidation:
     """Verify camera URLs are validated on printer create/update."""
 
-    def test_camera_rejects_non_rtsp_scheme(self, admin_token):
-        """camera_url with http:// scheme must be rejected — only rtsp:// allowed."""
+    def test_bambu_camera_rejects_http_scheme(self, admin_token):
+        """Bambu camera overrides still require RTSP or RTSPS."""
         r = requests.post(
             f"{BASE_URL}/api/printers",
             json={
                 "name": "Camera Test",
-                "api_type": "moonraker",
+                "api_type": "bambu",
                 "slot_count": 1,
-                "camera_url": "http://evil.com/stream",
+                "camera_url": "http://192.0.2.80/stream",
             },
             headers=_headers(admin_token),
             timeout=10,
         )
         assert r.status_code == 400, \
-            f"Non-RTSP camera URL not rejected! Got {r.status_code} — camera validation regression"
+            f"Bambu HTTP camera URL should be rejected. Got {r.status_code}"
 
     def test_camera_rejects_localhost(self, admin_token):
         """camera_url pointing to localhost must be rejected as SSRF."""

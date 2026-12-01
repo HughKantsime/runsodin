@@ -11,38 +11,42 @@ log = logging.getLogger("odin.api")
 # '&' is a query-string separator (cameras take ?user=&password=); the URL is only ever
 # written to go2rtc's YAML as an rtsp(s) source, never to a shell.
 _CAMERA_SHELL_METACHAR_RE = re.compile(r'[;|$`\\]')
-# Discovered (HTTP/ffmpeg) sources also refuse '&': go2rtc ffmpeg sources parse directives.
+# HTTP camera addresses follow discovery's stricter character rules, including '&'.
 _CAMERA_DIRECTIVE_RE = re.compile(r'[;&|$`\\]')
 
 
-def _validate_camera_url(url: str) -> str:
-    """Validate and sanitize a camera URL before writing to go2rtc config.
+def _check_http_camera_characters(url: str) -> None:
+    if (_CAMERA_DIRECTIVE_RE.search(url) or "#" in url
+            or any(c.isspace() or ord(c) < 32 or 127 <= ord(c) <= 159 for c in url)):
+        raise HTTPException(status_code=400, detail=(
+            "Remove spaces, control characters and special characters from the HTTP camera address."))
 
-    - Only rtsp:// or rtsps:// schemes allowed
-    - Strips shell metacharacters (; & | $ ` \\)
-    - Rejects localhost/loopback targets (SSRF prevention)
 
-    Returns the sanitized URL or raises HTTPException 400.
-    """
+def _validate_camera_url(url: str, *, allow_http: bool = False) -> str:
+    """Validate a manual camera address before storage and relay configuration."""
     if not url:
         return url
 
     import urllib.parse
     from modules.printers.route_utils import _check_ssrf_blocklist
     stripped = url.strip()
-    lower = stripped.lower()
-    if not (lower.startswith("rtsp://") or lower.startswith("rtsps://")):
-        raise HTTPException(status_code=400, detail="Camera URL must use rtsp:// or rtsps:// scheme")
-    # Store the scheme lower-case so every later check sees one spelling.
-    scheme_end = stripped.index("://")
-    stripped = stripped[:scheme_end].lower() + stripped[scheme_end:]
+    scheme, separator, rest = stripped.partition("://")
+    scheme = scheme.lower()
+    http = scheme in ("http", "https")
+    if not separator or not (scheme in ("rtsp", "rtsps") or (http and allow_http)):
+        schemes = "http://, https://, rtsp:// or rtsps://" if allow_http else "rtsp:// or rtsps://"
+        raise HTTPException(status_code=400, detail=f"Enter a camera address starting with {schemes}.")
 
-    sanitized = _CAMERA_SHELL_METACHAR_RE.sub('', stripped)
+    sanitized = scheme + separator + rest
+    if http:
+        _check_http_camera_characters(url)
+    else:
+        sanitized = _CAMERA_SHELL_METACHAR_RE.sub('', sanitized)
 
-    # Userinfo must be unambiguous: urlsplit ends the authority at the first
-    # / ? #, so an unencoded @ / ? # in a password would make the parsed host
-    # (and the masking) disagree with what the user meant.
+    # The legacy splitter also recognizes ambiguous unescaped userinfo.
     _prefix, userinfo, _rest = split_url_userinfo(sanitized)
+    if http and userinfo is not None:
+        raise HTTPException(status_code=400, detail="Remove the username and password from the HTTP camera address.")
     if userinfo is not None and any(ch in userinfo for ch in "@/?#"):
         raise HTTPException(status_code=400, detail=(
             "Camera URL username/password contains @ / ? or #; percent-encode them "
@@ -51,6 +55,10 @@ def _validate_camera_url(url: str) -> str:
         parsed = urllib.parse.urlsplit(sanitized)
         host = parsed.hostname or ""
         port = parsed.port
+        if http:
+            if port == 0 or (parsed.netloc and not _HOST_PORT_RE.fullmatch(parsed.netloc)):
+                raise ValueError
+            port = port or _DEFAULT_PORTS[scheme]
     except ValueError:
         raise HTTPException(status_code=400, detail="Camera URL is malformed")
     if not host:
@@ -62,6 +70,13 @@ def _validate_camera_url(url: str) -> str:
         raise HTTPException(status_code=400, detail="Camera URL points to a blocked host")
 
     return sanitized
+
+
+def camera_url_for_storage(url: str, api_type: str | None) -> str:
+    url = _validate_camera_url(url, allow_http=api_type != "bambu")
+    if url.startswith(("http://", "https://")) or camera_url_has_credentials(url):
+        return crypto.encrypt(url)
+    return url
 
 
 # ====================================================================
@@ -206,6 +221,8 @@ def resolve_masked_camera_url(incoming, stored):
     """
     if not camera_url_is_masked(incoming):
         return incoming
+    if incoming.lstrip().lower().startswith(("http://", "https://")):
+        _check_http_camera_characters(incoming)
     incoming = incoming.strip()
     plain = crypto.decrypt(stored) if stored and crypto.is_encrypted(stored) else stored
     if not plain or crypto.is_encrypted(plain):
