@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { offlineAlerts } from '../../api'
 import { Button } from '../ui'
 
-export default function OfflineAlertDelay() {
+export default function OfflineAlertDelay({ editable }: { editable: boolean }) {
   const [minutes, setMinutes] = useState('')
   const [loaded, setLoaded] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -34,9 +34,11 @@ export default function OfflineAlertDelay() {
   return <div className="mt-3 flex flex-wrap items-end gap-3">
     <label>Offline alert delay (minutes)
       <input className="block w-24 rounded border bg-transparent p-2" type="number" min={2} max={60} step={1}
-        disabled={!loaded || saving} value={minutes} onChange={event => { setMinutes(event.target.value); setStatus('') }} />
+        readOnly={!editable} disabled={!loaded || saving} value={minutes} onChange={event => { setMinutes(event.target.value); setStatus('') }} />
     </label>
-    <Button disabled={!valid || !loaded || saving} onClick={save}>Save offline alert delay</Button>
+    {editable
+      ? <Button disabled={!valid || !loaded || saving} onClick={save}>Save offline alert delay</Button>
+      : <span>Only a platform administrator can change this.</span>}
     {loaded && !valid && <span>Enter a whole number from 2 to 60.</span>}
     {status && <span role="status">{status}</span>}
   </div>

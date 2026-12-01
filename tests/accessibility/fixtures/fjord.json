@@ -109,6 +109,9 @@
     "first_hours": 2,
     "repeat_hours": 12
   },
+  "GET /api/config/printer-offline": {
+    "grace_minutes": 5
+  },
   "GET /api/config/quiet-hours": {
     "digest": true,
     "enabled": false,

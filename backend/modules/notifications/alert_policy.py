@@ -37,11 +37,12 @@ def offline_outage(previous, seen, gcode_state, now):
     from core.printer_presence import ONLINE_SECONDS
 
     stamp = seen.isoformat()
-    if previous and previous["last_seen"] == stamp:
-        return previous.copy()
+    explicit_offline = (gcode_state or "").strip().lower() == "offline"
+    if previous and "since" in previous and (previous["last_seen"] == stamp or explicit_offline):
+        return {"last_seen": stamp, "since": previous["since"], "alerted": previous["alerted"]}
     # Explicit disconnects have no timestamp. The earlier of first observation
     # and heartbeat expiry is the first instant we can prove it was offline.
     since = seen + timedelta(seconds=ONLINE_SECONDS)
-    if (gcode_state or "").strip().lower() == "offline":
+    if explicit_offline:
         since = min(now, since)
     return {"last_seen": stamp, "since": since.isoformat(), "alerted": False}

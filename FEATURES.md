@@ -627,7 +627,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 
 ### 13.3 In-App Alerts
 - Alert bell icon with unread count in header
-- Administrators can set the printer offline alert delay in Settings > Notifications (2–60 minutes, default 5).
+- Platform administrators can set the printer offline alert delay in Settings > Notifications (2–60 minutes, default 5). For a silent printer, the 90-second heartbeat expiry plus the default delay means an alert about 6½ minutes after last contact. An explicit disconnect can start the delay sooner.
 - Alert types: print_complete, print_failed, print_paused, print_cancelled, printer_error (v1.3.15), printer_offline, spool_low, maintenance_overdue, job_submitted, job_approved, job_rejected, spaghetti_detected, first_layer_issue, detachment_detected, bed_cooled, queue_added, queue_skipped, queue_failed_start, audit_integrity
 - Filterable Alerts page
 - Mark individual alerts as read

@@ -90,7 +90,7 @@ def dispatch_alert(
                   AND (printer_id = :pid OR (printer_id IS NULL AND :pid IS NULL))
                   AND (job_id = :jid OR (job_id IS NULL AND :jid IS NULL))
                   AND (spool_id = :sid OR (spool_id IS NULL AND :sid IS NULL))
-                  AND title = :title AND message IS NOT DISTINCT FROM :message
+                  AND title = :title AND (message = :message OR (message IS NULL AND :message IS NULL))
                   AND created_at > {sql.now_offset('-5 minutes')}
                 LIMIT 1
             """), {"atype": alert_type.lower(), "pid": printer_id, "jid": job_id, "sid": spool_id, "title": title, "message": message}).fetchone()

@@ -1,4 +1,4 @@
-import {act,cleanup,render,screen,waitFor} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,expect,test,vi} from 'vitest'
 import {MemoryRouter} from 'react-router-dom'
 import AlertBell from './AlertBell'
@@ -20,4 +20,14 @@ test('late old count response cannot overwrite post-change badge',async()=>{
  render(<MemoryRouter><AlertBell/></MemoryRouter>);await waitFor(()=>expect(resolve).toBeTruthy())
  act(()=>window.dispatchEvent(new Event('odin:alerts-changed')));await screen.findByRole('button',{name:'Notifications, 1 unread'})
  await act(async()=>resolve({unread_count:2}));expect(screen.getByRole('button',{name:'Notifications, 1 unread'})).toBeTruthy()
+})
+
+test('shows the offline type icon in the dropdown', async () => {
+  vi.mocked(alerts.unreadCount).mockResolvedValue({unread_count: 1})
+  vi.mocked(alerts.list).mockResolvedValue([{ id: 1, alert_type: 'printer_offline', severity: 'critical',
+    title: 'North stopped reporting', created_at: new Date().toISOString() }] as any)
+  render(<MemoryRouter><AlertBell /></MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button', {name: 'Notifications, 1 unread'}))
+  const row = await screen.findByRole('button', {name: /North stopped reporting/})
+  expect(row.querySelector('.lucide-wifi-off')).toBeInTheDocument()
 })

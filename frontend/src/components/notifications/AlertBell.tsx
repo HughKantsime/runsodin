@@ -2,7 +2,7 @@ import { alertMessage } from '../../utils/alertMessage'
 import PageState from '../ui/PageState'
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Bell } from 'lucide-react'
+import { Bell, WifiOff } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { alerts as alertsApi } from '../../api'
 import { parseServerDate } from '../../utils/shared'
@@ -161,7 +161,9 @@ export default function AlertBell() {
                     }}
                   >
                     <div className="flex gap-2">
-                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 mt-2 ${sev.dot}`} />
+                      {alert.alert_type === 'printer_offline'
+                        ? <WifiOff size={16} className={`shrink-0 mt-1 ${sev.text}`} aria-hidden="true" />
+                        : <span className={`w-1.5 h-1.5 rounded-full shrink-0 mt-2 ${sev.dot}`} />}
                       <div className="min-w-0 flex-1">
                         <div className={`text-sm font-medium truncate ${!alert.is_read ? 'text-white' : ''}`} style={alert.is_read ? { color: 'var(--brand-text-secondary)' } : {}}>
                           {alert.title}

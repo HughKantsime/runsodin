@@ -319,3 +319,40 @@ def test_daemon_dedupes_only_identical_fault_messages(alert_db, kind):
                             {'kind': kind}).scalars().all()
     assert rows == ['Left side', 'Right side']
     assert [call.args[3] for call in channels.send_email.call_args_list] == rows
+
+
+@pytest.mark.parametrize('kind', ['printer_error', 'spool_low'])
+def test_resource_repeat_with_different_message_suppresses_email_and_inbox(alert_db, kind):
+    from modules.notifications import channels
+    if kind == 'spool_low':
+        resource = {'spool_id': alert_db.info['alert_spool_id']}
+        messages = ('90 grams left', '85 grams left')
+    else:
+        # The same printer error identity can carry revised detail text.
+        resource = {'metadata': {'kind': 'control_timeout'}}
+        messages = ('[control:timeout] Waiting for pause', '[control:timeout] Pause still pending')
+    for message in messages:
+        send(alert_db, 'daemon', kind, message, **resource)
+    rows = alert_db.execute(text("SELECT message FROM alerts WHERE alert_type=:kind AND user_id=3"),
+                            {'kind': kind}).scalars().all()
+    assert rows == [messages[0]]
+    channels.send_email.assert_called_once()
+
+
+def test_daemon_null_message_dedupe_on_older_sqlite(alert_db):
+    from sqlalchemy import event
+    from modules.notifications import alert_dispatch
+    engine = alert_db.get_bind()
+
+    def legacy_syntax(conn, cursor, statement, parameters, context, executemany):
+        if 'IS NOT DISTINCT FROM' in statement.upper():
+            raise SyntaxError("SQLite before 3.39 does not parse this operator")
+
+    event.listen(engine, 'before_cursor_execute', legacy_syntax)
+    try:
+        for message in (None, None, '', ''):
+            alert_dispatch.dispatch_alert('detachment_detected', 'warning', 'Check print', message, printer_id=9)
+    finally:
+        event.remove(engine, 'before_cursor_execute', legacy_syntax)
+    rows = alert_db.execute(text("SELECT message FROM alerts WHERE user_id=3 ORDER BY id")).scalars().all()
+    assert rows == [None, '']

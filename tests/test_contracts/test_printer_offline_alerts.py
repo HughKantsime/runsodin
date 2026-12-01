@@ -1,7 +1,9 @@
 """Fleet presence checks on a disposable database with no printer or delivery connections."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from threading import Barrier
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -138,6 +140,12 @@ def test_admin_delay_persists_and_controls_checker(farm):
     path = "/api/config/printer-offline"
     with TestClient(app) as client:
         assert client.get(path).json() == {"grace_minutes": 5}
+        actor["group_id"] = 7
+        assert client.get(path).json() == {"grace_minutes": 5}
+        assert client.put(path, json={"grace_minutes": 10}).status_code == 403
+        assert execute(farm, "SELECT count(*) FROM system_config WHERE key=:key", key=offline_alerts.SETTINGS_KEY).scalar_one() == 0
+        assert execute(farm, "SELECT count(*) FROM audit_logs WHERE action='printer_offline.updated'").scalar_one() == 0
+        actor["group_id"] = None
         for value in [1, 61, 2.5, True, None]:
             assert client.put(path, json={"grace_minutes": value}).status_code == 422
         for value in [60, 2]:
@@ -179,3 +187,92 @@ def test_http_preferences_and_filtered_inbox(farm):
         seen(farm, minute=20)
         assert check(farm, 1800) == 1
         assert len(client.get("/alerts?alert_type=printer_offline").json()) == 1
+
+
+def test_heater_only_polls_do_not_rearm_an_explicit_disconnect(farm, monkeypatch):
+    from modules.printers.adapters.moonraker import MoonrakerStatus
+    from modules.printers.monitors import moonraker_monitor
+    from modules.printers.parsing.moonraker import parse_status
+
+    add_printer(farm, 1, "North")
+    seen(farm)
+    monitor = moonraker_monitor.MoonrakerMonitor(1, "North", "unused")
+    status = MoonrakerStatus(**parse_status({"heater_bed": {"temperature": 45}}))
+    monitor._prev_state = status.internal_state
+    monkeypatch.setattr(moonraker_monitor, "engine", farm.engine)
+    monkeypatch.setattr(moonraker_monitor, "ws_push", lambda *_: None)
+    monkeypatch.setattr(moonraker_monitor, "mqtt_republish", None)
+    monitor._persist_offline()
+    assert check(farm, 5) == 0
+    for minute in (1, 2, 3, 4, 5, 10):
+        monkeypatch.setattr(moonraker_monitor, "time", SimpleNamespace(time=lambda: minute * 60))
+        monkeypatch.setattr(moonraker_monitor, "sql", SimpleNamespace(now=lambda: "'" + stamp(minute) + "'"))
+        monitor._process_status(status)
+        row = execute(farm, "SELECT last_seen, gcode_state, bed_temp FROM printers WHERE id=1").one()
+        assert tuple(row) == (stamp(minute), "OFFLINE", 45)
+        assert check(farm, minute * 60 + 5) == (1 if minute == 5 else 0)
+    assert len(farm.delivered) == 1
+    assert "10:05 UTC" in alerts(farm)[0]["message"]
+
+
+def test_manually_started_job_at_last_contact(farm):
+    for printer, start in ((1, -1), (2, 1)):
+        add_printer(farm, printer, str(printer))
+        seen(farm, printer, state="OFFLINE")
+        execute(farm, "INSERT INTO jobs(printer_id,item_name,status,actual_start) "
+                      "VALUES(:id,'Test part','printing',:start)", id=printer, start=stamp(start))
+    assert check(farm, 600) == 2
+    for row in alerts(farm):
+        running = row["printer_id"] == 1
+        assert row["severity"] == ("critical" if running else "warning")
+        assert ("may still be running" in row["message"]) == running
+
+
+@pytest.mark.parametrize("value", ["{", "[]", "null", "{}", '{"state":"unknown"}'])
+def test_invalid_maintenance_does_not_block_the_fleet(farm, caplog, value):
+    for printer in (1, 2):
+        add_printer(farm, printer, str(printer))
+        seen(farm, printer)
+    execute(farm, "INSERT INTO system_config(key,value) VALUES('printer.maintenance.1',:v)", v=value)
+    assert check(farm, 600) == 2
+    assert check(farm, 630) == 0
+    warnings = [r for r in caplog.records if r.name == offline_alerts.log.name and r.levelname == "WARNING"]
+    assert len(warnings) == 1 and "1" in warnings[0].getMessage()
+
+
+def test_committed_deliveries_continue_after_one_failure(farm, monkeypatch):
+    for printer in (1, 2):
+        add_printer(farm, printer, str(printer))
+        seen(farm, printer)
+
+    def fail_first(db, plan):
+        farm.delivered.append(plan.printer_id)
+        if len(farm.delivered) == 1:
+            raise RuntimeError("delivery failed")
+
+    monkeypatch.setattr(alert_dispatcher, "deliver_staged_alert", fail_first)
+    assert check(farm, 600) == 2
+    assert set(farm.delivered) == {1, 2}
+    assert check(farm, 630) == 0
+
+
+@pytest.mark.parametrize("excluded", ["hold", "inactive"])
+def test_return_to_service_starts_full_grace(farm, excluded):
+    add_printer(farm, 1, "North")
+    seen(farm)
+    if excluded == "hold":
+        execute(farm, """INSERT INTO system_config(key,value) VALUES('printer.maintenance.1','{"state":"hold"}')""")
+    else:
+        execute(farm, "UPDATE printers SET is_active=false WHERE id=1")
+    assert check(farm, 3600) == 0
+    execute(farm, "DELETE FROM system_config WHERE key='printer.maintenance.1'")
+    execute(farm, "UPDATE printers SET is_active=true WHERE id=1")
+    assert check(farm, 3660) == check(farm, 3959) == 0
+    assert check(farm, 3960) == 1
+
+
+@pytest.mark.parametrize("document", ["FEATURES.md", "docs/features/alerts.md"])
+def test_documented_default_time_from_last_contact(document):
+    from core.printer_presence import ONLINE_SECONDS
+    copy = (Path(__file__).resolve().parents[2] / document).read_text()
+    assert str(ONLINE_SECONDS) in copy and "6½ minutes after last contact" in copy

@@ -350,7 +350,7 @@ export default function NotificationsTab() {
                       </div>
                     </div>
 
-                    {typeKey === 'printer_offline' && isAdmin && <OfflineAlertDelay />}
+                    {typeKey === 'printer_offline' && isAdmin && <OfflineAlertDelay editable={isSuperadmin} />}
                     {typeKey === 'print_paused' && <PauseRemindersCard editable={isAdmin} />}
 
                     {/* Threshold for spool_low */}
