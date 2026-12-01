@@ -9,6 +9,7 @@ COLUMNS = {
     'maintenance_logs': {'print_count_at_service': 'INTEGER', 'filament_g_at_service': 'FLOAT'},
     'printers': {'total_filament_g': "FLOAT DEFAULT '0' NOT NULL"},
     'spool_usage': {'charged_printer_id': 'INTEGER REFERENCES printers(id) ON DELETE SET NULL'},
+    'print_jobs': {'completed_counted_at': 'TIMESTAMP'},
 }
 
 
@@ -83,6 +84,39 @@ def triggers(dialect):
     return definitions
 
 
+# Persist the effective end instant and advance the odometer in the transaction
+# that first records success. A completed row can also arrive already terminal.
+PRINT_FUNCTION = 'odin_maintenance_completed_print'
+COUNT_PRINT = """UPDATE printers SET total_print_count = COALESCE(total_print_count, 0) + 1,
+    prints_since_maintenance = COALESCE(prints_since_maintenance, 0) + 1 WHERE id = NEW.printer_id;"""
+STAMP_PRINT = """UPDATE print_jobs SET completed_counted_at = COALESCE(NEW.ended_at, CURRENT_TIMESTAMP)
+    WHERE id = NEW.id AND completed_counted_at IS NULL;"""
+PRINT_BODY = f"""
+BEGIN
+    IF NEW.status = 'completed' AND NEW.completed_counted_at IS NULL THEN
+        {STAMP_PRINT.replace('UPDATE print_jobs', 'UPDATE public.print_jobs')}
+        IF FOUND THEN
+            {COUNT_PRINT.replace('UPDATE printers', 'UPDATE public.printers')}
+        END IF;
+    END IF;
+    RETURN NULL;
+END;
+"""
+
+
+def print_triggers(dialect):
+    definitions = {}
+    for op, event in [('insert', 'INSERT'), ('update', 'UPDATE OF status')]:
+        name = 'maintenance_print_' + op
+        prefix = f'CREATE TRIGGER {name} AFTER {event} ON '
+        definitions[name] = (
+            prefix + "print_jobs WHEN NEW.status = 'completed' AND NEW.completed_counted_at IS NULL "
+            + f'BEGIN {STAMP_PRINT} {COUNT_PRINT} END' if dialect == 'sqlite'
+            else prefix + f'public.print_jobs FOR EACH ROW EXECUTE FUNCTION {PRINT_FUNCTION}()'
+        )
+    return definitions
+
+
 def apply(connection):
     dialect = connection.dialect.name
     if dialect not in ('sqlite', 'postgresql'):
@@ -92,10 +126,22 @@ def apply(connection):
         existing = {c['name'] for c in inspect(connection).get_columns(table)}
         for name, definition in fields.items():
             if name not in existing:
+                if name == 'completed_counted_at' and dialect == 'postgresql':
+                    definition = 'TIMESTAMP WITH TIME ZONE'
                 connection.exec_driver_sql(f'ALTER TABLE {table} ADD COLUMN {name} {definition}')
                 if name == 'charged_printer_id':
                     new_attribution = True
     if new_attribution:
+        # Legacy successes without an end become countable at the upgrade instant.
+        connection.exec_driver_sql("""
+            UPDATE print_jobs SET completed_counted_at = COALESCE(ended_at, CURRENT_TIMESTAMP)
+            WHERE status = 'completed'
+        """)
+        connection.exec_driver_sql("""
+            UPDATE printers SET total_print_count = (
+                SELECT COUNT(*) FROM print_jobs WHERE printer_id = printers.id AND status = 'completed'
+            )
+        """)
         # Evidence can retain a physical print link after a scheduled job was deleted.
         connection.exec_driver_sql("""
             WITH evidence AS (
@@ -122,9 +168,11 @@ def apply(connection):
             ) AS totals WHERE printers.id = totals.charged_printer_id
         """)
         if dialect == 'postgresql':
+            connection.exec_driver_sql(f'CREATE FUNCTION public.{PRINT_FUNCTION}() RETURNS trigger LANGUAGE plpgsql AS $$'
+                                       + PRINT_BODY + '$$')
             connection.exec_driver_sql(f'CREATE FUNCTION public.{FUNCTION}() RETURNS trigger LANGUAGE plpgsql AS $$'
                                        + PG_BODY + '$$')
-        for definition in triggers(dialect).values():
+        for definition in (triggers(dialect) | print_triggers(dialect)).values():
             connection.exec_driver_sql(definition.replace('EXECUTE FUNCTION odin_', 'EXECUTE FUNCTION public.odin_'))
     validate(connection)
 
@@ -146,6 +194,8 @@ def validate(connection):
                     or column['nullable'] != (not is_odometer) or column['default'] not in defaults
                     or column.get('computed') or column.get('identity')):
                 raise MigrationError(f'Maintenance column {table}.{name} differs')
+            if name == 'completed_counted_at' and dialect == 'postgresql' and not column['type'].timezone:
+                raise MigrationError('Maintenance count timestamp timezone differs')
     if not any(fk['constrained_columns'] == ['charged_printer_id'] and fk['referred_table'] == 'printers'
                and fk['referred_columns'] == ['id'] and fk['options'].get('ondelete') == 'SET NULL'
                for fk in inspector.get_foreign_keys('spool_usage', schema=schema)):
@@ -155,20 +205,23 @@ def validate(connection):
             raise MigrationError('Maintenance charge printer reference differs')
     if dialect == 'sqlite':
         actual = dict(connection.exec_driver_sql(
-            "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='spool_usage'").all())
+            "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name IN ('spool_usage','print_jobs')").all())
     else:
         from modules.system.postgres_canonical_executables import canonical_trigger_definition
         # Pin the target function by OID before accepting either spelling
         # pg_get_triggerdef uses for that same function under search_path.
-        rows = connection.execute(text(
-            "SELECT tgname, pg_get_triggerdef(oid) FROM pg_trigger WHERE tgrelid='public.spool_usage'::regclass "
-            "AND tgfoid=to_regprocedure(:function) AND NOT tgisinternal AND tgenabled='O'"),
-            {'function': f'public.{FUNCTION}()'})
-        actual = {name: canonical_trigger_definition(ddl, FUNCTION, 'public')
-                  for name, ddl in rows}
-        body = connection.exec_driver_sql(
-            f"SELECT prosrc FROM pg_proc WHERE oid='public.{FUNCTION}()'::regprocedure").scalar_one()
-        if body != PG_BODY:
-            raise MigrationError('Maintenance charge function differs')
+        actual = {}
+        for table, function, expected in [('spool_usage', FUNCTION, PG_BODY), ('print_jobs', PRINT_FUNCTION, PRINT_BODY)]:
+            rows = connection.execute(text(
+                "SELECT tgname, pg_get_triggerdef(oid) FROM pg_trigger WHERE tgrelid=to_regclass(:table) "
+                "AND tgfoid=to_regprocedure(:function) AND NOT tgisinternal AND tgenabled='O'"),
+                {'table': f'public.{table}', 'function': f'public.{function}()'})
+            actual.update({name: canonical_trigger_definition(ddl, function, 'public') for name, ddl in rows})
+            body = connection.execute(text("SELECT prosrc FROM pg_proc WHERE oid=to_regprocedure(:function)"),
+                                      {'function': f'public.{function}()'}).scalar_one_or_none()
+            if body != expected:
+                raise MigrationError(f'Maintenance {table} function differs')
     if any(actual.get(name) != ddl for name, ddl in triggers(dialect).items()):
         raise MigrationError('Maintenance charge triggers differ')
+    if any(actual.get(name) != ddl for name, ddl in print_triggers(dialect).items()):
+        raise MigrationError('Maintenance print triggers differ')

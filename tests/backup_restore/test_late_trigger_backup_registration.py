@@ -19,7 +19,7 @@ def _columns(path):
 def test_current_union_and_every_missing_guard_refused(review_db, tmp_path):
     path = Path(review_db.get_bind().url.database)
     allowed = service._canonical_sqlite_triggers()
-    assert len(allowed) == 102  # Includes the two immutable print filament evidence guards from 061.
+    assert len(allowed) == 107  # 102 pre-067 guards, three filament and two completed-print triggers.
     with sqlite3.connect(path) as db:
         actual = {name: (table, service._normalized_schema_sql(sql)) for name, table, sql in db.execute(
             "SELECT name,tbl_name,sql FROM sqlite_master WHERE type='trigger'")}
@@ -27,6 +27,7 @@ def test_current_union_and_every_missing_guard_refused(review_db, tmp_path):
     assert service.validate_database(path)['table_count'] > 30
     # Admission requires the supported dependency families present in this DB.
     required = service._required_sqlite_guards(_columns(path), allowed)
+    assert {'maintenance_print_insert', 'maintenance_print_update'} <= required
     measured = importlib.import_module('core.schema.migrations.039_measured_filament')
     assert set(measured.sqlite_triggers()) <= required
     assert "timeline_mutation_guard" in required

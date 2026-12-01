@@ -61,8 +61,9 @@ def canonical_functions(*, _contract=None):
             if name in functions:raise BackupValidationError('Canonical function registry collision')
             functions[name]=(source,None,False,'v','u','trigger','','plpgsql',False,False,'f',False,0,100.0,0.0,'-')
         intervals=importlib.import_module('core.schema.migrations.067_maintenance_intervals')
-        if intervals.FUNCTION in functions:raise BackupValidationError('Canonical function registry collision')
-        functions[intervals.FUNCTION]=(intervals.PG_BODY,None,False,'v','u','trigger','','plpgsql',False,False,'f',False,0,100.0,0.0,'-')
+        for name,source in [(intervals.FUNCTION,intervals.PG_BODY),(intervals.PRINT_FUNCTION,intervals.PRINT_BODY)]:
+            if name in functions:raise BackupValidationError('Canonical function registry collision')
+            functions[name]=(source,None,False,'v','u','trigger','','plpgsql',False,False,'f',False,0,100.0,0.0,'-')
         measured=importlib.import_module('core.schema.migrations.039_measured_filament')
         for name,source in measured.pg_functions().items():
             if name in functions:raise BackupValidationError('Canonical function registry collision')
@@ -152,10 +153,12 @@ def canonical_triggers(*, _contract=None):
             if key in triggers:raise BackupValidationError('Canonical trigger registry collision')
             triggers[key]=(definition,'odin_print_filament_evidence_immutable','public','O')
         intervals=importlib.import_module('core.schema.migrations.067_maintenance_intervals')
-        for name,definition in intervals.triggers('postgresql').items():
-            key=('spool_usage',name)
-            if key in triggers:raise BackupValidationError('Canonical trigger registry collision')
-            triggers[key]=(definition,intervals.FUNCTION,'public','O')
+        for table,function,definitions in [('spool_usage',intervals.FUNCTION,intervals.triggers('postgresql')),
+                                           ('print_jobs',intervals.PRINT_FUNCTION,intervals.print_triggers('postgresql'))]:
+            for name,definition in definitions.items():
+                key=(table,name)
+                if key in triggers:raise BackupValidationError('Canonical trigger registry collision')
+                triggers[key]=(definition,function,'public','O')
         measured=importlib.import_module('core.schema.migrations.039_measured_filament')
         for key,definition in measured.pg_triggers().items():
             if key in triggers:raise BackupValidationError('Canonical trigger registry collision')

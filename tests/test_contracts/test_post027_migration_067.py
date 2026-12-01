@@ -18,8 +18,11 @@ def test_backfill_by_printer_and_service_baselines(native_engine):
         dialect = c.dialect.name
         for name in M.triggers(dialect):
             c.exec_driver_sql('DROP TRIGGER ' + name + (' ON spool_usage' if dialect == 'postgresql' else ''))
+        for name in M.print_triggers(dialect):
+            c.exec_driver_sql('DROP TRIGGER ' + name + (' ON print_jobs' if dialect == 'postgresql' else ''))
         if dialect == 'postgresql':
             c.exec_driver_sql(f'DROP FUNCTION public.{M.FUNCTION}()')
+            c.exec_driver_sql(f'DROP FUNCTION public.{M.PRINT_FUNCTION}()')
         for table, columns in M.COLUMNS.items():
             for name in columns:
                 c.exec_driver_sql(f'ALTER TABLE {table} DROP COLUMN {name}')
@@ -27,6 +30,10 @@ def test_backfill_by_printer_and_service_baselines(native_engine):
         c.exec_driver_sql("INSERT INTO printers(id,name) VALUES(1,'A'),(2,'B')")
         c.exec_driver_sql("INSERT INTO jobs(id,item_name,printer_id) VALUES(10,'Assigned',1),(11,'Queued',NULL)")
         c.exec_driver_sql("INSERT INTO print_jobs(id,printer_id,job_name,started_at) VALUES(20,2,'Physical',CURRENT_TIMESTAMP)")
+        c.exec_driver_sql("INSERT INTO print_jobs(printer_id,status,started_at,ended_at) VALUES "
+                          "(1,'completed',CURRENT_TIMESTAMP,NULL),(1,'completed',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),"
+                          "(1,'failed',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),(2,'cancelled',CURRENT_TIMESTAMP,NULL)")
+        c.exec_driver_sql("UPDATE printers SET total_print_count=1, total_print_hours=4 WHERE id=1")
         c.exec_driver_sql("INSERT INTO filament_library(id,name,brand,material) VALUES(1,'Test','Test','PLA')")
         c.exec_driver_sql("INSERT INTO spools(id,filament_id) VALUES(1,1),(2,1)")
         c.exec_driver_sql("INSERT INTO spool_usage(spool_id,job_id,print_job_id,weight_used_g) VALUES "
@@ -42,12 +49,47 @@ def test_backfill_by_printer_and_service_baselines(native_engine):
         for table, fields in M.COLUMNS.items():
             assert fields.keys() <= {col['name'] for col in inspect(c).get_columns(table)}
         assert c.exec_driver_sql('SELECT id,total_filament_g FROM printers ORDER BY id').all() == [(1, 12), (2, 9.5)]
+        assert c.exec_driver_sql('SELECT total_print_count FROM printers ORDER BY id').scalars().all() == [2, 0]
+        assert c.exec_driver_sql('SELECT total_print_hours FROM printers WHERE id=1').scalar_one() == 4
+        assert c.exec_driver_sql("SELECT COUNT(*) FROM print_jobs WHERE status='completed' AND ended_at IS NULL "
+                                 "AND completed_counted_at IS NOT NULL AND print_duration_seconds IS NULL").scalar_one() == 1
         assert c.exec_driver_sql('SELECT interval_days,interval_print_count,interval_filament_g FROM maintenance_tasks').one() == (10, None, None)
         assert c.exec_driver_sql('SELECT print_hours_at_service,print_count_at_service,filament_g_at_service FROM maintenance_logs').one() == (35, None, None)
         c.exec_driver_sql('UPDATE jobs SET printer_id=2 WHERE id=10')
         c.exec_driver_sql('DELETE FROM spool_usage WHERE job_id=10 AND print_job_id IS NULL')
         assert c.exec_driver_sql('SELECT total_filament_g FROM printers ORDER BY id').scalars().all() == [0, 9.5]
     assert bootstrap_database(native_engine)['applied'] == []
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+def test_undated_completion_rolls_back_and_retries_once(native_engine):
+    from datetime import timedelta
+    from core.db_compat import as_utc_datetime
+    from modules.system.routes_maintenance import _printed_since
+    from sqlalchemy.orm import Session
+
+    bootstrap_database(native_engine)
+    with native_engine.begin() as c:
+        c.exec_driver_sql("INSERT INTO printers(id,name) VALUES(1,'A')")
+        c.exec_driver_sql("INSERT INTO print_jobs(id,printer_id,started_at,status) VALUES(20,1,'2026-01-01','running')")
+    finish = "UPDATE print_jobs SET status='completed' WHERE id=20"
+    with native_engine.connect() as c:
+        c.exec_driver_sql(finish)
+        assert c.exec_driver_sql('SELECT total_print_count FROM printers WHERE id=1').scalar_one() == 1
+        c.rollback()
+    with native_engine.begin() as c:
+        assert c.exec_driver_sql("SELECT status,completed_counted_at FROM print_jobs WHERE id=20").one() == ('running', None)
+        c.exec_driver_sql(finish)
+        counted_at, ended_at = c.exec_driver_sql('SELECT completed_counted_at,ended_at FROM print_jobs WHERE id=20').one()
+        assert ended_at is None
+    with native_engine.begin() as c:
+        c.exec_driver_sql(finish)
+        assert c.exec_driver_sql('SELECT completed_counted_at FROM print_jobs WHERE id=20').scalar_one() == counted_at
+        assert c.exec_driver_sql('SELECT total_print_count FROM printers WHERE id=1').scalar_one() == 1
+    when = as_utc_datetime(counted_at)
+    with Session(native_engine) as db:
+        assert _printed_since(db, 1, when - timedelta(microseconds=1)) == (0, 1)
+        assert _printed_since(db, 1, when) == (0, 0)
 
 
 def test_missing_odometer_trigger_stops_bootstrap():

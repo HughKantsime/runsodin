@@ -42,6 +42,52 @@ def test_print_interval_thresholds_alert_and_reset(maintenance_client, review_db
     assert (status['status'], status['prints_since_service']) == ('ok', 0)
 
 
+def test_live_completions_match_backdated_service(maintenance_client, review_db, monkeypatch):
+    from core import committed_terminal_events, db as core_db, db_utils
+    from modules.notifications import job_events
+
+    client, _ = maintenance_client
+    task = new_task(client, interval_print_count=10)
+    for module in (core_db, db_utils):
+        monkeypatch.setattr(module, 'engine', review_db.get_bind())
+    monkeypatch.setattr(job_events, '_active_print_jobs', {})
+    monkeypatch.setattr(job_events, 'dispatch_alert', lambda **kw: None)
+    monkeypatch.setattr(job_events, 'record_error', lambda **kw: None)
+    monkeypatch.setattr(job_events, '_start_bed_cooled_monitor', lambda *args: None)
+    monkeypatch.setattr(committed_terminal_events, 'publish_committed_completion', lambda *args, **kw: None)
+
+    def reading():
+        return review_db.execute(text('SELECT total_print_count, total_print_hours FROM printers WHERE id=9')).one()
+
+    boundary = '2026-01-01 10:00:00'
+    later = '2026-01-01 11:00:00'
+    for pid, stamp, outcome in [(210, boundary, 'completed'), (211, later, 'completed'),
+                                (212, later, 'failed'), (213, later, 'cancelled')]:
+        # The second success also has zero elapsed wall time.
+        review_db.execute(text("INSERT INTO print_jobs(id,printer_id,filename,started_at,status) "
+                               "VALUES(:id,9,'plate',:start,'running')"),
+                          {'id': pid, 'start': later if pid == 211 else '2026-01-01 09:00:00'})
+        review_db.commit()
+        monkeypatch.setattr(job_events.sql, 'now', lambda: "'" + stamp + "'")
+        if outcome == 'cancelled':
+            job_events.job_cancelled(9, pid)
+        else:
+            job_events.job_completed(9, pid, success=outcome == 'completed',
+                                     duration_seconds=3600 if pid == 210 else None)
+        assert review_db.execute(text('SELECT status FROM print_jobs WHERE id=:id'), {'id': pid}).scalar_one() == outcome
+        if pid == 210:
+            at_service = reading()
+        if pid == 211:
+            job_events.job_completed(9, pid, duration_seconds=None)
+            job_events.on_print_complete(9, 'plate')  # restarted monitor with an empty tracking map
+
+    assert at_service == (1, 101)
+    assert reading() == (2, 101)
+    log = service(client, task, performed_at=boundary)
+    assert log['print_count_at_service'] == at_service.total_print_count
+    assert _task(client, task)['prints_since_service'] == 1
+
+
 def test_mixed_intervals_follow_largest_fraction_and_legacy_service(maintenance_client, review_db):
     client, _ = maintenance_client
     review_db.execute(text('UPDATE printers SET total_print_count=1000, total_filament_g=5000 WHERE id=9'))

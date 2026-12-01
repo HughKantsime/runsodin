@@ -238,28 +238,25 @@ def _task_response(t, printers):
 
 
 def _printed_since(db, printer_id, since):
-    """(hours, prints) this printer completed since `since`.
-
-    Only completed prints count, because only those are added to the printer's odometer
-    (printer_health.increment_care_counters); failed, cancelled and retired rows never were.
-    """
-    from sqlalchemy import text
-    floor = since.astimezone(timezone.utc).replace(tzinfo=None) if since.tzinfo else since
+    """Count odometer increments strictly after service and sum overlapping print hours."""
+    from core.db_compat import as_utc_datetime
+    floor = as_utc_datetime(since)
+    # SQLite stores both ISO and space-separated UTC dates. julianday handles
+    # both, but rounds subseconds, so check its boundary candidates at full precision.
+    after = ('julianday(completed_counted_at) >= julianday(:since)' if db.get_bind().dialect.name == 'sqlite'
+             else 'completed_counted_at > :since')
     rows = db.execute(text(
-        "SELECT started_at, ended_at FROM print_jobs WHERE printer_id = :p AND status = 'completed' "
-        "AND started_at IS NOT NULL AND ended_at IS NOT NULL AND ended_at > :since"),
-        {"p": printer_id, "since": floor}).all()
+        "SELECT started_at, ended_at, completed_counted_at FROM print_jobs WHERE printer_id = :p AND " + after),
+        {"p": printer_id, "since": floor})
     hours, prints = 0.0, 0
-    for started, ended in rows:
+    for started, ended, counted_at in rows:
         try:
-            if isinstance(started, str): started = datetime.fromisoformat(started.replace("Z", "+00:00"))
-            if isinstance(ended, str): ended = datetime.fromisoformat(ended.replace("Z", "+00:00"))
-            started = started.astimezone(timezone.utc).replace(tzinfo=None) if started.tzinfo else started
-            ended = ended.astimezone(timezone.utc).replace(tzinfo=None) if ended.tzinfo else ended
-            begin = max(started, floor)
-            if ended > begin:
-                hours += (ended - begin).total_seconds() / 3600.0
-                prints += 1
+            if as_utc_datetime(counted_at) <= floor:
+                continue
+            prints += 1
+            if ended is not None:
+                begin = max(as_utc_datetime(started), floor)
+                hours += max(0.0, (as_utc_datetime(ended) - begin).total_seconds()) / 3600.0
         except (ValueError, TypeError, AttributeError):
             continue
     return hours, prints
