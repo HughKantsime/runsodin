@@ -276,6 +276,7 @@ it('shows fractional usage in whole grams and hours to one decimal', async () =>
 
 it.each([
   { interval: { interval_print_count: 50, prints_since_service: 20 }, label: '20 / 50 prints' },
+  { interval: { interval_print_count: 50, prints_since_service: null }, label: 'Unknown · Every 50 prints · counting starts at the next service' },
   { interval: { interval_filament_g: 100, filament_g_since_service: 40 }, label: '40 / 100 g of filament' },
 ])('shows $label for a task with one interval', async ({ interval, label }) => {
   const task = { ...status[0].tasks[0], interval_print_hours: null, next_due_print_hours: null, ...interval }

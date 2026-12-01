@@ -137,10 +137,12 @@ def apply(connection):
             UPDATE print_jobs SET completed_counted_at = COALESCE(ended_at, CURRENT_TIMESTAMP)
             WHERE status = 'completed'
         """)
-        connection.exec_driver_sql("""
-            UPDATE printers SET total_print_count = (
+        # Retained history can repair an undercount, but cannot disprove earlier prints.
+        greatest = 'MAX' if dialect == 'sqlite' else 'GREATEST'
+        connection.exec_driver_sql(f"""
+            UPDATE printers SET total_print_count = {greatest}(COALESCE(total_print_count, 0), (
                 SELECT COUNT(*) FROM print_jobs WHERE printer_id = printers.id AND status = 'completed'
-            )
+            ))
         """)
         # Evidence can retain a physical print link after a scheduled job was deleted.
         connection.exec_driver_sql("""

@@ -11,8 +11,8 @@ from tests.test_contracts.test_education_classes_migration import native_engine,
 M = importlib.import_module('core.schema.migrations.067_maintenance_intervals')
 
 
-@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
-def test_backfill_by_printer_and_service_baselines(native_engine):
+@pytest.fixture
+def before_067(native_engine):
     fresh = bootstrap_database(native_engine)
     with native_engine.begin() as c:
         dialect = c.dialect.name
@@ -27,6 +27,13 @@ def test_backfill_by_printer_and_service_baselines(native_engine):
             for name in columns:
                 c.exec_driver_sql(f'ALTER TABLE {table} DROP COLUMN {name}')
         c.execute(text('DELETE FROM odin_schema_migrations WHERE migration_id=:id'), {'id': M.MIGRATION_ID})
+    return fresh
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+def test_backfill_by_printer_and_service_baselines(native_engine, before_067):
+    fresh = before_067
+    with native_engine.begin() as c:
         c.exec_driver_sql("INSERT INTO printers(id,name) VALUES(1,'A'),(2,'B')")
         c.exec_driver_sql("INSERT INTO jobs(id,item_name,printer_id) VALUES(10,'Assigned',1),(11,'Queued',NULL)")
         c.exec_driver_sql("INSERT INTO print_jobs(id,printer_id,job_name,started_at) VALUES(20,2,'Physical',CURRENT_TIMESTAMP)")
@@ -59,6 +66,32 @@ def test_backfill_by_printer_and_service_baselines(native_engine):
         c.exec_driver_sql('DELETE FROM spool_usage WHERE job_id=10 AND print_job_id IS NULL')
         assert c.exec_driver_sql('SELECT total_filament_g FROM printers ORDER BY id').scalars().all() == [0, 9.5]
     assert bootstrap_database(native_engine)['applied'] == []
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+def test_upgrade_preserves_lifetime_through_next_service(native_engine, before_067):
+    from sqlalchemy.orm import Session
+    from starlette.requests import Request
+    from modules.system.maintenance_status import compute_status
+    from modules.system.routes_maintenance import MaintenanceLogCreate, create_maintenance_log
+
+    with native_engine.begin() as c:
+        c.exec_driver_sql("INSERT INTO printers(id,name,is_active,total_print_count) VALUES(1,'A',TRUE,500)")
+        c.exec_driver_sql("INSERT INTO maintenance_tasks(id,name,is_active) VALUES(1,'Plate',TRUE)")
+        c.execute(text("INSERT INTO print_jobs(id,printer_id,status,started_at) "
+                       "VALUES(:id,1,'completed',CURRENT_TIMESTAMP)"), [{'id': i} for i in range(1, 121)])
+    bootstrap_database(native_engine)
+    with Session(native_engine) as db:
+        assert db.scalar(text("SELECT total_print_count FROM printers WHERE id=1")) == 500
+        db.execute(text("UPDATE maintenance_tasks SET interval_print_count=10 WHERE id=1"))
+        create_maintenance_log(MaintenanceLogCreate(printer_id=1, task_id=1, task_name='Plate'),
+                               Request({'type': 'http', 'headers': []}), current_user={'role': 'admin'}, db=db)
+        assert db.scalar(text("SELECT print_count_at_service FROM maintenance_logs WHERE printer_id=1")) == 500
+        db.execute(text("INSERT INTO print_jobs(id,printer_id,status,started_at) "
+                        "VALUES(:id,1,'completed',CURRENT_TIMESTAMP)"), [{'id': 121}, {'id': 122}])
+        status, = compute_status(db)
+        assert status['total_print_count'] == 502
+        assert status['tasks'][0]['prints_since_service'] == 2
 
 
 @pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)

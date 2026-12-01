@@ -88,6 +88,22 @@ def test_live_completions_match_backdated_service(maintenance_client, review_db,
     assert _task(client, task)['prints_since_service'] == 1
 
 
+def test_backdated_service_with_missing_print_history_is_unknown(maintenance_client, review_db):
+    client, _ = maintenance_client
+    task = new_task(client, interval_print_count=1)
+    review_db.execute(text("INSERT INTO print_jobs(id,printer_id,status,started_at,ended_at) VALUES "
+                           "(210,9,'completed','2026-01-02','2026-01-02'),"
+                           "(211,9,'completed','2026-01-03','2026-01-03')"))
+    review_db.execute(text("DELETE FROM print_jobs WHERE id=210"))
+    review_db.commit()
+    assert review_db.scalar(text("SELECT total_print_count FROM printers WHERE id=9")) == 2
+    assert service(client, task, performed_at='2026-01-01')['print_count_at_service'] is None
+    status = _task(client, task)
+    assert (status['prints_since_service'], status['status']) == (None, 'ok')
+    assert service(client, task)['print_count_at_service'] == 2
+    assert _task(client, task)['prints_since_service'] == 0
+
+
 def test_mixed_intervals_follow_largest_fraction_and_legacy_service(maintenance_client, review_db):
     client, _ = maintenance_client
     review_db.execute(text('UPDATE printers SET total_print_count=1000, total_filament_g=5000 WHERE id=9'))

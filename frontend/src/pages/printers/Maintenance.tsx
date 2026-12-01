@@ -397,7 +397,7 @@ function PrinterCard({ printer, onLogMaintenance }) {
                   )}
                   {task.interval_print_count != null && (
                     <span className="text-xs text-[var(--brand-text-muted)]">
-                      {task.prints_since_service == null ? `Every ${task.interval_print_count} prints · counting starts at the next service` : `${task.prints_since_service} / ${task.interval_print_count} prints`}
+                      {task.prints_since_service == null ? `Unknown · Every ${task.interval_print_count} prints · counting starts at the next service` : `${task.prints_since_service} / ${task.interval_print_count} prints`}
                     </span>
                   )}
                   {task.interval_filament_g != null && (

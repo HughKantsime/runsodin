@@ -382,7 +382,12 @@ def create_maintenance_log(
         # hours printed since then, so hour-based tasks don't restart from today.
         since_hours, since_prints = _printed_since(db, printer.id, data.performed_at)
         total_hours = max(0.0, total_hours - since_hours)
-        total_prints = max(0, total_prints - since_prints)
+        # A counted row retains its completion stamp even if its status changes.
+        # Missing stamps leave no way to place all increments on the service timeline.
+        recorded_prints = db.scalar(text(
+            "SELECT COUNT(completed_counted_at) FROM print_jobs WHERE printer_id = :printer"
+        ), {"printer": printer.id})
+        total_prints = None if recorded_prints < total_prints else max(0, total_prints - since_prints)
         # Read the deletion marker and dated charges in one snapshot: a concurrent
         # cascade must not disappear between the history check and the sum.
         since_grams, undated, last_lost = db.execute(text(
