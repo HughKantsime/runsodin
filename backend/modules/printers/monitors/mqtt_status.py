@@ -4,6 +4,7 @@ from time import monotonic
 
 from core.hms_state import is_notice
 from core.monitor_observations import fresh_report
+from core.tray_grams import receipt_time
 from core.printer_identity_audit import observe_printer_identity
 
 RETAINED_REPORT_LOG_SECONDS = 3600
@@ -18,6 +19,25 @@ def log_retained_report(self, raw, runtime):
     if now - getattr(self, '_last_retained_report_log', 0) >= RETAINED_REPORT_LOG_SECONDS:
         self._last_retained_report_log = now
         runtime.log.warning('Retained MQTT report: printer_id=%s gcode_state=%r', self.printer_id, raw.get('gcode_state'))
+
+
+def _fits_stored_roll(runtime, printer_id, number, tray):
+    """After reconnect, the last nominal may exist only in the slot observation."""
+    from core.display_json import display_tray_state
+    from core.tray_grams import tray_grams
+    from core.tray_identity import contradicts_rfid, rfid_fields, same_rfid_roll
+    try:
+        with runtime.get_db() as conn:
+            row = conn.execute('SELECT tray_observation FROM filament_slots WHERE printer_id=? AND slot_number=?',
+                               (printer_id, number)).fetchone()
+    except Exception:
+        return False  # Keep the queued sample until the larger one can be validated.
+    state = display_tray_state(row[0] if row else None)
+    reading = state.get('printer_reading') or {}
+    identity = reading.get('identity') or state.get('observed') or {}
+    if not same_rfid_roll(identity, rfid_fields(tray)) or contradicts_rfid(identity, tray):
+        return True
+    return tray_grams(tray, reading.get('nominal_g'))[0] is not None
 
 
 def refresh_ams_remain(self):
@@ -112,10 +132,12 @@ def handle_status(self, status, generation, runtime):
             from copy import deepcopy
             pending = getattr(self, '_pending_ams_report', None)
             units = incoming_ams_report.get('ams', cached)
+            received_at = getattr(status, 'mqtt_received_at', None)
             report = inventory_report(units, incoming_ams_report.get('tray_exist_bits'),
                                       cached if h3c else pending or cached,
                                       h3c=h3c, bit_only='ams' not in incoming_ams_report,
-                                      received_at=datetime.now(timezone.utc))
+                                      received_at=receipt_time(received_at),
+                                      fits_stored_roll=lambda number, tray: _fits_stored_roll(runtime, self.printer_id, number, tray))
             # Keep rack fields for a later get_version even before they can update inventory.
             self._inventory_ams_units = deepcopy(merge_rack_trays(cached, report))
             if h3c:
@@ -127,7 +149,6 @@ def handle_status(self, status, generation, runtime):
             # Bind repair evidence to this exact inventory batch, including across a throttled heartbeat.
             from modules.printers.bambu_slots import full_ams_slots
             self._phantom_slot_evidence = None
-            received_at = getattr(status, 'mqtt_received_at', None)
             if (not h3c and getattr(status, 'mqtt_retained', None) is False and received_at is not None
                     and fresh_report(False, runtime.time.time() - received_at)):
                 numbers = full_ams_slots(raw)

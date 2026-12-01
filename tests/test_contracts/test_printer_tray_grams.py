@@ -144,9 +144,55 @@ def test_legacy_acquisition_and_adapter_read_a_partly_used_last_percent():
     from modules.printers.bambu_integration import BambuMQTTClient
 
     packet = {'ams': [{'id': '0', 'tray': [report(remain=0, remain_g=7, tray_weight='1000')]}]}
-    monitor = SimpleNamespace(_status=PrinterStatus())
+    monitor = SimpleNamespace(_status=PrinterStatus(mqtt_received_at=1700000000.125))
     BambuPrinter._parse_ams(monitor, packet)
     slot, = monitor._status.ams_slots
     assert (slot.remain_g, slot.tray_weight, slot.empty) == (7, 1000, False)
+    assert slot.grams_observed_at.timestamp() == 1700000000.125
     info, = BambuMQTTClient.get_ams_slots(SimpleNamespace(request_status=lambda: {'ams': packet}))
     assert (info.remain_g, info.tray_weight, info.is_empty) == (7, 1000, False)
+
+
+def test_invalid_nominal_delta_preserves_queued_sample_and_time():
+    from datetime import datetime, timezone
+    from modules.printers.telemetry.bambu.ams_identity import inventory_report
+
+    for rack in (False, True):
+        held = []
+        def receive(fields, second):
+            units = [{'id': '32' if rack else '0', 'tray': [report(**fields)]}]
+            at = datetime.fromtimestamp(second, timezone.utc)
+            return inventory_report(units, previous=held, h3c=rack, received_at=at)
+
+        held = receive({'remain_g': 1000, 'tray_weight': '1000'}, 1)
+        held = receive({'remain_g': 963}, 2)
+        held = receive({'remain_g': 1001, 'tray_weight': '-1'}, 3)
+        tray, = held[0]['tray']
+        assert (tray['remain_g'], tray['_grams_at'].timestamp()) == (963, 2)
+        assert int(tray['tray_weight']) == 1000
+
+
+def test_partial_material_preserves_bound_gram_reading(inventory, sync):
+    seed(inventory, tag=report()['tag_uid'], sealed=False)
+    sync(report(remain_g=963, tray_weight='1000'))
+    reading = slot(inventory)['printer_reading']
+    for partial in ({'id': '0'}, {'id': '0', 'remain_g': -1, 'tag_uid': report()['tag_uid']}):
+        sync(partial)
+        assert slot(inventory)['printer_reading'] == reading
+    sync(report(tray_type=''))
+    assert 'printer_reading' not in slot(inventory)
+
+
+def test_one_matching_identifier_preserves_reading_but_conflicting_pair_drops_it(inventory, sync):
+    seed(inventory, tag=report()['tag_uid'], sealed=False)
+    sync(report(remain_g=963, tray_weight='1000'))
+    reading = slot(inventory)['printer_reading']
+    same = report()
+    del same['tag_uid']
+    sync(same)
+    assert slot(inventory)['printer_reading'] == reading
+    sync(report())
+    sync(report(tag_uid='different', remain_g=820))
+    assert 'printer_reading' not in slot(inventory)
+    sync(same)  # Dropping the contradictory tag cannot recertify the cached sample.
+    assert 'printer_reading' not in slot(inventory)

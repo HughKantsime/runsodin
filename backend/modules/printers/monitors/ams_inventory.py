@@ -98,6 +98,11 @@ def sync_ams_inventory(conn, printer_id, units, *, h3c=False):
     rfid = rfid_identity()
     from modules.printers.telemetry.bambu.ams_identity import ams_trays_by_slot, is_rfid_tag, reported_color
     identified = ams_trays_by_slot(units, strict=True, h3c=h3c)
+    from core.tray_identity import reconcile_partial_reading
+    for number, tray in identified:
+        if (tray.get('tray_type') is None and tray.get('_exists') is not False
+                and (tray.get('tag_uid') or tray.get('tray_uuid'))):
+            reconcile_partial_reading(qmark_runner(conn), printer_id, number, tray)
     identified = [(number, {**tray, 'tag_uid': rfid.identity(tray.get('tag_uid')),
                             'tray_uuid': rfid.identity(tray.get('tray_uuid'))}) for number, tray in identified]
     for _, tray in identified:

@@ -32,6 +32,36 @@ def same_rfid_roll(prior, observed):
     return bool(prior.get('tag') and prior['tag'] == observed.get('tag'))
 
 
+def contradicts_rfid(prior, tray):
+    """An omitted identifier is a delta. An explicitly different one is evidence of a swap."""
+    return any(prior.get(key) and tray.get(field) is not None and tag(tray[field]) != prior[key]
+               for key, field in (('tag', 'tag_uid'), ('uuid', 'tray_uuid')))
+
+
+def reconcile_partial_reading(run, printer_id, number, tray):
+    """Update only the display sample when the packet omits the material."""
+    row = run('SELECT id,tray_observation,assigned_spool_id FROM filament_slots WHERE printer_id=:printer AND slot_number=:number',
+              dict(printer=printer_id, number=number)).fetchone()
+    if not row or not row[1]:
+        return False
+    state = display_tray_state(row[1])
+    prior = state.get('printer_reading')
+    observed = state.get('observed')
+    if not isinstance(prior, dict) or not isinstance(observed, dict):
+        return False
+    if contradicts_rfid(prior.get('identity') or observed, tray) or contradicts_rfid(observed, tray):
+        del state['printer_reading']
+    elif same_rfid_roll(observed, rfid_fields(tray)):
+        update_tray_reading(state, state, dict(tray, tray_type=observed['type']), True)
+        state['printer_reading'].setdefault('spool_id', row[2])
+    if state.get('printer_reading') != prior:
+        changed = run('UPDATE filament_slots SET tray_observation=:state WHERE id=:id AND tray_observation=:previous',
+                      dict(state=json.dumps(state), id=row[0], previous=row[1]))
+        if not changed.rowcount:
+            raise ValueError('AMS observation changed during partial update')
+    return True
+
+
 def advance(previous, tray, bound_tag=None, bound_uuid=None):
     observed = observation(tray)
     old = previous.get('observed')
@@ -65,7 +95,10 @@ def advance(previous, tray, bound_tag=None, bound_uuid=None):
         state['confirmation_id'] = previous['confirmation_id']
     remain = tray.get('remain')
     state['remaining'] = remain if new_identity and not pending and type(remain) in (int, float) and 0 <= remain <= 100 and observed['exists'] is not False else None
-    update_tray_reading(state, previous, tray, not strong and (same_rfid or not changed))
+    reading = previous.get('printer_reading')
+    captured = reading.get('identity', prior) if isinstance(reading, dict) else prior
+    same_reading = not strong and (same_rfid or not changed) and not contradicts_rfid(captured, tray)
+    update_tray_reading(state, previous, tray, same_reading)
     # Preserve reported preset temperatures without changing spool identity.
     prior_preset = previous.get('reported_preset', {})
     same_preset = all(tray.get(key) == prior_preset.get(key) for key in ('tray_info_idx', 'tray_type'))
@@ -119,7 +152,11 @@ def bound_reading(observation, spool, printer_id, slot_number):
     observed = state.get('observed')
     if not isinstance(observed, dict) or observed.get('exists') is False:
         return {}
-    if not same_rfid_roll(observed, {'uuid': tag(spool.tray_uuid), 'tag': tag(spool.rfid_tag)}):
+    spool_ids = {'tray_uuid': spool.tray_uuid, 'tag_uid': spool.rfid_tag}
+    captured = reading.get('identity') or observed
+    spool_identity = rfid_fields(spool_ids)
+    if not all(isinstance(identity, dict) and same_rfid_roll(identity, spool_identity)
+               and not contradicts_rfid(identity, spool_ids) for identity in (captured, observed)):
         return {}
     grams, nominal = tray_grams({'remain_g': reading.get('grams'), 'tray_weight': reading.get('nominal_g')})
     if grams is None or not isinstance(reading.get('observed_at'), str):

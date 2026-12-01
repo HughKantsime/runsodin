@@ -10,8 +10,8 @@ rewrite their field accessors.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from core.tray_grams import tray_grams
+from datetime import datetime
+from core.tray_grams import receipt_time, tray_grams
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
 
@@ -59,6 +59,7 @@ class AMSSlotCompat:
     remain_g: Optional[int] = None
     tray_weight: Optional[int] = None
     grams_observed_at: Optional[datetime] = None
+    partial_tray: Optional[dict] = None
 
 
 class BambuV2StatusView:
@@ -199,7 +200,6 @@ def ams_slots_from_section(section, *, h3c=False, received_at=None) -> list[AMSS
     if section is None or section.ams is None:
         return []
 
-    observed_at = datetime.fromtimestamp(received_at, timezone.utc) if received_at is not None else datetime.now(timezone.utc)
     slots: list[AMSSlotCompat] = []
     from modules.printers.telemetry.bambu.ams_identity import ams_trays_by_slot, tray_exists, is_rfid_tag, reported_color
     from modules.printers.telemetry.bambu.ams_identity import inventory_report
@@ -208,7 +208,8 @@ def ams_slots_from_section(section, *, h3c=False, received_at=None) -> list[AMSS
         units = inventory_report(units, section.ams.tray_exist_bits, h3c=True)
     for slot_number, raw_tray in ams_trays_by_slot(units, h3c=h3c, strict=h3c):
         exists = raw_tray.get('_exists') if h3c else tray_exists(section.ams.tray_exist_bits, slot_number)
-        if h3c and exists is not False and raw_tray.get('tray_type') is None:
+        if (h3c and exists is not False and raw_tray.get('tray_type') is None
+                and not (raw_tray.get('tag_uid') or raw_tray.get('tray_uuid'))):
             continue
         color_hex = (raw_tray.get("tray_color") or "")[:6] if raw_tray.get("tray_color") else ""
         from modules.printers.monitors.ams_inventory import remaining_percent
@@ -220,7 +221,8 @@ def ams_slots_from_section(section, *, h3c=False, received_at=None) -> list[AMSS
             color=raw_tray.get("tray_color") or "",
             color_hex=color_hex,
             reported_color_hex=reported_color(raw_tray),
-            remain_g=grams, tray_weight=nominal, grams_observed_at=observed_at if grams is not None else None,
+            partial_tray=raw_tray if raw_tray.get('tray_type') is None and exists is not False and raw_tray.get('state') != 0 else None,
+            remain_g=grams, tray_weight=nominal, grams_observed_at=receipt_time(received_at) if grams is not None else None,
             remaining_percent=remaining,
             rfid_tag=raw_tray.get("tag_uid") or "",
             tray_uuid=raw_tray.get("tray_uuid") or "",

@@ -26,9 +26,9 @@ def inventory(v2_offline_monitor, offline_store, token_client, monkeypatch):
     client.app.include_router(routes_status.router)
     headers = issue(['read:printers'])
 
-    def send(packet, at=2000):
+    def send(packet, at=2000, *, received_at=None):
         monkeypatch.setattr(runtime, 'time', SimpleNamespace(time=lambda: at))
-        monitor._on_status(SimpleNamespace(raw_data={'print': packet}))
+        monitor._on_status(SimpleNamespace(raw_data={'print': packet}, mqtt_received_at=received_at))
 
     def view(path='/printers/199'):
         response = client.get(path, headers=headers)
@@ -570,3 +570,92 @@ def test_partial_reports_keep_the_last_valid_gram_count_and_receipt_time(invento
     assert latest[1] == first[1] and latest[9] == first[9]
     send({'ams': {'ams': [{'id': '32', 'tray': [{'id': '6', 'remain': 95}]}]}}, 2122)
     assert counts() == latest
+
+
+@pytest.mark.parametrize('field', ['tag_uid', 'tray_uuid'])
+def test_identity_only_delta_invalidates_stored_reading(inventory, offline_store, field):
+    send, view, _ = inventory
+    offline_store.execute(text("UPDATE printers SET model='H3C' WHERE id=199"))
+    offline_store.commit()
+    capture = capture_packet('ams3h-loaded')
+    tray = capture['ams']['ams'][0]['tray'][6]
+    tray['remain_g'] = 963
+    send(capture)
+    def slot():
+        return next(s for s in view()['filament_slots'] if s['slot_number'] == 7)
+    def delta(fields, at):
+        send({'ams': {'ams': [{'id': '32', 'tray': [{'id': '6', **fields}]}]}}, at)
+    first = slot()['printer_reading']
+    assert first['grams'] == 963
+    delta({field: tray[field]}, 2061)
+    assert slot()['printer_reading'] == first
+    delta({field: 'F' * len(tray[field])}, 2122)
+    assert 'printer_reading' not in slot()
+    delta({field: 'F' * len(tray[field]), 'tray_type': 'PLA'}, 2183)
+    assert 'printer_reading' not in slot()
+    delta({'remain_g': 820}, 2244)
+    assert slot()['printer_reading']['grams'] == 820
+
+
+def test_saved_nominal_after_reconnect_protects_queued_reading(inventory, offline_store, v2_offline_monitor):
+    send, view, _ = inventory
+    monitor = v2_offline_monitor[0]
+    offline_store.execute(text("UPDATE printers SET model='H3C' WHERE id=199"))
+    offline_store.commit()
+    capture = capture_packet('ams3h-loaded')
+    send(capture)
+    assert view()['filament_slots'][6]['printer_reading']['nominal_g'] == 1000
+    monitor._begin_connection()
+    tray = capture['ams']['ams'][0]['tray'][6]
+    tray.update(remain_g=963, tray_weight='-1')
+    send(capture, 2010)
+    received = monitor._pending_ams_report[0]['tray'][6]['_grams_at'].isoformat()
+    send({'ams': {'ams': [{'id': '32', 'tray': [{'id': '6', 'remain_g': 1001, 'tray_weight': '-1'}]}]}}, 2020)
+    send({'gcode_state': 'IDLE'}, 2061)
+    latest = view()['filament_slots'][6]['printer_reading']
+    assert (latest['grams'], latest['observed_at']) == (963, received)
+
+
+def test_steady_grams_publish_last_mqtt_receipt_at_most_once_a_minute(inventory, offline_store):
+    from datetime import datetime
+    send, view, _ = inventory
+    offline_store.execute(text("UPDATE printers SET model='H3C' WHERE id=199"))
+    offline_store.commit()
+    capture = capture_packet('ams3h-loaded')
+    capture['ams']['ams'][0]['tray'][6]['remain_g'] = 963
+
+    def sample():
+        slot = view()['filament_slots'][6]
+        reading = slot['printer_reading']
+        return slot['assigned_spool_id'], reading['grams'], datetime.fromisoformat(reading['observed_at']).timestamp()
+
+    send(capture, 2000, received_at=1999)
+    spool, grams, seen = sample()
+    assert spool is not None and (grams, seen) == (963, 1999)
+    for at in (2000, 2061, 2122):
+        send(capture, at + 10, received_at=at + 9)
+        send(capture, at + 20, received_at=at + 19)
+        assert sample() == (spool, 963, seen)
+        send({'gcode_state': 'IDLE'}, at + 61)
+        seen = at + 19
+        assert sample() == (spool, 963, seen)
+    send({'gcode_state': 'IDLE'}, 2244)
+    assert sample() == (spool, 963, seen)
+
+
+def test_generic_partial_delta_preserves_queued_reading(inventory, offline_store):
+    send, view, _ = inventory
+    offline_store.execute(text("UPDATE printers SET model='P1S' WHERE id=199"))
+    offline_store.commit()
+    tray = dict(capture_packet('ams3h-loaded')['ams']['ams'][0]['tray'][6], id='0')
+    def send_tray(fields, at):
+        send({'ams': {'ams': [{'id': '0', 'tray': [fields]}]}}, at, received_at=at)
+    send_tray(tray, 2000)
+    assert view()['filament_slots'][0]['printer_reading']['grams'] == 1000
+    send_tray(dict(tray, remain_g=963), 2010)
+    send_tray({'id': '0', 'remain_g': 1001, 'tray_weight': '-1'}, 2020)
+    send({'gcode_state': 'IDLE'}, 2061)
+    reading = view()['filament_slots'][0]['printer_reading']
+    assert reading['grams'] == 963
+    from datetime import datetime
+    assert datetime.fromisoformat(reading['observed_at']).timestamp() == 2010
