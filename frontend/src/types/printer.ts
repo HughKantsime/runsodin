@@ -262,6 +262,8 @@ export interface MaintenanceTask {
   applies_to_summary?: { count: number; printer_names?: string[]; hidden_printer_count?: number };
   interval_print_hours: number | null;
   interval_days: number | null;
+  interval_print_count: number | null;
+  interval_filament_g: number | null;
   estimated_cost: number;
   estimated_downtime_min: number;
   is_active: boolean;
@@ -276,6 +278,8 @@ export interface MaintenanceTaskCreate {
   applies_to_values?: (string | number)[] | null;
   interval_print_hours?: number;
   interval_days?: number;
+  interval_print_count?: number | null;
+  interval_filament_g?: number | null;
   estimated_cost?: number;
   estimated_downtime_min?: number;
   is_active?: boolean;
@@ -289,6 +293,8 @@ export interface MaintenanceTaskUpdate {
   applies_to_values?: (string | number)[] | null;
   interval_print_hours?: number;
   interval_days?: number;
+  interval_print_count?: number | null;
+  interval_filament_g?: number | null;
   estimated_cost?: number;
   estimated_downtime_min?: number;
   is_active?: boolean;
@@ -304,6 +310,8 @@ export interface MaintenanceLog {
   cost: number;
   downtime_minutes: number;
   print_hours_at_service: number;
+  print_count_at_service: number | null;
+  filament_g_at_service: number | null;
   performed_at: string;
 }
 

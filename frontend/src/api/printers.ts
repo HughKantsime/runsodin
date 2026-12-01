@@ -130,7 +130,7 @@ export const printerTelemetry = {
 export const maintenance = {
   getStatus: (): Promise<{
     printer_id: number; printer_name: string; printer_model: string | null;
-    total_print_hours: number; total_print_count: number; prints_since_maintenance: number;
+    total_print_hours: number; total_print_count: number; total_filament_g: number; prints_since_maintenance: number;
     hours_since_maintenance: number; overall_status: string;
     failure_rate?: {
       last_30_days: { completed: number; failed: number; rate_percent: number | null };
@@ -138,6 +138,8 @@ export const maintenance = {
     };
     tasks: { task_id: number | null; task_name: string; description: string | null;
       interval_print_hours: number | null; interval_days: number | null;
+      interval_print_count: number | null; interval_filament_g: number | null;
+      prints_since_service: number | null; filament_g_since_service: number | null; due_detail: string | null;
       hours_since_service: number; days_since_service: number; last_serviced: string | null;
       last_by: string | null; status: string; progress_percent: number;
       next_due_print_hours: number | null; hours_until_due: number | null; next_due_date: string | null;

@@ -156,8 +156,12 @@ def test_route_output_matches_the_pre_extraction_computation(maintenance_client,
     current = client.get(STATUS).json()
     for printer in current:
         printer.pop('failure_rate')
+        assert printer.pop('total_filament_g') == 0
         for task in printer['tasks']:
             assert task.pop('is_default') is False
+            for field in ('interval_print_count', 'interval_filament_g', 'prints_since_service',
+                          'filament_g_since_service', 'due_detail'):
+                task.pop(field)
     assert current == legacy
     assert {p['printer_id'] for p in current} >= {9, 12}
 

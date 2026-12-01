@@ -736,7 +736,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 ## 17. Maintenance
 
 ### 17.1 Maintenance Tracking
-- Maintenance task templates with recurring print-hour and/or calendar-day intervals, optionally filtered by printer model and tracked per printer
+- Maintenance task templates with intervals in print hours, calendar days, completed prints, or grams of filament. The first interval reached makes service due. Tasks can apply to all printers, chosen printers, or chosen models. [Maintenance guide](docs/features/maintenance.md)
 - Logging a service resets that task's counter and the printer's care counters, and the next due point (print hours and/or date) is computed from the interval
 - Dashboard widget shows overdue and nearly-due tasks
 - Care counters: total print hours and prints, plus prints and hours since last maintenance

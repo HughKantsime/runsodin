@@ -28,8 +28,14 @@ def _visible_printer_query(query, user):
     return visible_printer_query(query, user)
 
 
-def _authorized_printer(db, printer_id, user, *, operate):
-    printer = db.query(Printer).filter(Printer.id == printer_id).first()
+def _authorized_printer(db, printer_id, user, *, operate, lock=False):
+    query = db.query(Printer).filter(Printer.id == printer_id)
+    if lock:
+        connection = db.connection()
+        if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        query = query.with_for_update()
+    printer = query.first()
     if not printer or not (check_org_access(user, printer.org_id) or printer.shared):
         raise OdinError(ErrorCode.printer_not_found, "Printer not found", status=404)
     if printer.org_id is None:
@@ -116,6 +122,8 @@ class MaintenanceTaskCreate(MaintenanceTarget):
     description: Optional[str] = None
     interval_print_hours: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
     interval_days: Optional[int] = Field(default=None, gt=0)
+    interval_print_count: Optional[int] = Field(default=None, gt=0, strict=True, le=2147483647)
+    interval_filament_g: Optional[float] = Field(default=None, gt=0, strict=True, allow_inf_nan=False)
     estimated_cost: float = Field(default=0, ge=0, allow_inf_nan=False)
     estimated_downtime_min: int = Field(default=30, ge=0)
 
@@ -133,6 +141,8 @@ class MaintenanceTaskUpdate(MaintenanceTarget):
     description: Optional[str] = None
     interval_print_hours: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
     interval_days: Optional[int] = Field(default=None, gt=0)
+    interval_print_count: Optional[int] = Field(default=None, gt=0, strict=True, le=2147483647)
+    interval_filament_g: Optional[float] = Field(default=None, gt=0, strict=True, allow_inf_nan=False)
     estimated_cost: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
     estimated_downtime_min: Optional[int] = Field(default=None, ge=0)
     is_active: Optional[bool] = None
@@ -218,6 +228,8 @@ def _task_response(t, printers):
         "printer_model_filter": t.printer_model_filter,
         "interval_print_hours": t.interval_print_hours,
         "interval_days": t.interval_days,
+        "interval_print_count": t.interval_print_count,
+        "interval_filament_g": t.interval_filament_g,
         "estimated_cost": t.estimated_cost,
         "estimated_downtime_min": t.estimated_downtime_min,
         "is_active": t.is_active,
@@ -261,6 +273,8 @@ def create_maintenance_task(data: MaintenanceTaskCreate, current_user: dict = De
         **data.target_fields(db, current_user),
         interval_print_hours=data.interval_print_hours,
         interval_days=data.interval_days,
+        interval_print_count=data.interval_print_count,
+        interval_filament_g=data.interval_filament_g,
         estimated_cost=data.estimated_cost,
         estimated_downtime_min=data.estimated_downtime_min,
     )
@@ -340,6 +354,8 @@ def list_maintenance_logs(
         "cost": l.cost,
         "downtime_minutes": l.downtime_minutes,
         "print_hours_at_service": l.print_hours_at_service,
+        "print_count_at_service": l.print_count_at_service,
+        "filament_g_at_service": l.filament_g_at_service,
     } for l in logs]
 
 
@@ -356,16 +372,24 @@ def create_maintenance_log(
 
     Agent-surface (v1.9.0 Phase 2): honors X-Dry-Run, emits next_actions.
     """
-    printer = _authorized_printer(db, data.printer_id, current_user, operate=True)
+    printer = _authorized_printer(db, data.printer_id, current_user, operate=True, lock=not is_dry_run(request))
     if data.task_id is not None and not db.query(MaintenanceTask).filter(MaintenanceTask.id == data.task_id).first():
         raise HTTPException(404, "Task not found")
     # Snapshot the same lifetime odometer used by the status calculation.
     total_hours = max(0.0, float(printer.total_print_hours or 0))
+    total_prints = printer.total_print_count or 0
+    total_grams = printer.total_filament_g
     if data.performed_at is not None:
         # A back-dated service happened at an earlier odometer reading: take off the
         # hours printed since then, so hour-based tasks don't restart from today.
         since_hours, since_prints = _printed_since(db, printer.id, data.performed_at)
         total_hours = max(0.0, total_hours - since_hours)
+        total_prints = max(0, total_prints - since_prints)
+        since_grams = db.execute(text(
+            "SELECT COALESCE(SUM(weight_used_g), 0) FROM spool_usage "
+            "WHERE charged_printer_id = :printer AND used_at > :floor"
+        ), {"printer": printer.id, "floor": data.performed_at}).scalar_one()
+        total_grams = max(0.0, total_grams - since_grams)
 
     if is_dry_run(request):
         return dry_run_preview(
@@ -379,6 +403,8 @@ def create_maintenance_log(
                 "cost": data.cost,
                 "downtime_minutes": data.downtime_minutes,
                 "print_hours_at_service": total_hours,
+                "print_count_at_service": total_prints,
+                "filament_g_at_service": total_grams,
                 "performed_at": data.performed_at.isoformat() if data.performed_at else None,
             },
             next_actions=[
@@ -401,6 +427,8 @@ def create_maintenance_log(
         cost=data.cost,
         downtime_minutes=data.downtime_minutes,
         print_hours_at_service=total_hours,
+        print_count_at_service=total_prints,
+        filament_g_at_service=total_grams,
         **({"performed_at": data.performed_at} if data.performed_at else {}),
     )
     db.add(log_entry)

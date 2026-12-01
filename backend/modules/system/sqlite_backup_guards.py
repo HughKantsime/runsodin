@@ -50,6 +50,9 @@ def _canonical_sqlite_triggers():
         for kind, name, table, definition in contract.EXPECTED_SQLITE:
             if kind == "trigger":
                 add(name, table, definition)
+        intervals = importlib.import_module('core.schema.migrations.067_maintenance_intervals')
+        for name, definition in intervals.triggers('sqlite').items():
+            add(name, 'spool_usage', definition)
         for suffix in _LATE_TRIGGER_MODULES:
             module = importlib.import_module('core.schema.migrations.' + suffix)  # nosemgrep: python.lang.security.audit.non-literal-import.non-literal-import -- verified safe — suffix iterates the fixed _LATE_TRIGGER_MODULES tuple, not input
             if suffix.startswith('021_'):
@@ -216,6 +219,14 @@ def _required_sqlite_guards(columns, allowed, present=()):
         require('education_assessment_revisions', 'id submission_id org_id revision reviewed_by old_grade new_grade old_feedback new_feedback old_learning_status new_learning_status created_at')
     if 'education_audit_events' in columns:
         required_tables.add('education_audit_events')
+    filament_odometer = ('charged_printer_id' in columns.get('spool_usage', ())
+                         or 'total_filament_g' in columns.get('printers', ())
+                         or any(name.startswith('maintenance_filament_') for name in present))
+    if filament_odometer:
+        require('spool_usage', 'spool_id charged_printer_id weight_used_g')
+        if 'id' not in columns.get('spools', ()):
+            raise BackupValidationError('Backup has incomplete supported trigger dependencies')
+        require('printers', 'id total_filament_g')
     # Recovery decisions are append-only; a backup without their guards would restore editable history.
     for table in ('dispatch_recovery_history', 'dispatch_recovery_global_history', 'print_filament_evidence'):
         if table in columns:
@@ -241,6 +252,8 @@ def _required_sqlite_guards(columns, allowed, present=()):
     # Table requirements do not imply unrelated late families on the same source.
     required = set()
     for name, (table, _) in allowed.items():
+        if name.startswith('maintenance_filament_') and not filament_odometer:
+            continue
         if table not in required_tables:
             continue
         if '_economic_birth_' in name and 'cost_source_lifetimes' not in required_tables:

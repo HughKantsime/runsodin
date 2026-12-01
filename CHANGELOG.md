@@ -4,6 +4,10 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Maintenance tasks can now come due after a number of completed prints or grams of filament used.
+
 ## [2.9.0] - 2026-11-30
 
 

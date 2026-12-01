@@ -209,11 +209,17 @@ function TaskForm({ task, printers, onSave, onCancel, saving }: {
     description: task?.description || '',
     interval_print_hours: task?.interval_print_hours ?? '',
     interval_days: task?.interval_days ?? '',
+    interval_print_count: task?.interval_print_count ?? '',
+    interval_filament_g: task?.interval_filament_g ?? '',
     estimated_cost: task?.estimated_cost ?? 0,
     estimated_downtime_min: task?.estimated_downtime_min ?? 30,
   })
   const set = (k, v) => setForm(p => ({ ...p, [k]: v }))
 
+  const count = form.interval_print_count === '' ? null : Number(form.interval_print_count)
+  const grams = form.interval_filament_g === '' ? null : Number(form.interval_filament_g)
+  const invalidCount = count !== null && (!Number.isInteger(count) || count < 1 || count > 2147483647)
+  const invalidGrams = grams !== null && (!Number.isFinite(grams) || grams <= 0)
   const handleSubmit = () => {
     const saveTarget = !task || targetChanged
     if (saveTarget && (mode === 'models' || mode === 'printers') && !values.length && !hiddenCount) {
@@ -226,6 +232,8 @@ function TaskForm({ task, printers, onSave, onCancel, saving }: {
       ...(saveTarget && mode !== 'legacy' ? { applies_to: mode, applies_to_values: mode === 'all' ? null : values } : {}),
       interval_print_hours: form.interval_print_hours !== '' ? parseFloat(String(form.interval_print_hours)) : null,
       interval_days: form.interval_days !== '' ? parseInt(String(form.interval_days)) : null,
+      interval_print_count: count,
+      interval_filament_g: grams,
       estimated_cost: parseFloat(String(form.estimated_cost)) || 0,
       estimated_downtime_min: parseInt(String(form.estimated_downtime_min)) || 30,
     })
@@ -285,15 +293,27 @@ function TaskForm({ task, printers, onSave, onCancel, saving }: {
           <input type="number" className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)] text-sm"
             value={form.interval_days} onChange={e => set('interval_days', e.target.value)} placeholder="e.g. 90" />
         </div>
+        <label className="block text-xs text-[var(--brand-text-secondary)]">
+          Every N prints
+          <input type="number" min="1" step="1" className="mt-1 w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)] text-sm"
+            value={form.interval_print_count} onChange={e => set('interval_print_count', e.target.value)} />
+        </label>
+        <label className="block text-xs text-[var(--brand-text-secondary)]">
+          Every N grams of filament
+          <input type="number" min="0" step="any" className="mt-1 w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)] text-sm"
+            value={form.interval_filament_g} onChange={e => set('interval_filament_g', e.target.value)} />
+        </label>
         <div>
           <label className="block text-xs text-[var(--brand-text-secondary)] mb-1">Est. Cost</label>
           <input type="number" step="0.01" className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)] text-sm"
             value={form.estimated_cost} onChange={e => set('estimated_cost', e.target.value)} />
         </div>
       </div>
+      {invalidCount && <p role="alert">Enter a whole number of prints from 1 to 2,147,483,647.</p>}
+      {invalidGrams && <p role="alert">Enter a filament weight greater than zero.</p>}
       <div className="flex gap-2 pt-1">
         <button onClick={onCancel} className="bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)] px-4 py-2 rounded-md text-sm hover:bg-[var(--brand-card-border)]">Cancel</button>
-        <button onClick={handleSubmit} disabled={!form.name || saving}
+        <button onClick={handleSubmit} disabled={!form.name || saving || invalidCount || invalidGrams}
           className="bg-[var(--brand-primary)] text-white px-4 py-2 rounded-md text-sm hover:brightness-110 disabled:opacity-40">
           {saving ? 'Saving...' : task ? 'Update Task' : 'Create Task'}
         </button>
@@ -372,6 +392,17 @@ function PrinterCard({ printer, onLogMaintenance }) {
                   {task.interval_days != null && (
                     <span className="text-xs text-[var(--brand-text-muted)]">{task.days_since_service}d / {task.interval_days}d</span>
                   )}
+                  {task.interval_print_count != null && (
+                    <span className="text-xs text-[var(--brand-text-muted)]">
+                      {task.prints_since_service == null ? `Every ${task.interval_print_count} prints · counting starts at the next service` : `${task.prints_since_service} / ${task.interval_print_count} prints`}
+                    </span>
+                  )}
+                  {task.interval_filament_g != null && (
+                    <span className="text-xs text-[var(--brand-text-muted)]">
+                      {task.filament_g_since_service == null ? `Every ${task.interval_filament_g} g of filament · counting starts at the next service` : `${task.filament_g_since_service} / ${task.interval_filament_g} g of filament`}
+                    </span>
+                  )}
+                  {task.due_detail && <span className="text-xs">{STATUS_LABELS[task.status]} · {task.due_detail}</span>}
                   {(task.next_due_print_hours != null || task.next_due_date) && (
                     <PrinterNumber as="span" className="text-xs text-[var(--brand-text-muted)]" title="Next due point from the last service">
                       Next due: {[
@@ -608,8 +639,7 @@ export default function Maintenance() {
                 <tr className="bg-[var(--brand-card-bg)] text-[var(--brand-text-secondary)] text-xs uppercase">
                   <th className="text-left px-4 py-3">Task</th>
                   <th className="text-left px-4 py-3 hidden sm:table-cell">Applies To</th>
-                  <th className="text-right px-4 py-3">Hours</th>
-                  <th className="text-right px-4 py-3">Days</th>
+                  <th className="text-right px-4 py-3">Service interval</th>
                   <th className="text-right px-4 py-3 hidden sm:table-cell">Cost</th>
                   <th className="text-right px-4 py-3 w-20">Actions</th>
                 </tr>
@@ -618,7 +648,7 @@ export default function Maintenance() {
                 {tasks.map(task => (
                   editingTask?.id === task.id ? (
                     <tr key={task.id}>
-                      <td colSpan={6} className="p-2">
+                      <td colSpan={5} className="p-2">
                         <TaskForm printers={statusData} task={task}
                           onSave={data => updateTaskMutation.mutate({ id: task.id, data })}
                           onCancel={() => setEditingTask(null)}
@@ -633,8 +663,12 @@ export default function Maintenance() {
                         {task.description && <div className="text-[var(--brand-text-muted)] text-xs mt-0.5 max-w-xs truncate">{task.description}</div>}
                       </td>
                       <td className="px-4 py-3 text-[var(--brand-text-secondary)] hidden sm:table-cell">{targetLabel(task)}</td>
-                      <td className="px-4 py-3 text-right text-[var(--brand-text-secondary)] font-mono">{task.interval_print_hours ?? '—'}</td>
-                      <td className="px-4 py-3 text-right text-[var(--brand-text-secondary)] font-mono">{task.interval_days ?? '—'}</td>
+                      <td className="px-4 py-3 text-right text-[var(--brand-text-secondary)]">{[
+                        task.interval_print_hours != null && `${task.interval_print_hours} print hours`,
+                        task.interval_days != null && `${task.interval_days} days`,
+                        task.interval_print_count != null && `${task.interval_print_count} prints`,
+                        task.interval_filament_g != null && `${task.interval_filament_g} g of filament`,
+                      ].filter(Boolean).join(' or ') || '—'}</td>
                       <td className="px-4 py-3 text-right text-[var(--brand-text-secondary)] hidden sm:table-cell">{task.estimated_cost != null ? money(task.estimated_cost) : '—'}</td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center gap-1 justify-end">

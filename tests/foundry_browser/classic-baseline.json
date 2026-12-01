@@ -61,7 +61,7 @@
     "frontend/src/pages/analytics/Utilization.tsx": "ee68fbb41410e5414e440dd1b17d047e2e80007bd217e71197e221256bbe968a",
     "frontend/src/pages/archives/Archives.tsx": "560ad45f8a52c556d5475b11b6e3af6adc97f5ee8393bc85b78702458c3b945b",
     "frontend/src/pages/archives/Timelapses.tsx": "0ec983d329a1dbd882806ab7376c21148d5eae57819d3a5f2e5026dd1ad93c69",
-    "frontend/src/pages/dashboard/Dashboard.tsx": "d31dd9e18ea017bdc46268beb4378992102cafe0376bbd7d79d85fceaece7b4b",
+    "frontend/src/pages/dashboard/Dashboard.tsx": "74e2e6113e3e44fe3cdfde3ea5eb3e2360c3f736a865cb35d3a523caae73b023",
     "frontend/src/pages/dashboard/Overlay.tsx": "71eb686443427599a0fc936642817735754e9715c0382b0ec8d07c32bf2fb488",
     "frontend/src/pages/dashboard/TVDashboard.tsx": "d5be2912ee6c8570c39cd623e890752ad8e83e1ea83805cc0af0782ec029bc04",
     "frontend/src/pages/education/EducationWorkbench.tsx": "c4aaa1605fb96000b973bed54f2773339825823660418fd6417622ea2e4b0436",
@@ -79,7 +79,7 @@
     "frontend/src/pages/orders/Products.tsx": "ad060709db4793d7f64f99799687d39652e92263ab66a6b91c308c8523366c7f",
     "frontend/src/pages/printers/CameraDetail.tsx": "eaed3d199583256a468f08cbd80a2328537c8952d5687be1f3b5bf15823933f8",
     "frontend/src/pages/printers/Cameras.tsx": "b421eeb3c173998b13763ebb7e8515c7a64ced9710506dfd503a0ff61d5d4289",
-    "frontend/src/pages/printers/Maintenance.tsx": "a6c738d14e2341abcc02a83c18b24994b410187d0a5f310ac813df096638d884",
+    "frontend/src/pages/printers/Maintenance.tsx": "8f61e985f8bdfdb9ee735660229fa71cbff5be145f42615decc0c6b3717f8b70",
     "frontend/src/pages/printers/PrinterDetail.tsx": "9c1b74f7d8924a25a6991e1d2804fda5d3e08a2b1983f97e156506409c8f1943",
     "frontend/src/pages/printers/Printers.tsx": "bd34b89b3e312c1d80fd0ae14e4be18eb97e4b2d320fc7edb158aad809fa9fe5",
     "frontend/src/pages/vision/Detections.tsx": "4ff158ec4b2c770efa34c02c118764acba304118799d4842850d8040db67b1a8"

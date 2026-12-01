@@ -157,6 +157,19 @@ describe('maintenance task targets', () => {
     renderPage()
     fireEvent.click(await screen.findByText('Task Templates'))
   }
+  it.each(['classic', 'foundry', 'fjord'].flatMap(family => [390, 1280].map(width => ({ family, width }))))(
+    'saves print and filament intervals in $family at $width px', async ({ family, width }) => {
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: width < 640 && q === '(max-width: 639px)',
+        addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+      document.documentElement.dataset.themeFamily = family
+      await openTemplates()
+      fireEvent.click(await screen.findByRole('button', { name: 'Add Task' }))
+      fireEvent.change(screen.getByPlaceholderText('e.g. Nozzle Change'), { target: { value: 'Service' } })
+      fireEvent.change(screen.getByLabelText('Every N prints'), { target: { value: '500' } })
+      fireEvent.change(screen.getByLabelText('Every N grams of filament'), { target: { value: '750.5' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Create Task' }))
+      await waitFor(() => expect(posted[0]).toMatchObject({ interval_print_count: 500, interval_filament_g: 750.5 }))
+    })
   it.each(['Chosen models', 'Chosen printers'])('requires a selection and saves %s', async choice => {
     await openTemplates()
     fireEvent.click(await screen.findByRole('button', { name: 'Add Task' }))
@@ -241,4 +254,13 @@ describe('maintenance task targets', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Update Task' }))
     await waitFor(() => expect(posted[1]).toMatchObject({ applies_to: 'all', applies_to_values: null }))
   })
+})
+
+it('shows the interval that made a task overdue and explains a missing service reading', async () => {
+  const task = { ...status[0].tasks[0], interval_print_count: 500, prints_since_service: 512,
+    interval_filament_g: 1000, filament_g_since_service: null, due_detail: '512 of 500 prints' }
+  transport.mockImplementation(async (url: string) => json(url.endsWith('/status') ? [{ ...status[0], tasks: [task] }] : []))
+  renderPage()
+  expect(await screen.findByText('Overdue · 512 of 500 prints')).toBeVisible()
+  expect(screen.getByText(/1000 g of filament · counting starts at the next service/)).toBeVisible()
 })

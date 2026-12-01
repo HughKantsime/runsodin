@@ -127,6 +127,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.064_mfa_code_attempts",
         "core.schema.migrations.065_mfa_last_totp_step",
         "core.schema.migrations.066_maintenance_task_targets",
+        "core.schema.migrations.067_maintenance_intervals",
         "core.schema.migrations.036_ctec_pilot",
     }
 )

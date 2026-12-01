@@ -273,12 +273,20 @@ def prior_attempt_usage(run, job_id, print_job_id=None) -> Optional[str]:
 
 def _append_evidence(run, key, *, kind, source, claim=None, row=None, reason=None):
     row = row or {}
-    return run('INSERT INTO print_filament_evidence '
+    inserted = run('INSERT INTO print_filament_evidence '
                '(print_job_id,print_birth_nonce,kind,claim,source,usage_id,spool_id,grams,used_at,reason) '
                'VALUES(:pid,:nonce,:kind,:claim,:source,:uid,:spool,:grams,:at,:reason) ON CONFLICT DO NOTHING',
                dict(pid=key[0], nonce=key[1], kind=kind, claim=claim, source=source,
                     uid=row.get('usage_id'), spool=row.get('spool_id'), grams=row.get('grams'),
                     at=row.get('used_at'), reason=reason)).rowcount == 1
+    if inserted and kind == 'usage' and source in ('settlement_counted', 'settlement_accepted', 'backfill'):
+        # A confirmed physical print can establish or correct the printer for
+        # a previously job-only charge. Match the full identity in case its ID was reused.
+        run("UPDATE spool_usage SET charged_printer_id = (SELECT printer_id FROM print_jobs WHERE id=:pid) "
+            "WHERE id=:uid AND spool_id=:spool AND used_at=:at "
+            "AND charged_printer_id IS DISTINCT FROM (SELECT printer_id FROM print_jobs WHERE id=:pid)",
+            dict(pid=key[0], uid=row['usage_id'], spool=row['spool_id'], at=row['used_at']))
+    return inserted
 
 
 def _claimed_elsewhere(run, key, row):
@@ -363,8 +371,11 @@ def _deduct(run, spool_id, grams, *, job_id, print_job_id, notes, allow_unknown_
     run("UPDATE spools SET remaining_weight_g = CASE WHEN remaining_weight_g > :g THEN remaining_weight_g - :g "
         "ELSE 0 END WHERE id = :id AND remaining_weight_g IS NOT NULL", {"g": grams, "id": spool_id})
     at = _now()
-    uid = run("INSERT INTO spool_usage (spool_id, job_id, print_job_id, weight_used_g, used_at, notes) "
-        "VALUES (:spool, :job, :pj, :g, :at, :notes) RETURNING id",
+    # Freeze attribution at charge time. A later job reassignment must not move its grams.
+    uid = run("INSERT INTO spool_usage (spool_id, job_id, print_job_id, weight_used_g, used_at, notes, charged_printer_id) "
+        "VALUES (:spool, :job, :pj, :g, :at, :notes, CASE WHEN CAST(:pj AS INTEGER) IS NOT NULL "
+        "THEN (SELECT printer_id FROM print_jobs WHERE id=:pj) ELSE "
+        "(SELECT printer_id FROM jobs WHERE id=:job) END) RETURNING id",
         {"spool": spool_id, "job": job_id, "pj": print_job_id, "g": grams, "at": at, "notes": notes}).fetchone()[0]
     break_spool_seal(run, spool_id)
     return {"_usage_id": uid, "_used_at": at, "spool_id": spool_id, "grams": grams, "remaining_g": max(0.0, before - grams) if before is not None else None,

@@ -48,6 +48,7 @@ def test_each_deducer_rollback_keeps_stock_and_evidence_atomic(evidence_engine, 
         assert ledger.print_evidence(run, [1])[1][0] == 'final'
         transaction.rollback()
         assert balance(c) == 1000
+        assert c.exec_driver_sql('SELECT total_filament_g FROM printers WHERE id=1').scalar_one() == 0
         assert c.exec_driver_sql('SELECT COUNT(*) FROM spool_usage').scalar_one() == 0
         assert c.exec_driver_sql('SELECT COUNT(*) FROM print_filament_evidence').scalar_one() == 0
 
@@ -104,9 +105,22 @@ def test_spool_hard_delete_keeps_print_final(evidence_engine):
         c.exec_driver_sql('DELETE FROM spools WHERE id=1')
         assert c.exec_driver_sql('SELECT COUNT(*) FROM spool_usage').scalar_one() == 0
         state, rows = ledger.print_evidence(run, [1])[1]
+        assert c.exec_driver_sql('SELECT total_filament_g FROM printers WHERE id=1').scalar_one() == 45
         # The claim row comes first; the usage copy keeps the grams after the spool is gone.
         assert state == 'final' and [(r['kind'], r['grams'], r['live']) for r in rows] == [('closed', None, False), ('usage', 45, False)]
         assert ledger.record_print_usage(run, 1, source='archive', grams_by_spool={2: 40}).state == 'already_deducted'
+
+
+def test_confirming_manual_usage_moves_charge_to_the_physical_printer(evidence_engine):
+    with evidence_engine.begin() as c:
+        run = sqlalchemy_runner(c)
+        c.exec_driver_sql("INSERT INTO printers(id,name) VALUES(2,'Another printer')")
+        c.exec_driver_sql('UPDATE jobs SET printer_id=2 WHERE id=1')
+        ledger.record_manual_usage(run, 1, 40, job_id=1)
+        totals = 'SELECT total_filament_g FROM printers ORDER BY id'
+        assert c.exec_driver_sql(totals).scalars().all() == [0, 40]
+        ledger.close_print(run, 1, source='settlement', reason='recorded_by_hand', counted_usage_ids=[1])
+        assert c.exec_driver_sql(totals).scalars().all() == [40, 0]
 
 
 def test_sqlite_reused_usage_id_does_not_match_or_block(evidence_engine):
