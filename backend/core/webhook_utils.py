@@ -13,6 +13,7 @@ import contextlib
 import contextvars
 import ipaddress
 import os
+import re
 import socket
 import ssl
 import urllib.parse
@@ -579,11 +580,8 @@ def _proc_default_gateways():
 
 
 def own_interface_addresses() -> frozenset:
-    """Every address that reaches this ODIN instance, enumerated now (not cached):
-    the container's/host's interfaces, its hostname's addresses, the default gateway
-    (the Docker host), the configured host IP (ODIN_HOST_IP / system_config host_ip) and
-    a separate go2rtc service's addresses (ODIN_GO2RTC_API_URL)."""
-    addresses = _proc_ipv4_local() | _proc_ipv6_local() | _proc_default_gateways()
+    """Addresses reaching ODIN, including those learned from its network configuration."""
+    addresses = set()
     try:
         for info in _real_getaddrinfo(socket.gethostname(), None):
             addresses.add(info[4][0])
@@ -598,21 +596,31 @@ def own_interface_addresses() -> frozenset:
             probe.close()
     except OSError:
         pass
+    go2rtc_host = _configured_go2rtc_host()
+    if go2rtc_host:
+        try:
+            for info in _real_getaddrinfo(go2rtc_host, None):
+                addresses.add(info[4][0])
+        except (socket.gaierror, OSError, UnicodeError):
+            pass
+    return _local_interface_addresses(addresses)
+
+
+def _configured_go2rtc_host():
+    url = (os.environ.get("ODIN_GO2RTC_API_URL") or "").strip()
+    return urllib.parse.urlsplit(url).hostname if url else None
+
+
+def _local_interface_addresses(additional=()) -> frozenset:
+    """Interface, gateway and configured literal addresses available without probing or DNS."""
+    addresses = _proc_ipv4_local() | _proc_ipv6_local() | _proc_default_gateways()
+    addresses.update(additional)
     configured = os.environ.get("ODIN_HOST_IP")
     if configured:
         addresses.add(configured.strip())
-    # A separate go2rtc service (enterprise compose) is part of ODIN too: its API and
-    # RTSP ports re-serve every printer's stream.
-    go2rtc_url = (os.environ.get("ODIN_GO2RTC_API_URL") or "").strip()
-    if go2rtc_url:
-        from urllib.parse import urlsplit
-        go2rtc_host = urlsplit(go2rtc_url).hostname
-        if go2rtc_host:
-            try:
-                for info in _real_getaddrinfo(go2rtc_host, None):
-                    addresses.add(info[4][0])
-            except (socket.gaierror, OSError, UnicodeError):
-                pass
+    go2rtc_host = _configured_go2rtc_host()
+    if go2rtc_host:
+        addresses.add(go2rtc_host)
     try:
         from core.db_utils import get_db
         with get_db() as conn:
@@ -633,7 +641,7 @@ def own_interface_addresses() -> frozenset:
     return frozenset(normalized)
 
 
-def is_own_service_endpoint(ip, port) -> bool:
+def is_own_service_endpoint(ip, port, *, local_only=False) -> bool:
     """True when (ip, port) is one of ODIN's own service ports on one of its own addresses."""
     if not port or int(port) not in own_service_ports():
         return False
@@ -641,7 +649,7 @@ def is_own_service_endpoint(ip, port) -> bool:
         addr = ipaddress.ip_address(str(ip).split("%", 1)[0])
     except ValueError:
         return True
-    own = own_interface_addresses()
+    own = _local_interface_addresses() if local_only else own_interface_addresses()
     embedded = _embedded_ipv4(addr)
     return addr in own or (embedded is not None and embedded in own)
 
@@ -739,6 +747,24 @@ def _refuse_public_device_addresses_under_itar(ips) -> None:
     for ip in ips:
         if not is_private_destination(str(ip).split("%", 1)[0]):
             raise DeviceDestinationBlocked(ITAR_DEVICE_REFUSAL)
+
+
+def check_stored_device_host(host: str) -> None:
+    """Check a stored authority without DNS. Connections still use device_destination_ips."""
+    from core.itar import _literal_address
+    hostname, port = split_device_host(host)
+    address = _literal_address(hostname)
+    if address is None:
+        try:
+            name = hostname.encode("idna").decode("ascii")
+        except UnicodeError as exc:
+            raise DeviceDestinationBlocked("Invalid host name") from exc
+        if len(name) > 253 or not re.fullmatch(r"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*", name):
+            raise DeviceDestinationBlocked("Invalid host name")
+        return
+    if is_blocked_device_address(address) or is_own_service_endpoint(address, port, local_only=True):
+        raise DeviceDestinationBlocked("Blocked device address")
+    _refuse_public_device_addresses_under_itar([address])
 
 
 def device_destination_ips(host: str, port=None) -> list:

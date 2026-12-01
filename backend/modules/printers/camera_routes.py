@@ -358,10 +358,6 @@ def list_cameras(db: Session = Depends(get_db), current_user: dict = Depends(req
         if url:
             cameras.append({"id": p.id, "name": p.name, "has_camera": True, "display_order": p.display_order or 0, "camera_enabled": bool(p.camera_enabled)})
 
-    # Ensure go2rtc config is synced (no-op if already up to date)
-    if cameras:
-        sync_go2rtc_config(db)
-
     return sorted(cameras, key=lambda x: x.get("display_order", 0))
 
 

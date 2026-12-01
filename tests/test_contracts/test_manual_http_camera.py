@@ -1,5 +1,6 @@
 """Manual camera addresses through printer CRUD and the pinned camera relay."""
 import logging
+import socket
 from io import BytesIO
 from urllib.parse import urlsplit
 
@@ -24,6 +25,73 @@ def configs(monkeypatch, tmp_path):
     written = []
     monkeypatch.setattr(route_utils, "_go2rtc_restart_with_lock", lambda config, **kwargs: written.append(config))
     return written
+
+
+@pytest.mark.parametrize("scheme", ["rtsp", "rtsps", "http", "https"])
+def test_lists_keep_named_cameras_during_dns_outage(cert_app, review_db, configs, resolver, monkeypatch, scheme):
+    from core import webhook_utils
+    from modules.printers import camera_routes, route_utils, routes_integrations, routes_overlay, routes_timelapse_status
+    from modules.vision.routes import detections
+
+    for router in (camera_routes.router, routes_integrations.router, routes_overlay.router,
+                   routes_timelapse_status.router, detections.router):
+        cert_app.app.include_router(router)
+    host = "shop-camera.test"
+    url = f"{scheme}://{host}/live"
+    review_db.execute(text("UPDATE printers SET camera_url=:url, camera_enabled=1, timelapse_enabled=1 WHERE id=302"),
+                      {"url": url})
+    review_db.commit()
+    resolver[host] = ["192.0.2.80"]
+    route_utils.sync_go2rtc_config(review_db)
+    streams = configs[-1]["streams"]
+    assert "printer_302_mjpeg" in streams
+    if scheme in ("rtsp", "rtsps"):
+        assert streams["printer_302"] == f"{scheme}://192.0.2.80/live"
+
+    calls = []
+
+    def unavailable(name, *args, **kwargs):
+        calls.append(name)
+        raise socket.gaierror("synthetic DNS outage")
+
+    monkeypatch.setattr(webhook_utils, "_real_getaddrinfo", unavailable)
+    headers = cert_app.roles["admin"]
+    printers = cert_app.get("/printers", headers=headers)
+    assert printers.status_code == 200
+    row = next(row for row in printers.json() if row["id"] == 302)
+    assert row["camera_source"] == "configured" and row["camera_url"] == url
+    cameras = cert_app.get("/cameras", headers=headers)
+    assert cameras.status_code == 200
+    assert any(row["id"] == 302 and row["has_camera"] for row in cameras.json())
+    assert cert_app.get("/cameras/302/stream", headers=headers).json()["stream_name"] == "printer_302"
+    assert cert_app.get("/overlay/302").json()["camera_url"] == "/api/overlay/302/camera"
+    status = cert_app.get("/printers/302/timelapse-status", headers=headers).json()
+    assert status["enabled"] and status["last_error"] != routes_timelapse_status.MSG_NO_CAMERA
+    health = cert_app.get("/integrations/home-assistant/status", headers=headers).json()
+    assert any(p["id"] == 302 and p["camera_available"] for p in health["printers"])
+    vision = cert_app.get("/vision/printers", headers=headers).json()
+    assert {"printer_id": 302, "camera_source": "configured"} in vision
+    assert calls == []
+    assert len(configs) == 1  # Listing cameras preserves the already pinned stream.
+    if scheme in ("rtsp", "rtsps"):
+        route_utils.sync_go2rtc_config(review_db)
+        assert host in calls
+        assert "printer_302" not in configs[-1]["streams"]  # No validated IP for a new pin.
+
+
+def test_read_literal_camera_policy_without_network(configs, monkeypatch):
+    from core import webhook_utils
+    from modules.printers.camera_urls import usable_stored_camera_url
+
+    monkeypatch.setenv("ODIN_GO2RTC_API_URL", "http://192.0.2.45:1984")
+    monkeypatch.setenv("ODIN_GO2RTC_PORT", "554")
+    monkeypatch.setattr(webhook_utils, "_real_getaddrinfo", lambda *a, **kw: pytest.fail("unexpected DNS"))
+    monkeypatch.setattr(socket, "socket", lambda *a, **kw: pytest.fail("unexpected socket"))
+    for host, allowed in (("192.0.2.80:1984", True), ("192.0.2.200:1984", False),
+                          ("192.0.2.45:8554", False), ("192.0.2.200", False),
+                          ("127.1", False), ("[fe80::1]", False), ("bad host", False)):
+        url = f"rtsp://{host}/live"
+        assert usable_stored_camera_url(302, "moonraker", url) == (url if allowed else None)
 
 
 def test_manual_camera_create_and_edit_feed_the_same_relay(cert_client, review_db, configs):

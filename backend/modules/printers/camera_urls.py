@@ -24,12 +24,13 @@ def _check_http_camera_characters(url: str) -> None:
             "Remove spaces, control characters and special characters from the HTTP camera address."))
 
 
-def _validate_camera_url(url: str, *, allow_http: bool = False) -> str:
-    """Validate a manual camera address before storage and relay configuration."""
+def _validate_camera_url(url: str, *, allow_http: bool = False, resolve: bool = True) -> str:
+    """Validate the address. Reads defer name resolution to the connection boundary."""
     if not url:
         return url
 
     import urllib.parse
+    from core.webhook_utils import DeviceDestinationBlocked, check_stored_device_host
     from modules.printers.route_utils import _check_ssrf_blocklist
     stripped = url.strip()
     scheme, separator, rest = stripped.partition("://")
@@ -65,10 +66,16 @@ def _validate_camera_url(url: str, *, allow_http: bool = False) -> str:
         raise HTTPException(status_code=400, detail="Camera URL is malformed")
     if not host:
         raise HTTPException(status_code=400, detail="Camera URL has no host")
+    if not resolve and port is None:
+        port = _DEFAULT_PORTS[scheme]
     try:
         # With the port: ODIN's own service ports on its own addresses are refused.
-        _check_ssrf_blocklist((f"[{host}]" if ":" in host else host) + (f":{port}" if port else ""))
-    except HTTPException:
+        authority = (f"[{host}]" if ":" in host else host) + (f":{port}" if port else "")
+        if resolve:
+            _check_ssrf_blocklist(authority)
+        else:
+            check_stored_device_host(authority)
+    except (HTTPException, DeviceDestinationBlocked):
         raise HTTPException(status_code=400, detail="Camera URL points to a blocked host")
 
     return sanitized
@@ -89,13 +96,14 @@ _warned_camera_ids = {}
 
 
 def usable_stored_camera_url(printer_id, api_type, stored):
-    """Resolve one stored source under the current policy every time it is used."""
+    """Return a usable stored source without querying DNS or probing the camera."""
     try:
         if crypto.is_encrypted(stored):
             key = crypto.get_fernet()
             stored = key.decrypt(stored.encode()).decode() if key else None
         if isinstance(stored, str) and stored:
-            return _validate_camera_url(stored, allow_http=not matches_protocol_target(api_type, "bambu"))
+            return _validate_camera_url(stored, allow_http=not matches_protocol_target(api_type, "bambu"),
+                                        resolve=False)
     except (InvalidToken, UnicodeError, HTTPException):
         pass
     # Only the first reader logs. Never retain addresses or cache validation results.
