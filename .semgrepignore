@@ -101,3 +101,6 @@ testsuite/
 /backend/core/schema/preserved062/overlay/
 # Frozen released 2.7.0 sources, manifest-pinned by preserved065/integrity.py.
 /backend/core/schema/preserved065/overlay/
+
+# Frozen released 2.9.0 sources, manifest-pinned by preserved066/integrity.py.
+/backend/core/schema/preserved066/overlay/
