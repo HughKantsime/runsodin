@@ -10,7 +10,7 @@ from sqlalchemy import String, and_, cast, column, exists, func, or_, select, ta
 from core.base import AlertSeverity, AlertType
 from core.db_compat import as_utc_datetime
 from core.printer_maintenance import maintenance_key
-from core.printer_presence import heartbeat_time, is_online
+from core.printer_presence import heartbeat_time, is_online, last_online_key
 from core.system_config_values import write_config_text
 from modules.notifications import alert_dispatcher
 from modules.notifications.alert_policy import offline_outage
@@ -31,6 +31,7 @@ def printer_facts(db):
     scheduled = table("jobs", *(column(name) for name in ("printer_id", "actual_start", "actual_end", "status"))).c
     jobs = table("print_jobs", *(column(name) for name in ("printer_id", "started_at", "ended_at", "status")))
     config = table("system_config", column("key"), column("value"))
+    online = config.alias("online_heartbeat")
     p, j = printers.c, jobs.c
 
     def instant(value):
@@ -43,9 +44,11 @@ def printer_facts(db):
     manual_print = exists().where(scheduled.printer_id == p.id, instant(scheduled.actual_start) <= seen, or_(
         instant(scheduled.actual_end) > seen, and_(scheduled.actual_end.is_(None), cast(scheduled.status, String) == "printing")))
     return db.execute(select(p.id, p.is_active, p.last_seen, p.gcode_state,
+                             online.c.value.label("last_online"),
                              config.c.key.label("maintenance_key"), config.c.value.label("maintenance"),
                              or_(printing, manual_print).label("printing"))
-                      .select_from(printers.outerjoin(config, config.c.key == maintenance_key("") + cast(p.id, String)))
+                      .select_from(printers.outerjoin(config, config.c.key == maintenance_key("") + cast(p.id, String))
+                                   .outerjoin(online, online.c.key == last_online_key(cast(p.id, String))))
                       .where(p.last_seen.is_not(None))).mappings()
 
 
@@ -76,7 +79,7 @@ def check(session_factory, *, uptime_seconds, now=None):
                     continue
                 prior = previous.get(key, {})
                 offline = not is_online(row["gcode_state"], seen, now)
-                outage = offline_outage(prior, seen, row["gcode_state"], now) if offline else {}
+                outage = offline_outage(prior, seen, row["gcode_state"], now, row["last_online"]) if offline else {}
                 held = maintenance_hold(row["maintenance"]) if row["maintenance_key"] else False
                 if held is None:
                     outage["invalid_maintenance"] = True
@@ -103,9 +106,12 @@ def check(session_factory, *, uptime_seconds, now=None):
         for plan in plans:
             try:
                 alert_dispatcher.deliver_staged_alert(db, plan)
-            except Exception:
+            except Exception as exc:
                 db.rollback()
-                log.warning("Offline alert delivery failed for printer %s", plan.printer_id)
+                # Provider exceptions can include recipient details in their message or cause.
+                safe_error = RuntimeError(type(exc).__name__)
+                log.warning("Offline alert delivery failed for printer %s", plan.printer_id,
+                            exc_info=(RuntimeError, safe_error, exc.__traceback__))
     return len(plans)
 
 

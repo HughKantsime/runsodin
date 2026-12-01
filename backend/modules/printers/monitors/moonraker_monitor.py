@@ -24,6 +24,7 @@ if __name__ == "__main__":
     from core.supervised_log import setup_logging
     setup_logging()
 
+from core.printer_presence import record_online_heartbeat
 from core.base import AlertType, AlertSeverity
 from core.base import slot_filament_value
 
@@ -403,6 +404,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
                     {"bed_t": bed_t, "bed_tt": bed_tt, "noz_t": noz_t, "noz_tt": noz_tt,
                      "gstate": gstate, "stage": stage, "fan_speed": fan_speed_val,
                      "noz_dia": noz_dia, "pid": self.printer_id})
+                record_online_heartbeat(conn, self.printer_id)
 
                 # ---- Timeseries telemetry (60s inserts during prints) ----
                 if gstate in ('RUNNING', 'PRINTING', 'PAUSE', 'PAUSED') and now - self._last_telemetry_insert >= TELEMETRY_INSERT_INTERVAL:

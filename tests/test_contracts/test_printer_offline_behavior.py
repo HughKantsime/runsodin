@@ -221,14 +221,18 @@ def test_actual_valid_status_restores_offline_before_normal_heartbeat_throttle(o
     client,issue=token_client;client.app.include_router(routes_crud.router)
     headers=issue(['read:printers'])
     assert client.get('/printers/199',headers=headers).json()['gcode_state']=='OFFLINE'
+    from core.printer_presence import last_online_key
+    watermark = text("SELECT value FROM system_config WHERE key=:key").bindparams(key=last_online_key("199"))
     if refuse_commit:
         monitor._process_status(status)
         assert state(offline_store)[0]=='OFFLINE'
+        assert offline_store.execute(watermark).scalar_one_or_none() is None
         assert monitor._marked_offline is True and monitor._last_heartbeat==2000
         assert reported==[]
         assert 'synthetic-private-recovery-commit-detail' not in caplog.text
     monitor._process_status(status)
     assert state(offline_store)[0]!='OFFLINE'
+    assert offline_store.execute(watermark).scalar_one() is not None
     assert monitor._marked_offline is False and monitor._last_heartbeat==2001
     response=client.get('/printers/199',headers=headers)
     assert response.status_code==200 and response.json()['gcode_state']!='OFFLINE'

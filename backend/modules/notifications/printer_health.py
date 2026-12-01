@@ -12,6 +12,7 @@ from typing import Optional
 # Resolved at call time: never a stale get_db bound at import.
 from core.db_live import live_get_db as get_db
 from core.db_compat import sql
+from core.printer_presence import record_online_heartbeat
 
 log = logging.getLogger("printer_events")
 
@@ -69,6 +70,7 @@ def update_telemetry(
                 f"UPDATE printers SET {', '.join(updates)} WHERE id = ?",
                 params
             )
+            record_online_heartbeat(conn, printer_id)
             conn.commit()
     except Exception as e:
         log.error(f"Failed to update telemetry for printer {printer_id}: {e}")
@@ -83,6 +85,7 @@ def mark_online(printer_id: int):
                 f"UPDATE printers SET last_seen = {sql.now()} WHERE id = ?",
                 (printer_id,)
             )
+            record_online_heartbeat(conn, printer_id)
             conn.commit()
     except Exception as e:
         log.error(f"Failed to mark printer {printer_id} online: {e}")

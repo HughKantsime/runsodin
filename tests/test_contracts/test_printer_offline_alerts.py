@@ -215,6 +215,42 @@ def test_heater_only_polls_do_not_rearm_an_explicit_disconnect(farm, monkeypatch
     assert "10:05 UTC" in alerts(farm)[0]["message"]
 
 
+def test_reconnect_and_disconnect_between_checks_starts_new_grace(farm, monkeypatch):
+    from modules.printers.adapters.moonraker import MoonrakerStatus
+    from modules.printers.monitors import moonraker_monitor
+    from modules.printers.parsing.moonraker import parse_status
+
+    add_printer(farm, 1, "North")
+    seen(farm, state="OFFLINE")
+    assert check(farm, 600) == 1
+    monitor = moonraker_monitor.MoonrakerMonitor(1, "North", "unused")
+    monkeypatch.setattr(moonraker_monitor, "engine", farm.engine)
+    monkeypatch.setattr(moonraker_monitor, "sql", SimpleNamespace(now=lambda: "'" + stamp(10.25) + "'"))
+    monkeypatch.setattr(moonraker_monitor, "ws_push", lambda *_: None)
+    monkeypatch.setattr(moonraker_monitor, "mqtt_republish", None)
+    status = MoonrakerStatus(**parse_status({"print_stats": {"state": "standby"}}))
+    monitor._prev_state = status.internal_state
+    monitor._process_status(status)
+    assert tuple(execute(farm, "SELECT last_seen,gcode_state FROM printers WHERE id=1").one()) == (stamp(10.25), "STANDBY")
+    monitor._persist_offline()
+    assert check(farm, 630) == check(farm, 929) == 0
+    assert check(farm, 930) == 1
+    assert check(farm, 960) == 0
+    assert len(farm.delivered) == 2
+
+
+def test_delete_printer_clears_its_online_heartbeat(farm):
+    from core.printer_presence import last_online_key, record_online_heartbeat
+    from modules.printers.models import Printer
+
+    add_printer(farm, 1, "North")
+    seen(farm)
+    with farm.factory.begin() as db:
+        record_online_heartbeat(db, 1)
+        db.delete(db.get(Printer, 1))
+    assert execute(farm, "SELECT value FROM system_config WHERE key=:key", key=last_online_key("1")).first() is None
+
+
 def test_manually_started_job_at_last_contact(farm):
     for printer, start in ((1, -1), (2, 1)):
         add_printer(farm, printer, str(printer))
@@ -240,19 +276,25 @@ def test_invalid_maintenance_does_not_block_the_fleet(farm, caplog, value):
     assert len(warnings) == 1 and "1" in warnings[0].getMessage()
 
 
-def test_committed_deliveries_continue_after_one_failure(farm, monkeypatch):
+def test_committed_deliveries_continue_after_one_failure(farm, monkeypatch, caplog):
     for printer in (1, 2):
         add_printer(farm, printer, str(printer))
         seen(farm, printer)
 
+    provider_detail = "operator@example.invalid fake-token message body"
+
     def fail_first(db, plan):
         farm.delivered.append(plan.printer_id)
         if len(farm.delivered) == 1:
-            raise RuntimeError("delivery failed")
+            raise RuntimeError(provider_detail)
 
     monkeypatch.setattr(alert_dispatcher, "deliver_staged_alert", fail_first)
     assert check(farm, 600) == 2
     assert set(farm.delivered) == {1, 2}
+    failure, = [r for r in caplog.records if r.name == offline_alerts.log.name]
+    assert failure.getMessage() == f"Offline alert delivery failed for printer {farm.delivered[0]}"
+    assert failure.exc_info and failure.exc_info[2]
+    assert "RuntimeError" in caplog.text and provider_detail not in caplog.text
     assert check(farm, 630) == 0
 
 

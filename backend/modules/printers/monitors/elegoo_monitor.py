@@ -32,6 +32,7 @@ from datetime import datetime, timezone
 from sqlalchemy import text
 
 # Resolved at use time: never a stale engine bound at import.
+from core.printer_presence import record_online_heartbeat
 from core.db import live_engine as engine
 from core.db_compat import sql
 
@@ -291,6 +292,7 @@ class ElegooMonitorThread(threading.Thread):
                         {"bed_t": bed_t, "bed_tt": bed_tt, "noz_t": noz_t, "noz_tt": noz_tt,
                          "gstate": gstate, "stage": stage, "fan_speed": fan_speed_val, "pid": self.printer_id}
                     )
+                    record_online_heartbeat(conn, self.printer_id)
 
                     # ---- Timeseries Telemetry Capture ----
                     # Record temps + fan speed every 60s during active prints

@@ -13,6 +13,11 @@ from tests.test_contracts.test_education_classes_migration import pg_engine
 migration = import_module("core.schema.migrations.067_printer_offline_alert")
 
 
+def test_pinned_enum_matches_model():
+    from core.base import AlertType
+    assert migration.CURRENT == tuple(item.value for item in AlertType)
+
+
 def test_sqlite_ledger_restart_and_upgrade(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'farm.db'}")
     first = bootstrap_database(engine)

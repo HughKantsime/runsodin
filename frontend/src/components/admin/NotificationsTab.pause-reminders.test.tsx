@@ -110,6 +110,7 @@ it.each([390, 1440])('shows an organization administrator the saved offline dela
   const delay = await screen.findByRole('spinbutton', { name: 'Offline alert delay (minutes)' })
   await waitFor(() => expect(delay).toHaveValue(5))
   expect(delay).toHaveAttribute('readonly')
+  expect(delay).toHaveAccessibleDescription('Only a platform administrator can change this.')
   expect(screen.getByText('Only a platform administrator can change this.')).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Save offline alert delay' })).toBeNull()
 })

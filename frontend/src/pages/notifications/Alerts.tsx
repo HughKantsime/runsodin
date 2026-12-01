@@ -5,7 +5,8 @@ import CompletionSummary from '../../components/jobs/CompletionSummary'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { WifiOff, Bell, Check, X, Trash2, ExternalLink, CheckCircle, XCircle, AlertOctagon, AlertTriangle, Info, Mail } from 'lucide-react'
+import { alertTypeIcons } from '../../components/notifications/alertTypeIcons'
+import { Bell, Check, X, Trash2, ExternalLink, CheckCircle, XCircle, AlertOctagon, AlertTriangle, Info, Mail } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { alerts as alertsApi, approveJob, rejectJob, fetchAPI, printers as printersApi } from '../../api'
 import { getCurrentUser } from '../../permissions'
@@ -509,7 +510,7 @@ export default function Alerts() {
           groupAlerts(alerts).map(group => {
             if (group.alerts.length > 1) {
               const groupSev = SEVERITY_STYLES[group.newest.severity] || SEVERITY_STYLES.info
-              const GroupIcon = group.newest.alert_type === 'printer_offline' ? WifiOff : SEVERITY_ICONS[group.newest.severity] || Info
+              const GroupIcon = alertTypeIcons[group.newest.alert_type] || SEVERITY_ICONS[group.newest.severity] || Info
               return (
                 <AlertGroupRow
                   key={group.newest.id}
@@ -540,7 +541,7 @@ export default function Alerts() {
                 <div className="p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex gap-3 min-w-0 flex-1">
-                      {(() => { const SevIcon = alert.alert_type === 'printer_offline' ? WifiOff : SEVERITY_ICONS[alert.severity] || Info; return <SevIcon size={18} className={`shrink-0 ${SEVERITY_ICON_COLORS[alert.severity] || 'text-green-500'}`} /> })()}
+                      {(() => { const SevIcon = alertTypeIcons[alert.alert_type] || SEVERITY_ICONS[alert.severity] || Info; return <SevIcon size={18} className={`shrink-0 ${SEVERITY_ICON_COLORS[alert.severity] || 'text-green-500'}`} /> })()}
                       <div className="min-w-0 flex-1">
                         <AlertTitle title={alert.title} />
                         {alert.metadata_json?.summary && <CompletionSummary summary={alert.metadata_json.summary} />}

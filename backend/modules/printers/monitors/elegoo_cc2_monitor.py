@@ -9,6 +9,7 @@ import time
 from sqlalchemy import text
 
 from core import crypto
+from core.printer_presence import record_online_heartbeat
 from core.base import slot_filament_value
 from core.db import live_engine as engine
 from core.license_monitor import connection_fingerprint, monitor_loop
@@ -144,6 +145,7 @@ class Monitor(threading.Thread):
             conn.execute(text('UPDATE printers SET gcode_state=:state, print_stage=:stage,last_seen=CURRENT_TIMESTAMP,'
                               'bed_temp=:bed_temp,bed_target_temp=:bed_target,nozzle_temp=:nozzle_temp,'
                               'nozzle_target_temp=:nozzle_target,hms_errors=:faults WHERE id=:printer_id'), reading)
+            record_online_heartbeat(conn, self.pid)
             if sample:
                 conn.execute(text('INSERT INTO printer_telemetry (printer_id,bed_temp,bed_target,nozzle_temp,nozzle_target) '
                                   'VALUES (:printer_id,:bed_temp,:bed_target,:nozzle_temp,:nozzle_target)'), reading)

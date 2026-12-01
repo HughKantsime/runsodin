@@ -1,8 +1,12 @@
-import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,expect,test,vi} from 'vitest'
 import {MemoryRouter} from 'react-router-dom'
 import AlertBell from './AlertBell'
 import {alerts} from '../../api'
+vi.mock('./alertTypeIcons', async importOriginal => {
+  const original = await importOriginal<typeof import('./alertTypeIcons')>()
+  return { alertTypeIcons: { ...original.alertTypeIcons, print_failed: () => <svg data-testid="shared-icon" /> } }
+})
 vi.mock('../../api',()=>({alerts:{unreadCount:vi.fn(),list:vi.fn(),markRead:vi.fn(),markAllRead:vi.fn()}}))
 afterEach(()=>{cleanup();vi.clearAllMocks()})
 test('confirmed alert change refreshes badge and unmount removes listener',async()=>{
@@ -30,4 +34,14 @@ test('shows the offline type icon in the dropdown', async () => {
   fireEvent.click(await screen.findByRole('button', {name: 'Notifications, 1 unread'}))
   const row = await screen.findByRole('button', {name: /North stopped reporting/})
   expect(row.querySelector('.lucide-wifi-off')).toBeInTheDocument()
+})
+
+test('uses the shared type icon when one is configured', async () => {
+  vi.mocked(alerts.unreadCount).mockResolvedValue({unread_count: 1})
+  vi.mocked(alerts.list).mockResolvedValue([{ id: 2, alert_type: 'print_failed', severity: 'critical',
+    title: 'Failed print', created_at: new Date().toISOString() }] as any)
+  render(<MemoryRouter><AlertBell /></MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button', {name: 'Notifications, 1 unread'}))
+  const row = await screen.findByRole('button', {name: /Failed print/})
+  expect(within(row).getByTestId('shared-icon')).toBeInTheDocument()
 })

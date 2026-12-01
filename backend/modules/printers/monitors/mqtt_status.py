@@ -2,6 +2,7 @@
 
 from time import monotonic
 
+from core.printer_presence import record_online_heartbeat
 from core.hms_state import is_notice
 from core.monitor_observations import fresh_report
 from core.printer_identity_audit import observe_printer_identity
@@ -405,6 +406,7 @@ def handle_status(self, status, generation, runtime):
                         " nozzle_type=?,fan_speed=COALESCE(?,fan_speed) WHERE id=?",
                         (bed_t, bed_tt, noz_t, noz_tt, gstate, stage,
                          noz_type, fan_speed_val, self.printer_id))
+                    record_online_heartbeat(conn, self.printer_id)
                     if noz_dia is not None:
                         observe_printer_identity(conn, self.printer_id, "nozzle_diameter", noz_dia)
                     from modules.printers.monitors.light_state import persist_light_observation
