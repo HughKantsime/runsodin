@@ -116,8 +116,9 @@ def discover_camera(printer_id: int, rtsp_url: str):
     """
     try:
         from core import crypto
+        from modules.printers.camera_urls import _validate_camera_url
         from modules.printers.route_utils import (
-            _check_ssrf_blocklist, _CAMERA_DIRECTIVE_RE as _CAMERA_SHELL_METACHAR_RE,
+            _CAMERA_DIRECTIVE_RE as _CAMERA_SHELL_METACHAR_RE,
             sync_go2rtc_config_raw,
         )
         from urllib.parse import urlsplit
@@ -143,8 +144,6 @@ def discover_camera(printer_id: int, rtsp_url: str):
                     return
                 source = urlsplit(rtsp_url)
                 host = source.hostname
-                # Accessing port validates malformed/out-of-range authorities.
-                port = source.port
                 configured = urlsplit("//" + (configured_host or ""))
                 configured_port = configured.port
                 if (source.scheme not in {"http", "https", "rtsp", "rtsps"} or not host
@@ -152,7 +151,7 @@ def discover_camera(printer_id: int, rtsp_url: str):
                         or source.fragment or "#" in rtsp_url
                         or host.lower().rstrip(".") != (configured.hostname or "").lower().rstrip(".")):
                     return
-                _check_ssrf_blocklist(host)
+                _validate_camera_url(rtsp_url, allow_http=True)
                 encrypted = crypto.encrypt(rtsp_url)
                 cur.execute(
                     "UPDATE printers SET camera_url = ? WHERE id = ? "

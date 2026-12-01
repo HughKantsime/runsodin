@@ -27,3 +27,13 @@ def test_setup_normalizes_printer_type_before_saving_and_checking_credentials(re
         setup_create_printer(SetupPrinterRequest(name="Another printer", api_type=" Anycubic_LAN ", api_key="test"),
                              {}, review_db)
     assert refusal.value.status_code == 400
+
+
+def test_setup_cannot_set_a_camera_address(review_db, signed_license):
+    signed_license(max_printers=10)
+    request = SetupPrinterRequest.model_validate({
+        "name": "Setup Bambu", "api_type": "bambu", "camera_url": "http://192.0.2.80/stream",
+    })
+    created = setup_create_printer(request, {}, review_db)
+    printer = review_db.get(Printer, created["id"])
+    assert printer.api_type == "bambu" and printer.camera_url is None

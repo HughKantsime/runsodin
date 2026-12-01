@@ -1,6 +1,8 @@
 """Offline PostgreSQL restore orchestration and recovery."""
 from __future__ import annotations
 
+from modules.system.backup_service import RESTORED_CAMERAS, validate_restored_cameras
+
 def apply_pending_postgres_restore(
     target_url: str,
     maintenance_url: str,
@@ -195,11 +197,13 @@ def apply_pending_postgres_restore(
                                 )
                                 try:
                                     service.bootstrap_database(bootstrap_engine)
+                                    service.validate_live_postgres_objects(
+                                        target_url, password_file=password_file
+                                    )
+                                    with bootstrap_engine.connect() as connection:
+                                        validate_restored_cameras(connection.execute(service.text(RESTORED_CAMERAS)))
                                 finally:
                                     bootstrap_engine.dispose()
-                                service.validate_live_postgres_objects(
-                                    target_url, password_file=password_file
-                                )
                                 service._insert_postgres_restore_audit(
                                     target_url,
                                     password_file,

@@ -142,3 +142,12 @@ def test_discovery_matching_blocked_configured_host_is_rejected(discovery_store)
     discover_camera(199, 'http://169.254.169.254/video')
     assert store.execute(text('SELECT camera_url FROM printers WHERE id=199')).scalar_one() is None
     assert not configs
+
+
+def test_discovery_checks_own_service_port_before_storage(discovery_store, monkeypatch):
+    from modules.notifications.printer_health import discover_camera
+    store, configs = discovery_store
+    monkeypatch.setenv("ODIN_HOST_IP", "192.168.50.20")
+    discover_camera(199, "http://192.168.50.20:1984/stream")
+    assert store.execute(text("SELECT camera_url FROM printers WHERE id=199")).scalar_one() is None
+    assert not configs

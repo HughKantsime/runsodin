@@ -588,6 +588,26 @@ class TestCameraURLValidation:
         assert r.status_code == 400, \
             f"Loopback camera URL not rejected! Got {r.status_code} — SSRF via camera URL"
 
+    @pytest.mark.parametrize("url,expected", [
+        ("http://127.0.0.1/stream", 400),
+        ("http://192.0.2.80/webcam/?action=stream", 201),
+    ])
+    def test_moonraker_http_camera_destination(self, admin_token, url, expected):
+        headers = _headers(admin_token)
+        printers = f"{BASE_URL}/api/printers"
+        response = requests.post(printers, headers=headers, timeout=10, json={
+            "name": f"Camera test {uuid.uuid4().hex}", "api_type": "moonraker", "camera_url": url,
+        })
+        try:
+            assert response.status_code == expected
+            if expected == 201:
+                assert response.json()["camera_url"] == url
+            else:
+                assert response.json()["detail"] == "Camera URL points to a blocked host"
+        finally:
+            if response.status_code == 201:
+                requests.delete(f"{printers}/{response.json()['id']}", headers=headers, timeout=10).raise_for_status()
+
 
 # ---------------------------------------------------------------------------
 # G9: API Key Not Leaked in Responses (v1.3.57)

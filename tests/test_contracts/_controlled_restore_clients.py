@@ -43,6 +43,8 @@ def install(monkeypatch, backup):
 
         def execute(self, statement, params=None):
             sql = str(statement)
+            if sql.startswith("SELECT id, api_type, camera_url FROM printers"):
+                return state.get("cameras", [])
             if 'SELECT n.nspname,c.relname' in sql:
                 return Result(('public', 'jobs_id_seq'))
             if sql == 'SELECT COALESCE(max(id),0) FROM public.jobs':

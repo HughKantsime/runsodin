@@ -44,7 +44,7 @@ it.each([
  expect(submit.mock.calls[0][0]).not.toHaveProperty('camera_url')
  expect(submit.mock.calls[0][0]).not.toHaveProperty('camera_enabled')
 })
-it.each(['', 'http://192.0.2.2/snapshot'])('saves an explicit camera replacement or removal %s', value => {
+it.each(['', 'http://192.0.2.2/webcam/?action=stream'])('saves an explicit camera replacement or removal %s', value => {
  const submit = modal({ api_type: 'moonraker', model: 'Voron', camera_url: 'rtsp://synthetic:***@192.0.2.1/live' })
  fireEvent.change(screen.getByPlaceholderText('e.g. rtsp://192.168.1.50/live'), { target: { value } })
  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))

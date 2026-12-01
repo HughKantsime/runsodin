@@ -1,11 +1,12 @@
 """Camera URL validation, derivation, and credential masking."""
 import logging
 import re
-from urllib.parse import quote as urlquote
+from urllib.parse import quote as urlquote, urlsplit
 from fastapi import HTTPException
 import core.crypto as crypto
 from modules.printers.bambu_chamber_camera import SOURCE as CHAMBER_CAMERA_SOURCE, chamber_source
 from modules.printers.printer_models import BAMBU_RTSPS_CAMERA_MODELS, bambu_model_name
+from modules.printers.support_levels import matches_protocol_target
 log = logging.getLogger("odin.api")
 
 # '&' is a query-string separator (cameras take ?user=&password=); the URL is only ever
@@ -73,7 +74,7 @@ def _validate_camera_url(url: str, *, allow_http: bool = False) -> str:
 
 
 def camera_url_for_storage(url: str, api_type: str | None) -> str:
-    url = _validate_camera_url(url, allow_http=api_type != "bambu")
+    url = _validate_camera_url(url, allow_http=not matches_protocol_target(api_type, "bambu"))
     if url.startswith(("http://", "https://")) or camera_url_has_credentials(url):
         return crypto.encrypt(url)
     return url
@@ -214,8 +215,8 @@ def resolve_masked_camera_url(incoming, stored):
     Returns the plaintext URL to save, or None when the client sent back
     exactly the masked form of the stored URL (nothing changed). Stored
     credentials (userinfo and credential query values) are carried over only to
-    the same scheme, host and port (default ports are equivalent; a path or
-    other parameter change is allowed); pointing a masked URL at another
+    the same scheme, host and port (default ports are equivalent). HTTP
+    credentials are also bound to the path and query. Pointing a masked URL at another
     endpoint, or masking a value with no stored counterpart, is a 400 that
     requires the full credentialed URL.
     """
@@ -228,7 +229,8 @@ def resolve_masked_camera_url(incoming, stored):
     if not plain or crypto.is_encrypted(plain):
         raise HTTPException(status_code=400, detail="Camera URL credentials are masked; enter the full URL")
     plain = plain.strip()
-    if incoming == sanitize_camera_url(plain):
+    masked = sanitize_camera_url(plain)
+    if incoming == masked:
         return None
     prefix, userinfo, rest = split_url_userinfo(incoming)
     stored_prefix, stored_userinfo, stored_rest = split_url_userinfo(plain)
@@ -240,6 +242,9 @@ def resolve_masked_camera_url(incoming, stored):
     if target is None or target != _url_endpoint(stored_prefix + stored_rest):
         raise HTTPException(status_code=400,
                             detail="Camera URL endpoint changed; enter the full URL including credentials")
+    # One HTTP origin can route different request targets to different services.
+    if target[0] in ("http", "https") and urlsplit(incoming)[2:] != urlsplit(masked)[2:]:
+        raise HTTPException(status_code=400, detail="Camera address changed; enter the full URL including credentials")
     resolved = incoming
     if userinfo == CAMERA_CREDENTIAL_MASK:
         if stored_userinfo is None:
