@@ -10,7 +10,7 @@ from sqlalchemy import String, and_, cast, column, exists, func, or_, select, ta
 from core.base import AlertSeverity, AlertType
 from core.db_compat import as_utc_datetime
 from core.printer_maintenance import maintenance_key
-from core.printer_presence import heartbeat_time, is_online, last_online_key
+from core.printer_presence import OFFLINE_STATE_KEY, heartbeat_time, is_online, last_online_key
 from core.system_config_values import write_config_text
 from modules.notifications import alert_dispatcher
 from modules.notifications.alert_policy import offline_outage
@@ -18,7 +18,7 @@ from modules.notifications.pause_reminder_settings import read_json
 from modules.system.services import periodic_alert_lock
 
 log = logging.getLogger("odin.offline_alerts")
-STATE_KEY = "printer_offline_alert_state"
+STATE_KEY = OFFLINE_STATE_KEY
 SETTINGS_KEY = "printer_offline_alert_settings"
 
 

@@ -5,6 +5,7 @@ from core.db_compat import as_utc_datetime
 from core.dispatch_observation_executor import TransactionView
 
 ONLINE_SECONDS = 90
+OFFLINE_STATE_KEY = "printer_offline_alert_state"
 
 
 def heartbeat_time(last_seen):
@@ -27,14 +28,31 @@ def last_online_key(printer_id_text):
 
 
 def record_online_heartbeat(connection, printer_id):
-    """Capture the last online heartbeat in the same transaction as the printer update."""
+    """Record the first heartbeat and the first recovery from each observed outage."""
     db = TransactionView(connection)
-    # Both expressions store a JSON string in system_config.value. Read the
-    # resulting state so a partial poll that leaves OFFLINE intact is ignored.
-    stamp = "to_json(last_seen)" if db.dialect.name == "postgresql" else "json_quote(last_seen)"
+    # The checker remembers the marker it saw while offline. Once a recovery
+    # replaces that marker, later heartbeats can skip the write.
+    if db.dialect.name == "postgresql":
+        stamp = "to_json(last_seen)"
+        # write_config_text stores the outage document as a JSON string here.
+        observed = """(CASE WHEN (outage.value #>> '{}') IS JSON OBJECT
+                            THEN CAST(outage.value #>> '{}' AS json) END)
+                      -> CAST(:printer AS text) ->> 'last_online'"""
+        marker = "marker.value #>> '{}'"
+    else:
+        stamp = "json_quote(last_seen)"
+        observed = """json_extract(CASE WHEN json_valid(outage.value) THEN outage.value END,
+                                   '$."' || :printer || '".last_online')"""
+        marker = "marker.value"
     db.execute(text(f"""
         INSERT INTO system_config (key, value)
         SELECT :key, {stamp} FROM printers
+        LEFT JOIN system_config AS marker ON marker.key=:key
         WHERE id=:id AND last_seen IS NOT NULL AND UPPER(TRIM(COALESCE(gcode_state,''))) <> 'OFFLINE'
+          AND (marker.key IS NULL OR EXISTS (
+              SELECT 1 FROM system_config AS outage
+              WHERE outage.key=:outage_key AND ({observed}) = ({marker})
+          ))
         ON CONFLICT (key) DO UPDATE SET value=excluded.value
-    """), {"key": last_online_key(str(printer_id)), "id": printer_id})
+    """), {"key": last_online_key(str(printer_id)), "id": printer_id,
+           "printer": str(printer_id), "outage_key": OFFLINE_STATE_KEY})

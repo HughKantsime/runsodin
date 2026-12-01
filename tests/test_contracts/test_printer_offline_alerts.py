@@ -8,11 +8,15 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlalchemy.orm import sessionmaker
 
 from core.db import get_db
 from core.dependencies import get_current_user
+from core.printer_presence import last_online_key, record_online_heartbeat
 from modules.notifications import alert_dispatcher, offline_alerts, quiet_hours
 from modules.notifications.routes.offline import router
+from tests.test_contracts.test_education_classes_migration import pg_engine
 from tests.test_contracts.test_temperature_alerts import BASE, add_printer, alerts, execute, farm, stamp
 
 
@@ -239,8 +243,53 @@ def test_reconnect_and_disconnect_between_checks_starts_new_grace(farm, monkeypa
     assert len(farm.delivered) == 2
 
 
+def assert_heartbeat_marker_writes(engine):
+    factory = sessionmaker(bind=engine)
+    with engine.begin() as db:
+        db.execute(text("INSERT INTO printers(id,name,api_type,is_active) VALUES(1,'North','bambu',true)"))
+
+    def beat(second):
+        with engine.begin() as db:
+            db.execute(text("UPDATE printers SET last_seen=:stamp,gcode_state='idle' WHERE id=1"),
+                       {"stamp": stamp(second / 60)})
+            record_online_heartbeat(db, 1)
+            return db.execute(text("SELECT value FROM system_config WHERE key=:key"),
+                              {"key": last_online_key("1")}).scalar_one()
+
+    def disconnect():
+        with engine.begin() as db:
+            db.execute(text("UPDATE printers SET gcode_state='OFFLINE' WHERE id=1"))
+
+    def observe(second):
+        return offline_alerts.check(factory, now=BASE + timedelta(seconds=second), uptime_seconds=3600)
+
+    first = beat(0)
+    for second in range(1, 11):
+        assert beat(second) == first
+    disconnect()
+    assert observe(11) == 0
+    recovered = beat(12)
+    assert recovered != first
+    assert beat(13) == recovered
+    disconnect()
+    assert observe(41) == observe(311) == 0  # The first outage's grace would expire at 311.
+    assert observe(341) == 1
+
+
+def test_steady_heartbeats_skip_marker_writes_and_quick_recovery_restarts_grace(farm):
+    assert_heartbeat_marker_writes(farm.engine)
+
+
+@pytest.mark.postgresql
+def test_postgres_steady_heartbeats_and_quick_recovery(pg_engine, monkeypatch):
+    from core.schema import bootstrap_database
+    bootstrap_database(pg_engine)
+    monkeypatch.setattr(alert_dispatcher, "should_suppress_notification", lambda **_: True)
+    monkeypatch.setattr(alert_dispatcher, "deliver_staged_alert", lambda *_: None)
+    assert_heartbeat_marker_writes(pg_engine)
+
+
 def test_delete_printer_clears_its_online_heartbeat(farm):
-    from core.printer_presence import last_online_key, record_online_heartbeat
     from modules.printers.models import Printer
 
     add_printer(farm, 1, "North")
