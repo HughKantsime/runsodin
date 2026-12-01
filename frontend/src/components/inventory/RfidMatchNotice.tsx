@@ -38,18 +38,19 @@ export function RfidMatchNotice({ roll, writable = true, onResolved }: {
   })
   const canEdit = writable && roll.org_write_allowed !== false && canDo('spools.edit') &&
     ['admin', 'operator'].includes(getCurrentUser()?.role || '')
+  const rowClass = 'mb-2 flex flex-wrap items-center gap-2'
   const action = (label: string, click: () => void) => canEdit &&
-    <button type="button" className="hidden md:inline-block ml-2 min-h-11 underline" disabled={correct.isPending}
+    <button type="button" className="min-h-11 min-w-11 max-w-full whitespace-normal text-left underline" disabled={correct.isPending}
       onClick={click}>{label}</button>
 
   return <>
     {roll.possible_duplicate_spool_ids?.map(id =>
-      <p key={id}>Possible sealed match: spool #{id}.
+      <p key={id} className={rowClass}>Possible sealed match: spool #{id}.
         {action(`This is the sealed roll (#${id})`, () => correct.mutate({ target: id }))}</p>)}
     {roll.possible_opened_spool_ids?.map(id =>
-      <p key={id}>Possible duplicate of opened spool #{id}.
+      <p key={id} className={rowClass}>Possible duplicate of opened spool #{id}.
         {action('Merge into spool #' + id, () => correct.mutate({ target: id }))}</p>)}
-    {roll.bound_event_id != null && <p>This tag was matched to sealed spool #{roll.spool_id}.
+    {roll.bound_event_id != null && <p className={rowClass}>This tag was matched to sealed spool #{roll.spool_id}.
       {action('Not the sealed roll', () => correct.mutate({ binding: roll.bound_event_id! }))}</p>}
     {correct.isError && <p role="alert">{correct.error.message || 'Could not update the spool.'}</p>}
   </>
