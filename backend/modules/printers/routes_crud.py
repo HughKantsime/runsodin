@@ -38,11 +38,10 @@ from modules.printers.slot_feed_policy import POLICY_FIELDS, policy_change, refu
 from modules.printers.schemas import (
     PrinterCreate, PrinterUpdate, PrinterResponse, FilamentSlotUpdate, FilamentSlotResponse,
 )
-from modules.printers.support_levels import enrich_response_opt_ins, printer_type_for_write
+from modules.printers.support_levels import enrich_response_opt_ins, matches_protocol_target, printer_type_for_write
 from modules.printers.ledger_display import enrich_printers, ensure_local_filaments
-from modules.printers.route_utils import (
-    TestConnectionRequest, _check_ssrf_blocklist, _validate_camera_url, camera_url_has_credentials,
-)
+from modules.printers.camera_urls import camera_url_for_storage, masked_camera_url
+from modules.printers.route_utils import TestConnectionRequest, _check_ssrf_blocklist
 
 log = logging.getLogger("odin.api")
 router = APIRouter()
@@ -105,11 +104,7 @@ def create_printer(
         _check_ssrf_blocklist(printer.api_host)
         from core.webhook_utils import normalize_device_host
         printer.api_host = normalize_device_host(printer.api_host)
-    camera_url = None
-    if printer.camera_url:
-        camera_url = _validate_camera_url(printer.camera_url)
-        if camera_url_has_credentials(camera_url):
-            camera_url = crypto.encrypt(camera_url)
+    camera_url = camera_url_for_storage(printer.camera_url, printer.api_type) if printer.camera_url else None
 
     existing = db.query(Printer).filter(Printer.name == printer.name).first()
     if existing:
@@ -273,25 +268,28 @@ def update_printer(
         # printer's credentials), so masked values resolve against that.
         from modules.printers.route_utils import effective_camera_url, camera_url_is_masked
         effective = effective_camera_url(printer)
-        if (not printer.camera_url and camera_url_is_masked(update_data['camera_url'])
-                and resolve_masked_camera_url(update_data['camera_url'], effective) is not None):
+        incoming = update_data['camera_url']
+        resolved = resolve_masked_camera_url(incoming, effective)
+        if not printer.camera_url and camera_url_is_masked(incoming) and resolved is not None:
             # The generated camera (Bambu access code) is derived at read time; a masked
             # edit would freeze the access code into camera_url.
             raise HTTPException(status_code=400, detail="This camera comes from the printer's access code; "
                                 "enter a full camera URL to override it")
-        if update_data['camera_url'] and resolve_masked_camera_url(update_data['camera_url'], effective) is None:
+        if incoming and resolved is None:
             # The masked URL from GET sent back unchanged: keep the stored value.
             del update_data['camera_url']
-        elif update_data['camera_url']:
-            update_data['camera_url'] = resolve_masked_camera_url(update_data['camera_url'], effective)
-            update_data['camera_url'] = _validate_camera_url(update_data['camera_url'])
-            if camera_url_has_credentials(update_data['camera_url']):
-                update_data['camera_url'] = crypto.encrypt(update_data['camera_url'])
+        elif resolved:
+            update_data['camera_url'] = camera_url_for_storage(resolved, update_data.get('api_type', printer.api_type))
             update_data['camera_enabled'] = True
         elif printer.camera_url:
             update_data['camera_enabled'] = False
         else:
             del update_data['camera_url']
+
+    if (update_data.get('api_type') == 'bambu' and not matches_protocol_target(printer.api_type, 'bambu')
+            and 'camera_url' not in update_data and printer.camera_url
+            and (masked_camera_url(printer.camera_url) or '').lower().startswith(('http://', 'https://'))):
+        raise HTTPException(400, "Clear the HTTP camera address or enter an rtsp:// or rtsps:// address for this Bambu printer.")
 
     if 'api_key' in update_data and update_data['api_key']:
         update_data['api_key'] = crypto.encrypt(update_data['api_key'])

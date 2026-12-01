@@ -236,14 +236,37 @@ it('keeps both dual-nozzle maps aligned with all identified models and firmware 
   }
 })
 
-it.each(['', ...PRINTER_TYPE_OPTIONS.map(option => option.value).filter(type => type !== 'bambu')])(
-  'shows the original Vigil AI camera hint for protocol "%s"', protocol => {
-    render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={vi.fn()} />)
+const nonBambuCameraHint = 'Enter an rtsp:// or rtsps:// address, or use http:// or https:// for an MJPEG stream. Leave the username and password out of HTTP addresses.'
+const cameraDialogs = ['', ...PRINTER_TYPE_OPTIONS.map(option => option.value)].flatMap(protocol =>
+  ['Add', 'Edit'].map(dialog => ({ protocol, dialog })),
+)
+
+it.each(cameraDialogs)('shows the accepted camera addresses in $dialog Printer for "$protocol"', ({ protocol, dialog }) => {
+  const printer = dialog === 'Edit' ? { ...saved, api_type: protocol } : undefined
+  render(<PrinterModal isOpen printer={printer} onClose={vi.fn()} onSubmit={vi.fn()} />)
+  if (!printer) {
     const menu = screen.getByRole('option', { name: 'Manual (no connection)' }).closest('select')!
     fireEvent.change(menu, { target: { value: protocol } })
-    expect(screen.queryByText('MJPEG, RTSP, or HTTP snapshot URL for Vigil AI monitoring.')).toBeInTheDocument()
-  },
-)
+  }
+  const field = screen.getByPlaceholderText('e.g. rtsp://192.168.1.50/live').parentElement!
+  if (protocol === 'bambu') {
+    expect(field).toHaveTextContent('rtsp:// or rtsps://')
+    expect(field).not.toHaveTextContent('http://')
+  } else {
+    expect(screen.getByText(nonBambuCameraHint)).toBeInTheDocument()
+  }
+})
+
+it('sends the selected manual connection when replacing a Bambu camera with an HTTP camera', () => {
+  const submit = vi.fn()
+  render(<PrinterModal isOpen printer={saved} onClose={vi.fn()} onSubmit={submit} />)
+  const menu = screen.getByRole('option', { name: 'Manual (no connection)' }).closest('select')!
+  fireEvent.change(menu, { target: { value: '' } })
+  const url = 'http://192.0.2.80/webcam/?action=stream'
+  fireEvent.change(screen.getByPlaceholderText('e.g. rtsp://192.168.1.50/live'), { target: { value: url } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(submit.mock.calls[0][0]).toMatchObject({ api_type: null, camera_url: url })
+})
 
 it.each([
   { edit: undefined, expectedX: 180 },
@@ -276,7 +299,7 @@ it.each(coverage)('matches the declared Add Printer options and defaults for $mo
   expect(Boolean(screen.queryByText('9 rack positions'))).toBe(row.rack)
   const hints = {
     chamber: /Leave blank to auto-detect the built-in camera on P1P/,
-    automatic: 'Leave blank to use the printer’s built-in camera.',
+    automatic: 'Leave blank to use the printer’s built-in camera. For a separate camera, enter its rtsp:// or rtsps:// address.',
     manual: 'To use a camera, enter its rtsp:// or rtsps:// address.',
   }
   expect(screen.getByText(hints[row.hint as keyof typeof hints])).toBeInTheDocument()

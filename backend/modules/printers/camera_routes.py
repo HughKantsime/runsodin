@@ -338,8 +338,7 @@ def list_cameras(db: Session = Depends(get_db), current_user: dict = Depends(req
     """List printers with active camera streams.
 
     Returns cameras based on DB state (printers with camera URLs).
-    go2rtc streams are synced lazily — if no streams exist yet, we
-    trigger a config sync but don't block the response on it.
+    A nonempty list triggers a go2rtc config sync so streams can recover.
     """
     from core.rbac import get_org_scope
     org = get_org_scope(current_user)
@@ -358,9 +357,11 @@ def list_cameras(db: Session = Depends(get_db), current_user: dict = Depends(req
         if url:
             cameras.append({"id": p.id, "name": p.name, "has_camera": True, "display_order": p.display_order or 0, "camera_enabled": bool(p.camera_enabled)})
 
-    # Ensure go2rtc config is synced (no-op if already up to date)
     if cameras:
-        sync_go2rtc_config(db)
+        try:
+            sync_go2rtc_config(db)
+        except Exception:
+            log.warning("Failed to sync go2rtc config while listing cameras")
 
     return sorted(cameras, key=lambda x: x.get("display_order", 0))
 

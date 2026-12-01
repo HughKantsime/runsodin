@@ -556,21 +556,21 @@ class TestNumericBounds:
 class TestCameraURLValidation:
     """Verify camera URLs are validated on printer create/update."""
 
-    def test_camera_rejects_non_rtsp_scheme(self, admin_token):
-        """camera_url with http:// scheme must be rejected — only rtsp:// allowed."""
+    def test_bambu_camera_rejects_http_scheme(self, admin_token):
+        """Bambu camera overrides still require RTSP or RTSPS."""
         r = requests.post(
             f"{BASE_URL}/api/printers",
             json={
                 "name": "Camera Test",
-                "api_type": "moonraker",
+                "api_type": "bambu",
                 "slot_count": 1,
-                "camera_url": "http://evil.com/stream",
+                "camera_url": "http://192.0.2.80/stream",
             },
             headers=_headers(admin_token),
             timeout=10,
         )
         assert r.status_code == 400, \
-            f"Non-RTSP camera URL not rejected! Got {r.status_code} — camera validation regression"
+            f"Bambu HTTP camera URL should be rejected. Got {r.status_code}"
 
     def test_camera_rejects_localhost(self, admin_token):
         """camera_url pointing to localhost must be rejected as SSRF."""
@@ -587,6 +587,26 @@ class TestCameraURLValidation:
         )
         assert r.status_code == 400, \
             f"Loopback camera URL not rejected! Got {r.status_code} — SSRF via camera URL"
+
+    @pytest.mark.parametrize("url,expected", [
+        ("http://127.0.0.1/stream", 400),
+        ("http://192.0.2.80/webcam/?action=stream", 201),
+    ])
+    def test_moonraker_http_camera_destination(self, admin_token, url, expected):
+        headers = _headers(admin_token)
+        printers = f"{BASE_URL}/api/printers"
+        response = requests.post(printers, headers=headers, timeout=10, json={
+            "name": f"Camera test {uuid.uuid4().hex}", "api_type": "moonraker", "camera_url": url,
+        })
+        try:
+            assert response.status_code == expected
+            if expected == 201:
+                assert response.json()["camera_url"] == url
+            else:
+                assert response.json()["detail"] == "Camera URL points to a blocked host"
+        finally:
+            if response.status_code == 201:
+                requests.delete(f"{printers}/{response.json()['id']}", headers=headers, timeout=10).raise_for_status()
 
 
 # ---------------------------------------------------------------------------

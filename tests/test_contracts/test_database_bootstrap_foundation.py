@@ -476,11 +476,15 @@ def test_sqlite_compatibility_inventory_is_complete_and_current() -> None:
         raise AssertionError("generated qmark placeholder list was not detected")
 
 
-def test_sqlite_inventory_points_to_merged_education_policy_source() -> None:
+@pytest.mark.parametrize("path", [
+    "backend/modules/organizations/education_policy_inventory.py",
+    "backend/modules/notifications/printer_health.py",
+    "backend/modules/printers/camera_relay.py",
+])
+def test_sqlite_inventory_points_to_current_source(path: str) -> None:
     payload = json.loads(
         (ROOT / "ops/database_parity/sqlite_compatibility_inventory.json").read_text()
     )
-    path = "backend/modules/organizations/education_policy_inventory.py"
     sites = [item for item in payload["entries"] if item["path"] == path]
     assert sites
     lines = (ROOT / path).read_text().splitlines()

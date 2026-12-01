@@ -83,7 +83,7 @@ WebRTC TCP path and authenticated snapshot fallback; Settings shows the remote U
 and browser reachability check. Cellular and native-device validation is owner-run.
 
 ### 2.1 Camera Feeds
-- WebRTC streaming via go2rtc (RTSP cameras relayed to WebRTC; HTTP/MJPEG cameras transcoded to H.264); the camera configuration O.D.I.N. writes uses host ICE candidates with no public STUN/TURN, including in ITAR mode (a relay you run as a separate container loads what you give it)
+- RTSP cameras stream through go2rtc over WebRTC. On non-Bambu printers, you can also enter an HTTP or HTTPS address for an MJPEG stream on a separate camera. ODIN relays the JPEG images directly to go2rtc for viewing and Vigil AI. The camera configuration O.D.I.N. writes uses host ICE candidates with no public STUN/TURN, including in ITAR mode (a relay you run as a separate container loads what you give it)
 - Camera grid page with all active feeds
 - Per-camera enable/disable toggle
 
@@ -575,11 +575,11 @@ and browser reachability check. Cellular and native-device validation is owner-r
 - Policy cached per API worker for 2 s (`ODIN_IP_ALLOWLIST_CACHE_SECONDS`, 0–30; 0 disables): a change applies at once on the worker that saved it and within that bound on the others; an unreadable policy denies requests
 
 ### 12.3 Data Protection
-- Fernet encryption at rest for: printer API keys, SMTP passwords, MQTT republish passwords, camera URLs with recognized embedded credential formats, webhook URLs (Discord/Slack/Telegram/ntfy), org webhook settings, and the access token held behind single-use 2-minute OIDC exchange codes (v1.3.62–v1.3.67)
+- Fernet encryption at rest for: printer API keys, SMTP passwords, MQTT republish passwords, HTTP(S) camera addresses and RTSP(S) camera URLs with recognized embedded credential formats, webhook URLs (Discord/Slack/Telegram/ntfy), org webhook settings, and the access token held behind single-use 2-minute OIDC exchange codes (v1.3.62–v1.3.67)
 - Ed25519 license key signing (production keys deployed, dev bypass removed)
 - SQL injection prevention: parameterized queries + column whitelist on user updates
 - Gitleaks pre-commit hook + gitleaks secret scan (redacted, fail-closed) in the Trusted Validation release gate
-- Bambu camera RTSP credentials never persisted to DB — generated on demand from the encrypted printer access code (v1.3.62); manually entered camera URLs with recognized credential formats are stored Fernet-encrypted
+- Bambu camera RTSP credentials never persisted to DB — generated on demand from the encrypted printer access code (v1.3.62); ODIN encrypts all manually entered HTTP(S) camera addresses and RTSP(S) addresses with recognized credentials
 - Printer API keys, smart-plug tokens, SMTP/MQTT passwords and OIDC client secret are never returned by the API (v1.3.57); webhook URLs are returned decrypted to admins for editing. New API-token secrets are returned once at creation; subsequent token listings omit them
 
 ### 12.4 GDPR data rights (export and anonymization) (v1.3.0)

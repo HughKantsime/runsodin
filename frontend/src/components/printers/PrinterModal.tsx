@@ -335,7 +335,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
     // Saved separately through PUT/DELETE /printers/{id}/plug by the caller.
     const plug = plugConfigToSave(formData, plugBaseline)
     if (plug !== undefined) submitData.plug = plug
-    if (formData.api_type) submitData.api_type = formData.api_type
+    if (formData.api_type || printer?.api_type) submitData.api_type = formData.api_type || null
     if (formData.api_host) submitData.api_host = formData.api_host
     if (cc2 && (!formData.api_host || (!keepCc2Credential && !formData.serial))) {
       setSubmitError('Enter the printer address and serial number.')
@@ -614,15 +614,15 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
           <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Camera URL (optional)</label>
           <input type="text" value={formData.camera_url} onChange={(e) => setFormData(prev => ({ ...prev, camera_url: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g. rtsp://192.168.1.50/live" />
           {cameraHint === 'chamber' ? (
-            <p className="text-xs text-[var(--brand-text-muted)] mt-1">Leave blank to auto-detect the built-in camera on P1P, P1S, A1 and A1 Mini. These cameras run at about 1 frame every 2 seconds. ODIN uses one of the printer's two camera connections.</p>
+            <p className="text-xs text-[var(--brand-text-muted)] mt-1">Leave blank to auto-detect the built-in camera on P1P, P1S, A1 and A1 Mini. These cameras run at about 1 frame every 2 seconds. ODIN uses one of the printer's two camera connections. For a separate camera, enter its rtsp:// or rtsps:// address.</p>
           ) : cameraHint === 'automatic' ? (
-            <p className="text-xs text-[var(--brand-text-muted)] mt-1">Leave blank to use the printer’s built-in camera.</p>
+            <p className="text-xs text-[var(--brand-text-muted)] mt-1">Leave blank to use the printer’s built-in camera. For a separate camera, enter its rtsp:// or rtsps:// address.</p>
           ) : cameraHint === 'manual' ? (
             <p className="text-xs text-[var(--brand-text-muted)] mt-1">To use a camera, enter its rtsp:// or rtsps:// address.</p>
           ) : formData.api_type === 'bambu' ? (
-            <p className="text-xs text-[var(--brand-text-muted)] mt-1">To use a camera, enter its stream URL. ODIN can’t determine a built-in camera address from this model name.</p>
+            <p className="text-xs text-[var(--brand-text-muted)] mt-1">To use a camera, enter its rtsp:// or rtsps:// address. ODIN can’t determine a built-in camera address from this model name.</p>
           ) : (
-            <p className="text-xs text-[var(--brand-text-muted)] mt-1">MJPEG, RTSP, or HTTP snapshot URL for Vigil AI monitoring.</p>
+            <p className="text-xs text-[var(--brand-text-muted)] mt-1">Enter an rtsp:// or rtsps:// address, or use http:// or https:// for an MJPEG stream. Leave the username and password out of HTTP addresses.</p>
           )}
         </div>
 
