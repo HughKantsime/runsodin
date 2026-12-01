@@ -62,7 +62,8 @@ class BambuAMSTray(_StrictBase):
     tag_uid: Optional[str] = None                   # 16-char hex (RFID tag)
 
     # physical dimensions — Bambu sends stringified numbers
-    tray_weight: Optional[str] = None               # "1000" grams
+    remain_g: JsonValue = None                    # validated with the nominal weight at the tray boundary
+    tray_weight: JsonValue = None               # "1000" grams
     tray_diameter: Optional[str] = None             # "1.75" mm
     total_len: Optional[int] = None                 # e.g. 330000 (mm × 100? needs verification)
     remain: IntLoose = None                    # -1 = unknown, 0..100 = percent remaining

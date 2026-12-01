@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import PrinterGramReading from '../inventory/PrinterGramReading'
+import { useId, useState } from 'react'
 import type { FilamentSlot } from '../../types'
 import { materialLabel } from '../../utils/shared'
 import { number } from './data'
@@ -23,6 +24,7 @@ export function slotState(slot: SlotData): SlotState {
  * Inside a selection button, expandable=false keeps the complete name visible. */
 export default function SlotTile({ slot, apiType, state: explicitState, label, showState = true, variant = 'full', expandable = true }: { slot: SlotData; apiType?: string | null; state?: SlotState; label?: string; showState?: boolean; variant?: 'full' | 'compact'; expandable?: boolean }) {
   const [expanded, setExpanded] = useState(false)
+  const readingId = useId()
   const canExpand = expandable && variant === 'full'
   const Tile = canExpand ? 'button' : 'span'
   const state = slot.do_not_feed ? 'blocked' : explicitState || slotState(slot)
@@ -35,6 +37,7 @@ export default function SlotTile({ slot, apiType, state: explicitState, label, s
   const color = slot.color_hex?.replace(/^#/, '')
   const remaining = !unavailable && number(slot.remaining_weight) && slot.remaining_weight >= 0 ? `${Math.round(slot.remaining_weight)} g` : !unavailable && number(slot.remaining) && slot.remaining >= 0 && slot.remaining <= 100 ? `${Math.round(slot.remaining)}%` : !unavailable && state !== 'empty' && (slot as any).assigned_spool_id != null ? 'not measured on this printer model' : 'unknown'
   return <Tile type={canExpand ? 'button' : undefined} className="f-slot" data-expanded={variant === 'full' && (!expandable || expanded)}
+    aria-describedby={canExpand && slot.printer_reading && !unavailable ? readingId : undefined}
     aria-expanded={canExpand ? expanded : undefined}
     aria-label={canExpand ? `${expanded ? 'Collapse' : 'Show full'} filament name: ${labelText} · ${label || slot.display_name || slotLabel(apiType, slot.slot_number)}${!unavailable && showState ? ` · ${stateText}` : ''}` : undefined}
     onClick={canExpand ? event => { event.stopPropagation(); setExpanded(!expanded) } : undefined} data-slot-state={state} data-variant={variant} title={variant === 'compact' ? `${labelText} · ${label || slotLabel(apiType, slot.slot_number)} · ${labels[state]}` : undefined}>
@@ -45,6 +48,8 @@ export default function SlotTile({ slot, apiType, state: explicitState, label, s
     {variant === 'full' && slot.preset && !unavailable && <span className="f-slot-preset" title={slot.preset}>Preset: {slot.preset.replace(/^preset:\s*/i, '')}</span>}
     <span className="f-mono">{label || (variant === 'compact' ? (apiType === 'bambu' && slot.slot_number >= 17 ? slotLabel(apiType, slot.slot_number) : slot.slot_number) : slot.display_name || slotLabel(apiType, slot.slot_number))}</span>
     {!unavailable && showState && <span title={slot.do_not_feed ? slot.do_not_feed_note || 'Do not feed' : undefined} className={variant === 'compact' ? 'sr-only' : 'f-slot-state'}>{stateText}</span>}
-    {variant === 'full' && <span className="f-mono">Remaining {remaining}</span>}
+    {variant === 'full' && <span className="f-mono">{slot.printer_reading && !unavailable
+      ? `ODIN balance ${number(slot.remaining_weight) ? Math.round(slot.remaining_weight) + ' g' : 'unknown'}` : `Remaining ${remaining}`}</span>}
+    {variant === 'full' && slot.printer_reading && !unavailable && <span id={readingId}><PrinterGramReading reading={slot.printer_reading} balance={slot.remaining_weight} /></span>}
   </Tile>
 }

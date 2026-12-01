@@ -551,3 +551,22 @@ def test_external_feed_follows_rack_model_positions(monkeypatch):
     assert external_filament(4, 'empty', state)['externally_fed']
     assert ams_slot_number(32, 4, h3c=True) is None
     assert external_filament(5, 'empty', state) is None
+
+
+def test_partial_reports_keep_the_last_valid_gram_count_and_receipt_time(inventory, offline_store):
+    send, view, _ = inventory
+    offline_store.execute(text("UPDATE printers SET model='H3C' WHERE id=199"))
+    offline_store.commit()
+    send(capture_packet('ams3h-loaded'))
+    def counts():
+        return {s['slot_number']: s['printer_reading'] for s in view()['filament_slots'] if 'printer_reading' in s}
+    first = counts()
+    assert {n: r['grams'] for n, r in first.items()} == {1: 1000, 7: 1000, 9: 1000}
+    send({'ams': {'ams': [{'id': '32', 'tray': [{'id': '6', 'remain': 96, 'remain_g': 963}]}]}}, 2010)
+    send({'ams': {'ams': [{'id': '32', 'tray': [{'id': '6', 'remain_g': -1}]}]}}, 2020)
+    send({'gcode_state': 'IDLE'}, 2061)
+    latest = counts()
+    assert latest[7]['grams'] == 963 and latest[7]['observed_at'] > first[7]['observed_at']
+    assert latest[1] == first[1] and latest[9] == first[9]
+    send({'ams': {'ams': [{'id': '32', 'tray': [{'id': '6', 'remain': 95}]}]}}, 2122)
+    assert counts() == latest

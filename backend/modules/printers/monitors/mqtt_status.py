@@ -114,7 +114,8 @@ def handle_status(self, status, generation, runtime):
             units = incoming_ams_report.get('ams', cached)
             report = inventory_report(units, incoming_ams_report.get('tray_exist_bits'),
                                       cached if h3c else pending or cached,
-                                      h3c=h3c, bit_only='ams' not in incoming_ams_report)
+                                      h3c=h3c, bit_only='ams' not in incoming_ams_report,
+                                      received_at=datetime.now(timezone.utc))
             # Keep rack fields for a later get_version even before they can update inventory.
             self._inventory_ams_units = deepcopy(merge_rack_trays(cached, report))
             if h3c:

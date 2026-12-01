@@ -4,6 +4,10 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Spools and filament slots now show how many grams the printer reports and when it last reported them.
+
 ## [2.9.0] - 2026-11-30
 
 

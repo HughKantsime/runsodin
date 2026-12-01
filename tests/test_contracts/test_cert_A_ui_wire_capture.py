@@ -137,7 +137,11 @@ def test_capture_cert_A_printer_wire(cert_client, wire_monitor, proto, moonraker
     counter = [0]
     fixture = normalize(json.loads(json.dumps(wire)), counter)
     if FIXTURE.exists() and os.environ.get("CAPTURE") != "1":
-        changed = differences(json.loads(FIXTURE.read_text()), fixture)
+        expected = json.loads(FIXTURE.read_text())
+        # A missing optional count must not add even a null field to legacy slot payloads.
+        for old, current in zip(expected['printers'], fixture['printers'], strict=True):
+            assert json.dumps(old['filament_slots'], sort_keys=True) == json.dumps(current['filament_slots'], sort_keys=True)
+        changed = differences(expected, fixture)
         assert not changed, f"Producer contract changed; reconcile the consumer explicitly: {changed[:10]}"
     else:
         assert os.environ.get("CAPTURE") == "1", f"{FIXTURE.name} is missing; capture it with CAPTURE=1"

@@ -1,6 +1,10 @@
 """Observed Bambu tray identity. Callers own the inventory graph locks and commit."""
 import json
 import uuid
+from datetime import datetime
+
+from core.display_json import display_tray_state
+from core.tray_grams import tray_grams, update_tray_reading
 
 
 def decode(value):
@@ -11,11 +15,21 @@ def tag(value):
     return value.strip().upper() if isinstance(value, str) and value.strip().strip('0') else None
 
 
+def rfid_fields(tray):
+    return dict(tag=tag(tray.get('tag_uid')), uuid=tag(tray.get('tray_uuid')))
+
+
 def observation(tray):
-    return dict(tag=tag(tray.get('tag_uid')), uuid=tag(tray.get('tray_uuid')),
+    return dict(**rfid_fields(tray),
                 type=tray.get('_reported_type', tray.get('tray_type')) or '', sub_brand=tray.get('tray_sub_brands') or '',
                 preset=tray.get('tray_info_idx') or '', color=(tray.get('tray_color') or '')[:6].upper(),
                 exists=tray.get('_exists'))
+
+
+def same_rfid_roll(prior, observed):
+    if prior.get('uuid') and observed.get('uuid'):
+        return prior['uuid'] == observed['uuid']
+    return bool(prior.get('tag') and prior['tag'] == observed.get('tag'))
 
 
 def advance(previous, tray, bound_tag=None, bound_uuid=None):
@@ -27,8 +41,7 @@ def advance(previous, tray, bound_tag=None, bound_uuid=None):
     prior = old or dict(tag=tag(bound_tag), uuid=tag(bound_uuid))
     old_identity = prior.get('uuid') or prior.get('tag')
     new_identity = observed['uuid'] or observed['tag']
-    same_rfid = bool(new_identity and (prior.get('uuid') == observed['uuid'] if prior.get('uuid') and observed['uuid']
-                                     else prior.get('tag') and prior.get('tag') == observed['tag']))
+    same_rfid = same_rfid_roll(prior, observed)
     strong = bool((old_identity or new_identity) and not same_rfid)
     if old and not old_identity and not new_identity:
         strong = bool((tray.get('_removed') and observed['exists'] is True) or (old.get('exists') is False and observed['exists'] is True)
@@ -52,6 +65,7 @@ def advance(previous, tray, bound_tag=None, bound_uuid=None):
         state['confirmation_id'] = previous['confirmation_id']
     remain = tray.get('remain')
     state['remaining'] = remain if new_identity and not pending and type(remain) in (int, float) and 0 <= remain <= 100 and observed['exists'] is not False else None
+    update_tray_reading(state, previous, tray, not strong and (same_rfid or not changed))
     # Preserve reported preset temperatures without changing spool identity.
     prior_preset = previous.get('reported_preset', {})
     same_preset = all(tray.get(key) == prior_preset.get(key) for key in ('tray_info_idx', 'tray_type'))
@@ -76,8 +90,11 @@ def departure(previous, tray, bound_tag=None, bound_uuid=None):
     return state, reason
 
 
-def observe(run, slot_id, state):
+def observe(run, slot_id, state, spool_id=None):
     """Persist the pre-departure decision after RFID destinations are applied."""
+    if 'printer_reading' in state:
+        identified = state['observed']['tag'] or state['observed']['uuid']
+        state['printer_reading'].setdefault('spool_id', spool_id if identified else None)
     run('UPDATE filament_slots SET tray_observation=:state WHERE id=:id', dict(state=json.dumps(state), id=slot_id))
     return state
 
@@ -89,3 +106,31 @@ def preset_label(state):
         return None
     name = name.removeprefix('Bambu Lab ').removeprefix('Bambu ')
     return 'preset: Bambu ' + name
+
+
+def bound_reading(observation, spool, printer_id, slot_number):
+    """Both association directions and the captured spool must still agree."""
+    state = display_tray_state(observation)
+    reading = state.get('printer_reading')
+    if (not isinstance(reading, dict) or not spool or state.get('pending') or
+            reading.get('spool_id') != spool.id or
+            (spool.location_printer_id, spool.location_slot) != (printer_id, slot_number)):
+        return {}
+    observed = state.get('observed')
+    if not isinstance(observed, dict) or observed.get('exists') is False:
+        return {}
+    if not same_rfid_roll(observed, {'uuid': tag(spool.tray_uuid), 'tag': tag(spool.rfid_tag)}):
+        return {}
+    grams, nominal = tray_grams({'remain_g': reading.get('grams'), 'tray_weight': reading.get('nominal_g')})
+    if grams is None or not isinstance(reading.get('observed_at'), str):
+        return {}
+    try:
+        if datetime.fromisoformat(reading['observed_at']).tzinfo is None:
+            return {}
+    except ValueError:
+        return {}
+    capacity = nominal if nominal is not None else spool.initial_weight_g
+    difference = abs(grams - spool.remaining_weight_g) if spool.remaining_weight_g is not None else None
+    disagrees = capacity is not None and difference is not None and difference > max(25, capacity * 0.05)
+    return {'printer_reading': dict(grams=grams, nominal_g=nominal, disagrees=disagrees,
+                                    observed_at=reading['observed_at'], printer_id=printer_id)}

@@ -1,3 +1,4 @@
+import PrinterGramReading from '../inventory/PrinterGramReading'
 import { classicSlotAppearance, materialLabel } from '../../utils/shared'
 import PageState from '../ui/PageState'
 import { useFoundry } from '../../hooks/themePreferences'
@@ -19,6 +20,7 @@ interface FilamentSlotLike {
   color_hex: string | null
   material_type: string | null
   type?: string
+  printer_reading?: import('../../types/inventory').PrinterTrayReading
   remaining: number | null
   assigned_spool_id: number | null
   spool_confirmed: boolean | null
@@ -176,7 +178,9 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
         {!!slot.catalogue_choices?.length && <SlotLabel text="Choose catalogue name" />}
         {slot.do_not_feed && <span title={slot.do_not_feed_note || 'Do not feed'} className="text-xs font-semibold text-[var(--brand-text-primary)] border border-[var(--brand-border)] bg-[var(--brand-card-bg)] rounded px-1 break-words">Do not feed</span>}
         {preset && <SlotLabel text={preset} singleLine />}
-        {slot.remaining == null && <SlotLabel text="Remaining unknown" />}
+        {slot.printer_reading && <SlotLabel text={slot.remaining_weight == null ? 'ODIN balance unknown' : `ODIN shows ${Math.round(slot.remaining_weight)} g`} />}
+        <PrinterGramReading reading={slot.printer_reading} balance={slot.remaining_weight} />
+        {!slot.printer_reading && slot.remaining == null && <SlotLabel text="Remaining unknown" />}
       </div>
 )}
       {slot.spool_change_pending && slot.observed_state && <TrayIdentityConfirm

@@ -18,7 +18,16 @@ export type PurchaseEvidence =
 
 // ---- Spool ----
 
+export interface PrinterTrayReading {
+  grams: number
+  nominal_g: number | null
+  observed_at: string
+  printer_id: number
+  disagrees: boolean
+}
+
 export interface Spool {
+  printer_reading?: PrinterTrayReading
   id: number;
   color_name?: string | null
   filament_id: number;

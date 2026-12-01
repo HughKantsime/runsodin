@@ -29,6 +29,7 @@
 
 ### 1.4 AMS Integration (Bambu)
 - RFID spool detection — automatic filament type and color identification
+- Tagged rolls can show the printer’s own count of grams remaining and the age of the reading beside ODIN’s balance. The printer counts filament fed through the tray without weighing the roll.
 - AMS slot display with loaded filament colors and material types
 - AMS humidity and temperature monitoring (5-minute capture interval, 90-day retention; charts show up to 7 days)
 - AMS environment chart (Recharts) on printer detail panel

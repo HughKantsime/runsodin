@@ -10,6 +10,9 @@ an HT selection to its wire representation.
 """
 import re
 
+from core.tray_grams import tray_grams
+from core.tray_identity import rfid_fields, same_rfid_roll
+
 from modules.printers.printer_models import BAMBU_RACK_POSITIONS
 from modules.printers.telemetry.validators import coerce_int_or_raise
 
@@ -217,7 +220,14 @@ def _merge_tray_fields(held, tray):
     if 'tag_uid' not in tray and 'tray_uuid' not in tray and any(
             tray[key] != held[key] for key in ('tray_type', 'tray_color', 'tray_info_idx') if key in tray and key in held):
         return {**held, **tray, 'tag_uid': None, 'tray_uuid': None}
-    return {**held, **tray}
+    merged = {**held, **tray}
+    incoming_id = rfid_fields(tray)
+    if any(incoming_id.values()) and not same_rfid_roll(rfid_fields(held), incoming_id):
+        # An identifier first seen in this delta cannot attest to cached grams.
+        for key in ('remain_g', 'tray_weight', '_grams_at'):
+            if key not in tray:
+                merged.pop(key, None)
+    return merged
 
 
 def merge_rack_trays(previous, incoming):
@@ -240,13 +250,20 @@ def merge_rack_trays(previous, incoming):
     return [{**old[0], **new[0], 'tray': list(held.values())}]
 
 
-def inventory_report(units, bits=None, previous=(), *, h3c=False, bit_only=False):
+def inventory_report(units, bits=None, previous=(), *, h3c=False, bit_only=False, received_at=None):
     """Keep a removal seen between heartbeat writes, including bit-only reports."""
     import copy
     result = copy.deepcopy(units)
     # A malformed earlier report is no prior state, and must not refuse every later packet.
     prior = dict(ams_trays_by_slot(list(previous) if isinstance(previous, (list, tuple)) else [], h3c=h3c))
-    for number, tray in ams_trays_by_slot(result, h3c=h3c):
+    trays = ams_trays_by_slot(result, h3c=h3c)
+    if received_at is not None and not bit_only:
+        rack_trays = [] if h3c else ams_trays_by_slot(result, h3c=True)
+        for _, tray in trays + rack_trays:
+            tray.pop('_grams_at', None)
+            if tray_grams(tray)[0] is not None:
+                tray['_grams_at'] = received_at
+    for number, tray in trays:
         exists = tray_exists(bits, number, h3c=h3c)
         if h3c and not bit_only:
             if type(tray.get('state')) is int and tray['state'] == 0 and not tray.get('tray_type'):
@@ -256,6 +273,15 @@ def inventory_report(units, bits=None, previous=(), *, h3c=False, bit_only=False
         old = prior.get(number, {})
         tray['_exists'] = exists if exists is not None else old.get('_exists')
         tray['_removed'] = bool(old.get('_removed') or old.get('_exists') is False)
+        incoming_id = rfid_fields(tray)
         if h3c:
             tray.update(_merge_tray_fields(old, tray))
+        current_id = incoming_id if any(incoming_id.values()) else rfid_fields(tray)
+        # An invalid or absent count between heartbeats must not erase a valid
+        # queued sample. Carry its receipt time only for the same identified roll.
+        if (old.get('_grams_at') and tray['_exists'] is not False and not tray.get('_removed')
+                and tray_grams(tray)[0] is None and same_rfid_roll(rfid_fields(old), current_id)):
+            grams, nominal = tray_grams(old)
+            if grams is not None:
+                tray.update(remain_g=grams, tray_weight=nominal, _grams_at=old['_grams_at'])
     return result

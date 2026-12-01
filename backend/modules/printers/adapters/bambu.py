@@ -59,6 +59,8 @@ import ssl
 import time
 import threading
 from typing import Optional, Dict, Any, Callable
+from datetime import datetime, timezone
+from core.tray_grams import tray_grams
 from dataclasses import dataclass, field
 from enum import Enum
 import paho.mqtt.client as mqtt
@@ -93,6 +95,9 @@ class AMSSlot:
     empty: bool = True
     exists: Optional[bool] = None
     preset: str = ""
+    remain_g: Optional[int] = None
+    tray_weight: Optional[int] = None
+    grams_observed_at: Optional[datetime] = None
 
 
 @dataclass 
@@ -685,15 +690,19 @@ class BambuPrinter:
                     remaining = None
             if not (is_rfid_tag(tray.get('tag_uid')) or is_rfid_tag(tray.get('tray_uuid'))) or remaining is None or not 0 <= remaining <= 100:
                 remaining = None
+            exists = tray_exists(ams_data.get("tray_exist_bits"), slot_num, h3c=h3c)
+            grams, nominal = tray_grams(tray) if exists is not False else (None, None)
             slot = AMSSlot(
                 slot_number=slot_num,
                 filament_type=tray.get("tray_type", ""),
                 color=tray.get("tray_color", ""),
                 color_hex=tray.get("tray_color", "")[:6] if tray.get("tray_color") else "",
                 reported_color_hex=reported_color(tray),
+                remain_g=grams, tray_weight=nominal,
+                grams_observed_at=datetime.now(timezone.utc) if grams is not None else None,
                 remaining_percent=remaining,
-                empty=tray.get("tray_type", "") == "" or tray_exists(ams_data.get("tray_exist_bits"), slot_num, h3c=h3c) is False,
-                exists=tray_exists(ams_data.get("tray_exist_bits"), slot_num, h3c=h3c),
+                empty=tray.get("tray_type", "") == "" or exists is False,
+                exists=exists,
                 preset=tray.get("tray_info_idx") or "",
                 rfid_tag=tray.get("tag_uid", ""),
                 tray_uuid=tray.get("tray_uuid") or "",

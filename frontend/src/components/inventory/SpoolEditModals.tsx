@@ -1,3 +1,4 @@
+import PrinterGramReading from './PrinterGramReading'
 import { SpoolMatchNotice } from './RfidMatchNotice'
 import { materialLabel } from '../../utils/shared'
 import CataloguePicker from './CataloguePicker'
@@ -99,6 +100,7 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
         </div>
       </div>
 
+      <PrinterGramReading reading={spool.printer_reading} balance={spool.remaining_weight_g} />
       <SpoolMatchNotice spool={spool} onResolved={onClose} />
       <form onSubmit={handleSubmit} className="space-y-4">
         {filaments.length > 0 && <>

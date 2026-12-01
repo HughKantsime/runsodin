@@ -255,7 +255,7 @@ def sync_ams_inventory(conn, printer_id, units, *, h3c=False):
         state = states[number] if number in states else advance({}, tray)[0]
         if h3c:
             state['ams_unit'] = 32
-        observe(qmark_runner(conn), identifier, state)
+        observe(qmark_runner(conn), identifier, state, destinations.get(number))
     if not material_incomplete and not h3c:
         _clear_unplugged_ht(conn, printer_id, reported_slots)
     return len(trays)

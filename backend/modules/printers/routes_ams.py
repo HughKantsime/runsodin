@@ -384,7 +384,7 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
             raise HTTPException(status_code=503, detail=result.error or "Failed to connect to printer")
 
         try:
-            slots = ams_slots_from_section(result.section, h3c=h3c) if result.section else []
+            slots = ams_slots_from_section(result.section, h3c=h3c, received_at=getattr(result, 'received_at', None)) if result.section else []
         except ValueError:
             raise HTTPException(409, "The printer reported conflicting tray positions. Try syncing again.")
         if not h3c and result.section and getattr(result, 'mqtt_retained', None) is False:
@@ -626,7 +626,7 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
         db_slot = db.query(FilamentSlot).filter_by(printer_id=printer_id, slot_number=number).one()
         if h3c:
             state['ams_unit'] = 32
-        observe(sqlalchemy_runner(db), db_slot.id, state)
+        observe(sqlalchemy_runner(db), db_slot.id, state, db_slot.assigned_spool_id)
         db.refresh(db_slot)
 
     mismatches = []

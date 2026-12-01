@@ -1,3 +1,4 @@
+import PrinterGramReading from './PrinterGramReading'
 import { SpoolMatchNotice } from './RfidMatchNotice'
 import { materialLabel } from '../../utils/shared'
 import { useState } from 'react'
@@ -96,11 +97,12 @@ export default function SpoolCard({ spool, onLoad, onUnload, onUse, onArchive, o
       {/* Weight bar */}
       <div className="mb-3">
         <div className="flex justify-between text-xs md:text-sm mb-1">
-          <span className="text-[var(--brand-text-muted)]">Remaining</span>
+          <span className="text-[var(--brand-text-muted)]">{spool.printer_reading ? 'ODIN balance' : 'Remaining'}</span>
           <span className="text-[var(--brand-text-secondary)]">{unknownRemaining
-            ? (spool.location_printer_id ? 'Not measured on this printer model' : 'Not measured yet')
+            ? (spool.printer_reading ? 'Unknown' : spool.location_printer_id ? 'Not measured on this printer model' : 'Not measured yet')
             : `${spool.remaining_weight_g != null ? `${spool.remaining_weight_g.toFixed(0)}g` : `${Math.round(percentRemaining)}%`}${spool.initial_weight_g != null ? ` / ${spool.initial_weight_g.toFixed(0)}g` : ''}`}</span>
         </div>
+        <PrinterGramReading reading={spool.printer_reading} balance={spool.remaining_weight_g} />
         {!unknownRemaining && <ProgressBar
           value={percentRemaining}
           color={isEmpty ? 'red' : isLow ? 'yellow' : 'green'}
