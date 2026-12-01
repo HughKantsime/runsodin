@@ -26,7 +26,7 @@ const status = [{
   },
   tasks: [{
     task_id: null, task_name: 'General service', is_default: true, description: null,
-    interval_print_hours: 2000, interval_days: null, hours_since_service: 2100, days_since_service: 400,
+    interval_print_hours: 2000, display_interval_print_hours: 2000, interval_days: null, hours_since_service: 2100, days_since_service: 400,
     last_serviced: null, last_by: null, status: 'overdue', progress_percent: 105,
     next_due_print_hours: 2000, hours_until_due: -100, next_due_date: null,
   }],
@@ -258,7 +258,7 @@ describe('maintenance task targets', () => {
 
 it('shows the interval that made a task overdue and explains a missing service reading', async () => {
   const task = { ...status[0].tasks[0], interval_print_count: 500, prints_since_service: 512,
-    interval_filament_g: 1000, filament_g_since_service: null, due_detail: '512 of 500 prints' }
+    interval_filament_g: 1000, display_interval_filament_g: 1000, filament_g_since_service: null, due_detail: '512 of 500 prints' }
   transport.mockImplementation(async (url: string) => json(url.endsWith('/status') ? [{ ...status[0], tasks: [task] }] : []))
   renderPage()
   expect(await screen.findByText('Overdue · 512 of 500 prints')).toBeVisible()
@@ -266,8 +266,8 @@ it('shows the interval that made a task overdue and explains a missing service r
 })
 
 it('shows fractional usage in whole grams and hours to one decimal', async () => {
-  const task = { ...status[0].tasks[0], interval_print_hours: 10, hours_since_service: 12.8333333333,
-    interval_filament_g: 1, filament_g_since_service: 0.1 + 0.2 }
+  const task = { ...status[0].tasks[0], interval_print_hours: 10, display_interval_print_hours: 10, hours_since_service: 12.8,
+    interval_filament_g: 1, display_interval_filament_g: 1, filament_g_since_service: 0.1 + 0.2, display_filament_g_since_service: 0 }
   transport.mockImplementation(async (url: string) => json(url.endsWith('/status') ? [{ ...status[0], tasks: [task] }] : []))
   renderPage()
   expect(await screen.findByText('0 / 1 g of filament')).toBeVisible()
@@ -277,11 +277,24 @@ it('shows fractional usage in whole grams and hours to one decimal', async () =>
 it.each([
   { interval: { interval_print_count: 50, prints_since_service: 20 }, label: '20 / 50 prints' },
   { interval: { interval_print_count: 50, prints_since_service: null }, label: 'Unknown · Every 50 prints · counting starts at the next service' },
-  { interval: { interval_filament_g: 100, filament_g_since_service: 40 }, label: '40 / 100 g of filament' },
+  { interval: { interval_filament_g: 100, display_interval_filament_g: 100, filament_g_since_service: 40, display_filament_g_since_service: 40 }, label: '40 / 100 g of filament' },
 ])('shows $label for a task with one interval', async ({ interval, label }) => {
   const task = { ...status[0].tasks[0], interval_print_hours: null, next_due_print_hours: null, ...interval }
   transport.mockImplementation(async (url: string) => json(url.endsWith('/status') ? [{ ...status[0], tasks: [task] }] : []))
   renderPage()
   expect(await screen.findByText(label)).toBeVisible()
   expect(screen.queryByText(/Next due:/)).toBeNull()
+})
+
+it('uses the display values from the service in the status and template list', async () => {
+  const task = { ...status[0].tasks[0], id: 1, name: 'Plate', interval_print_hours: 0.15,
+    display_interval_print_hours: 0.3, hours_since_service: 0.2, interval_filament_g: 1.5,
+    display_interval_filament_g: 3, filament_g_since_service: 2.5, display_filament_g_since_service: 4 }
+  transport.mockImplementation(async (url: string) => json(url.endsWith('/status') ? [{ ...status[0], tasks: [task] }]
+    : url.endsWith('/tasks') ? [task] : []))
+  renderPage()
+  expect(await screen.findByText('0.2h / 0.3h')).toBeVisible()
+  expect(screen.getByText('4 / 3 g of filament')).toBeVisible()
+  fireEvent.click(screen.getByText('Task Templates'))
+  expect(await screen.findByText(/0.3 print hours.*3 g of filament/)).toBeVisible()
 })

@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from core.db import get_db
+from core.db_compat import sqlite_utc_timestamp
 from core.errors import ErrorCode, OdinError
 from core.system_config_values import config_text
 from core.middleware.dry_run import dry_run_preview, is_dry_run
@@ -18,7 +19,7 @@ from core.rbac import (AGENT_READ_SCOPE, AGENT_WRITE_SCOPE, require_any_scope, r
                        check_org_access, require_org_write)
 from core.responses import build_next_actions, next_action
 from modules.printers.models import Printer
-from modules.system.maintenance_status import _applies, compute_status, visible_printer_query
+from modules.system.maintenance_status import _applies, compute_status, display_interval, visible_printer_query
 from modules.system.models import MaintenanceTask, MaintenanceLog
 
 log = logging.getLogger("odin.api")
@@ -231,6 +232,8 @@ def _task_response(t, printers):
         "interval_days": t.interval_days,
         "interval_print_count": t.interval_print_count,
         "interval_filament_g": t.interval_filament_g,
+        "display_interval_print_hours": display_interval(t.interval_print_hours, 1),
+        "display_interval_filament_g": display_interval(t.interval_filament_g, 0),
         "estimated_cost": t.estimated_cost,
         "estimated_downtime_min": t.estimated_downtime_min,
         "is_active": t.is_active,
@@ -246,7 +249,8 @@ def _printed_since(db, printer_id, since):
     after = ('julianday(completed_counted_at) >= julianday(:since)' if db.get_bind().dialect.name == 'sqlite'
              else 'completed_counted_at > :since')
     rows = db.execute(text(
-        "SELECT started_at, ended_at, completed_counted_at FROM print_jobs WHERE printer_id = :p AND " + after),
+        "SELECT started_at, ended_at, completed_counted_at FROM print_jobs WHERE printer_id = :p AND " + after).bindparams(
+            bindparam("since", type_=DateTime(timezone=True))),
         {"p": printer_id, "since": floor})
     hours, prints = 0.0, 0
     for started, ended, counted_at in rows:
@@ -390,8 +394,11 @@ def create_maintenance_log(
         total_prints = None if recorded_prints < total_prints else max(0, total_prints - since_prints)
         # Read the deletion marker and dated charges in one snapshot: a concurrent
         # cascade must not disappear between the history check and the sum.
+        used, floor = 'used_at', ':floor'
+        if db.get_bind().dialect.name == 'sqlite':
+            used, floor = sqlite_utc_timestamp(used), sqlite_utc_timestamp(floor)
         since_grams, undated, last_lost = db.execute(text(
-            "SELECT COALESCE(SUM(CASE WHEN used_at > :floor THEN weight_used_g END), 0), "
+            f"SELECT COALESCE(SUM(CASE WHEN {used} > {floor} THEN weight_used_g END), 0), "
             "COUNT(*) - COUNT(used_at), (SELECT value FROM system_config WHERE key=:lost_key) "
             "FROM spool_usage WHERE charged_printer_id = :printer"
         ).bindparams(bindparam("floor", type_=DateTime)), {

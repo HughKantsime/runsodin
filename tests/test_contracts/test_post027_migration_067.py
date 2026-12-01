@@ -190,3 +190,87 @@ def test_charge_trigger_search_path_and_function_identity(pg_engine):
         c.exec_driver_sql(M.triggers('postgresql')[name])
         with pytest.raises(MigrationError, match='charge triggers differ'):
             M.validate(c)
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+def test_old_start_only_prints_precede_backdated_service(native_engine, before_067):
+    from sqlalchemy.orm import Session
+    from starlette.requests import Request
+    from modules.system.maintenance_status import compute_status
+    from modules.system.routes_maintenance import MaintenanceLogCreate, create_maintenance_log
+
+    with native_engine.begin() as c:
+        c.exec_driver_sql("INSERT INTO printers(id,name,is_active) VALUES(1,'A',TRUE)")
+        c.exec_driver_sql("INSERT INTO maintenance_tasks(id,name,is_active) VALUES(1,'Plate',TRUE)")
+        c.execute(text("INSERT INTO print_jobs(id,printer_id,status,started_at) "
+                       "VALUES(:id,1,'completed','2025-01-01 09:00:00')"), [{'id': n} for n in range(1, 41)])
+    bootstrap_database(native_engine)
+    with Session(native_engine) as db:
+        db.execute(text("UPDATE maintenance_tasks SET interval_print_count=30 WHERE id=1"))
+        create_maintenance_log(MaintenanceLogCreate(printer_id=1, task_id=1, task_name='Plate',
+                                                    performed_at='2025-01-02'),
+                               Request({'type': 'http', 'headers': []}), current_user={'role': 'admin'}, db=db)
+        task, = compute_status(db)[0]['tasks']
+        assert (task['status'], task['prints_since_service']) == ('ok', 0)
+        from core.db_compat import as_utc_datetime
+        stamp = db.scalar(text('SELECT completed_counted_at FROM print_jobs WHERE id=1'))
+        assert as_utc_datetime(stamp).isoformat() == '2025-01-01T09:00:00+00:00'
+
+
+@pytest.mark.postgresql
+@pytest.mark.parametrize('native_engine', ['postgresql'], indirect=True)
+def test_service_readings_in_los_angeles_session(native_engine):
+    from sqlalchemy.orm import Session
+    from starlette.requests import Request
+    from modules.system.routes_maintenance import MaintenanceLogCreate, create_maintenance_log
+
+    bootstrap_database(native_engine)
+    with Session(native_engine) as db:
+        db.execute(text("SET LOCAL TIME ZONE 'America/Los_Angeles'"))
+        for table, column, aware in [('spool_usage', 'used_at', False), ('maintenance_logs', 'performed_at', False),
+                                     ('print_jobs', 'completed_counted_at', True)]:
+            fields = inspect(db.connection()).get_columns(table)
+            assert next(f['type'].timezone for f in fields if f['name'] == column) is aware
+        db.execute(text("INSERT INTO printers(id,name) VALUES(1,'A')"))
+        db.execute(text("INSERT INTO filament_library(id,brand,name) VALUES(1,'Test','PLA')"))
+        db.execute(text("INSERT INTO spools(id,filament_id) VALUES(1,1)"))
+        db.execute(text("INSERT INTO print_jobs(printer_id,status,started_at,ended_at) VALUES "
+                        "(1,'completed','2025-01-01 08:00-08','2025-01-01 09:00-08'),"
+                        "(1,'completed','2025-01-01 09:00-08','2025-01-01 10:00-08')"))
+        db.execute(text("INSERT INTO spool_usage(spool_id,weight_used_g,used_at,charged_printer_id) VALUES "
+                        "(1,4,'2025-01-01 17:00',1),(1,6,'2025-01-01 18:00',1)"))
+        def log_service():
+            create_maintenance_log(MaintenanceLogCreate(printer_id=1, task_name='Plate',
+                                                        performed_at='2025-01-01T09:00:00-08:00'),
+                                   Request({'type': 'http', 'headers': []}), current_user={'role': 'admin'}, db=db)
+            return db.execute(text('SELECT print_count_at_service,filament_g_at_service FROM maintenance_logs '
+                                   'ORDER BY id DESC LIMIT 1')).one()
+
+        assert log_service() == (1, 4)
+        db.execute(text("SET LOCAL TIME ZONE 'America/Los_Angeles'"))
+        db.execute(text("UPDATE spool_usage SET weight_used_g=5 WHERE weight_used_g=4"))
+        assert db.scalar(text("SELECT filament_g_at_service FROM maintenance_logs")) == 5
+        db.execute(text("DELETE FROM spools WHERE id=1"))
+        assert log_service() == (1, None)
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite'], indirect=True)
+def test_backdated_service_without_a_usable_legacy_print_date(native_engine, before_067):
+    from sqlalchemy.orm import Session
+    from starlette.requests import Request
+    from modules.system.routes_maintenance import MaintenanceLogCreate, create_maintenance_log
+
+    with native_engine.begin() as c:
+        c.exec_driver_sql("INSERT INTO printers(id,name) VALUES(1,'A')")
+        # A blank legacy value satisfies SQLite's NOT NULL start column.
+        c.exec_driver_sql("INSERT INTO print_jobs(id,printer_id,status,started_at,created_at) VALUES "
+                          "(1,1,'completed','','2025-01-01T00:00:00'),(2,1,'completed','',NULL)")
+    bootstrap_database(native_engine)
+    with Session(native_engine) as db:
+        assert db.execute(text('SELECT completed_counted_at FROM print_jobs ORDER BY id')).scalars().all() == [
+            '2025-01-01 00:00:00.000000', None]
+        db.execute(text("UPDATE print_jobs SET status='completed' WHERE id=2"))
+        assert db.scalar(text("SELECT total_print_count FROM printers WHERE id=1")) == 2
+        create_maintenance_log(MaintenanceLogCreate(printer_id=1, task_name='Plate', performed_at='2025-01-02'),
+                               Request({'type': 'http', 'headers': []}), current_user={'role': 'admin'}, db=db)
+        assert db.scalar(text('SELECT print_count_at_service FROM maintenance_logs')) is None

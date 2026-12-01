@@ -1,6 +1,7 @@
 """Maintenance intervals and a transactional odometer for attributed spool charges."""
 from sqlalchemy import inspect, text
 
+from core.db_compat import sqlite_utc_timestamp
 from core.schema.migrator import MigrationError
 
 MIGRATION_ID = 'python:067-maintenance-intervals'
@@ -15,40 +16,46 @@ COLUMNS = {
 
 # A signed delta follows each charge in the same transaction, including direct
 # corrections and reversals. Job deletion or reassignment never moves a charge.
-def _charge_delta(row, sign, *, reversal=False):
+def _charge_delta(row, sign, *, pg, reversal=False):
     # Keep each known service reading consistent with the charge's current
     # attribution at its original use time. Status still reads two odometers.
     live_spool = ' AND EXISTS (SELECT 1 FROM spools WHERE id = OLD.spool_id)' if reversal else ''
+    performed, used = 'performed_at', f'{row}.used_at'
+    if not pg:
+        performed, used = sqlite_utc_timestamp(performed), sqlite_utc_timestamp(used)
     return (
         f'UPDATE printers SET total_filament_g = total_filament_g {sign} {row}.weight_used_g '
         f'WHERE id = {row}.charged_printer_id{live_spool}; '
         f'UPDATE maintenance_logs SET filament_g_at_service = filament_g_at_service {sign} {row}.weight_used_g '
         f'WHERE printer_id = {row}.charged_printer_id AND filament_g_at_service IS NOT NULL '
-        f'AND performed_at >= {row}.used_at{live_spool};'
+        f'AND {performed} >= {used}{live_spool};'
     )
 
 
-ADD = _charge_delta('NEW', '+')
-SUB = _charge_delta('OLD', '-')
-# Deleting a spool erases its rows but does not reverse extrusion.
-REVERSE = _charge_delta('OLD', '-', reversal=True)
-EVENTS = {'insert': ('INSERT', ADD), 'delete': ('DELETE', REVERSE),
-          'update': ('UPDATE OF charged_printer_id, weight_used_g, used_at', SUB + ' ' + ADD)}
+def _charge_events(pg):
+    add = _charge_delta('NEW', '+', pg=pg)
+    sub = _charge_delta('OLD', '-', pg=pg)
+    reverse = _charge_delta('OLD', '-', pg=pg, reversal=True)
+    return {'insert': ('INSERT', add), 'delete': ('DELETE', reverse),
+            'update': ('UPDATE OF charged_printer_id, weight_used_g, used_at', sub + ' ' + add)}
 
 
 # A hard delete loses the dates needed for a subsequently backdated log.
 # Retain only the latest lost use time per printer, atomically with the cascade.
 def _remember_lost_use(pg):
-    timestamp = "to_char(OLD.used_at, 'YYYY-MM-DD HH24:MI:SS.US')" if pg else "OLD.used_at"
+    timestamp = "to_char(OLD.used_at, 'YYYY-MM-DD HH24:MI:SS.US')" if pg else sqlite_utc_timestamp("OLD.used_at")
     stamp = f"COALESCE({timestamp}, '9999-12-31 23:59:59.999999')"
     value = f'to_json({stamp})' if pg else f'json_quote({stamp})'
+    # Both marker values use the same fixed-width, microsecond UTC format.
+    later = ("(excluded.value #>> '{}')::timestamp > (system_config.value #>> '{}')::timestamp" if pg else
+             "json_extract(excluded.value, '$') > json_extract(system_config.value, '$')")
     return (
         "INSERT INTO system_config (key, value) "
         f"SELECT 'maintenance_lost_use:' || OLD.charged_printer_id, {value} "
         "WHERE OLD.charged_printer_id IS NOT NULL AND NOT EXISTS "
         "(SELECT 1 FROM spools WHERE id = OLD.spool_id) "
         "ON CONFLICT (key) DO UPDATE SET value = excluded.value "
-        "WHERE CAST(excluded.value AS TEXT) > CAST(system_config.value AS TEXT);"
+        f"WHERE {later};"
     )
 
 
@@ -56,13 +63,13 @@ FUNCTION = 'odin_maintenance_filament_charge'
 PG_BODY = (f"""
 BEGIN
     IF TG_OP = 'DELETE' THEN
-        {REVERSE}
+        {_charge_delta('OLD', '-', pg=True, reversal=True)}
         {_remember_lost_use(True)}
     ELSE
         IF TG_OP = 'UPDATE' THEN
-            {SUB}
+            {_charge_delta('OLD', '-', pg=True)}
         END IF;
-        {ADD}
+        {_charge_delta('NEW', '+', pg=True)}
     END IF;
     RETURN NULL;
 END;
@@ -74,7 +81,7 @@ END;
 
 def triggers(dialect):
     definitions = {}
-    for op, (event, delta) in EVENTS.items():
+    for op, (event, delta) in _charge_events(dialect == 'postgresql').items():
         if dialect == 'sqlite' and op == 'delete':
             delta += ' ' + _remember_lost_use(False)
         name = 'maintenance_filament_' + op
@@ -89,12 +96,13 @@ def triggers(dialect):
 PRINT_FUNCTION = 'odin_maintenance_completed_print'
 COUNT_PRINT = """UPDATE printers SET total_print_count = COALESCE(total_print_count, 0) + 1,
     prints_since_maintenance = COALESCE(prints_since_maintenance, 0) + 1 WHERE id = NEW.printer_id;"""
-STAMP_PRINT = """UPDATE print_jobs SET completed_counted_at = COALESCE(NEW.ended_at, CURRENT_TIMESTAMP)
+STAMP_PRINT = """UPDATE print_jobs SET completed_counted_at = {instant}
     WHERE id = NEW.id AND completed_counted_at IS NULL;"""
 PRINT_BODY = f"""
 BEGIN
-    IF NEW.status = 'completed' AND NEW.completed_counted_at IS NULL THEN
-        {STAMP_PRINT.replace('UPDATE print_jobs', 'UPDATE public.print_jobs')}
+    IF NEW.status = 'completed' AND NEW.completed_counted_at IS NULL
+       AND (TG_OP = 'INSERT' OR OLD.status IS DISTINCT FROM 'completed') THEN
+        {STAMP_PRINT.format(instant='COALESCE(NEW.ended_at, CURRENT_TIMESTAMP)').replace('UPDATE print_jobs', 'UPDATE public.print_jobs')}
         IF FOUND THEN
             {COUNT_PRINT.replace('UPDATE printers', 'UPDATE public.printers')}
         END IF;
@@ -106,12 +114,15 @@ END;
 
 def print_triggers(dialect):
     definitions = {}
+    sqlite_end = sqlite_utc_timestamp('NEW.ended_at')
+    stamp = STAMP_PRINT.format(instant=f"COALESCE({sqlite_end}, CURRENT_TIMESTAMP || '.000000')")
     for op, event in [('insert', 'INSERT'), ('update', 'UPDATE OF status')]:
+        transition = "AND OLD.status IS NOT 'completed' " if op == 'update' else ''
         name = 'maintenance_print_' + op
         prefix = f'CREATE TRIGGER {name} AFTER {event} ON '
         definitions[name] = (
             prefix + "print_jobs WHEN NEW.status = 'completed' AND NEW.completed_counted_at IS NULL "
-            + f'BEGIN {STAMP_PRINT} {COUNT_PRINT} END' if dialect == 'sqlite'
+            + transition + f'BEGIN {stamp} {COUNT_PRINT} END' if dialect == 'sqlite'
             else prefix + f'public.print_jobs FOR EACH ROW EXECUTE FUNCTION {PRINT_FUNCTION}()'
         )
     return definitions
@@ -132,9 +143,12 @@ def apply(connection):
                 if name == 'charged_printer_id':
                     new_attribution = True
     if new_attribution:
-        # Legacy successes without an end become countable at the upgrade instant.
-        connection.exec_driver_sql("""
-            UPDATE print_jobs SET completed_counted_at = COALESCE(ended_at, CURRENT_TIMESTAMP)
+        # Place retained successes by the best available historical timestamp.
+        times = ('ended_at', 'started_at', 'created_at')
+        if dialect == 'sqlite':
+            times = tuple(sqlite_utc_timestamp(column) for column in times)
+        connection.exec_driver_sql(f"""
+            UPDATE print_jobs SET completed_counted_at = COALESCE({', '.join(times)})
             WHERE status = 'completed'
         """)
         # Retained history can repair an undercount, but cannot disprove earlier prints.
@@ -145,12 +159,15 @@ def apply(connection):
             ))
         """)
         # Evidence can retain a physical print link after a scheduled job was deleted.
-        connection.exec_driver_sql("""
+        evidence_time, usage_time = 'e.used_at', 'u.used_at'
+        if dialect == 'sqlite':
+            evidence_time, usage_time = sqlite_utc_timestamp(evidence_time), sqlite_utc_timestamp(usage_time)
+        connection.exec_driver_sql(f"""
             WITH evidence AS (
                 SELECT u.id, CASE WHEN COUNT(p.printer_id) = COUNT(*) AND COUNT(DISTINCT p.printer_id) = 1
                                   THEN MIN(p.printer_id) END AS printer_id
                 FROM spool_usage u JOIN print_filament_evidence e
-                  ON e.usage_id=u.id AND e.spool_id=u.spool_id AND e.used_at=u.used_at AND e.kind='usage'
+                  ON e.usage_id=u.id AND e.spool_id=u.spool_id AND {evidence_time}={usage_time} AND e.kind='usage'
                 LEFT JOIN print_jobs p ON p.id=e.print_job_id AND COALESCE(p.economic_birth_nonce,'')=e.print_birth_nonce
                 GROUP BY u.id
             ), attributed AS (

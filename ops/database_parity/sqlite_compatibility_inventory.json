@@ -346,7 +346,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 47,
+      "line": 59,
       "path": "backend/core/db_compat.py",
       "pattern": "lastrowid",
       "reason": "Provider abstraction translates qmark SQL and normalizes insert identity semantics",
@@ -354,7 +354,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 49,
+      "line": 61,
       "path": "backend/core/db_compat.py",
       "pattern": "lastrowid",
       "reason": "Provider abstraction translates qmark SQL and normalizes insert identity semantics",
@@ -362,7 +362,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 196,
+      "line": 208,
       "path": "backend/core/db_compat.py",
       "pattern": "PRAGMA",
       "reason": "Provider abstraction translates qmark SQL and normalizes insert identity semantics",
@@ -370,7 +370,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 198,
+      "line": 210,
       "path": "backend/core/db_compat.py",
       "pattern": "PRAGMA",
       "reason": "Provider abstraction translates qmark SQL and normalizes insert identity semantics",
@@ -1266,7 +1266,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 154,
+      "line": 223,
       "path": "backend/core/schema/migrations/067_maintenance_intervals.py",
       "pattern": "PRAGMA",
       "reason": "SQLite trigger definitions and reference actions are validated against sqlite_master and PRAGMA. PostgreSQL uses its catalogs.",
@@ -2178,7 +2178,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 183,
+      "line": 184,
       "path": "backend/modules/notifications/printer_health.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2186,7 +2186,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 205,
+      "line": 204,
       "path": "backend/modules/notifications/printer_health.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2194,7 +2194,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 225,
+      "line": 224,
       "path": "backend/modules/notifications/printer_health.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2970,7 +2970,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 81,
+      "line": 83,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -2978,7 +2978,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 82,
+      "line": 84,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",

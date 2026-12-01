@@ -138,7 +138,7 @@ def _rounded(value, digits):
 
 def display_interval(value, digits):
     # Positive limits smaller than one display unit still have a reachable threshold.
-    return max(10 ** -digits, _rounded(value, digits))
+    return max(10 ** -digits, _rounded(value, digits)) if value is not None and value > 0 else None
 
 
 def _entry(task, last_log, printer, total_hours, now):
@@ -164,10 +164,12 @@ def _entry(task, last_log, printer, total_hours, now):
     # Next due point: the interval measured from the last service (or from the
     # printer's start when never serviced).
     next_due_hours = hours_until_due = next_due_date = None
+    interval_hours = display_interval(task.interval_print_hours, 1)
+    interval_grams = display_interval(task.interval_filament_g, 0)
+    display_hours = _rounded(hours_since, 1)
     if task.interval_print_hours and task.interval_print_hours > 0:
-        interval_hours = display_interval(task.interval_print_hours, 1)
         next_due_hours = _rounded(total_hours - hours_since + interval_hours, 1)
-        hours_until_due = _rounded(interval_hours - _rounded(hours_since, 1), 1)
+        hours_until_due = _rounded(interval_hours - display_hours, 1)
     if task.interval_days and task.interval_days > 0 and service_anchor:
         next_due_date = (service_anchor + timedelta(days=task.interval_days)).isoformat()
 
@@ -181,21 +183,18 @@ def _entry(task, last_log, printer, total_hours, now):
         prints_since = None if count_anchor is None else max(0, prints_since - count_anchor)
         grams_since = None if gram_anchor is None else max(0.0, grams_since - gram_anchor)
 
+    display_grams = None if grams_since is None else _rounded(grams_since, 0)
     intervals = (
-        (hours_since, task.interval_print_hours, "print hours"),
+        (display_hours, interval_hours, "print hours"),
         (days_since, task.interval_days, "days"),
         (prints_since, task.interval_print_count, "prints"),
-        (grams_since, task.interval_filament_g, "g of filament"),
+        (display_grams, interval_grams, "g of filament"),
     )
     progress = 0.0
     detail = None
     for used, limit, unit in intervals:
         if used is None or not limit or limit <= 0:
             continue
-        if unit in ("print hours", "g of filament"):
-            digits = 1 if unit == "print hours" else 0
-            used = _rounded(used, digits)
-            limit = display_interval(limit, digits)
         percent = used / limit * 100
         if percent > progress:
             progress = percent
@@ -215,7 +214,10 @@ def _entry(task, last_log, printer, total_hours, now):
         "prints_since_service": prints_since,
         "filament_g_since_service": grams_since,
         "due_detail": detail if task_status != "ok" else None,
-        "hours_since_service": _rounded(hours_since, 1),
+        "hours_since_service": display_hours,
+        "display_interval_print_hours": interval_hours,
+        "display_interval_filament_g": interval_grams,
+        "display_filament_g_since_service": display_grams,
         "days_since_service": days_since,
         "last_serviced": last_serviced,
         "last_by": last_by,

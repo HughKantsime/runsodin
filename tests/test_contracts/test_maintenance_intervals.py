@@ -252,3 +252,54 @@ def test_displayed_threshold_and_alert_agree(maintenance_client, review_db, chec
     expected = detail if field == 'interval_filament_g' else f'every 10 print hours; {detail.split()[0]} since last service'
     assert any(a['meta'].get('task_id') == task and a['meta']['stage'] == 'overdue' and expected in a['message']
                for a in _alerts(review_db))
+
+
+@pytest.mark.parametrize(('log_sep', 'use_sep'), [(' ', 'T'), ('T', ' ')])
+def test_mixed_timestamp_charge_moves_across_service(maintenance_client, review_db, log_sep, use_sep):
+    client, _ = maintenance_client
+    task = new_task(client, interval_filament_g=100)
+    assert client.patch(f'{TASKS}/{task}', json={'applies_to': 'all'}).is_success
+    stock(review_db)
+    usage = charge(review_db, 30, f'2026-01-01{use_sep}16:59:59.999999')
+    review_db.commit()
+    assert service(client, task, performed_at='2026-01-01T17:00:00')['filament_g_at_service'] == 30
+    assert client.post(LOGS, json={'printer_id': 12, 'task_id': task, 'task_name': 'Plate service',
+                                   'performed_at': '2026-01-01T17:00:00'}).is_success
+    review_db.execute(text("UPDATE maintenance_logs SET performed_at=:stamp WHERE task_id=:task"),
+                      {'stamp': f'2026-01-01{log_sep}17:00:00.000000', 'task': task})
+    review_db.execute(text('UPDATE spool_usage SET charged_printer_id=12, used_at=:stamp WHERE id=:id'),
+                      {'stamp': f'2026-01-01{use_sep}17:00:00.000001', 'id': usage})
+    review_db.commit()
+    readings = review_db.execute(text('SELECT filament_g_at_service FROM maintenance_logs WHERE task_id=:task '
+                                      'ORDER BY printer_id'), {'task': task}).scalars().all()
+    assert readings == [0, 0]
+    assert [_task(client, task, p)['filament_g_since_service'] for p in (9, 12)] == [0, 30]
+
+
+@pytest.mark.parametrize(('first_sep', 'second_sep'), [('T', ' '), (' ', 'T')])
+def test_deleted_history_keeps_latest_instant(maintenance_client, review_db, first_sep, second_sep):
+    client, _ = maintenance_client
+    task = new_task(client, interval_filament_g=100)
+    stock(review_db)
+    review_db.execute(text('INSERT INTO spools(id,filament_id) VALUES(112,111)'))
+    charge(review_db, 20, f'2026-01-01{first_sep}17:00:00.000001')
+    review_db.execute(text('DELETE FROM spools WHERE id=111'))
+    review_db.execute(text('INSERT INTO spool_usage(spool_id,weight_used_g,used_at,charged_printer_id) '
+                           'VALUES(112,30,:stamp,9)'), {'stamp': f'2026-01-01{second_sep}17:00:00.000002'})
+    review_db.execute(text('DELETE FROM spools WHERE id=112'))
+    review_db.commit()
+    assert service(client, task, performed_at='2026-01-01T17:00:00.000001Z')['filament_g_at_service'] is None
+    assert service(client, task, performed_at='2026-01-01T17:00:00.000002Z')['filament_g_at_service'] == 50
+
+
+def test_server_sends_display_values_and_preserves_edit_precision(maintenance_client, review_db):
+    client, _ = maintenance_client
+    task = new_task(client, interval_print_hours=0.15, interval_filament_g=1.5)
+    review_db.execute(text('UPDATE printers SET total_print_hours=0.15,total_filament_g=1.5 WHERE id=9'))
+    review_db.commit()
+    template = next(t for t in client.get(TASKS).json() if t['id'] == task)
+    status = _task(client, task)
+    assert (template['interval_print_hours'], template['interval_filament_g']) == (0.15, 1.5)
+    for row in (template, status):
+        assert (row['display_interval_print_hours'], row['display_interval_filament_g']) == (0.2, 2)
+    assert (status['hours_since_service'], status['display_filament_g_since_service']) == (0.2, 2)

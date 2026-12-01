@@ -26,8 +26,6 @@ const STATUS_COLORS = {
 
 const STATUS_LABELS = { ok: 'Good', due_soon: 'Due Soon', overdue: 'Overdue' }
 
-const hourDisplay = new Intl.NumberFormat('en', { maximumFractionDigits: 1, useGrouping: false })
-const gramDisplay = new Intl.NumberFormat('en', { maximumFractionDigits: 0, useGrouping: false })
 
 function StatusBadge({ status }) {
   const c = STATUS_COLORS[status] || STATUS_COLORS.ok
@@ -389,7 +387,7 @@ function PrinterCard({ printer, onLogMaintenance }) {
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 mt-1 ml-4">
                   {task.interval_print_hours != null && (
                     <PrinterNumber as="span" className="text-xs text-[var(--brand-text-muted)]">
-                      <Clock size={10} className="inline mr-1" />{hourDisplay.format(task.hours_since_service)}h / {hourDisplay.format(Math.max(0.1, task.interval_print_hours))}h
+                      <Clock size={10} className="inline mr-1" />{task.hours_since_service}h / {task.display_interval_print_hours}h
                     </PrinterNumber>
                   )}
                   {task.interval_days != null && (
@@ -402,7 +400,7 @@ function PrinterCard({ printer, onLogMaintenance }) {
                   )}
                   {task.interval_filament_g != null && (
                     <span className="text-xs text-[var(--brand-text-muted)]">
-                      {task.filament_g_since_service == null ? `Unknown · Every ${gramDisplay.format(Math.max(1, task.interval_filament_g))} g of filament · counting starts at the next service` : `${gramDisplay.format(task.filament_g_since_service)} / ${gramDisplay.format(Math.max(1, task.interval_filament_g))} g of filament`}
+                      {task.filament_g_since_service == null ? `Unknown · Every ${task.display_interval_filament_g} g of filament · counting starts at the next service` : `${task.display_filament_g_since_service} / ${task.display_interval_filament_g} g of filament`}
                     </span>
                   )}
                   {task.due_detail && <span className="text-xs">{STATUS_LABELS[task.status]} · {task.due_detail}</span>}
@@ -667,10 +665,10 @@ export default function Maintenance() {
                       </td>
                       <td className="px-4 py-3 text-[var(--brand-text-secondary)] hidden sm:table-cell">{targetLabel(task)}</td>
                       <td className="px-4 py-3 text-right text-[var(--brand-text-secondary)]">{[
-                        task.interval_print_hours != null && `${hourDisplay.format(Math.max(0.1, task.interval_print_hours))} print hours`,
+                        task.interval_print_hours != null && `${task.display_interval_print_hours} print hours`,
                         task.interval_days != null && `${task.interval_days} days`,
                         task.interval_print_count != null && `${task.interval_print_count} prints`,
-                        task.interval_filament_g != null && `${gramDisplay.format(Math.max(1, task.interval_filament_g))} g of filament`,
+                        task.interval_filament_g != null && `${task.display_interval_filament_g} g of filament`,
                       ].filter(Boolean).join(' or ') || '—'}</td>
                       <td className="px-4 py-3 text-right text-[var(--brand-text-secondary)] hidden sm:table-cell">{task.estimated_cost != null ? money(task.estimated_cost) : '—'}</td>
                       <td className="px-4 py-3 text-right">

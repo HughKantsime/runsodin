@@ -6,4 +6,6 @@ Each printer tracks the task separately. At 80% of any interval the task is due 
 
 Print count follows the printer’s completed-print counter. Filament counts the grams charged to that printer, including usage recorded for failed or cancelled prints. A corrected or reversed charge updates the total for its original use date. Moving a charge between printers counts it on the printer it belongs to now. Spool adjustments without a printer are excluded.
 
-A task with no service history uses the printer’s lifetime totals. Older service records have no print-count or filament reading. For those tasks, counting starts the next time you log service. Hours and days continue from the existing service record. If a hard-deleted spool had usage after a backdated service, the filament reading for that service is unknown. Logging a current service starts a new reading.
+A task with no service history uses the printer’s lifetime totals. Older service records without a print or filament reading show **Unknown** for that interval. Hours and days still use the existing service record.
+
+For a backdated service, **prints since service** shows **Unknown** if the retained print history cannot account for the lifetime count or a counted print has no known date. **Filament since service** shows **Unknown** if a deleted spool had usage after the service, or if an attributed use has no recorded time. Logging service for the task without a date uses the printer’s current readings and sets a fresh baseline for both intervals.

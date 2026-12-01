@@ -159,6 +159,9 @@ def test_route_output_matches_the_pre_extraction_computation(maintenance_client,
         assert printer.pop('total_filament_g') == 0
         for task in printer['tasks']:
             assert task.pop('is_default') is False
+            assert task.pop('display_interval_print_hours') == task['interval_print_hours']
+            assert task.pop('display_interval_filament_g') is None
+            assert task.pop('display_filament_g_since_service') == task['filament_g_since_service']
             for field in ('interval_print_count', 'interval_filament_g', 'prints_since_service',
                           'filament_g_since_service', 'due_detail'):
                 task.pop(field)

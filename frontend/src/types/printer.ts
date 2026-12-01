@@ -261,6 +261,8 @@ export interface MaintenanceTask {
   applies_to_values: (string | number)[] | null;
   applies_to_summary?: { count: number; printer_names?: string[]; hidden_printer_count?: number };
   interval_print_hours: number | null;
+  display_interval_print_hours: number | null;
+  display_interval_filament_g: number | null;
   interval_days: number | null;
   interval_print_count: number | null;
   interval_filament_g: number | null;

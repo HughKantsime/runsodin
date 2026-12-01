@@ -42,6 +42,9 @@
         {
           "days_since_service": 0,
           "description": null,
+          "display_filament_g_since_service": null,
+          "display_interval_filament_g": null,
+          "display_interval_print_hours": 10.0,
           "due_detail": "28 of 10 print hours",
           "filament_g_since_service": null,
           "hours_since_service": 28.0,
@@ -64,6 +67,9 @@
         {
           "days_since_service": 8,
           "description": null,
+          "display_filament_g_since_service": null,
+          "display_interval_filament_g": null,
+          "display_interval_print_hours": null,
           "due_detail": "8 of 10 days",
           "filament_g_since_service": null,
           "hours_since_service": 0.0,
@@ -86,6 +92,9 @@
         {
           "days_since_service": 1,
           "description": null,
+          "display_filament_g_since_service": null,
+          "display_interval_filament_g": null,
+          "display_interval_print_hours": 1000.0,
           "due_detail": null,
           "filament_g_since_service": null,
           "hours_since_service": 0.0,
@@ -139,6 +148,9 @@
         {
           "days_since_service": 8,
           "description": null,
+          "display_filament_g_since_service": null,
+          "display_interval_filament_g": null,
+          "display_interval_print_hours": null,
           "due_detail": "8 of 10 days",
           "filament_g_since_service": null,
           "hours_since_service": 0.0,
@@ -161,6 +173,9 @@
         {
           "days_since_service": 0,
           "description": null,
+          "display_filament_g_since_service": 0.0,
+          "display_interval_filament_g": null,
+          "display_interval_print_hours": 10.0,
           "due_detail": null,
           "filament_g_since_service": 0.0,
           "hours_since_service": 0.0,
@@ -183,6 +198,9 @@
         {
           "days_since_service": 1,
           "description": null,
+          "display_filament_g_since_service": null,
+          "display_interval_filament_g": null,
+          "display_interval_print_hours": 1000.0,
           "due_detail": null,
           "filament_g_since_service": null,
           "hours_since_service": 0.0,

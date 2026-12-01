@@ -139,6 +139,8 @@ export const maintenance = {
     tasks: { task_id: number | null; task_name: string; description: string | null;
       interval_print_hours: number | null; interval_days: number | null;
       interval_print_count: number | null; interval_filament_g: number | null;
+      display_interval_print_hours: number | null; display_interval_filament_g: number | null;
+      display_filament_g_since_service: number | null;
       prints_since_service: number | null; filament_g_since_service: number | null; due_detail: string | null;
       hours_since_service: number; days_since_service: number; last_serviced: string | null;
       last_by: string | null; status: string; progress_percent: number;
