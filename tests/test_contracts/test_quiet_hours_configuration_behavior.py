@@ -287,3 +287,73 @@ def test_mqtt_alerts_use_the_governing_critical_override(quiet_config, review_db
     send('warning')
     publish.assert_called_once()
     assert publish.call_args.kwargs['severity'] == 'critical'
+
+
+def test_digest_handles_malformed_null_and_bypassed_metadata(quiet_config, review_db, monkeypatch):
+    start = datetime(2026, 10, 11, tzinfo=timezone.utc)
+    end = start.replace(hour=7)
+    monkeypatch.setattr(quiet_config, "_last_ended_window", lambda *_: (start, end))
+    review_db.execute(text("INSERT INTO alerts(user_id,alert_type,severity,title,metadata_json,created_at) "
+                           "VALUES(1,'print_complete','info',:title,:meta,'2026-10-11 05:00:00')"),
+                      [{"title": "invalid", "meta": "{"}, {"title": "null", "meta": None},
+                       {"title": "sent", "meta": '{"quiet_hours_bypassed":true}'}])
+    review_db.commit()
+    declarations = {row.name: row.type for row in review_db.execute(text("PRAGMA table_info(alerts)"))}
+    assert declarations["metadata_json"].upper() == "JSON"
+    assert review_db.execute(text("SELECT typeof(metadata_json) FROM alerts WHERE title='invalid'")).scalar_one() == "text"
+    for rows in (quiet_config.get_queued_alerts_for_digest(), quiet_config.get_suppressed_alerts_for_window(start, end)):
+        assert {r["title"] for r in rows} == {"invalid", "null"}
+
+
+@pytest.mark.parametrize("stored,expected", [('"true"', True), ('"false"', False), ("yes", True),
+                                            ("false", False), (True, True), (False, False)])
+def test_get_reads_legacy_quiet_hours_switches(quiet_config, review_db, stored, expected):
+    import asyncio
+    from modules.system.routes_config import get_quiet_hours_config
+    keys = ["enabled", "digest", "critical_override"]
+    for key in keys:
+        review_db.execute(text("INSERT INTO system_config(key,value) VALUES(:k,:v) "
+                               "ON CONFLICT(key) DO UPDATE SET value=excluded.value"),
+                          {"k": f"quiet_hours_{key}", "v": stored})
+    review_db.commit()
+    shown = asyncio.run(get_quiet_hours_config(review_db, {}))
+    assert all(shown[k] is expected for k in keys)
+
+
+def test_unknown_quiet_setting_rejects_entire_update(quiet_config, review_db):
+    import asyncio
+    from unittest.mock import AsyncMock
+    from fastapi import HTTPException
+    from modules.system.routes_config import update_quiet_hours_config
+    request = AsyncMock()
+    request.json.return_value = {"enabled": False, "unexpected": "value"}
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(update_quiet_hours_config(request, {}, review_db))
+    assert exc.value.status_code == 422
+    assert review_db.execute(text("SELECT value FROM system_config WHERE key='quiet_hours_enabled'")).scalar_one() == 'true'
+    assert not review_db.execute(text("SELECT 1 FROM system_config WHERE key='quiet_hours_unexpected'")).first()
+    assert not review_db.execute(text("SELECT 1 FROM audit_logs WHERE action='quiet_hours_updated'")).first()
+
+
+@pytest.mark.parametrize("path", ["orm", "daemon"])
+@pytest.mark.parametrize("severity", ["critical", "warning"])
+def test_bad_org_settings_still_deliver_alert(quiet_config, review_db, monkeypatch, caplog, severity, path):
+    from unittest.mock import Mock
+    from core.base import AlertType, AlertSeverity
+    from modules.notifications import alert_dispatch, alert_dispatcher, channels
+    review_db.execute(text("UPDATE groups SET settings_json='broken' WHERE id=1"))
+    review_db.execute(text("INSERT INTO alert_preferences(user_id,alert_type,in_app,browser_push) "
+                           "VALUES(3,'bed_cooled',TRUE,TRUE)"))
+    review_db.commit()
+    monkeypatch.setattr(quiet_config, 'is_quiet_time', lambda: True)
+    monkeypatch.setattr(alert_dispatch, 'engine', review_db.get_bind())
+    push = Mock()
+    monkeypatch.setattr(channels, 'send_push_notification', push)
+    if path == 'orm':
+        monkeypatch.setattr(alert_dispatcher, '_deliver_browser_push', push)
+        alert_dispatcher.dispatch_alert(review_db, AlertType.BED_COOLED, AlertSeverity(severity), 'Cooled', printer_id=9)
+    else:
+        alert_dispatch.dispatch_alert('bed_cooled', severity, 'Cooled', printer_id=9)
+    assert review_db.execute(text("SELECT user_id FROM alerts WHERE title='Cooled'")).scalars().all() == [3]
+    push.assert_called_once()
+    assert sum('quiet hours' in r.getMessage().lower() for r in caplog.records if r.levelno >= 30) == 1

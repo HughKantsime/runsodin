@@ -3,7 +3,7 @@ import json
 import uuid
 from contextlib import contextmanager
 
-from core.spool_weight_changes import notify_after_spool_commit
+from core.spool_weight_changes import notify_after_spool_session_commit
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import text
@@ -176,7 +176,7 @@ def later_sealed_refusal(db, source, target):
 
 
 @router.post('/rfid-onboarding/{spool_id}/merge', dependencies=[Depends(require_role('operator', scope='write:spools'))])
-@notify_after_spool_commit()
+@notify_after_spool_session_commit
 def merge_rfid_roll(spool_id: int, body: MergeRoll,
                     current_user=Depends(require_action('spools.edit', scope='write:spools')),
                     db: Session = Depends(get_db)):
@@ -288,7 +288,7 @@ def assigned_slots(db, source):
 
 
 @router.post('/rfid-onboarding/{spool_id}/undo-binding', dependencies=[Depends(require_role('operator', scope='write:spools'))])
-@notify_after_spool_commit()
+@notify_after_spool_session_commit
 def undo_binding(spool_id: int, body: UndoBinding,
                  current_user=Depends(require_action('spools.edit', scope='write:spools')),
                  db: Session = Depends(get_db)):

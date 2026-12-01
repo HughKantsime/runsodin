@@ -314,3 +314,24 @@ def test_global_and_tenant_webhooks_do_not_mix_content(deferral_table,review_db,
     runner.process_quiet_hours_digest(review_db);runner.process_quiet_hours_digest(review_db)
     assert deliveries==[('Tenant',['Tenant secret']),('Global',['Global state'])]
     assert {r[0] for r in review_db.execute(text('SELECT scope_key FROM quiet_hours_digest_sends'))}=={'org:1','system'}
+
+
+def test_org_digest_opt_out_applies_to_recipients_of_farm_digest(review_db, monkeypatch):
+    from unittest.mock import Mock
+    from modules.notifications import quiet_hours
+    from modules.reporting import report_runner
+    review_db.execute(text("UPDATE groups SET settings_json=:settings WHERE id=1"),
+                      {"settings": '{"quiet_hours_digest_enabled":false}'})
+    for uid in (3, 5):
+        review_db.execute(text("INSERT INTO alert_preferences(user_id,alert_type,browser_push) VALUES(:uid,'bed_cooled',TRUE)"), {"uid": uid})
+        review_db.execute(text("INSERT INTO alerts(user_id,alert_type,severity,title,created_at) "
+                               "VALUES(:uid,'bed_cooled','info','Cooled',:ts)"), {"uid": uid, "ts": END.replace(hour=5)})
+    review_db.commit()
+    monkeypatch.setattr(quiet_hours, 'engine', review_db.get_bind())
+    monkeypatch.setattr(quiet_hours, '_get_config', lambda: dict(enabled=True, digest_enabled=True, start='22:00', end='07:00'))
+    monkeypatch.setattr(quiet_hours, 'compute_last_window_end', lambda config: END)
+    monkeypatch.setattr(report_runner, 'get_smtp_config', lambda _: None)
+    push = Mock(return_value=True)
+    monkeypatch.setattr(report_runner, '_deliver_digest_push', push)
+    report_runner.process_quiet_hours_digest(review_db)
+    assert [call.args[1] for call in push.call_args_list] == [5]

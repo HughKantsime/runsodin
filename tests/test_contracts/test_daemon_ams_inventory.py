@@ -401,3 +401,18 @@ def test_committed_bambu_weight_crossing_alerts_once(daemon_ams, review_db, monk
     assert review_db.execute(text('SELECT remaining_weight_g FROM spools WHERE id=199')).scalar_one() == 40
     rows = review_db.execute(text("SELECT user_id FROM alerts WHERE alert_type='spool_low' AND spool_id=199")).scalars().all()
     assert rows and len(rows) == len(set(rows))
+
+
+@pytest.mark.parametrize("tray,expected", [
+    ({"id": "0", "tray_type": "", "remain": 0}, []),
+    ({"id": "0", "tray_type": "PLA", "remain": 0}, []),
+    ({"id": "0", "tray_type": "PLA", "tag_uid": "synthetic-own-tag", "remain": -1}, []),
+    ({"id": "0", "tray_type": "PLA", "tag_uid": "synthetic-own-tag", "remain": 0}, [(199, 500, 0)]),
+])
+def test_only_measured_zero_on_identified_spool_triggers_check(daemon_ams, monkeypatch, tray, expected):
+    from modules.notifications import services
+    calls = []
+    monkeypatch.setattr(services, 'check_low_spool', lambda *args: calls.append(args))
+    send, _, _ = daemon_ams
+    send(trays=[tray])
+    assert calls == expected

@@ -417,12 +417,22 @@ def process_quiet_hours_digest(session):
             deferred_by_user.setdefault(int(row["user_id"]), []).append(row)
             by_user.setdefault(int(row["user_id"]), [])
         for user_id, user_alerts in by_user.items():
+            active = session.execute(text(
+                "SELECT g.settings_json FROM users u LEFT JOIN groups g ON g.id=u.group_id "
+                "WHERE u.id=:id AND u.is_active IS TRUE"
+            ), {"id": user_id}).first()
+            org_settings = active[0] if active else None
+            if isinstance(org_settings, str):
+                try:
+                    org_settings = json.loads(org_settings)
+                except ValueError:
+                    org_settings = None
+            if isinstance(org_settings, dict) and org_settings.get("quiet_hours_digest_enabled") is False:
+                continue
             if not _claim_digest_send(session, user_id, org_id, window_end):
                 continue  # another worker won the race; they own delivery
 
             from core.recipient_policy import resolve_alert_scope
-            active = session.execute(text("SELECT 1 FROM users WHERE id=:id AND is_active IS TRUE"),
-                                     {"id": user_id}).first()
             authorized = []
             authorized_deferred = []
             if active:

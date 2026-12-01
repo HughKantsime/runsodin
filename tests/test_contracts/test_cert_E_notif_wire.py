@@ -216,3 +216,14 @@ def test_generated_webhook_choices_match_server_and_detect_new_kinds(monkeypatch
         assert kinds == set(web['kinds']), sender.__name__
     monkeypatch.setattr(webhook_catalog, 'WebhookKind', [*webhook_catalog.WebhookKind, SimpleNamespace(value='future_service')])
     assert web != webhook_catalog.catalog()
+
+
+def test_audit_integrity_is_private_even_for_wildcard_webhooks():
+    from modules.notifications.event_selection import canonical_selection, selects_event, serialize_event_selection
+    from modules.notifications.webhook_catalog import catalog
+    assert 'audit_integrity' not in catalog()['alertTypes']
+    assert canonical_selection(['AUDIT_INTEGRITY', 'spool_low']) == ['spool_low']
+    for selection in (None, ['all'], ['AUDIT_INTEGRITY']):
+        assert not selects_event(selection, 'audit_integrity')
+    with pytest.raises(ValueError):
+        serialize_event_selection(['AUDIT_INTEGRITY'])

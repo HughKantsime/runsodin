@@ -422,9 +422,10 @@ def stage_alert(
     title, message, metadata = humanize(db, alert_type, title, message, printer_id, job_id, metadata)
 
     # Quiet hours: save alert to DB but suppress external notifications
-    _suppress_external = not admin_database_alert and should_suppress_notification(org_id=_printer_org_id, db=db)
+    quiet_now = should_suppress_notification(org_id=_printer_org_id, db=db)
+    _suppress_external = quiet_now and not admin_database_alert
 
-    if severity == AlertSeverity.CRITICAL and (_suppress_external or admin_database_alert):
+    if severity == AlertSeverity.CRITICAL and quiet_now:
         from modules.notifications.quiet_hours import critical_bypasses_quiet_hours
         if critical_bypasses_quiet_hours(severity, _printer_org_id, db):
             _suppress_external = False

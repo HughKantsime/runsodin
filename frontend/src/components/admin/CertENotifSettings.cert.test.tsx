@@ -12,6 +12,7 @@ import orgFixture from '../../test-fixtures/cert-E-notif-org-settings.json'
 import catalog from './webhookCatalog.json'
 import tiers from '../../test-fixtures/alert-channel-entitlements.json'
 import adminFixture from '../../test-fixtures/cert-E-notif-admin.json'
+import fjordFixture from '../../../../tests/accessibility/fixtures/fjord.json'
 
 vi.mock('../../permissions', async (importOriginal) => ({ ...(await importOriginal<any>()), canDo: () => true }))
 let features: string[] = tiers.pro
@@ -168,6 +169,18 @@ test('CertENotif: SMTP card shows the stored configuration and saves without res
     base_url: window.location.origin })
 })
 
+test('Fjord A22 education license shows the SMTP host with delivery off', async () => {
+  features = fjordFixture['GET /api/license'].features
+  wire({
+    'GET /alert-preferences': fjordFixture['GET /api/alert-preferences'],
+    'GET /smtp-config': fjordFixture['GET /api/smtp-config'],
+  })
+  render(<NotificationsTab />)
+  const host = await screen.findByLabelText('SMTP Host')
+  expect(host).toBeVisible()
+  expect(host.closest('[inert]')).not.toBeNull()
+})
+
 test('pause and cancellation preferences are visible, default on, and preserve a saved opt-out', async () => {
   wire({ 'GET /alert-preferences': [{ alert_type: 'print_paused', in_app: false, browser_push: false, email: false }],
          'GET /smtp-config': adminFixture.smtp_config, 'PUT /alert-preferences': { status: 'ok' } })
@@ -196,14 +209,17 @@ test('farm administrator can enable quiet hours and save a window, digest and cr
   }))
 })
 
-test('a phone shows the saved farm settings without editing controls', async () => {
-  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+test.each([true, false])('disabling quiet hours after clearing End saves at phone width %s', async phone => {
+  vi.stubGlobal('matchMedia', () => ({ matches: phone }))
   try {
-    wire({ 'GET /config/quiet-hours': { enabled: true, start: '22:00', end: '07:00', digest: true, critical_override: true } })
+    wire({ 'GET /config/quiet-hours': { enabled: true, start: '22:00', end: '07:00', digest: true, critical_override: true },
+           'PUT /config/quiet-hours': { status: 'ok' } })
     render(<FarmAlertQuietHours />)
-    expect(await screen.findByText('22:00 to 07:00 (UTC)')).toBeVisible()
-    expect(screen.getByText('Digest on. Critical alerts ignore quiet hours.')).toBeVisible()
-    expect(screen.queryByRole('button')).toBeNull()
+    expect(await screen.findByLabelText('Critical alerts ignore quiet hours')).toBeChecked()
+    fireEvent.change(screen.getByLabelText('End'), { target: { value: '' } })
+    fireEvent.click(screen.getByLabelText('Enable farm alert quiet hours'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save quiet hours' }))
+    await waitFor(() => expect(calls.find(c => c.method === 'PUT')?.body).toEqual({ enabled: false }))
   } finally { vi.unstubAllGlobals() }
 })
 

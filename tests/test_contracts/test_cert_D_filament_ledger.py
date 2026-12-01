@@ -1499,3 +1499,25 @@ def test_completed_klipper_charge_commits_before_low_spool_delivery(lifecycle_cl
     rows = db.execute(text("SELECT user_id FROM alerts WHERE spool_id=111 AND alert_type='spool_low'")).scalars().all()
     assert bool(rows) is not broken
     assert len(rows) == len(set(rows))
+
+
+def test_rolled_back_print_deduction_does_not_alert_when_outer_transaction_commits(lifecycle_client, monkeypatch):
+    from core import filament_ledger
+    from core.print_attempts import sqlalchemy_runner
+    from core.spool_weight_changes import notify_after_spool_commit
+    from modules.notifications import services
+    _, db = lifecycle_client
+    _print_job(db, 5333)
+    calls = []
+    monkeypatch.setattr(services, 'check_low_spool', lambda *args: calls.append(args))
+    append = filament_ledger._append_evidence
+    def fail_usage(*args, **kwargs):
+        if kwargs['kind'] == 'usage':
+            raise ValueError('unavailable usage evidence')
+        return append(*args, **kwargs)
+    monkeypatch.setattr(filament_ledger, '_append_evidence', fail_usage)
+    with notify_after_spool_commit(), db.get_bind().begin() as conn:
+        with pytest.raises(ValueError, match='unavailable usage evidence'):
+            filament_ledger.record_print_usage(sqlalchemy_runner(conn), 5333, source='archive', grams_by_spool={111: 10})
+    assert _spool(db) == (100, 0)
+    assert calls == []

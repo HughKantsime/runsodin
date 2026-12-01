@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Mapping, Optional
 
-from core.spool_weight_changes import weight_changed
+from core.spool_weight_changes import spool_weight_savepoint, weight_changed
 from core.spool_seals import break_spool_seal
 from core.print_attempts import (PREFIX, attempt_seq, attempt_starts, bound_print_attempt, moment,
                                  filament_marker_for)
@@ -563,6 +563,7 @@ def close_print(run, print_job_id, *, source, reason, counted_usage_ids=(), acce
     return LedgerResult('nothing_deducted')
 
 
+@spool_weight_savepoint()
 def record_print_usage(run, print_job_id, *, source, grams_by_spool, allow_unknown_balance=False, notes=''):
     """Claim and deduct atomically, including when rival writers name different spools."""
     if source not in SOURCES:

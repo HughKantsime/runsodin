@@ -39,7 +39,7 @@ def dispatch_alert(
     job_id: int = None,
     spool_id: int = None,
     metadata: dict = None,
-    *, target_users: Optional[set[int]] = None, webhook: bool = True,
+    *, target_users: Optional[set[int]] = None, webhook: bool = True, crossing_key: Optional[str] = None,
 ):
     """
     Create alert records and deliver to all notification channels.
@@ -65,16 +65,27 @@ def dispatch_alert(
             seed_attention_preferences(conn)
             title, message, metadata = humanize(conn, alert_type, title, message, printer_id, job_id, metadata)
             from modules.notifications.quiet_hours import should_suppress_notification, critical_bypasses_quiet_hours
-            suppress = should_suppress_notification(org_id=resource_org_id, db=conn)
-            if suppress and critical_bypasses_quiet_hours(severity, resource_org_id, conn):
+            try:
+                # A PostgreSQL setting read can abort its transaction. Roll back only that read.
+                with conn.begin_nested():
+                    suppress = should_suppress_notification(org_id=resource_org_id, db=conn, raise_on_error=True)
+                    if suppress and critical_bypasses_quiet_hours(severity, resource_org_id, conn):
+                        suppress = False
+                        metadata = {**(metadata or {}), "quiet_hours_bypassed": True}
+            except Exception as exc:
+                log.warning("Quiet hours lookup failed (%s); delivering alert", type(exc).__name__)
                 suppress = False
-                metadata = {**(metadata or {}), "quiet_hours_bypassed": True}
             if target_users is not None:
                 eligible_users &= target_users
                 if not eligible_users:
                     return
                 # Serialize competing post-commit checks for the same spool.
                 conn.execute(text("UPDATE spools SET id=id WHERE id=:id"), {"id": spool_id})
+                if crossing_key:
+                    claimed = conn.execute(text("INSERT INTO system_config(key,value) VALUES(:key,'true') "
+                                                "ON CONFLICT(key) DO NOTHING"), {"key": crossing_key})
+                    if not claimed.rowcount:
+                        return
             # Get all users with preferences for this alert type
             pref_rows = preferences_for(conn, alert_type)
             default_in_app = not pref_rows or target_users is not None
@@ -84,7 +95,7 @@ def dispatch_alert(
             candidates = eligible_users if default_in_app else configured
             deduped = {uid for uid in candidates if active_resource_duplicate(
                 conn, uid, alert_type, printer_id, spool_id, message)}
-            if candidates and deduped == candidates:
+            if candidates and deduped == candidates and not (crossing_key and webhook):
                 return
             pref_rows = [r for r in pref_rows if r.user_id not in deduped]
             in_app_users = [r.user_id for r in pref_rows if r.in_app]
@@ -143,6 +154,7 @@ def dispatch_alert(
                 "spool_id": spool_id,
                 "count": len(in_app_users),
                 "_ws_user_ids": in_app_users,
+                **({"_skip_mqtt": True} if crossing_key and not webhook else {}),
             },
         ))
 
@@ -239,17 +251,31 @@ def dispatch_alert(
 def check_low_spool(spool_id, before, remaining):
     """Deliver each downward crossing to its recipients after the weight commits."""
     from modules.notifications.recipient_policy import resolve_alert_scope
-    with engine.connect() as conn:
+    if remaining is None or remaining == before:
+        return
+    with engine.begin() as conn:
         row = conn.execute(text("""
-            SELECT p.id, COALESCE(p.nickname,p.name), fs.slot_number, fl.brand, fl.name
+            SELECT s.economic_birth_nonce, p.id, COALESCE(p.nickname,p.name), fs.slot_number, fl.brand, fl.name
             FROM spools s LEFT JOIN filament_slots fs ON fs.assigned_spool_id=s.id
-            JOIN printers p ON p.id=COALESCE(fs.printer_id,s.location_printer_id)
+            LEFT JOIN printers p ON p.id=COALESCE(fs.printer_id,s.location_printer_id)
             LEFT JOIN filament_library fl ON fl.id=s.filament_id
             WHERE s.id=:id ORDER BY p.id, fs.slot_number LIMIT 1
         """), {"id": spool_id}).first()
         if not row:
             return
-        printer, name, slot, brand, filament = row
+        birth, printer, name, slot, brand, filament = row
+        prefix = f"spool-low:{spool_id}:{birth or 'legacy'}:"
+        if before is not None and remaining > before:
+            # Rearm even a shelved spool. Latches survive restarts and belong to this spool lifetime.
+            keys = conn.execute(text("SELECT key FROM system_config WHERE key LIKE :pattern"),
+                                {"pattern": prefix + "%"}).scalars().all()
+            for key in keys:
+                threshold = float(key[len(prefix):])
+                if remaining >= threshold + max(5, threshold * 0.05):
+                    conn.execute(text("DELETE FROM system_config WHERE key=:key"), {"key": key})
+            return
+        if printer is None:
+            return
         eligible, _ = resolve_alert_scope(conn, printer_id=printer, spool_id=spool_id)
         thresholds = {uid: 100 for uid in eligible}
         for pref in preferences_for(conn, AlertType.SPOOL_LOW):
@@ -260,14 +286,14 @@ def check_low_spool(spool_id, before, remaining):
     location = f"{name} slot {slot}" if slot is not None else name
     groups = {}
     for uid, threshold in thresholds.items():
-        if remaining <= threshold and (before is None or before > threshold):
+        if remaining < threshold and (before is None or before >= threshold):
             groups.setdefault(threshold, set()).add(uid)
     for threshold, users in groups.items():
         dispatch_alert(AlertType.SPOOL_LOW, AlertSeverity.WARNING,
             f"Low Spool: {label} ({location})",
-            f"{remaining:g}g remaining (threshold: {threshold:g}g)",
+            f"{remaining:.0f} g remaining (threshold: {threshold:.0f} g)",
             printer_id=printer, spool_id=spool_id, target_users=users,
-            webhook=threshold == min(thresholds.values()),
+            webhook=threshold == min(thresholds.values()), crossing_key=prefix + str(float(threshold)),
             metadata={"remaining_g": remaining, "threshold_g": threshold, "slot": slot})
 
 

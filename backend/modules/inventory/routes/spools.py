@@ -7,7 +7,7 @@ from core.rbac import should_filter_org, require_action
 from typing import Optional
 import logging
 
-from core.spool_weight_changes import notify_after_spool_commit
+from core.spool_weight_changes import notify_after_spool_session_commit
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -341,7 +341,7 @@ def get_spool(spool_id: int, current_user: dict = Depends(require_role("viewer",
 
 
 @router.patch("/{spool_id}", tags=["Spools"])
-@notify_after_spool_commit()
+@notify_after_spool_session_commit
 def update_spool(spool_id: int, updates: SpoolUpdate, current_user: dict = Depends(require_action("spools.edit", scope="write:spools")), db: Session = Depends(get_db)):
     """Update spool details."""
     spool = db.query(Spool).filter(Spool.id == spool_id).first()
@@ -500,7 +500,7 @@ def unload_spool(
 
 @router.post("/{spool_id}/use", tags=["Spools"])
 @router.patch("/{spool_id}/use", tags=["Spools"])
-@notify_after_spool_commit()
+@notify_after_spool_session_commit
 def use_spool(
     spool_id: int,
     body: SpoolUseRequest,
@@ -588,7 +588,7 @@ def use_spool(
 
 
 @router.post("/{spool_id}/weigh", tags=["Spools"])
-@notify_after_spool_commit()
+@notify_after_spool_session_commit
 def weigh_spool(spool_id: int, request: SpoolWeighRequest, current_user: dict = Depends(require_action("spools.edit", scope="write:spools")), db: Session = Depends(get_db)):
     """Update spool weight from scale measurement."""
     spool = db.query(Spool).filter(Spool.id == spool_id).first()

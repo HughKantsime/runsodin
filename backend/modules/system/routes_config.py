@@ -305,7 +305,11 @@ async def update_quiet_hours_config(request: Request, current_user: dict = Depen
     body = await request.json()
     if not isinstance(body, dict):
         raise HTTPException(422, "Enter quiet hours settings.")
-    for key in ("enabled", "digest", "critical_override", "timezone_confirmed"):
+    switches = ("enabled", "digest", "critical_override", "timezone_confirmed")
+    if body.keys() - {*switches, "start", "end", "local_timezone"}:
+        raise HTTPException(422, "Unknown quiet hours setting.")
+    body.pop("local_timezone", None)  # A GET response can be round-tripped.
+    for key in switches:
         if key in body and not isinstance(body[key], bool):
             raise HTTPException(422, "Choose on or off for each quiet hours setting.")
     if "start" in body or "end" in body:
@@ -313,8 +317,6 @@ async def update_quiet_hours_config(request: Request, current_user: dict = Depen
         current = await get_quiet_hours_config(db, current_user)
         validate_quiet_window(body.get("start", current["start"]), body.get("end", current["end"]))
     for short_key, value in body.items():
-        if short_key == "local_timezone":
-            continue  # Displayed by GET, resolved from the farm settings.
         db_key = f"quiet_hours_{short_key}"
         str_val = str(value).lower() if isinstance(value, bool) else str(value)
         write_config_text(db, db_key, str_val)

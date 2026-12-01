@@ -628,7 +628,7 @@ See [Alert settings](docs/features/alerts.md) for thresholds, delivery channels 
 - Idempotent via UNIQUE `quiet_hours_digest_sends(user_id, scope_key, window_ended_at)` (per-user email/push) and UNIQUE `quiet_hours_org_digest_sends(scope_key, window_ended_at)` (per-org webhook) — sibling workers and daemon restarts can't produce duplicate sends (v1.8.5)
 
 ### 13.3 In-App Alerts
-- A loaded spool crossing a personal low-filament threshold (100 g by default) alerts that user. Webhooks use the lowest threshold in scope. Print usage, AMS measurements, weighing and balance corrections all count.
+- Users receive a low-filament alert when a spool loaded on a printer drops below their threshold (100 g by default). Webhooks and MQTT use the lowest threshold in scope. Print usage, AMS measurements, weighing and balance corrections all count.
 - Alert bell icon with unread count in header
 - Alert types: print_complete, print_failed, printer_error (v1.3.15), spool_low, maintenance_overdue, job_submitted, job_approved, job_rejected, bed_cooled, queue_added, queue_skipped, queue_failed_start
 - Filterable Alerts page

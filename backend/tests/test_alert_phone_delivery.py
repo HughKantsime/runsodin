@@ -310,11 +310,11 @@ def test_loaded_spool_crossings_use_scoped_personal_thresholds(alert_db, monkeyp
             record_balance_edit(sqlalchemy_runner(db), sid, value)
             db.commit()
         return dict(db.execute(text('SELECT user_id,message FROM alerts ORDER BY user_id')).all())
-    assert weigh(200) == {1: '200g remaining (threshold: 250g)'}
-    assert weigh(100) == {1: '200g remaining (threshold: 250g)', 3: '100g remaining (threshold: 100g)',
-                          4: '100g remaining (threshold: 100g)'}
+    assert weigh(200) == {1: '200 g remaining (threshold: 250 g)'}
+    assert weigh(99) == {1: '200 g remaining (threshold: 250 g)', 3: '99 g remaining (threshold: 100 g)',
+                          4: '99 g remaining (threshold: 100 g)'}
     alert_dispatcher._send_org_webhook.assert_not_called()
-    assert weigh(40)[2] == '40g remaining (threshold: 50g)'
+    assert weigh(40)[2] == '40 g remaining (threshold: 50 g)'
     weigh(30)
     assert db.execute(text('SELECT count(*) FROM alerts')).scalar_one() == 4
     alert_dispatcher._send_org_webhook.assert_called_once()
@@ -327,7 +327,7 @@ def test_loaded_spool_crossings_use_scoped_personal_thresholds(alert_db, monkeyp
     db.execute(text('UPDATE spools SET location_printer_id=9 WHERE id=:id'), {'id': sid})
     db.commit()
     weigh(500)
-    assert weigh(200) == {1: '200g remaining (threshold: 250g)'}
+    assert weigh(200) == {1: '200 g remaining (threshold: 250 g)'}
 
 
 def test_rolled_back_measurement_never_dispatches(alert_db, monkeypatch):
@@ -353,5 +353,86 @@ def test_external_only_spool_recipient_gets_just_their_crossing(alert_db):
     for deliver in (channels.send_push_notification, channels.send_email):
         deliver.assert_called_once()
         assert deliver.call_args.args[0] == 3
-        assert 'threshold: 250g' in deliver.call_args.args[3]
+        assert 'threshold: 250 g' in deliver.call_args.args[3]
     assert db.execute(text('SELECT count(*) FROM alerts WHERE user_id=3')).scalar_one() == 0
+
+
+@pytest.mark.parametrize('finish', ['rollback', 'teardown'])
+def test_weigh_route_dispatch_follows_session_commit(alert_db, monkeypatch, finish):
+    from modules.inventory.routes.spools import weigh_spool, SpoolWeighRequest
+    from modules.notifications import services
+    db = alert_db
+    sid = db.info['alert_spool_id']
+    db.execute(text("UPDATE spools SET spool_weight_g=100 WHERE id=:sid"), {"sid": sid})
+    db.commit()
+    commit = db.commit
+    monkeypatch.setattr(db, 'commit', db.rollback if finish == 'rollback' else lambda: None)
+    observed = []
+    def deliver(spool_id, before, after):
+        with db.get_bind().connect() as reader:
+            observed.append(reader.execute(text("SELECT remaining_weight_g FROM spools WHERE id=:id"), {"id": spool_id}).scalar_one())
+    monkeypatch.setattr(services, 'check_low_spool', deliver)
+    weigh_spool(sid, SpoolWeighRequest(gross_weight_g=140), {'id': 3, 'role': 'admin', 'group_id': 1}, db)
+    assert observed == []
+    commit()
+    commit()
+    assert observed == ([40] if finish == 'teardown' else [])
+
+
+def test_shared_spool_crossing_independent_of_personal_rows(alert_db, monkeypatch):
+    from modules.notifications import alert_dispatch, alert_dispatcher, mqtt_republish
+    from modules.organizations.services import OrgSettingsService
+    from core.registry import registry
+    db = alert_db
+    sid = db.info['alert_spool_id']
+    db.execute(text("INSERT INTO alert_preferences(user_id,alert_type,threshold_value,in_app) "
+                    "VALUES(1,'spool_low',250,TRUE)"))
+    db.execute(text("UPDATE alert_preferences SET threshold_value=50 WHERE user_id=3 AND alert_type='spool_low'"))
+    db.execute(text("""UPDATE groups SET settings_json='{"webhook_url":"https://example.invalid"}' WHERE id=1"""))
+    db.commit()
+    monkeypatch.setitem(registry._providers, 'OrgSettingsProvider', OrgSettingsService())
+    monkeypatch.setattr(alert_dispatch, 'get_event_bus', lambda: SimpleNamespace(publish=mqtt_republish._on_alert_dispatched))
+    monkeypatch.setattr(mqtt_republish, 'engine', db.get_bind())
+    monkeypatch.setattr(mqtt_republish, '_get_config', lambda: {})
+    mqtt = Mock()
+    monkeypatch.setattr(mqtt_republish, 'republish_alert', mqtt)
+    alert_dispatch.check_low_spool(sid, 300, 40)
+    assert mqtt.call_count == alert_dispatcher._send_org_webhook.call_count == 1
+    assert '50 g' in mqtt.call_args.kwargs['message']
+    alert_dispatch.check_low_spool(sid, 40, 60)
+    alert_dispatch.check_low_spool(sid, 60, 35)
+    assert mqtt.call_count == alert_dispatcher._send_org_webhook.call_count == 2
+    assert db.execute(text('SELECT count(*) FROM alerts WHERE user_id=3')).scalar_one() == 1
+    db.execute(text("UPDATE alert_preferences SET threshold_value=25 WHERE user_id=3 AND alert_type='spool_low'"))
+    db.commit()
+    alert_dispatch.check_low_spool(sid, 35, 20)
+    assert mqtt.call_count == alert_dispatcher._send_org_webhook.call_count == 3
+    assert '25 g' in mqtt.call_args.kwargs['message']
+    assert db.execute(text('SELECT count(*) FROM alerts WHERE user_id=3')).scalar_one() == 1
+
+
+def test_spool_jitter_needs_clear_recovery_for_external_only(alert_db):
+    from modules.notifications import alert_dispatch, channels
+    db = alert_db
+    db.execute(text("UPDATE alert_preferences SET in_app=FALSE WHERE user_id=3 AND alert_type='spool_low'"))
+    db.commit()
+    sid = db.info['alert_spool_id']
+    for before, after in [(101, 99), (99, 101), (101, 99)]:
+        alert_dispatch.check_low_spool(sid, before, after)
+    for sink in (channels.send_email, channels.send_push_notification):
+        sink.assert_called_once()
+    alert_dispatch.check_low_spool(sid, 99, 105)
+    alert_dispatch.check_low_spool(sid, 105, 0)
+    for sink in (channels.send_email, channels.send_push_notification):
+        assert sink.call_count == 2
+        assert sink.call_args.args[3].startswith('0 g remaining')
+
+
+def test_spool_exact_threshold_and_fractional_reading(alert_db):
+    from modules.notifications import alert_dispatch
+    db = alert_db
+    sid = db.info['alert_spool_id']
+    alert_dispatch.check_low_spool(sid, 120, 100)
+    assert db.execute(text('SELECT count(*) FROM alerts')).scalar_one() == 0
+    alert_dispatch.check_low_spool(sid, 100, 95.6321)
+    assert set(db.execute(text('SELECT message FROM alerts')).scalars()) == {'96 g remaining (threshold: 100 g)'}

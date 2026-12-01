@@ -17,7 +17,7 @@ from functools import lru_cache
 from typing import Optional, Dict, Any, Tuple
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import JSON, column, select, table, text
+from sqlalchemy import column, select, table, text
 
 # Resolved at use time: never a stale engine bound at import.
 from core.db import live_engine as engine
@@ -152,7 +152,7 @@ def critical_bypasses_quiet_hours(severity, org_id, db):
     return _get_config().get("critical_override", False)
 
 
-def should_suppress_notification(org_id: int = None, db=None) -> bool:
+def should_suppress_notification(org_id: int = None, db=None, *, raise_on_error=False) -> bool:
     """Returns True if real-time notifications should be suppressed.
     Checks org-level quiet hours first (if org_id given), then system-level.
     ``db``: the caller's session or connection, reused for the org read (no new connection)."""
@@ -166,9 +166,31 @@ def should_suppress_notification(org_id: int = None, db=None) -> bool:
                     settings = json.loads(raw) if isinstance(raw, str) else raw
                     if settings.get("quiet_hours_enabled"):
                         return _is_quiet_time_for_config(_org_window(conn, settings))
+        except (ValueError, TypeError, AttributeError, RecursionError) as exc:
+            log.warning("Invalid organization quiet hours (%s); delivering alert", type(exc).__name__)
+            return False
         except Exception as e:
+            if raise_on_error:
+                raise
             log.debug(f"Error checking org quiet hours: {e}")
     return is_quiet_time()
+
+
+def _digest_rows(conn, fields, start, end):
+    predicate, bounds = _alert_window_filter(conn, start, end)
+    query = (select(fields, column("metadata_json")).select_from(table("alerts"))
+             .where(predicate).order_by(text("created_at DESC")))
+    for record in conn.execute(query, bounds).mappings():
+        row = dict(record)
+        metadata = row.pop("metadata_json")
+        if isinstance(metadata, str):
+            try:
+                metadata = json.loads(metadata)
+            except (ValueError, RecursionError):
+                metadata = None
+        if isinstance(metadata, dict) and metadata.get("quiet_hours_bypassed") is True:
+            continue
+        yield row
 
 
 def get_queued_alerts_for_digest() -> list:
@@ -181,13 +203,8 @@ def get_queued_alerts_for_digest() -> list:
         quiet_start, quiet_end = _last_ended_window(config, datetime.now(timezone.utc))
 
         with engine.connect() as conn:
-            predicate, bounds = _alert_window_filter(conn, quiet_start, quiet_end)
-            query = (select(text("alert_type, severity, title, message, created_at")).select_from(table("alerts"))
-                     .where(predicate, column("metadata_json", JSON)["quiet_hours_bypassed"].as_boolean().is_not(True)).order_by(text("created_at DESC")))
-            result = conn.execute(query, bounds)
-            alerts = [dict(r._mapping) for r in result.fetchall()]
-
-        return alerts
+            fields = text("alert_type, severity, title, message, created_at")
+            return list(_digest_rows(conn, fields, quiet_start, quiet_end))
 
     except Exception as e:
         log.debug(f"Error getting digest alerts: {e}")
@@ -387,12 +404,9 @@ def get_suppressed_alerts_for_window(
     from modules.notifications.recipient_policy import resolve_alert_scope
     try:
         with engine.connect() as conn:
-            predicate, bounds = _alert_window_filter(conn, window_start, window_end)
-            query = (select(text("id,user_id,alert_type,severity,title,message,printer_id,job_id,spool_id,created_at"))
-                     .select_from(table("alerts")).where(predicate, column("metadata_json", JSON)["quiet_hours_bypassed"].as_boolean().is_not(True)).order_by(text("created_at DESC")))
-            rows = conn.execute(query, bounds).mappings().all()
+            fields = text("id,user_id,alert_type,severity,title,message,printer_id,job_id,spool_id,created_at")
             result = []
-            for row in rows:
+            for row in _digest_rows(conn, fields, window_start, window_end):
                 try:
                     eligible, owner = resolve_alert_scope(conn, printer_id=row['printer_id'],
                         job_id=row['job_id'], spool_id=row['spool_id'])
@@ -402,7 +416,7 @@ def get_suppressed_alerts_for_window(
                 # governed it: its own org's, or the system's for unscoped alerts
                 # and for orgs without their own quiet hours.
                 if row['user_id'] in eligible and governed_by(owner, org_id, conn):
-                    result.append(dict(row))
+                    result.append(row)
             return result
     except Exception:
         log.exception("Digest alert scope resolution failed")
