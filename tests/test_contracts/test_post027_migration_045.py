@@ -7,6 +7,7 @@ from core.schema.migrator import MigrationError
 
 from core.schema.audit_integrity_version import MIGRATION_ID as AUDIT_MIGRATION_ID
 
+OFFLINE = importlib.import_module('core.schema.migrations.067_printer_offline_alert')
 M = importlib.import_module('core.schema.migrations.045_pause_cancel_alerts')
 
 
@@ -19,7 +20,8 @@ def engine(tmp_path):
 
 def test_fresh_repeat_and_pinned_enum_matches_model(engine):
     from core.base import AlertType
-    assert M.CURRENT + ('audit_integrity',) == tuple(item.value for item in AlertType)
+    later_labels = {'audit_integrity', 'printer_offline'}
+    assert M.CURRENT == tuple(item.value for item in AlertType if item.value not in later_labels)
     first = bootstrap_database(engine)
     assert M.MIGRATION_ID in first['applied']
     second = bootstrap_database(engine)
@@ -70,25 +72,12 @@ from tests.test_contracts.test_post027_migration_040 import pg_engine  # noqa: E
 
 def test_postgres_legacy_enum_upgrade_then_delivery_preferences(pg_engine):
     from core.alert_preferences import preferences_for, seed_attention_preferences
-    bootstrap_database(pg_engine)
-    with pg_engine.begin() as c:
-        c.exec_driver_sql('ALTER TYPE public.alerttype RENAME TO alerttype_current_test')
-        c.exec_driver_sql('CREATE TYPE public.alerttype AS ENUM (' + ','.join("'"+value+"'" for value in M.LEGACY) + ')')
-        for table in ('alerts', 'alert_preferences'):
-            c.exec_driver_sql(f'ALTER TABLE {table} ALTER COLUMN alert_type TYPE public.alerttype USING alert_type::text::public.alerttype')
-        c.exec_driver_sql('DROP TYPE public.alerttype_current_test')
-        # This fixture removes the later audit label too, so replay its migration.
-        c.execute(text('DELETE FROM odin_schema_migrations WHERE migration_id=:id'), {'id': AUDIT_MIGRATION_ID})
-        c.execute(text('DELETE FROM odin_schema_migrations WHERE migration_id=:id'), {'id': M.MIGRATION_ID})
-        c.execute(text("INSERT INTO users(id,username,password_hash,role,is_active) VALUES(901,'pause-test','unused','admin',TRUE)"))
-        c.execute(text("INSERT INTO alert_preferences(user_id,alert_type,in_app) VALUES(901,'print_failed',FALSE)"))
-    assert bootstrap_database(pg_engine)['applied'] == [M.MIGRATION_ID, AUDIT_MIGRATION_ID]
-    assert bootstrap_database(pg_engine)['applied'] == []
+    _upgrade_legacy_enum(pg_engine)
     with pg_engine.begin() as c:
         seed_attention_preferences(c)
         seed_attention_preferences(c)
         assert preferences_for(c, 'print_failed')[0].in_app is False
-        for kind in ('print_paused', 'print_cancelled'):
+        for kind in ('print_paused', 'print_cancelled', 'printer_offline'):
             pref, = preferences_for(c, kind)
             assert pref.user_id == 901
             assert pref.in_app is True and pref.browser_push is True and pref.email is False
@@ -104,3 +93,28 @@ def test_postgres_legacy_enum_upgrade_then_delivery_preferences(pg_engine):
         paused, = preferences_for(db, 'print_paused')
         assert paused.in_app is False and paused.browser_push is False and paused.email is True
         assert db.execute(text("SELECT count(*) FROM alert_preferences WHERE alert_type='print_paused'")).scalar_one() == 1
+
+
+def test_sqlite_legacy_enum_upgrade(engine):
+    _upgrade_legacy_enum(engine)
+
+
+def _upgrade_legacy_enum(engine):
+    from core.base import AlertType
+    bootstrap_database(engine)
+    with engine.begin() as c:
+        if engine.dialect.name == 'postgresql':
+            c.exec_driver_sql('ALTER TYPE public.alerttype RENAME TO alerttype_current_test')
+            c.exec_driver_sql('CREATE TYPE public.alerttype AS ENUM (' + ','.join("'"+value+"'" for value in M.LEGACY) + ')')
+            for table in ('alerts', 'alert_preferences'):
+                c.exec_driver_sql(f'ALTER TABLE {table} ALTER COLUMN alert_type TYPE public.alerttype USING alert_type::text::public.alerttype')
+            c.exec_driver_sql('DROP TYPE public.alerttype_current_test')
+        # Rewind every ledger entry whose labels the legacy type removes.
+        for migration_id in (M.MIGRATION_ID, AUDIT_MIGRATION_ID, OFFLINE.MIGRATION_ID):
+            c.execute(text('DELETE FROM odin_schema_migrations WHERE migration_id=:id'), {'id': migration_id})
+        c.execute(text("INSERT INTO users(id,username,password_hash,role,is_active) VALUES(901,'pause-test','unused','admin',TRUE)"))
+        c.execute(text("INSERT INTO alert_preferences(user_id,alert_type,in_app) VALUES(901,'print_failed',FALSE)"))
+    assert bootstrap_database(engine)['applied'] == [M.MIGRATION_ID, AUDIT_MIGRATION_ID, OFFLINE.MIGRATION_ID]
+    assert bootstrap_database(engine)['applied'] == []
+    with engine.begin() as c:
+        assert OFFLINE.shape(c) == tuple(item.value for item in AlertType)

@@ -21,6 +21,8 @@ All notable changes to O.D.I.N. are documented here.
 ### Changed
 
 - PostgreSQL backups made with ODIN 2.9.0 can be restored after a later update changes the database schema.
+- ODIN alerts you when a printer stops reporting. Administrators can set how long it waits.
+- Alerts with the same title now reach you when their messages describe different faults.
 
 ## [2.9.0] - 2026-11-30
 

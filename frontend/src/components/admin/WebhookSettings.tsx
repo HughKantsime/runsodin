@@ -19,9 +19,22 @@ export default function WebhookSettings() {
   const [testing, setTesting] = useState(null);
   const [testResult, setTestResult] = useState(null);
 
+<<<<<<< HEAD
   const enabled = useLicense().hasFeature('webhooks')
   const kindLabel = (id: string) => ({ ntfy: 'ntfy', whatsapp: 'WhatsApp', generic: 'Generic JSON' }[id] ?? titleCase(id))
   const labelFor = (id: string) => ({ spool_low: 'Low Spool', maintenance_overdue: 'Maintenance Due', printer_error: 'Printer Errors' }[id] ?? titleCase(id))
+=======
+  // Canonical dispatched event ids (backend AlertType values).
+  const alertTypes = [
+    { id: 'print_complete', label: 'Print Complete' },
+    { id: 'print_failed', label: 'Print Failed' },
+    { id: 'spool_low', label: 'Low Spool' },
+    { id: 'maintenance_overdue', label: 'Maintenance Due' },
+    { id: 'printer_offline', label: 'Printer offline' },
+    { id: 'printer_error', label: 'Printer Errors' },
+  ];
+  const labelFor = (type) => alertTypes.find(t => t.id === String(type).toLowerCase())?.label || type;
+>>>>>>> feat/f29-printer-offline-alert
 
   useEffect(() => {
     loadWebhooks();

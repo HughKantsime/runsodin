@@ -127,6 +127,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.064_mfa_code_attempts",
         "core.schema.migrations.065_mfa_last_totp_step",
         "core.schema.migrations.066_maintenance_task_targets",
+        "core.schema.migrations.067_printer_offline_alert",
         "core.schema.migrations.036_ctec_pilot",
     }
 )
@@ -530,6 +531,12 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
                 raise MigrationError('Dispatch receipt source contract changed')
             receipt_revision = importlib.import_module('core.schema.migrations.043_recipe_configuration')
             receipt_revision.validate_legacy(connection)
+        elif (dialect == 'postgresql' and migration_id in ('python:045-pause-cancel-alerts', AUDIT_MIGRATION_ID)
+              and 'printer_offline' in importlib.import_module(AUDIT_MIGRATION_MODULE).alert_labels(connection)):
+            importlib.import_module('core.schema.migrations.067_printer_offline_alert').validate(connection)
+            if migration_id == AUDIT_MIGRATION_ID:
+                from core.schema.audit_after_offline import validate_audit_objects
+                validate_audit_objects(connection)
         elif migration_id == 'python:045-pause-cancel-alerts':
             # nosemgrep: python.lang.security.audit.non-literal-import.non-literal-import -- AUDIT_MIGRATION_MODULE is derived solely from the literal MIGRATION_ID in core.schema.audit_integrity_version
             importlib.import_module(AUDIT_MIGRATION_MODULE).validate_alert_legacy(connection)

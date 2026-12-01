@@ -99,3 +99,27 @@ test('allows a vision alert resume after its pending deadline', async () => {
  expect(await screen.findByRole('button', {name:/false alarm.*resume/i})).toBeEnabled()
  expect(screen.queryByText('Resume sent, waiting for the printer')).toBeNull()
 })
+
+test.each(['classic', 'foundry', 'fjord'])('filters printer offline alerts in %s', async family => {
+ document.documentElement.dataset.themeFamily = family
+ try {
+   show()
+   await screen.findByText(row.title)
+   const select = screen.getByRole('combobox', { name: 'Alert type' })
+   expect(screen.getByRole('option', { name: 'Printer offline' })).toBeInTheDocument()
+   fireEvent.change(select, {target: {value:'printer_offline'}})
+   await waitFor(() => expect(api.list).toHaveBeenLastCalledWith({limit:25, offset:0, alert_type:'printer_offline'}))
+ } finally {
+   delete document.documentElement.dataset.themeFamily
+ }
+})
+
+test('shows the last contact in the viewer’s time zone', async () => {
+ const { formatDate } = await import('../../utils/shared')
+ const seen = '2026-10-11T12:00:00+00:00'
+ vi.mocked(api.list).mockResolvedValue([{...row, alert_type:'printer_offline', title:'North stopped reporting',
+   message:'Last seen at 2026-10-11 12:00 UTC. The print may still be running. ODIN cannot see its progress.',
+   metadata_json:{last_seen:seen, running:true}}] as any)
+ show()
+ expect(await screen.findByText(`Last seen at ${formatDate(seen)}. The print may still be running. ODIN cannot see its progress.`)).toBeVisible()
+})

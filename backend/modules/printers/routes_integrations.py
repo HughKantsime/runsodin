@@ -16,6 +16,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
 from core.db import get_db
+from core.printer_presence import is_online
 from core.display_names import display_names
 from core.hms_state import distinct_entries, is_notice, historical_hms_notice
 from core.rbac import get_org_scope, require_role, require_scope, should_filter_org
@@ -26,8 +27,6 @@ from modules.printers.route_utils import get_camera_url
 router = APIRouter()
 
 SCHEMA_VERSION = 2
-# Matches the web UI (frontend/src/utils/shared.ts ONLINE_THRESHOLD_MS).
-ONLINE_SECONDS = 90
 PRINTING_STATES = frozenset({"RUNNING", "PRINTING"})
 PAUSED_STATES = frozenset({"PAUSE", "PAUSED"})
 ERROR_STATES = frozenset({"FAILED", "ERROR"})
@@ -47,16 +46,6 @@ def hms_counts(stored) -> tuple[int, int]:
     displayed = distinct_entries(entries) if isinstance(entries, list) else []
     notices = sum(is_notice(entry) for entry in displayed)
     return len(displayed) - notices, notices
-
-
-def is_online(gcode_state, last_seen, now) -> bool:
-    if (gcode_state or "").strip().upper() == "OFFLINE":
-        return False
-    seen = _utc(last_seen)
-    if seen is None:
-        return False
-    age = (now - seen).total_seconds()
-    return 0 <= age < ONLINE_SECONDS
 
 
 def _odin_version() -> str:

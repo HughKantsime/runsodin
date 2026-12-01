@@ -1,3 +1,4 @@
+import { alertMessage } from '../../utils/alertMessage'
 import { useId, useState, type ReactNode } from 'react'
 import { Check, ChevronDown, X } from 'lucide-react'
 import CompletionSummary from '../../components/jobs/CompletionSummary'
@@ -60,7 +61,7 @@ export default function AlertGroupRow({ group, icon, borderClass, busy, onMarkRe
               {summary && <CompletionSummary summary={summary} />}
               {newest.message && (
                 <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--brand-text-secondary)' }}>
-                  {newest.message}
+                  {alertMessage(newest)}
                 </p>
               )}
               <div className="flex items-center gap-3 mt-2 flex-wrap">
@@ -126,7 +127,7 @@ export default function AlertGroupRow({ group, icon, borderClass, busy, onMarkRe
                   </span>
                   {a.message && (
                     <p className="text-xs leading-relaxed" style={{ color: 'var(--brand-text-secondary)' }}>
-                      {a.message}
+                      {alertMessage(a)}
                     </p>
                   )}
                 </div>

@@ -219,7 +219,9 @@ def test_get_preferences_returns_defaults_without_writes(alert_db, monkeypatch, 
     assert statements and all(sql.lstrip().upper().startswith('SELECT') for sql in statements)
     commit.assert_not_called()
     assert alert_db.execute(text('SELECT * FROM alert_preferences ORDER BY id')).all() == before
-    assert len(rows) == len(by_type) == 3
+    assert len(rows) == len(by_type) == 4
+    assert by_type['printer_offline'] == dict(id=-4, user_id=3, alert_type='printer_offline',
+                                             in_app=True, browser_push=True, email=False, threshold_value=None)
     assert by_type['print_cancelled'] == dict(id=-2, user_id=3, alert_type='print_cancelled',
                                             in_app=True, browser_push=True, email=False, threshold_value=None)
     assert by_type['printer_error'] == dict(id=-3, user_id=3, alert_type='printer_error',

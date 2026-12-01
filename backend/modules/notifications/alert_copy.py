@@ -40,6 +40,15 @@ def reason_for(code, model_prefix=''):
 
 def humanize(db, alert_type, title, message, printer_id, job_id, metadata=None):
     kind = getattr(alert_type, 'value', alert_type)
+    if kind == 'printer_offline' and metadata and metadata.get('last_seen'):
+        name = db.execute(text("SELECT COALESCE(NULLIF(nickname, ''), name) FROM printers WHERE id=:id"),
+                          {'id': printer_id}).scalar_one()
+        from core.db_compat import as_utc_datetime
+        last_contact = as_utc_datetime(metadata["last_seen"]).strftime("%Y-%m-%d %H:%M UTC")
+        message = f"Last seen at {last_contact}."
+        if metadata.get('running'):
+            message += " The print may still be running. ODIN cannot see its progress."
+        return f"{name} stopped reporting", message, metadata
     if kind == 'printer_error' and (metadata or {}).get('kind') == 'control_timeout':
         return title, message, metadata
     if kind == 'print_paused' and (metadata or {}).get('kind') == 'pause_reminder':

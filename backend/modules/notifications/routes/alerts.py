@@ -432,7 +432,7 @@ async def get_alert_preferences(
 
     prefs = sorted(saved.values(), key=lambda row: row.id)
     for default_id, alert_type in ((-1, AlertType.PRINT_PAUSED), (-2, AlertType.PRINT_CANCELLED),
-                                  (-3, AlertType.PRINTER_ERROR)):
+                                  (-3, AlertType.PRINTER_ERROR), (-4, AlertType.PRINTER_OFFLINE)):
         if alert_type not in saved:
             # Negative IDs identify response-only defaults; PUT upserts by alert type.
             prefs.append(AlertPreferenceResponse(

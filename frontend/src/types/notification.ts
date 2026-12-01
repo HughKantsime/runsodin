@@ -1,24 +1,28 @@
 // Notification domain types
 
-export type AlertType =
-  | 'print_complete'
-  | 'print_failed'
-  | 'print_paused'
-  | 'print_cancelled'
-  | 'printer_error'
-  | 'spool_low'
-  | 'maintenance_overdue'
-  | 'job_submitted'
-  | 'job_approved'
-  | 'job_rejected'
-  | 'spaghetti_detected'
-  | 'first_layer_issue'
-  | 'detachment_detected'
-  | 'bed_cooled'
-  | 'queue_added'
-  | 'queue_skipped'
-  | 'queue_failed_start'
-  | 'audit_integrity';
+export const alertTypeLabels = {
+  print_complete: 'Print complete',
+  print_failed: 'Print failed',
+  print_paused: 'Print paused',
+  print_cancelled: 'Print cancelled',
+  printer_error: 'Printer errors',
+  printer_offline: 'Printer offline',
+  spool_low: 'Low filament',
+  maintenance_overdue: 'Maintenance due',
+  job_submitted: 'Job submitted',
+  job_approved: 'Job approved',
+  job_rejected: 'Job rejected',
+  spaghetti_detected: 'Spaghetti detected',
+  first_layer_issue: 'First layer issue',
+  detachment_detected: 'Print detached',
+  bed_cooled: 'Bed cooled',
+  queue_added: 'Job queued',
+  queue_skipped: 'Job skipped',
+  queue_failed_start: 'Job failed to start',
+  audit_integrity: 'Audit integrity',
+} as const
+
+export type AlertType = keyof typeof alertTypeLabels
 
 export type AlertSeverity = 'info' | 'warning' | 'critical';
 

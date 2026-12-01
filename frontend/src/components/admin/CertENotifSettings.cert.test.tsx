@@ -103,15 +103,16 @@ test('CertENotif: Add Webhook creates a Discord webhook via POST /webhooks', asy
 })
 
 // Fixed (was: uppercase event ids that the case-sensitive backend selection never matched).
-test('CertENotif: selecting "Print Failed" submits the canonical dispatched event id', async () => {
+test.each([['Print Failed', 'print_failed'], ['Printer offline', 'printer_offline']])(
+  'CertENotif: selecting %s submits the canonical dispatched event id', async (label, event) => {
   webhookWire()
   render(<WebhookSettings />)
   fireEvent.click(await screen.findByRole('button', { name: /Add Webhook/ }))
   fireEvent.change(screen.getByPlaceholderText('https://discord.com/api/webhooks/...'), { target: { value: 'https://discord.cert-e.test/x' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Print Failed' }))
+  fireEvent.click(screen.getByRole('button', { name: label }))
   fireEvent.click(screen.getByRole('button', { name: 'Create Webhook' }))
   await waitFor(() => expect(calls.find(c => c.method === 'POST')).toBeTruthy())
-  expect(calls.find(c => c.method === 'POST')!.body.alert_types).toEqual(['print_failed'])
+  expect(calls.find(c => c.method === 'POST')!.body.alert_types).toEqual([event])
 })
 
 // Fixed (was: the selector offered only Discord and Slack).

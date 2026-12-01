@@ -1,6 +1,8 @@
+import { alertMessage } from '../../utils/alertMessage'
 import PageState from '../ui/PageState'
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { alertTypeIcons } from './alertTypeIcons'
 import { Bell } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { alerts as alertsApi } from '../../api'
@@ -148,6 +150,7 @@ export default function AlertBell() {
               <div className="p-4 text-center text-sm" style={{ color: 'var(--brand-text-muted)' }}>No notifications</div>
             ) : (
               recentAlerts.map(alert => {
+                const TypeIcon = alertTypeIcons[alert.alert_type]
                 const sev = SEVERITY_STYLES[alert.severity] || SEVERITY_STYLES.info
                 return (
                   <button
@@ -160,14 +163,16 @@ export default function AlertBell() {
                     }}
                   >
                     <div className="flex gap-2">
-                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 mt-2 ${sev.dot}`} />
+                      {TypeIcon
+                        ? <TypeIcon size={16} className={`shrink-0 mt-1 ${sev.text}`} aria-hidden="true" />
+                        : <span className={`w-1.5 h-1.5 rounded-full shrink-0 mt-2 ${sev.dot}`} />}
                       <div className="min-w-0 flex-1">
                         <div className={`text-sm font-medium truncate ${!alert.is_read ? 'text-white' : ''}`} style={alert.is_read ? { color: 'var(--brand-text-secondary)' } : {}}>
                           {alert.title}
                         </div>
                         {alert.message && (
                           <div className="text-xs mt-0.5 truncate" style={{ color: 'var(--brand-text-muted)' }}>
-                            {alert.message}
+                            {alertMessage(alert)}
                           </div>
                         )}
                         <div className="text-[10px] mt-1" style={{ color: 'var(--brand-text-muted)' }}>

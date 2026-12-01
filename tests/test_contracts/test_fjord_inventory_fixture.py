@@ -47,3 +47,8 @@ def test_notifications_quiet_hours_fixture_matches_handler(empty_inventory):
     fixture = Path(__file__).resolve().parents[1] / "accessibility/fixtures/fjord.json"
     expected = asyncio.run(get_quiet_hours_config(db=empty_inventory))
     assert json.loads(fixture.read_text())["GET /api/config/quiet-hours"] == expected
+
+def test_notifications_offline_delay_fixture_matches_handler(empty_inventory):
+    from modules.notifications.routes.offline import get_offline_settings
+    fixture = Path(__file__).resolve().parents[1] / "accessibility/fixtures/fjord.json"
+    assert json.loads(fixture.read_text())["GET /api/config/printer-offline"] == get_offline_settings(db=empty_inventory)

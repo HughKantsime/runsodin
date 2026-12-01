@@ -27,7 +27,7 @@ def seed_attention_preferences(db) -> bool:
     Return whether the alert transaction has new preferences to commit.
     """
     inserted = 0
-    for kind in ('print_paused', 'print_cancelled', 'printer_error'):
+    for kind in ('print_paused', 'print_cancelled', 'printer_error', 'printer_offline'):
         # PostgreSQL infers the inserted value as alerttype and the comparison as
         # text. Keep separate binds so neither context dictates the other's type.
         result = db.execute(text(
