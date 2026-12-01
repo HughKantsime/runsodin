@@ -90,38 +90,36 @@ it('leaves a possible opened duplicate separate until the operator chooses it', 
   await waitFor(() => expect(spools.mergeRfidRoll).toHaveBeenCalledWith(56, 43))
 })
 
-it.each([320, 375, 390, 667, 844])('offers all match actions only to permitted editors at %ipx', width => {
-  vi.stubGlobal('innerWidth', width)
+it('offers all match actions only to permitted editors, without responsive hiding classes', () => {
   const client = new QueryClient()
   const notice = (orgWriteAllowed = true, writable = true) => <QueryClientProvider client={client}>
     <RfidMatchNotice writable={writable} roll={{ ...bound, possible_duplicate_spool_ids: [57],
       possible_opened_spool_ids: [43], bound_event_id: 31, org_write_allowed: orgWriteAllowed }} />
   </QueryClientProvider>
-  try {
-    const { rerender } = render(notice())
-    for (const role of ['operator', 'admin']) {
-      vi.mocked(getCurrentUser).mockReturnValue({ username: role, role })
-      rerender(notice())
-      for (const name of ['This is the sealed roll (#57)', 'Merge into spool #43', 'Not the sealed roll']) {
-        const action = screen.getByRole('button', { name })
-        expect(action).toBeVisible()
-        // JSDOM doesn't apply Tailwind media queries. Check the rendered classes up to the notice root.
-        for (let node: HTMLElement | null = action; node; node = node.parentElement) {
-          expect(node.className).not.toMatch(/(?:^|[:\s])(?:hidden|invisible|sr-only)(?:\s|$)/)
-        }
+  const { rerender } = render(notice())
+  for (const role of ['operator', 'admin']) {
+    vi.mocked(getCurrentUser).mockReturnValue({ username: role, role })
+    rerender(notice())
+    for (const name of ['This is the sealed roll (#57)', 'Merge into spool #43', 'Not the sealed roll']) {
+      const action = screen.getByRole('button', { name })
+      expect(action).toBeVisible()
+      // JSDOM doesn't apply Tailwind media queries. Check the rendered classes as well.
+      for (let node: HTMLElement | null = action; node; node = node.parentElement) {
+        expect(node.className).not.toMatch(/(?:^|[:\s])(?:hidden|invisible|sr-only)(?:\s|$)/)
       }
     }
     for (const [orgWriteAllowed, writable] of [[false, true], [true, false]]) {
       rerender(notice(orgWriteAllowed, writable))
       expect(screen.queryAllByRole('button')).toHaveLength(0)
     }
-    vi.mocked(getCurrentUser).mockReturnValue({ username: 'viewer', role: 'viewer' })
-    rerender(notice())
-    expect(screen.queryAllByRole('button')).toHaveLength(0)
-    expect(screen.getByText(/Possible sealed match/)).toBeVisible()
-    vi.mocked(getCurrentUser).mockReturnValue({ username: 'operator', role: 'operator' })
-    vi.mocked(canDo).mockReturnValue(false)
-    rerender(notice())
-    expect(screen.queryAllByRole('button')).toHaveLength(0)
-  } finally { vi.unstubAllGlobals() }
+  }
+  vi.mocked(getCurrentUser).mockReturnValue({ username: 'viewer', role: 'viewer' })
+  rerender(notice())
+  expect(screen.queryAllByRole('button')).toHaveLength(0)
+  expect(screen.getByText(/Possible sealed match/)).toBeVisible()
+  expect(screen.getByText(/This tag was matched/)).not.toHaveClass('mb-2')
+  vi.mocked(getCurrentUser).mockReturnValue({ username: 'operator', role: 'operator' })
+  vi.mocked(canDo).mockReturnValue(false)
+  rerender(notice())
+  expect(screen.queryAllByRole('button')).toHaveLength(0)
 })

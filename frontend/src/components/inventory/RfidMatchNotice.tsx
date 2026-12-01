@@ -38,7 +38,7 @@ export function RfidMatchNotice({ roll, writable = true, onResolved }: {
   })
   const canEdit = writable && roll.org_write_allowed !== false && canDo('spools.edit') &&
     ['admin', 'operator'].includes(getCurrentUser()?.role || '')
-  const rowClass = 'mb-2 flex flex-wrap items-center gap-2'
+  const rowClass = canEdit ? 'mb-2 flex flex-wrap items-center gap-2' : undefined
   const action = (label: string, click: () => void) => canEdit &&
     <button type="button" className="min-h-11 min-w-11 max-w-full whitespace-normal text-left underline" disabled={correct.isPending}
       onClick={click}>{label}</button>
