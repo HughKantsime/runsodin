@@ -6,7 +6,6 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [2.9.1] - 2026-12-01
 
-<!-- release-date placeholder: set by ops/bump-version.sh -->
 
 <!-- summary: Security update. The web app's routing library (react-router) moves to 7.18.5, which fixes two security advisories published on December 1, 2026. ODIN's web app does not use the server rendering and data loading features the advisories describe; update when convenient. No database migration and no setting to change. -->
 
