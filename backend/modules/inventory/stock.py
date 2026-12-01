@@ -4,13 +4,14 @@ Keys are bounded hashes; values retain the human-readable material/color pair.
 Rolls are open unless explicitly marked as sealed. Loading breaks a seal.
 """
 import hashlib
-from sqlalchemy import String, case, cast, literal_column, text
+from sqlalchemy import and_, String, case, cast, literal_column, text
 from sqlalchemy.orm import joinedload
 
 from core.models import SystemConfig
 from core.print_attempts import sqlalchemy_runner
 from core.spool_seals import break_spool_seal, seal_key
 from modules.inventory.models import Spool
+from modules.printers.models import FilamentSlot
 
 SEALED_COLOR_REQUIRED = 'Color name is required for sealed shelf stock'
 
@@ -74,8 +75,11 @@ def spools_with_seals(db):
     flagged = SystemConfig.key.is_not(None)
     assigned = case((flagged, literal_column(_ASSIGNED.format(spool='spools'))), else_=False)
     used = case((flagged, literal_column(_USED.format(spool='spools'))), else_=False)
-    return db.query(Spool, SystemConfig.value, assigned, used).options(joinedload(Spool.filament)).outerjoin(
-        SystemConfig, SystemConfig.key == 'inventory.sealed.' + cast(Spool.id, String))
+    return db.query(Spool, SystemConfig.value, assigned, used, FilamentSlot.tray_observation).options(joinedload(Spool.filament)).outerjoin(
+        SystemConfig, SystemConfig.key == 'inventory.sealed.' + cast(Spool.id, String)).outerjoin(
+        FilamentSlot, and_(FilamentSlot.assigned_spool_id == Spool.id,
+                           FilamentSlot.printer_id == Spool.location_printer_id,
+                           FilamentSlot.slot_number == Spool.location_slot))
 
 
 def read_spool_seal(spool, flag, assigned, used):

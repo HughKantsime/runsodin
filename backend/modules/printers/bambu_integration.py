@@ -15,6 +15,7 @@ import time
 import logging
 log = logging.getLogger("odin.bambu")
 from typing import Optional, Dict, List, Any
+from core.tray_grams import tray_grams
 from dataclasses import dataclass, field
 
 try:
@@ -171,6 +172,8 @@ class AMSSlotInfo:
     match_source: Optional[str] = None
     color_name: Optional[str] = None
     matched_filament: Optional[Dict] = None
+    remain_g: Optional[int] = None
+    tray_weight: Optional[int] = None
 
 
 @dataclass
@@ -264,11 +267,13 @@ class BambuMQTTClient:
                 color_hex = tray.get('tray_color', '')
                 if color_hex and len(color_hex) >= 6:
                     color_hex = f"#{color_hex[:6]}"
+                grams, nominal = tray_grams(tray)
                 is_empty = not filament_type or tray.get('remain', -1) == 0
                 slots.append(AMSSlotInfo(
                     ams_id=ams_id, tray_id=tray_id, slot_number=slot_number,
                     filament_type=filament_type, mapped_type=map_bambu_filament_type(filament_type),
                     color_hex=color_hex or None, remaining_percent=tray.get('remain'),
+                    remain_g=grams, tray_weight=nominal,
                     brand=tray.get('tray_sub_brands'), is_empty=is_empty
                 ))
         return slots

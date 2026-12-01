@@ -1,0 +1,23 @@
+{
+  "slot": {
+    "id": 1,
+    "slot_number": 1,
+    "color_hex": "9F9F9F",
+    "material_type": "PLA",
+    "spool_confirmed": true,
+    "assigned_spool_id": 56,
+    "filament_type": "PLA",
+    "spool_change_pending": false,
+    "remaining": 96,
+    "remaining_weight": 40,
+    "printer_reading": { "grams": 963, "nominal_g": 1000, "observed_at": "2026-11-21T12:00:00+00:00", "printer_id": 1, "disagrees": true }
+  },
+  "spool": {
+    "id": 56,
+    "initial_weight_g": 1000,
+    "remaining_weight_g": 40,
+    "location_printer_id": 1,
+    "location_slot": 1,
+    "printer_reading": { "grams": 963, "nominal_g": 1000, "observed_at": "2026-11-21T12:00:00+00:00", "printer_id": 1, "disagrees": true }
+  }
+}

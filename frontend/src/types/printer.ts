@@ -40,6 +40,7 @@ export type FilamentType =
 // ---- Filament Slots ----
 
 export interface FilamentSlot {
+  printer_reading?: import('./inventory').PrinterTrayReading
   externally_fed?: boolean
   mapping_status?: string | null;
   rack_filament?: { id: number; source?: 'printer'; type?: string; preset?: string | null; color?: string | null; observed_at: string } | null

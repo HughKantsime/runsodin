@@ -26,9 +26,9 @@ def inventory(v2_offline_monitor, offline_store, token_client, monkeypatch):
     client.app.include_router(routes_status.router)
     headers = issue(['read:printers'])
 
-    def send(packet, at=2000):
+    def send(packet, at=2000, *, received_at=None):
         monkeypatch.setattr(runtime, 'time', SimpleNamespace(time=lambda: at))
-        monitor._on_status(SimpleNamespace(raw_data={'print': packet}))
+        monitor._on_status(SimpleNamespace(raw_data={'print': packet}, mqtt_received_at=received_at))
 
     def view(path='/printers/199'):
         response = client.get(path, headers=headers)
@@ -551,3 +551,156 @@ def test_external_feed_follows_rack_model_positions(monkeypatch):
     assert external_filament(4, 'empty', state)['externally_fed']
     assert ams_slot_number(32, 4, h3c=True) is None
     assert external_filament(5, 'empty', state) is None
+
+
+def test_partial_reports_keep_the_last_valid_gram_count_and_receipt_time(inventory, offline_store):
+    send, view, _ = inventory
+    offline_store.execute(text("UPDATE printers SET model='H3C' WHERE id=199"))
+    offline_store.commit()
+    send(capture_packet('ams3h-loaded'))
+    def counts():
+        return {s['slot_number']: s['printer_reading'] for s in view()['filament_slots'] if 'printer_reading' in s}
+    first = counts()
+    assert {n: r['grams'] for n, r in first.items()} == {1: 1000, 7: 1000, 9: 1000}
+    send({'ams': {'ams': [{'id': '32', 'tray': [{'id': '6', 'remain': 96, 'remain_g': 963}]}]}}, 2010)
+    send({'ams': {'ams': [{'id': '32', 'tray': [{'id': '6', 'remain_g': -1}]}]}}, 2020)
+    send({'gcode_state': 'IDLE'}, 2061)
+    latest = counts()
+    assert latest[7]['grams'] == 963 and latest[7]['observed_at'] > first[7]['observed_at']
+    assert latest[1] == first[1] and latest[9] == first[9]
+    send({'ams': {'ams': [{'id': '32', 'tray': [{'id': '6', 'remain': 95}]}]}}, 2122)
+    assert counts() == latest
+
+
+@pytest.mark.parametrize('field', ['tag_uid', 'tray_uuid'])
+def test_identity_only_delta_invalidates_stored_reading(inventory, offline_store, v2_offline_monitor, field):
+    from modules.printers.telemetry.bambu.ams_identity import ams_trays_by_slot
+    monitor = v2_offline_monitor[0]
+    send, view, _ = inventory
+    offline_store.execute(text("UPDATE printers SET model='H3C' WHERE id=199"))
+    offline_store.commit()
+    capture = capture_packet('ams3h-loaded')
+    tray = capture['ams']['ams'][0]['tray'][6]
+    tray['remain_g'] = 963
+    send(capture)
+    def slot():
+        return next(s for s in view()['filament_slots'] if s['slot_number'] == 7)
+    def delta(fields, at):
+        send({'ams': {'ams': [{'id': '32', 'tray': [{'id': '6', **fields}]}]}}, at)
+    first = slot()['printer_reading']
+    assert first['grams'] == 963
+    delta({field: tray[field]}, 2061)
+    assert slot()['printer_reading'] == first
+    delta({field: 'F' * len(tray[field])}, 2122)
+    assert 'printer_reading' not in slot()
+    cached = dict(ams_trays_by_slot(monitor._inventory_ams_units, h3c=True))[7]
+    other = 'tray_uuid' if field == 'tag_uid' else 'tag_uid'
+    assert cached.get(other) is None
+    delta({'remain_g': 700}, 2150)
+    cached = dict(ams_trays_by_slot(monitor._inventory_ams_units, h3c=True))[7]
+    assert cached.get('remain_g') is None and '_grams_at' not in cached
+    send({'gcode_state': 'IDLE'}, 2183)
+    assert 'printer_reading' not in slot()
+    stored = offline_store.execute(text('SELECT tray_observation FROM filament_slots WHERE printer_id=199 AND slot_number=7')).scalar_one()
+    assert 'printer_reading' not in json.loads(stored)
+    delta({field: 'F' * len(tray[field]), 'tray_type': 'PLA'}, 2244)
+    assert 'printer_reading' not in slot()
+    delta({'remain_g': 820}, 2305)
+    assert slot()['printer_reading']['grams'] == 820
+
+
+@pytest.mark.parametrize('tagged', [True, False])
+def test_saved_nominal_after_reconnect_protects_queued_reading(inventory, offline_store, v2_offline_monitor, tagged):
+    send, view, _ = inventory
+    monitor = v2_offline_monitor[0]
+    offline_store.execute(text("UPDATE printers SET model='H3C' WHERE id=199"))
+    offline_store.commit()
+    capture = capture_packet('ams3h-loaded')
+    tray = capture['ams']['ams'][0]['tray'][6]
+    if not tagged:
+        tray.update(tag_uid='0000', tray_uuid='')
+    def saved():
+        value = offline_store.execute(text('SELECT tray_observation FROM filament_slots WHERE printer_id=199 AND slot_number=7')).scalar_one()
+        return json.loads(value)['printer_reading']
+    send(capture)
+    assert saved()['nominal_g'] == 1000
+    monitor._begin_connection()
+    tray.update(remain_g=963, tray_weight='-1')
+    send(capture, 2010)
+    received = monitor._pending_ams_report[0]['tray'][6]['_grams_at'].isoformat()
+    send({'ams': {'ams': [{'id': '32', 'tray': [{'id': '6', 'remain_g': 1001, 'tray_weight': '-1'}]}]}}, 2020)
+    send({'gcode_state': 'IDLE'}, 2061)
+    latest = saved()
+    if tagged:
+        assert view()['filament_slots'][6]['printer_reading']['grams'] == latest['grams']
+    else:
+        assert 'printer_reading' not in view()['filament_slots'][6]
+    assert (latest['grams'], latest['observed_at']) == (963, received)
+
+
+def test_steady_grams_publish_last_mqtt_receipt_at_most_once_a_minute(inventory, offline_store):
+    from datetime import datetime
+    send, view, _ = inventory
+    offline_store.execute(text("UPDATE printers SET model='H3C' WHERE id=199"))
+    offline_store.commit()
+    capture = capture_packet('ams3h-loaded')
+    capture['ams']['ams'][0]['tray'][6]['remain_g'] = 963
+
+    def sample():
+        slot = view()['filament_slots'][6]
+        reading = slot['printer_reading']
+        return slot['assigned_spool_id'], reading['grams'], datetime.fromisoformat(reading['observed_at']).timestamp()
+
+    send(capture, 2000, received_at=1999)
+    spool, grams, seen = sample()
+    assert spool is not None and (grams, seen) == (963, 1999)
+    for at in (2000, 2061, 2122):
+        send(capture, at + 10, received_at=at + 9)
+        send(capture, at + 20, received_at=at + 19)
+        assert sample() == (spool, 963, seen)
+        send({'gcode_state': 'IDLE'}, at + 61)
+        seen = at + 19
+        assert sample() == (spool, 963, seen)
+    send({'gcode_state': 'IDLE'}, 2244)
+    assert sample() == (spool, 963, seen)
+
+
+def test_generic_partial_delta_preserves_queued_reading(inventory, offline_store):
+    send, view, _ = inventory
+    offline_store.execute(text("UPDATE printers SET model='P1S' WHERE id=199"))
+    offline_store.commit()
+    tray = dict(capture_packet('ams3h-loaded')['ams']['ams'][0]['tray'][6], id='0')
+    def send_tray(fields, at):
+        send({'ams': {'ams': [{'id': '0', 'tray': [fields]}]}}, at, received_at=at)
+    send_tray(tray, 2000)
+    assert view()['filament_slots'][0]['printer_reading']['grams'] == 1000
+    send_tray(dict(tray, remain_g=963), 2010)
+    send_tray({'id': '0', 'remain_g': 1001, 'tray_weight': '-1'}, 2020)
+    send({'gcode_state': 'IDLE'}, 2061)
+    reading = view()['filament_slots'][0]['printer_reading']
+    assert reading['grams'] == 963
+    from datetime import datetime
+    assert datetime.fromisoformat(reading['observed_at']).timestamp() == 2010
+
+
+def test_unidentified_rack_keeps_valid_queued_sample_until_get_version(inventory, offline_store, v2_offline_monitor):
+    from modules.printers.telemetry.bambu.raw import BambuInfoSection
+    from modules.printers.telemetry.events import BambuInfoEvent
+
+    send, view, _ = inventory
+    _, emitters, _ = v2_offline_monitor
+    offline_store.execute(text("UPDATE printers SET model=NULL,machine_type=NULL WHERE id=199"))
+    offline_store.commit()
+    packet = capture_packet('ams3h-loaded')
+    packet['ams']['ams'][0]['tray'][6]['remain_g'] = 963
+    send(packet, received_at=2000)
+    delta = {'id': '6', 'tray_type': packet['ams']['ams'][0]['tray'][6]['tray_type'],
+             'remain_g': 1001, 'tray_weight': '-1'}
+    send({'ams': {'ams': [{'id': '32', 'zone_info': []}]}}, 2001)
+    send({'ams': {'ams': [{'id': '32', 'tray': [delta]}]}}, 2002, received_at=2002)
+    version = BambuInfoSection.model_validate({'command': 'get_version', 'module': [
+        {'name': 'ota', 'sw_ver': '1', 'product_name': 'Bambu Lab H3C'}]})
+    emitters[0](BambuInfoEvent('monitor-199', 2003, version))
+    send({'gcode_state': 'IDLE'}, 2061)
+    reading = view()['filament_slots'][6]['printer_reading']
+    assert reading['grams'] == 963 and reading['observed_at'] == '1970-01-01T00:33:20+00:00'

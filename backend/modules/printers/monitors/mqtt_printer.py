@@ -72,7 +72,8 @@ RECOVERY_RETRY_MAX_SECONDS = 300
 def _ams_report_digest(report) -> str:
     """Content hash of a reported AMS list (key order independent)."""
     import hashlib
-    return hashlib.sha256(json.dumps(report, sort_keys=True, default=str).encode()).hexdigest()
+    # Repeated equal readings keep their retry budget regardless of receipt time.
+    return hashlib.sha256(json.dumps(report, sort_keys=True, default=lambda v: 'receipt' if isinstance(v, datetime) else str(v)).encode()).hexdigest()
 
 
 class PrinterMonitor:

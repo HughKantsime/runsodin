@@ -1,3 +1,4 @@
+import PrinterGramReading from '../inventory/PrinterGramReading'
 import PrinterNumber from '../ui/PrinterNumber'
 import { useFoundry } from '../../hooks/themePreferences'
 import SlotTile from '../foundry/SlotTile'
@@ -132,16 +133,18 @@ export function FilamentSlotsPanel({ printer, rackDetail = false }: { printer: P
           const appearance = classicSlotAppearance(slot)
           const name = slotFullName(slot) === 'Empty' && !appearance.empty ? 'Material unknown' : slotFullName(slot)
           return (
-          <div key={idx} className="flex items-center gap-3">
+          <div key={idx} className={slot.printer_reading ? "flex flex-wrap items-center gap-3" : "flex items-center gap-3"}>
             <SpoolRing color={appearance.color} material={slot.material_type || slot.type} level={slot.remaining ?? null} empty={appearance.empty} size={20} />
             <span title={name} className="text-sm text-[var(--brand-text-secondary)] flex-1 min-w-0 break-words">{name}</span>
-            {slot.remaining == null && <span className="text-xs text-[var(--brand-text-muted)]">{slot.assigned_spool_id != null && slot.remaining_weight == null ? 'Not measured on this printer model' : 'Remaining unknown'}</span>}
+            {slot.printer_reading && slot.remaining_weight == null && <span className="text-xs">ODIN balance unknown</span>}
+            {!slot.printer_reading && slot.remaining == null && <span className="text-xs text-[var(--brand-text-muted)]">{slot.assigned_spool_id != null && slot.remaining_weight == null ? 'Not measured on this printer model' : 'Remaining unknown'}</span>}
             {slot.spool_change_pending && <a href="/printers" className="text-xs text-amber-400">Spool may have changed? Confirm on Printers</a>}
             {slot.remaining_weight != null && (
               <PrinterNumber as="span" className={`text-xs ${slot.remaining_weight < 100 ? 'text-amber-400' : 'text-[var(--brand-text-muted)]'}`}>
-                {Math.round(slot.remaining_weight)}g
+                {slot.printer_reading && 'ODIN balance '}{Math.round(slot.remaining_weight)}g
               </PrinterNumber>
             )}
+            {slot.printer_reading && <div className="basis-full"><PrinterGramReading reading={slot.printer_reading} balance={slot.remaining_weight} /></div>}
           </div>
         )})}
       </div>

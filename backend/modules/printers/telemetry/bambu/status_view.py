@@ -10,6 +10,8 @@ rewrite their field accessors.
 """
 from __future__ import annotations
 
+from datetime import datetime
+from core.tray_grams import receipt_time, tray_grams
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
 
@@ -54,6 +56,9 @@ class AMSSlotCompat:
     empty: bool = True
     exists: Optional[bool] = None
     preset: str = ""
+    remain_g: Optional[int] = None
+    tray_weight: Optional[int] = None
+    grams_observed_at: Optional[datetime] = None
 
 
 class BambuV2StatusView:
@@ -185,7 +190,7 @@ class BambuV2StatusView:
         return self._v2.firmware_versions
 
 
-def ams_slots_from_section(section, *, h3c=False) -> list[AMSSlotCompat]:
+def ams_slots_from_section(section, *, h3c=False, received_at=None) -> list[AMSSlotCompat]:
     """Extract legacy-shaped AMS slot list from a BambuPrintSection.
 
     Routes that read `.ams_slots` on the legacy status can call this
@@ -207,12 +212,14 @@ def ams_slots_from_section(section, *, h3c=False) -> list[AMSSlotCompat]:
         color_hex = (raw_tray.get("tray_color") or "")[:6] if raw_tray.get("tray_color") else ""
         from modules.printers.monitors.ams_inventory import remaining_percent
         remaining = remaining_percent(raw_tray.get('remain')) if is_rfid_tag(raw_tray.get('tag_uid')) or is_rfid_tag(raw_tray.get('tray_uuid')) else None
+        grams, nominal = tray_grams(raw_tray) if exists is not False else (None, None)
         slots.append(AMSSlotCompat(
             slot_number=slot_number,
             filament_type=raw_tray.get("tray_type") or "",
             color=raw_tray.get("tray_color") or "",
             color_hex=color_hex,
             reported_color_hex=reported_color(raw_tray),
+            remain_g=grams, tray_weight=nominal, grams_observed_at=receipt_time(received_at) if grams is not None else None,
             remaining_percent=remaining,
             rfid_tag=raw_tray.get("tag_uid") or "",
             tray_uuid=raw_tray.get("tray_uuid") or "",

@@ -58,6 +58,8 @@ def slot_tray(slot):
     return {'tag_uid': identity(slot.rfid_tag), 'tray_uuid': identity(getattr(slot, 'tray_uuid', None)),
             'tray_id_name': getattr(slot, 'tray_id_name', ''), 'tray_type': '' if slot.empty else slot.filament_type,
             'tray_sub_brands': slot.sub_brand, 'tray_color': slot.color_hex, 'remain': slot.remaining_percent,
+            '_grams_at': getattr(slot, 'grams_observed_at', None),
+            'remain_g': getattr(slot, 'remain_g', None), 'tray_weight': getattr(slot, 'tray_weight', None),
             '_exists': getattr(slot, 'exists', None), '_reported_type': slot.filament_type,
             'tray_info_idx': getattr(slot, 'preset', '')}
 

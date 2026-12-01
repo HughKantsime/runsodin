@@ -1,6 +1,7 @@
 """Spool CRUD and action endpoints (load/unload/use/weigh/drying)."""
 
 from modules.inventory.slot_assignments import assign_slot, lock_slot_graph, unload_spool_graph
+from core.tray_identity import bound_reading
 from core.spool_purchase_evidence import read_purchase, write_purchase, require_financial_owner
 from core.rbac import should_filter_org, require_action
 
@@ -43,10 +44,6 @@ from ._helpers import (
 log = logging.getLogger("odin.api")
 router = APIRouter(prefix="/spools", tags=["Spools"])
 
-
-# ====================================================================
-# Spool CRUD
-# ====================================================================
 
 @router.get("/low-stock", tags=["Spools"])
 def low_stock_spools(
@@ -91,7 +88,7 @@ def list_spools(
     spools = query.all()
 
     result = []
-    for s, flag, assigned, used in spools:
+    for s, flag, assigned, used, observation in spools:
         spool_dict = {
             "sealed": read_spool_seal(s, flag, assigned, used),
             "org_write_allowed": check_org_write(current_user, s.org_id),
@@ -124,6 +121,7 @@ def list_spools(
             "spoolman_spool_id": s.spoolman_spool_id,
             "is_low_stock": (s.remaining_weight_g or 0) < (s.low_stock_threshold_g if s.low_stock_threshold_g is not None else 50),
         }
+        spool_dict.update(bound_reading(observation, s, s.location_printer_id, s.location_slot))
         result.append(spool_dict)
 
     return result
@@ -275,11 +273,12 @@ def get_spool(spool_id: int, current_user: dict = Depends(require_role("viewer",
     row = spools_with_seals(db).filter(Spool.id == spool_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Spool not found")
-    spool, flag, assigned, used = row
+    spool, flag, assigned, used, observation = row
     if not check_org_access(current_user, spool.org_id):
         raise HTTPException(status_code=404, detail="Spool not found")
 
     return {
+        **bound_reading(observation, spool, spool.location_printer_id, spool.location_slot),
         "sealed": read_spool_seal(spool, flag, assigned, used),
         "org_write_allowed": check_org_write(current_user, spool.org_id),
         "id": spool.id,

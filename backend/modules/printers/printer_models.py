@@ -142,6 +142,8 @@ BAMBU_MODEL_COVERAGE = {
                                 (None, _STANDARD_SLICE + _FIXED_DUAL)),
     'ams_weight': _by_model((True, ('X1C', 'X1', 'X1E', 'H2D', 'P2S')), (_NONMEASURING, ('A1',)),
                             (UNVERIFIED(False), ('P1P', 'P1S', 'A1 Mini', 'H3C', 'H2D Pro', 'H2S', 'H2C'))),
+    'reports_tray_grams': _by_model((True, ('H3C',)),
+                                   (UNVERIFIED(False), _STANDARD_SLICE + _FIXED_DUAL + ('H2C',))),
     'camera': _CAMERAS,
     # Chamber models and H3C normalize machine IDs and OTA spellings. Other
     # RTSPS models require these exact stored strings (including the Combo).

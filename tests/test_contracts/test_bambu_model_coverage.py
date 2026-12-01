@@ -16,7 +16,7 @@ from tests.test_contracts.cert_D_capture import publish
 
 
 CAPABILITIES = (
-    'identity', 'bed', 'nozzles', 'rack_positions', 'ams_weight', 'camera', 'camera_inputs',
+    'identity', 'bed', 'nozzles', 'rack_positions', 'ams_weight', 'reports_tray_grams', 'camera', 'camera_inputs',
     'preview_front', 'slice_layout', 'nozzle_reach', 'correct_320_bed', 'gcode_template',
     'file_bed', 'file_api_exact', 'file_markers', 'variant_suffix', 'menu', 'modal_bed', 'camera_hint', 'maintenance_filter',
 )
@@ -44,6 +44,11 @@ def models_with(capability, *values):
 
 def test_every_identified_model_has_every_capability():
     check_coverage(BAMBU_MODEL_IDS, BAMBU_PRODUCT_NAMES, COVERAGE)
+
+
+def test_only_fixture_verified_models_claim_tray_grams():
+    for model, cell in COVERAGE['reports_tray_grams'].items():
+        assert cell == (True if model == 'H3C' else UNVERIFIED(False))
 
 
 def test_missing_camera_cell_names_model_and_capability():

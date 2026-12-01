@@ -63,6 +63,14 @@ class FilamentSlotUpdate(BaseModel):
     spool_confirmed: Optional[bool] = None
 
 
+class PrinterTrayReading(BaseModel):
+    grams: int
+    nominal_g: Optional[int]
+    disagrees: bool
+    observed_at: str
+    printer_id: int
+
+
 class FilamentSlotResponse(FilamentSlotBase):
     catalogue_name: Optional[str] = None
     catalogue_choices: list[dict] = Field(default_factory=list)
@@ -76,6 +84,7 @@ class FilamentSlotResponse(FilamentSlotBase):
     remaining: Optional[float] = None
     remaining_weight: Optional[float] = None  # grams left on the assigned spool
     spool_change_pending: bool = False
+    printer_reading: Optional[PrinterTrayReading] = None
     observed_state: Optional[str] = None
     externally_fed: bool = False
     rack_filament: Optional[dict] = None
@@ -88,8 +97,10 @@ class FilamentSlotResponse(FilamentSlotBase):
     external_spool_id: Optional[str | int] = None
 
     @model_serializer(mode='wrap')
-    def _reported_preset_id(self, serialize):
+    def _optional_tray_fields(self, serialize):
         values = serialize(self)
+        if self.printer_reading is None:
+            values.pop('printer_reading', None)
         if self.preset_id is None:
             values.pop('preset_id', None)
         return values
@@ -102,7 +113,7 @@ class FilamentSlotResponse(FilamentSlotBase):
             return data
         values = {name: getattr(data, name) for name in cls.model_fields if name != 'remaining_weight' and hasattr(data, name)}
         spool = data.assigned_spool
-        from core.tray_identity import preset_label
+        from core.tray_identity import bound_reading, preset_label
         from core.display_json import display_object
         from modules.printers.printer_models import is_h3c_printer, rack_model_identity
         observation = display_object(data.tray_observation)
@@ -125,11 +136,12 @@ class FilamentSlotResponse(FilamentSlotBase):
             values['spool_change_pending'] = False
         else:
             values['spool_change_pending'] = bool(data.tray_observation and observation is None) or state.get('pending', False)
+        values.update(bound_reading(state, spool, data.printer_id, data.slot_number))
         values['observed_state'] = state.get('id')
         # A missing initial weight prevents a percentage, not a known gram
         # balance on an operator-managed non-Bambu spool (spec item 1).
         unknown_bambu = data.printer and data.printer.api_type == 'bambu' and data.remaining is None
-        values['remaining_weight'] = float(spool.remaining_weight_g) if not unknown_bambu and spool is not None and spool.remaining_weight_g is not None else None
+        values['remaining_weight'] = float(spool.remaining_weight_g) if (not unknown_bambu or values.get('printer_reading')) and spool is not None and spool.remaining_weight_g is not None else None
         observed = state.get('observed', {})
         if state and isinstance(observed, dict):
             values['preset'] = preset_label(state) if all(

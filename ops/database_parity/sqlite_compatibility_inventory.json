@@ -1050,11 +1050,35 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 47,
+      "line": 15,
       "path": "backend/core/schema/audit_siem_gaps.py",
       "pattern": "last_insert_rowid",
       "reason": "Dialect-specific transactional gap counters for SQLite and PostgreSQL append triggers.",
-      "source": "return f\"\"\"INSERT INTO audit_logs(action,entity_type,chain_seq,details)"
+      "source": "UPDATE audit_logs SET row_hash=(SELECT {hash_expression(False, 'a.')} FROM audit_logs a WHERE a.id=last_insert_rowid())"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 51,
+      "path": "backend/core/schema/audit_siem_gaps.py",
+      "pattern": "last_insert_rowid",
+      "reason": "Dialect-specific transactional gap counters for SQLite and PostgreSQL append triggers.",
+      "source": "{chain_gap_sql()}"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 54,
+      "path": "backend/core/schema/audit_siem_gaps.py",
+      "pattern": "last_insert_rowid",
+      "reason": "Dialect-specific transactional gap counters for SQLite and PostgreSQL append triggers.",
+      "source": "AND (SELECT siem_until FROM audit_chain_state WHERE id=1)>{now}"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 60,
+      "path": "backend/core/schema/audit_siem_gaps.py",
+      "pattern": "last_insert_rowid",
+      "reason": "Dialect-specific transactional gap counters for SQLite and PostgreSQL append triggers.",
+      "source": "WHERE {ordinary} AND {lapsed}"
     },
     {
       "classification": "sqlite-provider-only",
@@ -1810,7 +1834,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 211,
+      "line": 213,
       "path": "backend/modules/inventory/rfid_identity.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries.",
@@ -1818,7 +1842,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 220,
+      "line": 222,
       "path": "backend/modules/inventory/rfid_identity.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries.",
@@ -1826,7 +1850,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 222,
+      "line": 224,
       "path": "backend/modules/inventory/rfid_identity.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries.",
@@ -2274,7 +2298,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 127,
+      "line": 132,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
@@ -2282,7 +2306,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 140,
+      "line": 145,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
@@ -2290,7 +2314,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 148,
+      "line": 153,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
@@ -2298,7 +2322,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 164,
+      "line": 169,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
@@ -2306,7 +2330,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 166,
+      "line": 171,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
@@ -2314,7 +2338,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 184,
+      "line": 189,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
@@ -2322,7 +2346,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 204,
+      "line": 209,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
@@ -2330,7 +2354,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 208,
+      "line": 213,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
@@ -2338,7 +2362,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 216,
+      "line": 221,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
@@ -2346,7 +2370,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 224,
+      "line": 229,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
@@ -2354,7 +2378,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 229,
+      "line": 234,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
@@ -2362,7 +2386,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 231,
+      "line": 236,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
@@ -2370,7 +2394,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 233,
+      "line": 238,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
@@ -2378,27 +2402,11 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 234,
+      "line": 239,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
       "source": "identifier = conn.execute('SELECT id FROM filament_slots WHERE printer_id=? AND slot_number=?', (printer_id, number)).fetchone()[0]"
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 238,
-      "path": "backend/modules/printers/monitors/ams_inventory.py",
-      "pattern": "qmark-parameter",
-      "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
-      "source": "if not conn.execute(\"SELECT id FROM audit_logs WHERE entity_type='spool' AND entity_id=? AND action IN ('inventory.rfid_bound','inventory.rfid_created','inventory.rfid_identified','inventory.rfid_merged') LIMIT 1\", (spool_id,)).fetchone():"
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 241,
-      "path": "backend/modules/printers/monitors/ams_inventory.py",
-      "pattern": "qmark-parameter",
-      "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
-      "source": "conn.execute('UPDATE spools SET tray_uuid=? WHERE id=? AND tray_uuid IS NULL', (tray['tray_uuid'], spool_id))"
     },
     {
       "classification": "dialect-neutral",
@@ -2406,15 +2414,23 @@
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
-      "source": "conn.execute('UPDATE spools SET storage_location=NULL WHERE id=?', (spool_id,))"
+      "source": "if not conn.execute(\"SELECT id FROM audit_logs WHERE entity_type='spool' AND entity_id=? AND action IN ('inventory.rfid_bound','inventory.rfid_created','inventory.rfid_identified','inventory.rfid_merged') LIMIT 1\", (spool_id,)).fetchone():"
     },
     {
       "classification": "dialect-neutral",
-      "line": 244,
+      "line": 246,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
-      "source": "conn.execute('UPDATE filament_slots SET assigned_spool_id=?,spool_confirmed=? WHERE id=?', (spool_id, True, identifier))"
+      "source": "conn.execute('UPDATE spools SET tray_uuid=? WHERE id=? AND tray_uuid IS NULL', (tray['tray_uuid'], spool_id))"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 248,
+      "path": "backend/modules/printers/monitors/ams_inventory.py",
+      "pattern": "qmark-parameter",
+      "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
+      "source": "conn.execute('UPDATE spools SET storage_location=NULL WHERE id=?', (spool_id,))"
     },
     {
       "classification": "dialect-neutral",
@@ -2422,7 +2438,7 @@
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
-      "source": "conn.execute('UPDATE spools SET location_printer_id=?,location_slot=? WHERE id=?', (printer_id, number, spool_id))"
+      "source": "conn.execute('UPDATE filament_slots SET assigned_spool_id=?,spool_confirmed=? WHERE id=?', (spool_id, True, identifier))"
     },
     {
       "classification": "dialect-neutral",
@@ -2430,15 +2446,15 @@
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
-      "source": "identifier = conn.execute('SELECT id FROM filament_slots WHERE printer_id=? AND slot_number=?', (printer_id, number)).fetchone()[0]"
+      "source": "conn.execute('UPDATE spools SET location_printer_id=?,location_slot=? WHERE id=?', (printer_id, number, spool_id))"
     },
     {
       "classification": "dialect-neutral",
-      "line": 276,
+      "line": 259,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
-      "source": "f'SELECT id,assigned_spool_id,slot_number FROM filament_slots WHERE printer_id=? AND slot_number>=? ORDER BY id{suffix}',"
+      "source": "identifier, assigned = conn.execute('SELECT id,assigned_spool_id FROM filament_slots WHERE printer_id=? AND slot_number=?', (printer_id, number)).fetchone()"
     },
     {
       "classification": "dialect-neutral",
@@ -2446,11 +2462,19 @@
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
+      "source": "f'SELECT id,assigned_spool_id,slot_number FROM filament_slots WHERE printer_id=? AND slot_number>=? ORDER BY id{suffix}',"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 286,
+      "path": "backend/modules/printers/monitors/ams_inventory.py",
+      "pattern": "qmark-parameter",
+      "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
       "source": "conn.execute('UPDATE filament_slots SET filament_type=?,color_hex=NULL,color=NULL,assigned_spool_id=NULL,spool_confirmed=? WHERE id=?',"
     },
     {
       "classification": "dialect-neutral",
-      "line": 284,
+      "line": 289,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
@@ -2570,7 +2594,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 247,
+      "line": 248,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2578,7 +2602,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 331,
+      "line": 332,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2586,7 +2610,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 343,
+      "line": 344,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2594,7 +2618,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 364,
+      "line": 365,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2602,7 +2626,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 455,
+      "line": 456,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2610,7 +2634,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 501,
+      "line": 502,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2618,7 +2642,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 713,
+      "line": 714,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2626,7 +2650,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 762,
+      "line": 763,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2634,7 +2658,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 806,
+      "line": 807,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2642,7 +2666,15 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 378,
+      "line": 31,
+      "path": "backend/modules/printers/monitors/mqtt_status.py",
+      "pattern": "qmark-parameter",
+      "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
+      "source": "row = conn.execute('SELECT tray_observation FROM filament_slots WHERE printer_id=? AND slot_number=?',"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 407,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2650,7 +2682,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 402,
+      "line": 431,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2658,7 +2690,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 414,
+      "line": 443,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2666,7 +2698,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 502,
+      "line": 531,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2674,7 +2706,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 529,
+      "line": 558,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2682,7 +2714,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 534,
+      "line": 563,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2690,7 +2722,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 605,
+      "line": 634,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2698,7 +2730,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 675,
+      "line": 704,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2706,7 +2738,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 678,
+      "line": 707,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2714,7 +2746,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 683,
+      "line": 712,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2722,7 +2754,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 720,
+      "line": 749,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2730,7 +2762,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 729,
+      "line": 758,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2738,7 +2770,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 743,
+      "line": 772,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2746,7 +2778,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 744,
+      "line": 773,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
