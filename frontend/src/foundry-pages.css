@@ -218,6 +218,7 @@ html[data-theme-family="foundry"]:not(.light):not(.high-contrast) {
     .sidebar .sidebar-nav a { display: flex; width: 100%; }
     .sidebar > a[aria-label^="Fleet status:"] { display: block; }
     [data-foundry-page="/printers"] [data-foundry-ui="search"] { flex: 1 0 180px; min-width: min(180px, 100%); }
+    [data-foundry-page="/spools"] .flex-wrap:has(> [data-foundry-ui="tabs"]) { max-width: 100%; }
     [data-foundry-page="/spools"] [aria-label="Reorder stock"] > .flex { flex-wrap: wrap; }
     [data-foundry-page="/spools"] [aria-label="Reorder stock"] > .flex h2 { flex-basis: 100%; }
     [data-foundry-page="/spools"] [aria-label="Reorder stock"] > .flex button { flex-shrink: 0; }

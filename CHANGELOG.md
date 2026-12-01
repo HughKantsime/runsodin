@@ -4,6 +4,10 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- The possible-match notice on the Spools page can now be settled from a phone browser.
+
 ## [2.9.0] - 2026-11-30
 
 

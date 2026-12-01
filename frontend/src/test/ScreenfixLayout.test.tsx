@@ -12,31 +12,112 @@ import AttendedHoursSetting from '../components/admin/AttendedHoursSetting'
 import DoneBeforeWindowCard from '../components/foundry/DoneBeforeWindowCard'
 import { emptyAttendedHours } from '../utils/attendedHours'
 import SpoolGrid from '../components/inventory/SpoolGrid'
+import Spools from '../pages/inventory/Spools'
+import RfidOnboarding from '../components/inventory/RfidOnboarding'
+import { RfidMatches } from '../components/inventory/RfidMatchNotice'
+import { EditSpoolModal } from '../components/inventory/SpoolEditModals'
+import { getCurrentUser } from '../permissions'
+import FoundryPage from '../components/foundry/Page'
 import PrinterCard from '../components/foundry/PrinterCard'
 import SlotTile from '../components/foundry/SlotTile'
 import Modal from '../components/ui/Modal'
 const theme = vi.hoisted(() => ({ foundry: false, phone: false }))
 vi.mock('../hooks/themePreferences', () => ({ useFoundry: () => theme.foundry }))
 vi.mock('../hooks/useMediaQuery', () => ({ useMediaQuery: () => theme.phone }))
-vi.mock('../permissions', () => ({ canDo: () => true, getCurrentUser: () => ({ role: 'admin', group_id: null }) }))
-vi.mock('../components/inventory/PurchaseEvidenceModal', () => ({ default: () => null }))
+vi.mock('../permissions', () => ({ canDo: () => true, getCurrentUser: vi.fn(() => ({ role: 'admin', group_id: null })) }))
+vi.mock(import('../components/inventory/PurchaseEvidenceModal'), async importOriginal => ({
+  ...await importOriginal(), default: () => null,
+}))
 let browser: Browser, css: string
 const noop = () => {}
 beforeAll(async () => {
   const from = resolve('src/index.css')
   css = (await postcss([tailwind()]).process(readFileSync(from, 'utf8'), { from })).css
+  css += readFileSync('src/fjord-tokens.css', 'utf8') + readFileSync('src/fjord.css', 'utf8')
   browser = await chromium.launch({ headless: true })
 }, 30000)
 afterAll(async () => { await browser?.close() })
-async function pageFor(ui: React.ReactNode, width: number, family: string) {
+async function pageFor(ui: React.ReactNode, width: number, family: string, {
+  height = 900, padding = 24, path = '/', hasTouch = false,
+  client = new QueryClient({ defaultOptions: { queries: { enabled: false } } }),
+} = {}) {
   theme.foundry = family === 'foundry'
   theme.phone = width < 640
-  const html = renderToStaticMarkup(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { enabled: false } } })}><MemoryRouter>{ui}</MemoryRouter></QueryClientProvider>)
-  const page = await browser.newPage({ viewport: { width, height: 900 } })
+  const html = renderToStaticMarkup(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter></QueryClientProvider>)
+  const page = await browser.newPage({ viewport: { width, height }, hasTouch })
   await page.route('**/*', route => route.abort())
-  await page.setContent(`<!doctype html><html data-theme-family="${family}"><head><style>${css}</style></head><body><main style="margin-left:${width >= 768 ? 256 : 0}px;padding:24px">${html}</main></body></html>`)
+  await page.setContent(`<!doctype html><html data-theme-family="${family}"><head><style>${css}</style></head><body><main style="margin-left:${width >= 768 ? 256 : 0}px;padding:${padding}px">${html}</main></body></html>`)
   return page
 }
+
+const spoolViewports = [[320, 568], [375, 812], [390, 844], [667, 375], [844, 390]]
+it.each(['classic', 'foundry', 'fjord'].flatMap(family => spoolViewports.map(([width, height]) => ({ family, width, height }))))(
+  '$family match actions fit the card, checklist and dialog at $width × $height', async ({ family, width, height }) => {
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+    const spools = [1, 2].map(id => ({ id, filament_name: 'PLA', status: 'active', org_write_allowed: true }))
+    for (const filter of ['active', 'all']) client.setQueryData(['spools', filter, null], spools)
+    client.setQueryData(['rfid-onboarding', null], [
+      { spool_id: 1, outcome: 'created', possible_duplicate_spool_ids: [3], possible_opened_spool_ids: [4] },
+      { spool_id: 2, outcome: 'bound', bound_event_id: 5 },
+    ])
+    const dialog = <RfidMatches orgId={null}><EditSpoolModal spool={spools[0]} onClose={noop} onSave={noop} /></RfidMatches>
+    for (const [name, view, count] of [
+      ['Spools', <Spools />, 3], ['checklist', <div className="p-4 md:p-6"><RfidOnboarding /></div>, 3], ['Edit Spool', dialog, 2],
+    ] as const) {
+      const page = await pageFor(<FoundryPage name="/spools">{view}</FoundryPage>, width, family,
+        { height, padding: 0, path: '/spools', hasTouch: true, client })
+      try {
+        const buttons = page.getByRole('button', { name: /^(This is the sealed roll|Merge into spool|Not the sealed roll)/ })
+        const rects = await buttons.evaluateAll(nodes => nodes.map(node => {
+          const row = node.parentElement!.getBoundingClientRect()
+          const { width, height, left, right, top, bottom } = node.getBoundingClientRect()
+          return { width, height, left, right, top, bottom, rowLeft: row.left, rowRight: row.right }
+        }))
+        expect(rects).toHaveLength(count)
+        for (const rect of rects) {
+          expect(rect.width).toBeGreaterThanOrEqual(44)
+          expect(rect.height).toBeGreaterThanOrEqual(44)
+          expect(rect.left).toBeGreaterThanOrEqual(Math.max(0, rect.rowLeft))
+          expect(rect.right).toBeLessThanOrEqual(Math.min(width, rect.rowRight))
+        }
+        for (const [i, a] of rects.entries()) {
+          for (const b of rects.slice(i + 1)) {
+            const gap = Math.max(a.left - b.right, b.left - a.right, a.top - b.bottom, b.top - a.bottom)
+            expect(gap, name).toBeGreaterThanOrEqual(8)
+          }
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), name).toBeLessThanOrEqual(width)
+      } finally { await page.close() }
+    }
+  })
+
+it('keeps the Foundry Spools header inside a 320px page without any match notices', async () => {
+  const page = await pageFor(<FoundryPage name="/spools"><Spools /></FoundryPage>, 320, 'foundry',
+    { height: 568, padding: 0, path: '/spools', hasTouch: true })
+  try {
+    const actions = page.getByRole('button', { name: 'Add Spool', exact: true }).first()
+    const right = await actions.evaluate(button => button.parentElement!.getBoundingClientRect().right)
+    expect(right).toBeLessThanOrEqual(320)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+  } finally { await page.close() }
+})
+
+it('offers only the writable roll action to an operator at 375px', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+  client.setQueryData(['rfid-onboarding', null], [
+    { spool_id: 1, outcome: 'created', possible_duplicate_spool_ids: [3] },
+    { spool_id: 2, outcome: 'created', possible_duplicate_spool_ids: [4], org_write_allowed: false },
+  ])
+  await vi.mocked(getCurrentUser).withImplementation(() => ({ username: 'operator', role: 'operator' }), async () => {
+    const page = await pageFor(<RfidOnboarding />, 375, 'classic', { height: 812, padding: 0, hasTouch: true, client })
+    try {
+      expect(await page.getByRole('button', { name: 'This is the sealed roll (#3)' }).isVisible()).toBe(true)
+      const readOnly = page.getByRole('listitem').filter({ hasText: 'Possible sealed match: spool #4.' })
+      expect(await readOnly.count()).toBe(1)
+      expect(await readOnly.getByRole('button').count()).toBe(0)
+    } finally { await page.close() }
+  })
+})
 it.each(['classic', 'foundry'])('%s catalogue spool names fit three lines at 1440', async family => {
   const names = ['ASA-CF Black', 'Support for PLA/PETG Nature', 'TPU for AMS Orange', 'ASA Aero White']
   const page = await pageFor(<SpoolGrid spools={names.map((name, i) => ({ id: i, filament_brand: 'Bambu Lab', filament_name: name, filament_material: 'PLA', status: 'active' })) as any} sortBy="name" groupByPrinter={false} searchQuery="" selectedSpools={new Set()} onToggleSelect={noop} onLoad={noop} onUnload={noop} onUse={noop} onArchive={noop} onEdit={noop} onDry={noop} />, 1440, family)
