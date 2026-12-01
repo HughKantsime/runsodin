@@ -25,6 +25,7 @@
     "bed_cooled",
     "queue_added",
     "queue_skipped",
-    "queue_failed_start"
+    "queue_failed_start",
+    "printer_offline"
   ]
 }

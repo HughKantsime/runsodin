@@ -4,10 +4,6 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
-### Fixed
-
-- The possible-match notice on the Spools page can now be settled from a phone browser.
-
 ### Added
 
 - Administrators can set farm alert quiet hours in Settings and choose whether to receive a digest when they end. Farms and organizations can choose to receive critical alerts immediately during quiet hours.
@@ -23,6 +19,10 @@ All notable changes to O.D.I.N. are documented here.
 - PostgreSQL backups made with ODIN 2.9.0 can be restored after a later update changes the database schema.
 - ODIN alerts you when a printer stops reporting. Administrators can set how long it waits.
 - Alerts with the same title now reach you when their messages describe different faults.
+
+### Fixed
+
+- The possible-match notice on the Spools page can now be settled from a phone browser.
 
 ## [2.9.0] - 2026-11-30
 

@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # Alerts
 
 Under **Settings → Notifications**, choose which alerts appear in the app and which arrive by push or email. Every plan includes browser push. Pro, Education and Enterprise also include email and webhooks. Webhook setup lists the supported destinations and lets you choose which alert types each destination receives.
@@ -8,14 +7,13 @@ Set **Spool Low** to the weight at which you want an alert. The default is 100 g
 Platform administrators can set **Farm alert quiet hours** in the web app at any screen width. Choose start and end times and whether to send a digest when the window ends. Hours use UTC until you confirm the displayed local time zone. An organization with its own quiet hours uses its own settings.
 
 Turn on **Critical alerts ignore quiet hours** to receive critical alerts immediately and omit them from the digest. The switch starts off. Warning alerts still wait, and in-app alerts remain available throughout the window. Existing urgent database health alerts retain their immediate delivery.
-=======
-# Printer offline alerts
+
+## Printer offline alerts
 
 When an active printer falls silent, its heartbeat expires 90 seconds after last contact. ODIN then waits the configured delay before sending one **Printer offline** alert. With the default 5-minute delay, expect the alert about 6½ minutes after last contact. If a monitor explicitly reports the printer offline sooner, the delay can start sooner. The alert names the printer and shows its last contact time. If a print was running at last contact, the alert is critical. The print may still be running while ODIN cannot see it. An idle printer raises a warning.
 
-In **Settings > Notifications**, choose how to receive printer offline alerts. Platform administrators can set the farm-wide **Offline alert delay** to any whole number from 2 to 60 minutes. Quiet hours apply to these alerts.
+In **Settings → Notifications**, choose how to receive printer offline alerts. Platform administrators can set the farm-wide **Offline alert delay** to any whole number from 2 to 60 minutes. During quiet hours, critical offline alerts follow the **Critical alerts ignore quiet hours** setting.
 
 A printer on maintenance hold, a deactivated printer, or one that has never reported is skipped. After a server restart, ODIN waits the full delay before sending an alert. Reading or dismissing the alert does not start another one. A new outage can raise an alert after the printer reports again.
 
 On the **Alerts** page, choose **Printer offline** in the **Alert type** filter to see these alerts.
->>>>>>> feat/f29-printer-offline-alert

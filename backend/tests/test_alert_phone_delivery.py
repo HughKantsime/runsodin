@@ -286,7 +286,6 @@ def test_push_rechecks_eligibility_after_commit(alert_db, devices, change):
     devices.send_push_result.assert_not_called()
 
 
-<<<<<<< HEAD
 def test_loaded_spool_crossings_use_scoped_personal_thresholds(alert_db, monkeypatch):
     from modules.notifications import alert_dispatch, alert_dispatcher
     from modules.organizations.services import OrgSettingsService
@@ -592,7 +591,8 @@ def test_independent_connection_owns_its_alert_inside_session_route(alert_db, mo
     else:
         route(alert_db)
         check.assert_called_once_with(sid, 60, 55)
-=======
+
+
 def test_offline_type_delivers_native_category(alert_db, devices):
     send(alert_db, 'orm', 'printer_offline')
     assert devices.send_push_result.call_count == 1
@@ -648,4 +648,3 @@ def test_daemon_null_message_dedupe_on_older_sqlite(alert_db):
         event.remove(engine, 'before_cursor_execute', legacy_syntax)
     rows = alert_db.execute(text("SELECT message FROM alerts WHERE user_id=3 ORDER BY id")).scalars().all()
     assert rows == [None, '']
->>>>>>> feat/f29-printer-offline-alert
