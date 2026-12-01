@@ -159,3 +159,57 @@ def test_postgres_unique_constraint_shape_and_duplicate_insert_rejected(pg_engin
         with engine.begin() as c:
             c.execute(text("INSERT INTO quiet_hours_digest_sends(user_id,org_id,scope_key,window_ended_at) VALUES(3,1,'org:1',:w)"), {'w': window})
     receipt['duplicate_insert_rejected'] = True
+
+
+@pytest.mark.postgresql
+@pytest.mark.parametrize("storage", ["native", "text"])
+def test_postgres_digest_metadata_storage(pg_engine, monkeypatch, storage):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from modules.notifications import quiet_hours
+    engine, _ = pg_engine
+    start = END.replace(hour=0)
+    monkeypatch.setattr(quiet_hours, '_get_config', lambda: dict(enabled=True, digest_enabled=True))
+    monkeypatch.setattr(quiet_hours, '_last_ended_window', lambda *_: (start, END))
+    with engine.begin() as conn:
+        declared = conn.execute(text("SELECT data_type FROM information_schema.columns WHERE table_schema='public' "
+                                     "AND table_name='alerts' AND column_name='metadata_json'")).scalar_one()
+        assert declared == 'json'
+        conn.execute(text("CREATE TEMP TABLE alerts (LIKE public.alerts) ON COMMIT DROP"))
+        if storage == "text":
+            conn.execute(text("ALTER TABLE pg_temp.alerts ALTER COLUMN metadata_json TYPE TEXT"))
+        # Use a transaction-local copy to exercise the installed JSON column and an explicit TEXT column.
+        for i, (title, meta) in enumerate([('ordinary', None), ('sent', '{"quiet_hours_bypassed":true}'),
+                                           ('damaged', '{' if storage == 'text' else '"invalid"')], 1):
+            conn.execute(text("INSERT INTO pg_temp.alerts(id,user_id,alert_type,severity,title,metadata_json,"
+                              "created_at) VALUES(:id,3,'print_complete','info',:title,:meta,:at)"),
+                         {'id': i, 'title': title, 'meta': meta, 'at': END.replace(hour=5)})
+        monkeypatch.setattr(quiet_hours, 'engine', SimpleNamespace(connect=lambda: nullcontext(conn)))
+        for rows in (quiet_hours.get_queued_alerts_for_digest(), quiet_hours.get_suppressed_alerts_for_window(start, END)):
+            assert {row['title'] for row in rows} == {'ordinary', 'damaged'}
+
+
+@pytest.mark.postgresql
+def test_postgres_weigh_releases_row_lock_before_alert(pg_engine, monkeypatch):
+    from core.economic_source_creation import _create_spool
+    from modules.inventory.routes.spools import weigh_spool, SpoolWeighRequest
+    from modules.notifications import services
+    engine, _ = pg_engine
+    observed = []
+    def deliver(sid, before, after):
+        with engine.begin() as reader:
+            observed.append(reader.execute(text("SELECT remaining_weight_g FROM spools WHERE id=:id FOR UPDATE NOWAIT"),
+                                           {"id": sid}).scalar_one())
+    monkeypatch.setattr(services, 'check_low_spool', deliver)
+    with Session(engine) as db:
+        fid = db.execute(text("INSERT INTO filament_library(brand,name) VALUES('Test','PLA') RETURNING id")).scalar_one()
+        spool = _create_spool(db, dict(filament_id=fid, org_id=1, remaining_weight_g=120, spool_weight_g=100),
+                              owner_org_id=1)
+        sid = spool.id
+        db.commit()
+        commit = db.commit
+        monkeypatch.setattr(db, 'commit', lambda: None)
+        weigh_spool(sid, SpoolWeighRequest(gross_weight_g=140), {'id': 3, 'role': 'admin', 'group_id': 1}, db)
+        assert observed == []
+        commit()
+        assert observed == [40]

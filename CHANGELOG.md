@@ -8,6 +8,14 @@ All notable changes to O.D.I.N. are documented here.
 
 - The possible-match notice on the Spools page can now be settled from a phone browser.
 
+### Added
+
+- Administrators can set farm alert quiet hours in Settings and choose whether to receive a digest when they end. Farms and organizations can choose to receive critical alerts immediately during quiet hours.
+- Low filament alerts now use each person's threshold. A webhook uses the lowest threshold among people who can see the spool.
+- Loaded spools now trigger low filament alerts across printer brands when a print uses filament, a scale or AMS reports a weight, or someone corrects the balance.
+- Webhook setup now lists all supported destinations and alert types.
+- Alert settings now show which delivery channels are included in your plan.
+
 ## [2.9.0] - 2026-11-30
 
 

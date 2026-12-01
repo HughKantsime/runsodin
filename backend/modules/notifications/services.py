@@ -76,3 +76,24 @@ def monitor_events():
     """Shared camera registration and print observation handlers for printer monitors."""
     from modules.notifications import event_dispatcher
     return event_dispatcher
+
+
+def check_low_spool(spool_id, before, remaining):
+    from modules.notifications.alert_dispatch import check_low_spool as check
+    check(spool_id, before, remaining)
+
+
+def invalidate_quiet_hours():
+    from modules.notifications.quiet_hours import invalidate_cache
+    invalidate_cache()
+
+
+def validate_quiet_window(start, end):
+    from fastapi import HTTPException
+    from datetime import time
+    try:
+        times = [time.fromisoformat(value) for value in (start, end)]
+        if times[0] == times[1] or any(t.strftime("%H:%M") != v for t, v in zip(times, (start, end))):
+            raise ValueError
+    except (TypeError, ValueError):
+        raise HTTPException(422, "Choose different start and end times in 24-hour format.")

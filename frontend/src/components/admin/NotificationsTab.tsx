@@ -14,6 +14,7 @@ import PauseRemindersCard from './PauseRemindersCard'
 export default function NotificationsTab() {
   const descriptionId = useId()
   const lic = useLicense()
+  const emailAvailable = lic.hasFeature('email_notifications')
   const { isSupported: pushSupported, isSubscribed: pushSubscribed, permission: pushPermission,
           loading: pushLoading, subscribe: subscribePush, unsubscribe: unsubscribePush } = usePushNotifications()
 
@@ -273,7 +274,7 @@ export default function NotificationsTab() {
         ) : (
           <>
             <span id={`${descriptionId}-push`} className="sr-only">Requires browser push setup</span>
-            <span id={`${descriptionId}-email`} className="sr-only">Requires SMTP configuration</span>
+
             {/* Header row */}
             <div className="hidden md:grid md:grid-cols-[1fr_80px_80px_80px] gap-3 mb-2 px-3">
               <div className="text-xs text-[var(--brand-text-muted)] uppercase tracking-wider">Alert Type</div>
@@ -335,14 +336,15 @@ export default function NotificationsTab() {
                         <button
                           type="button"
                           role="switch"
-                          aria-checked={pref.email}
+                          disabled={!emailAvailable}
+                          aria-checked={emailAvailable && pref.email}
                           aria-label={`Email alerts for ${meta.label}`}
                           aria-describedby={`${descriptionId}-email`}
                           onClick={() => toggleAlertPref(pref.alert_type, 'email')}
-                          className={`w-10 h-5 rounded-full transition-colors relative ${pref.email ? 'bg-[var(--brand-primary)]' : 'bg-[var(--brand-surface)]'}`}
-                          title="Requires SMTP configuration"
+                          className={`w-10 h-5 rounded-full transition-colors relative ${emailAvailable && pref.email ? 'bg-[var(--brand-primary)]' : 'bg-[var(--brand-surface)]'}`}
+                          title={emailAvailable ? "Requires SMTP configuration" : "Email alerts are not part of this plan."}
                         >
-                          <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-transform ${pref.email ? 'left-5' : 'left-0.5'}`} />
+                          <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-transform ${emailAvailable && pref.email ? 'left-5' : 'left-0.5'}`} />
                         </button>
                       </div>
                     </div>
@@ -389,7 +391,7 @@ export default function NotificationsTab() {
             </div>
 
             <p className="text-xs text-[var(--brand-text-muted)] mt-3">
-              Push notifications require browser permission. Email notifications require SMTP configuration below.
+              Push notifications require browser permission. <span id={`${descriptionId}-email`}>{emailAvailable ? 'Email notifications require SMTP configuration below.' : 'Email alerts are not part of this plan.'}</span>
             </p>
           </>
         )}
@@ -398,7 +400,7 @@ export default function NotificationsTab() {
       {isSuperadmin && <TemperatureAlertsCard />}
 
       {/* SMTP Email Configuration — merged into Notifications tab */}
-      {lic.isPro && <>
+      {emailAvailable && <>
       <Card padding="lg" className="mb-4 md:mb-6">
         <div className="flex items-center gap-2 md:gap-3 mb-4">
           <Mail size={18} className="text-[var(--brand-primary)]" />

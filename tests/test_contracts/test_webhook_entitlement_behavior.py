@@ -159,3 +159,14 @@ def test_rejected_selection_update_preserves_original_dispatch(review_db,signed_
     webhooks._dispatch_to_webhooks(review_db,'print_complete','Synthetic','Synthetic','info')
     assert len(calls)==1
     assert calls[0][1]['json']['event']=='print_complete'
+
+
+@pytest.mark.parametrize('tier', ['community', 'pro', 'education', 'enterprise'])
+def test_settings_channel_fixture_matches_signed_licence(tier, signed_license):
+    import json
+    from pathlib import Path
+    from core.license_manager import get_license
+    signed_license(tier=tier, features=[])
+    channels = ['push_notifications', 'email_notifications', 'webhooks']
+    fixture = Path(__file__).resolve().parents[2] / 'frontend/src/test-fixtures/alert-channel-entitlements.json'
+    assert json.loads(fixture.read_text())[tier] == [key for key in channels if get_license().has_feature(key)]

@@ -110,6 +110,7 @@
     "repeat_hours": 12
   },
   "GET /api/config/quiet-hours": {
+    "critical_override": false,
     "digest": true,
     "enabled": false,
     "end": "07:00",
@@ -139,6 +140,7 @@
       "csv_export",
       "maintenance",
       "products",
+      "email_notifications",
       "branding",
       "vision"
     ],

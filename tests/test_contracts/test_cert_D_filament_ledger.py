@@ -1472,3 +1472,52 @@ def test_census_every_physical_deduction_writes_evidence():
             physical_writers.add(function.name)
             assert any(node.func.id == '_append_evidence' for node in calls), function.name
     assert physical_writers == {'record_print_usage', 'record_settlement'}
+
+
+@pytest.mark.parametrize('broken', [False, True])
+def test_completed_klipper_charge_commits_before_low_spool_delivery(lifecycle_client, monkeypatch, broken):
+    from modules.notifications import services, alert_dispatch
+    client, db = lifecycle_client
+    db.execute(text("UPDATE printers SET api_type='moonraker' WHERE id=9"))
+    db.execute(text("UPDATE spools SET remaining_weight_g=105 WHERE id=111"))
+    db.commit()
+    monkeypatch.setattr(alert_dispatch, 'engine', db.get_bind())
+    real = services.check_low_spool
+    calls = []
+    def deliver(sid, before, after):
+        with db.get_bind().connect() as conn:
+            assert conn.execute(text('SELECT remaining_weight_g FROM spools WHERE id=111')).scalar_one() == after
+        calls.append((sid, before, after))
+        if broken:
+            raise RuntimeError('delivery unavailable')
+        real(sid, before, after)
+    monkeypatch.setattr(services, 'check_low_spool', deliver)
+    assert client.post('/jobs/111/complete').status_code == 200
+    assert client.post('/jobs/111/complete').status_code == 200
+    assert calls == [(111, 105, 95)]
+    assert _spool(db) == (95, 1)
+    rows = db.execute(text("SELECT user_id FROM alerts WHERE spool_id=111 AND alert_type='spool_low'")).scalars().all()
+    assert bool(rows) is not broken
+    assert len(rows) == len(set(rows))
+
+
+def test_rolled_back_print_deduction_does_not_alert_when_outer_transaction_commits(lifecycle_client, monkeypatch):
+    from core import filament_ledger
+    from core.print_attempts import sqlalchemy_runner
+    from core.spool_weight_changes import notify_after_spool_commit
+    from modules.notifications import services
+    _, db = lifecycle_client
+    _print_job(db, 5333)
+    calls = []
+    monkeypatch.setattr(services, 'check_low_spool', lambda *args: calls.append(args))
+    append = filament_ledger._append_evidence
+    def fail_usage(*args, **kwargs):
+        if kwargs['kind'] == 'usage':
+            raise ValueError('unavailable usage evidence')
+        return append(*args, **kwargs)
+    monkeypatch.setattr(filament_ledger, '_append_evidence', fail_usage)
+    with notify_after_spool_commit(), db.get_bind().begin() as conn:
+        with pytest.raises(ValueError, match='unavailable usage evidence'):
+            filament_ledger.record_print_usage(sqlalchemy_runner(conn), 5333, source='archive', grams_by_spool={111: 10})
+    assert _spool(db) == (100, 0)
+    assert calls == []

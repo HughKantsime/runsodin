@@ -25,7 +25,7 @@ from dataclasses import dataclass
 try:
     from modules.notifications.quiet_hours import should_suppress_notification
 except ImportError:
-    def should_suppress_notification(org_id=None): return False
+    def should_suppress_notification(org_id=None, db=None): return False
 import smtplib
 import threading
 from datetime import datetime, timedelta, timezone
@@ -422,7 +422,14 @@ def stage_alert(
     title, message, metadata = humanize(db, alert_type, title, message, printer_id, job_id, metadata)
 
     # Quiet hours: save alert to DB but suppress external notifications
-    _suppress_external = not admin_database_alert and should_suppress_notification(org_id=_printer_org_id, db=db)
+    quiet_now = should_suppress_notification(org_id=_printer_org_id, db=db)
+    _suppress_external = quiet_now and not admin_database_alert
+
+    if severity == AlertSeverity.CRITICAL and quiet_now:
+        from modules.notifications.quiet_hours import critical_bypasses_quiet_hours
+        if critical_bypasses_quiet_hours(severity, _printer_org_id, db):
+            _suppress_external = False
+            metadata = {**(metadata or {}), "quiet_hours_bypassed": True}
 
     db.flush()  # Pending alerts must participate even with SessionLocal(autoflush=False).
     from core.alert_preferences import seed_attention_preferences
@@ -607,6 +614,9 @@ def _send_org_webhook(url: str, wtype: str, alert_type_value: str,
     private-address checks happen at dispatch time, defeating DNS rebinding
     and split-horizon DNS on user-configured org webhooks.
     """
+    from modules.notifications.event_selection import selects_event
+    if not selects_event(None, alert_type_value):
+        return
     severity_colors = {"critical": 0xef4444, "warning": 0xf59e0b, "info": 0x3b82f6}
     severity_emoji = {"critical": "\U0001f534", "warning": "\U0001f7e1", "info": "\U0001f535"}
     emoji = severity_emoji.get(severity, "\U0001f535")

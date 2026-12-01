@@ -7,6 +7,7 @@ from core.rbac import should_filter_org, require_action
 from typing import Optional
 import logging
 
+from core.spool_weight_changes import clear_spool_crossings, notify_after_spool_session_commit
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -29,7 +30,7 @@ from core.rbac import (
 )
 from core.responses import build_next_actions, next_action
 from core.base import SpoolStatus
-from modules.inventory.stock import break_seal, read_spool_seal, spool_color_hex, spools_with_seals
+from modules.inventory.stock import break_seal, low_stock_rows, read_spool_seal, spool_color_hex, spools_with_seals
 from modules.inventory.models import Spool
 from modules.inventory.services import OTHER_ORG_SPOOL, spoolman_link_conflicts, visible_spoolman_link_conflicts  # noqa: F401
 from modules.printers.models import FilamentSlot, Printer
@@ -57,22 +58,7 @@ def low_stock_spools(
     effective_org = get_org_scope(current_user)
     if should_filter_org(current_user, effective_org):
         query = query.filter((Spool.org_id == effective_org) | (Spool.org_id == None))
-    spools = query.all()
-    result = []
-    for s in spools:
-        threshold = s.low_stock_threshold_g if s.low_stock_threshold_g is not None else 50
-        remaining = s.remaining_weight_g or 0
-        if remaining < threshold:
-            result.append({
-                "id": s.id,
-                "filament_brand": s.filament.brand if s.filament else None,
-                "filament_name": s.filament.name if s.filament else None,
-                "filament_material": s.filament.material if s.filament else None,
-                "remaining_weight_g": remaining,
-                "low_stock_threshold_g": threshold,
-                "location_printer_id": s.location_printer_id,
-            })
-    return result
+    return low_stock_rows(query.all())
 
 
 @router.get("", tags=["Spools"])
@@ -340,6 +326,7 @@ def get_spool(spool_id: int, current_user: dict = Depends(require_role("viewer",
 
 
 @router.patch("/{spool_id}", tags=["Spools"])
+@notify_after_spool_session_commit
 def update_spool(spool_id: int, updates: SpoolUpdate, current_user: dict = Depends(require_action("spools.edit", scope="write:spools")), db: Session = Depends(get_db)):
     """Update spool details."""
     spool = db.query(Spool).filter(Spool.id == spool_id).first()
@@ -410,6 +397,9 @@ def update_spool(spool_id: int, updates: SpoolUpdate, current_user: dict = Depen
     for field, value in update_data.items():
         setattr(spool, field, value)
 
+    if spool.status == SpoolStatus.ARCHIVED:
+        db.flush()
+        clear_spool_crossings(db, spool_id)
     db.commit()
     db.refresh(spool)
 
@@ -426,6 +416,8 @@ def delete_spool(spool_id: int, current_user: dict = Depends(require_action("spo
 
     # Archive instead of delete
     spool.status = SpoolStatus.ARCHIVED
+    db.flush()
+    clear_spool_crossings(db, spool_id)
     db.commit()
 
     return {"success": True, "message": "Spool archived"}
@@ -498,6 +490,7 @@ def unload_spool(
 
 @router.post("/{spool_id}/use", tags=["Spools"])
 @router.patch("/{spool_id}/use", tags=["Spools"])
+@notify_after_spool_session_commit
 def use_spool(
     spool_id: int,
     body: SpoolUseRequest,
@@ -563,8 +556,7 @@ def use_spool(
             notes="Would update spools.remaining_weight_g and insert a spool_usage row.",
         )
 
-    # The filament ledger records it as a manual adjustment: it never counts as
-    # the named job's automatic deduction (that job's completion still deducts).
+    # A manual adjustment leaves the automatic job deduction available.
     from core.filament_ledger import record_manual_usage
     from core.print_attempts import sqlalchemy_runner
     db.flush()
@@ -586,6 +578,7 @@ def use_spool(
 
 
 @router.post("/{spool_id}/weigh", tags=["Spools"])
+@notify_after_spool_session_commit
 def weigh_spool(spool_id: int, request: SpoolWeighRequest, current_user: dict = Depends(require_action("spools.edit", scope="write:spools")), db: Session = Depends(get_db)):
     """Update spool weight from scale measurement."""
     spool = db.query(Spool).filter(Spool.id == spool_id).first()
@@ -598,10 +591,8 @@ def weigh_spool(spool_id: int, request: SpoolWeighRequest, current_user: dict = 
             "This spool has no empty-spool weight on record. Edit the spool, enter the "
             "weight of the empty spool, then weigh it again."))
 
-    # Calculate net filament weight
     old_weight = spool.remaining_weight_g
     new_weight = max(0, request.gross_weight_g - spool.spool_weight_g)
-    # The ledger sets the net weight and records a decrease as a manual adjustment.
     from core.filament_ledger import record_weighed_spool
     from core.print_attempts import sqlalchemy_runner
     db.flush()

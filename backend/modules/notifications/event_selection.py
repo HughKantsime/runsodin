@@ -1,6 +1,10 @@
 """Shared webhook event selection contract for stored rows and API writes."""
 import json
 
+from core.base import AlertType
+
+PRIVATE_EVENTS = {AlertType.AUDIT_INTEGRITY.value}
+
 
 def parse_event_selection(value):
     """Return a validated selection; None preserves legacy unspecified wildcard.
@@ -44,7 +48,7 @@ def canonical_selection(value):
     out = []
     for item in selection:
         canonical = canonical_event(item)
-        if canonical not in out:
+        if canonical not in PRIVATE_EVENTS and canonical not in out:
             out.append(canonical)
     return out
 
@@ -54,6 +58,8 @@ def selects_event(value, event):
     try:
         selection = parse_event_selection(value)
     except ValueError:
+        return False
+    if isinstance(event, str) and canonical_event(event) in PRIVATE_EVENTS:
         return False
     if selection is None:
         return True
@@ -65,4 +71,6 @@ def selects_event(value, event):
 
 def serialize_event_selection(value):
     selection = parse_event_selection(value)
+    if selection and any(canonical_event(item) in PRIVATE_EVENTS for item in selection):
+        raise ValueError("Audit integrity alerts are private to platform administrators")
     return None if selection is None else json.dumps(selection)

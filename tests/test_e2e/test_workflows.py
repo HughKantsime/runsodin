@@ -470,6 +470,29 @@ class TestW7MobileResponsive:
             pg.close()
             ctx.close()
 
+    def test_w7_organization_webhook_settings_fit_phone(self, admin_page):
+        page = admin_page
+        page.set_viewport_size({"width": 375, "height": 812})
+        url = "https://example.invalid/".ljust(200, "a")
+        page.route("**/api/orgs", lambda route: route.fulfill(json=[{"id": 99, "name": "Phone layout", "member_count": 0}]))
+        page.route("**/api/orgs/99/member-candidates", lambda route: route.fulfill(json=[]))
+        page.route("**/api/orgs/99/settings", lambda route: route.fulfill(json={"webhook_url": url}))
+        page.goto(f"{FRONTEND_URL}/settings?tab=access")
+        page.get_by_role("button", name="Organizations", exact=True).click()
+        page.get_by_role("button", name="Organization settings").click()
+        notifications = page.get_by_role("group", name="Notifications", exact=True)
+        field = notifications.locator('input[type="url"]')
+        from playwright.sync_api import expect
+        expect(field).to_have_value(url)
+        field.focus()
+        field.press("End")
+        box = field.bounding_box()
+        kind = notifications.get_by_role("combobox").bounding_box()
+        assert 0 <= box["x"] and box["x"] + box["width"] <= 375
+        assert kind["y"] >= box["y"] + box["height"]
+        assert notifications.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
     def test_w7_mobile_navigation(self, browser_instance):
         """W7.3: All main nav items accessible on mobile."""
         # credentials from module-level constants

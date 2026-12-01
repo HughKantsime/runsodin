@@ -37,6 +37,8 @@ DEFAULT_ORG_SETTINGS = {
     "default_filament_type": None,
     "default_filament_color": None,
     "quiet_hours_enabled": False,
+    "quiet_hours_critical_override": False,
+    "quiet_hours_digest_enabled": True,
     "quiet_hours_start": "22:00",
     "quiet_hours_end": "07:00",
     "webhook_url": None,
@@ -324,6 +326,10 @@ async def update_org_settings(org_id: int, body: dict, current_user: dict = Depe
     validate_settings(body)
     if "quiet_hours_timezone_confirmed" in body and not isinstance(body["quiet_hours_timezone_confirmed"], bool):
         raise HTTPException(422, "Choose whether to use local time for alert quiet hours.")
+
+    for key in ("quiet_hours_critical_override", "quiet_hours_digest_enabled"):
+        if key in body and not isinstance(body[key], bool):
+            raise HTTPException(422, "Choose on or off for each quiet hours setting.")
 
     # SSRF validation and encryption for webhook URL before persisting
     if "webhook_url" in body and body["webhook_url"]:

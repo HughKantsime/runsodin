@@ -41,7 +41,6 @@ def capture_store(tmp_path, monkeypatch):
     monitor = module.PrinterMonitor(1, 'Synthetic monitor', '192.0.2.1', 'synthetic', '')
     monitor._camera_discovered = True
     monkeypatch.setattr(monitor, '_on_state_change', lambda *args: None)
-    monkeypatch.setattr(monitor, '_check_spool_levels', lambda: None)
     monkeypatch.setattr(monitor, '_update_progress', lambda: None)
     send_hms = object()
     def send(state='IDLE', hms=send_hms, filename=None):

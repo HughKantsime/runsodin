@@ -208,7 +208,7 @@ def test_postgres_quiet_hours_config_put_round_trips(pg_engine, monkeypatch):
         assert put.status_code == 200, put.text
         assert client.get('/config/quiet-hours').json() == {
             'enabled': True, 'start': '21:30', 'end': '06:15', 'digest': False,
-            'local_timezone': 'America/New_York', 'timezone_confirmed': False}
+            'local_timezone': 'America/New_York', 'timezone_confirmed': False, 'critical_override': False}
         assert client.put('/config/quiet-hours', json={'timezone_confirmed': True}).is_success
         assert client.get('/config/quiet-hours').json()['timezone_confirmed'] is True
         # Update path (rows exist now).
@@ -219,7 +219,7 @@ def test_postgres_quiet_hours_config_put_round_trips(pg_engine, monkeypatch):
     quiet_hours.engine = pg_engine
     try:
         quiet_hours.invalidate_cache()
-        assert quiet_hours._get_config() == {'enabled': False, 'start': '21:30', 'end': '06:15', 'digest_enabled': False, 'timezone': 'America/New_York'}
+        assert quiet_hours._get_config() == {'enabled': False, 'start': '21:30', 'end': '06:15', 'digest_enabled': False, 'critical_override': False, 'timezone': 'America/New_York'}
     finally:
         quiet_hours.engine = original
         quiet_hours.invalidate_cache()

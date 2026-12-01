@@ -36,7 +36,8 @@ def create_print_archive(print_job_id: int, printer_id: int, success: bool,
     from core.db_compat import as_utc_datetime
     from .attempt_accounting import account_archive
     try:
-        with get_db() as conn:
+        from core.spool_weight_changes import notify_after_spool_commit
+        with notify_after_spool_commit(), get_db() as conn:
             cur = conn.cursor()
             try:
                 cur.execute("UPDATE print_jobs SET id=id WHERE id=? AND printer_id=? AND " + _ARCHIVABLE,  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- verified safe: concatenates only the module constants _ARCHIVABLE / _MISSING_ARCHIVE (fixed SQL text); every value is bound via ?

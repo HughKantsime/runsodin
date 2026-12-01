@@ -3,6 +3,7 @@ import json
 import uuid
 from contextlib import contextmanager
 
+from core.spool_weight_changes import clear_spool_crossings, notify_after_spool_session_commit
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import text
@@ -175,6 +176,7 @@ def later_sealed_refusal(db, source, target):
 
 
 @router.post('/rfid-onboarding/{spool_id}/merge', dependencies=[Depends(require_role('operator', scope='write:spools'))])
+@notify_after_spool_session_commit
 def merge_rfid_roll(spool_id: int, body: MergeRoll,
                     current_user=Depends(require_action('spools.edit', scope='write:spools')),
                     db: Session = Depends(get_db)):
@@ -264,6 +266,7 @@ def _merge(db, user, source_id, target_id):
     source.remaining_measured_at = source.remaining_measured_g = source.remaining_measured_printer_id = None
     source.status = SpoolStatus.ARCHIVED
     db.flush()  # Release unique RFID identity before moving it to the sealed record.
+    clear_spool_crossings(db, source_id)
     for key, value in values.items():
         setattr(target, key, value)
     for slot in slots:
@@ -286,6 +289,7 @@ def assigned_slots(db, source):
 
 
 @router.post('/rfid-onboarding/{spool_id}/undo-binding', dependencies=[Depends(require_role('operator', scope='write:spools'))])
+@notify_after_spool_session_commit
 def undo_binding(spool_id: int, body: UndoBinding,
                  current_user=Depends(require_action('spools.edit', scope='write:spools')),
                  db: Session = Depends(get_db)):

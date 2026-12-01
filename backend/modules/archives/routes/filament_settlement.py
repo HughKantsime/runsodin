@@ -1,6 +1,7 @@
 """Visible archive accounting reads and an atomic operator settlement."""
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from core.spool_weight_changes import notify_after_spool_session_commit
 from fastapi import APIRouter, Depends, Query, HTTPException
 from fastapi.routing import APIRoute
 from fastapi.exceptions import RequestValidationError
@@ -55,6 +56,7 @@ def filament_settlement(archive_id: int, spool_id: list[int] = Query(default=[],
 
 
 @router.post('/archives/{archive_id}/settle-filament', tags=['Archives'])
+@notify_after_spool_session_commit
 def settle_filament(archive_id: int, body: Settlement,
     user=Depends(require_action('archives.settle_filament', scope='write:spools')), db: Session=Depends(get_db)):
     try:

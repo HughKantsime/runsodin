@@ -94,7 +94,6 @@ class PrinterMonitor:
         self._current_job_id: Optional[int] = None
         self._linked_job_id: Optional[int] = None  # Linked scheduled job from jobs table
         self._last_progress_update: float = 0
-        self._last_spool_check: float = 0
         self._camera_discovered: bool = False
         self._lock = Lock()
         self._status_received = Event()
@@ -637,53 +636,6 @@ class PrinterMonitor:
     def _on_status(self, status, generation=None):
         from modules.printers.monitors.mqtt_status import handle_status
         return handle_status(self, status, generation, sys.modules[__name__])
-
-    def _check_spool_levels(self):
-        """Check AMS spool remaining weights and fire spool_low alerts."""
-        ams_data = self._state.get('ams', {})
-        if not ams_data:
-            return
-
-        # Get threshold from first user's preference (they all share the same default)
-        try:
-            with get_db() as conn:
-                cur = conn.cursor()
-                cur.execute("""
-                    SELECT threshold_value FROM alert_preferences
-                    WHERE alert_type = 'spool_low' AND threshold_value IS NOT NULL
-                    LIMIT 1
-                """)
-                row = cur.fetchone()
-                threshold = row[0] if row else 100.0
-        except Exception:
-            threshold = 100.0
-
-        # Check filament slots for this printer
-        try:
-            with get_db() as conn:
-                cur = conn.cursor()
-                cur.execute("""
-                    SELECT fs.slot_number, fs.assigned_spool_id, s.remaining_weight_g,
-                           fl.brand, fl.name as filament_name
-                    FROM filament_slots fs
-                    LEFT JOIN spools s ON fs.assigned_spool_id = s.id
-                    LEFT JOIN filament_library fl ON s.filament_id = fl.id
-                    WHERE fs.printer_id = ? AND fs.assigned_spool_id IS NOT NULL
-                """, (self.printer_id,))
-
-                for slot_num, spool_id, remaining, brand, fil_name in cur.fetchall():
-                    if remaining is not None and remaining < threshold and remaining > 0:
-                        spool_label = f"{brand} {fil_name}" if brand and fil_name else f"Spool #{spool_id}"
-                        self._dispatch_alert(
-                            alert_type=AlertType.SPOOL_LOW,
-                            severity=AlertSeverity.WARNING,
-                            title=f"Low Spool: {spool_label} ({self.name} slot {slot_num})",
-                            message=f"{remaining:.0f}g remaining (threshold: {threshold:.0f}g)",
-                            spool_id=spool_id,
-                            metadata={"remaining_g": remaining, "threshold_g": threshold, "slot": slot_num}
-                        )
-        except Exception as e:
-            log.error(f"[{self.name}] Spool level check failed: {e}")
 
     def _on_state_change(self, old_state: Optional[str], new_state: str):
         """Handle print state transitions."""

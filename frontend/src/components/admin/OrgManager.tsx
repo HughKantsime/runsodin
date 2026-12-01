@@ -281,10 +281,10 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
           </fieldset>
 
           {/* Notifications */}
-          <fieldset>
+          <fieldset className="min-w-0">
             <legend className="text-sm font-medium text-[var(--brand-text-secondary)] mb-2">Notifications</legend>
             <div className="space-y-3">
-              <label className="flex items-center gap-2 text-sm">
+              <label className="flex min-h-11 items-center gap-2 text-sm">
                 <input
                   type="checkbox"
                   checked={activeDraft.quiet_hours_enabled || false}
@@ -294,14 +294,14 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
                 Quiet hours
               </label>
               {activeDraft.quiet_hours_enabled && (
-                <div className="grid grid-cols-2 gap-3 ml-6">
+                <div className="grid gap-3 sm:ml-6 sm:grid-cols-2">
                   <div>
                     <div className={labelCls}>Start</div>
                     <input
                       type="time"
                       value={activeDraft.quiet_hours_start || '22:00'}
                       onChange={(e) => set('quiet_hours_start', e.target.value)}
-                      className={inputCls}
+                      className={inputCls + " min-h-11 min-w-0"}
                     />
                   </div>
                   <div>
@@ -310,10 +310,14 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
                       type="time"
                       value={activeDraft.quiet_hours_end || '07:00'}
                       onChange={(e) => set('quiet_hours_end', e.target.value)}
-                      className={inputCls}
+                      className={inputCls + " min-h-11 min-w-0"}
                     />
                   </div>
-                  <div className="col-span-2">
+                  <label className="flex min-h-11 items-center gap-2 sm:col-span-2"><input type="checkbox" checked={activeDraft.quiet_hours_digest_enabled ?? true}
+                    onChange={e => set('quiet_hours_digest_enabled', e.target.checked)} /> Send a digest when quiet hours end</label>
+                  <label className="flex min-h-11 items-center gap-2 sm:col-span-2"><input type="checkbox" checked={activeDraft.quiet_hours_critical_override ?? false}
+                    onChange={e => set('quiet_hours_critical_override', e.target.checked)} /> Critical alerts ignore quiet hours</label>
+                  <div className="sm:col-span-2">
                     <AlertQuietHoursZone
                       zone={draft?.timezone ?? settings?.quiet_hours_local_timezone ?? 'UTC'}
                       confirmed={activeDraft.quiet_hours_timezone_confirmed === true}
@@ -322,15 +326,15 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
                   </div>
                 </div>
               )}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="min-w-0">
                   <div className={labelCls}>Webhook URL</div>
                   <input
                     type="url"
                     value={activeDraft.webhook_url || ''}
                     onChange={(e) => set('webhook_url', e.target.value || null)}
                     placeholder="https://..."
-                    className={inputCls}
+                    className={inputCls + " min-w-0 truncate focus:text-clip"}
                   />
                 </div>
                 <div>

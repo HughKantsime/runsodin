@@ -158,3 +158,17 @@ def test_nothing_is_left_for_the_digest_to_send_again(phones):
     with phones.engine.connect() as connection:
         # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fixture SQL
         assert connection.execute(text("SELECT count(*) FROM quiet_hours_deferred_deliveries")).scalar_one() == 0
+
+
+@pytest.mark.parametrize("moment,bypassed", [(NOON, False), (NIGHT, True)])
+def test_database_alert_bypass_metadata_requires_active_window(phones, moment, bypassed):
+    Clock.current = moment
+    with phones.factory() as db:
+        db.execute(text("INSERT INTO system_config(key,value) VALUES('quiet_hours_critical_override','true')"))
+        db.commit()
+        plan = alert_dispatcher.stage_alert(db, AlertType.PRINTER_ERROR, AlertSeverity.CRITICAL,
+                                           "Database alert", target_user_ids=[1], admin_database_alert=True)
+        db.commit()
+        metadata = db.execute(text('SELECT metadata_json FROM alerts')).scalar_one()
+        assert bool((json.loads(metadata or 'null') or {}).get('quiet_hours_bypassed')) is bypassed
+        assert not plan.suppress_external

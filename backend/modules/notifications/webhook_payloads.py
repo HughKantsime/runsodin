@@ -12,6 +12,7 @@ WhatsApp) go through trusted_post, exactly as the real-time channels do.
 import logging
 from typing import Optional
 
+from modules.notifications.webhook_catalog import WebhookKind
 from core.redaction import redact_urls
 from core.webhook_utils import WebhookSSRFError, safe_post, trusted_post
 
@@ -35,24 +36,24 @@ def post_typed_webhook(url: str, wtype: Optional[str], *, event: str, title: str
     refusals, transport errors and malformed provider credentials return False.
     ``generic_body`` replaces the default generic JSON body when given.
     """
-    wtype = (wtype or "generic").lower()
+    wtype = (wtype or WebhookKind.GENERIC).lower()
     emoji = _SEVERITY_EMOJI.get(severity, "\U0001f535")
     color = _SEVERITY_COLORS.get(severity, 0x3B82F6)
     try:
-        if wtype == "discord":
+        if wtype == WebhookKind.DISCORD:
             response = safe_post(url, json={"embeds": [{
                 "title": f"{emoji} {title}"[:256], "description": (message or "")[:4096],
                 "color": color, "footer": {"text": "O.D.I.N."}}]}, timeout=10)
-        elif wtype == "slack":
+        elif wtype == WebhookKind.SLACK:
             response = safe_post(url, json={"text": title, "blocks": [
                 {"type": "header", "text": {"type": "plain_text", "text": f"{emoji} {title}"[:150]}},
                 {"type": "section", "text": {"type": "mrkdwn", "text": (message or title)[:3000]}},
             ]}, timeout=10)
-        elif wtype == "ntfy":
+        elif wtype == WebhookKind.NTFY:
             response = safe_post(url, content=message or title, headers={
                 "Title": title, "Priority": _NTFY_PRIORITY.get(severity, "default"), "Tags": "printer",
             }, timeout=10)
-        elif wtype == "telegram":
+        elif wtype == WebhookKind.TELEGRAM:
             token, sep, chat_id = url.partition("|")
             if not sep or not token.strip() or not chat_id.strip():
                 log.error("Telegram webhook credentials are incomplete (expected bot_token|chat_id)")
@@ -60,7 +61,7 @@ def post_typed_webhook(url: str, wtype: Optional[str], *, event: str, title: str
             response = trusted_post(f"https://api.telegram.org/bot{token.strip()}/sendMessage", json={
                 "chat_id": chat_id.strip(), "text": f"{emoji} {title}\n{message or ''}",
             }, timeout=10)
-        elif wtype == "pushover":
+        elif wtype == WebhookKind.PUSHOVER:
             user_key, sep, api_token = url.partition("|")
             if not sep or not user_key.strip() or not api_token.strip():
                 log.error("Pushover webhook credentials are incomplete (expected user_key|api_token)")
@@ -69,7 +70,7 @@ def post_typed_webhook(url: str, wtype: Optional[str], *, event: str, title: str
                 "token": api_token.strip(), "user": user_key.strip(), "title": title,
                 "message": message or title, "priority": 1 if severity == "critical" else 0,
             }, timeout=10)
-        elif wtype == "whatsapp":
+        elif wtype == WebhookKind.WHATSAPP:
             parts = [part.strip() for part in url.split("|")]
             if len(parts) < 3 or not all(parts[:3]):
                 log.error("WhatsApp webhook credentials are incomplete (expected phone_id|recipient|token)")

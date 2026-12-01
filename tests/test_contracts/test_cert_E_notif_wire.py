@@ -194,3 +194,54 @@ def test_dismissed_alerts_are_excluded_before_paging(wire_app, notif_env):
     assert len(client.get('/alerts?is_dismissed=false&limit=50').json()) == 28
     assert client.get('/alerts/unread-count').json() == {'unread_count': 28}
     assert client.get('/alerts/summary').json()['print_failed'] == 28
+
+
+def test_generated_webhook_choices_match_server_and_detect_new_kinds(monkeypatch):
+    import ast
+    import inspect
+    from types import SimpleNamespace
+    from modules.notifications import channels, webhook_catalog
+    from modules.notifications.routes import webhooks
+    web = json.loads((FIXTURES.parent / 'components/admin/webhookCatalog.json').read_text())
+    assert web == webhook_catalog.catalog()
+    # Older real-time senders and the Test button have their own provider branches.
+    # A new branch there must also appear in Settings, even if it bypasses the enum.
+    for sender in (channels.send_webhook, webhooks.test_webhook, webhooks._dispatch_to_webhooks):
+        kinds = {'generic'}  # Unspecified destinations receive the generic JSON payload.
+        for comparison in ast.walk(ast.parse(inspect.getsource(sender))):
+            if (isinstance(comparison, ast.Compare) and isinstance(comparison.left, ast.Name)
+                    and comparison.left.id == 'wtype' and isinstance(comparison.ops[0], ast.Eq)
+                    and isinstance(comparison.comparators[0], ast.Constant)):
+                kinds.add(comparison.comparators[0].value)
+        assert kinds == set(web['kinds']), sender.__name__
+    monkeypatch.setattr(webhook_catalog, 'WebhookKind', [*webhook_catalog.WebhookKind, SimpleNamespace(value='future_service')])
+    assert web != webhook_catalog.catalog()
+
+
+def test_audit_integrity_is_private_even_for_wildcard_webhooks():
+    from core.base import AlertType
+    from modules.notifications.event_selection import canonical_selection, selects_event, serialize_event_selection
+    from modules.notifications.webhook_catalog import catalog
+    assert 'audit_integrity' not in catalog()['alertTypes']
+    assert canonical_selection(['AUDIT_INTEGRITY', 'spool_low']) == ['spool_low']
+    for selection in (None, ['all'], ['AUDIT_INTEGRITY']):
+        assert not selects_event(selection, 'audit_integrity')
+        assert not selects_event(selection, AlertType.AUDIT_INTEGRITY)
+    with pytest.raises(ValueError):
+        serialize_event_selection(['AUDIT_INTEGRITY'])
+
+@pytest.mark.parametrize("enum", [False, True])
+def test_private_org_event_cannot_queue_or_start_webhook(review_db, monkeypatch, enum):
+    from unittest.mock import Mock
+    from core.base import AlertType
+    from modules.notifications import alert_dispatcher, deferred_deliveries
+
+    kind = AlertType.AUDIT_INTEGRITY if enum else "audit_integrity"
+    review_db.execute(text("""UPDATE groups SET settings_json='{"webhook_url":"https://example.invalid"}' WHERE id=1"""))
+    assert not deferred_deliveries.webhook_destination_exists(review_db, 1, kind)
+    assert deferred_deliveries.record_suppressed(review_db, org_id=1, scope="org:1", recipients={},
+        alert_type=kind, severity="critical", title="Private title", webhook=True) == 0
+    thread = Mock()
+    monkeypatch.setattr(alert_dispatcher.threading, "Thread", thread)
+    alert_dispatcher._send_org_webhook("https://example.invalid", "generic", kind, "Private title", "Details", "critical")
+    thread.assert_not_called()

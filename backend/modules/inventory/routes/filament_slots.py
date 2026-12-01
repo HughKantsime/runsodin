@@ -4,6 +4,7 @@ import logging
 from modules.inventory.slot_assignments import assign_slot
 from typing import Optional
 
+from core.spool_weight_changes import notify_after_spool_session_commit
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -146,6 +147,7 @@ class ConfirmTrayIdentity(BaseModel):
 
 
 @router.post('/{printer_id}/slots/{slot_number}/confirm-identity', tags=['Spools'])
+@notify_after_spool_session_commit
 def confirm_tray_identity(printer_id: int, slot_number: int, body: ConfirmTrayIdentity,
     current_user: dict = Depends(require_action('printers.slots', scope='write:printers')),
     db: Session = Depends(get_db)):

@@ -560,16 +560,18 @@ def handle_status(self, status, generation, runtime):
                         # AMS_SYNC_MAX_ATTEMPTS (or replaced by a newer report).
                         try:
                             from modules.printers.monitors.ams_inventory import sync_ams_inventory
-                            if identity:
-                                sync_ams_inventory(conn, self.printer_id, pending_ams, h3c=True)
-                            else:
-                                sync_ams_inventory(conn, self.printer_id, pending_ams)
-                            evidence = getattr(self, '_phantom_slot_evidence', None)
-                            if not identity and evidence and evidence[0] is pending_ams and fresh_report(False, runtime.time.time() - evidence[2]):
-                                from core.print_attempts import qmark_runner
-                                from modules.printers.bambu_slots import repair_phantom_slots
-                                repair_phantom_slots(qmark_runner(conn), self.printer_id, evidence[1])
-                            conn.commit()
+                            from core.spool_weight_changes import notify_after_spool_commit
+                            with notify_after_spool_commit():
+                                if identity:
+                                    sync_ams_inventory(conn, self.printer_id, pending_ams, h3c=True)
+                                else:
+                                    sync_ams_inventory(conn, self.printer_id, pending_ams)
+                                evidence = getattr(self, '_phantom_slot_evidence', None)
+                                if not identity and evidence and evidence[0] is pending_ams and fresh_report(False, runtime.time.time() - evidence[2]):
+                                    from core.print_attempts import qmark_runner
+                                    from modules.printers.bambu_slots import repair_phantom_slots
+                                    repair_phantom_slots(qmark_runner(conn), self.printer_id, evidence[1])
+                                conn.commit()
                             self._last_ams_slot_sync = now
                             if self._pending_ams_report is pending_ams:
                                 self._reset_pending_ams()
@@ -711,10 +713,6 @@ def handle_status(self, status, generation, runtime):
         if self._current_job_id and runtime.time.time() - self._last_progress_update >= 5:
             self._update_progress()
 
-        # Check AMS spool levels (throttled to every 60 seconds)
-        if runtime.time.time() - self._last_spool_check >= 60:
-            self._check_spool_levels()
-            self._last_spool_check = runtime.time.time()
 
 
 def observe_bambu_bed(conn, printer_id, model, dims):

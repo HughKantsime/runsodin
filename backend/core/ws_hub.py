@@ -165,6 +165,7 @@ def _handle_alert_dispatched(event) -> None:
     """Forward notifications.alert_dispatched as 'alert_new' for frontend compatibility."""
     data = dict(event.data)
     user_ids = data.pop("_ws_user_ids", None)
+    data.pop("_skip_mqtt", None)
     push_event(
         "alert_new",
         data,

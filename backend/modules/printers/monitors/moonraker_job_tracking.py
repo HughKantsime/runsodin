@@ -70,7 +70,8 @@ class MoonrakerJobTracking:
         committed_completion = False
         completion_job_id = None
         try:
-            with engine.begin() as conn:
+            from core.spool_weight_changes import notify_after_spool_commit
+            with notify_after_spool_commit(), engine.begin() as conn:
                 # Naive UTC "YYYY-MM-DD HH:MM:SS", like every other writer.
                 now_utc = (to_storage_utc(history['ended_at']) if history
                            else to_storage_utc(datetime.now(timezone.utc)))

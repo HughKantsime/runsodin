@@ -1,6 +1,8 @@
 """Owned signed public-license HTTP shape, with identity omission intact."""
 import json
 import re
+import pytest
+from core.license_tiers import TIERS
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -30,3 +32,14 @@ def test_public_license_wire_capture(signed_license, monkeypatch):
         assert re.fullmatch('[0-9a-f]{64}', saved['body']['license_sha256'])
     else:
         path.write_text(json.dumps(fixture,indent=2)+'\n')
+
+@pytest.mark.parametrize("tier", TIERS)
+def test_public_features_for_keys_predating_email(tier, signed_license, monkeypatch):
+    from modules.system import routes_health
+    # School workflows are separately signed. Email has no signed-feature requirement.
+    signed = ["education_workflows"] if "education_workflows" in TIERS[tier]["features"] else []
+    _, info = signed_license(tier=tier, features=signed)
+    assert info.valid
+    monkeypatch.setattr(routes_health, "get_license", lambda **kwargs: info)
+    expected = set(TIERS["community"]["features"]) | set(TIERS[tier]["features"])
+    assert routes_health.get_license_info()["features"] == sorted(expected)

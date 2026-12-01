@@ -126,6 +126,7 @@ const fjordReviewRows = [
   { id: 'A19', route: '/settings', tab: 'Vigil AI', fixture: 'fjord.json', ready: 'Detachment' },
   { id: 'A20', route: '/settings', tab: 'Logs', fixture: 'fjord.json', ready: 'No log lines' },
   { id: 'A21', route: '/settings', tab: 'Branding', fixture: 'fjord.json', ready: 'App Identity' },
+  // GET /license includes Education's tier-defined email_notifications even for older keys.
   { id: 'A22', route: '/settings', tab: 'Notifications', fixture: 'fjord.json', ready: 'SMTP Host' },
   { id: 'A23', route: '/settings', tab: 'Filaments', fixture: 'fjord.json' },
   { id: 'A24', route: '/settings', tab: 'License', fixture: 'fjord.json' },

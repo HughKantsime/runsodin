@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import inspect, text
 
 from core.quiet_hours_deferral_schema import CHANNELS, TABLE
+from modules.notifications.event_selection import selects_event
 
 log = logging.getLogger("odin.notifications")
 
@@ -40,6 +41,8 @@ def webhook_destination_exists(executor, org_id, alert_type) -> bool:
     """Whether a suppressed alert would have reached any webhook in real time:
     its org's settings webhook (org-owned) or a selecting global webhook (unscoped)."""
     import json
+    if not selects_event(None, alert_type):
+        return False
     if org_id is not None:
         raw = executor.execute(text("SELECT settings_json FROM groups WHERE id=:id"), {"id": org_id}).scalar()
         try:
@@ -47,9 +50,8 @@ def webhook_destination_exists(executor, org_id, alert_type) -> bool:
         except ValueError:
             return False
         return bool(isinstance(settings, dict) and settings.get("webhook_url"))
-    from modules.notifications.event_selection import selects_event
     hooks = executor.execute(text("SELECT alert_types FROM webhooks WHERE is_enabled IS TRUE")).scalars().all()
-    return any(selects_event(selection, str(alert_type).lower()) for selection in hooks)
+    return any(selects_event(selection, alert_type) for selection in hooks)
 
 
 def record_suppressed(executor, *, org_id, scope, recipients, alert_type, severity, title, message=None,
@@ -69,7 +71,7 @@ def record_suppressed(executor, *, org_id, scope, recipients, alert_type, severi
     for user_id, channels in sorted((recipients or {}).items()):
         for channel in sorted(set(channels) & {"email", "push"}):
             rows.append({**base, "id": uuid.uuid4().hex, "user_id": int(user_id), "channel": channel})
-    if webhook:
+    if webhook and selects_event(None, alert_type):
         rows.append({**base, "id": uuid.uuid4().hex, "user_id": None, "channel": "webhook"})
     for row in rows:
         executor.execute(text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table is the TABLE module constant; values are bound

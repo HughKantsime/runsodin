@@ -34,7 +34,7 @@ it.each(['Print Failed', 'Spool Low'])('names each channel for the displayed %s 
   const push = screen.getByRole('switch', { name: `Push alerts for ${label}` })
   const email = screen.getByRole('switch', { name: `Email alerts for ${label}` })
   expect(push).toHaveAccessibleDescription('Requires browser push setup')
-  expect(email).toHaveAccessibleDescription('Requires SMTP configuration')
+  expect(email).toHaveAccessibleDescription('Email notifications require SMTP configuration below.')
   for (const control of [push, email]) {
     expect(document.getElementById(control.getAttribute('aria-describedby')!)).toBeInTheDocument()
   }

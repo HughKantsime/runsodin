@@ -495,7 +495,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 - Report schedule management UI in Settings → System tab
 - Report runner daemon (`report_runner.py`) — executes scheduled reports and delivers via SMTP with HTML body (v1.3.19)
 - "Run Now" button for on-demand report generation with immediate email delivery (v1.3.47)
-- Quiet hours suppression + digest — configurable per-org time window (UTC) suppresses external notifications (push, email, webhooks); in-app alerts are still recorded; when the window ends, a digest is delivered per-user (email + push, per alert-type preference) and by webhook (the org's webhook and system-wide webhook integrations) covering what was suppressed during the window (v1.8.5)
+- Quiet hours can defer email, push and webhooks until the end of a farm or organization window. The optional digest summarizes deferred alerts. Administrators can let critical alerts through immediately, and in-app alerts remain available.
 
 ### 10.10 Actual Cost per Print
 - Every finished print shows what it really cost next to its estimate, and the total says "at least" when something was not recorded. Pro adds a Cost per print table by model or product with CSV export.
@@ -609,23 +609,26 @@ and browser reachability check. Cellular and native-device validation is owner-r
 
 ## 13. Notifications
 
+See [Alert settings](docs/features/alerts.md) for thresholds, delivery channels and quiet hours.
+
 ### 13.1 Channels
 - **Browser Push** — standard Web Push with locally generated VAPID keys (no third-party push account or API key); delivery goes through each browser vendor's push service
-- **Email** — SMTP configuration
-- **Webhooks** — Discord/Slack integration with configurable events
+- **Email** — SMTP configuration on Pro, Education and Enterprise
+- **Webhooks** — Pro, Education and Enterprise support Discord, Slack, ntfy, Telegram, Pushover, WhatsApp and generic JSON. The event filter lists every alert type.
 - **ntfy** — lightweight push via HTTP POST
 - **Telegram** — Bot API integration
 - **WhatsApp** — Meta Business API integration with phone_number_id, recipient, and bearer token
 - **Pushover** — Native Pushover API with priority mapping (critical → priority 1, others → priority 0)
 
 ### 13.2 Quiet Hours
-- Configurable time window (HH:MM, evaluated in UTC) for notification suppression (per-org setting, with a system-wide fallback)
-- External notifications (email, push, webhooks) suppressed during the window
+- Platform administrators can set farm alert hours and the digest in Settings. An enabled organization window takes precedence. Hours use UTC until the administrator confirms local time.
+- External notifications wait during the window. “Critical alerts ignore quiet hours” sends critical alerts immediately and omits them from the digest. The switch defaults to off.
 - In-app alerts still saved to the database so nothing is lost
 - When the window ends, an automated digest is delivered: per-user via email + browser push (respecting each user's alert_preferences), per-org via a combined webhook dispatch
 - Idempotent via UNIQUE `quiet_hours_digest_sends(user_id, scope_key, window_ended_at)` (per-user email/push) and UNIQUE `quiet_hours_org_digest_sends(scope_key, window_ended_at)` (per-org webhook) — sibling workers and daemon restarts can't produce duplicate sends (v1.8.5)
 
 ### 13.3 In-App Alerts
+- Users receive a low-filament alert when a spool loaded on a printer drops below their threshold (100 g by default). Webhooks and MQTT use the lowest threshold in scope. Print usage, AMS measurements, weighing and balance corrections all count.
 - Alert bell icon with unread count in header
 - Alert types: print_complete, print_failed, printer_error (v1.3.15), spool_low, maintenance_overdue, job_submitted, job_approved, job_rejected, bed_cooled, queue_added, queue_skipped, queue_failed_start
 - Filterable Alerts page

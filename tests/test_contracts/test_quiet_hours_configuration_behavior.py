@@ -11,6 +11,7 @@ def quiet_config(review_db,monkeypatch):
     monkeypatch.setattr(quiet_hours,'engine',review_db.get_bind())
     monkeypatch.setattr(quiet_hours,'_config_cache',None)
     monkeypatch.setattr(quiet_hours,'_config_ts',0)
+    monkeypatch.setattr(quiet_hours, '_invalid_orgs_warned', set())
     review_db.execute(text("INSERT INTO system_config(key,value) VALUES('quiet_hours_enabled','true'),('quiet_hours_start','22:00'),('quiet_hours_end','07:00')"));review_db.commit()
     return quiet_hours
 
@@ -35,8 +36,11 @@ def test_org_window_overrides_system_without_affecting_siblings(quiet_config,rev
 
 @pytest.mark.parametrize('path',['orm','daemon'])
 @pytest.mark.parametrize('scoped',[False,True])
-@pytest.mark.parametrize('hour,suppressed',[(23,True),(8,False)])
-def test_real_configuration_controls_all_external_channels_and_retains_alerts(quiet_config,review_db,monkeypatch,path,scoped,hour,suppressed):
+@pytest.mark.parametrize('hour,severity,override,suppressed', [
+    (23, 'info', False, True), (8, 'info', False, False),
+    (23, 'critical', False, True), (23, 'critical', True, False), (23, 'warning', True, True),
+])
+def test_real_configuration_controls_all_external_channels_and_retains_alerts(quiet_config,review_db,monkeypatch,path,scoped,hour,severity,override,suppressed):
     from core.base import AlertType,AlertSeverity
     from core.registry import registry
     from modules.organizations.services import OrgSettingsService
@@ -52,6 +56,11 @@ def test_real_configuration_controls_all_external_channels_and_retains_alerts(qu
     monkeypatch.setitem(registry._providers,'OrgSettingsProvider',OrgSettingsService())
     settings={'quiet_hours_enabled':True,'quiet_hours_start':'22:00','quiet_hours_end':'07:00','webhook_url':'https://synthetic.invalid/org'}
     review_db.execute(text('UPDATE groups SET settings_json=:settings WHERE id=1'),{'settings':json.dumps(settings)})
+    # Opposite settings prove that an enabled organization owns its override.
+    review_db.execute(text("INSERT INTO system_config(key,value) VALUES('quiet_hours_critical_override',:v)"),
+                      {'v': str(not override if scoped else override).lower()})
+    settings['quiet_hours_critical_override'] = override
+    review_db.execute(text('UPDATE groups SET settings_json=:settings WHERE id=1'), {'settings': json.dumps(settings)})
     for uid in [1,3,5]:review_db.add(AlertPreference(user_id=uid,alert_type=AlertType.PRINT_COMPLETE,in_app=True,email=True,browser_push=True))
     review_db.commit()
     calls={key:[] for key in ['email','push','global','org']}
@@ -65,8 +74,8 @@ def test_real_configuration_controls_all_external_channels_and_retains_alerts(qu
         def publish(self,event):pass
     monkeypatch.setattr(alert_dispatch,'get_event_bus',lambda:Bus())
     reference={'printer_id':9} if scoped else {}
-    if path=='orm':alert_dispatcher.dispatch_alert(review_db,AlertType.PRINT_COMPLETE,AlertSeverity.INFO,'Synthetic configured suppression',**reference)
-    else:alert_dispatch.dispatch_alert('print_complete','info','Synthetic configured suppression',**reference)
+    if path=='orm':alert_dispatcher.dispatch_alert(review_db,AlertType.PRINT_COMPLETE,AlertSeverity(severity),'Synthetic configured suppression',**reference)
+    else:alert_dispatch.dispatch_alert('print_complete',severity,'Synthetic configured suppression',**reference)
     with review_db.get_bind().connect() as connection:
         recipients=set(connection.execute(text('SELECT user_id FROM alerts')).scalars())
     expected={1,3} if scoped else {1,3,5}
@@ -76,6 +85,16 @@ def test_real_configuration_controls_all_external_channels_and_retains_alerts(qu
         assert set(calls['email'])==expected and set(calls['push'])==expected
         assert len(calls['org'])==int(scoped)
         assert len(calls['global'])==int(not scoped)
+
+    if hour == 23:
+        # A later preference change cannot change what went out at dispatch.
+        review_db.execute(text("UPDATE system_config SET value='false' WHERE key='quiet_hours_critical_override'"))
+        settings['quiet_hours_critical_override'] = False
+        review_db.execute(text('UPDATE groups SET settings_json=:s WHERE id=1'), {'s': json.dumps(settings)})
+        review_db.commit()
+        quiet_config.invalidate_cache()
+        rows = quiet_config.get_suppressed_alerts_for_window(datetime(2020,1,1), datetime(2099,1,1), 1 if scoped else None)
+        assert {r['user_id'] for r in rows} == (expected if suppressed else set())
 
 
 @pytest.mark.parametrize("legacy_saved_utc", [False, True])
@@ -218,3 +237,129 @@ def test_digest_query_logs_the_original_exception(quiet_config, monkeypatch, cap
     assert quiet_config.get_suppressed_alerts_for_window(now, now) == []
     assert any(record.exc_info and str(record.exc_info[1]) == "unreadable digest bounds"
                for record in caplog.records)
+
+
+def test_farm_card_settings_are_platform_admin_only_and_audited(quiet_config, review_db):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from core.db import get_db
+    from core.dependencies import get_current_user
+    from modules.system.routes_config import router
+    app = FastAPI()
+    app.include_router(router)
+    user = {'id': 3, 'role': 'admin', 'group_id': None}
+    app.dependency_overrides[get_db] = lambda: review_db
+    app.dependency_overrides[get_current_user] = lambda: user
+    path = '/config/quiet-hours'
+    values = dict(enabled=True, start='12:15', end='14:00', digest=False, critical_override=True)
+    with TestClient(app) as client:
+        assert client.get(path).json()['critical_override'] is False
+        assert client.put(path, json=values).status_code == 200
+        assert {k: client.get(path).json()[k] for k in values} == values
+        assert quiet_config._get_config()['start'] == '12:15'
+        assert not quiet_config._get_config()['digest_enabled']
+        for role, group in [('admin', 1), ('operator', None)]:
+            user.update(role=role, group_id=group)
+            assert client.put(path, json={'enabled': False}).status_code == 403
+    assert review_db.execute(text("SELECT count(*) FROM audit_logs WHERE action='quiet_hours_updated'")).scalar_one() == 1
+
+
+def test_mqtt_alerts_use_the_governing_critical_override(quiet_config, review_db, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from modules.notifications import mqtt_republish
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 10, 11, 23, tzinfo=timezone.utc)
+    monkeypatch.setattr(quiet_config, 'datetime', Clock)
+    monkeypatch.setattr(mqtt_republish, 'engine', review_db.get_bind())
+    monkeypatch.setattr(mqtt_republish, '_get_config', lambda: {'enabled': True})
+    publish = Mock()
+    monkeypatch.setattr(mqtt_republish, 'republish_alert', publish)
+    def send(severity):
+        mqtt_republish._on_alert_dispatched(SimpleNamespace(data={'printer_id': 9, 'severity': severity}))
+    send('critical')
+    publish.assert_not_called()
+    review_db.execute(text('UPDATE groups SET settings_json=:settings WHERE id=1'), {
+        'settings': json.dumps({'quiet_hours_enabled': True, 'quiet_hours_critical_override': True})})
+    review_db.commit()
+    send('critical')
+    send('warning')
+    publish.assert_called_once()
+    assert publish.call_args.kwargs['severity'] == 'critical'
+
+
+def test_digest_handles_malformed_null_and_bypassed_metadata(quiet_config, review_db, monkeypatch):
+    start = datetime(2026, 10, 11, tzinfo=timezone.utc)
+    end = start.replace(hour=7)
+    monkeypatch.setattr(quiet_config, "_last_ended_window", lambda *_: (start, end))
+    review_db.execute(text("INSERT INTO alerts(user_id,alert_type,severity,title,metadata_json,created_at) "
+                           "VALUES(1,'print_complete','info',:title,:meta,'2026-10-11 05:00:00')"),
+                      [{"title": "invalid", "meta": "{"}, {"title": "null", "meta": None},
+                       {"title": "sent", "meta": '{"quiet_hours_bypassed":true}'}])
+    review_db.commit()
+    declarations = {row.name: row.type for row in review_db.execute(text("PRAGMA table_info(alerts)"))}
+    assert declarations["metadata_json"].upper() == "JSON"
+    assert review_db.execute(text("SELECT typeof(metadata_json) FROM alerts WHERE title='invalid'")).scalar_one() == "text"
+    for rows in (quiet_config.get_queued_alerts_for_digest(), quiet_config.get_suppressed_alerts_for_window(start, end)):
+        assert {r["title"] for r in rows} == {"invalid", "null"}
+
+
+@pytest.mark.parametrize("stored,expected", [('"true"', True), ('"false"', False), ("yes", True),
+                                            ("false", False), (True, True), (False, False)])
+def test_get_reads_legacy_quiet_hours_switches(quiet_config, review_db, stored, expected):
+    import asyncio
+    from modules.system.routes_config import get_quiet_hours_config
+    keys = ["enabled", "digest", "critical_override"]
+    for key in keys:
+        review_db.execute(text("INSERT INTO system_config(key,value) VALUES(:k,:v) "
+                               "ON CONFLICT(key) DO UPDATE SET value=excluded.value"),
+                          {"k": f"quiet_hours_{key}", "v": stored})
+    review_db.commit()
+    shown = asyncio.run(get_quiet_hours_config(review_db, {}))
+    assert all(shown[k] is expected for k in keys)
+
+
+def test_unknown_quiet_setting_rejects_entire_update(quiet_config, review_db):
+    import asyncio
+    from unittest.mock import AsyncMock
+    from fastapi import HTTPException
+    from modules.system.routes_config import update_quiet_hours_config
+    request = AsyncMock()
+    request.json.return_value = {"enabled": False, "unexpected": "value"}
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(update_quiet_hours_config(request, {}, review_db))
+    assert exc.value.status_code == 422
+    assert review_db.execute(text("SELECT value FROM system_config WHERE key='quiet_hours_enabled'")).scalar_one() == 'true'
+    assert not review_db.execute(text("SELECT 1 FROM system_config WHERE key='quiet_hours_unexpected'")).first()
+    assert not review_db.execute(text("SELECT 1 FROM audit_logs WHERE action='quiet_hours_updated'")).first()
+
+
+@pytest.mark.parametrize("path", ["orm", "daemon"])
+@pytest.mark.parametrize("severity", ["critical", "warning"])
+@pytest.mark.parametrize("farm_quiet", [False, True])
+def test_bad_org_settings_follow_farm_window(quiet_config, review_db, monkeypatch, caplog, severity, path, farm_quiet):
+    from unittest.mock import Mock
+    from core.base import AlertType, AlertSeverity
+    from modules.notifications import alert_dispatch, alert_dispatcher, channels
+    review_db.execute(text("UPDATE groups SET settings_json='broken' WHERE id=1"))
+    review_db.execute(text("INSERT INTO alert_preferences(user_id,alert_type,in_app,browser_push) "
+                           "VALUES(3,'bed_cooled',TRUE,TRUE)"))
+    review_db.commit()
+    monkeypatch.setattr(quiet_config, 'is_quiet_time', lambda: farm_quiet)
+    monkeypatch.setattr(alert_dispatch, 'engine', review_db.get_bind())
+    push = Mock()
+    monkeypatch.setattr(channels, 'send_push_notification', push)
+    if path == 'orm':
+        monkeypatch.setattr(alert_dispatcher, '_deliver_browser_push', push)
+        alert_dispatcher.dispatch_alert(review_db, AlertType.BED_COOLED, AlertSeverity(severity), 'Cooled', printer_id=9)
+    else:
+        alert_dispatch.dispatch_alert('bed_cooled', severity, 'Cooled', printer_id=9)
+    assert review_db.execute(text("SELECT user_id FROM alerts WHERE title='Cooled'")).scalars().all() == [3]
+    if farm_quiet:
+        push.assert_not_called()
+    else:
+        push.assert_called_once()
+    assert quiet_config.should_suppress_notification(org_id=1, db=review_db) is farm_quiet
+    assert sum('quiet hours' in r.getMessage().lower() for r in caplog.records if r.levelno >= 30) == 1

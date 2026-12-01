@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Mapping, Optional
 
+from core.spool_weight_changes import spool_weight_savepoint, weight_changed
 from core.spool_seals import break_spool_seal
 from core.print_attempts import (PREFIX, attempt_seq, attempt_starts, bound_print_attempt, moment,
                                  filament_marker_for)
@@ -367,7 +368,9 @@ def _deduct(run, spool_id, grams, *, job_id, print_job_id, notes, allow_unknown_
         "VALUES (:spool, :job, :pj, :g, :at, :notes) RETURNING id",
         {"spool": spool_id, "job": job_id, "pj": print_job_id, "g": grams, "at": at, "notes": notes}).fetchone()[0]
     break_spool_seal(run, spool_id)
-    return {"_usage_id": uid, "_used_at": at, "spool_id": spool_id, "grams": grams, "remaining_g": max(0.0, before - grams) if before is not None else None,
+    remaining = max(0.0, before - grams) if before is not None else None
+    weight_changed(spool_id, before, remaining)
+    return {"_usage_id": uid, "_used_at": at, "spool_id": spool_id, "grams": grams, "remaining_g": remaining,
             "shortfall_g": max(0.0, grams - before) if before is not None else 0, "spoolman_spool_id": row[1]}
 
 
@@ -560,6 +563,7 @@ def close_print(run, print_job_id, *, source, reason, counted_usage_ids=(), acce
     return LedgerResult('nothing_deducted')
 
 
+@spool_weight_savepoint()
 def record_print_usage(run, print_job_id, *, source, grams_by_spool, allow_unknown_balance=False, notes=''):
     """Claim and deduct atomically, including when rival writers name different spools."""
     if source not in SOURCES:
@@ -703,6 +707,7 @@ def _record_balance(run, spool_id, net_weight_g, notes):
             "VALUES (:spool, NULL, NULL, :g, :at, :notes)",
             {"spool": int(spool_id), "g": before - value, "at": _now(), "notes": notes})
         break_spool_seal(run, spool_id)
+    weight_changed(spool_id, before, value)
     record_balance_set(run, spool_id, edited=notes == 'manual: balance edit')
     return {"spool_id": int(spool_id), "old_weight_g": before, "remaining_g": value}
 
@@ -732,9 +737,12 @@ def record_ams_measurement(run, spool_id, weight, printer_id):
     value = float(weight)
     if not math.isfinite(value) or value < 0:
         raise ValueError("Measured remaining must be finite and nonnegative")
+    previous = run("SELECT remaining_weight_g FROM spools WHERE id=:id", {"id": spool_id}).fetchone()
     run("""UPDATE spools SET remaining_weight_g=:weight,remaining_measured_g=:weight,
         remaining_measured_at=:at,remaining_measured_printer_id=:printer,updated_at=CURRENT_TIMESTAMP WHERE id=:id""",
         dict(weight=value, at=_now(), printer=printer_id, id=spool_id))
+    if previous:
+        weight_changed(spool_id, previous[0], value)
 
 
 def transfer_rfid_balance(run, source_id, target_id):
@@ -744,13 +752,13 @@ def transfer_rfid_balance(run, source_id, target_id):
     An unmeasured source must leave the target's existing balance untouched.
     """
     row = run("""SELECT s.remaining_weight_g,s.remaining_measured_g,s.remaining_measured_at,
-        s.remaining_measured_printer_id,s.initial_weight_g,t.initial_weight_g
+        s.remaining_measured_printer_id,s.initial_weight_g,t.initial_weight_g,t.remaining_weight_g
         FROM spools s JOIN spools t ON t.id=:target WHERE s.id=:source""",
         {"source": source_id, "target": target_id}).fetchone()
     if row is None or row[2] is None:
         return
 
-    weight, measured, measured_at, printer, source_capacity, target_capacity = row
+    weight, measured, measured_at, printer, source_capacity, target_capacity, before = row
 
     def target_grams(grams):
         if grams is None or target_capacity is None:
@@ -762,14 +770,19 @@ def transfer_rfid_balance(run, source_id, target_id):
     run("""UPDATE spools SET remaining_weight_g=:weight,remaining_measured_g=:measured,
         remaining_measured_at=:at,remaining_measured_printer_id=:printer,updated_at=CURRENT_TIMESTAMP WHERE id=:id""",
         dict(weight=target_grams(weight), measured=target_grams(measured), at=measured_at, printer=printer, id=target_id))
+    weight_changed(target_id, before, target_grams(weight))
 
 
 def restore_sealed_rfid_balance(run, spool_id, shelf):
     """Restore the full shelf balance and its measurement basis when undoing a binding."""
+    balances = run("SELECT remaining_weight_g, initial_weight_g FROM spools WHERE id=:id",
+                   {"id": spool_id}).fetchone()
     run("""UPDATE spools SET remaining_weight_g=initial_weight_g,remaining_measured_at=:measured_at,
         remaining_measured_g=:measured_g,remaining_measured_printer_id=:measured_printer_id WHERE id=:id""",
         dict(id=spool_id, measured_at=shelf['measured_at'], measured_g=shelf['measured_g'],
              measured_printer_id=shelf['measured_printer_id']))
+    if balances:
+        weight_changed(spool_id, balances[0], balances[1])
 
 
 def flag_reconciliation(run, job_id, print_job_id, *, reason, source):
