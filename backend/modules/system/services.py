@@ -16,3 +16,10 @@ def remove_deleted_printer_target(db, printer_id):
     for task in tasks:
         if printer_id in (task.applies_to_values or []):
             task.applies_to_values = [pid for pid in task.applies_to_values if pid != printer_id]
+
+
+def periodic_alert_lock():
+    """Serialize fleet alert scans across the API workers on this host."""
+    from .backup_service import restore_lock
+    from .maintenance_alerts import LOCK_PATH
+    return restore_lock(LOCK_PATH)

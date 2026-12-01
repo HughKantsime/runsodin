@@ -101,6 +101,7 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
     ],
     "settings.edit": [
         ("PUT", "/api/config/pause-reminders"),
+        ("PUT", "/api/config/printer-offline"),
         ("DELETE", "/api/education/term-retention/{term_id}"),
         ("GET", "/api/education/term-retention"),
         ("POST", "/api/education/term-retention"),

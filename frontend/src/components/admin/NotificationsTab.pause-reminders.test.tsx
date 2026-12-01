@@ -18,6 +18,13 @@ beforeEach(() => {
   puts = []
   vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
     if (url === '/api/alert-preferences') return json([])
+    if (url === '/api/config/printer-offline') {
+      if (init?.method === 'PUT') {
+        puts.push(JSON.parse(String(init.body)))
+        return json(puts[puts.length - 1])
+      }
+      return json({ grace_minutes: 5 })
+    }
     if (url === '/api/config/pause-reminders') {
       if (init?.method === 'PUT') {
         puts.push(JSON.parse(String(init.body)))
@@ -68,4 +75,27 @@ it('leaves the rest of Notifications usable after a load error', async () => {
   const other = screen.getByRole('switch', { name: 'In-app alerts for Print Failed' })
   fireEvent.click(other)
   await waitFor(() => expect(other).toHaveAttribute('aria-checked', 'false'))
+})
+
+it.each(['classic', 'foundry', 'fjord'])('lists offline preferences and validates the farm delay in %s', async family => {
+  document.documentElement.dataset.themeFamily = family
+  try {
+    render(<NotificationsTab />)
+    expect(await screen.findByRole('switch', { name: 'In-app alerts for Printer offline' })).toBeChecked()
+    const delay = screen.getByRole('spinbutton', { name: 'Offline alert delay (minutes)' })
+    const save = screen.getByRole('button', { name: 'Save offline alert delay' })
+    await waitFor(() => expect(delay).toHaveValue(5))
+    for (const value of ['1', '61', '4.5', '']) {
+      fireEvent.change(delay, { target: { value } })
+      expect(save).toBeDisabled()
+    }
+    for (const value of ['2', '60']) {
+      fireEvent.change(delay, { target: { value } })
+      fireEvent.click(save)
+      await screen.findByText('Offline alert delay saved.')
+    }
+    expect(puts).toEqual([{ grace_minutes: 2 }, { grace_minutes: 60 }])
+  } finally {
+    delete document.documentElement.dataset.themeFamily
+  }
 })

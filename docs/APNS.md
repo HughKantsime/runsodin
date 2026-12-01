@@ -48,6 +48,9 @@ message after credential redaction. Categories match the iOS app: printer errors
 use `HMS_ERROR`, detachment uses `SPAGHETTI_DETECTED`, and submissions use
 `JOB_APPROVAL_REQUIRED`. Types without an iOS category are allowed by default.
 
+Printer offline alerts use `PRINTER_OFFLINE`. The farm-wide delay defaults to five minutes.
+Administrators can change it in Settings > Notifications. [Printer offline alerts](features/alerts.md)
+
 Unread, undismissed spool alerts suppress subsequent alerts for that user and
 spool without a time limit. Printer errors suppress the same `[source:code]`
 identity (or full message without a prefix) for six hours per user/printer.

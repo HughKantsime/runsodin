@@ -299,3 +299,23 @@ def test_push_rechecks_eligibility_after_commit(alert_db, devices, change):
     alert_db.commit()
     deliver_staged_alert(alert_db, plan)
     devices.send_push_result.assert_not_called()
+
+
+def test_offline_type_delivers_native_category(alert_db, devices):
+    send(alert_db, 'orm', 'printer_offline')
+    assert devices.send_push_result.call_count == 1
+    assert devices.send_push_result.call_args.kwargs['category'] == 'PRINTER_OFFLINE'
+
+
+@pytest.mark.parametrize('kind', ['spaghetti_detected', 'first_layer_issue', 'detachment_detected'])
+def test_daemon_dedupes_only_identical_fault_messages(alert_db, kind):
+    from modules.notifications import alert_dispatch, channels
+    alert_db.execute(text("INSERT INTO alert_preferences(user_id,alert_type,in_app,browser_push,email) "
+                          "VALUES(3,:kind,true,false,true)"), {"kind": kind})
+    alert_db.commit()
+    for detail in ('Left side', 'Right side', 'Right side'):
+        alert_dispatch.dispatch_alert(kind, 'warning', 'Print needs attention', detail, printer_id=9)
+    rows = alert_db.execute(text("SELECT message FROM alerts WHERE alert_type=:kind AND user_id=3 ORDER BY id"),
+                            {'kind': kind}).scalars().all()
+    assert rows == ['Left side', 'Right side']
+    assert [call.args[3] for call in channels.send_email.call_args_list] == rows

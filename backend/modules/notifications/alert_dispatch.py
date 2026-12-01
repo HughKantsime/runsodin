@@ -82,7 +82,7 @@ def dispatch_alert(
             if not had_preferences:
                 in_app_users = sorted(eligible_users - deduped)
 
-            # Check for duplicate (same type, printer, title in last 5 minutes)
+            # Check for duplicate (same type, resources, title and message in last 5 minutes)
             # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- verified safe — see docs/SEMGREP_TRIAGE.md (params bound, f-string interpolates only allowlisted/internal symbols)
             dup = conn.execute(text(f"""
                 SELECT id FROM alerts
@@ -90,10 +90,10 @@ def dispatch_alert(
                   AND (printer_id = :pid OR (printer_id IS NULL AND :pid IS NULL))
                   AND (job_id = :jid OR (job_id IS NULL AND :jid IS NULL))
                   AND (spool_id = :sid OR (spool_id IS NULL AND :sid IS NULL))
-                  AND title = :title
+                  AND title = :title AND message IS NOT DISTINCT FROM :message
                   AND created_at > {sql.now_offset('-5 minutes')}
                 LIMIT 1
-            """), {"atype": alert_type.lower(), "pid": printer_id, "jid": job_id, "sid": spool_id, "title": title}).fetchone()
+            """), {"atype": alert_type.lower(), "pid": printer_id, "jid": job_id, "sid": spool_id, "title": title, "message": message}).fetchone()
 
             # Resource-keyed types use active_resource_duplicate above instead.
             keyed = (alert_type == "spool_low" and spool_id is not None) or (
@@ -110,7 +110,7 @@ def dispatch_alert(
                     INSERT INTO alerts (user_id, alert_type, severity, title, message,
                                         printer_id, job_id, spool_id, metadata_json,
                                         is_read, is_dismissed, created_at)
-                    VALUES (:uid, :atype, :sev, :title, :msg, :pid, :jid, :sid, :meta, 0, 0, {sql.now()})
+                    VALUES (:uid, :atype, :sev, :title, :msg, :pid, :jid, :sid, :meta, FALSE, FALSE, {sql.now()})
                 """), {"uid": user_id, "atype": alert_type.lower(), "sev": severity.lower(),
                        "title": title, "msg": message, "pid": printer_id, "jid": job_id,
                        "sid": spool_id, "meta": metadata_json})

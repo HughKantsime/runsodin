@@ -1,17 +1,18 @@
+import { alertMessage } from '../../utils/alertMessage'
 import { useFoundry } from '../../hooks/themePreferences'
 import PageState from '../../components/ui/PageState'
 import CompletionSummary from '../../components/jobs/CompletionSummary'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Bell, Check, X, Trash2, ExternalLink, CheckCircle, XCircle, AlertOctagon, AlertTriangle, Info, Mail } from 'lucide-react'
+import { WifiOff, Bell, Check, X, Trash2, ExternalLink, CheckCircle, XCircle, AlertOctagon, AlertTriangle, Info, Mail } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { alerts as alertsApi, approveJob, rejectJob, fetchAPI, printers as printersApi } from '../../api'
 import { getCurrentUser } from '../../permissions'
 import { formatDate } from '../../utils/shared'
 import { PageHeader, Button, EmptyState } from '../../components/ui'
 import ScrollTabs from '../../components/ui/ScrollTabs'
-import type { AlertListParams } from '../../types/notification'
+import { alertTypeLabels, type AlertType, type AlertListParams } from '../../types/notification'
 import AlertGroupRow from './AlertGroupRow'
 import AlertTitle from './AlertTitle'
 import { groupAlerts } from './alertGroups'
@@ -92,6 +93,8 @@ const TABS = [
 export default function Alerts() {
   const foundry = useFoundry()
   const [searchParams, setSearchParams] = useSearchParams()
+  const typeParam = searchParams.get('alert_type')
+  const alertType = typeParam && Object.prototype.hasOwnProperty.call(alertTypeLabels, typeParam) ? typeParam as AlertType : undefined
   const [alerts, setAlerts] = useState([])
   const controlPrinters = useQuery({
     queryKey: ['printers', 'alert-controls'], queryFn: () => printersApi.list(),
@@ -134,6 +137,8 @@ export default function Alerts() {
       const newOffset = reset ? 0 : offset
       const params: AlertListParams = { limit: LIMIT, offset: newOffset }
 
+      if (alertType) params.alert_type = alertType
+
       // The server hides dismissed alerts by default; the Dismissed tab lists only them.
       if (activeTab === 'unread') {
         params.is_read = false
@@ -163,7 +168,7 @@ export default function Alerts() {
 
   useEffect(() => {
     loadAlerts(true)
-  }, [activeTab])
+  }, [activeTab, alertType])
 
   const handleTabChange = useCallback((tab) => {
     _setActiveTab(tab)
@@ -466,6 +471,13 @@ export default function Alerts() {
 
       <DigestStatusStrip />
 
+      <label className="mb-3 flex items-center gap-2">Alert type
+        <select value={alertType || ''} onChange={event => updateSearchParams({ alert_type: event.target.value })}
+          className="min-h-11 rounded-md border bg-[var(--brand-surface)] px-2">
+          <option value="">All types</option>
+          {Object.entries(alertTypeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
       <ScrollTabs className="flex gap-1 mb-6 p-1 rounded-md max-sm:overflow-x-auto" style={{ backgroundColor: 'var(--brand-sidebar-bg)' }} fadeClassName="from-[var(--brand-sidebar-bg)]">
         {TABS.map(tab => (
           <button
@@ -497,7 +509,7 @@ export default function Alerts() {
           groupAlerts(alerts).map(group => {
             if (group.alerts.length > 1) {
               const groupSev = SEVERITY_STYLES[group.newest.severity] || SEVERITY_STYLES.info
-              const GroupIcon = SEVERITY_ICONS[group.newest.severity] || Info
+              const GroupIcon = group.newest.alert_type === 'printer_offline' ? WifiOff : SEVERITY_ICONS[group.newest.severity] || Info
               return (
                 <AlertGroupRow
                   key={group.newest.id}
@@ -528,13 +540,13 @@ export default function Alerts() {
                 <div className="p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex gap-3 min-w-0 flex-1">
-                      {(() => { const SevIcon = SEVERITY_ICONS[alert.severity] || Info; return <SevIcon size={18} className={`shrink-0 ${SEVERITY_ICON_COLORS[alert.severity] || 'text-green-500'}`} /> })()}
+                      {(() => { const SevIcon = alert.alert_type === 'printer_offline' ? WifiOff : SEVERITY_ICONS[alert.severity] || Info; return <SevIcon size={18} className={`shrink-0 ${SEVERITY_ICON_COLORS[alert.severity] || 'text-green-500'}`} /> })()}
                       <div className="min-w-0 flex-1">
                         <AlertTitle title={alert.title} />
                         {alert.metadata_json?.summary && <CompletionSummary summary={alert.metadata_json.summary} />}
                         {alert.message && (
                           <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--brand-text-secondary)' }}>
-                            {alert.message}
+                            {alertMessage(alert)}
                           </p>
                         )}
                         <div className="flex items-center gap-3 mt-2">

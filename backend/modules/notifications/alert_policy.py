@@ -30,3 +30,18 @@ def active_resource_duplicate(db, user_id, alert_type, printer_id, spool_id, mes
         identity = error_identity(message)
         return any(error_identity(row[0]) == identity for row in rows)
     return False
+
+
+def offline_outage(previous, seen, gcode_state, now):
+    """An outage belongs to a printer and its last heartbeat, across all channels."""
+    from core.printer_presence import ONLINE_SECONDS
+
+    stamp = seen.isoformat()
+    if previous and previous["last_seen"] == stamp:
+        return previous.copy()
+    # Explicit disconnects have no timestamp. The earlier of first observation
+    # and heartbeat expiry is the first instant we can prove it was offline.
+    since = seen + timedelta(seconds=ONLINE_SECONDS)
+    if (gcode_state or "").strip().lower() == "offline":
+        since = min(now, since)
+    return {"last_seen": stamp, "since": since.isoformat(), "alerted": False}

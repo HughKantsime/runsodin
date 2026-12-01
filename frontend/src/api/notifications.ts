@@ -117,3 +117,9 @@ export const pauseReminders = {
   update: (data: { enabled: boolean; first_hours: number | null; repeat_hours: number | null }): Promise<PauseReminderSettings> =>
     fetchAPI('/config/pause-reminders', { method: 'PUT', body: JSON.stringify(data), quiet: true }),
 }
+
+export const offlineAlerts = {
+  get: (): Promise<{ grace_minutes: number }> => fetchAPI('/config/printer-offline', { quiet: true }),
+  update: (grace_minutes: number): Promise<{ grace_minutes: number }> =>
+    fetchAPI('/config/printer-offline', { method: 'PUT', body: JSON.stringify({ grace_minutes }), quiet: true }),
+}

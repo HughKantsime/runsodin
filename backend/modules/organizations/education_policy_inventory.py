@@ -108,6 +108,7 @@ POLICY_INVENTORY = (
     _entry("orders.services", "assert_job_history_deletable", "job/production acceptance", "retention guard", "caller-authorized job deletion; retains inspected business history", ("job deletion",), "test_job_terminal_foundation.py", "excluded_internal"),
     _entry("jobs.queue_creation", "_stage_prospective_queue_job", "job/model/file/upload destination", "stage caller-authorized queue entry", "internal adapter; callers retain tenant and Education authorization; bound files require exact destination", ("queue",), "test_upload_binding_and_plates.py", "excluded_internal"),
     # 2.2.0: the job queries behind the Home Assistant status payload live in integration_floor (routes_integrations reads no job table itself).
+    _entry("notifications.offline_alerts", "check", "printer/print record", "read last contact and print activity", "internal alert checker; printer recipient scope and existing Education channel rules; no job names", ("printer offline alerts",), "test_printer_offline_alerts.py", "guarded"),
     _entry("printers.integration_floor", "visible_clauses/queue_totals/day_totals/floor rows/_last_prints/short_spools/paused_prints (home_assistant_status and reminders)", "printer/job/print/spool slots", "read", "viewer with read:printers and read:jobs; organization/shared fence; controlled job names and error text redacted; queue, last-print times and plate-clear time use GET /api/jobs visibility; spool amounts withheld on a printer reached only because it is shared", ("printers.routes_integrations", "Home Assistant", "notifications.pause_reminders (Education suppression before delivery)"), "test_home_assistant_print_floor.py", "guarded"),
     _entry("jobs.list_query", "list_job_rows/search_filter", "job/model/file/printer/order", "read", "GET /api/jobs caller; archived Education submissions, controlled-parts audience and organization predicates are applied before any filter or search term", ("jobs.routes.jobs_crud",), "test_jobs_list_filters.py", "guarded"),
     _entry("reporting.routes.cost_per_print", "router:GET /analytics/cost-per-print and /export/cost-per-print", "completed job/model/product/print attempt", "aggregate/export", "licensed analytics reader (CSV: operator with csv_export); tenant filter, controlled-parts audience and explicit Education submission exclusion before any job is costed; model and product names only when the caller may read them", ("Analytics page", "Models page", "CSV"), "test_cost_per_print.py", "guarded"),
@@ -321,6 +322,7 @@ _EXPLICIT_SURFACE_PATHS = (
     "modules/notifications/alert_dispatch.py",
     "modules/notifications/alert_dispatcher.py",
     "modules/notifications/quiet_hours.py",
+    "modules/notifications/offline_alerts.py",
     "modules/notifications/mqtt_republish.py",
     "modules/push/fanout.py",
     "modules/vision/detection_thread.py",

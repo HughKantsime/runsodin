@@ -1,3 +1,4 @@
+import { alertMessage } from '../../utils/alertMessage'
 import PageState from '../ui/PageState'
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -167,7 +168,7 @@ export default function AlertBell() {
                         </div>
                         {alert.message && (
                           <div className="text-xs mt-0.5 truncate" style={{ color: 'var(--brand-text-muted)' }}>
-                            {alert.message}
+                            {alertMessage(alert)}
                           </div>
                         )}
                         <div className="text-[10px] mt-1" style={{ color: 'var(--brand-text-muted)' }}>

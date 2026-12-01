@@ -4,6 +4,14 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- ODIN alerts you when a printer stops reporting. Administrators can set how long it waits.
+
+### Fixed
+
+- Alerts with the same title now reach you when their messages describe different faults.
+
 ## [2.9.0] - 2026-11-30
 
 

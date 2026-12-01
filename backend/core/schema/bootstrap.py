@@ -392,6 +392,7 @@ POST027_MIGRATIONS = (
     ("python:064-mfa-code-attempts", "core.schema.migrations.064_mfa_code_attempts"),
     ("python:065-mfa-last-totp-step", "core.schema.migrations.065_mfa_last_totp_step"),
     ("python:066-maintenance-task-targets", "core.schema.migrations.066_maintenance_task_targets"),
+    ("python:067-printer-offline-alert", "core.schema.migrations.067_printer_offline_alert"),
 )
 
 
@@ -578,6 +579,12 @@ def _bootstrap_database_contract(
             acquire_schema_writer_lock(connection)
         _validate_orm_baseline(connection)
         _validate_adoptable_legacy_core(connection)
+        if connection.dialect.name == "postgresql" and not inspect(connection).has_table("alerts"):
+            # Fresh ORM tables must start with labels accepted by historical 045/047.
+            from sqlalchemy.dialects.postgresql import ENUM
+            from importlib import import_module
+            offline = import_module("core.schema.migrations.067_printer_offline_alert")
+            ENUM(*offline.PRIOR, name="alerttype", schema="public").create(connection, checkfirst=True)
         Base.metadata.create_all(bind=connection)
         ensure_ledger(connection)
         for migration_id, path in (migration_files(root) if contract is None else fixed_sql_files(root,contract=contract)):
@@ -649,7 +656,7 @@ def _bootstrap_database_contract(
             applied.append("python:027-power-target-operations")
         if contract is None:
             for migration_id, module_name in POST027_MIGRATIONS:
-                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets"}:
+                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert"}:
                     continue
                 if apply_python_migration(connection, module_name):
                     applied.append(migration_id)
@@ -688,7 +695,7 @@ def _bootstrap_database_contract(
             applied.append("python:052-traceability")
         # Keep the release tail ordered after Education rebuilds and identity guards.
         for migration_id, module_name in POST027_MIGRATIONS if contract is None else ():
-            if migration_id in {"python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets"} and apply_python_migration(connection, module_name):
+            if migration_id in {"python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert"} and apply_python_migration(connection, module_name):
                 applied.append(migration_id)
         if _record_orm_baseline(connection):
             applied.append("orm-baseline:1")

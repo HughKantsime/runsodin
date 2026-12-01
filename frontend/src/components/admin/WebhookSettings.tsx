@@ -22,6 +22,7 @@ export default function WebhookSettings() {
     { id: 'print_failed', label: 'Print Failed' },
     { id: 'spool_low', label: 'Low Spool' },
     { id: 'maintenance_overdue', label: 'Maintenance Due' },
+    { id: 'printer_offline', label: 'Printer offline' },
     { id: 'printer_error', label: 'Printer Errors' },
   ];
   const labelFor = (type) => alertTypes.find(t => t.id === String(type).toLowerCase())?.label || type;

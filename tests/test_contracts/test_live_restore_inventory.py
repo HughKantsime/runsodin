@@ -121,6 +121,7 @@ POST027_RAW_TABLES = {
         "print_filament_evidence": frozenset("id print_job_id print_birth_nonce kind claim source usage_id spool_id grams used_at reason recorded_at".split()),
     },
     "python:065-mfa-last-totp-step": {},  # Adds a column to existing users.
+    "python:067-printer-offline-alert": {},  # Adds a PostgreSQL enum label.
     "python:066-maintenance-task-targets": {},  # Adds columns to maintenance_tasks.
     "python:064-mfa-code-attempts": {
         "mfa_code_attempts": frozenset("user_id failure_times".split()),
