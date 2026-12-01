@@ -199,6 +199,26 @@ def test_daemon_and_get_agree_on_stored_confirmation(quiet_config, review_db, st
     assert quiet_config._get_config()["timezone"] == shown["local_timezone"] == "America/New_York"
 
 
+def test_quiet_hours_reads_only_its_defined_settings(quiet_config, review_db):
+    import asyncio
+    from modules.system.routes_config import get_quiet_hours_config
+
+    read_keys = []
+    def observe(key, value):
+        read_keys.append(key)
+        return value
+
+    conn = review_db.connection()
+    conn.connection.driver_connection.create_function("observe_setting", 2, observe)
+    conn.execute(text("INSERT INTO system_config(key,value) VALUES ('quiet_hours_future','unused')"))
+    conn.execute(text("CREATE TEMP VIEW system_config AS SELECT key, observe_setting(key,value) AS value,"
+                      " updated_at FROM main.system_config"))
+    shown = asyncio.run(get_quiet_hours_config(review_db, {}))
+    assert shown["enabled"] and shown["start"] == "22:00"
+    assert "quiet_hours_enabled" in read_keys
+    assert "quiet_hours_future" not in read_keys
+
+
 def test_one_org_zone_failure_does_not_skip_the_next_org(quiet_config, review_db, monkeypatch):
     for org_id, zone in [(1, "broken"), (2, "Europe/Berlin")]:
         review_db.execute(text("UPDATE groups SET settings_json=:s WHERE id=:id"),

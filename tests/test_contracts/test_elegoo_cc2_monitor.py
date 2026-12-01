@@ -95,8 +95,10 @@ def test_default_camera_via_existing_discovery(farm, monkeypatch):
     seen = []
     monkeypatch.setattr('modules.printers.route_utils._check_ssrf_blocklist', seen.append)
     thread.run()
-    assert seen == ['192.0.2.19']
+    # Discovery checks the service port as well as the host before storing the source.
+    assert seen == ['192.0.2.19:8080']
     source = db.execute(text('SELECT camera_url FROM printers WHERE id=9')).scalar_one()
+    assert crypto.is_encrypted(source)
     assert crypto.decrypt(source) == 'http://192.0.2.19:8080/?action=stream'
 
 

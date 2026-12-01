@@ -46,7 +46,8 @@ def scope_client(review_db,monkeypatch):
     review_db.execute(text("UPDATE jobs SET quantity=COALESCE(quantity,1),hold=COALESCE(hold,0),is_locked=COALESCE(is_locked,0)"))
     review_db.execute(text("UPDATE models SET default_filament_type=COALESCE(default_filament_type,'PLA')"))
     review_db.execute(text("UPDATE printers SET slot_count=COALESCE(slot_count,4),tags=COALESCE(tags,'[]'),timelapse_enabled=COALESCE(timelapse_enabled,0),shared=COALESCE(shared,0)"))
-    review_db.execute(text("UPDATE printers SET camera_enabled=1,camera_url='http://synthetic.invalid/camera' WHERE id>=101"))
+    # These fixtures are Bambu printers, which accept manual RTSP camera sources.
+    review_db.execute(text("UPDATE printers SET camera_enabled=1,camera_url='rtsp://192.0.2.19/camera' WHERE id>=101"))
     for identifier in (101,102,103):
         review_db.execute(text("INSERT INTO print_jobs(id,printer_id,job_name,status,started_at) VALUES(:id,:id,'Synthetic telemetry print','completed','2026-10-10 12:00:00')"),{'id':identifier})
         review_db.execute(text("INSERT INTO vision_detections(id,printer_id,detection_type,confidence,status) VALUES(:id,:id,'spaghetti',0.9,'pending')"),{'id':identifier})

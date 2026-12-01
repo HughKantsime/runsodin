@@ -57,6 +57,23 @@ def test_authorized_spool_mutations_remain_usable(resource_client,review_db,scop
         elif operation=='update':assert db.execute(text('SELECT notes FROM spools WHERE id=71')).scalar_one()=='Authorized mutation'
         else:assert db.execute(text('SELECT status FROM spools WHERE id=71')).scalar_one()=='archived'
 
+@pytest.mark.parametrize('credential', ['write:spools', 'legacy_global_api_key'])
+def test_authorized_archive_retires_only_this_spools_alerts(resource_client, review_db, monkeypatch, credential):
+    client, issue, _ = resource_client
+    keys = ['spool-low:71:legacy:100', 'spool-low:71:legacy:100:shared', 'spool-low:710:legacy:100']
+    review_db.execute(text("INSERT INTO system_config(key,value) VALUES(:key,'true')"),
+                      [{'key': key} for key in keys])
+    review_db.commit()
+    if credential == 'legacy_global_api_key':
+        monkeypatch.setenv('API_KEY', 'local-archive-test-key')
+        headers = {'X-API-Key': 'local-archive-test-key'}
+    else:
+        headers = issue([credential])
+    response = client.delete('/spools/71', headers=headers)
+    assert response.status_code == 200
+    assert review_db.execute(text("SELECT key FROM system_config WHERE key LIKE 'spool-low:%'")).scalars().all() == [keys[2]]
+
+
 @pytest.mark.parametrize('scope',['write:printers','write','admin','interactive'])
 def test_authorized_stop_reaches_only_substituted_sender(resource_client,review_db,scope):
     from tests.test_contracts.test_api_token_delegation_behavior import interactive_headers

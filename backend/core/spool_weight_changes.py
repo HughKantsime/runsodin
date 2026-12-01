@@ -14,8 +14,10 @@ log = logging.getLogger(__name__)
 
 def clear_spool_crossings(db, spool_id):
     """Retire every threshold latch in the same transaction as this spool."""
-    db.execute(text("DELETE FROM system_config WHERE key LIKE :pattern"),
-               {"pattern": f"spool-low:{int(spool_id)}:%"})
+    keys = db.execute(text("SELECT key FROM system_config WHERE key LIKE :pattern"),
+                      {"pattern": f"spool-low:{int(spool_id)}:%"}).scalars().all()
+    if keys:
+        db.execute(text("DELETE FROM system_config WHERE key = :key"), [{"key": key} for key in keys])
 
 
 def _merge(changes, spool_id, before, after):

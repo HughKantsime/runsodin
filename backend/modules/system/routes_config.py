@@ -291,10 +291,11 @@ async def get_quiet_hours_config(db: Session = Depends(get_db), current_user: di
     from core.farm_time import alert_local_timezone
     config = {"enabled": False, "start": "22:00", "end": "07:00", "digest": True,
               "timezone_confirmed": False, "critical_override": False}
-    for key, value in db.execute(text("SELECT key,value FROM system_config WHERE key LIKE 'quiet_hours_%'")):
+    settings = text("SELECT cfg.key, cfg.value FROM system_config AS cfg WHERE cfg.key IN :keys").bindparams(
+        bindparam("keys", expanding=True))
+    for key, value in db.execute(settings, {"keys": [f"quiet_hours_{name}" for name in config]}):
         name = key.removeprefix("quiet_hours_")
-        if name in config:
-            config[name] = config_bool(value) if isinstance(config[name], bool) else config_text(value)
+        config[name] = config_bool(value) if isinstance(config[name], bool) else config_text(value)
     config["local_timezone"] = alert_local_timezone(db)
     return config
 

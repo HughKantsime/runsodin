@@ -2,8 +2,9 @@
 import json
 from pathlib import Path
 
-from contextlib import contextmanager
+from contextlib import nullcontext
 from types import SimpleNamespace
+from unittest.mock import Mock
 import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -58,42 +59,39 @@ def spool_views(db, spool_id):
 
 
 def test_valid_invalid_swap_and_accounting(inventory, sync, monkeypatch):
+    from core.spool_weight_changes import notify_after_spool_commit
     from modules.inventory.routes.spools import low_stock_spools
     from modules.inventory.routes.stock import reorder_rollup
+    from modules.notifications import services
 
-    # A model outside the measurement whitelist still accepts real grams.
     seed(inventory, tag=report()['tag_uid'], sealed=False)
     seed(inventory, 57, sealed=False)
+    check_low = Mock()
+    monkeypatch.setattr(services, 'check_low_spool', check_low)
+
+    def report_tray(tray):
+        # The API route owns its commit hook. The monitor caller wraps its raw commit.
+        with notify_after_spool_commit() if sync.path == 'monitor' else nullcontext():
+            sync(tray)
+
+    # A real percentage-based ledger change exercises the post-commit check on both paths.
+    report_tray(report(remain=4))
+    check_low.assert_called_once_with(56, 1000, 40)
+    check_low.reset_mock()
+
+    # A model outside the measurement whitelist still accepts display-only grams.
     with inventory.begin() as conn:
         conn.execute(text("UPDATE printers SET model='A1', machine_type='A1' WHERE id=1"))
-        conn.execute(text('UPDATE spools SET remaining_weight_g=40 WHERE id=56'))
-    from core.db_utils import _ConnectionAdapter
-    from modules.printers.monitors import mqtt_printer
-
-    @contextmanager
-    def owned_db():
-        connection = inventory.raw_connection()
-        try:
-            yield _ConnectionAdapter(connection, inventory.dialect.name == 'postgresql')
-        finally:
-            connection.close()
-    monkeypatch.setattr(mqtt_printer, 'get_db', owned_db)
 
     def balances():
-        alerts = []
-        monitor = SimpleNamespace(printer_id=1, name='Test', _state={'ams': True},
-                                  _dispatch_alert=lambda **alert: alerts.append(alert['metadata']))
-        mqtt_printer.PrinterMonitor._check_spool_levels(monitor)
-        assert len(alerts) == 1 and alerts[0]['remaining_g'] == 40
-
         with Session(inventory) as db:
             return (rows(inventory, 'SELECT remaining_weight_g, remaining_measured_g, remaining_measured_at, remaining_measured_printer_id FROM spools ORDER BY id'),
-                    rows(inventory, 'SELECT * FROM spool_usage'), alerts,
+                    rows(inventory, 'SELECT * FROM spool_usage'),
                     low_stock_spools(current_user=USER, db=db), reorder_rollup(current_user=USER, db=db))
     tray = report(remain=96, tray_weight='1000')
-    sync(tray)  # Compare the same loaded roll before and after its first gram count.
+    report_tray(tray)  # Compare the same loaded roll before and after its first gram count.
     before = balances()
-    sync(tray | {'remain_g': 963})
+    report_tray(tray | {'remain_g': 963})
     first = slot(inventory)
     reading = first['printer_reading']
     assert reading['grams'] == 963 and reading['nominal_g'] == 1000
@@ -107,16 +105,19 @@ def test_valid_invalid_swap_and_accounting(inventory, sync, monkeypatch):
             projected = {**source, 'printer_reading': normalized}
             assert {key: projected[key] for key in wire[name]} == wire[name]
     for invalid in [-1, '963', -4, 1001, True, 10.5, 100_001, None]:
-        sync(tray | {'remain_g': invalid})
+        report_tray(tray | {'remain_g': invalid})
         assert slot(inventory)['printer_reading'] == reading
-    sync(report(remain=96, remain_g=1001))  # Last known nominal still applies.
+    report_tray(report(remain=96, remain_g=1001))  # Last known nominal still applies.
     assert slot(inventory)['printer_reading'] == reading
+    report_tray(tray | {'remain_g': 7})
+    assert slot(inventory)['printer_reading']['grams'] == 7
     assert balances() == before
+    check_low.assert_not_called()
     assign(inventory, 57)
     assert 'printer_reading' not in slot(inventory)
     with Session(inventory) as db:
         assert all('printer_reading' not in spool_views(db, sid) for sid in (56, 57))
-    sync(tray | {'tag_uid': 'different', 'tray_uuid': 'b' * 32})
+    report_tray(tray | {'tag_uid': 'different', 'tray_uuid': 'b' * 32})
     assert 'printer_reading' not in slot(inventory)
 
 
