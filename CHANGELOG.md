@@ -4,6 +4,10 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Security
+
+- Updated the web app's routing library (react-router) to 7.18.5, which fixes two security advisories published on December 1, 2026 (GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj).
+
 ## [2.9.0] - 2026-11-30
 
 
