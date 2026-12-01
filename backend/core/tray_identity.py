@@ -1,5 +1,6 @@
 """Observed Bambu tray identity. Callers own the inventory graph locks and commit."""
 import json
+import logging
 import uuid
 from datetime import datetime
 
@@ -38,27 +39,43 @@ def contradicts_rfid(prior, tray):
                for key, field in (('tag', 'tag_uid'), ('uuid', 'tray_uuid')))
 
 
+def matches_spool(identity, spool_ids):
+    return (isinstance(identity, dict) and same_rfid_roll(identity, rfid_fields(spool_ids))
+            and not contradicts_rfid(identity, spool_ids))
+
+
 def reconcile_partial_reading(run, printer_id, number, tray):
     """Update only the display sample when the packet omits the material."""
-    row = run('SELECT id,tray_observation,assigned_spool_id FROM filament_slots WHERE printer_id=:printer AND slot_number=:number',
+    row = run("""SELECT s.id,s.tray_observation,s.assigned_spool_id,p.rfid_tag,p.tray_uuid
+                 FROM filament_slots s LEFT JOIN spools p ON p.id=s.assigned_spool_id
+                    AND p.location_printer_id=s.printer_id AND p.location_slot=s.slot_number
+                 WHERE s.printer_id=:printer AND s.slot_number=:number""",
               dict(printer=printer_id, number=number)).fetchone()
     if not row or not row[1]:
         return False
     state = display_tray_state(row[1])
     prior = state.get('printer_reading')
     observed = state.get('observed')
-    if not isinstance(prior, dict) or not isinstance(observed, dict):
+    if not isinstance(observed, dict) or (prior is not None and not isinstance(prior, dict)):
         return False
-    if contradicts_rfid(prior.get('identity') or observed, tray) or contradicts_rfid(observed, tray):
-        del state['printer_reading']
-    elif same_rfid_roll(observed, rfid_fields(tray)):
-        update_tray_reading(state, state, dict(tray, tray_type=observed['type']), True)
-        state['printer_reading'].setdefault('spool_id', row[2])
+    captured = (prior or {}).get('identity') or observed
+    spool_ids = {'tag_uid': row[3], 'tray_uuid': row[4]}
+    if any(contradicts_rfid(identity, tray) for identity in (captured, observed, rfid_fields(spool_ids))):
+        state.pop('printer_reading', None)
+    elif (observed.get('type') and 'exists' in observed and 'pending' in state
+          and same_rfid_roll(observed, rfid_fields(tray))
+          and matches_spool(observed, spool_ids)):
+        update_tray_reading(state, state, dict(tray, tray_type=observed['type']), True,
+                            reported_identity=rfid_fields(tray))
+        if 'printer_reading' in state:
+            state['printer_reading'].setdefault('spool_id', row[2])
     if state.get('printer_reading') != prior:
-        changed = run('UPDATE filament_slots SET tray_observation=:state WHERE id=:id AND tray_observation=:previous',
-                      dict(state=json.dumps(state), id=row[0], previous=row[1]))
+        changed = run('UPDATE filament_slots SET tray_observation=:state WHERE id=:id AND tray_observation=:previous '
+                      'AND assigned_spool_id IS NOT DISTINCT FROM :assigned',
+                      dict(state=json.dumps(state), id=row[0], previous=row[1], assigned=row[2]))
         if not changed.rowcount:
-            raise ValueError('AMS observation changed during partial update')
+            logging.getLogger(__name__).debug('Dropped tray reading after concurrent observation update')
+            return False
     return True
 
 
@@ -154,9 +171,7 @@ def bound_reading(observation, spool, printer_id, slot_number):
         return {}
     spool_ids = {'tray_uuid': spool.tray_uuid, 'tag_uid': spool.rfid_tag}
     captured = reading.get('identity') or observed
-    spool_identity = rfid_fields(spool_ids)
-    if not all(isinstance(identity, dict) and same_rfid_roll(identity, spool_identity)
-               and not contradicts_rfid(identity, spool_ids) for identity in (captured, observed)):
+    if not all(matches_spool(identity, spool_ids) for identity in (captured, observed)):
         return {}
     grams, nominal = tray_grams({'remain_g': reading.get('grams'), 'tray_weight': reading.get('nominal_g')})
     if grams is None or not isinstance(reading.get('observed_at'), str):

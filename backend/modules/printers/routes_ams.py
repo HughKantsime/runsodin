@@ -458,28 +458,19 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
     if len(known_ids) != len(set(known_ids)):
         raise HTTPException(409, "AMS identities are ambiguous; retry synchronization")
     from core.interfaces.inventory_moves import inventory_moves
-    from core.tray_identity import advance, observe, preset_label, reconcile_partial_reading
+    from core.tray_identity import advance, observe, preset_label
     from core.print_attempts import sqlalchemy_runner
     from modules.printers.telemetry.bambu.ams_identity import stored_observation
     # Each slot's spool and observation before departures below clear or replace them.
     previous_slots = {slot.slot_number: (slot.assigned_spool_id, stored_observation(slot.tray_observation))
                       for slot in db.query(FilamentSlot).filter(FilamentSlot.printer_id == printer_id).all()}
-    reported_slots = []
-    for ams_slot, tray in zip(bambu_status.ams_slots, trays):
-        partial = getattr(ams_slot, 'partial_tray', None)
-        if partial is not None:
-            handled = reconcile_partial_reading(sqlalchemy_runner(db), printer_id, ams_slot.slot_number,
-                                                dict(partial, _grams_at=tray.get('_grams_at')))
-            if handled or h3c:
-                continue
-        reported_slots.append((ams_slot, tray))
     states = inventory_moves().observe_slots(db, printer_id,
-        [(s.slot_number, s.empty, t['tag_uid']) for s, t in reported_slots],
+        [(s.slot_number, s.empty, t['tag_uid']) for s, t in zip(bambu_status.ams_slots, trays)],
         set(known_ids), current_user,
-        trays={s.slot_number: t for s, t in reported_slots})
+        trays={s.slot_number: t for s, t in zip(bambu_status.ams_slots, trays)})
     updated_slots = []
     used_candidates = set()
-    for ams_slot, tray in reported_slots:
+    for ams_slot, tray in zip(bambu_status.ams_slots, trays):
         db_slot = db.query(FilamentSlot).filter(
             FilamentSlot.printer_id == printer_id,
             FilamentSlot.slot_number == ams_slot.slot_number,

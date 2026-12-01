@@ -26,7 +26,7 @@ def tray_grams(tray, known_nominal=None):
     return grams, nominal
 
 
-def update_tray_reading(state, previous, tray, same_roll):
+def update_tray_reading(state, previous, tray, same_roll, *, reported_identity=None):
     observed = state['observed']
     if state['pending'] or observed['exists'] is False or not tray.get('tray_type'):
         return
@@ -51,4 +51,6 @@ def update_tray_reading(state, previous, tray, same_roll):
         state['printer_reading'] = prior
         return
     identity = {key: observed.get(key) or held_identity.get(key) for key in ('tag', 'uuid')}
+    if reported_identity:
+        identity.update({key: value for key, value in reported_identity.items() if value})
     state['printer_reading'] = dict(grams=grams, nominal_g=nominal, observed_at=at, identity=identity)

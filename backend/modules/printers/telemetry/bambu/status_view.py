@@ -59,7 +59,6 @@ class AMSSlotCompat:
     remain_g: Optional[int] = None
     tray_weight: Optional[int] = None
     grams_observed_at: Optional[datetime] = None
-    partial_tray: Optional[dict] = None
 
 
 class BambuV2StatusView:
@@ -208,8 +207,7 @@ def ams_slots_from_section(section, *, h3c=False, received_at=None) -> list[AMSS
         units = inventory_report(units, section.ams.tray_exist_bits, h3c=True)
     for slot_number, raw_tray in ams_trays_by_slot(units, h3c=h3c, strict=h3c):
         exists = raw_tray.get('_exists') if h3c else tray_exists(section.ams.tray_exist_bits, slot_number)
-        if (h3c and exists is not False and raw_tray.get('tray_type') is None
-                and not (raw_tray.get('tag_uid') or raw_tray.get('tray_uuid'))):
+        if h3c and exists is not False and raw_tray.get('tray_type') is None:
             continue
         color_hex = (raw_tray.get("tray_color") or "")[:6] if raw_tray.get("tray_color") else ""
         from modules.printers.monitors.ams_inventory import remaining_percent
@@ -221,7 +219,6 @@ def ams_slots_from_section(section, *, h3c=False, received_at=None) -> list[AMSS
             color=raw_tray.get("tray_color") or "",
             color_hex=color_hex,
             reported_color_hex=reported_color(raw_tray),
-            partial_tray=raw_tray if raw_tray.get('tray_type') is None and exists is not False and raw_tray.get('state') != 0 else None,
             remain_g=grams, tray_weight=nominal, grams_observed_at=receipt_time(received_at) if grams is not None else None,
             remaining_percent=remaining,
             rfid_tag=raw_tray.get("tag_uid") or "",

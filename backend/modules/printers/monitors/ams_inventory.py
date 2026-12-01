@@ -101,8 +101,8 @@ def sync_ams_inventory(conn, printer_id, units, *, h3c=False):
     from core.tray_identity import reconcile_partial_reading
     for number, tray in identified:
         if (tray.get('tray_type') is None and tray.get('_exists') is not False
-                and (tray.get('tag_uid') or tray.get('tray_uuid'))):
-            reconcile_partial_reading(qmark_runner(conn), printer_id, number, tray)
+                and (tray.get('tag_uid') or tray.get('tray_uuid') or tray.get('_grams_rfid'))):
+            reconcile_partial_reading(qmark_runner(conn), printer_id, number, {**tray.get('_grams_rfid', {}), **tray})
     identified = [(number, {**tray, 'tag_uid': rfid.identity(tray.get('tag_uid')),
                             'tray_uuid': rfid.identity(tray.get('tray_uuid'))}) for number, tray in identified]
     for _, tray in identified:
@@ -256,11 +256,11 @@ def sync_ams_inventory(conn, printer_id, units, *, h3c=False):
                 record_ams_measurement(qmark_runner(conn), spool_id, weight, printer_id)
     # Persist observations only after all departures and destination writes.
     for number, tray in identified:
-        identifier = conn.execute('SELECT id FROM filament_slots WHERE printer_id=? AND slot_number=?', (printer_id, number)).fetchone()[0]
+        identifier, assigned = conn.execute('SELECT id,assigned_spool_id FROM filament_slots WHERE printer_id=? AND slot_number=?', (printer_id, number)).fetchone()
         state = states[number] if number in states else advance({}, tray)[0]
         if h3c:
             state['ams_unit'] = 32
-        observe(qmark_runner(conn), identifier, state, destinations.get(number))
+        observe(qmark_runner(conn), identifier, state, assigned)
     if not material_incomplete and not h3c:
         _clear_unplugged_ht(conn, printer_id, reported_slots)
     return len(trays)

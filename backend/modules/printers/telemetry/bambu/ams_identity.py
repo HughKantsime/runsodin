@@ -230,24 +230,77 @@ def _merge_tray_fields(held, tray):
     return merged
 
 
-def merge_rack_trays(previous, incoming):
+def merge_rack_trays(previous, incoming, *, received_at=None, fits_stored_roll=None):
     """A zone or a single tray may arrive between the full report and the next sync."""
     if not isinstance(previous, list) or not isinstance(incoming, list):
         return incoming
     old = [u for u in previous if isinstance(u, dict) and str(u.get('id')) == '32']
     new = [u for u in incoming if isinstance(u, dict) and str(u.get('id')) == '32']
-    if len(old) != 1 or len(new) != 1 or len(incoming) != 1:
+    if len(new) != 1 or len(incoming) != 1 or len(old) > 1:
+        return incoming
+    if not old and (received_at is None or not isinstance(new[0].get('tray'), list)
+                    or not any(isinstance(t, dict) and 'remain_g' in t for t in new[0]['tray'])):
         return incoming
     try:
         held = dict(ams_trays_by_slot(old, strict=True, h3c=True))
         for number, tray in ams_trays_by_slot(incoming, strict=True, h3c=True):
             previous_tray = held.get(number, {})
             held[number] = _merge_tray_fields(previous_tray, tray)
+            if received_at is not None:
+                # Before get_version identifies a rack, this cache owns its receipt times.
+                _queue_gram_sample(number, held[number], tray, previous_tray, received_at, fits_stored_roll, rack=True)
             if previous_tray.get('_removed'):
                 held[number] = {**held[number], '_removed': True}
     except ValueError:
         return incoming  # Let the normal writer validate the newer batch.
-    return [{**old[0], **new[0], 'tray': list(held.values())}]
+    return [{**(old[0] if old else {}), **new[0], 'tray': list(held.values())}]
+
+
+def continues_gram_sample(old, sample):
+    """Use the queued nominal for a delta unless the packet identifies a different roll."""
+    prior = rfid_fields(old)
+    if contradicts_rfid(prior, sample):
+        return False
+    incoming = rfid_fields(sample)
+    if any(incoming.values()):
+        return same_rfid_roll(prior, incoming)
+    return not any(sample[k] != old[k] for k in ('tray_type', 'tray_color', 'tray_info_idx')
+                   if k in old and k in sample)
+
+
+def _queue_gram_sample(number, tray, sample, old, received_at, fits_stored_roll, *, rack):
+    if 'remain_g' not in sample and 'remain_g' not in old:
+        return
+    # Validate the actual packet before replacing the queued sample. A
+    # merged rack tray may still contain the previous packet's count.
+    old_rfid = old if rack else {**old.get('_grams_rfid', {}), **old}
+    same_roll = (not tray.get('_removed') and tray.get('_exists') is not False
+                 and continues_gram_sample(old_rfid, sample))
+    old_grams, old_nominal = tray_grams(old) if same_roll else (None, None)
+    grams, nominal = tray_grams(sample, old_nominal)
+    # A changed rack tag without material invalidated the cached loaded roll.
+    # A subsequent, anonymous count cannot retroactively identify its roll.
+    if (not tray.get('tray_type') and not any(rfid_fields(sample).values())
+            and not (same_roll and old.get('_grams_at'))):
+        grams = None
+    missing_ids = {key: old_rfid[key] for key in ('tag_uid', 'tray_uuid')
+                   if same_roll and key not in sample and old_rfid.get(key)}
+    if (grams is not None and nominal is None and (old_grams is None or grams > old_grams)
+            and fits_stored_roll and not fits_stored_roll(number, {**missing_ids, **tray})):
+        grams = None
+    if not rack and missing_ids and (grams is not None or old_grams is not None):
+        # Generic inventory must see exactly the RFID fields from the packet.
+        tray['_grams_rfid'] = missing_ids
+    if grams is not None:
+        tray['_grams_at'] = received_at
+        if nominal is not None:
+            tray['tray_weight'] = nominal
+    elif old_grams is not None and old.get('_grams_at'):
+        tray.update(remain_g=old_grams, tray_weight=old_nominal, _grams_at=old['_grams_at'])
+    else:
+        tray.pop('_grams_at', None)
+        if 'remain_g' in tray:
+            tray['remain_g'] = None
 
 
 def inventory_report(units, bits=None, previous=(), *, h3c=False, bit_only=False, received_at=None, fits_stored_roll=None):
@@ -257,13 +310,9 @@ def inventory_report(units, bits=None, previous=(), *, h3c=False, bit_only=False
     # A malformed earlier report is no prior state, and must not refuse every later packet.
     prior = dict(ams_trays_by_slot(list(previous) if isinstance(previous, (list, tuple)) else [], h3c=h3c))
     trays = ams_trays_by_slot(result, h3c=h3c)
-    if not h3c and received_at is not None and not bit_only:
-        # A rack can report before get_version identifies it. Keep its receipt time.
-        for _, tray in ams_trays_by_slot(result, h3c=True):
-            tray.pop('_grams_at', None)
-            if tray_grams(tray)[0] is not None:
-                tray['_grams_at'] = received_at
     for number, tray in trays:
+        if not bit_only:
+            tray.pop('_grams_rfid', None)  # Internal evidence belongs only to a validated queued sample.
         exists = tray_exists(bits, number, h3c=h3c)
         if h3c and not bit_only:
             if type(tray.get('state')) is int and tray['state'] == 0 and not tray.get('tray_type'):
@@ -276,33 +325,6 @@ def inventory_report(units, bits=None, previous=(), *, h3c=False, bit_only=False
         sample = dict(tray)
         if h3c:
             tray.update(_merge_tray_fields(old, tray))
-        elif old.get('_grams_at') and tray.get('tray_type') is None and not tray['_removed']:
-            # A generic partial can carry the queued sample's identifiers for
-            # the display writer. Inventory still requires reported material.
-            merged = _merge_tray_fields(old, tray)
-            for field in ('tag_uid', 'tray_uuid'):
-                if field in merged:
-                    tray[field] = merged[field]
-        if received_at is None or bit_only or ('remain_g' not in sample and 'remain_g' not in old):
-            continue
-        # Validate the actual packet before replacing the queued sample. A
-        # merged rack tray may still contain the previous packet's count.
-        old_id = rfid_fields(old)
-        same_roll = (not tray.get('_removed') and tray['_exists'] is not False
-                     and same_rfid_roll(old_id, rfid_fields(tray)) and not contradicts_rfid(old_id, sample))
-        old_grams, old_nominal = tray_grams(old) if same_roll else (None, None)
-        grams, nominal = tray_grams(sample, old_nominal)
-        if (grams is not None and nominal is None and old_grams is not None and grams > old_grams
-                and fits_stored_roll and not fits_stored_roll(number, tray)):
-            grams = None
-        if grams is not None:
-            tray['_grams_at'] = received_at
-            if nominal is not None:
-                tray['tray_weight'] = nominal
-        elif old_grams is not None and old.get('_grams_at'):
-            tray.update(remain_g=old_grams, tray_weight=old_nominal, _grams_at=old['_grams_at'])
-        else:
-            tray.pop('_grams_at', None)
-            if 'remain_g' in tray:
-                tray['remain_g'] = None
+        if received_at is not None and not bit_only:
+            _queue_gram_sample(number, tray, sample, old, received_at, fits_stored_roll, rack=h3c)
     return result

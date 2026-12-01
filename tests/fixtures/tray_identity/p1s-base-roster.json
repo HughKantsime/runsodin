@@ -1,0 +1,110 @@
+{
+  "report_hashes": [
+    "3e3a9bc64da5d82a5af43f6d7910ea50f56effbf1f897f5248a41ffaceb9e4d3"
+  ],
+  "final": {
+    "observations": [
+      "{\"id\": \"00000002000000000000000000000000\", \"observed\": {\"tag\": \"1111111111111111\", \"uuid\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"type\": \"PLA\", \"sub_brand\": \"PLA Matte\", \"preset\": \"\", \"color\": \"9F9F9F\", \"exists\": null}, \"pending\": false, \"remaining\": 95, \"reported_preset\": {\"tray_info_idx\": null, \"tray_type\": \"PLA\", \"nozzle_temp_min\": null, \"nozzle_temp_max\": null}}"
+    ],
+    "slots": [
+      {
+        "slot_number": 1,
+        "filament_type": "PLA",
+        "color": "Bambu Lab PLA Matte",
+        "color_hex": "9F9F9F",
+        "spoolman_spool_id": null,
+        "assigned_spool_id": 1,
+        "spool_confirmed": true,
+        "catalogue_name": null,
+        "catalogue_choices": [],
+        "do_not_feed": false,
+        "do_not_feed_note": null,
+        "id": 1,
+        "printer_id": 1,
+        "loaded_at": "2026-11-21T12:00:00",
+        "remaining": 95.0,
+        "remaining_weight": null,
+        "spool_change_pending": false,
+        "observed_state": "00000002000000000000000000000000",
+        "externally_fed": false,
+        "rack_filament": null,
+        "preset": "preset: Bambu PLA Matte",
+        "brand": "Bambu Lab",
+        "material_type": "PLA",
+        "display_name": null,
+        "mapping_status": null,
+        "external_spool_id": null
+      }
+    ],
+    "spool_list": [
+      {
+        "sealed": false,
+        "org_write_allowed": true,
+        "id": 1,
+        "filament_id": 1,
+        "catalogue_code": null,
+        "color_name": "Nardo Gray",
+        "color_hex": "9F9F9F",
+        "qr_code": "SPL-00000001",
+        "initial_weight_g": 1000.0,
+        "remaining_weight_g": null,
+        "spool_weight_g": 250.0,
+        "percent_remaining": 0,
+        "price": null,
+        "purchase_date": null,
+        "vendor": null,
+        "lot_number": null,
+        "status": "active",
+        "location_printer_id": 1,
+        "location_slot": 1,
+        "storage_location": null,
+        "notes": null,
+        "created_at": "2026-11-21T12:00:00",
+        "filament_brand": "Bambu Lab",
+        "filament_name": "PLA Matte",
+        "filament_material": "PLA",
+        "filament_color_hex": "9F9F9F",
+        "pa_profile": null,
+        "low_stock_threshold_g": 50,
+        "spoolman_spool_id": null,
+        "is_low_stock": true
+      }
+    ],
+    "spools": [
+      {
+        "sealed": false,
+        "org_write_allowed": true,
+        "id": 1,
+        "filament_id": 1,
+        "catalogue_code": null,
+        "color_name": "Nardo Gray",
+        "color_hex": "9F9F9F",
+        "qr_code": "SPL-00000001",
+        "initial_weight_g": 1000.0,
+        "remaining_weight_g": null,
+        "spool_weight_g": 250.0,
+        "percent_remaining": 0,
+        "price": null,
+        "purchase_date": null,
+        "vendor": null,
+        "lot_number": null,
+        "status": "active",
+        "location_printer_id": 1,
+        "location_slot": 1,
+        "storage_location": null,
+        "notes": null,
+        "pa_profile": null,
+        "low_stock_threshold_g": 50,
+        "spoolman_spool_id": null,
+        "is_low_stock": true,
+        "created_at": "2026-11-21T12:00:00",
+        "updated_at": "2026-11-21T12:00:00",
+        "filament_brand": "Bambu Lab",
+        "filament_name": "PLA Matte",
+        "filament_material": "PLA",
+        "filament_color_hex": "9F9F9F",
+        "usage_history": []
+      }
+    ]
+  }
+}

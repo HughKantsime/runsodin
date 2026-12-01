@@ -25,7 +25,7 @@ def _fits_stored_roll(runtime, printer_id, number, tray):
     """After reconnect, the last nominal may exist only in the slot observation."""
     from core.display_json import display_tray_state
     from core.tray_grams import tray_grams
-    from core.tray_identity import contradicts_rfid, rfid_fields, same_rfid_roll
+    from modules.printers.telemetry.bambu.ams_identity import continues_gram_sample
     try:
         with runtime.get_db() as conn:
             row = conn.execute('SELECT tray_observation FROM filament_slots WHERE printer_id=? AND slot_number=?',
@@ -34,8 +34,11 @@ def _fits_stored_roll(runtime, printer_id, number, tray):
         return False  # Keep the queued sample until the larger one can be validated.
     state = display_tray_state(row[0] if row else None)
     reading = state.get('printer_reading') or {}
-    identity = reading.get('identity') or state.get('observed') or {}
-    if not same_rfid_roll(identity, rfid_fields(tray)) or contradicts_rfid(identity, tray):
+    observed = state.get('observed') or {}
+    identity = reading.get('identity') or observed
+    prior = dict(tag_uid=identity.get('tag'), tray_uuid=identity.get('uuid'), tray_type=observed.get('type'),
+                 tray_info_idx=observed.get('preset'))
+    if not continues_gram_sample(prior, tray):
         return True
     return tray_grams(tray, reading.get('nominal_g'))[0] is not None
 
@@ -133,13 +136,17 @@ def handle_status(self, status, generation, runtime):
             pending = getattr(self, '_pending_ams_report', None)
             units = incoming_ams_report.get('ams', cached)
             received_at = getattr(status, 'mqtt_received_at', None)
+            receipt = receipt_time(received_at)
+            def fits_stored_roll(number, tray):
+                return _fits_stored_roll(runtime, self.printer_id, number, tray)
             report = inventory_report(units, incoming_ams_report.get('tray_exist_bits'),
                                       cached if h3c else pending or cached,
                                       h3c=h3c, bit_only='ams' not in incoming_ams_report,
-                                      received_at=receipt_time(received_at),
-                                      fits_stored_roll=lambda number, tray: _fits_stored_roll(runtime, self.printer_id, number, tray))
+                                      received_at=receipt, fits_stored_roll=fits_stored_roll)
             # Keep rack fields for a later get_version even before they can update inventory.
-            self._inventory_ams_units = deepcopy(merge_rack_trays(cached, report))
+            self._inventory_ams_units = deepcopy(merge_rack_trays(
+                cached, report, received_at=receipt if not h3c and 'ams' in incoming_ams_report else None,
+                fits_stored_roll=fits_stored_roll))
             if h3c:
                 report = merge_rack_trays(pending, report)
             from modules.printers.telemetry.bambu.ams_identity import ams_trays_by_slot

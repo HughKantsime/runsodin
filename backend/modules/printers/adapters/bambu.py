@@ -98,7 +98,6 @@ class AMSSlot:
     remain_g: Optional[int] = None
     tray_weight: Optional[int] = None
     grams_observed_at: Optional[datetime] = None
-    partial_tray: Optional[dict] = None
 
 
 @dataclass 
@@ -699,7 +698,6 @@ class BambuPrinter:
                 color=tray.get("tray_color", ""),
                 color_hex=tray.get("tray_color", "")[:6] if tray.get("tray_color") else "",
                 reported_color_hex=reported_color(tray),
-                partial_tray=tray if tray.get('tray_type') is None and exists is not False and tray.get('state') != 0 else None,
                 remain_g=grams, tray_weight=nominal,
                 grams_observed_at=receipt_time(self._status.mqtt_received_at) if grams is not None else None,
                 remaining_percent=remaining,

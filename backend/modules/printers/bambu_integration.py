@@ -268,7 +268,7 @@ class BambuMQTTClient:
                 if color_hex and len(color_hex) >= 6:
                     color_hex = f"#{color_hex[:6]}"
                 grams, nominal = tray_grams(tray)
-                is_empty = not filament_type or (tray.get('remain', -1) == 0 and not grams)
+                is_empty = not filament_type or tray.get('remain', -1) == 0
                 slots.append(AMSSlotInfo(
                     ams_id=ams_id, tray_id=tray_id, slot_number=slot_number,
                     filament_type=filament_type, mapped_type=map_bambu_filament_type(filament_type),
