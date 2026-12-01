@@ -30,7 +30,7 @@ from core.rbac import (
 )
 from core.responses import build_next_actions, next_action
 from core.base import SpoolStatus
-from modules.inventory.stock import break_seal, read_spool_seal, spool_color_hex, spools_with_seals
+from modules.inventory.stock import break_seal, low_stock_rows, read_spool_seal, spool_color_hex, spools_with_seals
 from modules.inventory.models import Spool
 from modules.inventory.services import OTHER_ORG_SPOOL, spoolman_link_conflicts, visible_spoolman_link_conflicts  # noqa: F401
 from modules.printers.models import FilamentSlot, Printer
@@ -58,22 +58,7 @@ def low_stock_spools(
     effective_org = get_org_scope(current_user)
     if should_filter_org(current_user, effective_org):
         query = query.filter((Spool.org_id == effective_org) | (Spool.org_id == None))
-    spools = query.all()
-    result = []
-    for s in spools:
-        threshold = s.low_stock_threshold_g if s.low_stock_threshold_g is not None else 50
-        remaining = s.remaining_weight_g or 0
-        if remaining < threshold:
-            result.append({
-                "id": s.id,
-                "filament_brand": s.filament.brand if s.filament else None,
-                "filament_name": s.filament.name if s.filament else None,
-                "filament_material": s.filament.material if s.filament else None,
-                "remaining_weight_g": remaining,
-                "low_stock_threshold_g": threshold,
-                "location_printer_id": s.location_printer_id,
-            })
-    return result
+    return low_stock_rows(query.all())
 
 
 @router.get("", tags=["Spools"])

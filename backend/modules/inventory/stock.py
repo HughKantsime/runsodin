@@ -51,6 +51,24 @@ def spool_seal_refusal(db, spool_id):
     return seal_refusal(*facts)
 
 
+def low_stock_rows(spools):
+    result = []
+    for s in spools:
+        threshold = s.low_stock_threshold_g if s.low_stock_threshold_g is not None else 50
+        remaining = s.remaining_weight_g or 0
+        if remaining < threshold:
+            result.append({
+                "id": s.id,
+                "filament_brand": s.filament.brand if s.filament else None,
+                "filament_name": s.filament.name if s.filament else None,
+                "filament_material": s.filament.material if s.filament else None,
+                "remaining_weight_g": remaining,
+                "low_stock_threshold_g": threshold,
+                "location_printer_id": s.location_printer_id,
+            })
+    return result
+
+
 def spools_with_seals(db):
     # Look up slot and usage history only for spools carrying a flag.
     flagged = SystemConfig.key.is_not(None)

@@ -10,6 +10,25 @@ from modules.inventory.stock import seal_key
 from tests.test_contracts.test_spool_slot_prevention import graph, review_db, USER
 
 
+def test_low_stock_rows_preserve_missing_values_and_threshold_boundaries():
+    from modules.inventory.stock import low_stock_rows
+
+    spools = [
+        Spool(id=1, location_printer_id=9),
+        Spool(id=2, remaining_weight_g=50),
+        Spool(id=3, remaining_weight_g=0, low_stock_threshold_g=0),
+    ]
+    assert low_stock_rows(spools) == [{
+        "id": 1,
+        "filament_brand": None,
+        "filament_name": None,
+        "filament_material": None,
+        "remaining_weight_g": 0,
+        "low_stock_threshold_g": 50,
+        "location_printer_id": 9,
+    }]
+
+
 def test_receive_storage_sealed_rollup_and_scan_assignment(graph, monkeypatch):
     from modules.inventory.routes.spool_ops import scan_assign_spool, generate_spool_label
     from modules.inventory.routes._helpers import ScanAssignRequest
