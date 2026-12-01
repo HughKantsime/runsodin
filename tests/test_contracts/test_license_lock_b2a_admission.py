@@ -494,8 +494,8 @@ def test_scheduler_rechecks_under_lock_before_assignment(policy_db, monkeypatch)
     assert any('license selection' in e for e in result.errors), result.errors
 
 
-def test_quick_print_rechecks_selection_without_committing_or_losing_new_job(policy_db, monkeypatch):
-    from modules.jobs.scheduler import Scheduler
+def test_quick_print_retries_selection_and_keeps_committed_job(policy_db, monkeypatch):
+    from modules.jobs.services import assign_quick_print
 
     _insert_job(policy_db, "New intake")
     job = policy_db.execute(text("SELECT id FROM jobs WHERE item_name='New intake'")).scalar_one()
@@ -504,13 +504,14 @@ def test_quick_print_rechecks_selection_without_committing_or_losing_new_job(pol
         calls.append(1)
         return None
     monkeypatch.setattr(policy, "locked_snapshot", unavailable)
-    outcome = Scheduler().assign_new_job(policy_db, job)
+    policy_db.commit()  # Model scheduling commits admission before it offers the queue.
+    outcome = assign_quick_print(policy_db, job)
     assert len(calls) == 2
-    assert outcome == {"status": "pending", "waiting_reason": "The available printers changed during scheduling."}
+    assert outcome == {"status": "pending", "waiting_reason": "The scheduler could not run just now.", "also_scheduled": 0}
     row = policy_db.execute(text("SELECT status,printer_id FROM jobs WHERE id=:id"), {"id": job}).one()
     assert tuple(row) == ("pending", None)
     policy_db.rollback()
-    assert policy_db.execute(text("SELECT id FROM jobs WHERE id=:id"), {"id": job}).first() is None
+    assert policy_db.execute(text("SELECT status FROM jobs WHERE id=:id"), {"id": job}).scalar_one() == "pending"
 
 
 def test_education_services_refuse_locked_printer(policy_db, monkeypatch):

@@ -46,10 +46,19 @@ describe('F04-4.2-07 Quick Print on upload success (producer wire)', () => {
     expect(api.schedule.mock.calls[0]).toEqual([wire.quick_print_upload.model_id, undefined, { quick_print: true }])
     const queued = await screen.findByRole('button', { name: 'Queued!' })
     expect(queued).toBeDisabled()
+    expect(wire.quick_print_schedule.waiting_reason).toContain('capacity within the scheduling horizon')
     expect(api.success).toHaveBeenCalledWith(`Waiting for a printer. ${wire.quick_print_schedule.waiting_reason}`)
     fireEvent.click(queued)
     expect(api.schedule).toHaveBeenCalledTimes(1)
     expect(wire.quick_print_schedule.status).toBe('pending')
+  })
+
+  it('mentions other assignments even when this job is waiting', async () => {
+    api.schedule.mockResolvedValue({ ...wire.quick_print_schedule, also_scheduled: 2 })
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Quick Print' }))
+    await waitFor(() => expect(api.success).toHaveBeenCalledWith(
+      `Waiting for a printer. ${wire.quick_print_schedule.waiting_reason} 2 other waiting jobs were also assigned.`))
   })
 
   it('in-flight request disables the button so a double click queues one job', async () => {
@@ -63,7 +72,7 @@ describe('F04-4.2-07 Quick Print on upload success (producer wire)', () => {
     resolve({ ...wire.quick_print_assigned, job_id: 101 })
     expect(await screen.findByRole('button', { name: 'Queued!' })).toBeDisabled()
     expect(api.schedule).toHaveBeenCalledTimes(1)
-    expect(api.success).toHaveBeenCalledWith('Assigned to Library A1')
+    expect(api.success).toHaveBeenCalledWith('Assigned to Library A1. 1 other waiting job was also assigned.')
   })
 })
 

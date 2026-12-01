@@ -105,9 +105,14 @@ function UploadSuccess({ data, onUploadAnother, onViewLibrary, onScheduleNow, on
     mutationFn: () => modelsApi.schedule(data.model_id, undefined, { quick_print: true }),
     onSuccess: (job) => {
       setQuickPrinted(true)
-      if (job.status === 'submitted') toast.success('Job submitted for approval')
-      else if (job.status === 'scheduled') toast.success(`Assigned to ${job.printer_name}`)
-      else toast.success(['Waiting for a printer.', job.waiting_reason].filter(Boolean).join(' '))
+      let message = 'Job submitted for approval'
+      if (job.status === 'scheduled') message = `Assigned to ${job.printer_name}`
+      if (job.status === 'pending') message = ['Waiting for a printer.', job.waiting_reason].filter(Boolean).join(' ')
+      if (job.also_scheduled) {
+        const others = job.also_scheduled === 1 ? '1 other waiting job was' : `${job.also_scheduled} other waiting jobs were`
+        message = `${message.replace(/\.$/, '')}. ${others} also assigned.`
+      }
+      toast.success(message)
     },
     onError: (err) => toast.error('Quick print failed: ' + err.message),
   })

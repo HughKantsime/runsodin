@@ -51,7 +51,7 @@
 - **Fan Speed Control** — set part cooling, auxiliary, and chamber fan speeds (0–255) for Bambu printers via `POST /api/printers/{id}/fan` (operator/admin)
 - **AMS RFID Re-read** — trigger AMS RFID re-scan via `POST /api/printers/{id}/ams/refresh` (operator/admin)
 - **AMS Slot Configuration** — set material, color, and K-factor per AMS slot via `PUT /api/printers/{id}/ams/{ams_id}/slots/{slot_id}` (operator/admin)
-- **Plate Cleared Confirmation** — operators and admins can record a cleared bed after a finished print with `POST /api/printers/{id}/plate-cleared`. If a job is waiting for plate clearance, it returns to the queue. On supported printers, “Bed clear, start next” starts the suggested job after confirmation.
+- **Plate Cleared Confirmation** — operators and admins can record a cleared bed after a finished print with `POST /api/printers/{id}/plate-cleared`. On supported printers, “Bed clear, start next” starts the suggested job after confirmation.
 
 ### 1.6 Smart Plug Integration
 - Supported plug types: Tasmota (HTTP), MQTT, Home Assistant (REST API)

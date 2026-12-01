@@ -26,7 +26,7 @@ PRINTER_PAYLOAD_SUFFIXES = {'bambu': ('.3mf',), 'moonraker': ('.gcode',),
                             'elegoo': ('.gcode',)}
 
 
-def printer_payload_refusal(row, target):
+def printer_payload_refusal(row, target, *, allow_inactive=False):
     """Why this stored file cannot be queued on this printer, or None when it can.
 
     The one file-against-printer check for queue time, schedule time and the
@@ -35,7 +35,7 @@ def printer_payload_refusal(row, target):
     """
     suffix = Path(row.stored_path or '').suffix.lower()
     api = target.api_type
-    if api not in PRINTER_PAYLOAD_SUFFIXES or not target.is_active:
+    if api not in PRINTER_PAYLOAD_SUFFIXES or (not target.is_active and not allow_inactive):
         return 'Selected printer does not support dispatch'
     allowed = [value.strip() for value in (row.compatible_api_types or '').split(',') if value.strip()]
     if suffix not in PRINTER_PAYLOAD_SUFFIXES[api] or (allowed and api not in allowed):

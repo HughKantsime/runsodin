@@ -104,8 +104,26 @@ def viewer_approval_required(db, user):
 
 
 def assign_quick_print(db, job_id):
-    from modules.jobs.scheduler import configured_scheduler
-    return configured_scheduler(db).assign_new_job(db, job_id)
+    """Run normal queue assignment after admission commits and report this job's outcome."""
+    from core.base import JobStatus
+    from modules.jobs.models import Job
+    from modules.jobs.scheduler import run_scheduler
+
+    unavailable = "The scheduler could not run just now."
+    try:
+        result = run_scheduler(db)
+    except Exception as exc:
+        db.rollback()
+        logging.getLogger("odin.api").warning("Quick Print scheduler failed for job %s (%s)", job_id, type(exc).__name__)
+        result = None
+
+    job = db.get(Job, job_id, populate_existing=True)
+    also_scheduled = sum(a.job_id != job_id for a in result.assignments) if result else 0
+    if job is not None and job.status == JobStatus.SCHEDULED:
+        return {"status": "scheduled", "printer_id": job.printer_id, "printer_name": job.printer.name,
+                "also_scheduled": also_scheduled}
+    reason = result.waiting_reasons.get(job_id, unavailable) if result else unavailable
+    return {"status": "pending", "waiting_reason": reason, "also_scheduled": also_scheduled}
 
 
 def scheduler_material_modes():

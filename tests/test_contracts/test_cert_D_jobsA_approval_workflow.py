@@ -283,6 +283,7 @@ def test_F04_4_6_02_viewer_upload_submit_for_approval_path_creates_submitted_job
     response = client.post("/models/77/schedule", headers=as_user("student"), json={"quick_print": True})
     assert response.status_code in (200, 201), response.text
     assert response.json()["status"] == "submitted"
+    assert review_db.execute(text("SELECT COUNT(*) FROM scheduler_runs")).scalar_one() == 0
     job_id = response.json()["job_id"]
     assert _status(review_db, job_id) == "submitted"
     assert review_db.execute(text("SELECT submitted_by FROM jobs WHERE id=:id"), {"id": job_id}).scalar_one() == 1
@@ -295,6 +296,10 @@ def test_F04_4_6_02_viewer_upload_submit_for_approval_path_creates_submitted_job
     direct = client.post("/jobs", headers=as_user("student"), json={"item_name": "Viewer queue check"})
     assert direct.status_code == 201
     assert queued.json()["status"] == direct.json()["status"] == _status(review_db, queued.json()["job_id"]) == "pending"
+    quick = client.post("/models/77/schedule", headers=as_user("student"), json={"quick_print": True})
+    assert quick.status_code == 200, quick.text
+    assert quick.json()["status"] == _status(review_db, quick.json()["job_id"]) == "scheduled"
+    assert review_db.execute(text("SELECT COUNT(*) FROM scheduler_runs")).scalar_one() == 1
 
 
 # ---------------------------------------------------------------- F04-4.6-04 approve/reject + notification dispatch

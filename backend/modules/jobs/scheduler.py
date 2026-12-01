@@ -127,7 +127,7 @@ class SchedulerResult:
     total_duration: float = 0
     assignments: List[SlotAssignment] = field(default_factory=list)
     errors: List[str] = field(default_factory=list)
-    waiting_reason: Optional[str] = None
+    waiting_reasons: Dict[int, str] = field(default_factory=dict)
     
     @property
     def avg_match_score(self) -> float:
@@ -439,7 +439,7 @@ class Scheduler(SchedulerPlanning):
     def _finish_run(db: Session, result: SchedulerResult, total_jobs: int, skipped, before_commit=None):
         from modules.notifications.alert_dispatcher import lock_queue_alert, stage_alert, deliver_staged_alert
         plans = []
-        from modules.printers.services import KOBRA_DISPATCH_DETAIL
+        result.waiting_reasons = {job_id: SKIP_MESSAGES[reason] for job_id, reason in skipped}
         for job_id, reason in sorted(skipped, key=lambda item: item[0]):
             if not lock_queue_alert(db, job_id, AlertType.QUEUE_SKIPPED):
                 continue
@@ -452,7 +452,7 @@ class Scheduler(SchedulerPlanning):
                 continue
             plans.append(stage_alert(db, AlertType.QUEUE_SKIPPED, AlertSeverity.WARNING,
                 f"Job could not be scheduled: {row['item_name'] or 'Untitled'}",
-                SKIP_MESSAGES[reason],
+                result.waiting_reasons[job_id],
                 job_id=job_id, metadata={"reason": reason}, target_user_ids=[creator]))
         db.add(SchedulerRun(total_jobs=total_jobs, scheduled_count=result.scheduled_count,
             skipped_count=result.skipped_count, setup_blocks=result.setup_blocks,
@@ -656,7 +656,8 @@ class Scheduler(SchedulerPlanning):
             state.last_end_slot = max(state.last_end_slot, ready_slot)
 
 
-def configured_scheduler(db: Session, config: Optional[SchedulerConfig] = None) -> Scheduler:
+def run_scheduler(db: Session, config: Optional[SchedulerConfig] = None) -> SchedulerResult:
+    """Run the scheduler; without an explicit config it uses the saved blackout and attended hours."""
     if config is None:
         from core.scheduler_settings import get_blackout, get_blackout_timezone
         from core.attended_hours import get_attended_hours
@@ -669,8 +670,5 @@ def configured_scheduler(db: Session, config: Optional[SchedulerConfig] = None) 
             attended_hours=get_attended_hours(db),
             attended_timezone=farm_zone_source(db)[0],
         )
-    return Scheduler(config)
-
-
-def run_scheduler(db: Session, config: Optional[SchedulerConfig] = None) -> SchedulerResult:
-    return configured_scheduler(db, config).run(db)
+    scheduler = Scheduler(config)
+    return scheduler.run(db)

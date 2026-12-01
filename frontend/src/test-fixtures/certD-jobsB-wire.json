@@ -55,15 +55,17 @@
     }
   ],
   "quick_print_assigned": {
+    "also_scheduled": 1,
     "printer_id": 20,
     "printer_name": "Library A1",
     "status": "scheduled"
   },
   "quick_print_schedule": {
+    "also_scheduled": 0,
     "has_job_id": true,
     "model_id": 13,
     "status": "pending",
-    "waiting_reason": "No A1 printer is available for this file."
+    "waiting_reason": "No compatible printer has capacity within the scheduling horizon. Check job requirements and printer availability."
   },
   "quick_print_upload": {
     "duplicate": null,

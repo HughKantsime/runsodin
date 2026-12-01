@@ -11,7 +11,7 @@ from modules.jobs.models import Job
 
 
 def _sqlite_outer_transaction(db):
-    """Take the SQLite writer lock before committing to a placement.
+    """Open the run's outer transaction just before an Education savepoint.
 
     pysqlite issues no BEGIN for SAVEPOINT, so a savepoint opened outside a
     transaction commits when released and a discarded run could not undo it.
@@ -27,43 +27,22 @@ class LicenseSelectionChanged(RuntimeError):
     """An assigned printer left the license selection before this run committed."""
 
 
-class CapacityChanged(RuntimeError):
-    """Another planner reserved slots after this run read the schedule."""
-
-
 class SchedulerPlanning:
     def run(self, db: Session, start_date: Optional[datetime] = None) -> "SchedulerResult":
         """Run once; if the license selection changed under the run, discard it and run again once."""
         for attempt in range(2):
             try:
                 return self._run_once(db, start_date)
-            except (CapacityChanged, LicenseSelectionChanged) as exc:
-                reason = ("The printer schedule changed" if isinstance(exc, CapacityChanged)
-                          else "The license selection changed")
+            except LicenseSelectionChanged:
                 db.rollback()
         from modules.jobs.scheduler import SchedulerResult
         result = SchedulerResult(success=False)
-        result.errors.append(f'{reason} during scheduling; nothing was scheduled. Run the scheduler again.')
+        result.errors.append('The license selection changed during scheduling; nothing was scheduled. Run the scheduler again.')
         return result
 
-    def assign_new_job(self, db: Session, job_id: int) -> dict:
-        """Stage one newly inserted job's placement in its creator's transaction."""
-        for _ in range(2):
-            try:
-                with db.begin_nested():
-                    result = self._run_once(db, only_job_id=job_id)
-                if result.assignments:
-                    fit = result.assignments[0]
-                    return {"status": "scheduled", "printer_id": fit.printer_id, "printer_name": fit.printer_name}
-                return {"status": "pending", "waiting_reason": result.waiting_reason}
-            except LicenseSelectionChanged:
-                continue
-        return {"status": "pending", "waiting_reason": "The available printers changed during scheduling."}
-
-    def _run_once(self, db: Session, start_date: Optional[datetime] = None, *, only_job_id=None) -> "SchedulerResult":
+    def _run_once(self, db: Session, start_date: Optional[datetime] = None) -> "SchedulerResult":
         """
-        Plan the pending queue. With only_job_id, persist only that placement
-        and leave the transaction and the new job's admission to the caller.
+        Run the scheduler on all pending jobs.
 
         Args:
             db: Database session
@@ -73,18 +52,13 @@ class SchedulerPlanning:
             SchedulerResult with assignments and metrics
         """
         from modules.jobs.scheduler import (SchedulerResult, PrinterState, SlotAssignment,
-            _printer_authority, evaluate_submission_compatibility, needs_person_between_jobs, SKIP_MESSAGES)
+            _printer_authority, evaluate_submission_compatibility, needs_person_between_jobs)
         result = SchedulerResult(success=True)
         from core import license_lock
-        if only_job_id is None and license_lock.enabled():
+        if license_lock.enabled():
             # Start from a clean transaction boundary: no lock the caller holds (the
             # policy row in particular) is carried into this run's job-row locking.
             db.commit()
-
-        # Serialize concurrent PostgreSQL planners before reading occupied slots.
-        # SQLite already holds the writer lock for a newly inserted Quick Print job.
-        if db.get_bind().dialect.name == "postgresql":
-            db.execute(text("SELECT pg_advisory_xact_lock(1330071889, 1)"))
 
         # Default start to now, rounded up to next slot
         planning_now = start_date or datetime.now(timezone.utc)
@@ -93,15 +67,14 @@ class SchedulerPlanning:
 
         # All generic production parents are locked in one sorted batch before
         # cleanup or assignment can dirty a child. Education keeps its own CAS.
-        if only_job_id is None:
-            candidates = list(db.execute(text("""
-                SELECT id FROM jobs WHERE status IN ('pending','scheduled')
-            """)).scalars())
-            generic_ids = [jid for jid in candidates if not self._is_education_job(db, jid)]
-            production_orders = prepare_job_write(db, generic_ids) if generic_ids else []
-            self._cleanup_stale_schedules(db, candidate_ids=candidates)
-        else:
-            production_orders = prepare_job_write(db, [only_job_id])
+        candidates = list(db.execute(text("""
+            SELECT id FROM jobs WHERE status IN ('pending','scheduled')
+        """)).scalars())
+        generic_ids = [identifier for identifier in candidates if not self._is_education_job(db, identifier)]
+        production_orders = prepare_job_write(db, generic_ids) if generic_ids else []
+
+        # Proactive stale schedule cleanup — reset SCHEDULED jobs past their window
+        self._cleanup_stale_schedules(db, candidate_ids=candidates)
 
         # Calculate total slots in horizon
         total_slots = self.config.horizon_days * 24 * (60 // self.slot_minutes)
@@ -114,7 +87,7 @@ class SchedulerPlanning:
         claimed_printers = set(db.execute(text('SELECT printer_id FROM printer_dispatch_claims')).scalars())
         from core.printer_maintenance import hold_reason
         from modules.printers.services import automatic_dispatch_unsupported_reason as dispatch_unsupported_reason
-        from modules.printers.services import bambu_model_name, dispatch_refusal
+        from modules.printers.services import dispatch_refusal
 
         def scheduling_refusal(printer):
             return dispatch_unsupported_reason(printer) or dispatch_refusal(db, printer.id, printer.api_type)
@@ -136,9 +109,6 @@ class SchedulerPlanning:
             # correction even when there is no printer available for new work.
             result.success = False
             result.errors.append("No active printers found")
-            if only_job_id is not None:
-                result.waiting_reason = SKIP_MESSAGES["no_active_printers"]
-                return result
             eligible = list(db.execute(text("SELECT id FROM jobs WHERE status='pending' AND hold IS FALSE "
                 "AND (charged_to_user_id IS NOT NULL OR submitted_by IS NOT NULL) "
                 "AND NOT EXISTS (SELECT 1 FROM education_submissions s WHERE s.job_id=jobs.id)")).scalars())
@@ -187,13 +157,11 @@ class SchedulerPlanning:
 
         # Load locked jobs first (Completed, Printing, AND Scheduled)
         # This prevents double-booking!
-        occupied = db.query(Job).filter(
+        locked_jobs = db.query(Job).filter(
             Job.status.in_([JobStatus.COMPLETED, JobStatus.PRINTING, JobStatus.SCHEDULED]),
             Job.printer_id.isnot(None),
             Job.scheduled_start.isnot(None)
-        )
-        locked_jobs = occupied.all()
-        recheck_capacity = only_job_id is None and db.get_bind().dialect.name == "sqlite"
+        ).all()
         
         for job in locked_jobs:
             if job.printer_id not in printer_states:
@@ -251,10 +219,8 @@ class SchedulerPlanning:
         pending_jobs = db.query(Job).filter(
             Job.status == JobStatus.PENDING,
             Job.hold.is_(False),
-        )
-        if only_job_id is None:
-            pending_jobs = pending_jobs.filter(Job.id.in_(candidates))
-        pending_jobs = pending_jobs.order_by(
+            Job.id.in_(candidates)
+        ).order_by(
             # Same queue order as GET /jobs: priority, then drag position within
             # the priority (unplaced last), then age.
             Job.priority, Job.queue_position.is_(None), Job.queue_position, Job.created_at, Job.id
@@ -263,10 +229,6 @@ class SchedulerPlanning:
         from modules.jobs.education_order import education_order
         education_ids = set(db.execute(text("SELECT job_id FROM education_submissions")).scalars())
         pending_jobs = education_order(pending_jobs, education_ids)
-        if only_job_id is not None:
-            # Project earlier jobs into the capacity map, without writing them.
-            end = next(i for i, job in enumerate(pending_jobs) if job.id == only_job_id)
-            pending_jobs = pending_jobs[:end + 1]
 
         # Use the same selected payload as dispatch: an explicit job file, the
         # model's primary file, then its latest variant. A newer variant must not
@@ -291,7 +253,6 @@ class SchedulerPlanning:
         # Schedule each job
         education_policy = registry.get_provider("EducationPolicyProvider")
         for job in pending_jobs:
-            project_only = only_job_id is not None and job.id != only_job_id
             assigned = db.get(Printer, job.printer_id) if job.printer_id is not None else None
             unsupported = scheduling_refusal(assigned) if assigned is not None else None
             if unsupported:
@@ -323,7 +284,7 @@ class SchedulerPlanning:
                     )
                     continue
                 if not education_context.get("authorized"):
-                    changed = not project_only and education_policy.reconcile_schedule_denial(
+                    changed = education_policy.reconcile_schedule_denial(
                         db,
                         submission_id=int(education_context["id"]),
                         job_id=job.id,
@@ -347,7 +308,7 @@ class SchedulerPlanning:
                 )
                 if not compatibility or not compatibility.get("compatible"):
                     reason = self._compatibility_denial_reason(compatibility)
-                    changed = not project_only and education_policy.reconcile_schedule_denial(
+                    changed = education_policy.reconcile_schedule_denial(
                         db,
                         submission_id=int(education_context["id"]),
                         job_id=job.id,
@@ -412,26 +373,15 @@ class SchedulerPlanning:
                     None if education_context is not None
                     else job_model_requirements.get(job.id)
                 ),
-                required_printer_id=approved_printer_id or (job.printer_id if project_only else None),
+                required_printer_id=approved_printer_id,
                 material_plan=material_plan,
                 attended_mask=attended_mask,
             )
             
             if best_fit:
-                if project_only:
-                    self._apply_assignment(job=job, fit=best_fit, printer_states=printer_states,
-                                           usage_map=usage_map, start_date=start_date, total_slots=total_slots)
-                    continue
-                if recheck_capacity:
-                    # A Quick Print can commit while a full run is still reading.
-                    # Once SQLite grants the writer lock, newly occupied slots
-                    # require a fresh plan; subsequent assignments own that lock.
-                    _sqlite_outer_transaction(db)
-                    known = {placed.id for placed in locked_jobs}
-                    if any(row.id not in known for row in occupied.with_entities(Job.id)):
-                        raise CapacityChanged()
-                    recheck_capacity = False
                 if education_context is not None:
+                    if license_lock.enabled():
+                        _sqlite_outer_transaction(db)
                     advanced = education_policy.advance_schedule(
                         db,
                         submission_id=int(education_context["id"]),
@@ -509,9 +459,6 @@ class SchedulerPlanning:
                 material_reason = material_plan.reason(job.id, fixed.name if fixed else None)
                 skipped.append((job.id, "material_mismatch" if material_reason else "no_fit"))
                 req = job_model_requirements.get(job.id)
-                if job.id == only_job_id:
-                    result.waiting_reason = material_reason or (
-                        f"No {bambu_model_name(req)} printer is available for this file." if req else SKIP_MESSAGES["no_fit"])
                 if material_reason:
                     result.errors.append(f"Could not schedule job {job.id} ({job.item_name}): {material_reason}")
                 elif req:
@@ -530,12 +477,6 @@ class SchedulerPlanning:
                 raise LicenseSelectionChanged()
         # Reconcile in the same transaction as all generic state writes.
         reconcile_job_write(db, production_orders)
-        if only_job_id is not None:
-            if result.assignments and license_lock.enabled():
-                license_recheck()
-            if not result.assignments and not result.waiting_reason:
-                result.waiting_reason = SKIP_MESSAGES[dict(skipped)[only_job_id]]
-            return result
         return self._finish_run(db, result, len(pending_jobs), skipped,
                                 before_commit=license_recheck if result.assignments and license_lock.enabled() else None)
 

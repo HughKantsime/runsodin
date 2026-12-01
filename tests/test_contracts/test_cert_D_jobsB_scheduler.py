@@ -83,37 +83,6 @@ def as_utc(value):
 
 # ---------------- F04-4.2-01 color-match scoring ----------------
 
-def test_full_run_rechecks_slots_taken_by_a_concurrent_quick_print(fleet, monkeypatch):
-    from sqlalchemy.orm import Session
-    from modules.jobs import scheduler_planning
-    from modules.jobs.models import Job
-    from modules.jobs.scheduler import Scheduler
-
-    only_active(fleet, [9])
-    add_job(fleet, 81, priority=5)
-    monkeypatch.setattr(scheduler_planning, "datetime", FixedClock)
-    planner = Scheduler()
-    find_fit = planner._find_best_fit
-    placements = []
-
-    def interleave(**kwargs):
-        fit = find_fit(**kwargs)
-        if not placements:
-            with Session(fleet.get_bind()) as other:
-                other.add(Job(id=82, item_name="Quick Print", charged_to_org_id=1, status="pending",
-                              quantity=1, duration_hours=1, hold=False, priority=1))
-                other.flush()
-                placements.append(Scheduler().assign_new_job(other, 82))
-                other.commit()
-        return fit
-
-    monkeypatch.setattr(planner, "_find_best_fit", interleave)
-    assert planner.run(fleet, start_date=START).scheduled_count == 1
-    assert placements[0]["printer_id"] == 9
-    times = fleet.execute(text("SELECT scheduled_start,scheduled_end FROM jobs WHERE id IN (81,82) ORDER BY id")).all()
-    assert times[0].scheduled_start >= times[1].scheduled_end
-
-
 def test_competing_printers_job_goes_to_printer_with_matching_loaded_color(fleet):
     only_active(fleet, [9, 10])
     colors(fleet, {9: 'white', 10: 'red'})

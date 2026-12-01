@@ -207,7 +207,7 @@ export const models = {
   delete: (id: number): Promise<void> => fetchAPI('/models/' + id, { method: 'DELETE' }),
   plates: (id: number): Promise<{ target_printer_id?: number | null; plates: { plate_index: number; is_sliced: boolean; print_time_seconds: number | null; filament_grams: number | null }[] }> => fetchAPI('/models/' + id + '/plates'),
   scheduleOptions: (id: number): Promise<{ print_file_id: number | null; payload_sha256: string | null; plate_indices: number[] }> => fetchAPI('/models/' + id + '/schedule-options'),
-  schedule: (id: number, printerId?: number, options?: ModelScheduleOptions): Promise<{ job_id: number; status: 'pending' | 'scheduled' | 'submitted'; printer_id?: number; printer_name?: string; waiting_reason?: string }> => fetchAPI('/models/' + id + '/schedule' + (printerId ? '?printer_id=' + printerId : ''), { method: 'POST', ...(options ? { body: JSON.stringify(options) } : {}) }),
+  schedule: (id: number, printerId?: number, options?: ModelScheduleOptions): Promise<{ job_id: number; status: 'pending' | 'scheduled' | 'submitted'; printer_id?: number; printer_name?: string; waiting_reason?: string; also_scheduled?: number }> => fetchAPI('/models/' + id + '/schedule' + (printerId ? '?printer_id=' + printerId : ''), { method: 'POST', ...(options ? { body: JSON.stringify(options) } : {}) }),
 }
 
 // Model Versioning
