@@ -38,13 +38,14 @@ def test_lists_keep_named_cameras_during_dns_outage(cert_app, review_db, configs
         cert_app.app.include_router(router)
     host = "shop-camera.test"
     url = f"{scheme}://{host}/live"
+    review_db.execute(text("UPDATE printers SET camera_enabled=1 WHERE id=301"))
     review_db.execute(text("UPDATE printers SET camera_url=:url, camera_enabled=1, timelapse_enabled=1 WHERE id=302"),
                       {"url": url})
     review_db.commit()
     resolver[host] = ["192.0.2.80"]
     route_utils.sync_go2rtc_config(review_db)
     streams = configs[-1]["streams"]
-    assert "printer_302_mjpeg" in streams
+    assert {"printer_301", "printer_302", "printer_302_mjpeg"} <= streams.keys()
     if scheme in ("rtsp", "rtsps"):
         assert streams["printer_302"] == f"{scheme}://192.0.2.80/live"
 
@@ -54,15 +55,21 @@ def test_lists_keep_named_cameras_during_dns_outage(cert_app, review_db, configs
         calls.append(name)
         raise socket.gaierror("synthetic DNS outage")
 
+    working_resolver = webhook_utils._real_getaddrinfo
     monkeypatch.setattr(webhook_utils, "_real_getaddrinfo", unavailable)
     headers = cert_app.roles["admin"]
     printers = cert_app.get("/printers", headers=headers)
     assert printers.status_code == 200
     row = next(row for row in printers.json() if row["id"] == 302)
     assert row["camera_source"] == "configured" and row["camera_url"] == url
+    assert calls == []
     cameras = cert_app.get("/cameras", headers=headers)
     assert cameras.status_code == 200
-    assert any(row["id"] == 302 and row["has_camera"] for row in cameras.json())
+    assert {row["id"] for row in cameras.json() if row["has_camera"]} == {301, 302}
+    assert host in calls
+    assert len(configs) == 2
+    assert not configs[-1]["streams"]
+    calls.clear()
     assert cert_app.get("/cameras/302/stream", headers=headers).json()["stream_name"] == "printer_302"
     assert cert_app.get("/overlay/302").json()["camera_url"] == "/api/overlay/302/camera"
     status = cert_app.get("/printers/302/timelapse-status", headers=headers).json()
@@ -72,11 +79,27 @@ def test_lists_keep_named_cameras_during_dns_outage(cert_app, review_db, configs
     vision = cert_app.get("/vision/printers", headers=headers).json()
     assert {"printer_id": 302, "camera_source": "configured"} in vision
     assert calls == []
-    assert len(configs) == 1  # Listing cameras preserves the already pinned stream.
-    if scheme in ("rtsp", "rtsps"):
-        route_utils.sync_go2rtc_config(review_db)
-        assert host in calls
-        assert "printer_302" not in configs[-1]["streams"]  # No validated IP for a new pin.
+    monkeypatch.setattr(webhook_utils, "_real_getaddrinfo", working_resolver)
+    assert cert_app.get("/cameras", headers=headers).status_code == 200
+    assert configs[-1]["streams"] == streams
+
+
+def test_camera_list_survives_sync_error(cert_app, review_db, monkeypatch, caplog):
+    from modules.printers import camera_routes
+
+    def fail_sync(db):
+        raise RuntimeError("synthetic sync failure")
+
+    cert_app.app.include_router(camera_routes.router)
+    review_db.execute(text("UPDATE printers SET camera_enabled=1 WHERE id=301"))
+    review_db.commit()
+    monkeypatch.setattr(camera_routes, "sync_go2rtc_config", fail_sync)
+    with caplog.at_level(logging.WARNING, logger="odin.api"):
+        response = cert_app.get("/cameras", headers=cert_app.roles["admin"])
+    assert response.status_code == 200
+    assert {row["id"] for row in response.json()} == {301}
+    assert sum(record.name == "odin.api" and record.levelno == logging.WARNING
+               and "go2rtc" in record.getMessage() for record in caplog.records) == 1
 
 
 def test_read_literal_camera_policy_without_network(configs, monkeypatch):
