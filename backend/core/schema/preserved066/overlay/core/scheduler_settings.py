@@ -1,0 +1,152 @@
+"""O.D.I.N. — Scheduler blackout hours (saved in Settings > General).
+
+Stored in system_config so a save takes effect on the next scheduler run.
+The BLACKOUT_START / BLACKOUT_END environment settings are the defaults when
+nothing has been saved.
+
+The saved value is {"start", "end", "timezone"}: the clock times are in that IANA
+time zone. A value saved before the time zone existed, and the environment
+defaults, have no time zone and mean UTC, as they always did.
+"""
+
+from datetime import datetime, timezone
+import json
+import logging
+import os
+import re
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from core.config import settings
+from core.models import SystemConfig
+
+log = logging.getLogger("odin.scheduler")
+
+BLACKOUT_KEY = "scheduler_blackout"
+# A window whose start equals its end blocks nothing: that is how "off" is stored.
+BLACKOUT_OFF = ("00:00", "00:00")
+
+
+def auto_dispatch_enabled() -> bool:
+    return os.environ.get("AUTO_DISPATCH", "false").lower() == "true"
+
+
+def check_blackout_clock(value: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"([01]?[0-9]|2[0-3]):[0-5][0-9]", value):
+        raise ValueError("Invalid time format. Use HH:MM (e.g., 22:30)")
+    return value
+
+
+def blackout_is_off(start: str, end: str) -> bool:
+    return start == end
+
+
+_warned_blackout_zones: set[str] = set()
+
+
+def _blackout_zone(name):
+    try:
+        return ZoneInfo(name)
+    except Exception:
+        if name not in _warned_blackout_zones:
+            _warned_blackout_zones.add(name)
+            log.warning("Quiet hours: unknown time zone %r; applying the window in UTC", name)
+        return timezone.utc
+
+
+def is_blackout_time(
+    dt: datetime,
+    start: str,
+    end: str,
+    tz_name: str | None = None,
+) -> bool:
+    """True when ``dt`` falls inside the quiet-hours window [start, end) in ``tz_name`` (UTC when None).
+
+    Shared by the scheduler, waiting-reason display, and auto-dispatch (B136).
+    """
+    if blackout_is_off(start, end):
+        return False
+    start_h, start_m = map(int, start.split(":"))
+    end_h, end_m = map(int, end.split(":"))
+    check_dt = dt
+    if tz_name:
+        if check_dt.tzinfo is None:
+            check_dt = check_dt.replace(tzinfo=timezone.utc)
+        check_dt = check_dt.astimezone(_blackout_zone(tz_name if isinstance(tz_name, str) else "<invalid>"))
+    minutes = check_dt.hour * 60 + check_dt.minute
+    blackout_start = start_h * 60 + start_m
+    blackout_end = end_h * 60 + end_m
+    if blackout_start > blackout_end:
+        return minutes >= blackout_start or minutes < blackout_end
+    return blackout_start <= minutes < blackout_end
+
+
+def read_blackout_config(db_or_conn) -> tuple[str, str, str | None]:
+    """Read (start, end, timezone) using either an ORM Session or a SQLAlchemy Connection."""
+    row = db_or_conn.execute(
+        text("SELECT value FROM system_config WHERE key = :key"),
+        {"key": BLACKOUT_KEY},
+    ).fetchone()
+    if row is None:
+        start, end, tz_name = settings.blackout_start, settings.blackout_end, None
+    else:
+        raw = row[0]
+        value = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(value, dict):
+            raise ValueError("Invalid quiet-hours window")
+        start, end = value.get("start"), value.get("end")
+        tz_name = value.get("timezone")
+    return check_blackout_clock(start), check_blackout_clock(end), tz_name
+
+
+def is_in_quiet_hours(db_or_conn, now: datetime | None = None) -> bool:
+    """True when ``now`` (UTC) falls inside the saved scheduler quiet hours."""
+    start, end, tz_name = read_blackout_config(db_or_conn)
+    ref = datetime.now(timezone.utc) if now is None else now
+    return is_blackout_time(ref, start, end, tz_name)
+
+
+def disable_blackout(db: Session) -> None:
+    """Save "no quiet hours"; the caller commits. New installs start this way (setup wizard);
+    an install that never saved a window keeps the BLACKOUT_START / BLACKOUT_END defaults."""
+    set_blackout(db, *BLACKOUT_OFF)
+
+
+def check_timezone(name: str) -> str:
+    """Return ``name`` when it is an IANA time zone this server knows; ValueError otherwise."""
+    try:
+        ZoneInfo(name)
+    except Exception:  # unknown key, empty, a directory name, a path outside the zone database
+        raise ValueError("Unknown time zone. Use an IANA name such as America/New_York.") from None
+    return name
+
+
+def get_blackout_timezone(db: Session) -> str | None:
+    """IANA zone the saved window's clock times are in; None means UTC (never saved with a zone)."""
+    row = db.query(SystemConfig).filter(SystemConfig.key == BLACKOUT_KEY).first()
+    value = row.value if row and isinstance(row.value, dict) else {}
+    return value.get("timezone") or None
+
+
+def get_blackout(db: Session) -> tuple[str, str]:
+    """Effective (start, end) blackout window as HH:MM strings, in get_blackout_timezone (UTC when None)."""
+    row = db.query(SystemConfig).filter(SystemConfig.key == BLACKOUT_KEY).first()
+    value = row.value if row and isinstance(row.value, dict) else {}
+    return (value.get("start") or settings.blackout_start, value.get("end") or settings.blackout_end)
+
+
+def set_blackout(db: Session, start: str | None, end: str | None, timezone: str | None = None) -> None:
+    """Save either end of the window and, when given, its time zone; the caller commits.
+    Without a time zone the saved one is kept: a window with none stays UTC."""
+    current_start, current_end = get_blackout(db)
+    value = {"start": start or current_start, "end": end or current_end}
+    zone = check_timezone(timezone) if timezone else get_blackout_timezone(db)
+    if zone:
+        value["timezone"] = zone
+    row = db.query(SystemConfig).filter(SystemConfig.key == BLACKOUT_KEY).first()
+    if row:
+        row.value = value
+    else:
+        db.add(SystemConfig(key=BLACKOUT_KEY, value=value))

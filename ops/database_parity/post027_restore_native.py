@@ -157,6 +157,37 @@ def verify_released065_data(connection):
     assert rows == [(1, 'a'*32, 'b'*64, False), (2, 'c'*32, 'd'*64, True)]
 
 
+RELEASED066_ARCHIVE_SOURCE = '''
+import importlib,json,os,sys
+import core
+from sqlalchemy import text
+from core.database_config import create_database_engine
+from core.schema import bootstrap_database
+from core.schema.bootstrap import POST027_MIGRATIONS
+
+assert core.__file__.startswith(sys.argv[1]) and '/preserved' not in core.__file__,core.__file__
+assert POST027_MIGRATIONS[-1][0] == 'python:066-maintenance-task-targets'
+engine = create_database_engine(os.environ['DATABASE_URL'],role='restore',password_file=os.environ['DATABASE_PASSWORD_FILE'])
+bootstrap_database(engine)
+with engine.begin() as c:
+    c.execute(text("INSERT INTO system_config(key,value) VALUES('historical_marker',:v)"), {'v':json.dumps('source66')})
+    c.execute(text("INSERT INTO maintenance_tasks(id,name,applies_to,applies_to_values) "
+                   "VALUES(990660,'Model service','models',:models),(990661,'General service',NULL,NULL)"),
+              {'models': json.dumps(['X1', 'P1S'])})
+    importlib.import_module('core.schema.migrations.066_maintenance_task_targets').validate(c)
+    print(json.dumps(sorted(row[0] for row in c.execute(text('SELECT migration_id FROM odin_schema_migrations')))))
+engine.dispose()
+'''
+
+
+def verify_released066_data(connection):
+    from sqlalchemy import text
+
+    rows = connection.execute(text("SELECT name,applies_to,applies_to_values FROM maintenance_tasks "
+                                   "WHERE id IN (990660,990661) ORDER BY id")).all()
+    assert rows == [('Model service', 'models', json.dumps(['X1', 'P1S'])), ('General service', None, None)]
+
+
 # Run the unmodified isolated runner. Its first journal rename happens after
 # CREATE commits and before the intent becomes a confirmed entry.
 KILL_AT_JOURNAL_CONFIRMATION = """
@@ -465,6 +496,45 @@ def main():
         assert not list(backups.glob('.odin-preserved065-*')) and not list(backups.glob('.odin-upgraded029-*'))
         assert not list(restore_artifacts.journal_dir(backups).glob('.odin-preserved065-*'))
         print('post027-native-released065-independent-archive-frozen-stage-validated-staged-applied-mfa-data-preserved-no-leftovers-pass', flush=True)
+
+        # Build the 2.9.0 archive independently of the bundle that must read it.
+        from core.schema import preserved066
+        released066 = os.environ['POST027_RELEASED066_SOURCE']
+        fresh('post027_released066').dispose()
+        db066 = server + '/post027_released066'
+        env066 = {**os.environ, 'DATABASE_URL': db066, 'PYTHONPATH': released066, 'PYTHONDONTWRITEBYTECODE': '1'}
+        made066 = subprocess.run([sys.executable, '-c', RELEASED066_ARCHIVE_SOURCE, released066],
+                                 cwd=root, env=env066, capture_output=True, text=True, timeout=600)
+        assert made066.returncode == 0, made066.stderr[-4000:]
+        ledger066 = set(json.loads(made066.stdout.strip().splitlines()[-1]))
+        assert ledger066 == preserved066.ledger_ids()
+        archive066 = root / 'released066.dump'
+        b._run_pg_tool(['pg_dump', '--format=custom', '--schema', 'public', '--no-owner', '--no-privileges',
+                        '--no-comments', '--file', str(archive066), '--dbname', db066], maintenance, str(credential), root)
+        sha066 = b._sha256(archive066)
+        routing = patch.object(stage, 'identify_contract', identify_future) if ledger066 >= set(post_ids) else nullcontext()
+        with routing:
+            assert stage.identify_contract(archive066, target, str(credential), root) is stage.PRESERVED066
+            before = marker()
+            metadata = b.validate_postgres_restore(archive066, target, maintenance, **args)
+            assert metadata['sha256'] == sha066 and metadata['source_schema_version'] == 66
+            assert metadata['prepared_schema_version'] == current_era and marker() == before
+            staged = b.stage_postgres_restore(archive066, target, maintenance, **args)
+            assert staged['candidate_sha256'] == sha066
+            release_sessions(engine)
+            result = b.apply_pending_postgres_restore(target, maintenance, acknowledgement=sha066, **args)
+            assert result['status'] == 'restored' and marker() == 'source66'
+        with engine.connect() as c:
+            assert set(c.execute(text('SELECT migration_id FROM odin_schema_migrations')).scalars()) == ledger066 | set(post_ids)
+            verify_released066_data(c)
+            importlib.import_module('core.schema.migrations.066_maintenance_task_targets').validate(c)
+            validate_executables(c)
+        again066 = bootstrap_database(engine)
+        assert again066['applied'] == [] and bootstrap_database(engine)['schema_fingerprint'] == again066['schema_fingerprint']
+        assert b._sha256(archive066) == sha066 and leftover() == 0
+        assert not list(backups.glob('.odin-preserved066-*')) and not list(backups.glob('.odin-upgraded029-*'))
+        assert not list(restore_artifacts.journal_dir(backups).glob('.odin-preserved066-*'))
+        print('post027-native-released066-independent-archive-frozen-stage-validated-staged-applied-maintenance-targets-preserved-no-leftovers-pass', flush=True)
 
         # Release 2.2.0 writes an independent archive, then exercises the frozen 057 stage.
         # Before a later migration ships, simulate a future registry only for identification;
@@ -884,7 +954,7 @@ def main():
         preserved029.integrity.check_package()
         with admin.connect() as c:
             assert c.execute(text("SELECT count(*) FROM pg_database WHERE datname LIKE 'odin_validate_%'")).scalar_one() == 0
-            for name in ('post027_target', 'post027_fresh', 'post027_released', 'post027_released056', 'post027_released057', 'post027_released060', 'post027_released062', 'post027_released065', 'post027_published034', 'post027_baseline_target', 'post027_baseline'):c.exec_driver_sql('DROP DATABASE IF EXISTS ' + name + ' WITH (FORCE)')
+            for name in ('post027_target', 'post027_fresh', 'post027_released', 'post027_released056', 'post027_released057', 'post027_released060', 'post027_released062', 'post027_released065', 'post027_released066', 'post027_published034', 'post027_baseline_target', 'post027_baseline'):c.exec_driver_sql('DROP DATABASE IF EXISTS ' + name + ' WITH (FORCE)')
         admin.dispose()
     print('post027-native-pass', flush=True)
 

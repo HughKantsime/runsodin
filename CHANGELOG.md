@@ -18,6 +18,10 @@ All notable changes to O.D.I.N. are documented here.
 - On non-Bambu printers, you can now enter an HTTP or HTTPS camera address, even when the camera has a different address from the printer.
 - Spools and filament slots now show how many grams the printer reports and when it last reported them.
 
+### Changed
+
+- PostgreSQL backups made with ODIN 2.9.0 can be restored after a later update changes the database schema.
+
 ## [2.9.0] - 2026-11-30
 
 

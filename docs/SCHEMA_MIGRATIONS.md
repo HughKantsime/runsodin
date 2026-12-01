@@ -70,11 +70,11 @@ This document explains how to add a database schema migration numbered 030 or hi
    - a database written by the published v1.9.24 image's own bootstrap, upgraded, backed up and restored;
    - a row in every new table surviving the current backup→restore round trip;
    - a killed preserved029 child leaving nothing behind;
-   - real archives for eras 056, 057, 060, 062 and 065 written by the released Git sources, then validated, staged and applied. The 056 proof also exercises ledger and schema refusals and a killed child;
+   - real archives for eras 056, 057, 060, 062, 065 and 066 written by the released Git sources, then validated, staged and applied. The 056 proof also exercises ledger and schema refusals and a killed child;
    - a staged historical restore applied by the coordinator under enterprise-compose secret ownership (uid 10001, mode 0400); a root-run coordinator keeps the restore staged and fails; a deterministic archive refusal is quarantined;
    - a maintenance URL that carries `?sslmode=`.
 
-   The round trip runs `create_postgres_backup`, which calls `validate_live_postgres_objects`, and then a full validate→stage→apply. So applying every registered migration is proved never to break PostgreSQL backup and restore. If the migration adds a table or column, extend step 5 of `post027_restore_native.py` to insert a row into it before the backup and assert that the row survives the restore. The standalone receipt is written to `artifacts/application-certification/migrations/post027-restore-native.json`; CV05 writes it to `native/database-parity/restore-proof/post027-restore-native.json` under its validation run. It contains 35 native facts, six coordinator facts, baseline digest, candidate commit and durations. Its hash enters CV05 evidence and the workflow uploads the receipt alongside the promotion evidence. Run once on odin-ci outside an active Trusted Validation before merging; local wiring tests do not replace that run.
+   The round trip runs `create_postgres_backup`, which calls `validate_live_postgres_objects`, and then a full validate→stage→apply. So applying every registered migration is proved never to break PostgreSQL backup and restore. If the migration adds a table or column, extend step 5 of `post027_restore_native.py` to insert a row into it before the backup and assert that the row survives the restore. The standalone receipt is written to `artifacts/application-certification/migrations/post027-restore-native.json`; CV05 writes it to `native/database-parity/restore-proof/post027-restore-native.json` under its validation run. It contains 36 native facts, six coordinator facts, baseline digest, candidate commit and durations. Its hash enters CV05 evidence and the workflow uploads the receipt alongside the promotion evidence. Run once on odin-ci outside an active Trusted Validation before merging; local wiring tests do not replace that run.
 8. **Run the full contract batch.**
    `ops/run_contract_batches.sh <out-dir>`
    It must exit with status 0.
@@ -339,3 +339,19 @@ registry advances, their exact ledger selects preserved065. The native proof
 creates the archive using the 2.7.0 Git sources in `POST027_RELEASED065_SOURCE`
 and checks recovery codes, failed sign-in attempts and the last accepted
 authenticator time step after restoring it.
+
+## Release 2.9.0 restore bundle (066)
+
+`preserved066` freezes 2.9.0 on top of preserved065. The release adds one
+migration, `python:066-maintenance-task-targets`.
+
+```sh
+python3.11 -m ops.database_parity.freeze_preserved_bundle --commit 9b5961533f1ee538a28a54f32a93ffbdf2ef9c60 --release 2.9.0 --era 66 --base-era 65 --migration python:066-maintenance-task-targets --write
+python3.11 -m ops.database_parity.freeze_preserved_bundle --commit 9b5961533f1ee538a28a54f32a93ffbdf2ef9c60 --release 2.9.0 --era 66 --base-era 65 --migration python:066-maintenance-task-targets --check
+```
+
+While 066 is current, its backups use the current validator. After the registry
+advances, the exact 2.9.0 ledger selects preserved066. The native proof exports
+the release commit to `POST027_RELEASED066_SOURCE`, creates an independent
+archive, then verifies that maintenance tasks keep their target settings after
+validation, staging and restore.
