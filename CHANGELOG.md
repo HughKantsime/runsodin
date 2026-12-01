@@ -14,16 +14,16 @@ All notable changes to O.D.I.N. are documented here.
 - On non-Bambu printers, you can now enter an HTTP or HTTPS camera address, even when the camera has a different address from the printer.
 - Spools and filament slots now show how many grams the printer reports and when it last reported them.
 - Maintenance tasks can now come due after a number of completed prints or grams of filament used.
+- ODIN alerts you when a printer stops reporting. Administrators can set how long it waits.
 
 ### Changed
 
 - PostgreSQL backups made with ODIN 2.9.0 can be restored after a later update changes the database schema.
-- ODIN alerts you when a printer stops reporting. Administrators can set how long it waits.
-- Alerts with the same title now reach you when their messages describe different faults.
 
 ### Fixed
 
 - The possible-match notice on the Spools page can now be settled from a phone browser.
+- Alerts with the same title now reach you when their messages describe different faults.
 
 ## [2.9.0] - 2026-11-30
 
