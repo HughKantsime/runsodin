@@ -216,7 +216,7 @@ def dispatch_alert(
                         deferred = digest_recipients(in_app_users, _email_users, _push_users, digest_claims)
                         if webhook and daily_claim:
                             defer_webhook = bool(claim_webhooks(
-                                conn, alert_type=alert_type, org_id=resource_org_id, printer_id=printer_id,
+                                conn, digest=True, alert_type=alert_type, org_id=resource_org_id, printer_id=printer_id,
                                 job_id=job_id, spool_id=spool_id, title=title, message=message,
                                 metadata=metadata))
                         else:

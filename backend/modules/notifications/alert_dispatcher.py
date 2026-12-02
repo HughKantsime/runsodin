@@ -548,7 +548,7 @@ def stage_alert(
             if not shared_duplicate and daily_claim:
                 attempted_webhook_claim = True
                 defer_webhook = bool(claim_webhooks(
-                    db, alert_type=alert_type, org_id=_printer_org_id, printer_id=printer_id,
+                    db, digest=True, alert_type=alert_type, org_id=_printer_org_id, printer_id=printer_id,
                     job_id=job_id, spool_id=spool_id, title=title, message=message,
                     metadata=metadata))
             else:

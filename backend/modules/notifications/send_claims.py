@@ -74,8 +74,9 @@ def claim_recipients(db, in_app_users, email_users, push_users, *,
     return claims
 
 
-def claim_webhooks(db, *, alert_type, org_id, printer_id, job_id, spool_id, title, message, metadata=None):
-    """Claim configured destinations in the same transaction as the alert or digest entry."""
+def claim_webhooks(db, *, alert_type, org_id, printer_id, job_id, spool_id, title, message, metadata=None,
+                   digest=False):
+    """Claim each immediate destination, or one shared digest entry for the alert."""
     identity, window = alert_policy.external_claim_spec(
         alert_type, org_id=org_id, printer_id=printer_id, job_id=job_id,
         spool_id=spool_id, title=title, message=message, metadata=metadata)
@@ -91,7 +92,11 @@ def claim_webhooks(db, *, alert_type, org_id, printer_id, job_id, spool_id, titl
         RETURNING updated_at
     """)
     claims = {}
-    for destination in webhook_destinations(db, org_id, alert_type):
+    destinations = webhook_destinations(db, org_id, alert_type)
+    if digest and destinations:
+        # The digest fans one deferred row out to all current destinations.
+        destinations = ['digest-webhook']
+    for destination in destinations:
         key = WEBHOOK_CLAIM_PREFIX + hashlib.sha256(
             json.dumps(['webhook', destination, *identity], separators=(',', ':')).encode()).hexdigest()
         stamp = db.execute(statement, {'key': key}).scalar_one_or_none()

@@ -647,7 +647,8 @@ def test_system_webhooks_have_independent_windows_and_retries(review_db, monkeyp
 
 
 @pytest.mark.parametrize('system', [False, True], ids=['org', 'system'])
-def test_quiet_webhook_digest_routes_each_alert_once_per_destination(review_db, monkeypatch, pro_license, system):
+def test_quiet_webhook_digest_routes_each_alert_once_per_destination(review_db, monkeypatch, pro_license, system,
+                                                                     dispatch_cycle):
     from datetime import datetime, timedelta, timezone
     from modules.notifications.deferred_deliveries import pending_for_window
     from modules.reporting import report_runner
@@ -661,16 +662,16 @@ def test_quiet_webhook_digest_routes_each_alert_once_per_destination(review_db, 
     else:
         _enable_org_webhook(review_db, monkeypatch)
     printer = 11 if system else 9
-    _dispatch_case(review_db, 'maintenance_overdue', printer_id=printer)
+    dispatch_cycle(review_db, 'maintenance_overdue', printer_id=printer)
     if system:
         _system_hook(review_db, 2)
     else:
         review_db.execute(text("""UPDATE groups SET settings_json='{"webhook_url":"https://other.example.test"}' WHERE id=1"""))
         review_db.commit()
-    _dispatch_case(review_db, 'maintenance_overdue', printer_id=printer)
+    dispatch_cycle(review_db, 'maintenance_overdue', printer_id=printer)
     end = datetime.now(timezone.utc) + timedelta(minutes=1)
     rows = pending_for_window(review_db, 'system', end - timedelta(hours=1), end, channels=('webhook',))
-    assert len(rows) == 2
+    assert len(rows) == 1
     post = Mock(return_value=True)
     monkeypatch.setattr(report_runner, '_deliver_digest_webhook', post)
     report_runner._deliver_webhook_digests(review_db, None, 'system', {}, end, rows, from_rows=True)
