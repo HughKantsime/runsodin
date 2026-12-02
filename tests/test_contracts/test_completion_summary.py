@@ -727,6 +727,8 @@ def test_summary_after_printer_deletion_uses_attempt_name(private_attempt, revie
     assert claim_terminal(review_db.connection(), physical)
     pid, uid, name = review_db.execute(text("SELECT printer_id,economic_uid,printer_name FROM print_jobs WHERE id=:id"),
                                        {'id': physical}).one()
+    review_db.execute(text("UPDATE printers SET name='' WHERE id=:id"), {'id': pid})
+    assert service.build_summary(review_db, uid)['printer'] == ''
     from sqlalchemy.exc import IntegrityError
     with pytest.raises(IntegrityError), review_db.begin_nested():
         review_db.execute(text('UPDATE print_jobs SET printer_id=NULL WHERE id=:id'), {'id': physical})

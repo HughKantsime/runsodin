@@ -260,7 +260,7 @@ def get_print_job_stats(db: Session = Depends(get_db), current_user: dict = Depe
     org_filter = ""
     params = {}
     if should_filter_org(current_user, org):
-        org_filter = "WHERE " + PRINTER_VISIBLE
+        org_filter = "WHERE (p.org_id = :org OR p.org_id IS NULL OR p.shared IS TRUE)"
         params["org"] = org
     duration_hours = (
         "EXTRACT(EPOCH FROM (pj.ended_at - pj.started_at)) / 3600.0"
@@ -271,7 +271,7 @@ def get_print_job_stats(db: Session = Depends(get_db), current_user: dict = Depe
     query = text(f"""
         SELECT
             p.id as printer_id,
-            {PRINTER_NAME} as printer_name,
+            p.name as printer_name,
             COUNT(*) as total_jobs,
             SUM(CASE WHEN pj.status = 'completed' THEN 1 ELSE 0 END) as completed_jobs,
             SUM(CASE WHEN {PRINT_FAILED_SQL.format(prefix='pj.')} THEN 1 ELSE 0 END) as failed_jobs,
@@ -284,9 +284,9 @@ def get_print_job_stats(db: Session = Depends(get_db), current_user: dict = Depe
                 ELSE 0 END
             ), 2) as total_hours
         FROM print_jobs pj
-        LEFT JOIN printers p ON p.id = pj.printer_id
+        JOIN printers p ON p.id = pj.printer_id
         {org_filter}
-        GROUP BY p.id, {PRINTER_NAME}
+        GROUP BY p.id, p.name
         ORDER BY total_hours DESC
     """)
     result = db.execute(query, params).fetchall()

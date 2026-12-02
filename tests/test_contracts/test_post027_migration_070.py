@@ -87,18 +87,68 @@ def test_delete_retains_history_profile_and_audit(farm):
 
 
 @both
+def test_reused_printer_id_has_no_pending_question_or_printer_config(farm):
+    from core.restart_questions import load, save
+    db, client = farm
+    question = {'state': 'pending', 'print_job_id': 101}
+    save(db, 'restart_question:12', question)
+    keys = ['printer.live_state.12', 'printer.display_facts.12', 'pause_episode:12',
+            'pause_reminder:12', 'quiet-dispatch:12', 'printer.native_detection_codes.12',
+            'vision_training_printer_12', 'ams.zone.12.2026-01-01.0', 'ams.zone.12.2026-01-01.1']
+    controls = ['restart_print:12', 'restart_question:120', 'ams.zone.120.2026-01-01.0']
+    for key in keys + controls:
+        save(db, key, {'fixture': True})
+    db.commit()
+    assert client.get('/api/v1/print-jobs/101').json()['awaiting_confirmation'] is True
+    retire(client)
+    db.execute(text("INSERT INTO printers(id,name,org_id) VALUES(12,'Replacement',1)"))
+    db.commit()
+    assert load(db, 'restart_question:12') is None
+    assert all(load(db, key) is None for key in keys)
+    assert all(load(db, key) == {'fixture': True} for key in controls)
+
+
+@both
+def test_per_printer_stats_exclude_retired_names_but_fleet_keeps_their_prints(farm):
+    db, client = farm
+    retire(client)
+    db.execute(text("INSERT INTO printers(id,name,org_id,is_active) "
+                    "VALUES(13,'Workshop',1,TRUE),(14,'Live',1,TRUE)"))
+    # Give each of the next two printers one print with the same two-hour duration.
+    db.execute(text("INSERT INTO print_jobs(printer_id,started_at,ended_at,status) "
+                    "SELECT p.id,pj.started_at,pj.ended_at,'completed' FROM printers p "
+                    "CROSS JOIN print_jobs pj WHERE p.id IN (13,14) AND pj.id=101"))
+    db.commit()
+    response = client.delete('/api/v1/printers/13')
+    assert response.status_code == 204, response.text
+    response = client.get('/api/v1/print-jobs/stats')
+    assert response.status_code == 200, response.text
+    assert [(r['printer_id'], r['printer_name'], r['total_jobs'], r['total_hours']) for r in response.json()] == [
+        (14, 'Live', 1, 2)]
+    assert client.get('/api/v1/stats').json()['fleet_print_totals'] == {
+        'completed_jobs': 3, 'did_not_complete_jobs': 1, 'total_hours': 8}
+
+
+@both
 @pytest.mark.parametrize('path', ['print-jobs', 'print-jobs/101', 'print-jobs/unlinked', 'print-jobs/stats'])
 def test_history_readers_retain_names_and_audience(farm, path):
     db, client = farm
-    retire(client)
     url = '/api/v1/' + path
+    if path.endswith('/stats'):
+        [row] = client.get(url).json()
+        assert (row['printer_id'], row['printer_name']) == (12, 'Workshop')
+        assert (row['total_jobs'], row['completed_jobs'], row['total_hours']) == (2, 1, 4)
+    retire(client)
     response = client.get(url)
     assert response.status_code == 200, response.text
     rows = response.json()
-    rows = rows if isinstance(rows, list) else [rows]
-    assert rows and all(row['printer_id'] is None and row['printer_name'] == 'Workshop (deleted)' for row in rows)
     if path.endswith('/stats'):
-        assert (rows[0]['total_jobs'], rows[0]['completed_jobs'], rows[0]['total_hours']) == (2, 1, 4)
+        assert rows == []
+        assert client.get('/api/v1/stats').json()['fleet_print_totals'] == {
+            'completed_jobs': 1, 'did_not_complete_jobs': 1, 'total_hours': 4}
+    else:
+        rows = rows if isinstance(rows, list) else [rows]
+        assert rows and all(row['printer_id'] is None and row['printer_name'] == 'Workshop (deleted)' for row in rows)
     client.app.dependency_overrides[get_current_user] = lambda: {'id': 5, 'role': 'admin', 'group_id': 2}
     response = client.get(url)
     if path.endswith('/101'):

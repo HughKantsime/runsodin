@@ -8,6 +8,23 @@ from core.dependencies import log_audit
 from modules.printers.models import Printer
 
 
+def _clear_printer_config(db, printer_id):
+    from core import dispatch_recovery_identity, monitor_observations, printer_display_facts, printer_live_values, restart_questions
+    from modules.printers.quiet_dispatch import deferred_key
+
+    dispatch_recovery_identity.clear(db, printer_id)
+    restart_questions.clear(db, printer_id)
+    keys = [printer_live_values.cache_key(printer_id), monitor_observations.cache_key(printer_id),
+            printer_display_facts.cache_key(printer_id), deferred_key(printer_id),
+            f'pause_episode:{printer_id}', f'pause_reminder:{printer_id}',
+            f'printer.native_detection_codes.{printer_id}', f'vision_training_printer_{printer_id}']
+    # Each AMS unit has its own key under this printer's dotted prefix.
+    zone_prefix = f'ams.zone.{printer_id}.'
+    keys.extend(db.scalars(text("SELECT key FROM system_config WHERE substr(key,1,length(:prefix))=:prefix"),
+                           {"prefix": zone_prefix}))
+    db.execute(text("DELETE FROM system_config WHERE key=:key"), [{"key": key} for key in keys])
+
+
 def delete_printer(db, printer_id, current_user):
     # Take the write lock before reading the name or audience. SQLite SELECT
     # does not acquire a writer lock, even with SQLAlchemy's with_for_update.
@@ -55,10 +72,7 @@ def delete_printer(db, printer_id, current_user):
             target_user_ids=[owner])
         if plan is not None:
             plans.append(plan)
-    from core.dispatch_recovery_identity import clear
-    clear(db, printer_id)
-    from core.printer_live_values import cache_key
-    db.execute(text("DELETE FROM system_config WHERE key=:key"), {"key": cache_key(printer_id)})
+    _clear_printer_config(db, printer_id)
     from modules.system.services import remove_deleted_printer_target
     # The parent lock also prevents a concurrent PostgreSQL FK insert from
     # slipping between the audience snapshot and the delete.
