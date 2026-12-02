@@ -954,7 +954,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 102,
+      "line": 110,
       "path": "backend/core/printer_display_facts.py",
       "pattern": "qmark-parameter",
       "reason": "Display-only JSON cache uses portable UPSERT through the shared monitor qmark adapter; API reads use bound SQLAlchemy parameters.",
@@ -962,7 +962,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 105,
+      "line": 113,
       "path": "backend/core/printer_display_facts.py",
       "pattern": "qmark-parameter",
       "reason": "Display-only JSON cache uses portable UPSERT through the shared monitor qmark adapter; API reads use bound SQLAlchemy parameters.",
@@ -970,7 +970,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 113,
+      "line": 121,
       "path": "backend/core/printer_display_facts.py",
       "pattern": "qmark-parameter",
       "reason": "Display-only JSON cache uses portable UPSERT through the shared monitor qmark adapter; API reads use bound SQLAlchemy parameters.",
@@ -978,7 +978,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 137,
+      "line": 145,
       "path": "backend/core/printer_display_facts.py",
       "pattern": "qmark-parameter",
       "reason": "Display-only JSON cache uses portable UPSERT through the shared monitor qmark adapter; API reads use bound SQLAlchemy parameters.",
@@ -986,7 +986,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 153,
+      "line": 161,
       "path": "backend/core/printer_display_facts.py",
       "pattern": "qmark-parameter",
       "reason": "Display-only JSON cache uses portable UPSERT through the shared monitor qmark adapter; API reads use bound SQLAlchemy parameters.",
@@ -1330,7 +1330,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 282,
+      "line": 283,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1338,7 +1338,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 602,
+      "line": 603,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1346,7 +1346,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 628,
+      "line": 629,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1354,7 +1354,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 630,
+      "line": 631,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1362,7 +1362,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 640,
+      "line": 641,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1370,7 +1370,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 655,
+      "line": 656,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1378,7 +1378,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 657,
+      "line": 658,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1407,6 +1407,22 @@
       "pattern": "PRAGMA",
       "reason": "SQLite catalog, shadowing and foreign-key checks are dialect guarded; PostgreSQL uses native schema and exact canonical guard validation.",
       "source": "if driver.execute('PRAGMA foreign_keys').fetchone()[0]!=1:raise MigrationError('Purchase foreign keys required')"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 28,
+      "path": "backend/core/spool_weight_history.py",
+      "pattern": "qmark-parameter",
+      "reason": "Runout attribution uses a SQLite writer transaction or PostgreSQL row locks. Bound qmark SQL uses the monitor adapter.",
+      "source": "query = \"\"\"SELECT s.id,f.tray_observation FROM filament_slots f"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 41,
+      "path": "backend/core/spool_weight_history.py",
+      "pattern": "qmark-parameter",
+      "reason": "Runout attribution uses a SQLite writer transaction or PostgreSQL row locks. Bound qmark SQL uses the monitor adapter.",
+      "source": "conn.execute(\"\"\"INSERT INTO spool_weight_readings(spool_id,kind,printer_id,grams,recorded_at)"
     },
     {
       "classification": "dialect-neutral",
@@ -2690,7 +2706,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 714,
+      "line": 724,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2698,7 +2714,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 763,
+      "line": 773,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2706,7 +2722,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 807,
+      "line": 817,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",

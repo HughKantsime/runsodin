@@ -40,6 +40,8 @@ def test_daemon_existing_rfid_measured_zero_updates_weight(daemon_ams, review_db
     send(0)
     assert review_db.execute(text('SELECT assigned_spool_id FROM filament_slots WHERE id=199')).scalar_one()==199
     assert review_db.execute(text('SELECT remaining_weight_g FROM spools WHERE id=199')).scalar_one()==0
+    assert review_db.execute(text("SELECT kind,printer_id,grams FROM spool_weight_readings WHERE spool_id=199")).all() == [
+        ('ams', 199, 0)]
 
 
 @pytest.mark.parametrize('model,machine_type', [('P2S', None), ('display name', 'N7'), ('Bambu Lab P2S', None)])

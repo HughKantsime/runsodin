@@ -47,6 +47,10 @@ CLASSIFICATIONS: dict[str, tuple[str, str]] = {
     "backend/core/audit_integrity_legacy.py": ("sqlite-provider-only", "Exact forward024 shape validator admits E1 audit hash columns without changing pinned historical sources."),
     'backend/'+AUDIT_MIGRATION.replace('.', '/')+'.py': ("sqlite-provider-only", "Dialect-specific append triggers and exact reference schemas for SQLite and PostgreSQL."),
     "backend/modules/system/sqlite_backup_guards.py": ("sqlite-provider-only", "Source-owned SQLite archive schema guards, extracted from backup_service."),
+    "backend/core/spool_weight_history.py": (
+        "sqlite-provider-only", "Runout attribution uses a SQLite writer transaction or PostgreSQL row locks. Bound qmark SQL uses the monitor adapter."),
+    "backend/core/schema/migrations/071_spool_weight_readings.py": (
+        "sqlite-provider-only", "Verify SQLite AUTOINCREMENT in sqlite_master and PostgreSQL identity and validated constraints on the native provider."),
     "backend/core/schema/migrations/070_printer_delete_history.py": (
         "sqlite-provider-only", "SQLite rebuilds the two referencing tables and restores their triggers. PostgreSQL alters the constraints and adds a printer existence guard."),
     "backend/core/schema/migrations/068_maintenance_intervals.py": (

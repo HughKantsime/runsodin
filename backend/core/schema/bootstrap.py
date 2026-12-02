@@ -74,6 +74,7 @@ RAW_REQUIRED_TABLES = frozenset(
         "mfa_enrollments",
         "mfa_recovery_codes",
         "mfa_code_attempts",
+        "spool_weight_readings",
         "model_revisions",
         "oidc_auth_codes",
         "oidc_config",
@@ -190,6 +191,7 @@ RAW_REQUIRED_COLUMNS = {
     "groups": frozenset("id name description owner_id created_at updated_at is_org branding_json settings_json".split()),
     "hms_error_history": frozenset("id printer_id code message severity source occurred_at".split()),
     "idempotency_keys": frozenset("key user_id method path request_hash auth_fingerprint state response_status response_body response_media_type created_at updated_at".split()),
+    "spool_weight_readings": frozenset("id spool_id kind printer_id grams recorded_at".split()),
     "mfa_code_attempts": frozenset("user_id failure_times".split()),
     "mfa_recovery_codes": frozenset("id user_id code_salt code_hash created_at used_at".split()),
     "mfa_enrollments": frozenset("jti user_id expires_at state encrypted_pending_secret created_at consumed_at".split()),
@@ -399,6 +401,7 @@ POST027_MIGRATIONS = (
     ("python:068-maintenance-intervals", "core.schema.migrations.068_maintenance_intervals"),
     ("python:069-alert-send-claims", "core.schema.migrations.069_alert_send_claims"),
     ("python:070-printer-delete-history", "core.schema.migrations.070_printer_delete_history"),
+    ("python:071-spool-weight-readings", "core.schema.migrations.071_spool_weight_readings"),
 )
 
 
@@ -665,7 +668,7 @@ def _bootstrap_database_contract(
             applied.append("python:027-power-target-operations")
         if contract is None:
             for migration_id, module_name in POST027_MIGRATIONS:
-                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert", "python:068-maintenance-intervals", "python:069-alert-send-claims", "python:070-printer-delete-history"}:
+                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert", "python:068-maintenance-intervals", "python:069-alert-send-claims", "python:070-printer-delete-history", "python:071-spool-weight-readings"}:
                     continue
                 if apply_python_migration(connection, module_name):
                     applied.append(migration_id)
@@ -714,6 +717,8 @@ def _bootstrap_database_contract(
             acquire_schema_writer_lock(connection)
         elif connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
+        if contract is None and apply_python_migration(connection, "core.schema.migrations.071_spool_weight_readings"):
+            applied.append("python:071-spool-weight-readings")
         if _record_orm_baseline(connection):
             applied.append("orm-baseline:1")
         if contract is None:

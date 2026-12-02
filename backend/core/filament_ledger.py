@@ -748,11 +748,14 @@ def record_ams_measurement(run, spool_id, weight, printer_id):
     value = float(weight)
     if not math.isfinite(value) or value < 0:
         raise ValueError("Measured remaining must be finite and nonnegative")
+    at = _now()
     previous = run("SELECT remaining_weight_g FROM spools WHERE id=:id", {"id": spool_id}).fetchone()
     run("""UPDATE spools SET remaining_weight_g=:weight,remaining_measured_g=:weight,
         remaining_measured_at=:at,remaining_measured_printer_id=:printer,updated_at=CURRENT_TIMESTAMP WHERE id=:id""",
-        dict(weight=value, at=_now(), printer=printer_id, id=spool_id))
+        dict(weight=value, at=at, printer=printer_id, id=spool_id))
     if previous:
+        from core.spool_weight_history import record_ams_reading
+        record_ams_reading(run, spool_id, printer_id, value, at)
         weight_changed(spool_id, previous[0], value)
 
 

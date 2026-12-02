@@ -719,6 +719,8 @@ def main():
                       {'t': audit_check['checked_at'], 'r': audit_status})
             c.execute(text("INSERT INTO filament_library(id,brand,name) VALUES(990046,'Fixture','Roundtrip')"))
             c.execute(text("INSERT INTO spools(id,filament_id) VALUES(990046,990046)"))
+            c.execute(text("INSERT INTO spool_weight_readings(spool_id,kind,printer_id,grams,recorded_at) "
+                           "VALUES(990046,'ams',990070,17.5,CURRENT_TIMESTAMP)"))
             # 046 and 057: an observed, flagged slot on an ACE printer, with its confirmation.
             c.execute(text("INSERT INTO printers(id,name,ace_status) VALUES(990046,'Roundtrip',:ace)"), {'ace':'{"auto_refill":1}'})
             c.execute(text("INSERT INTO filament_slots(id,printer_id,slot_number,tray_observation,do_not_feed,do_not_feed_note) VALUES(990046,990046,990046,:state,TRUE,'Feed fault')"), {'state':'{"id":"roundtrip046"}'})
@@ -781,6 +783,7 @@ def main():
             verify_roster(c)
         print('post027-native-current-backup-restore-roundtrip-e1-pass', flush=True)
         with engine.connect() as c:
+            assert c.execute(text("SELECT kind,printer_id,grams FROM spool_weight_readings WHERE spool_id=990046")).one() == ('ams', 990070, 17.5)
             assert c.execute(text("SELECT printer_id,printer_name,deleted_printer_public FROM print_jobs "
                                   "WHERE id=990070")).one() == (990070, 'Retired workshop', True)
             assert c.execute(text("SELECT applies_to,applies_to_values FROM maintenance_tasks "

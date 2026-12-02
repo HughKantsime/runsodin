@@ -24,6 +24,7 @@ def reset_mqtt(monitor, runtime, *, clear_attention=True):
     monitor._phantom_slot_evidence = None
     monitor._display_in_failed_state = False
     monitor._display_print_error = None
+    monitor._feeding_slot = None
     monitor._live_mqtt_state = None
     monitor._live_mqtt_generation = monitor._connection_generation
     if clear_attention:
@@ -58,11 +59,18 @@ def stage_mqtt(monitor, status, raw):
     elif 'print_error' in raw:
         error = raw['print_error']
         monitor._display_print_error = error if type(error) is int else None
+    if not fresh:
+        monitor._feeding_slot = None
     if not raw or not fresh:
         return False
     explicit = raw.get('gcode_state')
     if isinstance(explicit, str) and explicit:
         monitor._live_mqtt_state = explicit
+    if getattr(monitor, '_live_mqtt_state', None) not in ('RUNNING', 'PAUSE'):
+        monitor._feeding_slot = None
+    elif 'ams' in raw and 'tray_now' in _mapping(raw['ams']):
+        from core.printer_display_facts import feeding_slot
+        monitor._feeding_slot = feeding_slot(raw['ams']['tray_now'], h3c=getattr(monitor, '_identified_h3c', False))
     return True
 
 

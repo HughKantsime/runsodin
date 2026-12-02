@@ -54,6 +54,21 @@ def may_read(actor, resource):
         for scope in ('admin', 'agent:read', 'agent:write', f'read:{resource}'))
 
 
+def feeding_slot(tray, *, h3c=False):
+    """Map Bambu tray_now to an ODIN slot, including single-tray AMS HT units."""
+    if isinstance(tray, str) and tray.isdecimal():
+        tray = int(tray) if len(tray) < 5 else None
+    if type(tray) is not int:
+        return None
+    if h3c:
+        return tray + 1 if 0 <= tray < 9 else None
+    if 0 <= tray < 16:
+        return tray + 1
+    if 128 <= tray <= 135:
+        return tray - 128 + 17
+    return None
+
+
 def observe(monitor, packet, *, retained=False):
     """Merge individual observations, so partial reports cannot refresh old facts."""
     if retained:
@@ -65,14 +80,7 @@ def observe(monitor, packet, *, retained=False):
     ams = packet.get('ams')
     if isinstance(ams, dict):
         if 'tray_now' in ams:
-            tray = ams['tray_now']
-            if isinstance(tray, str) and tray.isdecimal():
-                tray = int(tray) if len(tray) < 5 else None
-            # 254/255 are external/no AMS; HT uses hardware ids 128..135.
-            slot = (tray + 1 if 0 <= tray < 16 else tray - 128 + 17 if 128 <= tray <= 135 else None) if type(tray) is int else None
-            if getattr(monitor, '_identified_h3c', False) and slot is not None and slot > 9:
-                slot = None
-            put('feeding_slot', slot)
+            put('feeding_slot', feeding_slot(ams['tray_now'], h3c=getattr(monitor, '_identified_h3c', False)))
         if 'ams' in ams:
             from modules.printers.telemetry.bambu.ams_evidence import parse_raw_ams_facts
             try:

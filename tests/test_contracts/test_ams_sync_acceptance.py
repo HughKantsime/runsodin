@@ -40,6 +40,8 @@ def test_matching_rfid_zero_remaining_updates_existing_spool(sync_client, review
     assert response.status_code==200 and calls==['acquire']
     assert response.json()['slots'][0]['matched']=='rfid'
     assert review_db.execute(text('SELECT remaining_weight_g FROM spools WHERE id=199')).scalar_one()==0
+    assert review_db.execute(text("SELECT kind,printer_id,grams FROM spool_weight_readings WHERE spool_id=199")).all() == [
+        ('ams', 199, 0)]
 
 
 def test_matching_foreign_rfid_never_moves_or_reveals_foreign_spool(sync_client, review_db):

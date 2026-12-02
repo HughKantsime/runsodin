@@ -682,6 +682,16 @@ class PrinterMonitor:
             # Record runout before the pause so both lanes agree on its cause.
             if self._state.get('stg_cur') == 6:
                 for_printer(self.printer_id, 'runout')
+                slot = getattr(self, '_feeding_slot', None)
+                if slot is not None:
+                    try:
+                        from core.spool_weight_history import record_bound_runout
+                        with get_db() as conn:
+                            record_bound_runout(conn, self.printer_id, slot)
+                            conn.commit()
+                    except Exception:
+                        log.warning("Could not record spool runout for printer %s, slot %s", self.printer_id, slot,
+                                    exc_info=True)
             for_printer(self.printer_id, 'paused', code=str(code).upper() if code else None,
                         context={'before_printing': not self._state.get('layer_num', 0),
                                  'hms_codes': [error['code'] for error in errors],

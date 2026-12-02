@@ -1,0 +1,199 @@
+"""Spool history across bootstrap, monitor events, and hardware retirement."""
+from contextlib import contextmanager
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+
+from core import job_timeline
+from core.db_utils import _ConnectionAdapter
+from core.filament_ledger import record_ams_measurement
+from core.print_attempts import sqlalchemy_runner
+from core.schema import bootstrap_database
+from core.schema.migrator import MigrationError
+from modules.printers.monitors import live_state, mqtt_printer
+from modules.system.postgres_backup_service import canonical_tables
+from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
+
+MIGRATION = 'python:071-spool-weight-readings'
+both = pytest.mark.parametrize('native_engine', [
+    'sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+
+
+def seed(conn):
+    conn.exec_driver_sql("INSERT INTO printers(id,name) VALUES(701,'Printer 1'),(702,'Printer 2')")
+    conn.exec_driver_sql("INSERT INTO filament_library(id,brand,name,material) VALUES(701,'Brand','PLA','PLA')")
+    conn.exec_driver_sql("INSERT INTO spools(id,filament_id,remaining_weight_g) VALUES(701,701,900),(702,701,600)")
+
+
+def readings(conn):
+    return conn.exec_driver_sql('SELECT spool_id,kind,printer_id,grams FROM spool_weight_readings ORDER BY id').all()
+
+
+@both
+def test_fresh_upgrade_repeat_and_adoption(native_engine):
+    fresh = bootstrap_database(native_engine)
+    assert MIGRATION in fresh['applied']
+    assert 'spool_weight_readings' in canonical_tables()
+    with native_engine.begin() as c:
+        seed(c)
+        c.exec_driver_sql('DROP TABLE spool_weight_readings')
+        c.execute(text('DELETE FROM odin_schema_migrations WHERE migration_id=:id'), {'id': MIGRATION})
+
+    upgraded = bootstrap_database(native_engine)
+    assert upgraded['applied'] == [MIGRATION]
+    assert upgraded['schema_fingerprint'] == fresh['schema_fingerprint']
+    with native_engine.begin() as c:
+        assert readings(c) == []
+        record_ams_measurement(sqlalchemy_runner(c), 701, 750, 701)
+    assert bootstrap_database(native_engine)['applied'] == []
+    with native_engine.begin() as c:
+        c.exec_driver_sql('DROP TABLE odin_schema_migrations')
+    adopted = bootstrap_database(native_engine)
+    assert MIGRATION in adopted['applied']
+    assert adopted['schema_fingerprint'] == fresh['schema_fingerprint']
+    with native_engine.connect() as c:
+        assert readings(c) == [(701, 'ams', 701, 750)]
+
+
+@both
+def test_adoption_refuses_incomplete_shape(native_engine):
+    bootstrap_database(native_engine)
+    with native_engine.begin() as c:
+        c.exec_driver_sql('DROP TABLE spool_weight_readings')
+        c.exec_driver_sql('CREATE TABLE spool_weight_readings(id INTEGER PRIMARY KEY)')
+        c.execute(text('DELETE FROM odin_schema_migrations WHERE migration_id=:id'), {'id': MIGRATION})
+    with pytest.raises(MigrationError):
+        bootstrap_database(native_engine)
+    with native_engine.connect() as c:
+        assert not c.execute(text('SELECT 1 FROM odin_schema_migrations WHERE migration_id=:id'),
+                             {'id': MIGRATION}).first()
+
+
+@both
+def test_changed_measurements_and_retirement(native_engine):
+    bootstrap_database(native_engine)
+    with native_engine.begin() as c:
+        if c.dialect.name == 'sqlite':
+            c.exec_driver_sql('PRAGMA foreign_keys=ON')
+        seed(c)
+        for printer, value in [(701, 12.34), (701, 12.34), (702, 12.34), (701, 12.34), (701, 0)]:
+            record_ams_measurement(sqlalchemy_runner(c), 701, value, printer)
+            balance = c.exec_driver_sql('SELECT remaining_weight_g,remaining_measured_g,remaining_measured_printer_id,'
+                                        'remaining_measured_at FROM spools WHERE id=701').one()
+            assert balance[:3] == (value, value, printer)
+            assert balance[3] is not None
+        expected = [(701, 'ams', 701, pytest.approx(12.34)), (701, 'ams', 702, pytest.approx(12.34)),
+                    (701, 'ams', 701, 0)]
+        assert readings(c) == expected
+        assert c.exec_driver_sql('SELECT recorded_at FROM spool_weight_readings ORDER BY id DESC LIMIT 1').scalar() == balance[3]
+        with pytest.raises(IntegrityError), c.begin_nested():
+            c.exec_driver_sql("INSERT INTO spool_weight_readings(spool_id,kind,recorded_at) VALUES(701,'manual',CURRENT_TIMESTAMP)")
+        c.exec_driver_sql('DELETE FROM printers WHERE id=701')
+        assert readings(c) == expected
+        c.exec_driver_sql('DELETE FROM spools WHERE id=701')
+        assert readings(c) == []
+
+
+@both
+def test_cap_keeps_newest_per_spool(native_engine):
+    bootstrap_database(native_engine)
+    with native_engine.begin() as c:
+        seed(c)
+        run = sqlalchemy_runner(c)
+        record_ams_measurement(run, 702, 50, 701)
+        for grams in range(501):
+            record_ams_measurement(run, 701, grams, 701)
+        assert readings(c) == [(702, 'ams', 701, 50)] + [(701, 'ams', 701, g) for g in range(1, 501)]
+
+
+@both
+def test_bambu_runout_requires_bound_feeding_slot_and_preserves_pause(native_engine, monkeypatch, caplog):
+    bootstrap_database(native_engine)
+    with native_engine.begin() as c:
+        seed(c)
+        c.exec_driver_sql('INSERT INTO filament_slots(printer_id,slot_number,assigned_spool_id) VALUES(701,1,702),(701,17,701)')
+        record_ams_measurement(sqlalchemy_runner(c), 701, 25, 701)
+
+    @contextmanager
+    def database():
+        raw = native_engine.raw_connection()
+        try:
+            yield _ConnectionAdapter(raw, native_engine.dialect.name == 'postgresql')
+        finally:
+            raw.close()
+
+    events = []
+    monkeypatch.setattr(mqtt_printer, 'get_db', database)
+    monkeypatch.setattr(job_timeline, 'for_printer', lambda pid, kind, **kw: events.append(kind))
+    monitor = object.__new__(mqtt_printer.PrinterMonitor)
+    monitor.printer_id, monitor.name, monitor._current_job_id = 701, 'Test printer', 77
+    monitor._state = {'stg_cur': 6}
+
+    def pause(ams, *, retained=False):
+        live_state.stage_mqtt(monitor, SimpleNamespace(mqtt_retained=retained), {'gcode_state': 'PAUSE', 'ams': ams})
+        monitor._on_state_change('RUNNING', 'PAUSE')
+        assert events[-2:] == ['runout', 'paused']
+
+    live_state.stage_mqtt(monitor, SimpleNamespace(), {'gcode_state': 'RUNNING', 'ams': {'tray_now': '128'}})
+    pause({})  # The runout packet may omit the tray that was reported during the print.
+    live_state.stage_mqtt(monitor, SimpleNamespace(), {'gcode_state': 'FINISH'})
+    pause({})  # A later print cannot inherit the previous print's tray.
+    pause({'tray_now': '1'})  # No binding at slot 2.
+    pause({'tray_now': '255'})
+    pause({'tray_now': '0'}, retained=True)
+    with native_engine.begin() as c:
+        c.execute(text('UPDATE filament_slots SET tray_observation=:state WHERE slot_number=1'),
+                  {'state': '{"pending":true}'})
+    pause({'tray_now': '0'})  # The operator has an unresolved tray change.
+    with native_engine.begin() as c:
+        c.exec_driver_sql('UPDATE filament_slots SET tray_observation=NULL WHERE slot_number=1')
+        assert c.exec_driver_sql('SELECT remaining_weight_g,remaining_measured_g FROM spools WHERE id=701').one() == (25, 25)
+        record_ams_measurement(sqlalchemy_runner(c), 701, 25, 701)
+        assert readings(c) == [(701, 'ams', 701, 25), (701, 'runout', 701, None)]
+        c.exec_driver_sql("CREATE UNIQUE INDEX reject_test_runout ON spool_weight_readings(kind) WHERE kind='runout'")
+    pause({'tray_now': '0'})  # A real constraint violation on the second runout.
+    assert any('runout' in r.getMessage().lower() for r in caplog.records if r.levelname in ('ERROR', 'WARNING'))
+    with native_engine.connect() as c:
+        assert readings(c) == [(701, 'ams', 701, 25), (701, 'runout', 701, None)]
+
+
+@both
+def test_failed_history_insert_rolls_back_measurement(native_engine):
+    bootstrap_database(native_engine)
+    with native_engine.begin() as c:
+        seed(c)
+        record_ams_measurement(sqlalchemy_runner(c), 701, 60, 701)
+        c.exec_driver_sql('CREATE UNIQUE INDEX refuse_test_reading ON spool_weight_readings(spool_id)')
+        columns = ('SELECT remaining_weight_g,remaining_measured_g,remaining_measured_printer_id,'
+                   'remaining_measured_at FROM spools WHERE id=701')
+        before = c.exec_driver_sql(columns).one()
+    with pytest.raises(IntegrityError), native_engine.begin() as c:
+        record_ams_measurement(sqlalchemy_runner(c), 701, 40, 702)
+    with native_engine.connect() as c:
+        assert c.exec_driver_sql(columns).one() == before
+        assert readings(c) == [(701, 'ams', 701, 60)]
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite'], indirect=True)
+def test_backup_restore_retains_history(native_engine):
+    from modules.system.backup_service import (
+        apply_pending_restore, create_online_backup, finalize_pending_restore, stage_restore,
+    )
+
+    bootstrap_database(native_engine)
+    with native_engine.begin() as c:
+        seed(c)
+        record_ams_measurement(sqlalchemy_runner(c), 701, 85, 701)
+    url = str(native_engine.url)
+    archive, _ = create_online_backup(url)
+    with native_engine.begin() as c:
+        record_ams_measurement(sqlalchemy_runner(c), 701, 20, 701)
+    native_engine.dispose()
+    stage_restore(archive, url)
+    apply_pending_restore(url, pid_file=None)
+    assert bootstrap_database(native_engine)['applied'] == []
+    assert finalize_pending_restore(url, pid_file=None)['status'] == 'restored'
+    with native_engine.connect() as c:
+        assert readings(c) == [(701, 'ams', 701, 85)]
