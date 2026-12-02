@@ -11,6 +11,7 @@ from modules.notifications import alert_policy
 
 log = logging.getLogger(__name__)
 _CLAIM_WINDOWS = {'-5 minutes': '-5 minutes', '-24 hours': '-24 hours'}
+WEBHOOK_CLAIM_PREFIX = 'alert_webhook_claim:'
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,20 @@ class SendClaim:
                     "AND alert_key=:alert_key AND claimed_at=:claimed_at"), vars(self))
         except Exception:
             log.warning("Could not release failed %s alert claim for user %s", self.channel, self.user_id)
+
+
+@dataclass(frozen=True)
+class WebhookClaim:
+    config_key: str
+    claimed_at: object
+
+    def release(self, engine):
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(
+                    "DELETE FROM system_config WHERE key=:config_key AND updated_at=:claimed_at"), vars(self))
+        except Exception:
+            log.warning("Could not release failed webhook alert claim")
 
 
 def claim_recipients(db, in_app_users, email_users, push_users, *,
@@ -57,6 +72,32 @@ def claim_recipients(db, in_app_users, email_users, push_users, *,
     return claims
 
 
+def claim_webhook(db, *, alert_type, org_id, printer_id, job_id, spool_id, title, message, metadata=None):
+    """Claim one shared webhook send (or deferred webhook digest entry) in the caller's transaction."""
+    identity, window = alert_policy.external_claim_spec(
+        alert_type, org_id=org_id, printer_id=printer_id, job_id=job_id,
+        spool_id=spool_id, title=title, message=message, metadata=metadata)
+    offset = _CLAIM_WINDOWS[window]
+    key = WEBHOOK_CLAIM_PREFIX + hashlib.sha256(
+        json.dumps(['webhook', *identity], separators=(',', ':')).encode()).hexdigest()
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- only dialect clock expressions from an allowlisted window are interpolated; all alert data is bound.
+    statement = text(f"""
+        INSERT INTO system_config (key, value, updated_at)
+        VALUES (:key, 'true', {sql.now()})
+        ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+        WHERE system_config.updated_at IS NULL OR system_config.updated_at < {sql.now_offset(offset)}
+        RETURNING updated_at
+    """)
+    stamp = db.execute(statement, {'key': key}).scalar_one_or_none()
+    return WebhookClaim(key, stamp) if stamp is not None else None
+
+
 def purge(db):
-    return db.execute(text(
+    removed = db.execute(text(
         f"DELETE FROM alert_send_claims WHERE claimed_at < {sql.now_offset('-24 hours')}")).rowcount
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- only dialect clock expressions from a fixed literal window are interpolated; prefix is bound.
+    removed += db.execute(text(
+        f"DELETE FROM system_config WHERE key LIKE :prefix "
+        f"AND (updated_at IS NULL OR updated_at < {sql.now_offset('-24 hours')})"),
+        {'prefix': WEBHOOK_CLAIM_PREFIX + '%'}).rowcount
+    return removed

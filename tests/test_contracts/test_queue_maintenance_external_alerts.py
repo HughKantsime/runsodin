@@ -255,3 +255,242 @@ def test_different_reason_or_printer_and_maintenance_task_not_blocked(review_db,
         printer_id=9, metadata={'kind': 'maintenance_task', 'stage': 'overdue', 'task_id': 1},
         target_user_ids=[1])
     assert [email.call_count, push.call_count] == [8, 8]
+
+
+def _enable_org_webhook(db, monkeypatch):
+    from core.registry import registry
+    from modules.organizations.services import OrgSettingsService
+
+    db.execute(text("UPDATE groups SET settings_json=:settings WHERE id=1"),
+               {'settings': '{"webhook_url":"https://org.example.test/hook"}'})
+    db.commit()
+    monkeypatch.setattr(registry, '_providers', registry.providers | {'OrgSettingsProvider': OrgSettingsService()})
+    webhook = Mock(return_value=True)
+    monkeypatch.setattr(alert_dispatcher, '_send_org_webhook', webhook)
+    return webhook
+
+
+@both_databases
+@pytest.mark.parametrize('kind', ['queue_skipped', 'queue_failed_start', 'maintenance_overdue'])
+def test_quiet_hours_in_app_off_email_on_dedupes_deferred_for_24h(native_engine, monkeypatch, kind):
+    monkeypatch.setattr(db_compat, 'IS_SQLITE', native_engine.dialect.name == 'sqlite')
+    email, push = _patch_delivery(monkeypatch, native_engine)
+    monkeypatch.setattr(alert_dispatcher, 'should_suppress_notification', lambda **_: True)
+    with review_session(native_engine) as db:
+        _set_prefs(db, 1, kind, in_app=False, email=True, push=False)
+
+        for _ in range(3):
+            _dispatch_case(db, kind)
+
+        assert [email.call_count, push.call_count] == [0, 0]
+        assert db.scalar(text('SELECT count(*) FROM alerts')) == 0
+        assert db.scalar(text(
+            "SELECT count(*) FROM quiet_hours_deferred_deliveries WHERE user_id=1 AND channel='email'"
+        )) == 1
+        assert db.scalars(text('SELECT channel FROM alert_send_claims')).all() == ['email']
+
+        # Still inside 24 h: no additional deferred entry.
+        db.execute(text(f"UPDATE alert_send_claims SET claimed_at={db_compat.sql.now_offset('-23 hours')}"))
+        db.commit()
+        _dispatch_case(db, kind)
+        assert db.scalar(text(
+            "SELECT count(*) FROM quiet_hours_deferred_deliveries WHERE user_id=1 AND channel='email'"
+        )) == 1
+
+        # After 24 h: a new deferred entry is allowed.
+        db.execute(text(f"UPDATE alert_send_claims SET claimed_at={db_compat.sql.now_offset('-25 hours')}"))
+        db.commit()
+        _dispatch_case(db, kind)
+        assert db.scalar(text(
+            "SELECT count(*) FROM quiet_hours_deferred_deliveries WHERE user_id=1 AND channel='email'"
+        )) == 2
+        assert [email.call_count, push.call_count] == [0, 0]
+
+
+@both_databases
+@pytest.mark.parametrize('kind', ['queue_skipped', 'queue_failed_start'])
+def test_shared_webhook_no_in_app_history_queue_24h_window(native_engine, monkeypatch, kind):
+    monkeypatch.setattr(db_compat, 'IS_SQLITE', native_engine.dialect.name == 'sqlite')
+    email, push = _patch_delivery(monkeypatch, native_engine)
+    with review_session(native_engine) as db:
+        webhook = _enable_org_webhook(db, monkeypatch)
+        db.execute(text(
+            "INSERT INTO jobs (id,model_id,item_name,status,submitted_by,charged_to_user_id,charged_to_org_id) "
+            "VALUES (15,12,'Second Gear','submitted',1,1,1)"
+        ))
+        db.commit()
+        _set_prefs(db, 1, kind, in_app=False, email=False, push=False)
+        assert db.scalar(text('SELECT count(*) FROM alerts')) == 0
+
+        # Three scheduler cycles for the same job and reason -> one webhook call.
+        for _ in range(3):
+            _dispatch_case(db, kind, job_id=13, reason='no_fit')
+        assert webhook.call_count == 1
+        assert [email.call_count, push.call_count] == [0, 0]
+
+        # Different job -> its own call.
+        _dispatch_case(db, kind, job_id=15, reason='no_fit')
+        assert webhook.call_count == 2
+
+        # Different reason on the same job -> its own call.
+        _dispatch_case(db, kind, job_id=13, reason='material_mismatch')
+        assert webhook.call_count == 3
+
+        # Still inside 24 h on original job/reason -> blocked.
+        db.execute(text(
+            f"UPDATE system_config SET updated_at={db_compat.sql.now_offset('-23 hours')} "
+            "WHERE key LIKE 'alert_webhook_claim:%'"
+        ))
+        db.commit()
+        _dispatch_case(db, kind, job_id=13, reason='no_fit')
+        assert webhook.call_count == 3
+
+        # After 24 h -> allowed again.
+        db.execute(text(
+            f"UPDATE system_config SET updated_at={db_compat.sql.now_offset('-25 hours')} "
+            "WHERE key LIKE 'alert_webhook_claim:%'"
+        ))
+        db.commit()
+        _dispatch_case(db, kind, job_id=13, reason='no_fit')
+        assert webhook.call_count == 4
+
+
+@both_databases
+def test_shared_webhook_no_in_app_history_maintenance_overdue_24h_window(native_engine, monkeypatch):
+    monkeypatch.setattr(db_compat, 'IS_SQLITE', native_engine.dialect.name == 'sqlite')
+    email, push = _patch_delivery(monkeypatch, native_engine)
+    with review_session(native_engine) as db:
+        webhook = _enable_org_webhook(db, monkeypatch)
+        _set_prefs(db, 1, 'maintenance_overdue', in_app=False, email=False, push=False)
+        assert db.scalar(text('SELECT count(*) FROM alerts')) == 0
+
+        # Three cycles for the same printer -> one webhook call.
+        for _ in range(3):
+            _dispatch_case(db, 'maintenance_overdue', printer_id=9)
+        assert webhook.call_count == 1
+        assert [email.call_count, push.call_count] == [0, 0]
+
+        # Different printer -> its own call.
+        _dispatch_case(db, 'maintenance_overdue', printer_id=10)
+        assert webhook.call_count == 2
+
+        # Still inside 24 h -> blocked.
+        db.execute(text(
+            f"UPDATE system_config SET updated_at={db_compat.sql.now_offset('-23 hours')} "
+            "WHERE key LIKE 'alert_webhook_claim:%'"
+        ))
+        db.commit()
+        _dispatch_case(db, 'maintenance_overdue', printer_id=9)
+        assert webhook.call_count == 2
+
+        # After 24 h -> allowed again.
+        db.execute(text(
+            f"UPDATE system_config SET updated_at={db_compat.sql.now_offset('-25 hours')} "
+            "WHERE key LIKE 'alert_webhook_claim:%'"
+        ))
+        db.commit()
+        _dispatch_case(db, 'maintenance_overdue', printer_id=9)
+        assert webhook.call_count == 3
+
+
+@both_databases
+def test_other_alert_types_on_webhook_unchanged(native_engine, monkeypatch):
+    monkeypatch.setattr(db_compat, 'IS_SQLITE', native_engine.dialect.name == 'sqlite')
+    _patch_delivery(monkeypatch, native_engine)
+    with review_session(native_engine) as db:
+        webhook = _enable_org_webhook(db, monkeypatch)
+        _set_prefs(db, 1, 'print_failed', in_app=False, email=False, push=False)
+
+        for _ in range(3):
+            alert_dispatcher.dispatch_alert(
+                db, AlertType.PRINT_FAILED, AlertSeverity.CRITICAL,
+                'Print Failed', 'Extruder jam', printer_id=9, job_id=13, target_user_ids=[1])
+
+        assert webhook.call_count == 3
+        assert db.scalar(text(
+            "SELECT count(*) FROM system_config WHERE key LIKE 'alert_webhook_claim:%'"
+        )) == 0
+
+
+@both_databases
+@pytest.mark.parametrize('kind', ['queue_skipped', 'maintenance_overdue'])
+def test_quiet_hours_shared_webhook_deferred_once_per_24h(native_engine, monkeypatch, kind):
+    monkeypatch.setattr(db_compat, 'IS_SQLITE', native_engine.dialect.name == 'sqlite')
+    _patch_delivery(monkeypatch, native_engine)
+    monkeypatch.setattr(alert_dispatcher, 'should_suppress_notification', lambda **_: True)
+    with review_session(native_engine) as db:
+        webhook = _enable_org_webhook(db, monkeypatch)
+        _set_prefs(db, 1, kind, in_app=False, email=False, push=False)
+
+        for _ in range(3):
+            _dispatch_case(db, kind)
+
+        webhook.assert_not_called()
+        assert db.scalar(text(
+            "SELECT count(*) FROM quiet_hours_deferred_deliveries WHERE channel='webhook'"
+        )) == 1
+
+        db.execute(text(
+            f"UPDATE system_config SET updated_at={db_compat.sql.now_offset('-25 hours')} "
+            "WHERE key LIKE 'alert_webhook_claim:%'"
+        ))
+        db.commit()
+        _dispatch_case(db, kind)
+        assert db.scalar(text(
+            "SELECT count(*) FROM quiet_hours_deferred_deliveries WHERE channel='webhook'"
+        )) == 2
+
+
+def test_webhook_claim_released_when_unconfigured_and_purged_after_24h(review_db, monkeypatch):
+    from modules.notifications import send_claims
+    _patch_delivery(monkeypatch, review_db.get_bind())
+    _set_prefs(review_db, 1, 'queue_skipped', in_app=False, email=False, push=False)
+
+    # No org webhook configured yet: claim is released so configuring one later still sends.
+    _dispatch_case(review_db, 'queue_skipped', job_id=13, reason='no_fit')
+    assert review_db.scalar(text(
+        "SELECT count(*) FROM system_config WHERE key LIKE 'alert_webhook_claim:%'"
+    )) == 0
+
+    webhook = _enable_org_webhook(review_db, monkeypatch)
+    _dispatch_case(review_db, 'queue_skipped', job_id=13, reason='no_fit')
+    assert webhook.call_count == 1
+    assert review_db.scalar(text(
+        "SELECT count(*) FROM system_config WHERE key LIKE 'alert_webhook_claim:%'"
+    )) == 1
+
+    # Fresh claim is kept by purge; expired claim is removed.
+    assert send_claims.purge(review_db) == 0
+    review_db.execute(text(
+        f"UPDATE system_config SET updated_at={db_compat.sql.now_offset('-25 hours')} "
+        "WHERE key LIKE 'alert_webhook_claim:%'"
+    ))
+    review_db.commit()
+    assert send_claims.purge(review_db) == 1
+    assert review_db.scalar(text(
+        "SELECT count(*) FROM system_config WHERE key LIKE 'alert_webhook_claim:%'"
+    )) == 0
+
+
+def test_maintenance_task_webhook_not_collapsed_per_printer(review_db, monkeypatch):
+    _patch_delivery(monkeypatch, review_db.get_bind())
+    webhook = _enable_org_webhook(review_db, monkeypatch)
+    _set_prefs(review_db, 1, 'maintenance_overdue', in_app=False, email=False, push=False)
+
+    alert_dispatcher.dispatch_alert(
+        review_db, AlertType.MAINTENANCE_OVERDUE, AlertSeverity.INFO,
+        'Maintenance due soon: P1S-09', 'Task A due soon',
+        printer_id=9, metadata={'kind': 'maintenance_task', 'stage': 'due_soon', 'task_id': 1},
+        target_user_ids=[1])
+    alert_dispatcher.dispatch_alert(
+        review_db, AlertType.MAINTENANCE_OVERDUE, AlertSeverity.CRITICAL,
+        'Maintenance overdue: P1S-09', 'Task A overdue',
+        printer_id=9, metadata={'kind': 'maintenance_task', 'stage': 'overdue', 'task_id': 1},
+        target_user_ids=[1])
+
+    assert webhook.call_count == 2
+    assert review_db.scalar(text(
+        "SELECT count(*) FROM system_config WHERE key LIKE 'alert_webhook_claim:%'"
+    )) == 0
+
+

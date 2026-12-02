@@ -163,7 +163,7 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
     """
     from core.license_manager import get_license
     if not get_license().has_feature("webhooks"):
-        return
+        return False
     try:
         with get_db() as conn:
             cur = conn.cursor()
@@ -171,13 +171,14 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
             webhooks = cur.fetchall()
     except Exception as e:
         log.error(f"Failed to read webhooks: {e}")
-        return
+        return False
 
     from core.controlled_events import external_copy
     title, message = external_copy(title, message, printer_id=printer_id, job_id=job_id)
     severity_colors = {"critical": 0xef4444, "error": 0xe74c3c, "warning": 0xf59e0b, "info": 0x3b82f6}
     severity_emoji = {"critical": "\U0001f534", "error": "\U0001f534", "warning": "\U0001f7e1", "info": "\U0001f535"}
 
+    sent = False
     for webhook_id, raw_url, wtype, alert_types_json in webhooks:
         if not selects_event(alert_types_json, alert_type):
             continue
@@ -279,6 +280,8 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
                 log.error(f"Webhook dispatch failed ({wtype}): {redact_urls(e)}")
 
         threading.Thread(target=_send, daemon=True).start()
+        sent = True
+    return sent
 
 
 def send_email(user_id: int, alert_type: str, title: str, message: str,

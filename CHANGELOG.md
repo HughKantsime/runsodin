@@ -26,6 +26,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Queue and maintenance alerts no longer repeat in the quiet-hours digest or on a webhook every time the scheduler runs.
 - An Elegoo Centauri Carbon 2 print started outside ODIN now shows its file name instead of 'Unknown' once the printer reports it.
 - A new Bambu tag with an unknown colour name can now find a sealed roll by its exact colour value.
 - A restore check that runs out of time no longer leaves working folders behind in the temp folder.
