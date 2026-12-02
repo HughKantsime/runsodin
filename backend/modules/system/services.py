@@ -8,7 +8,7 @@ def check_for_scheduled_update(db, started):
 
 
 def remove_deleted_printer_target(db, printer_id):
-    """A replacement printer can reuse the deleted printer's numeric ID on SQLite."""
+    """Remove the retired printer from tasks that target specific printers."""
     from .models import MaintenanceTask
 
     tasks = (db.query(MaintenanceTask).filter_by(applies_to="printers")
