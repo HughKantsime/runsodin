@@ -386,3 +386,6 @@ def test_upgrade_from_069_preserves_existing_references(native_engine, monkeypat
         c.exec_driver_sql('DELETE FROM printers WHERE id=201')
         assert c.exec_driver_sql('SELECT printer_id,printer_name FROM print_jobs').one() == (201, 'First workshop')
         assert c.exec_driver_sql('SELECT last_applied_printer_id FROM printer_profiles').one() == (None,)
+    # A restart with retained history whose printer row is gone must validate and change nothing.
+    third = bootstrap_database(native_engine)
+    assert third['applied'] == [] and third['schema_fingerprint'] == first['schema_fingerprint']
