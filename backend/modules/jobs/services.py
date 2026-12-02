@@ -15,6 +15,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.exc import IntegrityError
 
 from core.log_redaction import redact_text
+from core.rbac import require_action
 from modules.jobs.education_order import education_order, waiting_rows, ordered_waiting, head_refusal
 from modules.jobs.pinning import clear_pins_for_deleted_printer
 from modules.jobs.state_machine import Expr, TransitionError, transition_job, transition_result
@@ -103,6 +104,9 @@ def viewer_approval_required(db, user):
     return True
 
 
+require_scheduler_run = require_action("jobs.create", scope="write:jobs")
+
+
 def assign_quick_print(db, job_id, current_user):
     """Run normal queue assignment after admission commits and report this job's outcome."""
     from core.base import JobStatus
@@ -110,6 +114,13 @@ def assign_quick_print(db, job_id, current_user):
     from core.printer_display_facts import may_read
     from modules.jobs.list_query import visible_jobs_query
     from modules.jobs.scheduler import run_scheduler
+
+    try:
+        require_scheduler_run(None, current_user, db)
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+        return {"status": "pending", "waiting_reason": "Waiting for the next scheduler run.", "also_scheduled": 0}
 
     unavailable = "The scheduler could not run just now."
     try:

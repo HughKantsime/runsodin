@@ -6,6 +6,7 @@ frontend cert tests replay against the real Jobs page, permissions module and AP
 """
 import json
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from fastapi import FastAPI
@@ -296,10 +297,37 @@ def test_F04_4_6_02_viewer_upload_submit_for_approval_path_creates_submitted_job
     direct = client.post("/jobs", headers=as_user("student"), json={"item_name": "Viewer queue check"})
     assert direct.status_code == 201
     assert queued.json()["status"] == direct.json()["status"] == _status(review_db, queued.json()["job_id"]) == "pending"
-    quick = client.post("/models/77/schedule", headers=as_user("student"), json={"quick_print": True})
+
+
+@pytest.mark.parametrize("actor", ["student", "operator1"], ids=["viewer", "operator"])
+def test_quick_print_runs_only_with_scheduler_permission(cert, review_db, monkeypatch, actor):
+    from modules.models_library.routes import models_crud
+    client, as_user, _ = cert
+    client.app.include_router(models_crud.router)
+    _set_approval(review_db, False)
+    review_db.execute(text("INSERT INTO models(id,name,build_time_hours,org_id) VALUES(77,'Synthetic model',1.0,1)"))
+    review_db.commit()
+    older = client.post("/jobs", headers=as_user("operator1"), json={"item_name": "Earlier job"})
+    assert older.status_code == 201
+    assignments = text("SELECT id, status, printer_id, scheduled_start, scheduled_end FROM jobs ORDER BY id")
+    before = review_db.execute(assignments).all()
+    runs = review_db.execute(text("SELECT COUNT(*) FROM scheduler_runs")).scalar_one()
+    if actor == "student":
+        scheduler = Mock(return_value=None)
+        monkeypatch.setattr("modules.jobs.scheduler.run_scheduler", scheduler)
+    quick = client.post("/models/77/schedule", headers=as_user(actor), json={"quick_print": True})
     assert quick.status_code == 200, quick.text
-    assert quick.json()["status"] == _status(review_db, quick.json()["job_id"]) == "scheduled"
-    assert review_db.execute(text("SELECT COUNT(*) FROM scheduler_runs")).scalar_one() == 1
+    body = quick.json()
+    if actor == "operator1":
+        assert body["status"] == _status(review_db, body["job_id"]) == "scheduled"
+        assert review_db.execute(text("SELECT COUNT(*) FROM scheduler_runs")).scalar_one() == runs + 1
+        return
+    scheduler.assert_not_called()
+    assert body["status"] == _status(review_db, body["job_id"]) == "pending"
+    assert body["waiting_reason"] == "Waiting for the next scheduler run."
+    assert body["also_scheduled"] == 0
+    assert review_db.execute(text("SELECT COUNT(*) FROM scheduler_runs")).scalar_one() == runs
+    assert [row for row in review_db.execute(assignments) if row.id != body["job_id"]] == before
 
 
 # ---------------------------------------------------------------- F04-4.6-04 approve/reject + notification dispatch

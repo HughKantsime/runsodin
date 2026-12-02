@@ -367,6 +367,10 @@ def test_quick_print_assigns_older_job_first_and_preserves_existing_slot_without
 def test_quick_print_counts_only_other_jobs_the_caller_can_list(pipeline, token_client, role, org, can_list, expected):
     client, headers, db, uploaded = pipeline
     db.execute(text("UPDATE users SET role=:role, group_id=:org WHERE id=3"), {"role": role, "org": org})
+    if role == "viewer":
+        # Exercise viewer list visibility with an explicit grant to run the scheduler.
+        from core.models import SystemConfig
+        db.add(SystemConfig(key="rbac_permissions", value={"action_access": {"jobs.create": ["admin", "operator", "viewer"]}}))
     db.execute(text("INSERT INTO printers(id,name,api_type,is_active,org_id) VALUES(20,'Foreign','bambu',TRUE,2)"))
     db.execute(text("INSERT INTO jobs(id,item_name,status,quantity,hold,priority,charged_to_org_id,charged_to_user_id) "
                     "VALUES(80,'Local','pending',1,FALSE,3,1,1), (81,'Foreign','pending',1,FALSE,3,2,5), "
@@ -377,6 +381,7 @@ def test_quick_print_counts_only_other_jobs_the_caller_can_list(pipeline, token_
         headers = issue(["write:jobs"])
     response = client.post(f"/models/{uploaded['model_id']}/schedule", headers=headers, json={"quick_print": True})
     assert response.status_code == 200, response.text
+    assert db.execute(text("SELECT COUNT(*) FROM scheduler_runs")).scalar_one() == 1
     assert db.execute(text("SELECT COUNT(*) FROM jobs WHERE id IN (80,81,82) AND status='scheduled'")).scalar_one() == 3
     listed = client.get("/jobs", headers=headers)
     if can_list:

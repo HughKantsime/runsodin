@@ -1,6 +1,6 @@
 """O.D.I.N. — Scheduler & Timeline Routes"""
 
-from core.rbac import should_filter_org, require_action, require_page
+from core.rbac import should_filter_org, require_page
 
 # Domain: jobs
 # Depends on: core, printers, inventory, organizations
@@ -26,6 +26,7 @@ from modules.jobs.schemas import (
 )
 from modules.printers.schemas import PrinterSummary
 from modules.jobs.scheduler import Scheduler, SchedulerConfig, run_scheduler
+from modules.jobs.services import require_scheduler_run
 
 log = logging.getLogger("odin.api")
 
@@ -39,7 +40,7 @@ router = APIRouter()
 @router.post("/scheduler/run", response_model=ScheduleResult, tags=["Scheduler"])
 def run_scheduler_endpoint(
     config: Optional[SchedulerConfigSchema] = None,
-    current_user: dict = Depends(require_action("jobs.create", scope="write:jobs")), db: Session = Depends(get_db)
+    current_user: dict = Depends(require_scheduler_run), db: Session = Depends(get_db)
 ):
     """Run the scheduler to assign pending jobs to printers."""
     scheduler_config = None
