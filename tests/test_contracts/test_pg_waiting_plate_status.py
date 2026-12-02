@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from tests.test_contracts.test_cert_E_notif_postgres import pg_engine  # noqa: F401
 from tests.test_contracts.test_education_review_workflow import review_db  # noqa: F401
+from tests.test_contracts.test_plate_clear_ordering import assert_release_order
 
 STATUS_URL = '/api/integrations/home-assistant/status'
 CLEAR_URL = '/api/printers/9000/plate-cleared'
@@ -94,6 +95,26 @@ def test_plate_transition_ignores_a_job_in_a_valid_enum_state(plate_client, plat
     _finished(plate_db)
     assert transition_job(plate_db, 9001, 'pending', 'plate') is False
     assert plate_db.execute(text('SELECT status FROM jobs WHERE id=9001')).scalar_one() == 'completed'
+
+
+@pytest.mark.postgresql
+@pytest.mark.parametrize('plate_db', ['postgresql'], indirect=True)
+def test_postgres_release_order(plate_client, plate_db, monkeypatch):
+    from core.registry import registry
+    from modules.organizations.services import EducationPolicyService
+
+    monkeypatch.setitem(registry._providers, 'EducationPolicyProvider', EducationPolicyService())
+    # The canonical enum lacks the waiting label. Model a legacy text column
+    # for this test only; plate_db rolls back the DDL along with the releases.
+    plate_db.execute(text('ALTER TABLE jobs ALTER COLUMN status TYPE TEXT USING status::text'))
+    plate_db.execute(text("INSERT INTO printers(id,name) VALUES(199,'Ordering printer')"))
+
+    def release():
+        response = plate_client.post('/api/printers/199/plate-cleared')
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    assert_release_order(plate_db, release)
 
 
 @pytest.mark.parametrize('plate_db', ['sqlite'], indirect=True)
