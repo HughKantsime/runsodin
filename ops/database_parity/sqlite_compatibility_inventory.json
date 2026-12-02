@@ -1922,7 +1922,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 304,
+      "line": 309,
       "path": "backend/modules/notifications/channels.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
