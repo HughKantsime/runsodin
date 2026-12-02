@@ -2186,7 +2186,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 564,
+      "line": 633,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
