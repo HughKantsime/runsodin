@@ -2,6 +2,7 @@ import asyncio
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import text
@@ -412,3 +413,220 @@ def test_unconfirmed_end_is_idempotent(farm):
     assert db.execute(row).one() == (job_id, 'cancelled', None, ENDED_UNKNOWN)
     assert controls.get(db, f'restart_print:{job_id}') == record
     assert 9 not in job_events._active_print_jobs
+
+
+def test_delta_sequence_renames_unknown_row_once(farm, monkeypatch):
+    from modules.notifications import event_dispatcher
+    db, broker, worker = farm
+    broker.full['machine_status'].update(status=1, sub_status=0, progress=0)
+    broker.full['print_status'] = {'state': 'standby'}
+    thread = worker()
+    calls = []
+    real_learned = event_dispatcher.on_print_name_learned
+    def tracked(printer_id, physical_job_id, filename, replace=None):
+        calls.append((printer_id, physical_job_id, filename))
+        return real_learned(printer_id, physical_job_id, filename, replace=replace)
+    monkeypatch.setattr(event_dispatcher, 'on_print_name_learned', tracked)
+
+    thread.session.open()
+    broker.establish_push_baseline(thread.session)
+    assert db.execute(text('SELECT count(*) FROM print_jobs WHERE printer_id=9')).scalar_one() == 0
+
+    # Delta into printing with no filename -> running row starts as 'Unknown'.
+    thread.session.receive(thread.session.status_topic, json.dumps({
+        'id': 1, 'method': 6000, 'result': {
+            'machine_status': {'status': 2, 'sub_status': 2075, 'progress': 1},
+            'print_status': {'state': 'printing', 'uuid': 'late-1', 'total_layer': 200},
+        }}))
+    assert db.execute(text('SELECT job_name,status FROM print_jobs WHERE printer_id=9')).one() == ('Unknown', 'running')
+    assert calls == []
+
+    # Later delta supplies the real filename -> row renamed once.
+    thread.session.receive(thread.session.status_topic, json.dumps({
+        'id': 2, 'method': 6000, 'result': {
+            'machine_status': {'progress': 5},
+            'print_status': {'filename': 'benchy.gcode'},
+        }}))
+    assert db.execute(text('SELECT job_name,status FROM print_jobs WHERE printer_id=9')).one() == ('benchy.gcode', 'running')
+    assert calls == [(9, 'cc2_late-1', 'benchy.gcode')]
+
+    # Further deltas with the same or a different filename do not rename again.
+    thread.session.receive(thread.session.status_topic, json.dumps({
+        'id': 3, 'method': 6000, 'result': {
+            'machine_status': {'progress': 10},
+            'print_status': {'filename': 'benchy.gcode'},
+        }}))
+    thread.session.receive(thread.session.status_topic, json.dumps({
+        'id': 4, 'method': 6000, 'result': {
+            'machine_status': {'progress': 15},
+            'print_status': {'filename': 'renamed-again.gcode'},
+        }}))
+    assert db.execute(text('SELECT job_name,status FROM print_jobs WHERE printer_id=9')).one() == ('benchy.gcode', 'running')
+    assert calls == [(9, 'cc2_late-1', 'benchy.gcode')]
+
+
+@pytest.mark.parametrize('blank', ['', '   ', '\t'])
+def test_empty_or_whitespace_filename_at_start_behaves_like_missing(farm, blank):
+    db, broker, worker = farm
+    broker.full['print_status'].update(filename=blank, uuid='blank-1')
+    thread = worker()
+    thread.session.open()
+    broker.establish_push_baseline(thread.session)
+    assert db.execute(text('SELECT job_name,status FROM print_jobs WHERE printer_id=9')).one() == ('Unknown', 'running')
+
+    thread.session.receive(thread.session.status_topic, json.dumps({
+        'id': 1, 'method': 6000, 'result': {'print_status': {'filename': 'real-file.gcode'}}}))
+    assert db.execute(text('SELECT job_name,status FROM print_jobs WHERE printer_id=9')).one() == ('real-file.gcode', 'running')
+
+
+def test_name_present_at_start_makes_no_second_write(farm, monkeypatch):
+    from modules.notifications import event_dispatcher
+    db, broker, worker = farm
+    learned = Mock()
+    monkeypatch.setattr(event_dispatcher, 'on_print_name_learned', learned)
+    thread = worker()
+    thread.session.open()
+    broker.establish_push_baseline(thread.session)
+    thread.session.receive(thread.session.status_topic, json.dumps({
+        'id': 1, 'method': 6000, 'result': {'machine_status': {'progress': 50}}}))
+    assert db.execute(text('SELECT job_name,status FROM print_jobs WHERE printer_id=9')).one() == ('sample.gcode', 'running')
+    learned.assert_not_called()
+
+
+def test_different_uuid_mid_print_does_not_rename_earlier_row(farm):
+    from core.restart_questions import ENDED_UNKNOWN
+    db, broker, worker = farm
+    broker.full['print_status'].update(filename='', uuid='first-uuid')
+    thread = worker()
+    thread.session.open()
+    broker.establish_push_baseline(thread.session)
+    assert db.execute(text('SELECT job_id,job_name,status FROM print_jobs WHERE printer_id=9')).all() == [
+        ('cc2_first-uuid', 'Unknown', 'running')]
+
+    # A different uuid arrives mid-print with a filename: close first as Unknown, start second with its name.
+    thread.session.receive(thread.session.status_topic, json.dumps({
+        'id': 1, 'method': 6000, 'result': {
+            'print_status': {'uuid': 'second-uuid', 'filename': 'second.gcode'}}}))
+    rows = db.execute(
+        text('SELECT job_id,job_name,status,error_code FROM print_jobs WHERE printer_id=9 ORDER BY id')
+    ).all()
+    assert rows == [
+        ('cc2_first-uuid', 'Unknown', 'cancelled', ENDED_UNKNOWN),
+        ('cc2_second-uuid', 'second.gcode', 'running', None),
+    ]
+
+    # A third print starts without a filename after the second had one: must not inherit second's name,
+    # and learning its own name later renames only the third row.
+    thread.session.receive(thread.session.status_topic, json.dumps({
+        'id': 2, 'method': 6000, 'result': {
+            'print_status': {'uuid': 'third-uuid', 'filename': ''}}}))
+    thread.session.receive(thread.session.status_topic, json.dumps({
+        'id': 3, 'method': 6000, 'result': {
+            'print_status': {'filename': 'third.gcode'}}}))
+    rows = db.execute(
+        text('SELECT job_id,job_name,status FROM print_jobs WHERE printer_id=9 ORDER BY id')
+    ).all()
+    assert rows == [
+        ('cc2_first-uuid', 'Unknown', 'cancelled'),
+        ('cc2_second-uuid', 'second.gcode', 'cancelled'),
+        ('cc2_third-uuid', 'third.gcode', 'running'),
+    ]
+
+
+def test_new_uuid_can_replace_inherited_filename_once(farm, monkeypatch):
+    from modules.notifications import event_dispatcher
+    db, broker, worker = farm
+    learned = Mock(wraps=event_dispatcher.on_print_name_learned)
+    monkeypatch.setattr(event_dispatcher, 'on_print_name_learned', learned)
+    thread = worker()
+    thread.session.open()
+    broker.establish_push_baseline(thread.session)
+
+    def delta(sequence, **fields):
+        thread.session.receive(thread.session.status_topic, json.dumps({
+            'id': sequence, 'method': 6000, 'result': {'print_status': fields}}))
+
+    rows = text('SELECT job_id,job_name,filename,status FROM print_jobs WHERE printer_id=9 ORDER BY id')
+    previous = ('cc2_sample-job', 'sample.gcode', 'sample.gcode', 'cancelled')
+    delta(1, uuid='replacement')
+    delta(2, filename='sample.gcode')
+    assert db.execute(rows).all() == [previous, ('cc2_replacement', 'sample.gcode', 'sample.gcode', 'running')]
+    learned.assert_not_called()
+
+    delta(3, filename='new.gcode')
+    delta(4, filename='later.gcode')
+    assert db.execute(rows).all() == [previous, ('cc2_replacement', 'new.gcode', 'new.gcode', 'running')]
+    assert thread.filename == 'new.gcode'
+    learned.assert_called_once()
+
+
+def test_late_name_write_failure_warns_once_and_tracks_print(farm, monkeypatch, caplog):
+    from modules.notifications import event_dispatcher
+    _, broker, worker = farm
+    broker.full['print_status'].update(uuid='', filename='')
+    thread = worker()
+    thread.session.open()
+    broker.establish_push_baseline(thread.session)
+    learned = Mock(side_effect=RuntimeError('write failed'))
+    monkeypatch.setattr(event_dispatcher, 'on_print_name_learned', learned)
+    caplog.clear()
+
+    for sequence in (1, 2):
+        thread.session.receive(thread.session.status_topic, json.dumps({
+            'id': sequence, 'method': 6000, 'result': {
+                'print_status': {'uuid': 'late-id', 'filename': 'late.gcode'}}}))
+    assert (thread.previous, thread.job, thread.filename) == ('PRINTING', 'late-id', 'late.gcode')
+    learned.assert_called_once()
+    assert len([r for r in caplog.records if r.name == monitor.__name__ and r.levelname == 'WARNING']) == 1
+
+
+def test_completion_after_late_name_records_real_name(farm, monkeypatch):
+    from modules.notifications import event_dispatcher
+    db, broker, worker = farm
+    broker.full['machine_status'].update(status=1, sub_status=0, progress=0)
+    broker.full['print_status'] = {'state': 'standby'}
+    completed = []
+    real_complete = event_dispatcher.on_print_complete
+    def tracked_complete(printer_id, filename, duration_seconds=None, filament_used_g=None):
+        completed.append((printer_id, filename))
+        return real_complete(printer_id, filename, duration_seconds, filament_used_g)
+    monkeypatch.setattr(event_dispatcher, 'on_print_complete', tracked_complete)
+
+    thread = worker()
+    thread.session.open()
+    broker.establish_push_baseline(thread.session)
+    thread.session.receive(thread.session.status_topic, json.dumps({
+        'id': 1, 'method': 6000, 'result': {
+            'machine_status': {'status': 2, 'sub_status': 2075, 'progress': 1},
+            'print_status': {'state': 'printing', 'uuid': 'complete-1', 'print_duration': 10},
+        }}))
+    thread.session.receive(thread.session.status_topic, json.dumps({
+        'id': 2, 'method': 6000, 'result': {
+            'print_status': {'filename': 'gearbox.gcode'},
+        }}))
+    thread.session.receive(thread.session.status_topic, json.dumps({
+        'id': 3, 'method': 6000, 'result': {
+            'machine_status': {'status': 1, 'sub_status': 0, 'progress': 100},
+            'print_status': {'state': 'complete', 'print_duration': 600},
+        }}))
+
+    assert completed == [(9, 'gearbox.gcode')]
+    assert db.execute(
+        text('SELECT job_name,status FROM print_jobs WHERE printer_id=9')
+    ).one() == ('gearbox.gcode', 'completed')
+    assert db.execute(
+        text('SELECT item_name,status FROM jobs WHERE printer_id=9')
+    ).one() == ('gearbox', 'completed')
+
+
+def test_running_row_with_real_name_is_never_overwritten(farm):
+    from modules.notifications import job_events
+    db, broker, worker = farm
+    job_events.on_print_start(9, 'ODIN Dispatched Part', 120, physical_job_id='cc2_disp-1')
+    # Even if a late-name call arrives for that printer / physical job id, the real name stays intact.
+    assert job_events.on_print_name_learned(9, 'cc2_disp-1', 'late-from-printer.gcode') is False
+    assert job_events.on_print_name_learned(9, None, 'late-from-printer.gcode') is False
+    assert db.execute(
+        text('SELECT job_name,filename,status FROM print_jobs WHERE printer_id=9')
+    ).one() == ('ODIN Dispatched Part', 'ODIN Dispatched Part', 'running')
+
