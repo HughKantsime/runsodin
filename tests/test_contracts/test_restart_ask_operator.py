@@ -25,10 +25,11 @@ def case(creators, review_db, monkeypatch):
     from modules.orders.production import OrderFulfillmentService
     monkeypatch.setitem(registry._providers, 'OrderFulfillmentProvider', OrderFulfillmentService())
     engine = review_db.get_bind()
+    monitor_started_at = datetime.now(timezone.utc)
     with engine.begin() as db:
         db.execute(text("INSERT INTO jobs(id,item_name,printer_id,charged_to_org_id,status,hold) VALUES(238,'Retained start',9,1,'scheduled',1)"))
         db.execute(text("INSERT INTO printer_dispatch_claims(printer_id,job_id,physical_key,configuration_key,payload_sha256,token,owner_org_id,state) VALUES(9,238,:p,:c,:h,:t,1,'uncertain')"), {'p':'a'*64,'c':'b'*64,'h':'c'*64,'t':'d'*32})
-        db.execute(text("INSERT INTO print_jobs(id,printer_id,job_name,filename,status,started_at,progress_percent,current_layer,remaining_minutes) VALUES(241,9,'bracket','plate.gcode','running',:start,13,6,615)"), {'start': (datetime.now(timezone.utc)-timedelta(hours=2)).isoformat()})
+        db.execute(text("INSERT INTO print_jobs(id,printer_id,job_name,filename,status,started_at,progress_percent,current_layer,remaining_minutes) VALUES(241,9,'bracket','plate.gcode','running',:start,13,6,615)"), {'start': (monitor_started_at - timedelta(hours=2)).isoformat()})
         db.execute(text("UPDATE users SET role='operator' WHERE id=2"))
     @contextmanager
     def connect():
@@ -42,6 +43,8 @@ def case(creators, review_db, monkeypatch):
     monkeypatch.setattr(archive, 'get_db', connect)
     monkeypatch.setattr(event_dispatcher, 'increment_care_counters', lambda *a: None)
     def monitor():
+        # Construction checks eligibility. Replacement monitors share this process start.
+        monkeypatch.setattr(mqtt_printer, 'MONITOR_STARTED_AT', monitor_started_at)
         result = mqtt_printer.PrinterMonitor(9, 'Test printer', '127.0.0.1', 'SYNTHETIC', 'synthetic')
         result._last_heartbeat = result._last_spool_check = time.time()
         result._camera_discovered = True
