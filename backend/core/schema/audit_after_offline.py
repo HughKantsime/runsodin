@@ -4,6 +4,24 @@ from sqlalchemy import inspect, text
 from core.schema.migrator import MigrationError
 
 
+def validate_audit_backfill(audit, connection):
+    state = connection.execute(text(
+        'SELECT 1 FROM audit_chain_state s WHERE s.id=1 AND s.genesis=:genesis AND ('
+        '(s.head_seq=0 AND s.head_hash=s.genesis) OR EXISTS (SELECT 1 FROM audit_logs a '
+        'WHERE a.chain_seq=s.head_seq AND a.chain_seq>0 AND a.row_hash=s.head_hash))'
+    ), {'genesis': audit.GENESIS}).first()
+    if state is None:
+        raise MigrationError('Audit chain state is missing or incomplete')
+    incomplete = connection.execute(text(
+        'SELECT 1 FROM audit_logs WHERE chain_seq IS NULL OR chain_seq<=0 '
+        'OR chain_seq>(SELECT head_seq FROM audit_chain_state WHERE id=1) '
+        'OR prev_hash IS NULL OR row_hash IS NULL OR (hash_salt IS NULL AND NOT EXISTS '
+        '(SELECT 1 FROM audit_redactions WHERE row_id=audit_logs.id)) LIMIT 1'
+    )).first()
+    if incomplete:
+        raise MigrationError('Audit log backfill is incomplete')
+
+
 def validate_audit_objects(audit, connection):
     audit._source()
     inspector = inspect(connection)
