@@ -25,7 +25,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
-- Editing a job can no longer put it on an inactive printer or outside its model or protocol limit.
+- Creating or editing a job can no longer put it on an inactive printer or outside its model or protocol limit.
 - Email and push alerts are no longer held back by an old unread in-app alert when in-app alerts are turned off.
 - If one expired browser push subscription cannot be removed, the remaining expired subscriptions are still removed.
 - A browser that received an alert no longer gets it again within five minutes if removing another browser’s expired subscription fails.

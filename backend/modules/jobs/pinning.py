@@ -245,6 +245,13 @@ def clear_pins_for_deleted_printer(db, printer_id: int, *, chunk: int = 500) -> 
 
 # Validated pin helpers for the job creation routes (modules/jobs/routes/jobs_crud.py).
 
+def require_active_pin_printer(printer):
+    from fastapi import HTTPException
+    refusal = move_destination_refusal(None, printer)
+    if refusal is not None:
+        raise HTTPException(409, refusal)
+
+
 def _target_printer_id(db, current_user, printer_id, target_type, target_filter=None):
     """Validate an explicit specific-printer choice; return the id to pin (or None).
 
@@ -265,6 +272,7 @@ def _target_printer_id(db, current_user, printer_id, target_type, target_filter=
     printer = db.query(Printer).filter(Printer.id == printer_id).first()
     if not printer or not (check_org_write(current_user, printer.org_id, operate=True) or printer.shared):
         raise HTTPException(status_code=404, detail="Printer not found")
+    require_active_pin_printer(printer)
     return printer.id
 
 
@@ -287,9 +295,7 @@ def _pin_checked_changes(db, current_user, job, updates):
             printers[candidate] = printer
 
     if updates.pinned_printer_id is not None:
-        refusal = move_destination_refusal(None, printers[updates.pinned_printer_id])
-        if refusal is not None:
-            raise HTTPException(409, refusal)
+        require_active_pin_printer(printers[updates.pinned_printer_id])
     if updates.printer_id is not None and updates.printer_id != job.printer_id:
         target_job = job if updates.pinned_printer_id is None else None
         refusal = move_destination_refusal(target_job, printers[updates.printer_id])

@@ -15,6 +15,41 @@ def batch_context(reprint_client,review_db):
 def body(printer_ids):
  return {'item_name':'Synthetic batch','model_id':101,'printer_ids':printer_ids,'priority':2,'duration_hours':1.5,'filament_type':'PETG','colors_required':'#112233','notes':'Synthetic exact fields','queue_only':True}
 
+@pytest.mark.parametrize('path,payload,status,detail', [
+    ('/jobs', {'item_name': 'Single', 'printer_id': 10}, 409,
+     'Printer P1S-10 is inactive; choose an active printer'),
+    ('/jobs', {'item_name': 'Filtered', 'target_type': 'specific', 'target_filter': '10'}, 409,
+     'Printer P1S-10 is inactive; choose an active printer'),
+    ('/jobs/bulk', [{'item_name': 'First', 'printer_id': 9}, {'item_name': 'Second', 'printer_id': 10}], 409,
+     'Printer P1S-10 is inactive; choose an active printer'),
+    ('/jobs/batch', body([9, 12, 10]), 409,
+     'Printer Synthetic own second is inactive; choose an active printer'),
+    ('/jobs', {'item_name': 'Private', 'printer_id': 11}, 404, 'Printer not found'),
+    ('/jobs/batch', body([12, 11]), 400, 'Printer IDs not found: [11]'),
+], ids=['printer-id', 'specific-filter', 'bulk', 'batch-request-order', 'private', 'batch-private'])
+def test_create_refuses_printer_before_job_or_quota(batch_context, path, payload, status, detail):
+    client, actor, db = batch_context
+    actor['quota_jobs'] = 5
+    db.execute(text('UPDATE printers SET is_active=FALSE WHERE id IN (10,11,12)'))
+    db.commit()
+    before = db.execute(text('SELECT COUNT(*) FROM jobs')).scalar_one()
+    response = client.post(path, json=payload)
+    assert response.status_code == status, response.text
+    assert response.json()['detail'] == detail
+    assert db.execute(text('SELECT COUNT(*) FROM jobs')).scalar_one() == before
+    assert db.execute(text('SELECT COUNT(*) FROM quota_usage')).scalar_one() == 0
+
+@pytest.mark.parametrize('choice,expected_pin', [({'printer_id': 9}, '9'), ({}, None)])
+def test_create_accepts_active_or_no_printer(batch_context, choice, expected_pin):
+    client, actor, db = batch_context
+    actor['quota_jobs'] = 5
+    response = client.post('/jobs', json={'item_name': 'Single', **choice})
+    assert response.status_code == 201, response.text
+    job_id = response.json()['id']
+    assert db.execute(text('SELECT target_type,target_filter FROM jobs WHERE id=:id'),
+                      {'id': job_id}).one() == ('specific', expected_pin)
+    assert db.execute(text('SELECT jobs_used FROM quota_usage WHERE user_id=3')).scalar_one() == 1
+
 def test_batch_creates_exact_distinct_jobs_with_owner_and_requested_fields(batch_context):
  client,identity,db=batch_context
  before=db.execute(text('SELECT COUNT(*) FROM jobs')).scalar_one()
