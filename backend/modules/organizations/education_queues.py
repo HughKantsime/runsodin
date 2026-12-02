@@ -4,6 +4,7 @@ import json
 import uuid
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
+from core.base import DEFAULT_JOB_PRIORITY
 from core.errors import ErrorCode, OdinError
 from modules.jobs.services import education_order, waiting_rows
 from modules.organizations.education_access import is_superadmin, require_tenant_admin
@@ -55,8 +56,8 @@ def list_queue(db, *, principal, kind, org_id=None, archived='all', cost_center_
         "FROM education_submissions s JOIN jobs j ON j.id=s.job_id AND j.charged_to_org_id=s.org_id "
         "JOIN education_cost_centers c ON c.id=s.cost_center_id AND c.org_id=s.org_id "
         "JOIN users u ON u.id=s.submitted_by LEFT JOIN printers p ON p.id=j.printer_id AND p.org_id=s.org_id "
-        "WHERE s.org_id=:org ORDER BY j.priority,(j.queue_position IS NULL),"
-        "j.queue_position,j.created_at,j.id"), {'org': org}).mappings()]
+        "WHERE s.org_id=:org ORDER BY COALESCE(j.priority,:default_priority),(j.queue_position IS NULL),"
+        "j.queue_position,j.created_at,j.id"), {'org': org, 'default_priority': DEFAULT_JOB_PRIORITY}).mappings()]
     visible = [row for row in rows if (centers is None or row['cost_center_id'] in centers)
                and (cost_center_id is None or row['cost_center_id'] == cost_center_id)]
     if kind != 'jobs':

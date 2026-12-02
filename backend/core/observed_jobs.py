@@ -1,6 +1,7 @@
 """Attach a history job to an observed print end in the caller's transaction."""
 from sqlalchemy import text
 
+from core.base import DEFAULT_JOB_PRIORITY
 from core.db_compat import as_utc_datetime
 from core.dispatch_observation_executor import TransactionView
 from core.display_names import observed_item_name
@@ -32,12 +33,12 @@ def link_ended_print(executor, print_job_id, *, duration_hours=None):
         duration_hours = round(seconds / 3600, 4) if seconds is not None else None
     job_id = insert_job(executor, '''
         INSERT INTO jobs (item_name, printer_id, status, actual_start, actual_end,
-                         duration_hours, quantity, hold, is_locked, quantity_on_bed, charged_to_org_id)
-        VALUES (:name, :printer, :status, :start, :end, :hours, 1, FALSE, FALSE, 1, :org)
+                         duration_hours, priority, quantity, hold, is_locked, quantity_on_bed, charged_to_org_id)
+        VALUES (:name, :printer, :status, :start, :end, :hours, :priority, 1, FALSE, FALSE, 1, :org)
         RETURNING id
     ''', {'name': observed_item_name(executor, print_job_id), 'printer': printer_id,
           'status': status, 'start': started, 'end': ended,
-          'hours': duration_hours, 'org': org_id}).scalar_one()
+          'hours': duration_hours, 'org': org_id, 'priority': DEFAULT_JOB_PRIORITY}).scalar_one()
     db.execute(text('UPDATE print_jobs SET scheduled_job_id=:job WHERE id=:id'),
                {'job': job_id, 'id': print_job_id})
     bind_print_attempt(sqlalchemy_runner(db), print_job_id, job_id)

@@ -223,7 +223,7 @@ class SchedulerPlanning:
         ).order_by(
             # Same queue order as GET /jobs: priority, then drag position within
             # the priority (unplaced last), then age.
-            Job.priority, Job.queue_position.is_(None), Job.queue_position, Job.created_at, Job.id
+            Job.effective_priority, Job.queue_position.is_(None), Job.queue_position, Job.created_at, Job.id
         ).populate_existing().all()
         
         from modules.jobs.education_order import education_order

@@ -91,6 +91,7 @@ def test_hand_started_end_links_once_with_times_and_existing_effects(hand_print,
         assert as_utc_datetime(job['actual_end']) == as_utc_datetime(row[3])
         assert job['duration_hours'] == pytest.approx(1, abs=.002)
         assert job['charged_to_org_id'] == 1
+        assert job['priority'] == 3
         assert (job['quantity'], job['quantity_on_bed'], job['hold'], job['is_locked']) == (1, 1, 0, 0)
         assert bound_print_attempt(sqlalchemy_runner(conn), 553, job['id']) == 0
     assert case.alerts.call_count == 1

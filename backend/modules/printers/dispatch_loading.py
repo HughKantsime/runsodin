@@ -175,6 +175,7 @@ def _is_quiet_hours_now(now=None, *, printer_id=None) -> bool:
 
 def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False) -> Optional[dict]:
     """Find the next SCHEDULED job for this printer that has a stored file on disk."""
+    from core.base import DEFAULT_JOB_PRIORITY
     from core.db import engine
     from sqlalchemy import text
     from core.dispatch_payload_selection import SELECTED_PRINT_FILE_JOIN_SQL
@@ -194,10 +195,10 @@ def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False) -> O
                   AND j.status = 'scheduled'
                   AND pf.stored_path IS NOT NULL
                   AND pf.stored_path != ''
-                ORDER BY j.priority ASC, (j.queue_position IS NULL) ASC, j.queue_position ASC,
+                ORDER BY COALESCE(j.priority, :default_priority) ASC, (j.queue_position IS NULL) ASC, j.queue_position ASC,
                          j.created_at ASC, j.id ASC
                 """),
-                {"pid": printer_id},
+                {"pid": printer_id, "default_priority": DEFAULT_JOB_PRIORITY},
             ).fetchall()
             from modules.jobs.services import education_order, ordered_waiting
             from core.controlled_parts import dispatch_refusal

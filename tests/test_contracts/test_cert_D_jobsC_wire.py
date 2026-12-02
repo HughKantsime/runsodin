@@ -247,7 +247,7 @@ def test_queue_order_is_priority_then_position_nulls_last_then_age(wire_client, 
                     "VALUES(207,'CertC urgent late','pending',1,1,0,1,'2026-10-02 00:00:00')"))
     db.commit()
     ok(client.patch('/jobs/reorder', json={'job_ids': [207, 202]}))  # positions only set for 207 and 202
-    db.execute(text('UPDATE jobs SET queue_position=NULL WHERE id=201')); db.commit()
+    db.execute(text('UPDATE jobs SET priority=NULL, queue_position=NULL WHERE id=201')); db.commit()
     listed = [j['id'] for j in ok(client.get('/jobs', params={'status': 'pending'}))]
     # 207 (P1) beats every P3 job; among P3 the placed 202 precedes unplaced 201 despite 201 being older.
     assert listed == [207, 202, 201], listed

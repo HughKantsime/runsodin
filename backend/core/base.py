@@ -17,6 +17,9 @@ Base = declarative_base()
 _ENUM_VALUES = lambda x: [e.value for e in x]
 
 
+DEFAULT_JOB_PRIORITY = 3
+
+
 class JobStatus(str, Enum):
     PENDING = "pending"
     SUBMITTED = "submitted"
