@@ -2,6 +2,7 @@
 import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
+from importlib import import_module
 
 import pytest
 from sqlalchemy import text
@@ -221,6 +222,28 @@ def test_wrong_history_shape_does_not_enter_ledger(native_engine):
         bootstrap_database(native_engine)
     with native_engine.connect() as c:
         assert not c.execute(text('SELECT 1 FROM odin_schema_migrations WHERE migration_id=:id'), {'id': MIGRATION}).first()
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite'], indirect=True)
+@pytest.mark.parametrize(('table', 'column'), [
+    ('print_jobs', 'printer_name'),
+    ('print_jobs', 'deleted_printer_id'),
+    ('print_jobs', 'deleted_printer_org_id'),
+    ('print_jobs', 'deleted_printer_public'),
+    ('print_archives', 'deleted_printer_name'),
+])
+def test_wrong_history_shape_is_rejected_before_any_write(native_engine, table, column):
+    from core.schema import bootstrap_database
+    from core.schema.migrator import MigrationError
+
+    bootstrap_database(native_engine)
+    migration = import_module('core.schema.migrations.070_printer_delete_history')
+    with native_engine.begin() as c:
+        c.exec_driver_sql(f'ALTER TABLE {table} DROP COLUMN {column}')
+        c.exec_driver_sql(f'ALTER TABLE {table} ADD COLUMN {column} BLOB')
+        c.exec_driver_sql('PRAGMA query_only=ON')
+        with pytest.raises(MigrationError, match=rf'{table}\.{column}\b'):
+            migration.apply(c)
 
 
 @both

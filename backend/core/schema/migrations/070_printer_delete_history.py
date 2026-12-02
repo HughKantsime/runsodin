@@ -114,6 +114,15 @@ def _rebuild_sqlite(connection, table, column):
 
 
 def apply(connection):
+    inspector = inspect(connection)
+    existing = {c['name'] for c in inspector.get_columns('print_jobs')}
+    for column, definition in HISTORY_COLUMNS.items():
+        if column in existing:
+            validate_column_shape(connection, 'print_jobs', column, definition)
+    archive_columns = {c['name'] for c in inspector.get_columns('print_archives')}
+    if 'deleted_printer_name' in archive_columns:
+        validate_column_shape(connection, 'print_archives', 'deleted_printer_name', 'TEXT')
+
     for table, column in PRINTER_KEYS.items():
         target, remote, action, name = _reference(connection, table, column)
         if (target, remote) != ('printers', 'id') or action not in ('NO ACTION', 'SET NULL'):
@@ -127,11 +136,10 @@ def apply(connection):
             connection.exec_driver_sql(f'ALTER TABLE {table} DROP CONSTRAINT {constraint}, '
                                        f'ALTER COLUMN {column} DROP NOT NULL, ADD CONSTRAINT {constraint} '
                                        f'FOREIGN KEY ({column}) REFERENCES printers(id) ON DELETE SET NULL')
-    existing = {c['name'] for c in inspect(connection).get_columns('print_jobs')}
     for column, definition in HISTORY_COLUMNS.items():
         if column not in existing:
             connection.exec_driver_sql(f'ALTER TABLE print_jobs ADD COLUMN {column} {definition}')
-    if 'deleted_printer_name' not in {c['name'] for c in inspect(connection).get_columns('print_archives')}:
+    if 'deleted_printer_name' not in archive_columns:
         connection.exec_driver_sql('ALTER TABLE print_archives ADD COLUMN deleted_printer_name TEXT')
     connection.exec_driver_sql('UPDATE print_jobs SET printer_name=(SELECT name FROM printers WHERE id=printer_id) '
                                'WHERE printer_id IS NOT NULL AND printer_name IS NULL')
