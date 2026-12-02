@@ -115,10 +115,12 @@ def test_child_parent_protocol_matches():
     assert preserved066._ACK.fullmatch(b'preserved066-validated:66\n')
 
 
-def test_stale_066_work_and_confirmed_child_journal_are_cleaned(tmp_path):
+def test_stale_066_work_and_confirmed_child_journal_are_cleaned(tmp_path, monkeypatch):
     import os
     import time
     from modules.system import restore_artifacts as artifacts
+    monkeypatch.setattr(artifacts.tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(artifacts, "_POSIX_TEMP_DIRS", (tmp_path,))
     journal = artifacts.journal_dir(tmp_path)
     child = journal/('.odin-preserved066-'+'a'*20)
     child.mkdir(mode=0o700)

@@ -9,10 +9,12 @@ swept at startup and before each restore once it is older than ``STALE_SECONDS``
 from __future__ import annotations
 
 import fcntl
+from importlib import import_module
 import json
 import logging
 import os
 from pathlib import Path
+from pkgutil import iter_modules
 import re
 import shutil
 import stat
@@ -21,7 +23,8 @@ import time
 
 JOURNAL = ".odin-stage-journal"
 STALE_SECONDS = 6 * 3600
-_TEMP_DIR = re.compile(r"(?:odin-preserved[0-9]+-sources|preserved[0-9]+-child)-[a-z0-9_]+")
+_TEMP_SUFFIX = re.compile(r"[a-z0-9_]{8}")
+_POSIX_TEMP_DIRS = (Path("/tmp"), Path("/var/tmp"), Path("/usr/tmp"))
 logger = logging.getLogger(__name__)
 _NAME = re.compile(r"odin_validate_[0-9a-f]{20}")
 # Disposable working files and the preserved029 child work directories.
@@ -260,22 +263,62 @@ def _remove_stale_temp_dir(entry: Path, cutoff: float) -> bool:
         os.close(fd)
 
 
+def _preserved_temp_roots():
+    yield Path(tempfile.gettempdir())
+    # Frozen children omit all three temp environment variables. Like tempfile on
+    # POSIX, select the first default location where a file can actually be written.
+    # The child's final cwd fallback is its private control folder, which the
+    # supervisor removes. The server's cwd is unrelated.
+    for candidate in _POSIX_TEMP_DIRS:
+        try:
+            with tempfile.NamedTemporaryFile(dir=candidate) as probe:
+                probe.write(b"x")
+        except OSError:
+            continue
+        yield candidate
+        return
+
+
+def _preserved_temp_policy():
+    # Discover the installed bundles lazily: frozen sources also import this module.
+    from core import schema
+
+    age = STALE_SECONDS
+    prefixes = set()
+    for bundle in iter_modules(schema.__path__):
+        if re.fullmatch(r"preserved[0-9]{3}", bundle.name):
+            package = import_module(f"core.schema.{bundle.name}")
+            age = max(age, 2 * getattr(package, "MAX_SECONDS", 0))
+            prefixes.update((f"odin-{bundle.name}-sources", f"{bundle.name}-child"))
+    return age, prefixes
+
+
 def _sweep_preserved_temp(now: float) -> list[str]:
     removed = []
+    seen = set()
     try:
-        # Frozen snapshots also import this module for database cleanup, without other bundles.
-        from core.schema.preserved066 import MAX_SECONDS
-        # Allow one additional stage duration for clock skew and delayed cleanup.
-        cutoff = now - 2 * MAX_SECONDS
-        root = Path(tempfile.gettempdir())
-        for entry in root.iterdir():
-            if not _TEMP_DIR.fullmatch(entry.name):
-                continue
+        age, prefixes = _preserved_temp_policy()
+        cutoff = now - age
+        for root in _preserved_temp_roots():
             try:
-                if _remove_stale_temp_dir(entry, cutoff):
-                    removed.append(entry.name)
-            except Exception as exc:
-                logger.warning("Could not remove restore temp folder %s (%s)", entry.name, type(exc).__name__)
+                facts = root.stat()
+                identity = (facts.st_dev, facts.st_ino)
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                entries = list(root.iterdir())
+            except OSError as exc:
+                logger.warning("Could not scan restore temp folder %s (%s)", root, type(exc).__name__)
+                continue
+            for entry in entries:
+                prefix, _, suffix = entry.name.rpartition("-")
+                if prefix not in prefixes or not _TEMP_SUFFIX.fullmatch(suffix):
+                    continue
+                try:
+                    if _remove_stale_temp_dir(entry, cutoff):
+                        removed.append(entry.name)
+                except Exception as exc:
+                    logger.warning("Could not remove restore temp folder %s (%s)", entry.name, type(exc).__name__)
     except Exception as exc:
         logger.warning("Could not scan the restore temp folder (%s)", type(exc).__name__)
     return removed
@@ -286,7 +329,7 @@ def _report_removed(databases, files) -> dict[str, list[str]]:
     if databases or files:
         try:
             print(json.dumps({"stale_restore_artifacts_removed": swept}, sort_keys=True))
-        except OSError as exc:
+        except Exception as exc:
             logger.warning("Could not report restore cleanup (%s)", type(exc).__name__)
     return swept
 

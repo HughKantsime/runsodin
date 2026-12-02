@@ -7,9 +7,10 @@ into a fresh stage database this process owns. Live sources then upgrade the sta
 to the current schema and the resulting dump takes the ordinary current restore path.
 Archives from an intermediate post-027 build are refused.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from pathlib import Path
 import fcntl
+import sys
 import weakref
 import json,os,re,tempfile,uuid
 from time import monotonic
@@ -121,30 +122,52 @@ def archive_ledger_ids(archive,url,password_file,directory):
 _locked_caches = weakref.WeakSet()
 
 
-def _parent_ledger_ids(package):
-    """Keep the parent's reusable source tree until the frozen package releases it."""
-    ids = package.ledger_ids()
-    cache = getattr(package.integrity, "_MATERIALIZED", None)
-    if cache is not None and cache not in _locked_caches:
-        fd = os.open(cache.name, os.O_DIRECTORY | os.O_NOFOLLOW)
+def _hold_parent_cache(cache):
+    """Return False if a sweep won the race to remove this directory."""
+    with ExitStack() as release:
         try:
+            fd = os.open(cache.name, os.O_DIRECTORY | os.O_NOFOLLOW)
+            release.callback(os.close, fd)
             fcntl.flock(fd, fcntl.LOCK_SH)
-            weakref.finalize(cache, os.close, fd)
-        except BaseException:
-            os.close(fd)
-            raise
+            if not os.path.samestat(os.fstat(fd), os.stat(cache.name, follow_symlinks=False)):
+                return False
+        except FileNotFoundError:
+            return False
+        weakref.finalize(cache, release.pop_all().close)
         _locked_caches.add(cache)
-    return ids
+        return True
+
+
+def _lock_parent_caches():
+    for name, module in sys.modules.copy().items():
+        if not re.fullmatch(r"core\.schema\.preserved[0-9]{3}\.integrity", name):
+            continue
+        while (cache := getattr(module, "_MATERIALIZED", None)) is not None and cache not in _locked_caches:
+            if _hold_parent_cache(cache):
+                break
+            if module._MATERIALIZED is cache:
+                module._MATERIALIZED = None
+                sys.modules[name.rpartition(".")[0]].ledger_ids()
 
 
 def identify_contract(archive,url,password_file,directory):
     """None for a current archive, PRESERVED029 for a 025/026/027-era archive; else refuse."""
     from modules.system import postgres_backup_service as b
-    from core.schema.preserved029 import ledger_ids
     if not archive.is_file() or not 100<=archive.stat().st_size<=b.MAX_BACKUP_BYTES:raise b.BackupValidationError('PostgreSQL backup size is outside the supported range')
     toc=b._run_pg_tool(['pg_restore','--list',str(archive)],url,password_file,directory)
     b._toc_inventory(toc)
     ids=archive_ledger_ids(archive,url,password_file,directory)
+    # Repair pre-existing caches before a frozen ledger reader touches their files.
+    _lock_parent_caches()
+    try:
+        return _contract_for_ledger(ids)
+    finally:
+        _lock_parent_caches()
+
+
+def _contract_for_ledger(ids):
+    from modules.system import postgres_backup_service as b
+    from core.schema.preserved029 import ledger_ids
     post=set(post027_migration_ids())
     if post<=ids:return None # Current path validates tables, structure and schema exactly.
     from core.schema import preserved034, preserved035, preserved036, preserved037, preserved038, preserved039, preserved040, preserved043, preserved044, preserved045, preserved046, preserved053, preserved055, preserved056, preserved057, preserved060, preserved062, preserved065, preserved066
@@ -157,7 +180,7 @@ def identify_contract(archive,url,password_file,directory):
         (preserved060, PRESERVED060), (preserved062, PRESERVED062), (preserved065, PRESERVED065),
         (preserved066, PRESERVED066),
     ):
-        if ids == _parent_ledger_ids(package):
+        if ids == package.ledger_ids():
             return contract
     if ids&post:
         raise b.BackupValidationError('PostgreSQL archive is from an intermediate post-027 build; restore it on that build or a matching release')

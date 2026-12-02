@@ -268,8 +268,13 @@ def control_files(manifest, era, base_era, *, migration):
     parent = _wrapper((base / '__init__.py').read_text(), era, base_era)
     # The historical generator must still reproduce released wrappers byte for byte.
     if base_era <= 66 < era:
-        parent = parent.replace("'PYTHONDONTWRITEBYTECODE':'1'}", "'PYTHONDONTWRITEBYTECODE':'1','TMPDIR':str(control_path.parent)}")
-        parent = parent.replace(f"prefix='preserved{era:03}-parent-')", f"prefix='preserved{era:03}-parent-',dir=work)")
+        for anchor, replacement in (
+            ("'PYTHONDONTWRITEBYTECODE':'1'}", "'PYTHONDONTWRITEBYTECODE':'1','TMPDIR':str(control_path.parent)}"),
+            (f"prefix='preserved{era:03}-parent-')", f"prefix='preserved{era:03}-parent-',dir=work)"),
+        ):
+            if parent.count(anchor) != 1:
+                raise FreezeError(f'Expected exactly one parent wrapper anchor: {anchor}')
+            parent = parent.replace(anchor, replacement)
     return {
         'manifest.json': raw,
         '__init__.py': parent.encode(),
