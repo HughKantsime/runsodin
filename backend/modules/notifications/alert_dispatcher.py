@@ -44,8 +44,10 @@ from core.webhook_utils import safe_post, trusted_post, WebhookSSRFError
 from modules.notifications.models import Alert, AlertPreference, PushSubscription, stored_classification_matches
 
 from core.alert_preferences import preferences_for
+from modules.notifications.deferred_deliveries import org_webhook_key
+from modules.notifications.webhook_payloads import webhook_accepted
 from modules.notifications import alert_policy
-from modules.notifications.send_claims import SendClaim, WebhookClaim, claim_recipients, claim_webhook
+from modules.notifications.send_claims import SendClaim, WebhookClaim, claim_recipients, claim_webhooks, handoff_webhook
 
 logger = logging.getLogger("alert_dispatcher")
 
@@ -515,14 +517,14 @@ def stage_alert(
         claims = claim_recipients(db, in_app_users, email_users, push_users, alert_type=alert_type,
                                   org_id=_printer_org_id, printer_id=printer_id, job_id=job_id,
                                   spool_id=spool_id, title=title, message=message, metadata=metadata)
-    webhook_claim = None
+    webhook_claims = None
     suppress_webhook = shared_duplicate
     attempted_webhook_claim = not _suppress_external and not shared_duplicate and daily_claim
     if attempted_webhook_claim:
-        webhook_claim = claim_webhook(
+        webhook_claims = claim_webhooks(
             db, alert_type=alert_type, org_id=_printer_org_id, printer_id=printer_id,
             job_id=job_id, spool_id=spool_id, title=title, message=message, metadata=metadata)
-        if webhook_claim is None:
+        if not webhook_claims:
             suppress_webhook = True
     deferred_recorded = 0
     if _suppress_external and not (bool(preferences) and deduplicated == len(preferences)):
@@ -530,39 +532,38 @@ def stage_alert(
         # caused it delivers it once (same transaction): external channels of
         # recipients without an in-app row, and one webhook row per alert.
         from modules.notifications.deferred_deliveries import (
-            available as deferred_available, record_suppressed, webhook_destination_exists,
+            available as deferred_available, digest_recipients, record_suppressed, webhook_destination_exists,
         )
         from modules.notifications.quiet_hours import governing_scope
         if deferred_available(db):
+            digest_claims = None
             if daily_claim and bool((set(push_users) | set(email_users)) - set(in_app_users)):
                 attempted_claim = True
-                claim_recipients(db, in_app_users, email_users, push_users, alert_type=alert_type,
-                                 org_id=_printer_org_id, printer_id=printer_id, job_id=job_id,
-                                 spool_id=spool_id, title=title, message=message, metadata=metadata)
-            deferred = {}
-            for uid in email_users:
-                if uid not in in_app_users:
-                    deferred.setdefault(uid, set()).add("email")
-            for uid in push_users:
-                if uid not in in_app_users:
-                    deferred.setdefault(uid, set()).add("push")
+                digest_claims = claim_recipients(
+                    db, in_app_users, email_users, push_users, alert_type=alert_type,
+                    org_id=_printer_org_id, printer_id=printer_id, job_id=job_id,
+                    spool_id=spool_id, title=title, message=message, metadata=metadata)
+            deferred = digest_recipients(in_app_users, email_users, push_users, digest_claims)
             atype = alert_type.value if hasattr(alert_type, "value") else alert_type
-            defer_webhook = (not shared_duplicate) and webhook_destination_exists(db, _printer_org_id, atype)
-            if defer_webhook and daily_claim:
+            deferred_hooks = None
+            if not shared_duplicate and daily_claim:
                 attempted_webhook_claim = True
-                defer_webhook = claim_webhook(
+                deferred_hooks = claim_webhooks(
                     db, alert_type=alert_type, org_id=_printer_org_id, printer_id=printer_id,
                     job_id=job_id, spool_id=spool_id, title=title, message=message,
-                    metadata=metadata) is not None
+                    metadata=metadata)
+                defer_webhook = bool(deferred_hooks)
+            else:
+                defer_webhook = not shared_duplicate and webhook_destination_exists(db, _printer_org_id, atype)
             deferred_recorded = record_suppressed(
                 db, org_id=_printer_org_id, scope=governing_scope(_printer_org_id, db), recipients=deferred,
-                webhook=defer_webhook,
+                webhook=defer_webhook, webhook_destinations=deferred_hooks,
                 alert_type=atype, severity=severity.value if hasattr(severity, "value") else severity,
                 title=title, message=message, printer_id=printer_id, job_id=job_id, spool_id=spool_id)
     return StagedAlert(alerts_created, attempted_claim or attempted_webhook_claim or seeded_preferences or alerts_created > 0 or deferred_recorded > 0 or
                        (job_id is not None and alert_type in (AlertType.QUEUE_SKIPPED, AlertType.QUEUE_FAILED_START)), alert_type, severity, title, message,
                        printer_id, job_id, spool_id, _printer_org_id,
-                       _suppress_external or (shared_duplicate and not (push_users or email_users)), tuple(push_users), tuple(email_users), tuple(in_app_users), admin_database_alert, tuple(claims.values()), suppress_webhook, webhook_claim)
+                       _suppress_external or (shared_duplicate and not (push_users or email_users)), tuple(push_users), tuple(email_users), tuple(in_app_users), admin_database_alert, tuple(claims.values()), suppress_webhook, webhook_claims)
 
 
 @dataclass(frozen=True, repr=False)
@@ -584,7 +585,7 @@ class StagedAlert:
     admin_database_alert: bool = False
     claims: tuple[SendClaim, ...] = ()
     suppress_webhook: bool = False
-    webhook_claim: Optional[WebhookClaim] = None
+    webhook_claims: Optional[dict[str, WebhookClaim]] = None
 
 
 def deliver_staged_alert(db: Session, plan: Optional[StagedAlert]):
@@ -602,7 +603,7 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
     from core.controlled_cache import delivery_cache
     from modules.notifications.recipient_policy import resolve_alert_scope
     pending_claims = {(claim.user_id, claim.channel): claim for claim in plan.claims}
-    pending_webhook_claim = plan.webhook_claim
+    pending_hooks = plan.webhook_claims.copy() if plan.webhook_claims is not None else None
     try:
         with dispatch_transaction(db.get_bind()) as scope_connection, delivery_cache(scope_connection):
             eligible, org_id = resolve_alert_scope(scope_connection, printer_id=plan.printer_id,
@@ -663,28 +664,28 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
                     release()
                     logger.warning("Postcommit email handoff failed for user %s", uid)
         if not plan.suppress_webhook:
-            delivered = False
+            engine = db.get_bind().engine
             if org_id is None:
                 from modules.notifications.channels import send_webhook
-                delivered = send_webhook(plan.alert_type.value, plan.title, plan.message, plan.severity.value,
-                                         printer_id=plan.printer_id, job_id=plan.job_id) is not False
+                send_webhook(plan.alert_type.value, plan.title, plan.message, plan.severity.value,
+                             printer_id=plan.printer_id, job_id=plan.job_id,
+                             pending_claims=pending_hooks, claim_engine=engine)
             else:
                 from core.registry import registry
                 provider = registry.get_provider("OrgSettingsProvider")
                 with dispatch_transaction(db.get_bind()) as settings_connection:
                     settings = provider.get_org_settings(settings_connection, org_id) if provider else {}
                 if settings.get("webhook_url"):
-                    delivered = _send_org_webhook(settings["webhook_url"], settings.get("webhook_type", "generic"),
-                        plan.alert_type.value, external_title, external_message, plan.severity.value) is not False
-            if delivered:
-                pending_webhook_claim = None
+                    handoff_webhook(pending_hooks, org_webhook_key(settings["webhook_url"]), engine,
+                        _send_org_webhook, settings["webhook_url"], settings.get("webhook_type", "generic"),
+                        plan.alert_type.value, external_title, external_message, plan.severity.value)
     except Exception:
         logger.warning("External alert delivery failed after confirmed commit")
     finally:
         for claim in pending_claims.values():
             claim.release(db.get_bind().engine)
-        if pending_webhook_claim is not None:
-            pending_webhook_claim.release(db.get_bind().engine)
+        for claim in (pending_hooks or {}).values():
+            claim.release(db.get_bind().engine)
 
 
 def dispatch_alert(db: Session, alert_type: AlertType, severity: AlertSeverity,
@@ -706,7 +707,7 @@ def dispatch_alert(db: Session, alert_type: AlertType, severity: AlertSeverity,
 
 
 def _send_org_webhook(url: str, wtype: str, alert_type_value: str,
-                      title: str, message: str, severity: str):
+                      title: str, message: str, severity: str, *, on_failure=None):
     """Send alert to an org's configured webhook URL in a background thread.
 
     R8 (2026-04-12): routes through safe_post() so DNS resolution and
@@ -722,14 +723,15 @@ def _send_org_webhook(url: str, wtype: str, alert_type_value: str,
     color = severity_colors.get(severity, 0x3b82f6)
 
     def _send():
+        response = None
         try:
             if wtype == "discord":
-                safe_post(url, json={
+                response = safe_post(url, json={
                     "embeds": [{"title": f"{emoji} {title}", "description": message or "",
                                 "color": color, "footer": {"text": "O.D.I.N."}}]
                 }, timeout=10)
             elif wtype == "slack":
-                safe_post(url, json={
+                response = safe_post(url, json={
                     "blocks": [
                         {"type": "header", "text": {"type": "plain_text", "text": f"{emoji} {title}"}},
                         {"type": "section", "text": {"type": "mrkdwn", "text": message or ""}}
@@ -737,7 +739,7 @@ def _send_org_webhook(url: str, wtype: str, alert_type_value: str,
                 }, timeout=10)
             elif wtype == "ntfy":
                 priority_map = {"critical": "urgent", "warning": "high", "info": "default"}
-                safe_post(url, content=message or title, headers={
+                response = safe_post(url, content=message or title, headers={
                     "Title": title, "Priority": priority_map.get(severity, "default"), "Tags": "printer",
                 }, timeout=10)
             elif wtype == "telegram":
@@ -749,12 +751,12 @@ def _send_org_webhook(url: str, wtype: str, alert_type_value: str,
                     api_url = f"https://api.telegram.org/bot{url.strip()}/sendMessage"
                     chat_id = ""
                 if chat_id:
-                    trusted_post(api_url, json={
+                    response = trusted_post(api_url, json={
                         "chat_id": chat_id.strip(), "text": f"{emoji} *{title}*\n{message or ''}",
                         "parse_mode": "Markdown"
                     }, timeout=10)
             else:
-                safe_post(url, json={
+                response = safe_post(url, json={
                     "event": alert_type_value, "title": title,
                     "message": message or "", "severity": severity
                 }, timeout=10)
@@ -764,6 +766,9 @@ def _send_org_webhook(url: str, wtype: str, alert_type_value: str,
         except Exception as e:
             from core.redaction import redact_urls
             logger.error(f"Org webhook dispatch failed ({wtype}): {redact_urls(e)}")
+        finally:
+            if on_failure and not webhook_accepted(response):
+                on_failure()
 
     thread = threading.Thread(target=_send, daemon=True)
     thread.start()

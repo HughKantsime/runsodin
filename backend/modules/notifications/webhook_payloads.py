@@ -23,7 +23,7 @@ _SEVERITY_EMOJI = {"critical": "\U0001f534", "error": "\U0001f534", "warning": "
 _NTFY_PRIORITY = {"critical": "urgent", "error": "high", "warning": "high", "info": "default"}
 
 
-def _accepted(response) -> bool:
+def webhook_accepted(response) -> bool:
     status = getattr(response, "status_code", None)
     return isinstance(status, int) and 200 <= status < 300
 
@@ -93,7 +93,7 @@ def post_typed_webhook(url: str, wtype: Optional[str], *, event: str, title: str
     except Exception as exc:
         log.error(f"Webhook delivery failed ({wtype}): {type(exc).__name__}")
         return False
-    if not _accepted(response):
+    if not webhook_accepted(response):
         log.error(f"Webhook rejected ({wtype}): HTTP {getattr(response, 'status_code', '?')}")
         return False
     return True

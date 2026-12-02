@@ -10,6 +10,8 @@ caller's transaction. When the table is absent (a database not yet upgraded by
 migration 032) recording is a no-op and reads return nothing, i.e. exactly the
 pre-032 behaviour.
 """
+import hashlib
+import json
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -37,25 +39,44 @@ def available(executor) -> bool:
         return False
 
 
-def webhook_destination_exists(executor, org_id, alert_type) -> bool:
-    """Whether a suppressed alert would have reached any webhook in real time:
-    its org's settings webhook (org-owned) or a selecting global webhook (unscoped)."""
-    import json
+def org_webhook_key(url):
+    return 'org:' + hashlib.sha256(url.encode()).hexdigest()
+
+
+def webhook_destinations(executor, org_id, alert_type):
+    """Opaque identities of the org webhook or selecting global webhooks."""
     if not selects_event(None, alert_type):
-        return False
+        return []
     if org_id is not None:
+        from modules.notifications.quiet_hours import _decrypt_org_webhook_url
         raw = executor.execute(text("SELECT settings_json FROM groups WHERE id=:id"), {"id": org_id}).scalar()
         try:
             settings = json.loads(raw) if isinstance(raw, str) else (raw or {})
         except ValueError:
-            return False
-        return bool(isinstance(settings, dict) and settings.get("webhook_url"))
-    hooks = executor.execute(text("SELECT alert_types FROM webhooks WHERE is_enabled IS TRUE")).scalars().all()
-    return any(selects_event(selection, alert_type) for selection in hooks)
+            return []
+        url = settings.get("webhook_url") if isinstance(settings, dict) else None
+        return [org_webhook_key(_decrypt_org_webhook_url(url))] if url else []
+    hooks = executor.execute(text("SELECT id, alert_types FROM webhooks WHERE is_enabled IS TRUE ORDER BY id"))
+    return [f"webhook:{hook_id}" for hook_id, selection in hooks if selects_event(selection, alert_type)]
+
+
+def webhook_destination_exists(executor, org_id, alert_type) -> bool:
+    return bool(webhook_destinations(executor, org_id, alert_type))
+
+
+def digest_recipients(in_app_users, email_users, push_users, claims):
+    """Group daily claim winners, or all external-only channels for other alert types."""
+    channels = claims if claims is not None else (
+        (uid, channel) for channel, users in (('email', email_users), ('push', push_users))
+        for uid in users if uid not in in_app_users)
+    recipients = {}
+    for uid, channel in channels:
+        recipients.setdefault(uid, set()).add(channel)
+    return recipients
 
 
 def record_suppressed(executor, *, org_id, scope, recipients, alert_type, severity, title, message=None,
-                      printer_id=None, job_id=None, spool_id=None, webhook=True) -> int:
+                      printer_id=None, job_id=None, spool_id=None, webhook=True, webhook_destinations=None) -> int:
     """Record suppressed deliveries of one alert.
 
     ``scope`` is the quiet-hours scope that caused the suppression ('system' or
@@ -66,18 +87,21 @@ def record_suppressed(executor, *, org_id, scope, recipients, alert_type, severi
     if not available(executor):
         return 0
     base = {"org_id": org_id, "scope": scope, "atype": str(alert_type).lower(), "sev": str(severity).lower(),
-            "title": title, "msg": message, "pid": printer_id, "jid": job_id, "sid": spool_id}
+            "title": title, "msg": message, "pid": printer_id, "jid": job_id, "sid": spool_id, "reason": None}
     rows = []
     for user_id, channels in sorted((recipients or {}).items()):
         for channel in sorted(set(channels) & {"email", "push"}):
             rows.append({**base, "id": uuid.uuid4().hex, "user_id": int(user_id), "channel": channel})
     if webhook and selects_event(None, alert_type):
-        rows.append({**base, "id": uuid.uuid4().hex, "user_id": None, "channel": "webhook"})
+        # While pending, keep the claimed destinations with the row. mark() replaces
+        # this with the delivery outcome. Older rows continue to use event selection.
+        reason = json.dumps(list(webhook_destinations)) if webhook_destinations is not None else None
+        rows.append({**base, "id": uuid.uuid4().hex, "user_id": None, "channel": "webhook", "reason": reason})
     for row in rows:
         executor.execute(text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table is the TABLE module constant; values are bound
             f"INSERT INTO {TABLE}(id,user_id,org_id,scope_key,channel,alert_type,severity,title,message,"
-            "printer_id,job_id,spool_id,state) VALUES(:id,:user_id,:org_id,:scope,:channel,:atype,:sev,:title,"
-            ":msg,:pid,:jid,:sid,'pending')"), row)
+            "printer_id,job_id,spool_id,outcome_reason,state) VALUES(:id,:user_id,:org_id,:scope,:channel,:atype,:sev,:title,"
+            ":msg,:pid,:jid,:sid,:reason,'pending')"), row)
     if rows:
         log.info("Quiet hours deferred %s deliveries (%s) for the digest", len(rows), scope)
     return len(rows)
@@ -95,12 +119,19 @@ def pending_for_window(executor, scope, window_start, window_end, channels=("ema
         return []
     channel_list = ",".join(f"'{c}'" for c in wanted)  # literals from the fixed CHANNELS tuple
     rows = executor.execute(text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table is the TABLE constant; channels checked against the CHANNELS allowlist; values are bound
-        f"SELECT id,user_id,org_id,channel,alert_type,severity,title,message,printer_id,job_id,spool_id,created_at "
+        f"SELECT id,user_id,org_id,channel,alert_type,severity,title,message,printer_id,job_id,spool_id,created_at,outcome_reason "
         f"FROM {TABLE} WHERE scope_key=:scope AND state='pending' AND channel IN ({channel_list}) AND {predicate} "
         "ORDER BY created_at, id"),
         {"scope": scope, "start": _sqlite_stamp(window_start, dialect),
          "end": _sqlite_stamp(window_end, dialect)}).mappings().all()
-    return [dict(row) for row in rows]
+    entries = []
+    for row in rows:
+        entry = dict(row)
+        reason = entry.pop("outcome_reason")
+        if entry["channel"] == "webhook" and reason is not None:
+            entry["webhook_destinations"] = json.loads(reason)
+        entries.append(entry)
+    return entries
 
 
 def _sqlite_stamp(value, dialect):
