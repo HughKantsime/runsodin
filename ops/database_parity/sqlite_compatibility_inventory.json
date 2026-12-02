@@ -1286,11 +1286,11 @@
       "path": "backend/core/schema/migrations/070_printer_delete_history.py",
       "pattern": "PRAGMA",
       "reason": "SQLite rebuilds the two referencing tables and restores their triggers. PostgreSQL alters the constraints and adds a printer existence guard.",
-      "source": "rows = [row for row in connection.exec_driver_sql(f'PRAGMA foreign_key_list({table})') if row[3] == column]"
+      "source": "keys = connection.exec_driver_sql(f'PRAGMA foreign_key_list({table})').all()"
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 68,
+      "line": 71,
       "path": "backend/core/schema/migrations/070_printer_delete_history.py",
       "pattern": "PRAGMA",
       "reason": "SQLite rebuilds the two referencing tables and restores their triggers. PostgreSQL alters the constraints and adds a printer existence guard.",
@@ -1298,7 +1298,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 74,
+      "line": 77,
       "path": "backend/core/schema/migrations/070_printer_delete_history.py",
       "pattern": "qmark-parameter",
       "reason": "SQLite rebuilds the two referencing tables and restores their triggers. PostgreSQL alters the constraints and adds a printer existence guard.",
@@ -1306,7 +1306,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 84,
+      "line": 87,
       "path": "backend/core/schema/migrations/070_printer_delete_history.py",
       "pattern": "PRAGMA",
       "reason": "SQLite rebuilds the two referencing tables and restores their triggers. PostgreSQL alters the constraints and adds a printer existence guard.",
@@ -1314,7 +1314,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 85,
+      "line": 88,
       "path": "backend/core/schema/migrations/070_printer_delete_history.py",
       "pattern": "PRAGMA",
       "reason": "SQLite rebuilds the two referencing tables and restores their triggers. PostgreSQL alters the constraints and adds a printer existence guard.",
@@ -1322,7 +1322,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 99,
+      "line": 102,
       "path": "backend/core/schema/migrations/070_printer_delete_history.py",
       "pattern": "PRAGMA",
       "reason": "SQLite rebuilds the two referencing tables and restores their triggers. PostgreSQL alters the constraints and adds a printer existence guard.",
