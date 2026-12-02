@@ -58,6 +58,30 @@ def _dispatch_case(db, kind, *, title='Alert title', message='Alert detail', rea
 
 
 @both_databases
+@pytest.mark.parametrize('kind,channel', [('queue_skipped', 'email'), ('maintenance_overdue', 'push')])
+def test_in_app_off_no_alert_history_claim_window(native_engine, monkeypatch, kind, channel):
+    monkeypatch.setattr(db_compat, 'IS_SQLITE', native_engine.dialect.name == 'sqlite')
+    email, push = _patch_delivery(monkeypatch, native_engine)
+    with review_session(native_engine) as db:
+        _set_prefs(db, 1, kind, in_app=False, email=channel == 'email', push=channel == 'push')
+        assert db.scalar(text('SELECT count(*) FROM alerts')) == 0
+
+        _dispatch_case(db, kind)
+        enabled, disabled = (email, push) if channel == 'email' else (push, email)
+        enabled.assert_called_once()
+        disabled.assert_not_called()
+
+        for age, expected_sends in [('-1 minute', 1), ('-23 hours', 1), ('-86401 seconds', 2)]:
+            assert db.scalars(text('SELECT channel FROM alert_send_claims')).all() == [channel]
+            db.execute(text(f"UPDATE alert_send_claims SET claimed_at={db_compat.sql.now_offset(age)}"))
+            db.commit()
+            _dispatch_case(db, kind)
+            assert enabled.call_count == expected_sends, age
+            disabled.assert_not_called()
+            assert db.scalar(text('SELECT count(*) FROM alerts')) == 0
+
+
+@both_databases
 def test_queue_skipped_in_app_off_old_unread_row_claim_window(native_engine, monkeypatch):
     sqlite = native_engine.dialect.name == 'sqlite'
     monkeypatch.setattr(db_compat, 'IS_SQLITE', sqlite)

@@ -152,13 +152,22 @@ def test_daemon_unread_spool_repeat_skips_shared_delivery(review_db, deliveries,
 
 def test_entirely_deduplicated_api_plan_claims_nothing(review_db, deliveries):
     db = review_db
-    prefs(db, 1, 'maintenance_overdue', in_app=True, email=True, push=True)
-    db.execute(text("INSERT INTO alerts(user_id,printer_id,alert_type,severity,title,is_read,created_at) "
-                    "VALUES(1,9,'maintenance_overdue','warning','Earlier',FALSE,CURRENT_TIMESTAMP)"))
-    plan = alert_dispatcher.stage_alert(db, AlertType.MAINTENANCE_OVERDUE, AlertSeverity.WARNING,
-                                        'Same title', printer_id=9, target_user_ids=[1])
+    recipients = [1, 2]
+    for user_id in recipients:
+        prefs(db, user_id, 'maintenance_overdue', in_app=True, email=True, push=True)
+
+    def stage():
+        return alert_dispatcher.stage_alert(db, AlertType.MAINTENANCE_OVERDUE, AlertSeverity.WARNING,
+                                            'Same title', printer_id=9, target_user_ids=recipients)
+
+    first = stage()
     db.commit()
-    assert plan.suppress_external
+    assert sorted(first.email_users) == recipients
+    assert db.scalars(text('SELECT user_id FROM alerts WHERE is_read=FALSE ORDER BY user_id')).all() == recipients
+
+    plan = stage()
+    db.commit()
+    assert plan.suppress_external is True
     assert plan.push_users == plan.email_users == plan.claims == ()
     assert db.scalar(text('SELECT count(*) FROM alert_send_claims')) == 0
     alert_dispatcher.deliver_staged_alert(db, plan)
