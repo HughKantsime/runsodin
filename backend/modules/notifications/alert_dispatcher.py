@@ -103,7 +103,7 @@ def lock_queue_alert(db: Session, job_id: int, alert_type: AlertType) -> bool:
     return db.execute(text("SELECT id FROM jobs WHERE id=:id"), {"id": job_id}).first() is not None
 
 
-def _should_deduplicate(db, user_id, alert_type, printer_id, spool_id, job_id, metadata=None, message=""):
+def _should_deduplicate(db, user_id, alert_type, printer_id, spool_id, job_id, metadata=None, message="", *, in_app=True):
     """
     Check if we should skip creating this alert.
     
@@ -130,7 +130,7 @@ def _should_deduplicate(db, user_id, alert_type, printer_id, spool_id, job_id, m
                 return True
     if alert_type == AlertType.PRINTER_ERROR and (metadata or {}).get("kind") == "control_timeout":
         return False  # The pending command is consumed in this same transaction.
-    if alert_policy.active_resource_duplicate(db, user_id, alert_type, printer_id, spool_id, message):
+    if in_app and alert_policy.active_resource_duplicate(db, user_id, alert_type, printer_id, spool_id, message):
         return True
 
     # Maintenance task alerts (kind=maintenance_task) are de-duplicated by their stage state in
@@ -228,6 +228,7 @@ def _deliver_browser_push(db, user_id, title, message, severity):
     
     from modules.notifications.channels import push_subscription_expired
     accepted = False
+    expired = []
     for sub in subscriptions:
         try:
             webpush(
@@ -243,8 +244,18 @@ def _deliver_browser_push(db, user_id, title, message, severity):
         except Exception as e:
             logger.error(f"Push failed for subscription {sub.id}: {e}")
             if push_subscription_expired(e):
+                expired.append(sub)
+    for sub in expired:
+        try:
+            connection = db.connection()
+            if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+                # sqlite3 can release the first savepoint as a commit unless BEGIN precedes it.
+                connection.exec_driver_sql("BEGIN")
+            with db.begin_nested():
                 db.delete(sub)
-                logger.info(f"Removed expired push subscription {sub.id}")
+                db.flush()
+        except Exception as exc:
+            logger.warning("Expired push subscription cleanup failed for user %s (%s)", user_id, type(exc).__name__)
     return accepted
 
 
@@ -473,7 +484,8 @@ def stage_alert(
     push_users = []
     email_users = []
     for pref in preferences:
-        if _should_deduplicate(db, pref.user_id, alert_type, printer_id, spool_id, job_id, metadata, message):
+        if _should_deduplicate(db, pref.user_id, alert_type, printer_id, spool_id, job_id, metadata, message,
+                               in_app=pref.in_app):
             deduplicated += 1
             continue
         if pref.in_app:

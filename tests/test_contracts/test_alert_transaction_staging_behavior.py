@@ -94,7 +94,12 @@ def test_push_cleanup_commit_failure_preserves_committed_job_and_alert(review_db
     monkeypatch.setenv('VAPID_PRIVATE_KEY', 'synthetic-noncredential')
     monkeypatch.setattr(dispatcher, 'should_suppress_notification', lambda **_: False)
     review_db.execute(text("INSERT INTO jobs(id,item_name,status,charged_to_org_id,charged_to_user_id) VALUES(992,'Synthetic committed job','pending',1,4)"))
-    review_db.execute(text("INSERT INTO push_subscriptions(user_id,endpoint,p256dh_key,auth_key) VALUES(4,'https://push.example.test/fixture','synthetic-noncredential','synthetic-noncredential')"))
+    review_db.execute(text("INSERT INTO push_subscriptions(user_id,endpoint,p256dh_key,auth_key) VALUES "
+                           "(4,'first','test','test'),(4,'pinned','test','test')"))
+    # Allow the DELETE to flush, then refuse the cleanup transaction's commit.
+    review_db.execute(text("CREATE TABLE pinned_subscription (sub_id INTEGER REFERENCES "
+                           "push_subscriptions(id) DEFERRABLE INITIALLY DEFERRED)"))
+    review_db.execute(text("INSERT INTO pinned_subscription SELECT id FROM push_subscriptions WHERE endpoint='pinned'"))
     review_db.add(AlertPreference(user_id=4, alert_type=AlertType.QUEUE_ADDED,
         in_app=True, email=True, browser_push=True))
     plan = dispatcher.stage_alert(review_db, AlertType.QUEUE_ADDED, AlertSeverity.INFO,
@@ -103,22 +108,16 @@ def test_push_cleanup_commit_failure_preserves_committed_job_and_alert(review_db
     def webpush(**kwargs):
         raise push_response_error(410)
     monkeypatch.setattr(pywebpush, 'webpush', webpush)
-    original = Session.commit
-    def commit(db):
-        if db.deleted:
-            raise RuntimeError('Synthetic cleanup commit marker')
-        original(db)
-    monkeypatch.setattr(Session, 'commit', commit)
     emails = []
     monkeypatch.setattr(dispatcher, '_deliver_email', lambda *args: emails.append(True))
     dispatcher.deliver_staged_alert(review_db, plan)
     assert emails == [True]
     assert 'Postcommit push delivery or cleanup failed' in caplog.text
-    assert 'Synthetic cleanup commit marker' not in caplog.text
+    assert 'FOREIGN KEY constraint failed' not in caplog.text
     with Session(review_db.get_bind()) as independent:
         assert independent.execute(text('SELECT COUNT(*) FROM jobs WHERE id=992')).scalar_one() == 1
         assert independent.execute(text('SELECT COUNT(*) FROM alerts WHERE job_id=992')).scalar_one() == 1
-        assert independent.execute(text('SELECT COUNT(*) FROM push_subscriptions WHERE user_id=4')).scalar_one() == 1
+        assert independent.execute(text('SELECT COUNT(*) FROM push_subscriptions WHERE user_id=4')).scalar_one() == 2
 
 
 @pytest.mark.parametrize('database', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)])

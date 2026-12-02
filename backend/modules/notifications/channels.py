@@ -101,6 +101,7 @@ def send_push_notification(user_id: int, alert_type: str, title: str, message: s
 
                 delivered = True
                 accepted = False
+                expired = []
                 for endpoint, p256dh, auth in subscriptions:
                     try:
                         webpush(
@@ -117,12 +118,21 @@ def send_push_notification(user_id: int, alert_type: str, title: str, message: s
                     except Exception as e:
                         delivered = False
                         if push_subscription_expired(e):
-                            # Subscription expired, remove it
-                            cur.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (endpoint,))
-                            conn.commit()
-                            log.info(f"Removed expired push subscription")
+                            expired.append(endpoint)
                         else:
                             log.error(f"Push failed: {e}")
+                for endpoint in expired:
+                    try:
+                        cur.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (endpoint,))
+                        conn.commit()
+                        log.info("Removed expired push subscription")
+                    except Exception as exc:
+                        log.warning("Expired push subscription cleanup failed for user %s (%s)", user_id, type(exc).__name__)
+                        try:
+                            conn.rollback()
+                        except Exception as rollback_error:
+                            log.warning("Push cleanup rollback failed for user %s (%s)", user_id, type(rollback_error).__name__)
+                            break
                 return accepted if immediate_claim else delivered
             except ImportError:
                 log.debug("pywebpush not installed, skipping push notifications")
