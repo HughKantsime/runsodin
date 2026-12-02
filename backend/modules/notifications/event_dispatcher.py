@@ -44,6 +44,7 @@ from modules.notifications.job_events import (
     job_completed,
     update_job_progress,
     on_print_start,
+    on_print_name_learned,
     reconcile_unconfirmed_end,
     remember_physical_job_id,
     on_print_complete,
@@ -66,7 +67,7 @@ __all__ = [
     "record_error", "parse_hms_errors", "process_hms_errors",
     "job_started", "job_completed", "update_job_progress",
     "remember_physical_job_id", "reconcile_unconfirmed_end",
-    "on_print_start", "on_print_complete", "on_print_failed", "on_print_cancelled",
+    "on_print_start", "on_print_name_learned", "on_print_complete", "on_print_failed", "on_print_cancelled",
     "on_print_paused", "on_progress_update",
     "dispatch_alert", "check_low_spool",
 ]

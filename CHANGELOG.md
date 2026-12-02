@@ -25,6 +25,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- An Elegoo Centauri Carbon 2 print started outside ODIN now shows its file name instead of 'Unknown' once the printer reports it.
 - A restore check that runs out of time no longer leaves working folders behind in the temp folder.
 - Email and push for queue and maintenance alerts no longer depend on an old unread in-app alert when in-app alerts are turned off.
 - Creating or editing a job can no longer put it on an inactive printer or outside its model or protocol limit.
