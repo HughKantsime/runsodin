@@ -1,7 +1,6 @@
 """Maintenance intervals and a transactional odometer for attributed spool charges."""
 from sqlalchemy import inspect, text
 
-from core.db_compat import sqlite_utc_timestamp
 from core.schema.migrator import MigrationError
 
 MIGRATION_ID = 'python:068-maintenance-intervals'
@@ -14,6 +13,18 @@ COLUMNS = {
 }
 
 
+def _sqlite_utc_timestamp(value):
+    """SQL for a sortable UTC timestamp, retaining all six stored fractional digits."""
+    # SQLite's date functions accept offsets and either separator, but round
+    # fractional seconds to milliseconds. Convert only the whole seconds.
+    zone = (f"CASE WHEN substr({value},-6,1) IN ('+','-') AND substr({value},-3,1)=':' "
+            f"THEN substr({value},-6) ELSE '' END")
+    seconds = f"strftime('%Y-%m-%d %H:%M:%S', substr({value},1,19) || {zone})"
+    micros = (f"CASE WHEN substr({value},20,1)='.' THEN "
+              f"round(CAST('0.' || substr({value},21,6) AS REAL) * 1000000) ELSE 0 END")
+    return f"({seconds} || printf('.%06d', {micros}))"
+
+
 # A signed delta follows each charge in the same transaction, including direct
 # corrections and reversals. Job deletion or reassignment never moves a charge.
 def _charge_delta(row, sign, *, pg, reversal=False):
@@ -22,7 +33,7 @@ def _charge_delta(row, sign, *, pg, reversal=False):
     live_spool = ' AND EXISTS (SELECT 1 FROM spools WHERE id = OLD.spool_id)' if reversal else ''
     performed, used = 'performed_at', f'{row}.used_at'
     if not pg:
-        performed, used = sqlite_utc_timestamp(performed), sqlite_utc_timestamp(used)
+        performed, used = _sqlite_utc_timestamp(performed), _sqlite_utc_timestamp(used)
     return (
         f'UPDATE printers SET total_filament_g = total_filament_g {sign} {row}.weight_used_g '
         f'WHERE id = {row}.charged_printer_id{live_spool}; '
@@ -43,7 +54,7 @@ def _charge_events(pg):
 # A hard delete loses the dates needed for a subsequently backdated log.
 # Retain only the latest lost use time per printer, atomically with the cascade.
 def _remember_lost_use(pg):
-    timestamp = "to_char(OLD.used_at, 'YYYY-MM-DD HH24:MI:SS.US')" if pg else sqlite_utc_timestamp("OLD.used_at")
+    timestamp = "to_char(OLD.used_at, 'YYYY-MM-DD HH24:MI:SS.US')" if pg else _sqlite_utc_timestamp("OLD.used_at")
     stamp = f"COALESCE({timestamp}, '9999-12-31 23:59:59.999999')"
     value = f'to_json({stamp})' if pg else f'json_quote({stamp})'
     # Both marker values use the same fixed-width, microsecond UTC format.
@@ -114,7 +125,7 @@ END;
 
 def print_triggers(dialect):
     definitions = {}
-    sqlite_end = sqlite_utc_timestamp('NEW.ended_at')
+    sqlite_end = _sqlite_utc_timestamp('NEW.ended_at')
     stamp = STAMP_PRINT.format(instant=f"COALESCE({sqlite_end}, CURRENT_TIMESTAMP || '.000000')")
     for op, event in [('insert', 'INSERT'), ('update', 'UPDATE OF status')]:
         transition = "AND OLD.status IS NOT 'completed' " if op == 'update' else ''
@@ -146,7 +157,7 @@ def apply(connection):
         # Place retained successes by the best available historical timestamp.
         times = ('ended_at', 'started_at', 'created_at')
         if dialect == 'sqlite':
-            times = tuple(sqlite_utc_timestamp(column) for column in times)
+            times = tuple(_sqlite_utc_timestamp(column) for column in times)
         connection.exec_driver_sql(f"""
             UPDATE print_jobs SET completed_counted_at = COALESCE({', '.join(times)})
             WHERE status = 'completed'
@@ -161,7 +172,7 @@ def apply(connection):
         # Evidence can retain a physical print link after a scheduled job was deleted.
         evidence_time, usage_time = 'e.used_at', 'u.used_at'
         if dialect == 'sqlite':
-            evidence_time, usage_time = sqlite_utc_timestamp(evidence_time), sqlite_utc_timestamp(usage_time)
+            evidence_time, usage_time = _sqlite_utc_timestamp(evidence_time), _sqlite_utc_timestamp(usage_time)
         connection.exec_driver_sql(f"""
             WITH evidence AS (
                 SELECT u.id, CASE WHEN COUNT(p.printer_id) = COUNT(*) AND COUNT(DISTINCT p.printer_id) = 1
@@ -226,7 +237,6 @@ def validate(connection):
         actual = dict(connection.exec_driver_sql(
             "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name IN ('spool_usage','print_jobs')").all())
     else:
-        from modules.system.postgres_canonical_executables import canonical_trigger_definition
         # Pin the target function by OID before accepting either spelling
         # pg_get_triggerdef uses for that same function under search_path.
         actual = {}
@@ -235,7 +245,11 @@ def validate(connection):
                 "SELECT tgname, pg_get_triggerdef(oid) FROM pg_trigger WHERE tgrelid=to_regclass(:table) "
                 "AND tgfoid=to_regprocedure(:function) AND NOT tgisinternal AND tgenabled='O'"),
                 {'table': f'public.{table}', 'function': f'public.{function}()'})
-            actual.update({name: canonical_trigger_definition(ddl, function, 'public') for name, ddl in rows})
+            suffix = f' EXECUTE FUNCTION public.{function}()'
+            for name, ddl in rows:
+                if ddl.endswith(suffix):
+                    ddl = ddl.removesuffix(suffix) + f' EXECUTE FUNCTION {function}()'
+                actual[name] = ddl
             body = connection.execute(text("SELECT prosrc FROM pg_proc WHERE oid=to_regprocedure(:function)"),
                                       {'function': f'public.{function}()'}).scalar_one_or_none()
             if body != expected:

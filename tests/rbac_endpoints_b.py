@@ -252,7 +252,10 @@ ENDPOINTS = [
     ("GET",    "/api/models/{model_id}/revisions",                     _api_read(), None, "List model revisions"),
     ("POST",   "/api/models/{model_id}/revisions",                     _op_write(), None, "Create model revision"),
     ("POST",   "/api/models/{model_id}/revisions/{rev_number}/revert", _op_write(), None, "Revert to revision"),
-    ("POST",   "/api/models/{model_id}/schedule",                      _op_write(), {},   "Schedule model"),
+    # Follows POST /api/jobs since B176 (jobs.submit): a viewer queues a pending job when approval is off.
+    # Printer, tray mapping, priority, hold and plate choices still need jobs.create (not sent here).
+    ("POST",   "/api/models/{model_id}/schedule",
+     {"no_headers": 401, "api_key_only": 403, "viewer": 200, "operator": 200, "admin": 200}, {}, "Schedule model — all signed-in roles"),
     # models.delete defaults to admin: CHANGELOG 2.0.0 "Operators lose API-only access to ... delete models".
     ("DELETE", "/api/models/{model_id}/variants/{variant_id}",         _admin_only(), None, "Delete model variant — models.delete (admin by default)"),
 

@@ -200,7 +200,8 @@ def test_move_clears_all_historical_duplicates_and_rolls_back_atomically(graph):
     assert_moved(db)
 
 
-def test_postgres_uses_ams_order_and_exact_lock_set(monkeypatch):
+@pytest.mark.parametrize('for_consumption', [False, True], ids=['assignment', 'consumption'])
+def test_postgres_uses_ams_order_and_exact_lock_set(monkeypatch, for_consumption):
     """Compile actual WHERE/ORDER/lock statements against a PostgreSQL dialect."""
     from sqlalchemy import select
     from sqlalchemy.dialects import postgresql
@@ -225,10 +226,11 @@ def test_postgres_uses_ams_order_and_exact_lock_set(monkeypatch):
     db = SimpleNamespace(no_autoflush=nullcontext(),
                          connection=lambda:SimpleNamespace(dialect=SimpleNamespace(name='postgresql')),
                          query=lambda column: Query(column))
-    module.lock_slot_graph(db, 2, 199)
+    module.lock_slot_graph(db, 2, 199, for_consumption=for_consumption)
     assert len(statements) == 3
     for sql, table, ids in zip(statements, ['printers', 'filament_slots', 'spools'], ['9, 10', '1, 2', '199, 200, 201']):
-        assert f'WHERE {table}.id IN ({ids}) ORDER BY {table}.id FOR UPDATE NOWAIT' in sql
+        mode = 'KEY SHARE' if for_consumption and table == 'printers' else 'UPDATE'
+        assert f'WHERE {table}.id IN ({ids}) ORDER BY {table}.id FOR {mode} NOWAIT' in sql
         assert 'IN (99,' not in sql
 
 

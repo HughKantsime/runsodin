@@ -238,7 +238,7 @@ class TestORMTablesRegistered:
         "orders", "order_items", "products", "product_components",
         "order_production_items", "order_production_components", "order_production_jobs",
         # notifications
-        "alerts", "alert_preferences", "push_subscriptions",
+        "alerts", "alert_preferences", "alert_send_claims", "push_subscriptions",
         # push
         "push_devices", "biometric_tokens",
         # archives

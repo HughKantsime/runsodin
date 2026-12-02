@@ -32,7 +32,7 @@ def _involved_graph(db, slot_id=None, spool_id=None):
                          for s in involved_spools)))
 
 
-def lock_slot_graph(db, slot_id=None, spool_id=None):
+def lock_slot_graph(db, slot_id=None, spool_id=None, *, for_consumption=False):
     """Printers, then slots, then spools, sorted, like the AMS monitor.
 
     A no-target call establishes only SQLite's writer boundary. PostgreSQL
@@ -55,8 +55,12 @@ def lock_slot_graph(db, slot_id=None, spool_id=None):
                                    (FilamentSlot, [s[0] for s in before[1]]),
                                    (Spool, [s[0] for s in before[2]])):
                     if ids:
+                        # Consumption reads the binding. KEY SHARE still excludes
+                        # assignment writers' FOR UPDATE but permits odometer updates.
+                        share_printer_key = for_consumption and model is Printer
                         db.query(model.id).filter(model.id.in_(ids)).order_by(
-                            model.id).with_for_update(nowait=True).all()
+                            model.id).with_for_update(nowait=True, read=share_printer_key,
+                                                      key_share=share_printer_key).all()
                 if _involved_graph(db, slot_id, spool_id) != before:
                     raise HTTPException(409, 'Spool assignments changed; retry')
             else:

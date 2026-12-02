@@ -2,6 +2,7 @@
 import ast
 import json
 import os
+from importlib.util import resolve_name
 from pathlib import Path
 import subprocess
 import sys
@@ -10,6 +11,42 @@ from types import SimpleNamespace
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_fresh_file_bootstraps_from_a_cold_process(tmp_path):
+    result = subprocess.run([sys.executable, '-c', '''
+import os
+from pathlib import Path
+from sqlalchemy import create_engine
+from core.schema import bootstrap_database
+bootstrap_database(create_engine(os.environ['DATABASE_URL']), Path('.'))
+'''], cwd=ROOT / 'backend', env={
+        'PATH': os.defpath,
+        'DATABASE_URL': f'sqlite:///{tmp_path / "fresh.db"}',
+        'JWT_SECRET_KEY': 'x' * 48,
+    }, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+
+
+def test_numbered_migrations_are_independent_of_live_application_imports():
+    forbidden = ('core.db', 'core.db_compat', 'core.auth', 'modules')
+    violations = []
+    for path in sorted((ROOT / 'backend/core/schema/migrations').glob('[0-9]*.py')):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                module = resolve_name('.' * node.level + (node.module or ''), 'core.schema.migrations')
+                names = [f'{module}.{alias.name}' for alias in node.names]
+            elif (isinstance(node, ast.Call) and ast.unparse(node.func).split('.')[-1] in ('import_module', '__import__')
+                  and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)):
+                names = [node.args[0].value]
+            else:
+                continue
+            for name in names:
+                if any(name == prefix or name.startswith(prefix + '.') for prefix in forbidden):
+                    violations.append((path.name, name))
+    assert violations == []
 
 
 @pytest.mark.parametrize('jwt_present', [False, True])
