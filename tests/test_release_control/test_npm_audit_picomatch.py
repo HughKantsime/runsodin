@@ -14,12 +14,13 @@ from ops.release_control import npm_audit_policy as policy
 
 NOW = datetime(2026, 11, 17, tzinfo=timezone.utc)
 ADVISORY = 'GHSA-fc5q-39xc-vjpf'
+FIXTURES = Path(__file__).parent / 'fixtures'
+REVIEWED_LOCK_SHA256 = '2c71dc7b7d632c6d2a65a2a16e8311bb800152c1c54c03601e6b08f58eb2687a'
 
 
 @pytest.fixture
 def npm_reports():
-    fixtures = Path(__file__).parent / 'fixtures'
-    return tuple(json.loads((fixtures / f'npm-audit-picomatch-{scope}.json').read_bytes())
+    return tuple(json.loads((FIXTURES / f'npm-audit-picomatch-{scope}.json').read_bytes())
                  for scope in ('full', 'production'))
 
 
@@ -40,40 +41,40 @@ def reviewed_root(tmp_path, approved):
     for name in ('Dockerfile', 'frontend/package.json'):
         (tmp_path / name).write_bytes((policy.ROOT / name).read_bytes())
     lock_name = 'frontend/package-lock.json'
-    current = (policy.ROOT / 'VERSION').read_text().strip()
-    lock = (policy.ROOT / lock_name).read_bytes()
-    for indent in ('  ', '      '):
-        prefix = f'\n{indent}"name": "odin-ui",\n{indent}"version": '
-        previous = f'{prefix}"{current}"'.encode()
-        assert lock.count(previous) == 1
-        lock = lock.replace(previous, f'{prefix}"2.3.1"'.encode())
-    assert policy.digest(lock) == approved['file_hashes'][lock_name]
+    lock = (FIXTURES / 'picomatch-reviewed-package-lock.json').read_bytes()
+    assert policy.digest(lock) == REVIEWED_LOCK_SHA256 == approved['file_hashes'][lock_name]
     (tmp_path / lock_name).write_bytes(lock)
     return tmp_path
 
 
 def test_current_release_lock_is_refused(approved):
-    lock = json.loads((policy.ROOT / 'frontend/package-lock.json').read_bytes())
+    live_lock = (policy.ROOT / 'frontend/package-lock.json').read_bytes()
+    assert policy.digest(live_lock) != approved['file_hashes']['frontend/package-lock.json']
+    lock = json.loads(live_lock)
     assert lock['version'] == lock['packages']['']['version'] == (policy.ROOT / 'VERSION').read_text().strip()
     with pytest.raises(policy.AuditError, match='Reviewed build input changed: frontend/package-lock.json'):
         policy.check_context(policy.ROOT, approved)
 
 
 @pytest.fixture
-def unapproved(monkeypatch):
+def unapproved(monkeypatch, approved):
     """The record as it was before the owner approved: both fields empty (a copy, never the file)."""
-    records = copy.deepcopy(policy.ACCEPTANCES)
-    monkeypatch.setattr(policy, 'ACCEPTANCES', records)
-    acceptance = next(record for record in records if record['advisory'] == ADVISORY)
-    monkeypatch.setitem(acceptance, 'approved_by', '')
-    monkeypatch.setitem(acceptance, 'approved_on', '')
-    return acceptance
+    monkeypatch.setitem(approved, 'approved_by', '')
+    monkeypatch.setitem(approved, 'approved_on', '')
+    return approved
 
 
 def assess(reports, **kwargs):
     full, production = reports
     return policy.assess(full, 1, now=kwargs.pop('now', NOW), production_report=production,
                          production_exit_code=0, **kwargs)
+
+
+def test_live_lock_refuses_picomatch_and_passes_empty_audit(npm_reports):
+    with pytest.raises(policy.AuditError, match=r'^Reviewed build input changed: frontend/package-lock\.json$'):
+        assess(npm_reports, root=policy.ROOT)
+    _, empty_report = npm_reports
+    assert policy.assess(empty_report, 0, now=NOW, root=policy.ROOT) == 'pass'
 
 
 def test_committed_policy_records_the_owner_approval_and_expiry():
@@ -88,11 +89,11 @@ def test_current_dockerfile_matches_the_picomatch_review():
     assert policy.digest((policy.ROOT / 'Dockerfile').read_bytes()) == record['file_hashes']['Dockerfile']
 
 
-def test_acceptance_matches_recorded_graph_and_lockfile(npm_reports):
+def test_acceptance_matches_recorded_graph_and_lockfile(npm_reports, reviewed_root):
     record = next(record for record in policy.ACCEPTANCES if record['advisory'] == ADVISORY)
     full = npm_reports[0]
     vulnerabilities = full['vulnerabilities']
-    lock = json.loads((policy.ROOT / 'frontend/package-lock.json').read_bytes())
+    lock = json.loads((reviewed_root / 'frontend/package-lock.json').read_bytes())
     assert record['source'] == vulnerabilities['picomatch']['via'][0]['source'] == 1247710
     assert record['coverage'] == full['metadata']['dependencies']
     assert record['edges'] == {name: entry['via'] for name, entry in vulnerabilities.items()
@@ -105,10 +106,10 @@ def test_acceptance_matches_recorded_graph_and_lockfile(npm_reports):
 
 @pytest.mark.parametrize('field', ['approved_by', 'approved_on'])
 @pytest.mark.parametrize('empty', ['', ' ', None])
-def test_owner_lock_either_empty_field_fails(npm_reports, approved, monkeypatch, field, empty):
+def test_owner_lock_either_empty_field_fails(npm_reports, approved, reviewed_root, monkeypatch, field, empty):
     monkeypatch.setitem(approved, field, empty)
     with pytest.raises(policy.AuditError, match=f'Build-only acceptance for {ADVISORY} is not approved by the owner'):
-        assess(npm_reports)
+        assess(npm_reports, root=reviewed_root)
 
 
 def test_owner_lock_both_filled_passes(npm_reports, reviewed_root):
@@ -132,10 +133,10 @@ def test_expiry_boundary(npm_reports, reviewed_root, when):
 @pytest.mark.parametrize('field,value', [('url', 'https://github.com/advisories/OTHER'),
     ('name', 'other'), ('dependency', 'other'), ('range', '<4.0.7'), ('severity', 'moderate'),
     ('source', 0.0), ('source', 0), ('source', 1247711), ('source', 1247710.0)])
-def test_advisory_identity_is_exact(npm_reports, approved, field, value):
+def test_advisory_identity_is_exact(npm_reports, reviewed_root, field, value):
     npm_reports[0]['vulnerabilities']['picomatch']['via'][0][field] = value
     with pytest.raises(policy.AuditError, match='Unapproved advisory'):
-        assess(npm_reports)
+        assess(npm_reports, root=reviewed_root)
 
 
 @pytest.mark.parametrize('change', ['second_advisory', 'extra_package', 'missing_package', 'edge', 'node', 'direct', 'critical', 'coverage'])
@@ -260,18 +261,18 @@ def test_second_audit_failure_discards_success(npm_reports, reviewed_root, monke
     assert 'untrusted details' not in decision.read_text()
 
 
-def test_unapproved_gate_records_owner_refusal(npm_reports, unapproved, monkeypatch, tmp_path):
-    calls = mock_audits(monkeypatch, npm_reports)
+def test_unapproved_gate_records_owner_refusal(npm_reports, unapproved, reviewed_root, monkeypatch, tmp_path):
+    calls = mock_audits(monkeypatch, npm_reports, root=reviewed_root)
     output, decision = tmp_path / 'audit.json', tmp_path / 'decision.json'
-    assert policy.audit(output, decision) == 1
+    assert policy.audit(output, decision, root=reviewed_root) == 1
     assert len(calls) == 1
     assert json.loads(decision.read_bytes())['reason'] == f'Build-only acceptance for {ADVISORY} is not approved by the owner'
 
 
-def test_mismatched_graph_precedes_owner_refusal(npm_reports, unapproved, monkeypatch, tmp_path):
+def test_mismatched_graph_precedes_owner_refusal(npm_reports, unapproved, reviewed_root, monkeypatch, tmp_path):
     npm_reports[0]['vulnerabilities']['vitest']['via'].append('vite')
-    calls = mock_audits(monkeypatch, npm_reports)
+    calls = mock_audits(monkeypatch, npm_reports, root=reviewed_root)
     output, decision = tmp_path / 'audit.json', tmp_path / 'decision.json'
-    assert policy.audit(output, decision) == 1
+    assert policy.audit(output, decision, root=reviewed_root) == 1
     assert len(calls) == 1
     assert json.loads(decision.read_bytes())['reason'] == 'Unapproved vulnerability graph'
