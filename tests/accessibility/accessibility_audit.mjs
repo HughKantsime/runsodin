@@ -416,9 +416,14 @@ await runKeyboardCase('K07', '/timeline', 'timeline.json', 'operator', { width: 
   const printer = dialog.getByLabel('Printer')
   const start = dialog.getByLabel('Start time')
   const submit = dialog.getByRole('button', { name: 'Move job', disabled: false })
-  for (const control of [move, printer, start, submit]) {
+  // Focus enters the drawer while it is sliding in. Measure its open position.
+  await dialog.evaluate(async el => {
+    await Promise.all(el.getAnimations().map(animation => animation.finished))
+  })
+  for (const [name, control] of [['Move', move], ['Printer', printer], ['Start time', start], ['Move job', submit]]) {
     const box = await control.boundingBox()
-    assertions.push({ name: 'Move control fits the screen and has a 44 px target',
+    const detail = box ? `x=${Math.round(box.x)}, y=${Math.round(box.y)}, width=${Math.round(box.width)}, height=${Math.round(box.height)}` : 'no bounding box'
+    assertions.push({ name: `${name} fits the screen and has a 44 px target`, detail,
       pass: box && box.width >= 44 && box.height >= 44 && box.x >= 0 && box.x + box.width <= 375 })
   }
   assertions.push({ name: 'Move drawer fits at phone width', pass: await dialog.evaluate(el => el.scrollWidth <= el.clientWidth) })

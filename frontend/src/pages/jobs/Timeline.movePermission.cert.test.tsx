@@ -108,6 +108,15 @@ it.each(themes.flatMap(theme => [375, 1440].map(width => ({ theme, width }))))(
     await user.keyboard(' ')
     expect(Array.from((screen.getByLabelText('Printer') as HTMLSelectElement).options, p => p.value)).toEqual(['9'])
     await waitFor(() => expect(screen.getByLabelText('Start time')).toHaveValue('2026-10-12T02:00'))
+    if (width === 375) {
+      const controls = [
+        action, screen.getByLabelText('Printer'), screen.getByLabelText('Start time'),
+        screen.getByRole('button', { name: 'Move job' }),
+      ]
+      for (const control of controls) {
+        expect.soft(control).toHaveClass('max-sm:min-h-[44px]', 'max-sm:min-w-[44px]')
+      }
+    }
   })
 
 it('moves a phone job by keyboard from the drawer close button and restores focus to the job', async () => {

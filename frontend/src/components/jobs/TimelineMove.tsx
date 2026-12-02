@@ -45,10 +45,11 @@ export function TimelineMove({ jobId, printerId, start, printers, onMoved }: Pro
   const zone = farm.data?.farm_timezone_effective?.zone
   const time = editedTime ?? (zone ? farmWallMinute(parseServerDate(start), zone) : '')
   const destination = printers.some(p => p.id === selected) ? selected : printers[0]?.id
-  const field = 'block min-h-11 w-full min-w-0 rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-input-bg)] px-2'
+  const touchTarget = 'min-h-11 max-sm:min-h-[44px] max-sm:min-w-[44px]'
+  const field = `${touchTarget} block w-full min-w-0 rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-input-bg)] px-2`
   return (
     <div className="rounded-md border border-[var(--brand-card-border)] px-3">
-      <button type="button" aria-expanded={open} className="min-h-11 min-w-11 font-medium" onClick={() => setOpen(!open)}>Move</button>
+      <button type="button" aria-expanded={open} className={`${touchTarget} min-w-11 font-medium`} onClick={() => setOpen(!open)}>Move</button>
       {open && (destination == null ? <p className="pb-3">No printers are available for this job.</p> : (
         <form className="space-y-3 pb-3" onSubmit={event => {
           event.preventDefault()
@@ -76,7 +77,7 @@ export function TimelineMove({ jobId, printerId, start, printers, onMoved }: Pro
             <p role="alert">Could not load the farm time zone. <button type="button" className="min-h-11" onClick={() => farm.refetch()}>Retry</button></p>}
           {timeError && <p role="alert">{timeError}</p>}
           {move.isError && <p role="alert">{move.error.message}</p>}
-          <button type="submit" disabled={move.isPending || !zone} className="min-h-11 rounded-md bg-[var(--brand-input-bg)] px-4">
+          <button type="submit" disabled={move.isPending || !zone} className={`${touchTarget} rounded-md bg-[var(--brand-input-bg)] px-4`}>
             {move.isPending ? 'Moving…' : 'Move job'}
           </button>
         </form>
