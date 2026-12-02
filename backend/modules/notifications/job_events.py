@@ -502,8 +502,9 @@ def on_print_start(printer_id: int, filename: str, total_layers: int = None,
         _active_print_jobs[printer_id] = pj_id
 
 
-def on_print_name_learned(printer_id: int, physical_job_id: Optional[str], filename: str) -> bool:
-    """Record a print's name once when a monitor learns it after starting without one."""
+def on_print_name_learned(printer_id: int, physical_job_id: Optional[str], filename: str,
+                          replace: Optional[str] = None) -> bool:
+    """Record a learned name for a running print with an unknown or provisional name."""
     if not isinstance(filename, str):
         return False
     name = filename.strip()
@@ -533,7 +534,7 @@ def on_print_name_learned(printer_id: int, physical_job_id: Optional[str], filen
         if len(rows) != 1:
             return False
         identifier, existing_filename, existing_name, scheduled_job_id = rows[0]
-        if existing_name not in (None, "Unknown"):
+        if existing_name not in (None, "Unknown", replace):
             return False
         if reserved_name(existing_filename) or reserved_name(existing_name):
             return False
@@ -544,28 +545,28 @@ def on_print_name_learned(printer_id: int, physical_job_id: Optional[str], filen
                 text(
                     "UPDATE print_jobs "
                     "SET job_name = :name, "
-                    "    filename = CASE WHEN filename IS NULL OR filename = 'Unknown' THEN :name ELSE filename END "
+                    "    filename = CASE WHEN filename IS NULL OR filename IN ('Unknown', :replace) THEN :name ELSE filename END "
                     "WHERE id = :id AND printer_id = :pid AND status = 'running' AND job_id = :uid "
-                    "AND (job_name IS NULL OR job_name = 'Unknown') "
+                    "AND (job_name IS NULL OR job_name IN ('Unknown', :replace)) "
                     "AND NOT EXISTS (SELECT 1 FROM printer_dispatch_claims WHERE printer_id = :pid) "
                     "AND NOT EXISTS (SELECT 1 FROM dispatch_attempt_receipts WHERE observed_print_job_id = :id) "
                     "AND NOT EXISTS (SELECT 1 FROM education_submissions WHERE job_id = print_jobs.scheduled_job_id)"
                 ),
-                {"name": name, "id": identifier, "pid": printer_id, "uid": uid},
+                {"name": name, "id": identifier, "pid": printer_id, "uid": uid, "replace": replace},
             )
         else:
             updated = conn.execute(
                 text(
                     "UPDATE print_jobs "
                     "SET job_name = :name, "
-                    "    filename = CASE WHEN filename IS NULL OR filename = 'Unknown' THEN :name ELSE filename END "
+                    "    filename = CASE WHEN filename IS NULL OR filename IN ('Unknown', :replace) THEN :name ELSE filename END "
                     "WHERE id = :id AND printer_id = :pid AND status = 'running' "
-                    "AND (job_name IS NULL OR job_name = 'Unknown') "
+                    "AND (job_name IS NULL OR job_name IN ('Unknown', :replace)) "
                     "AND NOT EXISTS (SELECT 1 FROM printer_dispatch_claims WHERE printer_id = :pid) "
                     "AND NOT EXISTS (SELECT 1 FROM dispatch_attempt_receipts WHERE observed_print_job_id = :id) "
                     "AND NOT EXISTS (SELECT 1 FROM education_submissions WHERE job_id = print_jobs.scheduled_job_id)"
                 ),
-                {"name": name, "id": identifier, "pid": printer_id},
+                {"name": name, "id": identifier, "pid": printer_id, "replace": replace},
             )
         return updated.rowcount == 1
 

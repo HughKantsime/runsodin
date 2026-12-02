@@ -1,4 +1,4 @@
 {
   "note": "Reviewed revision of backend/modules/notifications/job_events.py. Update only with a reviewed change; the extraction proof (source-before.json, job_events-before.py) never changes.",
-  "job_events_sha256": "4979083ef06abc4ac76341da06705684fe28c78503e569b3bcef70f81864e637"
+  "job_events_sha256": "81dc56d33ea6325a6eda1551a27a839038288c0d562d748d1c1586b427838ee8"
 }

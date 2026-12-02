@@ -66,6 +66,19 @@ def test_renames_null_job_name_when_single_running_row_without_physical_id(env):
     ).one() == ("cover.gcode", "cover.gcode")
 
 
+@pytest.mark.parametrize("physical_id", ["cc2_reprint", None])
+def test_replaces_only_matching_provisional_name(env, physical_id):
+    job_events.on_print_start(9, "previous.gcode", 50, physical_job_id=physical_id)
+    env.execute(text("UPDATE print_jobs SET filename='stored.gcode' WHERE printer_id=9"))
+    env.commit()
+
+    learn = job_events.on_print_name_learned
+    assert learn(9, physical_id, "new.gcode", replace="other.gcode") is False
+    assert learn(9, physical_id, "new.gcode", replace="previous.gcode") is True
+    assert env.execute(text("SELECT job_name, filename FROM print_jobs WHERE printer_id=9")).one() == (
+        "new.gcode", "stored.gcode")
+
+
 @pytest.mark.parametrize("bad_name", ["", "   ", "\t\n", "Unknown", None, 123])
 def test_ignores_empty_unknown_or_non_string_filenames(env, bad_name):
     job_events.on_print_start(9, "Unknown", 50, physical_job_id="cc2_job-2")
@@ -104,13 +117,20 @@ def test_does_nothing_when_multiple_running_rows_match(env):
     ).scalars().all() == ["Unknown", "Unknown"]
 
 
-def test_never_overwrites_dispatched_row_with_real_name(env):
-    job_events.on_print_start(9, "Dispatched Part.gcode", 100, physical_job_id="cc2_disp-1")
-    assert job_events.on_print_name_learned(9, "cc2_disp-1", "overwritten.gcode") is False
-    assert job_events.on_print_name_learned(9, None, "overwritten.gcode") is False
+@pytest.mark.parametrize("physical_id", ["cc2_disp-1", None])
+@pytest.mark.parametrize("name", ["Unknown", "Dispatched Part.gcode"])
+def test_never_overwrites_row_with_dispatch_receipt(env, physical_id, name):
+    job_events.on_print_start(9, name, 100, physical_job_id="cc2_disp-1")
+    env.execute(text(
+        "INSERT INTO dispatch_attempt_receipts (claim_token, printer_id, job_id, configuration_key, "
+        "prepared_power_key, observed_filename_key, observed_print_job_id) "
+        "SELECT :token, printer_id, 801, :key, :key, :key, id FROM print_jobs WHERE printer_id=9"
+    ), {"token": "a" * 32, "key": "b" * 64})
+    env.commit()
+    assert job_events.on_print_name_learned(9, physical_id, "overwritten.gcode") is False
     assert env.execute(
         text("SELECT job_name, filename FROM print_jobs WHERE printer_id=9")
-    ).one() == ("Dispatched Part.gcode", "Dispatched Part.gcode")
+    ).one() == (name, name)
 
 
 @pytest.mark.parametrize(

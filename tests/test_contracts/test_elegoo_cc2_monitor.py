@@ -2,6 +2,7 @@ import asyncio
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import text
@@ -422,9 +423,9 @@ def test_delta_sequence_renames_unknown_row_once(farm, monkeypatch):
     thread = worker()
     calls = []
     real_learned = event_dispatcher.on_print_name_learned
-    def tracked(printer_id, physical_job_id, filename):
+    def tracked(printer_id, physical_job_id, filename, replace=None):
         calls.append((printer_id, physical_job_id, filename))
-        return real_learned(printer_id, physical_job_id, filename)
+        return real_learned(printer_id, physical_job_id, filename, replace=replace)
     monkeypatch.setattr(event_dispatcher, 'on_print_name_learned', tracked)
 
     thread.session.open()
@@ -481,15 +482,15 @@ def test_empty_or_whitespace_filename_at_start_behaves_like_missing(farm, blank)
 def test_name_present_at_start_makes_no_second_write(farm, monkeypatch):
     from modules.notifications import event_dispatcher
     db, broker, worker = farm
-    calls = []
-    monkeypatch.setattr(event_dispatcher, 'on_print_name_learned', lambda *args: calls.append(args))
+    learned = Mock()
+    monkeypatch.setattr(event_dispatcher, 'on_print_name_learned', learned)
     thread = worker()
     thread.session.open()
     broker.establish_push_baseline(thread.session)
     thread.session.receive(thread.session.status_topic, json.dumps({
         'id': 1, 'method': 6000, 'result': {'machine_status': {'progress': 50}}}))
     assert db.execute(text('SELECT job_name,status FROM print_jobs WHERE printer_id=9')).one() == ('sample.gcode', 'running')
-    assert calls == []
+    learned.assert_not_called()
 
 
 def test_different_uuid_mid_print_does_not_rename_earlier_row(farm):
@@ -532,6 +533,53 @@ def test_different_uuid_mid_print_does_not_rename_earlier_row(farm):
     ]
 
 
+def test_new_uuid_can_replace_inherited_filename_once(farm, monkeypatch):
+    from modules.notifications import event_dispatcher
+    db, broker, worker = farm
+    learned = Mock(wraps=event_dispatcher.on_print_name_learned)
+    monkeypatch.setattr(event_dispatcher, 'on_print_name_learned', learned)
+    thread = worker()
+    thread.session.open()
+    broker.establish_push_baseline(thread.session)
+
+    def delta(sequence, **fields):
+        thread.session.receive(thread.session.status_topic, json.dumps({
+            'id': sequence, 'method': 6000, 'result': {'print_status': fields}}))
+
+    rows = text('SELECT job_id,job_name,filename,status FROM print_jobs WHERE printer_id=9 ORDER BY id')
+    previous = ('cc2_sample-job', 'sample.gcode', 'sample.gcode', 'cancelled')
+    delta(1, uuid='replacement')
+    delta(2, filename='sample.gcode')
+    assert db.execute(rows).all() == [previous, ('cc2_replacement', 'sample.gcode', 'sample.gcode', 'running')]
+    learned.assert_not_called()
+
+    delta(3, filename='new.gcode')
+    delta(4, filename='later.gcode')
+    assert db.execute(rows).all() == [previous, ('cc2_replacement', 'new.gcode', 'new.gcode', 'running')]
+    assert thread.filename == 'new.gcode'
+    learned.assert_called_once()
+
+
+def test_late_name_write_failure_warns_once_and_tracks_print(farm, monkeypatch, caplog):
+    from modules.notifications import event_dispatcher
+    _, broker, worker = farm
+    broker.full['print_status'].update(uuid='', filename='')
+    thread = worker()
+    thread.session.open()
+    broker.establish_push_baseline(thread.session)
+    learned = Mock(side_effect=RuntimeError('write failed'))
+    monkeypatch.setattr(event_dispatcher, 'on_print_name_learned', learned)
+    caplog.clear()
+
+    for sequence in (1, 2):
+        thread.session.receive(thread.session.status_topic, json.dumps({
+            'id': sequence, 'method': 6000, 'result': {
+                'print_status': {'uuid': 'late-id', 'filename': 'late.gcode'}}}))
+    assert (thread.previous, thread.job, thread.filename) == ('PRINTING', 'late-id', 'late.gcode')
+    learned.assert_called_once()
+    assert len([r for r in caplog.records if r.name == monitor.__name__ and r.levelname == 'WARNING']) == 1
+
+
 def test_completion_after_late_name_records_real_name(farm, monkeypatch):
     from modules.notifications import event_dispatcher
     db, broker, worker = farm
@@ -571,7 +619,7 @@ def test_completion_after_late_name_records_real_name(farm, monkeypatch):
     ).one() == ('gearbox', 'completed')
 
 
-def test_dispatched_row_with_real_name_is_never_overwritten(farm):
+def test_running_row_with_real_name_is_never_overwritten(farm):
     from modules.notifications import job_events
     db, broker, worker = farm
     job_events.on_print_start(9, 'ODIN Dispatched Part', 120, physical_job_id='cc2_disp-1')

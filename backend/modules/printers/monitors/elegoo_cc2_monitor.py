@@ -62,6 +62,7 @@ class Monitor(threading.Thread):
         self.fingerprint = connection_fingerprint(host, encrypted_key)
         self.shutdown = threading.Event()
         self.previous = self.job = self.filename = self.last_canvas = None
+        self.provisional_name = None
         self.observed_session = self.canvas_slots = None
         self.displayed = None
         self.last_write = self.last_sample = float('-inf')
@@ -85,8 +86,10 @@ class Monitor(threading.Thread):
         if state in ACTIVE or state in TERMINAL or state == 'IDLE':
             self.observed_session = self.session.client_id
         recover_idle = state == 'IDLE' and (first_look or self.previous in ACTIVE or self.job is not None)
+        previous_print_name = None
         if state in ACTIVE and self.job and uid and uid != self.job:
             events.reconcile_unconfirmed_end(self.pid, f'cc2_{self.job}', unknown=True)
+            previous_print_name = self.filename
             self.previous = self.filename = self.job = None
         started_now = False
         if state != self.previous or recover_idle:
@@ -96,6 +99,8 @@ class Monitor(threading.Thread):
                 events.on_print_start(self.pid, name or 'Unknown', data['total_layers'],
                                       observed_elapsed=continuing_print_limit(data['elapsed_seconds'], first_look=self.previous is None),
                                       physical_job_id=f'cc2_{uid}' if uid else None)
+                # A UUID delta can retain the previous print's cached filename.
+                self.provisional_name = name if name == previous_print_name else None
                 started_now = True
             different_job = self.job and uid and self.job != uid
             if (recover_idle or (state in TERMINAL and uid)) and events.reconcile_unconfirmed_end(
@@ -117,9 +122,16 @@ class Monitor(threading.Thread):
         if state in ACTIVE:
             if uid and not self.job:
                 events.remember_physical_job_id(self.pid, f'cc2_{uid}')
-            if not started_now and name and not self.filename:
+            if (not started_now and name and name != self.filename
+                    and (not self.filename or self.provisional_name)):
                 current_uid = uid or self.job
-                events.on_print_name_learned(self.pid, f'cc2_{current_uid}' if current_uid else None, name)
+                try:
+                    events.on_print_name_learned(self.pid, f'cc2_{current_uid}' if current_uid else None,
+                                                 name, replace=self.provisional_name)
+                except Exception:
+                    log.warning('CC2 monitor could not save the print name for printer %s', self.pid)
+                self.filename = name
+                self.provisional_name = None
             self.filename, self.job = self.filename or name, uid or self.job
         elif state in TERMINAL:
             self.filename = self.job = None
