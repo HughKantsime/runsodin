@@ -89,7 +89,7 @@ def set_approval_setting(body: dict, db: Session = Depends(get_db), current_user
 
 # Both history queries expose these columns. Maintenance counters stay internal.
 PRINT_JOB_PUBLIC_COLUMNS = """
-    pj.id, pj.printer_id, pj.job_id, pj.filename, pj.job_name, pj.started_at, pj.ended_at,
+    pj.id, p.id AS printer_id, pj.job_id, pj.filename, pj.job_name, pj.started_at, pj.ended_at,
     pj.status, pj.progress_percent, pj.remaining_minutes, pj.total_layers, pj.current_layer,
     pj.bed_temp_target, pj.nozzle_temp_target, pj.filament_slots, pj.error_code, pj.scheduled_job_id,
     pj.created_at, pj.model_revision_id, pj.print_duration_seconds, pj.filament_used_g,
@@ -166,7 +166,7 @@ def _print_jobs(db, current_user, *, printer_id=None, status=None, limit=50,
         FROM print_jobs pj
         LEFT JOIN printers p ON p.id = pj.printer_id
         LEFT JOIN system_config rp ON rp.key = 'restart_print:' || CAST(pj.id AS TEXT)
-        LEFT JOIN system_config rq ON rq.key = 'restart_question:' || CAST(pj.printer_id AS TEXT)
+        LEFT JOIN system_config rq ON rq.key = 'restart_question:' || CAST(p.id AS TEXT)
         WHERE 1=1
     """
     params = {}
@@ -175,7 +175,7 @@ def _print_jobs(db, current_user, *, printer_id=None, status=None, limit=50,
         sql += " AND " + PRINTER_VISIBLE
         params["org"] = org
     if printer_id is not None:
-        sql += " AND pj.printer_id = :printer_id"
+        sql += " AND p.id = :printer_id"
         params["printer_id"] = printer_id
     if job_id is not None:
         sql += " AND pj.id = :job_id"
@@ -309,7 +309,7 @@ def get_unlinked_print_jobs(printer_id: int = None, db: Session = Depends(get_db
         sql += " AND " + PRINTER_VISIBLE
         params["org"] = org
     if printer_id:
-        sql += " AND pj.printer_id = :printer_id"
+        sql += " AND p.id = :printer_id"
         params["printer_id"] = printer_id
 
     sql += " ORDER BY pj.started_at DESC LIMIT 20"

@@ -203,8 +203,10 @@ def test_oversized_image_dimensions_return_placeholder_data(review_db,recent_app
 def test_deleted_printer_name_respects_job_and_printer_audiences(review_db, recent_app):
     client, current = recent_app
     job(review_db, 100, org=None)
-    review_db.execute(text("INSERT INTO print_jobs(scheduled_job_id,printer_name,deleted_printer_org_id,"
-                           "deleted_printer_public,started_at,status) VALUES(100,'Press',1,FALSE,CURRENT_TIMESTAMP,'completed')"))
+    review_db.execute(text("INSERT INTO printers(id,name,org_id) VALUES(105,'Press',1)"))
+    review_db.execute(text("INSERT INTO print_jobs(scheduled_job_id,printer_id,printer_name,deleted_printer_org_id,"
+                           "deleted_printer_public,started_at,status) VALUES(100,105,'Press',1,FALSE,CURRENT_TIMESTAMP,'completed')"))
+    review_db.execute(text("DELETE FROM printers WHERE id=105"))
     review_db.commit()
     url = '/api/jobs/recent-terminal'
     assert client.get(url).json()[0]['printer_name'] == 'Press (deleted)'

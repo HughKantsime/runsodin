@@ -71,12 +71,14 @@ def create_print_archive(print_job_id: int, printer_id: int | None, success: boo
                 if duration is not None and (type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0):
                     duration = None
                 deleted_name = None
-                if printer_id is None:
+                cur.execute('SELECT org_id FROM printers WHERE id=?', (printer_id,))
+                printer = cur.fetchone()
+                if printer is None:
+                    printer_id = None  # The archive links only to a live printer.
                     cur.execute('SELECT deleted_printer_org_id,printer_name FROM print_jobs WHERE id=?', (print_job_id,))
                     org, deleted_name = cur.fetchone()
                 else:
-                    cur.execute('SELECT org_id FROM printers WHERE id=?', (printer_id,))
-                    org = cur.fetchone()[0]
+                    org = printer[0]
                 user_id = cost = explicit_file = None
                 job_present = scheduled is None
                 if scheduled is not None:

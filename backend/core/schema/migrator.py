@@ -527,8 +527,6 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
     if prior and prior != (checksum, dialect) and not superseded_055:
         raise MigrationError(f"Migration history mismatch: {migration_id}")
     context_token = _ACTIVE_PYTHON_MIGRATION.set(migration_id)
-    revised_birth_guard = migration_id in ('python:022-economic-source-lifetimes', 'python:025-spool-purchase-evidence') and (
-        'deleted_printer_public' in {c['name'] for c in inspect(connection).get_columns('print_jobs')})
 
     def validate():
         if migration_id == 'python:012-dispatch-receipts':
@@ -550,12 +548,6 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
                 audit.validate(connection)
             else:
                 audit.validate_alert_legacy(connection)
-        elif revised_birth_guard:
-            history = importlib.import_module('core.schema.migrations.070_printer_delete_history')
-            if migration_id == 'python:022-economic-source-lifetimes':
-                history.validate_lifetimes(connection)
-            else:
-                history.validate_purchase(module, connection)
         elif migration_id == 'python:024-audit-actor' and inspect(connection).has_table('audit_chain_state'):
             module._source()
             # nosemgrep: python.lang.security.audit.non-literal-import.non-literal-import -- AUDIT_MIGRATION_MODULE is derived solely from the literal MIGRATION_ID in core.schema.audit_integrity_version
@@ -581,8 +573,6 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
         if (migration_id == 'python:045-pause-cancel-alerts' and connection.dialect.name == 'postgresql'
                 # nosemgrep: python.lang.security.audit.non-literal-import.non-literal-import -- AUDIT_MIGRATION_MODULE is derived solely from the literal MIGRATION_ID in core.schema.audit_integrity_version
                 and 'audit_integrity' in importlib.import_module(AUDIT_MIGRATION_MODULE).alert_labels(connection)):
-            validate()
-        elif revised_birth_guard:
             validate()
         elif migration_id == AUDIT_MIGRATION_ID and dialect == 'postgresql' and 'printer_offline' in module.alert_labels(connection):
             # 067 superseded 047's enum. Require its one-time backfill as well

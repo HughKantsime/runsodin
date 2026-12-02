@@ -38,7 +38,7 @@ def test_live_current_trigger_union_uses_table_name_keys_and_native_power_shape(
 def test_live_executable_counts():
     # Update together with the migration that adds a PostgreSQL function or trigger.
     functions, triggers = canonical_functions(), canonical_triggers()
-    assert (len(functions), len(triggers)) == (38, 58)
+    assert (len(functions), len(triggers)) == (39, 60)
     assert "power_target_operation_guard" in functions and "spool_purchase_evidence_guard" in functions
     assert all(value[6] == "" for value in functions.values())
 
@@ -186,7 +186,7 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
     expected_columns["spool_usage"] = ["charged_printer_id"]
     expected_columns["print_archives"] = sorted([*expected_columns["print_archives"], "deleted_printer_name"])
     expected_columns["print_jobs"] = sorted([*expected_columns["print_jobs"], "completed_counted_at", "printer_name",
-                                              "deleted_printer_id", "deleted_printer_org_id", "deleted_printer_public"])
+                                              "deleted_printer_org_id", "deleted_printer_public"])
     assert live_columns == expected_columns
     # Registered migrations add exactly their source-owned functions and triggers.
     import importlib
@@ -216,7 +216,9 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
     for key, ddl in evidence.pg_triggers().items():
         assert triggers[key] == (ddl, 'odin_print_filament_evidence_immutable', 'public', 'O')
     intervals = importlib.import_module('core.schema.migrations.068_maintenance_intervals')
+    history = importlib.import_module('core.schema.migrations.070_printer_delete_history')
     for table, function, body, definitions in (
+        ('print_jobs', history.PG_FUNCTION, history.PG_BODY, history.triggers('postgresql')),
         ('spool_usage', intervals.FUNCTION, intervals.PG_BODY, intervals.triggers('postgresql')),
         ('print_jobs', intervals.PRINT_FUNCTION, intervals.PRINT_BODY, intervals.print_triggers('postgresql')),
     ):
@@ -226,8 +228,6 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
             added_triggers[table, name] = ddl
             assert triggers[table, name] == (ddl, function, 'public', 'O')
     assert set(functions)-set(accepted['functions']) == set(added_functions)
-    history = importlib.import_module('core.schema.migrations.070_printer_delete_history')
-    accepted['functions'][history.PG_GUARD][0] = history.pg_guards()[history.PG_GUARD]
     assert json.loads(json.dumps({k:v for k,v in functions.items() if k not in added_functions})) == accepted["functions"]
     assert json.loads(json.dumps([[list(k), list(v)] for k, v in sorted(triggers.items()) if k not in added_triggers])) == accepted["triggers"]
     for key,ddl in retained.pg_triggers().items():assert triggers[key] == (ddl,key[1],'public','O')

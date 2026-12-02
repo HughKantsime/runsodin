@@ -55,6 +55,10 @@ def _canonical_sqlite_triggers(*, retained_print_history=True):
             add(name, 'spool_usage', definition)
         for name, definition in intervals.print_triggers('sqlite').items():
             add(name, 'print_jobs', definition)
+        if retained_print_history:
+            history = importlib.import_module('core.schema.migrations.070_printer_delete_history')
+            for name, definition in history.triggers('sqlite').items():
+                add(name, 'print_jobs', definition)
         for suffix in _LATE_TRIGGER_MODULES:
             module = importlib.import_module('core.schema.migrations.' + suffix)  # nosemgrep: python.lang.security.audit.non-literal-import.non-literal-import -- verified safe — suffix iterates the fixed _LATE_TRIGGER_MODULES tuple, not input
             if suffix.startswith('021_'):
@@ -69,8 +73,7 @@ def _canonical_sqlite_triggers(*, retained_print_history=True):
             elif suffix.startswith(('037_', '038_', '039_', '040_', '049_', '056_', '061_')):
                 definitions = module.sqlite_triggers()
             elif suffix.startswith('022_'):
-                definitions = (importlib.import_module('core.schema.migrations.070_printer_delete_history').sqlite_guards()
-                               if retained_print_history else module._sqlite_triggers())
+                definitions = module._sqlite_triggers()
             else:
                 module._source()
                 if suffix.startswith('023_'):

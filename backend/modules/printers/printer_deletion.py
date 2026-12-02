@@ -74,11 +74,11 @@ def delete_printer(db, printer_id, current_user):
             plans.append(plan)
     _clear_printer_config(db, printer_id)
     from modules.system.services import remove_deleted_printer_target
-    # The parent lock also prevents a concurrent PostgreSQL FK insert from
+    # The parent lock also prevents a concurrent print assignment from
     # slipping between the audience snapshot and the delete.
     kept = db.execute(text(
         "UPDATE print_jobs SET printer_name=COALESCE(printer_name,:name), "
-        "deleted_printer_id=printer_id, deleted_printer_org_id=:org, deleted_printer_public=:public WHERE printer_id=:id"
+        "deleted_printer_org_id=:org, deleted_printer_public=:public WHERE printer_id=:id"
     ), {"name": printer_name, "org": printer.org_id, "public": printer.org_id is None or bool(printer.shared),
         "id": printer_id}).rowcount
     # Archives also include imported prints with no physical print record.

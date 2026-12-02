@@ -23,9 +23,7 @@ def canonical_functions(*, _contract=None):
     for table in identity.TABLES:
         functions[table+'_economic_guard']=(identity._pg_body(table),['search_path=pg_catalog, public'],False,'v','u','trigger','','plpgsql',False,False,'f',False,0,100.0,0.0,'-')
     lifetimes=importlib.import_module('core.schema.migrations.022_economic_source_lifetimes')
-    birth_functions = (importlib.import_module('core.schema.migrations.070_printer_delete_history').pg_guards()
-                       if _contract is None else lifetimes._pg_functions())
-    for name,source in birth_functions.items():
+    for name,source in lifetimes._pg_functions().items():
         functions[name]=(source,['search_path=pg_catalog, public'],False,'v','u','trigger','','plpgsql',False,False,'f',False,0,100.0,0.0,'-')
     membership=importlib.import_module('core.timelapse_retirement_membership_validation')
     actor=importlib.import_module('core.audit_actor_schema')
@@ -67,7 +65,8 @@ def canonical_functions(*, _contract=None):
             if name in functions:raise BackupValidationError('Canonical function registry collision')
             functions[name]=(source,None,False,'v','u','trigger','','plpgsql',False,False,'f',False,0,100.0,0.0,'-')
         measured=importlib.import_module('core.schema.migrations.039_measured_filament')
-        for name,source in measured.pg_functions().items():
+        history=importlib.import_module('core.schema.migrations.070_printer_delete_history')
+        for name,source in (measured.pg_functions() | {history.PG_FUNCTION: history.PG_BODY}).items():
             if name in functions:raise BackupValidationError('Canonical function registry collision')
             functions[name]=(source,['search_path=pg_catalog, public'],False,'v','u','trigger','','plpgsql',False,False,'f',False,0,100.0,0.0,'-')
     if _contract is None:
@@ -155,7 +154,9 @@ def canonical_triggers(*, _contract=None):
             if key in triggers:raise BackupValidationError('Canonical trigger registry collision')
             triggers[key]=(definition,'odin_print_filament_evidence_immutable','public','O')
         intervals=importlib.import_module('core.schema.migrations.068_maintenance_intervals')
-        for table,function,definitions in [('spool_usage',intervals.FUNCTION,intervals.triggers('postgresql')),
+        history=importlib.import_module('core.schema.migrations.070_printer_delete_history')
+        for table,function,definitions in [('print_jobs',history.PG_FUNCTION,history.triggers('postgresql')),
+                                           ('spool_usage',intervals.FUNCTION,intervals.triggers('postgresql')),
                                            ('print_jobs',intervals.PRINT_FUNCTION,intervals.print_triggers('postgresql'))]:
             for name,definition in definitions.items():
                 key=(table,name)

@@ -69,8 +69,8 @@ async def get_stats(db: Session = Depends(get_db), current_user: dict = Depends(
     today_start = farm_today.replace(tzinfo=None)
     if should_filter_org(current_user, org):
         mqtt_printing = db.execute(text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- static SQL; the only variable part is the module constant _NOT_AN_ODIN_JOB formatted with a literal status; org is bound
-            "SELECT COUNT(*) FROM print_jobs pj LEFT JOIN printers p ON pj.printer_id = p.id "
-            "WHERE pj.printer_id IS NOT NULL AND pj.status = 'running' AND " + PRINTER_VISIBLE + _NOT_AN_ODIN_JOB.format(status="printing")
+            "SELECT COUNT(*) FROM print_jobs pj JOIN printers p ON pj.printer_id = p.id "
+            "WHERE pj.status = 'running' AND (p.org_id = :org OR p.org_id IS NULL OR p.shared IS TRUE)" + _NOT_AN_ODIN_JOB.format(status="printing")
         ), {"org": org}).scalar() or 0
         mqtt_completed_today = db.execute(text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- static SQL; the only variable part is the module constant _NOT_AN_ODIN_JOB formatted with a literal status; org and day start are bound
             "SELECT COUNT(*) FROM print_jobs pj LEFT JOIN printers p ON pj.printer_id = p.id "
@@ -78,7 +78,7 @@ async def get_stats(db: Session = Depends(get_db), current_user: dict = Depends(
             "AND " + PRINTER_VISIBLE + _NOT_AN_ODIN_JOB.format(status="completed")
         ), {"today": today_start, "org": org}).scalar() or 0
     else:
-        mqtt_printing = db.execute(text("SELECT COUNT(*) FROM print_jobs pj WHERE pj.printer_id IS NOT NULL AND pj.status = 'running'" + _NOT_AN_ODIN_JOB.format(status="printing"))).scalar() or 0  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- static SQL; the only variable part is the module constant _NOT_AN_ODIN_JOB formatted with a literal status; no input at all
+        mqtt_printing = db.execute(text("SELECT COUNT(*) FROM print_jobs pj JOIN printers p ON p.id=pj.printer_id WHERE pj.status = 'running'" + _NOT_AN_ODIN_JOB.format(status="printing"))).scalar() or 0  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- static SQL; the only variable part is the module constant _NOT_AN_ODIN_JOB formatted with a literal status; no input at all
         mqtt_completed_today = db.execute(text("SELECT COUNT(*) FROM print_jobs pj WHERE pj.status = 'completed' AND pj.ended_at >= :today" + _NOT_AN_ODIN_JOB.format(status="completed")), {"today": today_start}).scalar() or 0  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- static SQL; the only variable part is the module constant _NOT_AN_ODIN_JOB formatted with a literal status; day start is bound
 
     printing_jobs += mqtt_printing
@@ -108,7 +108,7 @@ async def get_stats(db: Session = Depends(get_db), current_user: dict = Depends(
     in_range = or_(Job.actual_end >= range_start, and_(Job.actual_end.is_(None), Job.created_at >= range_start))
     window_hours = days * 24
     fleet_totals = {"completed_jobs": 0, "did_not_complete_jobs": 0, "total_hours": 0.0}
-    # Unassigned jobs and detached prints still contribute to the fleet totals.
+    # Unassigned jobs and retired printers' prints still contribute to the fleet totals.
     for p in [*printer_query.all(), None]:
         pid = p.id if p else None
         # Count completed and failed jobs for this printer
@@ -128,7 +128,7 @@ async def get_stats(db: Session = Depends(get_db), current_user: dict = Depends(
         failed_jobs = len(failed_rows)
         # Also count MQTT-tracked jobs. ended_at is stored in mixed text formats
         # by different monitors, so compare parsed UTC values, not strings.
-        physical_filter = 'pj.printer_id = :pid' if p else 'pj.printer_id IS NULL'
+        physical_filter = 'pj.printer_id = :pid' if p else 'NOT EXISTS (SELECT 1 FROM printers WHERE id=pj.printer_id)'
         params = {'pid': pid}
         if p is None and should_filter_org(current_user, org):
             physical_filter += ' AND (pj.deleted_printer_org_id=:org OR pj.deleted_printer_public IS TRUE)'

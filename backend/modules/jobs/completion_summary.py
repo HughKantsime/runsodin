@@ -331,13 +331,13 @@ def build_summary(db, attempt_uid):
             stock = snapshot(db, owner, product_id, datetime.now(timezone.utc))
             projections.append({'product_id': product_id, 'quantity': stock['quantity']+expected_count if stock else None})
     from modules.printers.models import Printer
-    printer = db.get(Printer, row['printer_id']) if row['printer_id'] else None
+    printer = db.get(Printer, row['printer_id'])
     suggestion = next_suggestion(db, printer, visible=lambda j: (j.charged_to_org_id or 0) == owner) if printer else None
     duration = max(0, (utc(row['ended_at'])-utc(row['started_at'])).total_seconds()) if row['started_at'] and row['ended_at'] else None
     from core.printer_maintenance import read_maintenance
     maintenance = read_maintenance(db, row['printer_id']) if printer else None
     maintenance = {k: maintenance[k] for k in ('state', 'note')} if maintenance else None
-    summary = {'maintenance': maintenance, 'version': 1, 'print_attempt_uid': attempt_uid, 'printer_id': row['printer_id'], 'printer': clean(row['summary_printer_name']),
+    summary = {'maintenance': maintenance, 'version': 1, 'print_attempt_uid': attempt_uid, 'printer_id': printer.id if printer else None, 'printer': clean(row['summary_printer_name']),
         'job_id': job_id, 'job_name': clean(job['item_name']), 'actual_print_seconds': duration,
         'recipe_state': 'matched' if recipe else 'Recipe ambiguous' if recipes else 'No qualified recipe',
         'recipe_id': recipe['id'] if recipe else None, 'product': [clean(o['product_name']) for o in recipe['outputs'] if o['kind']=='main'] if recipe else [],

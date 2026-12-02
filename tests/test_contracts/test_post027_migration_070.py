@@ -5,7 +5,8 @@ from datetime import datetime, timedelta, timezone
 from importlib import import_module
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import inspect, text
+from sqlalchemy.exc import IntegrityError
 
 from core.dependencies import get_current_user
 from core.registry import registry
@@ -40,7 +41,7 @@ def test_released_history_upgrades_twice(tmp_path):
     with sqlite3.connect(path) as c:
         c.execute('PRAGMA foreign_keys=ON')
         c.execute('DELETE FROM printers WHERE id=777')
-        assert c.execute('SELECT printer_id, printer_name FROM print_jobs WHERE id=987').fetchone() == (None, 'Old printer')
+        assert c.execute('SELECT printer_id, printer_name FROM print_jobs WHERE id=987').fetchone() == (777, 'Old printer')
         assert c.execute("SELECT seq FROM sqlite_sequence WHERE name='print_jobs'").fetchone() == (2048,)
         assert c.execute("SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'custom_history_%'").fetchone() == (2,)
         assert not c.execute('PRAGMA foreign_key_check').fetchall()
@@ -76,14 +77,67 @@ def retire(client):
 def test_delete_retains_history_profile_and_audit(farm):
     db, client = farm
     retire(client)
-    assert db.execute(text('SELECT printer_id,printer_name FROM print_jobs ORDER BY id')).all() == [(None, 'Workshop')] * 2
+    assert db.execute(text('SELECT printer_id,printer_name FROM print_jobs ORDER BY id')).all() == [(12, 'Workshop')] * 2
     assert db.execute(text('SELECT last_applied_printer_id FROM printer_profiles')).one() == (None,)
     details = db.scalar(text("SELECT details FROM audit_logs WHERE action='printer.deleted'"))
     assert (json.loads(details) if isinstance(details, str) else details)['history_rows_kept'] == 2
-    db.execute(text("INSERT INTO printers(id,name) VALUES(12,'Replacement')"))
-    db.commit()
+    assert db.scalar(text('SELECT COUNT(*) FROM printers WHERE id=12')) == 0
     assert client.get('/api/v1/print-jobs?printer_id=12').json() == []
-    assert db.scalar(text('SELECT COUNT(*) FROM print_jobs WHERE printer_id=12')) == 0
+    assert db.scalar(text('SELECT COUNT(*) FROM print_jobs WHERE printer_id=12')) == 2
+
+
+@both
+def test_priced_attempt_keeps_its_printer_identity(farm):
+    from core.economic_identity import _add_created
+    from core.economic_source_creation import _create_attempt
+    from modules.jobs.models import Job
+    from modules.orders.models import Order, OrderItem, Product
+
+    db, client = farm
+    product = Product(name="Workshop part", org_id=1)
+    db.add(product)
+    db.flush()
+    order = _add_created(db, Order(org_id=1), 'order', owner_org_id=1)
+    item = _add_created(db, OrderItem(order_id=order.id, product_id=product.id), 'item', owner_org_id=1)
+    job = _add_created(db, Job(item_name="Workshop part", order_item_id=item.id, charged_to_org_id=1),
+                       'job', owner_org_id=1)
+    attempt = _create_attempt(db.connection(), {'scheduled_job_id': job.id, 'printer_id': 12,
+                                                'status': 'running', 'started_at': datetime.now(timezone.utc)})
+    assert attempt.identity_uid
+    db.commit()
+    retire(client)
+    assert db.execute(text('SELECT printer_id,economic_uid FROM print_jobs WHERE id=:id'),
+                      {'id': attempt.id}).one() == (12, attempt.identity_uid)
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite'], indirect=True)
+def test_create_after_highest_printer_deleted(farm):
+    db, client = farm
+    db.execute(text("INSERT INTO printers(id,name) VALUES(11,'Adjacent printer')"))
+    db.commit()
+    assert db.scalar(text('SELECT MAX(id) FROM printers')) == 12
+    retire(client)
+    result = client.post('/api/v1/printers', json={'name': 'Replacement'})
+    assert result.status_code == 201, result.text
+    new_id = result.json()['id']
+    assert new_id == 13
+    assert db.scalar(text('SELECT COUNT(*) FROM print_jobs WHERE printer_id=12')) == 2
+    assert client.get(f'/api/v1/print-jobs?printer_id={new_id}').json() == []
+
+
+@both
+def test_history_requires_live_printer_only_on_assignment(farm):
+    db, client = farm
+    assert not any('printer_id' in fk['constrained_columns']
+                   for fk in inspect(db.connection()).get_foreign_keys('print_jobs'))
+    retire(client)
+    for statement in ("INSERT INTO print_jobs(printer_id,started_at) VALUES(12,CURRENT_TIMESTAMP)",
+                      "UPDATE print_jobs SET printer_id=99 WHERE id=101"):
+        with pytest.raises(IntegrityError), db.begin_nested():
+            db.execute(text(statement))
+    db.execute(text("UPDATE print_jobs SET printer_id=printer_id WHERE id=101"))
+    db.execute(text("UPDATE print_jobs SET printer_id=9 WHERE id=102"))
+    assert db.execute(text("SELECT printer_id FROM print_jobs ORDER BY id")).scalars().all() == [12, 9]
 
 
 @both
@@ -277,7 +331,6 @@ def test_wrong_history_shape_does_not_enter_ledger(native_engine):
 @pytest.mark.parametrize('native_engine', ['sqlite'], indirect=True)
 @pytest.mark.parametrize(('table', 'column'), [
     ('print_jobs', 'printer_name'),
-    ('print_jobs', 'deleted_printer_id'),
     ('print_jobs', 'deleted_printer_org_id'),
     ('print_jobs', 'deleted_printer_public'),
     ('print_archives', 'deleted_printer_name'),
@@ -313,9 +366,13 @@ def test_upgrade_from_069_preserves_existing_references(native_engine, monkeypat
         patch.setattr(bootstrap, 'apply_dedicated_python_migration', stop_before_history)
         with pytest.raises(Reached070):
             bootstrap_database(native_engine)
+    guard_sql = ("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='print_jobs_economic_birth_update'"
+                 if native_engine.dialect.name == 'sqlite' else
+                 "SELECT prosrc FROM pg_proc WHERE oid=to_regprocedure('public.print_jobs_economic_birth_guard()')")
     with native_engine.begin() as c:
         assert c.exec_driver_sql("SELECT COUNT(*) FROM odin_schema_migrations "
                                  "WHERE migration_id='python:069-alert-send-claims'").scalar_one() == 1
+        frozen_guard = c.exec_driver_sql(guard_sql).scalar_one()
         c.exec_driver_sql("INSERT INTO printers(id,name) VALUES(201,'First workshop')")
         c.exec_driver_sql("INSERT INTO print_jobs(printer_id,started_at,status) VALUES(201,CURRENT_TIMESTAMP,'completed')")
         c.exec_driver_sql("INSERT INTO printer_profiles(name,slicer,category,raw_content,last_applied_printer_id) "
@@ -325,6 +382,7 @@ def test_upgrade_from_069_preserves_existing_references(native_engine, monkeypat
     assert MIGRATION in first['applied'] and second['applied'] == []
     assert first['schema_fingerprint'] == second['schema_fingerprint']
     with native_engine.begin() as c:
+        assert c.exec_driver_sql(guard_sql).scalar_one() == frozen_guard
         c.exec_driver_sql('DELETE FROM printers WHERE id=201')
-        assert c.exec_driver_sql('SELECT printer_id,printer_name FROM print_jobs').one() == (None, 'First workshop')
+        assert c.exec_driver_sql('SELECT printer_id,printer_name FROM print_jobs').one() == (201, 'First workshop')
         assert c.exec_driver_sql('SELECT last_applied_printer_id FROM printer_profiles').one() == (None,)

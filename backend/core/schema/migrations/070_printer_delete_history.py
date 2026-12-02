@@ -1,7 +1,5 @@
 """Retain physical print history and its read scope when retiring a printer."""
-import importlib
 import re
-from types import FunctionType, SimpleNamespace
 
 from sqlalchemy import inspect, text
 
@@ -11,53 +9,39 @@ MIGRATION_ID = 'python:070-printer-delete-history'
 PRINTER_KEYS = {'print_jobs': 'printer_id', 'printer_profiles': 'last_applied_printer_id'}
 HISTORY_COLUMNS = {
     'printer_name': 'TEXT',
-    # Historical identity for failure notes, never a link to a live printer.
-    'deleted_printer_id': 'INTEGER',
     'deleted_printer_org_id': 'INTEGER REFERENCES groups(id) ON DELETE SET NULL',
     'deleted_printer_public': 'BOOLEAN',
 }
 
 
-# 022 protects a priced attempt against reassignment. The FK action runs
-# after the parent row disappears. Direct detach and reattach remain refused.
-LIFETIMES = importlib.import_module('core.schema.migrations.022_economic_source_lifetimes')
-SQLITE_GUARD = 'print_jobs_economic_birth_update'
-PG_GUARD = 'print_jobs_economic_birth_guard'
+PG_FUNCTION = 'print_jobs_printer_exists_guard'
+PG_BODY = """BEGIN
+    IF TG_OP = 'UPDATE' AND NEW.printer_id IS NOT DISTINCT FROM OLD.printer_id THEN
+        RETURN NEW;
+    END IF;
+    IF NEW.printer_id IS NOT NULL THEN
+        PERFORM 1 FROM public.printers WHERE id = NEW.printer_id FOR KEY SHARE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Print job requires a live printer' USING ERRCODE = '23503';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;"""
 
 
-def _allow_parent_delete(body, comparison, printers):
-    if body.count(comparison) != 1:
-        raise MigrationError('Unknown economic printer identity guard')
-    return body.replace(comparison, f'({comparison} AND (NEW.printer_id IS NOT NULL OR '
-                        f'EXISTS(SELECT 1 FROM {printers} WHERE id=OLD.printer_id)))')
-
-
-def sqlite_guards():
-    guards = LIFETIMES._sqlite_triggers()
-    guards[SQLITE_GUARD] = _allow_parent_delete(guards[SQLITE_GUARD], 'NEW.printer_id IS NOT OLD.printer_id', 'printers')
-    return guards
-
-
-def pg_guards():
-    guards = LIFETIMES._pg_functions()
-    guards[PG_GUARD] = _allow_parent_delete(guards[PG_GUARD], 'NEW.printer_id IS DISTINCT FROM OLD.printer_id', 'public.printers')
-    return guards
-
-
-def validate_lifetimes(connection):
-    # Same private-namespace pattern as education_archive_validation. Keep
-    # every original schema, function attribute and retained data check.
-    namespace = {**vars(LIFETIMES), '_sqlite_triggers': sqlite_guards, '_pg_functions': pg_guards}
-    FunctionType(LIFETIMES.validate.__code__, namespace)(connection)
-
-
-def validate_purchase(module, connection):
-    module._source()
-    # Frozen 025 calls the frozen 022 validator. Resolve just that dependency
-    # to the contract above in this invocation, leaving both modules untouched.
-    dependencies = {LIFETIMES.__name__: SimpleNamespace(validate=validate_lifetimes)}
-    namespace = {**vars(module.schema), 'importlib': SimpleNamespace(import_module=dependencies.__getitem__)}
-    FunctionType(module.schema.validate.__code__, namespace)(connection)
+def triggers(dialect):
+    definitions = {}
+    for suffix, event in [('insert', 'INSERT'), ('update', 'UPDATE OF printer_id')]:
+        name = 'print_jobs_printer_exists_' + suffix
+        prefix = f'CREATE TRIGGER {name} BEFORE {event} ON '
+        if dialect == 'sqlite':
+            changed = 'AND NEW.printer_id IS NOT OLD.printer_id ' if suffix == 'update' else ''
+            definitions[name] = (prefix + 'print_jobs WHEN NEW.printer_id IS NOT NULL ' + changed
+                                 + 'AND NOT EXISTS (SELECT 1 FROM printers WHERE id=NEW.printer_id) '
+                                 + "BEGIN SELECT RAISE(ABORT,'Print job requires a live printer'); END")
+        else:
+            definitions[name] = prefix + f'public.print_jobs FOR EACH ROW EXECUTE FUNCTION {PG_FUNCTION}()'
+    return definitions
 
 
 def _reference(connection, table, column):
@@ -85,9 +69,11 @@ def _rebuild_sqlite(connection, table, column):
         raise MigrationError('Printer history rebuild requires a dedicated migration transaction')
     original = connection.execute(text("SELECT sql FROM sqlite_master WHERE type='table' AND name=:t"),
                                   {'t': table}).scalar_one()
-    definition, count = re.subn(
-        rf'\b{column}\s+INTEGER\s+(?:NOT\s+NULL\s+)?REFERENCES\s+printers\s*\(\s*id\s*\)(?=\s*[,)])',
-        f'{column} INTEGER REFERENCES printers(id) ON DELETE SET NULL', original, flags=re.I)
+    reference = r'\s+REFERENCES\s+printers\s*\(\s*id\s*\)(?=\s*[,)])'
+    # Preserve the column declaration, including the original nullability.
+    definition, count = re.subn(rf'(\b{column}\s+INTEGER(?:\s+NOT\s+NULL)?){reference}',
+                                r'\1' if table == 'print_jobs' else r'\g<0> ON DELETE SET NULL',
+                                original, flags=re.I)
     if count != 1:
         raise MigrationError(f'Unexpected declaration for {table}.{column}')
     objects = connection.execute(text("SELECT sql FROM sqlite_master WHERE tbl_name=:t "
@@ -125,17 +111,16 @@ def apply(connection):
 
     for table, column in PRINTER_KEYS.items():
         target, remote, action, name = _reference(connection, table, column)
-        if (target, remote) != ('printers', 'id') or action not in ('NO ACTION', 'SET NULL'):
+        if (target, remote, action) != ('printers', 'id', 'NO ACTION'):
             raise MigrationError(f'Unexpected printer reference on {table}.{column}')
-        if action == 'SET NULL':
-            continue
         if connection.dialect.name == 'sqlite':
             _rebuild_sqlite(connection, table, column)
         else:
             constraint = connection.dialect.identifier_preparer.quote(name)
-            connection.exec_driver_sql(f'ALTER TABLE {table} DROP CONSTRAINT {constraint}, '
-                                       f'ALTER COLUMN {column} DROP NOT NULL, ADD CONSTRAINT {constraint} '
-                                       f'FOREIGN KEY ({column}) REFERENCES printers(id) ON DELETE SET NULL')
+            connection.exec_driver_sql(f'ALTER TABLE {table} DROP CONSTRAINT {constraint}')
+            if table == 'printer_profiles':
+                connection.exec_driver_sql(f'ALTER TABLE {table} ADD CONSTRAINT {constraint} '
+                                           f'FOREIGN KEY ({column}) REFERENCES printers(id) ON DELETE SET NULL')
     for column, definition in HISTORY_COLUMNS.items():
         if column not in existing:
             connection.exec_driver_sql(f'ALTER TABLE print_jobs ADD COLUMN {column} {definition}')
@@ -143,23 +128,42 @@ def apply(connection):
         connection.exec_driver_sql('ALTER TABLE print_archives ADD COLUMN deleted_printer_name TEXT')
     connection.exec_driver_sql('UPDATE print_jobs SET printer_name=(SELECT name FROM printers WHERE id=printer_id) '
                                'WHERE printer_id IS NOT NULL AND printer_name IS NULL')
-    if connection.dialect.name == 'sqlite':
-        connection.exec_driver_sql(f'DROP TRIGGER {SQLITE_GUARD}')
-        connection.exec_driver_sql(sqlite_guards()[SQLITE_GUARD])
-    else:
-        connection.exec_driver_sql(f'CREATE OR REPLACE FUNCTION public.{PG_GUARD}() RETURNS trigger '
-                                   'LANGUAGE plpgsql SET search_path TO pg_catalog, public AS $$'
-                                   + pg_guards()[PG_GUARD] + '$$')
+    dialect = connection.dialect.name
+    if dialect == 'postgresql':
+        connection.exec_driver_sql(f'CREATE FUNCTION public.{PG_FUNCTION}() RETURNS trigger '
+                                   f'LANGUAGE plpgsql SET search_path TO pg_catalog, public AS $${PG_BODY}$$')
+    for ddl in triggers(dialect).values():
+        connection.exec_driver_sql(ddl.replace('EXECUTE FUNCTION ', 'EXECUTE FUNCTION public.'))
     validate(connection)
 
 
 def validate(connection):
-    validate_lifetimes(connection)
+    dialect = connection.dialect.name
     validate_column_shape(connection, 'print_archives', 'deleted_printer_name', 'TEXT')
-    for table, column in PRINTER_KEYS.items():
-        validate_column_shape(connection, table, column, 'INTEGER')
-        if _reference(connection, table, column)[:3] != ('printers', 'id', 'SET NULL'):
-            raise MigrationError(f'Printer deletion rule differs on {table}.{column}')
+    validate_column_shape(connection, 'print_jobs', 'printer_id', 'INTEGER NOT NULL')
+    if any('printer_id' in fk['constrained_columns'] for fk in inspect(connection).get_foreign_keys('print_jobs')):
+        raise MigrationError('Unexpected printer reference on print_jobs.printer_id')
+    validate_column_shape(connection, 'printer_profiles', 'last_applied_printer_id', 'INTEGER')
+    if _reference(connection, 'printer_profiles', 'last_applied_printer_id')[:3] != ('printers', 'id', 'SET NULL'):
+        raise MigrationError('Printer profile deletion rule differs')
+    if dialect == 'sqlite':
+        actual = dict(connection.exec_driver_sql(
+            "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='print_jobs'").all())
+    else:
+        body = connection.execute(text(
+            "SELECT prosrc FROM pg_proc WHERE oid=to_regprocedure(:function) "
+            "AND NOT prosecdef AND proconfig=ARRAY['search_path=pg_catalog, public']"),
+            {'function': f'public.{PG_FUNCTION}()'}).scalar_one_or_none()
+        if body != PG_BODY:
+            raise MigrationError('Print job printer existence function differs')
+        rows = connection.execute(text(
+            "SELECT tgname, pg_get_triggerdef(oid) FROM pg_trigger WHERE tgrelid='public.print_jobs'::regclass "
+            "AND tgfoid=to_regprocedure(:function) AND NOT tgisinternal AND tgenabled='O'"),
+            {'function': f'public.{PG_FUNCTION}()'})
+        # The OID pins the function. Its displayed qualification depends on search_path.
+        actual = {name: ddl.replace('EXECUTE FUNCTION public.', 'EXECUTE FUNCTION ') for name, ddl in rows}
+    if any(actual.get(name) != ddl for name, ddl in triggers(dialect).items()):
+        raise MigrationError('Print job printer existence triggers differ')
     for column, definition in HISTORY_COLUMNS.items():
         validate_column_shape(connection, 'print_jobs', column, definition)
     if _reference(connection, 'print_jobs', 'deleted_printer_org_id')[:3] != ('groups', 'id', 'SET NULL'):

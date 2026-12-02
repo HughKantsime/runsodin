@@ -89,7 +89,7 @@ def annotate(db, rows, *, archive=False, user=None):
         # One bounded batch for provenance, immutable print identity and read
         # audience. Job mutation eligibility is deliberately not a read policy.
         # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- the joined fragments come from media_visibility and archive_visibility, built from code text with bound values
-        query = text('SELECT p.*,COALESCE(r.org_id,p.deleted_printer_org_id) AS printer_org, '
+        query = text('SELECT p.*,r.id AS live_printer_id,COALESCE(r.org_id,p.deleted_printer_org_id) AS printer_org, '
                      'j.charged_to_org_id AS job_org,j.submitted_by,c.value '
                      'FROM print_jobs p LEFT JOIN printers r ON r.id=p.printer_id '
                      'LEFT JOIN jobs j ON j.id=p.scheduled_job_id '
@@ -101,7 +101,7 @@ def annotate(db, rows, *, archive=False, user=None):
             for row in db.execute(query, dict(parameters, prefix=PREFIX, ids=ids[start:start + 500])).mappings():
                 if not check_org_access(user, row['printer_org']) or not check_org_access(user, row['job_org']):
                     continue
-                retired = row['printer_id'] is None
+                retired = row['live_printer_id'] is None
                 if retired and row['printer_org'] is None and not row['deleted_printer_public']:
                     # Unknown historical ownership cannot establish access to a correction.
                     if user.get('group_id') is not None or user.get('role') != 'admin':
@@ -110,8 +110,7 @@ def annotate(db, rows, *, archive=False, user=None):
                         user, row['job_org'], operate=is_job_submitter(user, row['submitted_by']))):
                     authorized.add(row['id'])
                 saved = decoded(row['value']) if row['value'] else None
-                identity = dict(row, printer_id=row['deleted_printer_id']) if retired else row
-                if saved and saved.get('active') and matches_print(identity, saved):
+                if saved and saved.get('active') and matches_print(row, saved):
                     values[row['id']] = {k: saved[k] for k in ('reason', 'reason_label', 'note', 'by', 'at')}
     return [dict(row, failure_correction=values.get(row.get('print_job_id') if archive else row['id']),
                  failure_correction_allowed=(row.get('print_job_id') if archive else row['id']) in authorized) for row in rows]

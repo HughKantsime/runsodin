@@ -349,6 +349,11 @@ def create_printer_record(db, **fields):
         dims = BAMBU_BEDS.get(bambu_model_name(fields.get('model')))
         if dims and fields.get('bed_x_mm') is None and fields.get('bed_y_mm') is None:
             fields['bed_x_mm'], fields['bed_y_mm'] = dims
+    if db.get_bind().dialect.name == 'sqlite':
+        # lock_capacity already holds the writer lock until the caller commits.
+        fields['id'] = db.scalar(text(
+            "SELECT 1 + MAX(COALESCE((SELECT MAX(id) FROM printers), 0), "
+            "COALESCE((SELECT MAX(printer_id) FROM print_jobs), 0))"))
     printer = Printer(**fields)
     db.add(printer)
     db.flush()
