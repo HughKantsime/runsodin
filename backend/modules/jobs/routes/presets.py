@@ -86,6 +86,16 @@ def set_approval_setting(body: dict, db: Session = Depends(get_db), current_user
 # Print jobs (MQTT-tracked)
 # ──────────────────────────────────────────────
 
+# Both history queries expose these columns. Maintenance counters stay internal.
+PRINT_JOB_PUBLIC_COLUMNS = """
+    pj.id, pj.printer_id, pj.job_id, pj.filename, pj.job_name, pj.started_at, pj.ended_at,
+    pj.status, pj.progress_percent, pj.remaining_minutes, pj.total_layers, pj.current_layer,
+    pj.bed_temp_target, pj.nozzle_temp_target, pj.filament_slots, pj.error_code, pj.scheduled_job_id,
+    pj.created_at, pj.model_revision_id, pj.print_duration_seconds, pj.filament_used_g,
+    pj.spool_snapshot, pj.observed_received_at, pj.economic_uid, pj.economic_birth_nonce
+"""
+
+
 def _print_date(value, name):
     if value is None:
         return None
@@ -145,8 +155,8 @@ def _print_jobs(db, current_user, *, printer_id=None, status=None, limit=50,
     """Shared list/detail read with ordinary Python defaults."""
     org = _get_org_filter(current_user, org_id)
     # Build query dynamically
-    sql = """
-        SELECT pj.*, p.name as printer_name,
+    sql = f"""
+        SELECT {PRINT_JOB_PUBLIC_COLUMNS}, p.name as printer_name,
                rp.value as restart_record, rq.value as restart_question,
                (SELECT pa.energy_kwh FROM print_archives pa WHERE pa.print_job_id = pj.id
                 AND pa.energy_kwh IS NOT NULL ORDER BY pa.id LIMIT 1) AS energy_kwh,
@@ -286,8 +296,8 @@ def get_print_job_stats(db: Session = Depends(get_db), current_user: dict = Depe
 def get_unlinked_print_jobs(printer_id: int = None, db: Session = Depends(get_db), current_user: dict = Depends(require_role("viewer", scope="read:jobs"))):
     """Get recent print jobs not linked to scheduled jobs."""
     org = get_org_scope(current_user)
-    sql = """
-        SELECT pj.*, p.name as printer_name
+    sql = f"""
+        SELECT {PRINT_JOB_PUBLIC_COLUMNS}, p.name as printer_name
         FROM print_jobs pj
         JOIN printers p ON p.id = pj.printer_id
         WHERE pj.scheduled_job_id IS NULL

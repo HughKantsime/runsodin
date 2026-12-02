@@ -37,7 +37,10 @@ def test_source_pin_refusal_leaves_no026_footprint(tmp_path,monkeypatch):
 
 def test_exact_current_canonical29_47_shared_truncate_map():
     functions=canonical_functions();triggers=canonical_triggers()
-    assert (len(functions),len(triggers))==(36,53)
+    assert (len(functions), len(triggers)) == (38, 58)
+    intervals = importlib.import_module('core.schema.migrations.068_maintenance_intervals')
+    assert functions['odin_maintenance_filament_charge'][:2] == (intervals.PG_BODY, None)
+    assert functions['odin_maintenance_completed_print'][:2] == (intervals.PRINT_BODY, None)
     assert set(M.schema.pg_functions())<=set(functions)
     assert set(M.schema.pg_triggers())<=set(triggers)
     for (table,name),definition in M.schema.pg_triggers().items():

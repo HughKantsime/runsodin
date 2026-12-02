@@ -5,6 +5,7 @@ from sqlalchemy import create_engine, inspect, text
 from core.schema import bootstrap_database
 from core.schema.migrator import MigrationError
 M = importlib.import_module('core.schema.migrations.041_inventory_color')
+PRINTER_COLUMN_TAIL = ['installed_nozzles', 'ace_status', 'total_filament_g']
 
 
 def test_fresh_and_repeat_boot(tmp_path):
@@ -13,8 +14,7 @@ def test_fresh_and_repeat_boot(tmp_path):
         first = bootstrap_database(engine)
         start = first['applied'].index('python:040-job-foundation')
         assert first['applied'][start:start + 3] == ['python:040-job-foundation', M.MIGRATION_ID, 'python:042-dispatch-capability']
-        # 057 (2.2.0) appends ace_status to the printer model after the nozzle column.
-        assert [c['name'] for c in inspect(engine).get_columns('printers')][-2:] == ['installed_nozzles', 'ace_status']
+        assert [c['name'] for c in inspect(engine).get_columns('printers')][-3:] == PRINTER_COLUMN_TAIL
         assert bootstrap_database(engine)['applied'] == []
         with engine.begin() as conn:
             M.validate(conn)
@@ -49,5 +49,6 @@ def test_published_1924_entrypoint_upgrade(tmp_path):
     test_published_v1_9_24_database_upgrades_through_032_with_the_entrypoint_command(tmp_path)
     engine = create_engine('sqlite:///' + str(tmp_path/'odin.db'))
     try:
+        assert [c['name'] for c in inspect(engine).get_columns('printers')][-3:] == PRINTER_COLUMN_TAIL
         with engine.connect() as conn: M.validate(conn)
     finally: engine.dispose()

@@ -32,7 +32,14 @@ def test_current_bootstrap_registers_power_storage_and_survives_restart(tmp_path
 
 def test_current_canonical_power_guards_are_exact_source_owned_union():
     functions, triggers = canonical_functions(), canonical_triggers()
-    assert (len(functions), len(triggers)) == (36, 53)
+    assert (len(functions), len(triggers)) == (38, 58)
+    intervals = importlib.import_module('core.schema.migrations.068_maintenance_intervals')
+    filament = intervals.triggers('postgresql')
+    for name in ('maintenance_filament_insert', 'maintenance_filament_update', 'maintenance_filament_delete'):
+        assert triggers[('spool_usage', name)] == (filament[name], 'odin_maintenance_filament_charge', 'public', 'O')
+    prints = intervals.print_triggers('postgresql')
+    for name in ('maintenance_print_insert', 'maintenance_print_update'):
+        assert triggers[('print_jobs', name)] == (prints[name], 'odin_maintenance_completed_print', 'public', 'O')
     assert set(M.schema.pg_functions()) <= set(functions)
     assert all(type(key) is tuple and len(key)==2 for key in triggers)
     assert {(M.schema.TABLE,name) for name in M.schema.pg_triggers()} <= set(triggers)

@@ -263,6 +263,20 @@ def test_print_jobs_energy_wire_capture(ana, monkeypatch):
     _wire("print-jobs-energy", {"rows": rows, "rate": rate})
 
 
+def test_print_job_reads_keep_maintenance_timestamp_internal(ana):
+    client, _, db = ana
+    db.execute(text("INSERT INTO print_jobs(id,printer_id,status,started_at,ended_at) "
+                    "VALUES(8803,9,'completed','2026-10-12 10:00:00','2026-10-12 11:00:00')"))
+    db.commit()
+    assert db.scalar(text("SELECT completed_counted_at FROM print_jobs WHERE id=8803")) is not None
+    for path in ("/print-jobs?job_id=8803", "/print-jobs/unlinked", "/print-jobs/8803"):
+        response = client.get(path)
+        assert response.status_code == 200
+        body = response.json()
+        row = next(r for r in body if r["id"] == 8803) if isinstance(body, list) else body
+        assert row["id"] == 8803 and "completed_counted_at" not in row, path
+
+
 # ---------------- F10.5 Failure analytics ----------------
 
 def test_failure_logging_feeds_failure_analytics_and_wire_capture(ana):
