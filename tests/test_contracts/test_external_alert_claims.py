@@ -1,6 +1,10 @@
 """Immediate email and browser push share a per-recipient rule across dispatchers."""
 from datetime import datetime, timedelta, timezone
+import hashlib
+from inspect import signature
+import json
 from pathlib import Path
+import sys
 from unittest.mock import Mock
 
 import pytest
@@ -31,6 +35,16 @@ def send(path, db, kind='bed_cooled', message='First message', **kwargs):
     if path == 'api':
         return alert_dispatcher.dispatch_alert(db, *args, **kwargs)
     return alert_dispatch.dispatch_alert(*args, **kwargs)
+
+
+@pytest.fixture
+def org_spool_id(review_db):
+    from core.economic_source_creation import _create_spool
+    review_db.execute(text("INSERT INTO filament_library(id,brand,name) VALUES(32,'Test','Test')"))
+    spool = _create_spool(review_db, dict(filament_id=32, org_id=1, remaining_weight_g=150, spool_weight_g=100),
+                          owner_org_id=1)
+    review_db.commit()
+    return spool.id
 
 
 @pytest.mark.parametrize('path,expected', [('api', 2), ('daemon', 1)])
@@ -66,6 +80,38 @@ def test_channel_and_message_have_separate_claims(review_db, deliveries, first, 
     assert [m.call_count for m in deliveries] == [1, 1]
     send(first, review_db, message='Different')
     assert [m.call_count for m in deliveries] == [2, 2]
+
+
+@pytest.mark.parametrize('first,second', [('daemon', 'api'), ('api', 'daemon')])
+def test_org_spool_only_claim_shared_across_dispatchers(review_db, deliveries, org_spool_id, first, second):
+    db = review_db
+    prefs(db, 1, 'spool_low', in_app=False, email=True, push=True)
+    for path in (first, second):
+        send(path, db, 'spool_low', spool_id=org_spool_id)
+    assert [mock.call_count for mock in deliveries] == [1, 1]
+    recipient_arg = 1 if first == 'api' else 0
+    assert all(mock.call_args.args[recipient_arg] == 1 for mock in deliveries)
+    identity = ['spool_low', 1, None, None, org_spool_id, 'Same title', 'First message']
+    key = hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
+    assert db.execute(text('SELECT user_id,channel,alert_key FROM alert_send_claims ORDER BY channel')).all() == [
+        (1, 'email', key), (1, 'push', key)]
+    assert db.scalar(text('SELECT count(*) FROM alerts')) == 0
+
+
+def test_entirely_deduplicated_api_plan_claims_nothing(review_db, deliveries):
+    db = review_db
+    prefs(db, 1, 'maintenance_overdue', in_app=False, email=True, push=True)
+    db.execute(text("INSERT INTO alerts(user_id,printer_id,alert_type,severity,title,is_read,created_at) "
+                    "VALUES(1,9,'maintenance_overdue','warning','Earlier',FALSE,CURRENT_TIMESTAMP)"))
+    plan = alert_dispatcher.stage_alert(db, AlertType.MAINTENANCE_OVERDUE, AlertSeverity.WARNING,
+                                        'Same title', printer_id=9, target_user_ids=[1])
+    db.commit()
+    assert plan.suppress_external
+    assert plan.push_users == plan.email_users == plan.claims == ()
+    assert db.scalar(text('SELECT count(*) FROM alert_send_claims')) == 0
+    alert_dispatcher.deliver_staged_alert(db, plan)
+    assert [mock.call_count for mock in deliveries] == [0, 0]
+    assert db.scalar(text('SELECT count(*) FROM alert_send_claims')) == 0
 
 
 @pytest.mark.parametrize('path', ['api', 'daemon'])
@@ -150,14 +196,10 @@ def test_independent_events_never_claim(review_db, deliveries, path, kind):
     assert review_db.scalar(text('SELECT count(*) FROM alert_send_claims')) == 0
 
 
-@pytest.mark.parametrize('path', ['api', 'daemon', 'weigh_route'])
-def test_two_crossings_within_window(review_db, deliveries, path):
-    from core.economic_source_creation import _create_spool
+@pytest.mark.parametrize('path', ['daemon', 'weigh_route'])
+def test_two_crossings_within_window(review_db, deliveries, org_spool_id, path):
     db = review_db
-    db.execute(text("INSERT INTO filament_library(id,brand,name) VALUES(32,'Test','Test')"))
-    spool = _create_spool(db, dict(filament_id=32, org_id=1, remaining_weight_g=150, spool_weight_g=100),
-                          owner_org_id=1)
-    uid, sid, birth = 1, spool.id, spool.birth_nonce
+    uid, sid = 1, org_spool_id
     prefs(db, uid, 'spool_low', in_app=False, email=True, push=True)
     db.execute(text("UPDATE filament_slots SET assigned_spool_id=:spool WHERE printer_id=9"), {'spool': sid})
     db.commit()
@@ -165,15 +207,16 @@ def test_two_crossings_within_window(review_db, deliveries, path):
         from modules.inventory.routes.spools import SpoolWeighRequest, weigh_spool
         for gross in (170, 250, 170):
             weigh_spool(sid, SpoolWeighRequest(gross_weight_g=gross), {'id': 3, 'role': 'admin', 'group_id': 1}, db)
-    elif path == 'daemon':
+    else:
         for before, after in [(150, 70), (70, 150), (150, 70)]:
             alert_dispatch.check_low_spool(sid, before, after)
-    else:
-        for _ in range(2):
-            send(path, db, 'spool_low', printer_id=9, spool_id=sid,
-                 crossing_key=f'spool-low:{sid}:{birth}:100.0', target_user_ids=[uid])
     assert [m.call_count for m in deliveries] == [2, 2]
     assert db.scalar(text('SELECT count(*) FROM alert_send_claims')) == 0
+
+
+@pytest.mark.parametrize('api', [alert_dispatcher.stage_alert, alert_dispatcher.dispatch_alert])
+def test_only_daemon_accepts_crossing_key(api):
+    assert 'crossing_key' not in signature(api).parameters
 
 
 def test_another_users_in_app_row_does_not_block_first_push(review_db, deliveries):
@@ -243,11 +286,67 @@ def test_push_endpoint_outcome(transport_db, monkeypatch, path, status):
     monkeypatch.setattr(pywebpush, 'webpush', transport)
     send(path, db)
     expired = status in (404, 410)
-    assert db.scalar(text('SELECT count(*) FROM alert_send_claims')) == int(expired)
+    assert db.scalar(text('SELECT count(*) FROM alert_send_claims')) == 0
     assert db.scalar(text('SELECT count(*) FROM push_subscriptions')) == int(not expired)
+    if expired:
+        send(path, db)  # No remaining subscriptions.
+        assert db.scalar(text('SELECT count(*) FROM alert_send_claims')) == 0
+        db.execute(text("INSERT INTO push_subscriptions(user_id,endpoint,p256dh_key,auth_key) "
+                        "VALUES(1,'https://example.test/new','fixture','fixture')"))
+        db.commit()
     send(path, db)
-    assert transport.call_count == (1 if expired else 2)
+    assert transport.call_count == 2
     assert db.scalar(text('SELECT count(*) FROM alert_send_claims')) == 1
+
+
+@pytest.mark.parametrize('path', ['api', 'daemon'])
+def test_missing_webpush_releases_claim(transport_db, monkeypatch, path):
+    from modules.notifications import vapid
+    db = transport_db
+    db.execute(text("INSERT INTO push_subscriptions(user_id,endpoint,p256dh_key,auth_key) "
+                    "VALUES(1,'https://example.test/sub','fixture','fixture')"))
+    prefs(db, 1, 'bed_cooled', in_app=False, push=True)
+    monkeypatch.setattr(vapid, 'env_override', lambda: {'private_key': 'fixture'})
+    monkeypatch.setitem(sys.modules, 'pywebpush', None)
+    send(path, db)
+    assert db.scalar(text('SELECT count(*) FROM alert_send_claims')) == 0
+
+
+@pytest.mark.parametrize('path', ['api', 'daemon'])
+def test_push_handoff_without_acceptance_retries(review_db, deliveries, path):
+    prefs(review_db, 1, 'bed_cooled', in_app=False, push=True)
+    deliveries[1].side_effect = [None, True]
+    send(path, review_db)
+    send(path, review_db)
+    assert deliveries[1].call_count == 2
+    assert review_db.scalar(text('SELECT count(*) FROM alert_send_claims')) == 1
+
+
+@pytest.mark.parametrize('missing,remaining', [('send_push_notification', 'email'), ('send_email', 'push')])
+def test_missing_daemon_channel_releases_only_its_claim(review_db, deliveries, monkeypatch, caplog, missing, remaining):
+    prefs(review_db, 1, 'bed_cooled', in_app=False, email=True, push=True)
+    monkeypatch.delattr(channels, missing)
+    send('daemon', review_db)
+    assert 'Failed to dispatch alert' not in caplog.text
+    assert [mock.call_count for mock in deliveries] == [int(remaining == 'email'), int(remaining == 'push')]
+    assert review_db.scalars(text('SELECT channel FROM alert_send_claims')).all() == [remaining]
+
+
+@pytest.mark.parametrize('path', ['daemon', 'api'])
+def test_release_on_the_engine_that_staged_the_claim(review_db, deliveries, monkeypatch, path):
+    from core import db as core_db
+    monkeypatch.setattr(alert_dispatch, 'engine', core_db.live_engine)
+    monkeypatch.setattr(core_db, 'engine', review_db.get_bind())
+    prefs(review_db, 1, 'bed_cooled', in_app=False, push=True)
+
+    def fail_handoff(*args, **kwargs):
+        monkeypatch.setattr(core_db, 'engine', None)
+        return False
+
+    deliveries[1].side_effect = fail_handoff
+    send(path, review_db)
+    deliveries[1].assert_called_once()
+    assert review_db.scalar(text('SELECT count(*) FROM alert_send_claims')) == 0
 
 
 def test_rollback_and_late_failure_do_not_steal_a_new_claim(review_db, deliveries, monkeypatch):
@@ -342,6 +441,41 @@ def test_per_recipient_rules_consult_print_event_policy(monkeypatch, kind):
     exempt.reset_mock()
     assert not alert_policy.uses_external_send_claim(kind)
     exempt.assert_called_once_with(kind)
+
+    exempt.return_value = False
+    own_identity = Mock(return_value=True)
+    monkeypatch.setattr(alert_policy, 'has_own_identity', own_identity)
+    assert not alert_dispatcher._should_deduplicate(None, 1, kind, 2, 3, 4)
+    own_identity.assert_called_once_with(kind)
+    own_identity.reset_mock()
+    assert not alert_policy.uses_active_resource_rule(kind, 2, 3)
+    own_identity.assert_called_once_with(kind)
+    own_identity.reset_mock()
+    assert not alert_policy.uses_external_send_claim(kind, 'crossing')
+    own_identity.assert_called_once_with(kind, 'crossing')
+
+
+@pytest.mark.parametrize('kind', list(AlertType))
+def test_daemon_global_duplicate_uses_same_resource_policy(review_db, deliveries, org_spool_id, monkeypatch, kind):
+    from modules.notifications import alert_policy
+    db = review_db
+    db.execute(text('UPDATE users SET is_active=FALSE WHERE id<>1'))
+    prefs(db, 1, kind, in_app=True)
+
+    def dispatch():
+        # Read rows still match the global window, but never the active-resource rule.
+        db.execute(text('UPDATE alerts SET is_read=TRUE'))
+        db.commit()
+        send('daemon', db, kind, printer_id=9, spool_id=org_spool_id)
+
+    dispatch()
+    dispatch()
+    keyed = kind in (AlertType.PRINTER_ERROR, AlertType.SPOOL_LOW)
+    assert db.scalar(text('SELECT count(*) FROM alerts')) == (2 if keyed else 1)
+    monkeypatch.setattr(alert_policy, 'uses_active_resource_rule', lambda *args: not keyed)
+    dispatch()
+    assert db.scalar(text('SELECT count(*) FROM alerts')) == 2
+
 
 def test_documented_external_alert_window():
     docs = (Path(__file__).resolve().parents[2] / 'docs/features/alerts.md').read_text()

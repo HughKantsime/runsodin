@@ -4,17 +4,31 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import text
 
+from core.db_compat import sql
+
 
 def is_print_event(alert_type):
     """Print lifecycle alerts bypass per-recipient repeat suppression."""
     return getattr(alert_type, 'value', alert_type).startswith('print_')
 
 
-def uses_external_send_claim(alert_type, crossing_key=None):
-    """Print lifecycle events can repeat. Crossings and outages have their own identity."""
+def has_own_identity(alert_type, crossing_key=None):
+    """Outages and threshold crossings have producer-owned identities."""
     kind = getattr(alert_type, 'value', alert_type)
-    return not (is_print_event(alert_type) or kind == 'printer_offline'
-                or (kind == 'spool_low' and crossing_key is not None))
+    return kind == 'printer_offline' or (kind == 'spool_low' and crossing_key is not None)
+
+
+def uses_external_send_claim(alert_type, crossing_key=None):
+    return not (is_print_event(alert_type) or has_own_identity(alert_type, crossing_key))
+
+
+def uses_active_resource_rule(alert_type, printer_id, spool_id):
+    """Which in-app alerts use an unread resource match instead of the daemon's global window."""
+    if is_print_event(alert_type) or has_own_identity(alert_type):
+        return False
+    kind = getattr(alert_type, 'value', alert_type).lower()
+    return ((kind == 'spool_low' and spool_id is not None)
+            or (kind == 'printer_error' and printer_id is not None))
 
 
 def error_identity(message):
@@ -25,7 +39,7 @@ def error_identity(message):
 
 def active_resource_duplicate(db, user_id, alert_type, printer_id, spool_id, message=''):
     """Unread/undismissed spool alerts persist; printer identities expire at 6h."""
-    if is_print_event(alert_type):
+    if not uses_active_resource_rule(alert_type, printer_id, spool_id):
         return False
     kind = getattr(alert_type, 'value', alert_type).lower()
     params = {'user': user_id, 'kind': kind}
@@ -44,6 +58,24 @@ def active_resource_duplicate(db, user_id, alert_type, printer_id, spool_id, mes
         identity = error_identity(message)
         return any(error_identity(row[0]) == identity for row in rows)
     return False
+
+
+def daemon_window_duplicate(db, alert_type, printer_id, job_id, spool_id, title, message):
+    """The daemon's shared five-minute window also gates in-app rows and webhooks."""
+    if uses_active_resource_rule(alert_type, printer_id, spool_id):
+        return False
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- only the dialect clock expression is interpolated; all alert data is bound.
+    return db.execute(text(f"""
+        SELECT id FROM alerts
+        WHERE LOWER(CAST(alert_type AS TEXT)) = :atype
+          AND (printer_id = :pid OR (printer_id IS NULL AND :pid IS NULL))
+          AND (job_id = :jid OR (job_id IS NULL AND :jid IS NULL))
+          AND (spool_id = :sid OR (spool_id IS NULL AND :sid IS NULL))
+          AND title = :title AND (message = :message OR (message IS NULL AND :message IS NULL))
+          AND created_at > {sql.now_offset('-5 minutes')}
+        LIMIT 1
+    """), {"atype": alert_type.lower(), "pid": printer_id, "jid": job_id, "sid": spool_id,
+           "title": title, "message": message}).first() is not None
 
 
 def offline_outage(previous, seen, gcode_state, now, last_online):

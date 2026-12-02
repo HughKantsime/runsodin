@@ -112,7 +112,7 @@ def _should_deduplicate(db, user_id, alert_type, printer_id, spool_id, job_id, m
     - maintenance_overdue: Skip if unread alert exists for same printer within 24h
     - print events: Never deduplicate
     """
-    if alert_policy.is_print_event(alert_type):
+    if alert_policy.is_print_event(alert_type) or alert_policy.has_own_identity(alert_type):
         return False
     if alert_type in (AlertType.QUEUE_SKIPPED, AlertType.QUEUE_FAILED_START) and job_id:
         reason = (metadata or {}).get("reason")
@@ -130,8 +130,8 @@ def _should_deduplicate(db, user_id, alert_type, printer_id, spool_id, job_id, m
                 return True
     if alert_type == AlertType.PRINTER_ERROR and (metadata or {}).get("kind") == "control_timeout":
         return False  # The pending command is consumed in this same transaction.
-    if alert_type in (AlertType.SPOOL_LOW, AlertType.PRINTER_ERROR):
-        return alert_policy.active_resource_duplicate(db, user_id, alert_type, printer_id, spool_id, message)
+    if alert_policy.active_resource_duplicate(db, user_id, alert_type, printer_id, spool_id, message):
+        return True
 
     # Maintenance task alerts (kind=maintenance_task) are de-duplicated by their stage state in
     # modules/system/maintenance_alerts.py; the per-printer rule would hide a second task or the
@@ -228,7 +228,6 @@ def _deliver_browser_push(db, user_id, title, message, severity):
     
     from modules.notifications.channels import push_subscription_expired
     accepted = False
-    retryable = False
     for sub in subscriptions:
         try:
             webpush(
@@ -246,9 +245,7 @@ def _deliver_browser_push(db, user_id, title, message, severity):
             if push_subscription_expired(e):
                 db.delete(sub)
                 logger.info(f"Removed expired push subscription {sub.id}")
-            else:
-                retryable = True
-    return accepted or (bool(subscriptions) and not retryable)
+    return accepted
 
 
 # ============================================================
@@ -413,7 +410,6 @@ def stage_alert(
     metadata: dict = None,
     target_user_ids: List[int] = None,
     admin_database_alert: bool = False,
-    *, crossing_key: Optional[str] = None,
 ):
     """Stage tenant-scoped in-app alerts and immutable delivery intent without committing.
 
@@ -490,7 +486,7 @@ def stage_alert(
         if pref.email:
             email_users.append(pref.user_id)
     claims = {}
-    attempted_claim = (not _suppress_external and alert_policy.uses_external_send_claim(alert_type, crossing_key)
+    attempted_claim = (not _suppress_external and alert_policy.uses_external_send_claim(alert_type)
                        and bool((set(push_users) | set(email_users)) - set(in_app_users)))
     if attempted_claim:
         claims = claim_recipients(db, in_app_users, email_users, push_users, alert_type=alert_type,
@@ -600,7 +596,7 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
                 except Exception:
                     logger.warning("Postcommit push delivery or cleanup failed")
                 claim = pending_claims.pop((uid, 'push'), None)
-                if claim and delivered is False:
+                if claim and not delivered:
                     claim.release(db.get_bind().engine)
         for uid in plan.email_users:
             if uid in eligible:
@@ -638,10 +634,10 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
 def dispatch_alert(db: Session, alert_type: AlertType, severity: AlertSeverity,
                    title: str, message: str = "", printer_id: int = None,
                    job_id: int = None, spool_id: int = None, metadata: dict = None,
-                   target_user_ids: List[int] = None, *, crossing_key: Optional[str] = None):
+                   target_user_ids: List[int] = None):
     try:
         plan = stage_alert(db, alert_type, severity, title, message, printer_id,
-                           job_id, spool_id, metadata, target_user_ids, crossing_key=crossing_key)
+                           job_id, spool_id, metadata, target_user_ids)
     except ValueError:
         # Legacy callers refuse invalid resource references without delivery.
         return 0

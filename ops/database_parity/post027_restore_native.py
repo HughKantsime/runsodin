@@ -527,6 +527,7 @@ def main():
         with engine.connect() as c:
             assert set(c.execute(text('SELECT migration_id FROM odin_schema_migrations')).scalars()) == ledger066 | set(post_ids)
             verify_released066_data(c)
+            assert c.execute(text("SELECT count(*) FROM alert_send_claims")).scalar_one() == 0
             importlib.import_module('core.schema.migrations.066_maintenance_task_targets').validate(c)
             validate_executables(c)
         again066 = bootstrap_database(engine)

@@ -101,7 +101,6 @@ def send_push_notification(user_id: int, alert_type: str, title: str, message: s
 
                 delivered = True
                 accepted = False
-                retryable = False
                 for endpoint, p256dh, auth in subscriptions:
                     try:
                         webpush(
@@ -123,9 +122,8 @@ def send_push_notification(user_id: int, alert_type: str, title: str, message: s
                             conn.commit()
                             log.info(f"Removed expired push subscription")
                         else:
-                            retryable = True
                             log.error(f"Push failed: {e}")
-                return (accepted or not retryable) if immediate_claim else delivered
+                return accepted if immediate_claim else delivered
             except ImportError:
                 log.debug("pywebpush not installed, skipping push notifications")
 

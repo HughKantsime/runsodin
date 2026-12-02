@@ -173,6 +173,42 @@ def test_restore_clears_recent_claim(native_engine, monkeypatch, audit_enabled):
         insert_claim(c)
 
 
+@pytest.mark.parametrize('native_engine', ['sqlite'], indirect=True)
+@pytest.mark.parametrize('era', [66, 68])
+def test_restore_without_claim_table_upgrades_empty(native_engine, request, era):
+    from core.schema import preserved066
+    from modules.system.backup_service import (
+        apply_pending_restore, create_online_backup, finalize_pending_restore, stage_restore,
+    )
+    from tests.test_contracts.preserved_restore_helpers import run_frozen
+    url = str(native_engine.url)
+    if era == 66:
+        result = run_frozen(Path(preserved066.__file__).with_name('runner.py'), """
+from sqlalchemy import create_engine
+from core.schema import bootstrap_database
+bootstrap_database(create_engine(sys.argv[2]))
+""", url)
+        assert result.returncode == 0, result.stderr
+        with native_engine.begin() as c:
+            insert_user(c)
+    else:
+        request.getfixturevalue('before_069')
+    assert not inspect(native_engine).has_table(M.TABLE)
+    archive, _ = create_online_backup(url)
+
+    bootstrap_database(native_engine)
+    with native_engine.begin() as c:
+        insert_claim(c)
+    native_engine.dispose()
+    stage_restore(archive, url)
+    apply_pending_restore(url, pid_file=None)
+    assert M.MIGRATION_ID in bootstrap_database(native_engine)['applied']
+    assert finalize_pending_restore(url, pid_file=None)['status'] == 'restored'
+    with native_engine.begin() as c:
+        assert c.exec_driver_sql('SELECT count(*) FROM alert_send_claims').scalar_one() == 0
+        insert_claim(c)
+
+
 def test_published_fixture_upgrades_with_entrypoint(tmp_path):
     from tests.test_contracts.test_released_database_upgrade import _bootstrap, _load
     path = tmp_path / 'released.db'
