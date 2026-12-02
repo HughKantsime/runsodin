@@ -259,6 +259,7 @@ class JobResponse(JobBase):
 
 
 class JobDetailResponse(JobResponse):
+    move_printer_ids: Optional[List[int]] = None  # Only pending and scheduled jobs have move destinations.
     ams_preview: Optional[dict] = None
     ams_mapping_editable: bool = False
 

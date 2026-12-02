@@ -515,7 +515,11 @@ def get_job(
     from core.controlled_parts import assert_access
     assert_access(db, 'job', job_id, current_user)
     from modules.jobs.ams_mapping import detail_view
-    return detail_view(db, job, current_user)
+    from modules.jobs.pinning import move_printer_ids
+    detail = detail_view(db, job, current_user)
+    if job.status in (JobStatus.PENDING, JobStatus.SCHEDULED):
+        detail["move_printer_ids"] = move_printer_ids(db, job, current_user)
+    return detail
 
 
 @router.patch("/{job_id}", response_model=JobResponse, tags=["Jobs"])

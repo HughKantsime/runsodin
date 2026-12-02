@@ -9,6 +9,9 @@ import { Clock, Star, Layers, Thermometer, AlertTriangle } from 'lucide-react'
 import { format, differenceInMinutes } from 'date-fns'
 import clsx from 'clsx'
 import { jobs, printJobs } from '../../api'
+import { canDo } from '../../permissions'
+import type { Printer, TimelineSlot } from '../../types'
+import { TimelineMove, movableStatus } from './TimelineMove'
 import JobTimeline from './JobTimeline'
 import JobAmsMapping from './JobAmsMapping'
 import JobCost from './JobCost'
@@ -32,13 +35,15 @@ const statusColors = {
   failed: 'bg-status-failed',
 }
 
-export default function BlockDetail({ block, attendedEnabled = false }) {
-  if (block.job_id) return <ScheduledJobDetail block={block} attendedEnabled={attendedEnabled} />
+type DetailProps = { block: Partial<TimelineSlot>; attendedEnabled?: boolean; printers?: Printer[]; onMoved?: () => void }
+
+export default function BlockDetail({ block, attendedEnabled = false, printers, onMoved }: DetailProps) {
+  if (block.job_id) return <ScheduledJobDetail key={block.job_id} block={block} printers={printers} onMoved={onMoved} attendedEnabled={attendedEnabled} />
   if (block.mqtt_job_id) return <MqttJobDetail block={block} />
   return <p className="text-[var(--brand-text-muted)] text-sm">No details available.</p>
 }
 
-function ScheduledJobDetail({ block, attendedEnabled }) {
+function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: DetailProps) {
   const money = useMoney()
   const foundry = useFoundry()
   const { data: job, isLoading } = useQuery({
@@ -52,7 +57,9 @@ function ScheduledJobDetail({ block, attendedEnabled }) {
   if (!job) return <p className="text-[var(--brand-text-muted)] text-sm">Job not found.</p>
 
   const finishLine = attendedEnabled ? formatExpectedFinish(job) : null
-  const durationMin = differenceInMinutes(parseUTC(block.end), parseUTC(block.start))
+  const start = parseUTC(block.start)
+  const end = parseUTC(block.end)
+  const durationMin = start && end ? differenceInMinutes(end, start) : null
   const hours = Math.floor(durationMin / 60)
   const mins = durationMin % 60
 
@@ -67,6 +74,10 @@ function ScheduledJobDetail({ block, attendedEnabled }) {
         <p className="text-[var(--brand-text-secondary)] text-sm">Printer: {block.printer_name}</p>
       </div>
 
+      {onMoved && block.printer_id != null && block.start && !block.is_setup && movableStatus(job.status) && canDo('timeline.move') && (
+        <TimelineMove jobId={job.id} printerId={block.printer_id} start={block.start}
+          printers={printers.filter(p => job.move_printer_ids?.includes(p.id))} onMoved={onMoved} />
+      )}
       <ControlledPart kind="jobs" id={job.id} />
       <JobNoStart key={job.id} job={job} inTimeline />
       <JobAmsMapping job={job} />
@@ -87,9 +98,9 @@ function ScheduledJobDetail({ block, attendedEnabled }) {
       <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4">
         <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">Schedule</h4>
         <div className="space-y-1.5 text-sm">
-          <Row icon={<Clock size={14} />} label="Start" value={format(parseUTC(block.start), 'MMM d, HH:mm')} />
-          <Row icon={<Clock size={14} />} label="End" value={format(parseUTC(block.end), 'MMM d, HH:mm')} />
-          <Row label="Duration" value={hours > 0 ? `${hours}h ${mins}m` : `${mins}m`} />
+          <Row icon={<Clock size={14} />} label="Start" value={start ? format(start, 'MMM d, HH:mm') : '—'} />
+          <Row icon={<Clock size={14} />} label="End" value={end ? format(end, 'MMM d, HH:mm') : '—'} />
+          <Row label="Duration" value={durationMin == null ? '—' : hours > 0 ? `${hours}h ${mins}m` : `${mins}m`} />
           {finishLine && (
             <Row
               label="Attendance"

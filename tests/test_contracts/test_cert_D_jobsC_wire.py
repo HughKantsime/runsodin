@@ -441,3 +441,51 @@ def test_ams_mapping_read_contract_and_rbac(wire_client, role):
     # The same field never grants access to another organization's job.
     identity['group_id'] = 2
     assert client.get('/jobs/205').status_code in (403, 404)
+
+
+def test_job_detail_preserves_defaults_for_finished_work(wire_client):
+    client, _, _ = wire_client
+    detail = ok(client.get('/jobs/205'))
+    assert detail['ams_mapping_editable'] is False
+    assert detail['move_printer_ids'] is None
+
+
+@pytest.mark.parametrize('binding,offered', [(None, [9, 19]), (9, [9])])
+def test_move_choices_for_bound_and_unbound_jobs(wire_client, binding, offered):
+    from core.print_file_binding import bind_file
+    client, _, db = wire_client
+    db.execute(text("UPDATE jobs SET print_file_id=301 WHERE id=201"))
+    if binding:
+        bind_file(db, 301, binding)
+    db.execute(text("UPDATE printers SET is_active=FALSE WHERE id=10"))
+    db.execute(text("INSERT INTO printers(id,name,org_id,shared,is_active,api_type,model) VALUES "
+                    "(18,'Private',2,FALSE,TRUE,'moonraker','Voron'),"
+                    "(19,'Shared',2,TRUE,TRUE,'moonraker','Voron')"))
+    db.commit()
+    ids = ok(client.get('/jobs/201'))['move_printer_ids']
+    assert ids == offered
+    for printer_id in (9, 18, 19):
+        response = client.patch('/jobs/201/move', json={
+            'printer_id': printer_id, 'scheduled_start': '2026-12-20T12:00:00Z'})
+        if printer_id in ids:
+            ok(response)
+        else:
+            assert response.status_code in (404, 409), response.text
+
+
+def test_private_file_binding_has_no_move_choices(wire_client):
+    from core.print_file_binding import bind_file
+    client, _, db = wire_client
+    db.execute(text("INSERT INTO printers(id,name,org_id,shared,is_active) VALUES (18,'Private',2,FALSE,TRUE)"))
+    db.execute(text("UPDATE jobs SET print_file_id=301 WHERE id=203"))
+    bind_file(db, 301, 18)
+    db.commit()
+    assert ok(client.get('/jobs/203'))['move_printer_ids'] == []
+
+
+def test_job_token_only_sees_move_choices_it_can_identify(wire_client):
+    client, identity, _ = wire_client
+    identity.update(_auth_kind='user_api_token', _token_scopes=['read:jobs', 'write:jobs'])
+    assert ok(client.get('/jobs/203'))['move_printer_ids'] == [10]
+    identity['_token_scopes'].append('read:printers')
+    assert ok(client.get('/jobs/203'))['move_printer_ids'] == [9, 10]

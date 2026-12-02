@@ -237,7 +237,7 @@ def test_accessibility_audit_failure_records_node_error(tmp_path, monkeypatch):
     evidence = json.loads((tmp_path / 'accessibility.json').read_text())
     assert evidence['executed_count'] == 0
     assert any(error in finding for finding in evidence['findings'])
-    assert 'Recorded 0 of 219 matrix cases and 0 of 6 keyboard cases' in evidence['findings']
+    assert 'Recorded 0 of 219 matrix cases and 0 of 7 keyboard cases' in evidence['findings']
 
 
 def test_accessibility_declared_null_is_a_response_and_absent_key_is_refused():

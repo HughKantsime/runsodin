@@ -38,17 +38,33 @@ export function timeZoneChoices(...always: string[]): string[] {
   return Array.from(new Set([...always.filter(Boolean), 'UTC', ...known])).sort()
 }
 
-/** Resolve a farm wall clock, choosing the first occurrence when clocks turn back. */
-export function farmInstant(value: string, zone: string): string {
+/** The farm wall-clock minute for a datetime-local input. */
+export function farmWallMinute(at: Date, zone: string): string {
+  const minute = Math.floor(at.getTime() / 60000) * 60000
+  const offset = zoneOffsetMinutes(zone, new Date(minute))
+  return offset === null ? '' : new Date(minute + offset * 60000).toISOString().slice(0, 16)
+}
+
+/** UTC instants for a wall-clock minute, earliest first. A DST gap has no match. */
+export function farmInstants(value: string, zone: string): string[] {
   const wall = Date.parse(value + 'Z')
-  if (!Number.isFinite(wall)) throw new Error('Choose a valid date and time.')
+  if (!Number.isFinite(wall)) return []
   const day = 86_400_000
   const offsets = [wall - day, wall + day].map(ms => zoneOffsetMinutes(zone, new Date(ms)))
-  for (const offset of offsets) {
+  const matches: string[] = []
+  for (const offset of new Set(offsets)) {
     if (offset == null) continue
     const instant = new Date(wall - offset * 60_000)
-    if (zoneOffsetMinutes(zone, instant) === offset) return instant.toISOString()
+    if (zoneOffsetMinutes(zone, instant) === offset) matches.push(instant.toISOString())
   }
+  return matches.sort()
+}
+
+/** Visits use the first occurrence of a repeated time. */
+export function farmInstant(value: string, zone: string): string {
+  if (!Number.isFinite(Date.parse(value + 'Z'))) throw new Error('Choose a valid date and time.')
+  const [first] = farmInstants(value, zone)
+  if (first) return first
   throw new Error(`That clock time does not exist in ${zone}.`)
 }
 

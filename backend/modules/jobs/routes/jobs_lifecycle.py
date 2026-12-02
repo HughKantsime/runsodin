@@ -562,9 +562,9 @@ def move_job(
     if job.status not in (JobStatus.PENDING, JobStatus.SCHEDULED):
         raise HTTPException(409, 'Only pending or scheduled jobs can be moved; reset terminal work explicitly')
 
-    # Verify printer exists
+    from modules.jobs.pinning import can_operate_move_printer
     printer = db.query(Printer).filter(Printer.id == request.printer_id).first()
-    if not printer or (not printer.shared and not check_org_write(current_user, printer.org_id, operate=True)):
+    if not can_operate_move_printer(current_user, printer):
         raise HTTPException(status_code=404, detail="Printer not found")
 
     # Calculate end time based on job duration

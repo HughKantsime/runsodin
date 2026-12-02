@@ -12,8 +12,6 @@ interface DetailDrawerProps {
 export default function DetailDrawer({ open, onClose, title, children }: DetailDrawerProps) {
   const titleId = useId()
   const panelRef = useRef<HTMLDivElement>(null)
-  // Focus moves in on open, is trapped, Escape closes, focus returns on close.
-  useDialogFocus(panelRef, open, onClose)
   // A closed drawer stays mounted off-screen: inert removes it from the tab
   // order and the accessibility tree (React 18 has no inert prop).
   useEffect(() => {
@@ -22,6 +20,8 @@ export default function DetailDrawer({ open, onClose, title, children }: DetailD
     if (open) panel.removeAttribute('inert')
     else panel.setAttribute('inert', '')
   }, [open])
+  // Remove inert before the focus hook tries to focus the Close button.
+  useDialogFocus(panelRef, open, onClose)
 
   return (
     <>

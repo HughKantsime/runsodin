@@ -47,7 +47,7 @@ def test_binding_storage_is_immutable_and_unbound_is_unchanged(review_db):
 
 def test_upload_binding_schedule_and_sparse_plate(library, review_db):
     client, issue = library
-    headers = issue(['write:models', 'write:jobs', 'read:models'])
+    headers = issue(['write:models', 'write:jobs', 'read:models', 'read:jobs'])
     review_db.execute(text("UPDATE printers SET api_type='bambu',is_active=1 WHERE id=9"))
     review_db.commit()
     def upload(target=9):
@@ -86,6 +86,9 @@ def test_upload_binding_schedule_and_sparse_plate(library, review_db):
     assert job['printer_id'] == 9 and job['target_filter'] == '9'
     from modules.jobs.routes import jobs_crud
     client.app.include_router(jobs_crud.router)
+    detail = client.get(f"/jobs/{job['id']}", headers=headers)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()['move_printer_ids'] == [9]
     changed = client.patch(f"/jobs/{job['id']}", headers=headers, json={'printer_id':10,'pinned_printer_id':10})
     assert changed.status_code == 409, changed.text
     assert client.patch(f"/jobs/{job['id']}", headers=headers, json={'pinned_printer_id':None}).status_code == 409

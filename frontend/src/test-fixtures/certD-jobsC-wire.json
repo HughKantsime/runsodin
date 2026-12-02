@@ -382,6 +382,10 @@
   },
   "model_id": 101,
   "model_revision_id": null,
+  "move_printer_ids": [
+   9,
+   10
+  ],
   "notes": null,
   "order_item_id": 901,
   "pinned_printer_id": null,
@@ -453,6 +457,7 @@
   },
   "model_id": 101,
   "model_revision_id": null,
+  "move_printer_ids": null,
   "notes": null,
   "order_item_id": null,
   "pinned_printer_id": null,
@@ -517,6 +522,7 @@
   },
   "model_id": 101,
   "model_revision_id": null,
+  "move_printer_ids": null,
   "notes": null,
   "order_item_id": null,
   "pinned_printer_id": null,
@@ -3914,6 +3920,9 @@
   "model": null,
   "model_id": null,
   "model_revision_id": null,
+  "move_printer_ids": [
+   9
+  ],
   "notes": null,
   "order_item_id": null,
   "pinned_printer_id": 10,
