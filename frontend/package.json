@@ -1,7 +1,7 @@
 {
   "name": "odin-ui",
   "private": true,
-  "version": "2.9.0",
+  "version": "2.9.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -28,7 +28,7 @@
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-hot-toast": "^2.6.0",
-    "react-router-dom": "7.18.3",
+    "react-router-dom": "7.18.5",
     "recharts": "^3.7.0",
     "three": "^0.170.0"
   },

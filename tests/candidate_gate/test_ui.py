@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from functools import wraps
 from pathlib import Path
 import re
 import pytest
 
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Error as PlaywrightError, Page, expect
 
 from .conftest import BASE_URL, PERSONAS
 
@@ -20,6 +21,20 @@ UNSLICED_NAME = "candidate-calibration-cube"
 
 def _goto(page: Page, path: str) -> None:
     page.goto(f"{BASE_URL}{path}", wait_until="domcontentloaded", timeout=20_000)
+
+
+def _allow_aborted_route(handler):
+    """Navigation can cancel an intercepted request while its upstream fetch is in flight."""
+    @wraps(handler)
+    def handle(route):
+        try:
+            return handler(route)
+        except PlaywrightError as error:
+            message = error.message.split('\n', 1)[0]
+            if any(reason in message for reason in ('Route is already handled', 'net::ERR_ABORTED', 'Request aborted')):
+                return
+            raise
+    return handle
 
 
 def test_login_feedback_valid_login_and_logout(page: Page):
@@ -369,6 +384,7 @@ def test_compiled_printer_heartbeat_timezone_and_future_display(role_page_factor
     from datetime import datetime, timedelta, timezone
     page = role_page_factory('viewer', mobile=mobile)
     heartbeat = {'value': (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat()}
+    @_allow_aborted_route
     def synthetic_timestamp(route):
         response = route.fetch()
         data = response.json()
@@ -392,6 +408,7 @@ def test_compiled_hms_viewer_controls_and_visible_history_failure(role_page_fact
     import re
     page = role_page_factory('viewer', mobile=mobile)
     mode = {'fail': False}
+    @_allow_aborted_route
     def synthetic_history(route):
         response = route.fetch()
         assert response.status == 200
@@ -428,6 +445,7 @@ def test_compiled_ams_units_humidity_label_and_request_recovery(role_page_factor
     import re
     page = role_page_factory('viewer', mobile=mobile)
     mode = {'fail': False}
+    @_allow_aborted_route
     def historical_presentation(route):
         response = route.fetch()
         assert response.status == 200
@@ -822,6 +840,7 @@ def test_compiled_welcome_unconfirmed_feedback_synthetic_response(role_page_fact
     message='Account created, but welcome email delivery was not confirmed. Check email settings, then use Send password reset link for this user.'
     state={'created':False,'posts':0,'reads':0}
     name='Synthetic compiled welcome '+str(mobile)
+    @_allow_aborted_route
     def license_facts(route):
         response=route.fetch();data=response.json()
         data['features']=list(set(data.get('features',[]))|{'user_groups'})
@@ -873,6 +892,7 @@ def test_compiled_admin_mfa_recovery_real_account(role_page_factory,admin,mobile
         secret=setup.json()['secret']
         assert viewer.post(BASE_URL+'/api/auth/mfa/confirm',json={'code':pyotp.TOTP(secret).now()},timeout=10).status_code==200
         page=role_page_factory('admin',mobile=mobile)
+        @_allow_aborted_route
         def licensed_ui(route):
             response=route.fetch();data=response.json()
             data['features']=list(set(data.get('features',[]))|{'user_groups'})
@@ -912,6 +932,7 @@ def test_compiled_mfa_status_unknown_and_retry(role_page_factory,admin,mobile):
     page=role_page_factory('admin',mobile=mobile)
     original=admin.get(BASE_URL+'/api/users',timeout=10).json()
     state={'reads':0,'mutations':0}
+    @_allow_aborted_route
     def license_ui(route):
         response=route.fetch();data=response.json()
         data['tier']='pro';data['max_users']=9999

@@ -70,6 +70,11 @@
       "version": "2.8.1",
       "image_digest": "sha256:5d52daafbb4313ac81daa2d3abbf40d2d52a5b7272e29c68cd228cb8ebac11fa",
       "schema_era": 65
+    },
+    {
+      "version": "2.9.0",
+      "image_digest": "sha256:16e5d5ea9a0c1c7894e5b7a2be27522c9120f807942d37c0a1bcd7914837b6b8",
+      "schema_era": 66
     }
   ]
 }
