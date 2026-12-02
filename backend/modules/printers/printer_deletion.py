@@ -2,10 +2,11 @@
 import json
 from fastapi import HTTPException
 from fastapi.responses import Response
-from sqlalchemy import text, bindparam
+from sqlalchemy import JSON, text, bindparam
 from core.rbac import require_org_write
 from core.dependencies import log_audit
 from modules.printers.models import Printer
+from modules.printers.services import RETIRED_PRINTER_ID_KEY
 
 
 def _clear_printer_config(db, printer_id):
@@ -87,6 +88,11 @@ def delete_printer(db, printer_id, current_user):
                     "AND pj.printer_id=:id), :name) WHERE printer_id=:id"), {"id": printer_id, "name": printer_name})
     db.delete(printer)
     db.flush()
+    db.execute(text(
+        "INSERT INTO system_config (key, value) VALUES (:key, :value) "
+        "ON CONFLICT (key) DO UPDATE SET value=excluded.value "
+        "WHERE CAST(CAST(system_config.value AS TEXT) AS BIGINT) < :id"
+    ).bindparams(bindparam("value", type_=JSON)), {"key": RETIRED_PRINTER_ID_KEY, "value": printer_id, "id": printer_id})
     remove_deleted_printer_target(db, printer_id)
     log_audit(db, "printer.deleted", "printer", printer_id,
               {"name": printer_name, "history_rows_kept": kept, "pinned_job_count": len(pins.marked), "queued_pinned_jobs": live_jobs[:200]})

@@ -336,6 +336,9 @@ def prepare_rack_slot_count(printer, update_data):
     return rack
 
 
+RETIRED_PRINTER_ID_KEY = 'printers.retired_id_high_water'
+
+
 def create_printer_record(db, **fields):
     """Capacity check and insertion in the caller's transaction, for API/setup."""
     from core.license_capacity import lock_capacity
@@ -353,7 +356,9 @@ def create_printer_record(db, **fields):
         # lock_capacity already holds the writer lock until the caller commits.
         fields['id'] = db.scalar(text(
             "SELECT 1 + MAX(COALESCE((SELECT MAX(id) FROM printers), 0), "
-            "COALESCE((SELECT MAX(printer_id) FROM print_jobs), 0))"))
+            "COALESCE((SELECT MAX(printer_id) FROM print_jobs), 0), "
+            "COALESCE((SELECT CAST(value AS INTEGER) FROM system_config WHERE key=:key), 0))"),
+            {'key': RETIRED_PRINTER_ID_KEY})
     printer = Printer(**fields)
     db.add(printer)
     db.flush()
