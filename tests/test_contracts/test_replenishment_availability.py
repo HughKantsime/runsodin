@@ -20,7 +20,7 @@ def two_products(floor):
     remap(floor, 104, 'V4')
     floor['state']['levels']['V4'] = '2'
     db = floor['db']
-    db.execute(text("INSERT INTO printers(id,name,org_id,api_type) VALUES(401,'Other printer',1,'moonraker')"))
+    db.execute(text("INSERT INTO printers(id,name,org_id,api_type,is_active) VALUES(401,'Other printer',1,'moonraker',1)"))
     db.execute(text("INSERT INTO models(id,name,org_id) VALUES(401,'Other model',1)"))
     db.execute(text("INSERT INTO print_files(id,filename,stored_path,org_id,model_id,print_time_seconds) "
                     "VALUES(401,'plate.gcode',:path,1,401,3600)"), {'path': str(floor['plate'])})

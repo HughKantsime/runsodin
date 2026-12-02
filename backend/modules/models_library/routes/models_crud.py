@@ -265,9 +265,11 @@ def schedule_from_model(
         printer = db.query(Printer).filter(Printer.id == printer_id).first()
         if not printer or not (check_org_write(current_user, printer.org_id, operate=True) or printer.shared):
             raise HTTPException(404, "Printer not found")
+        from modules.jobs.services import require_active_pin_printer
+        require_active_pin_printer(printer)
     from core.ams_mapping import validate_for_printer
     mapping = validate_for_printer(db, opts.ams_mapping, file.filaments_json if file else None, printer_id, current_user, stored_path=file.stored_path if file else None, plate_index=opts.plate_index or 0, check_material=not opts.hold)
-    bound = require_bound_target(db, file.id if file else None, printer_id)
+    require_bound_target(db, file.id if file else None, printer_id)
     if (opts.print_file_id is None) != (opts.payload_sha256 is None):
         raise HTTPException(400, "File identity and payload hash must be supplied together")
     if opts.print_file_id is not None and (file is None or file.id != opts.print_file_id):
@@ -286,8 +288,7 @@ def schedule_from_model(
             raise HTTPException(400, "Unsupported print payload format")
         if printer:
             from modules.models_library.queue_payload import printer_payload_refusal
-            # A bound Quick Print may wait for its printer to be reactivated.
-            refusal = printer_payload_refusal(file, printer, allow_inactive=run_quick_print and bound is not None)
+            refusal = printer_payload_refusal(file, printer)
             if refusal:
                 raise HTTPException(400, refusal)
         try:

@@ -18,7 +18,7 @@ FILE_FIELDS = (
     'original_filename', 'compatible_api_types', 'filaments_json', 'project_name',
     'print_time_seconds', 'bed_x_mm', 'bed_y_mm',
 )
-TARGET_FIELDS = ('id', 'org_id', 'shared', 'api_type', 'is_active', 'machine_type',
+TARGET_FIELDS = ('id', 'name', 'org_id', 'shared', 'api_type', 'is_active', 'machine_type',
                  'bed_x_mm', 'bed_y_mm')
 # File types each printer type can print: the one map for queue-time and schedule-time checks.
 PRINTER_PAYLOAD_SUFFIXES = {'bambu': ('.3mf',), 'moonraker': ('.gcode',),
