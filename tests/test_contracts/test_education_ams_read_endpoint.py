@@ -8,8 +8,21 @@ from sqlalchemy.orm import Session
 from tests.test_contracts.test_api_token_delegation_behavior import token_client,review_db
 
 
-@pytest.mark.parametrize('change',['none','manager','role','grant','revoked_token','revision','configuration','missing_report','commit_unconfirmed','begin_unconfirmed'])
-def test_normal_teacher_read_endpoint_checks_after_network(token_client,review_db,monkeypatch,change):
+@pytest.mark.parametrize('change,diagnostic', [
+    ('none', None), ('manager', None),
+    ('initial_auth', 'reauthenticate: EducationAMSRequestUnavailable'),
+    ('initial_lock', 'lock: EducationAMSAuthorityUnavailable (Education read context unavailable; rollback required)'),
+    ('initial_begin', 'begin: AMSTransitionUnavailable (AMS read transition unavailable; rollback required)'),
+    ('network_error', 'read: RuntimeError'),
+    ('role', 'relock: EducationAMSAuthorityUnavailable (Education read context unavailable; rollback required)'),
+    ('grant', 'relock: EducationAMSAuthorityUnavailable (Education read context unavailable; rollback required)'),
+    ('revoked_token', 'reauthenticate: EducationAMSRequestUnavailable (Education read authorization unavailable)'),
+    ('revision', 'relock: EducationAMSAuthorityUnavailable (Education read context unavailable; rollback required)'),
+    ('configuration', 'persist: AMSTransitionUnavailable (AMS report persistence unavailable; rollback required)'),
+    ('missing_report', 'persist: AMSTransitionUnavailable (AMS report freeze unavailable)'),
+    ('commit_unconfirmed', 'commit: RuntimeError'), ('begin_unconfirmed', 'commit: RuntimeError'),
+])
+def test_normal_teacher_read_endpoint_checks_after_network(token_client,review_db,monkeypatch,caplog,change,diagnostic):
     from modules.organizations import education_access,routes_education_reviews
     from modules.organizations import education_ams_read_service as service
     from modules.printers.telemetry.bambu import ams_evidence_transactions as transactions,ams_database_clock
@@ -45,6 +58,8 @@ def test_normal_teacher_read_endpoint_checks_after_network(token_client,review_d
     def network(config,**kwargs):
         assert not active,'Owned DB session must close before network'
         observed.append(kwargs['operation_id'])
+        if change == 'network_error':
+            raise RuntimeError('synthetic private transport details')
         with Session(review_db.get_bind()) as mutation:
             if change=='role':mutation.execute(text("UPDATE users SET role='viewer' WHERE id=3"))
             elif change=='grant':mutation.execute(text("UPDATE education_cost_center_printers SET state='revoked' WHERE printer_id=9"))
@@ -62,21 +77,39 @@ def test_normal_teacher_read_endpoint_checks_after_network(token_client,review_d
     headers=issue(['write:education'])
     if change=='manager':
         review_db.execute(text('UPDATE api_tokens SET user_id=2'));review_db.commit()
+    elif change == 'initial_auth':
+        from modules.organizations.education_ams_request_auth import EducationAMSRequestUnavailable
+        async def refuse(*args, **kwargs):
+            raise EducationAMSRequestUnavailable('synthetic private request details')
+        monkeypatch.setattr(service, 'reauthenticate_teacher_request', refuse)
+    elif change == 'initial_lock':
+        review_db.execute(text("UPDATE education_cost_center_printers SET state='revoked' WHERE printer_id=9"))
+        review_db.commit()
+    elif change == 'initial_begin':
+        review_db.execute(text("UPDATE printers SET api_key='' WHERE id=9"))
+        review_db.commit()
     response=client.post('/education/submissions/14/ams-read',headers=headers,
         json={'revision':1,'printer_id':9,'selected_slots':[1]})
     assert not active
-    assert bool(observed) is (change!='begin_unconfirmed')
+    early_failure = change in ('initial_auth', 'initial_lock', 'initial_begin')
+    assert bool(observed) is (not early_failure and change != 'begin_unconfirmed')
+    records = [r for r in caplog.records if r.name == service.__name__]
+    assert [(r.levelname, r.getMessage(), r.exc_info) for r in records] == (
+        [('WARNING', f'Classroom AMS check refused at {diagnostic}', None)] if diagnostic else [])
     if change in ('none','manager'):
         assert response.status_code==200
         assert response.json()['trays']==[{'slot_number':1,'material':'PLA','material_state':'reported','mechanically_ready':None}]
         assert not {'serial','access_code','transport','configuration_key','principal'} & response.json().keys()
-    elif change in ('commit_unconfirmed','begin_unconfirmed'):
-        assert response.status_code==503
-        assert response.json()['error']['reason']=='ams_read_unconfirmed' if 'reason' in response.json().get('error',{}) else 'unconfirmed' in response.text
-    else:assert response.status_code==409
+    else:
+        unconfirmed = change in ('commit_unconfirmed', 'begin_unconfirmed')
+        assert response.status_code == (503 if unconfirmed else 409)
+        detail = ('AMS read result is unconfirmed. Refresh before using it.' if unconfirmed else
+                  'Selected AMS trays could not be verified. Refresh and try again.')
+        assert response.json() == {'detail': detail, 'error': {'code': 'resource_conflict', 'detail': detail,
+            'retriable': False, 'reason': 'ams_read_unconfirmed' if unconfirmed else 'ams_read_unavailable'}}
     with Session(review_db.get_bind()) as fresh:
-        row=fresh.execute(text('SELECT state FROM ams_read_generations')).scalar_one()
-        assert row==('ready' if change in ('none','manager','commit_unconfirmed') else 'failed')
+        rows = fresh.execute(text('SELECT state FROM ams_read_generations')).scalars().all()
+        assert rows == ([] if early_failure else ['ready' if change in ('none','manager','commit_unconfirmed') else 'failed'])
         assert fresh.execute(text('SELECT count(*) FROM ams_report_packets')).scalar_one()==(1 if change in ('none','manager','commit_unconfirmed') else 0)
         assert fresh.execute(text('SELECT count(*) FROM ams_current_reads')).scalar_one()==(1 if change in ('none','manager','commit_unconfirmed') else 0)
 
