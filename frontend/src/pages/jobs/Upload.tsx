@@ -14,6 +14,9 @@ import { printFiles, getApprovalSetting, printers } from '../../api'
 import { models as modelsApi } from '../../api'
 import { getCurrentUser } from '../../permissions'
 
+const printFileExtensions = ['.3mf', '.gcode', '.bgcode']
+const supportedFiles = printFileExtensions.join(', ')
+
 function DropZone({ onFileSelect, isUploading, uploadProgress }) {
   const [isDragging, setIsDragging] = useState(false)
 
@@ -25,10 +28,10 @@ function DropZone({ onFileSelect, isUploading, uploadProgress }) {
     const files = e.dataTransfer?.files
     if (files && files.length > 0) {
       const file = files[0]
-      if (/\.(3mf|gcode|bgcode)$/i.test(file.name)) {
+      if (printFileExtensions.some(ext => file.name.toLowerCase().endsWith(ext))) {
         onFileSelect(file)
       } else {
-        toast.error('Supported files: .3mf, .gcode, .bgcode')
+        toast.error(`Supported files: ${supportedFiles}`)
       }
     }
   }, [onFileSelect])
@@ -49,7 +52,7 @@ function DropZone({ onFileSelect, isUploading, uploadProgress }) {
     >
       <input
         type="file"
-        accept=".3mf,.gcode,.bgcode"
+        accept={printFileExtensions.join(',')}
         onChange={handleFileInput}
         className="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:p-2 focus:bg-[var(--brand-card-bg)]"
         id="file-upload"
@@ -99,8 +102,18 @@ function FilamentBadge({ filament }) {
 function UploadSuccess({ data, onUploadAnother, onViewLibrary, onScheduleNow, onUpdateObjects, submitForApproval }) {
   const [quickPrinted, setQuickPrinted] = useState(false)
   const quickPrintMut = useMutation({
-    mutationFn: () => data.target_printer_id ? modelsApi.schedule(data.model_id, data.target_printer_id) : modelsApi.schedule(data.model_id),
-    onSuccess: () => { setQuickPrinted(true); toast.success('Job queued') },
+    mutationFn: () => modelsApi.schedule(data.model_id, undefined, { quick_print: true }),
+    onSuccess: (job) => {
+      setQuickPrinted(true)
+      let message = 'Job submitted for approval'
+      if (job.status === 'scheduled') message = `Assigned to ${job.printer_name}`
+      if (job.status === 'pending') message = ['Waiting for a printer.', job.waiting_reason].filter(Boolean).join(' ')
+      if (job.also_scheduled) {
+        const others = job.also_scheduled === 1 ? '1 other waiting job was' : `${job.also_scheduled} other waiting jobs were`
+        message = `${message.replace(/\.$/, '')}. ${others} also assigned.`
+      }
+      toast.success(message)
+    },
     onError: (err) => toast.error('Quick print failed: ' + err.message),
   })
   // The upload says when the scheduler would refuse this file (no plate G-code).
@@ -407,7 +420,7 @@ export default function Upload() {
           <UploadIcon className="text-[var(--brand-primary)]" size={24} />
           <div>
             <h1 className="text-xl md:text-2xl font-display font-bold">Upload Print File</h1>
-            <p className="text-[var(--brand-text-muted)] text-sm mt-1">Upload .3mf files to add to your model library</p>
+            <p className="text-[var(--brand-text-muted)] text-sm mt-1">Add files to your model library ({supportedFiles})</p>
           </div>
         </div>
       </div>

@@ -25,31 +25,40 @@ class UploadRequest {
   open = vi.fn(); send() { queueMicrotask(() => this.handlers.load?.()) }
 }
 function Where() { const l = useLocation(); return <output data-testid="where">{l.pathname + l.search}</output> }
-function mount() {
+function mount(upload = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   const view = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/upload']}>
     <Routes><Route path="*" element={<><Where /><Upload /></>} /></Routes></MemoryRouter></QueryClientProvider>)
-  fireEvent.change(view.container.querySelector('input[type=file]')!, { target: { files: [new File(['x'], 'Synthetic quick cube.3mf')] } })
+  if (upload) fireEvent.change(view.container.querySelector('input[type=file]')!, { target: { files: [new File(['x'], 'Synthetic quick cube.3mf')] } })
   return view
 }
 beforeEach(() => { vi.stubGlobal('XMLHttpRequest', UploadRequest) })
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); uploadBody = { ...wire.quick_print_upload, project_name: 'Synthetic quick cube' } })
 
 describe('F04-4.2-07 Quick Print on upload success (producer wire)', () => {
-  it('click queues exactly the uploaded model with no options and locks against duplicates', async () => {
+  it('click requests assignment for the uploaded model and shows why it is waiting', async () => {
     api.schedule.mockResolvedValue({ ...wire.quick_print_schedule, job_id: 101, model_name: 'Synthetic quick cube' })
     mount()
     const button = await screen.findByRole('button', { name: 'Quick Print' })
     expect(button).toHaveAttribute('title', 'Auto-assign to an available printer and queue immediately')
     fireEvent.click(button)
     await waitFor(() => expect(api.schedule).toHaveBeenCalledTimes(1))
-    expect(api.schedule.mock.calls[0]).toEqual([wire.quick_print_upload.model_id])
+    expect(api.schedule.mock.calls[0]).toEqual([wire.quick_print_upload.model_id, undefined, { quick_print: true }])
     const queued = await screen.findByRole('button', { name: 'Queued!' })
     expect(queued).toBeDisabled()
-    expect(api.success).toHaveBeenCalledWith('Job queued')
+    expect(wire.quick_print_schedule.waiting_reason).toContain('capacity within the scheduling horizon')
+    expect(api.success).toHaveBeenCalledWith(`Waiting for a printer. ${wire.quick_print_schedule.waiting_reason}`)
     fireEvent.click(queued)
     expect(api.schedule).toHaveBeenCalledTimes(1)
     expect(wire.quick_print_schedule.status).toBe('pending')
+  })
+
+  it('mentions other assignments even when this job is waiting', async () => {
+    api.schedule.mockResolvedValue({ ...wire.quick_print_schedule, also_scheduled: 2 })
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Quick Print' }))
+    await waitFor(() => expect(api.success).toHaveBeenCalledWith(
+      `Waiting for a printer. ${wire.quick_print_schedule.waiting_reason} 2 other waiting jobs were also assigned.`))
   })
 
   it('in-flight request disables the button so a double click queues one job', async () => {
@@ -60,9 +69,10 @@ describe('F04-4.2-07 Quick Print on upload success (producer wire)', () => {
     fireEvent.click(button)
     expect(await screen.findByRole('button', { name: 'Queuing...' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Queuing...' }))
-    resolve({ ...wire.quick_print_schedule, job_id: 101 })
+    resolve({ ...wire.quick_print_assigned, job_id: 101 })
     expect(await screen.findByRole('button', { name: 'Queued!' })).toBeDisabled()
     expect(api.schedule).toHaveBeenCalledTimes(1)
+    expect(api.success).toHaveBeenCalledWith('Assigned to Library A1. 1 other waiting job was also assigned.')
   })
 })
 
@@ -90,4 +100,15 @@ describe('F04-4.2-06 upload success hands off to Model Library and Schedule', ()
     fireEvent.click(await screen.findByRole('button', { name: /Schedule Now/ }))
     expect(screen.getByTestId('where')).toHaveTextContent(`/models?schedule=${wire.quick_print_upload.model_id}`)
   })
+})
+
+
+it('shows the accepted file types in the subtitle, picker and rejected-drop message', () => {
+  const view = mount(false)
+  const input = view.container.querySelector('input[type=file]')!
+  expect(input).toHaveAttribute('accept', '.3mf,.gcode,.bgcode')
+  const types = input.getAttribute('accept')!.split(',').join(', ')
+  expect(screen.getByText(`Add files to your model library (${types})`)).toBeInTheDocument()
+  fireEvent.drop(input, { dataTransfer: { files: [new File(['x'], 'part.txt')] } })
+  expect(api.error).toHaveBeenCalledWith(`Supported files: ${types}`)
 })

@@ -15,6 +15,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.exc import IntegrityError
 
 from core.log_redaction import redact_text
+from core.rbac import require_action
 from modules.jobs.education_order import education_order, waiting_rows, ordered_waiting, head_refusal
 from modules.jobs.pinning import clear_pins_for_deleted_printer
 from modules.jobs.state_machine import Expr, TransitionError, transition_job, transition_result
@@ -89,6 +90,57 @@ def delete_org_jobs(db, org_id):
         raise HTTPException(409, "The job list changed. Try again.")
     redact_job_history_ids(db, restricted)
     return removed.rowcount
+
+
+def viewer_approval_required(db, user):
+    if not user or user.get("role") != "viewer":
+        return False
+    from core.models import SystemConfig
+    setting = db.query(SystemConfig).filter(SystemConfig.key == "require_job_approval").first()
+    if not setting or setting.value not in (True, "true", "True", "1"):
+        return False
+    from core.license_manager import require_feature
+    require_feature("job_approval")
+    return True
+
+
+require_scheduler_run = require_action("jobs.create", scope="write:jobs")
+
+
+def assign_quick_print(db, job_id, current_user):
+    """Run normal queue assignment after admission commits and report this job's outcome."""
+    from core.base import JobStatus
+    from modules.jobs.models import Job
+    from core.printer_display_facts import may_read
+    from modules.jobs.list_query import visible_jobs_query
+    from modules.jobs.scheduler import run_scheduler
+
+    try:
+        require_scheduler_run(None, current_user, db)
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+        return {"status": "pending", "waiting_reason": "Waiting for the next scheduler run.", "also_scheduled": 0}
+
+    unavailable = "The scheduler could not run just now."
+    try:
+        result = run_scheduler(db)
+    except Exception as exc:
+        db.rollback()
+        logging.getLogger("odin.api").warning("Quick Print scheduler failed for job %s (%s)", job_id, type(exc).__name__)
+        result = None
+
+    job = db.get(Job, job_id, populate_existing=True)
+    also_scheduled = 0
+    if result and may_read(current_user, "jobs"):
+        other_ids = [a.job_id for a in result.assignments if a.job_id != job_id]
+        if other_ids:
+            also_scheduled = visible_jobs_query(db, current_user).filter(Job.id.in_(other_ids)).count()
+    if job is not None and job.status == JobStatus.SCHEDULED:
+        return {"status": "scheduled", "printer_id": job.printer_id, "printer_name": job.printer.name,
+                "also_scheduled": also_scheduled}
+    reason = result.waiting_reasons.get(job_id, unavailable) if result else unavailable
+    return {"status": "pending", "waiting_reason": reason, "also_scheduled": also_scheduled}
 
 
 def scheduler_material_modes():

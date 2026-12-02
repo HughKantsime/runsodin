@@ -30,7 +30,7 @@ from .pricing import calculate_job_cost
 from modules.models_library.library_search import LibraryFilters, apply_model_filters
 from ._models_helpers import (  # noqa: F401
     _locked_revision_model, _new_revision_file, _next_revision_number, _plate_summaries, _revision_directory,
-    _require_viewer_submission, _stage_submission_alert,
+    _stage_submission_alert,
 )
 
 log = logging.getLogger("odin.api")
@@ -235,16 +235,10 @@ def schedule_from_model(
     options: Optional[ModelScheduleOptions] = None,
     current_user: dict = Depends(require_action("jobs.submit", scope="write:jobs")), db: Session = Depends(get_db)
 ):
-    """Create a print job from a model.
-
-    Operators/admins queue a pending job. Viewers may only submit when the job
-    approval workflow is enabled; their job is created 'submitted' and waits
-    for an operator/admin to approve it (same rule as POST /jobs).
-    """
+    """Queue a model, or submit it for review when viewer approval is enabled."""
     from core.interfaces.queue_creation import require_queue_creation_provider
-    submission = current_user.get("role") == "viewer"
-    if submission:
-        _require_viewer_submission(db)
+    from modules.jobs.services import assign_quick_print, viewer_approval_required
+    submission = viewer_approval_required(db, current_user)
     queue_creator = require_queue_creation_provider()
     model = db.query(Model).filter(Model.id == model_id).first()
     if not model:
@@ -259,16 +253,19 @@ def schedule_from_model(
 
     assert_generic_model_reference_allowed(db, model.id)
     opts = options or ModelScheduleOptions()
+    file = _schedule_file(db, model, current_user)
+    from core.print_file_binding import require_bound_target, target_printer
+    run_quick_print = opts.quick_print and not submission and not opts.hold
+    if run_quick_print and printer_id is None:
+        printer_id = target_printer(db, file.id if file else None)
     printer = None
     if printer_id is not None:
         printer = db.query(Printer).filter(Printer.id == printer_id).first()
         if not printer or not (check_org_write(current_user, printer.org_id, operate=True) or printer.shared):
             raise HTTPException(404, "Printer not found")
-    file = _schedule_file(db, model, current_user)
     from core.ams_mapping import validate_for_printer
     mapping = validate_for_printer(db, opts.ams_mapping, file.filaments_json if file else None, printer_id, current_user, stored_path=file.stored_path if file else None, plate_index=opts.plate_index or 0, check_material=not opts.hold)
-    from core.print_file_binding import require_bound_target
-    require_bound_target(db, file.id if file else None, printer_id)
+    bound = require_bound_target(db, file.id if file else None, printer_id)
     if (opts.print_file_id is None) != (opts.payload_sha256 is None):
         raise HTTPException(400, "File identity and payload hash must be supplied together")
     if opts.print_file_id is not None and (file is None or file.id != opts.print_file_id):
@@ -287,7 +284,8 @@ def schedule_from_model(
             raise HTTPException(400, "Unsupported print payload format")
         if printer:
             from modules.models_library.queue_payload import printer_payload_refusal
-            refusal = printer_payload_refusal(file, printer)
+            # A bound Quick Print may wait for its printer to be reactivated.
+            refusal = printer_payload_refusal(file, printer, allow_inactive=run_quick_print and bound is not None)
             if refusal:
                 raise HTTPException(400, refusal)
         try:
@@ -361,8 +359,14 @@ def schedule_from_model(
     if submission:
         alert_plan = _stage_submission_alert(db, current_user, model, job_id)
         log_audit(db, "job.created", "job", job_id, {"item_name": model.name, "status": "submitted"})
-    log_audit(db, "model.scheduled", "model", model.id, {"job_id": job_id, "print_file_id": file_id, "plate_index": plate_index, "printer_id": printer_id})
+    log_audit(db, "model.scheduled", "model", model.id, {"job_id": job_id, "print_file_id": file_id,
+              "plate_index": plate_index, "printer_id": printer_id})
     db.commit()
+    assignment = {}
+    if run_quick_print:
+        assignment = assign_quick_print(db, job_id, current_user)
+    elif opts.quick_print and opts.hold and not submission:
+        assignment = {"waiting_reason": "The job is on hold.", "also_scheduled": 0}
     if alert_plan is not None:
         from modules.notifications.alert_dispatcher import deliver_staged_alert
         deliver_staged_alert(db, alert_plan)
@@ -373,6 +377,7 @@ def schedule_from_model(
         "model_name": model.name,
         "status": "submitted" if submission else "pending",
         "hold": opts.hold,
+        **assignment,
         # model = plate 1 / model-level numbers; selected_plate = that plate's numbers;
         # plate_unknown = the 3MF records no grams/time for that plate (estimate left empty).
         "estimate_basis": estimate_basis,

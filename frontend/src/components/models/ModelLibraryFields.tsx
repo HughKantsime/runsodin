@@ -127,7 +127,7 @@ export function ModelCard({  model, onEdit, onDelete, onSchedule, onToggleFavori
 
         {canDo('models.plates') && <ModelPlates model={model} onSchedule={onSchedule} />}
 
-        {(canDo('models.create') || submitForApproval) && <button
+        {canDo('jobs.submit') && <button
           onClick={() => onSchedule(model)}
           className="mt-3 w-full flex items-center justify-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium bg-[var(--brand-primary)] text-[var(--brand-on-primary)] hover:bg-[var(--brand-accent)] transition-colors"
           aria-label={submitForApproval ? 'Submit for approval' : 'Schedule print job'}

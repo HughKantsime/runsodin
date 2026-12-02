@@ -18,10 +18,13 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- Quick Print assigns a printer straight away when one fits and tells you why the job is waiting when none does.
 - PostgreSQL backups made with ODIN 2.9.0 can be restored after a later update changes the database schema.
 
 ### Fixed
 
+- The upload page lists every accepted file type.
+- Viewers can queue jobs from the model library when approval is turned off.
 - The possible-match notice on the Spools page can now be settled from a phone browser.
 - Alerts with the same title now reach you when their messages describe different faults.
 

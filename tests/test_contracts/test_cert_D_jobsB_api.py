@@ -1,7 +1,7 @@
 """cert-D jobsB: real jobs/models/presets/scheduler HTTP routers on a bootstrapped SQLite store.
 
 Claims: F04-4.2-06 (Upload -> Model Library -> Schedule -> Jobs), F04-4.2-07 (Quick Print
-creates a pending job immediately), F04-4.2-08 (quick-schedule presets), F04-4.2-09 (due
+assigns a printer or explains the wait), F04-4.2-08 (quick-schedule presets), F04-4.2-09 (due
 dates and priority levels), F04-4.2-10 (GET /api/jobs/filament-check). Producer responses
 used by the frontend wire tests are captured into a certD fixture file.
 """
@@ -15,6 +15,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from tests.test_contracts.test_print_file_upload_ownership_behavior import upload_client
 from tests.test_contracts.test_api_token_delegation_behavior import token_client, review_db
+from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
+from tests.test_contracts.test_education_review_workflow import review_session
 from tests.test_contracts.test_license_user_limits import signed_license
 from tests.test_contracts.cert_D_capture import capturing
 
@@ -283,10 +285,17 @@ def wire_upload(body):
     return {k: body[k] for k in keep if k in body}
 
 
-def test_quick_print_without_options_creates_pending_job_immediately(pipeline):
+@pytest.mark.parametrize('booked', [False, True], ids=['no-match', 'fully-booked'])
+def test_quick_print_without_capacity_returns_pending_with_run_reason(pipeline, booked):
     client, headers, db, uploaded = pipeline
+    if booked:
+        db.execute(text("UPDATE filament_slots SET filament_type='PETG' WHERE printer_id=9"))
+        db.execute(text("UPDATE printers SET model='A1', machine_type='A1' WHERE id=9"))
+        db.execute(text("INSERT INTO jobs(item_name,status,printer_id,quantity,duration_hours,scheduled_start,scheduled_end) "
+                        "VALUES('Booked for the horizon','scheduled',9,1,240,CURRENT_TIMESTAMP,datetime('now','+10 days'))"))
+        db.commit()
     before = db.execute(text('SELECT COUNT(*) FROM jobs')).scalar_one()
-    response = client.post(f"/models/{uploaded['model_id']}/schedule", headers=headers)  # exactly what Quick Print sends
+    response = client.post(f"/models/{uploaded['model_id']}/schedule", headers=headers, json={"quick_print": True})
     assert response.status_code == 200, response.text
     body = response.json()
     assert body['status'] == 'pending' and body['model_id'] == uploaded['model_id']
@@ -297,8 +306,247 @@ def test_quick_print_without_options_creates_pending_job_immediately(pipeline):
     listed = client.get('/jobs', headers=headers, params={'status': 'pending'})
     assert body['job_id'] in {j['id'] for j in listed.json()}
     record_wire('quick_print_upload', wire_upload(uploaded))
-    record_wire('quick_print_schedule', {'status': body['status'], 'model_id': body['model_id'],
+    assert body['waiting_reason'] == db.execute(text(
+        "SELECT message FROM alerts WHERE job_id=:id AND alert_type='queue_skipped'"), {'id': body['job_id']}).scalar_one()
+    assert body['also_scheduled'] == 0
+    record_wire('quick_print_schedule', {'waiting_reason': body['waiting_reason'], 'also_scheduled': body['also_scheduled'],
+                                         'status': body['status'], 'model_id': body['model_id'],
                                          'has_job_id': isinstance(body['job_id'], int)})
+
+
+@pytest.mark.parametrize("older_priority", [1, 5], ids=["higher-priority", "equal-priority"])
+def test_quick_print_assigns_older_job_first_and_preserves_existing_slot_without_dispatch(pipeline, monkeypatch, older_priority):
+    from datetime import datetime, timedelta, timezone
+    from modules.jobs.scheduler import Scheduler
+    from modules.printers import dispatch
+    client, headers, db, uploaded = pipeline
+    monkeypatch.setenv("AUTO_DISPATCH", "true")
+
+    def unexpected_dispatch(*args, **kwargs):
+        pytest.fail("Quick Print attempted dispatch")
+
+    for entry in ("dispatch_job", "attempt_dispatch", "stage_dispatch"):
+        monkeypatch.setattr(dispatch, entry, unexpected_dispatch)
+    db.execute(text("INSERT INTO printers(id,name,model,api_type,is_active,org_id) "
+                    "VALUES(20,'Library A1','N2S','bambu',1,1)"))
+    db.execute(text("UPDATE printers SET is_active=0 WHERE id != 20"))
+    db.execute(text("INSERT INTO jobs(id,item_name,status,printer_id,priority,duration_hours,quantity,hold,charged_to_org_id,created_at) "
+                    "VALUES(80,'Earlier job','pending',20,:priority,3,1,0,1,'2025-01-01')"), {"priority": older_priority})
+    # A valid booking occupies a later slot on the same printer.
+    db.execute(text("INSERT INTO jobs(id,item_name,status,printer_id,quantity,duration_hours,scheduled_start,scheduled_end) "
+                    "VALUES(81,'Booked','scheduled',20,1,1,'2026-10-13 12:00:00','2026-10-13 13:00:00')"))
+    db.commit()
+    # Start at noon so the blackout window cannot account for the three-hour wait.
+    start = datetime(2026, 10, 12, 12, tzinfo=timezone.utc)
+    from modules.jobs import scheduler
+    from tests.test_contracts.test_cert_D_jobsB_scheduler import FixedClock
+    monkeypatch.setattr(scheduler, "datetime", FixedClock)
+    monkeypatch.setattr(Scheduler, "_round_up_to_next_slot", lambda self, now: start)
+    response = client.post(f"/models/{uploaded['model_id']}/schedule", headers=headers, json={"quick_print": True})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["status"], body["printer_id"], body["printer_name"]) == ("scheduled", 20, "Library A1")
+    prior, new = db.execute(text("SELECT status,printer_id,scheduled_start FROM jobs "
+                                 "WHERE id IN (80,:new) ORDER BY id"), {"new": body["job_id"]}).all()
+    assert tuple(prior[:2]) == ("scheduled", 20)
+    assert datetime.fromisoformat(str(prior.scheduled_start)).replace(tzinfo=timezone.utc) == start
+    assert db.execute(text("SELECT status,printer_id,scheduled_start FROM jobs WHERE id=81")).one() == (
+        "scheduled", 20, "2026-10-13 12:00:00")
+    assert body["also_scheduled"] == 1
+    assert db.execute(text("SELECT scheduled_count FROM scheduler_runs")).scalars().all() == [2]
+    assert tuple(new[:2]) == ("scheduled", 20)
+    assert datetime.fromisoformat(str(new.scheduled_start)).replace(tzinfo=timezone.utc) >= start + timedelta(hours=3)
+    assert db.execute(text("SELECT COUNT(*) FROM printer_dispatch_claims")).scalar_one() == 0
+    record_wire("quick_print_assigned", {key: body[key] for key in ("status", "printer_id", "printer_name", "also_scheduled")})
+
+
+@pytest.mark.parametrize(("role", "org", "can_list", "expected"), [
+    ("operator", 1, True, 1), ("viewer", 1, True, 1),
+    ("admin", None, True, 3), ("operator", 1, False, 0),
+])
+def test_quick_print_counts_only_other_jobs_the_caller_can_list(pipeline, token_client, role, org, can_list, expected):
+    client, headers, db, uploaded = pipeline
+    db.execute(text("UPDATE users SET role=:role, group_id=:org WHERE id=3"), {"role": role, "org": org})
+    if role == "viewer":
+        # Exercise viewer list visibility with an explicit grant to run the scheduler.
+        from core.models import SystemConfig
+        db.add(SystemConfig(key="rbac_permissions", value={"action_access": {"jobs.create": ["admin", "operator", "viewer"]}}))
+    db.execute(text("INSERT INTO printers(id,name,api_type,is_active,org_id) VALUES(20,'Foreign','bambu',TRUE,2)"))
+    db.execute(text("INSERT INTO jobs(id,item_name,status,quantity,hold,priority,charged_to_org_id,charged_to_user_id) "
+                    "VALUES(80,'Local','pending',1,FALSE,3,1,1), (81,'Foreign','pending',1,FALSE,3,2,5), "
+                    "(82,'Also foreign','pending',1,FALSE,3,2,5)"))
+    db.commit()
+    if not can_list:
+        _, issue = token_client
+        headers = issue(["write:jobs"])
+    response = client.post(f"/models/{uploaded['model_id']}/schedule", headers=headers, json={"quick_print": True})
+    assert response.status_code == 200, response.text
+    assert db.execute(text("SELECT COUNT(*) FROM scheduler_runs")).scalar_one() == 1
+    assert db.execute(text("SELECT COUNT(*) FROM jobs WHERE id IN (80,81,82) AND status='scheduled'")).scalar_one() == 3
+    listed = client.get("/jobs", headers=headers)
+    if can_list:
+        assert listed.status_code == 200
+        assert len({80, 81, 82}.intersection(row["id"] for row in listed.json())) == expected
+    else:
+        assert listed.status_code == 403
+    assert response.json()["also_scheduled"] == expected
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)],
+                         indirect=True)
+def test_waiting_quick_print_reports_its_own_alert_and_other_assignments(native_engine):
+    from modules.jobs.services import assign_quick_print
+    with review_session(native_engine) as db:
+        db.execute(text("UPDATE printers SET is_active=FALSE WHERE id=10"))
+        db.execute(text("INSERT INTO jobs(id,item_name,status,hold,quantity,charged_to_org_id,charged_to_user_id,"
+                        "priority,target_type,target_filter) VALUES "
+                        "(80,'Can run','pending',FALSE,1,1,3,3,'specific','9'),"
+                        "(81,'Quick Print','pending',FALSE,1,1,3,3,'specific','10'),"
+                        "(82,'Unknown quantity','pending',FALSE,NULL,1,3,3,'specific','9')"))
+        db.commit()
+        outcome = assign_quick_print(db, 81, {"id": 3, "role": "operator", "group_id": 1})
+        alerts = dict(db.execute(text("SELECT job_id,message FROM alerts WHERE alert_type='queue_skipped'")).all())
+        assert alerts[81] != alerts[82]
+        assert outcome == {"status": "pending", "waiting_reason": alerts[81], "also_scheduled": 1}
+        assert db.execute(text("SELECT status,printer_id FROM jobs WHERE id=80")).one() == ("scheduled", 9)
+
+
+def test_interleaved_scheduler_and_quick_print_do_not_double_book(pipeline, monkeypatch):
+    from modules.jobs.scheduler import Scheduler
+    client, headers, db, uploaded = pipeline
+    db.execute(text("UPDATE filament_slots SET filament_type='PETG' WHERE printer_id=9"))
+    db.execute(text("UPDATE printers SET is_active=FALSE WHERE id=10"))
+    db.execute(text("UPDATE printers SET model='A1',machine_type='A1' WHERE id=9"))
+    db.execute(text("INSERT INTO jobs(id,item_name,charged_to_org_id,status,quantity,duration_hours,hold,priority) "
+                    "VALUES(81,'Earlier job',1,'pending',1,1,FALSE,5)"))
+    db.commit()
+    planner = Scheduler()
+    find_fit = planner._find_best_fit
+    placements = []
+
+    def interleave(**kwargs):
+        fit = find_fit(**kwargs)
+        if not placements:
+            response = client.post(f"/models/{uploaded['model_id']}/schedule", headers=headers,
+                                   json={"quick_print": True, "priority": 1})
+            assert response.status_code == 200, response.text
+            placements.append(response.json())
+        return fit
+
+    # Probe the ordinary assignment write while the nested request holds SQLite's
+    # writer lock. After its commit the outer planner retries the stale placement.
+    import sqlite3
+    from sqlalchemy.exc import OperationalError
+    from modules.jobs import state_machine
+    transition = state_machine.transition_job
+    contended = []
+    db.execute(text("PRAGMA busy_timeout=0"))
+
+    def observe_assignment(session, job_id, to, actor, **kwargs):
+        changed = transition(session, job_id, to, actor, **kwargs)
+        if job_id == 81 and changed:
+            assert session is not db
+            assert session.connection().connection.driver_connection is not db.connection().connection.driver_connection
+            with pytest.raises(OperationalError) as busy:
+                transition(db, job_id, to, actor, **kwargs)
+            assert busy.value.orig.sqlite_errorcode == sqlite3.SQLITE_BUSY
+            contended.append(job_id)
+        return changed
+
+    monkeypatch.setattr(state_machine, "transition_job", observe_assignment)
+    monkeypatch.setattr(planner, "_find_best_fit", interleave)
+    assert planner.run(db).scheduled_count == 0  # Quick Print already committed both placements.
+    assert contended == [81]
+    placed, = placements
+    assert (placed["printer_id"], placed["also_scheduled"]) == (9, 1)
+    earlier, quick = db.execute(text("SELECT status,printer_id,scheduled_start,scheduled_end FROM jobs "
+                                    "WHERE id IN (81,:new) ORDER BY id"), {"new": placed["job_id"]}).all()
+    assert earlier[:2] == quick[:2] == ("scheduled", 9)
+    assert earlier.scheduled_start >= quick.scheduled_end
+
+
+@pytest.mark.parametrize("bound_active", [True, False])
+def test_bound_quick_print_uses_the_upload_printer_even_with_an_idle_alternative(pipeline, bound_active):
+    from core.print_file_binding import bind_file
+    client, headers, db, uploaded = pipeline
+    db.execute(text("UPDATE printers SET model='A1', machine_type='A1' WHERE id IN (9,10)"))
+    db.execute(text("UPDATE filament_slots SET filament_type='PETG' WHERE printer_id IN (9,10)"))
+    db.execute(text("UPDATE printers SET is_active=:active WHERE id=10"), {"active": bound_active})
+    bind_file(db, uploaded["id"], 10)
+    db.commit()
+    response = client.post(f"/models/{uploaded['model_id']}/schedule", headers=headers, json={"quick_print": True})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    if bound_active:
+        assert (body["status"], body["printer_id"]) == ("scheduled", 10)
+    else:
+        assert body["status"] == "pending"
+        assert "pinned to is inactive" in body["waiting_reason"]
+    assert db.execute(text("SELECT printer_id FROM jobs WHERE id=:id"), {"id": body["job_id"]}).scalar_one() == 10
+
+
+def test_bound_quick_print_with_pla_file_and_petg_loaded(pipeline):
+    client, headers, db, _ = pipeline
+    db.execute(text("UPDATE printers SET model='X1C', machine_type='X1C' WHERE id=9"))
+    db.execute(text("UPDATE filament_slots SET filament_type='PETG' WHERE printer_id=9"))
+    db.commit()
+    payload = (ROOT / 'tests/fixtures/telemetry/x1c-pla-source-sanitized.3mf').read_bytes()
+    upload = client.post("/print-files/upload", headers=headers, data={"target_printer_id": "9"},
+                         files={"file": ("Bound PLA.3mf", payload, "application/octet-stream")})
+    assert upload.status_code == 200, upload.text
+    file = upload.json()
+    assert {f["type"] for f in file["filaments"]} == {"PLA"}
+    url = f"/models/{file['model_id']}/schedule"
+    before = db.execute(text("SELECT COUNT(*) FROM jobs")).scalar_one()
+    mapped = client.post(url, headers=headers, json={"quick_print": True, "ams_mapping": [
+        {"source_slot": f["slot"], "target_slot": 1} for f in file["filaments"]]})
+    assert mapped.status_code == 400
+    assert mapped.json()["detail"] == "Selected tray material does not match the source filament"
+    assert db.execute(text("SELECT COUNT(*) FROM jobs")).scalar_one() == before
+
+    unmapped = client.post(url, headers=headers, json={"quick_print": True})
+    assert unmapped.status_code == 200, unmapped.text
+    body = unmapped.json()
+    assert body["status"] == "pending" and "filament this job needs" in body["waiting_reason"]
+    assert db.execute(text("SELECT status,target_filter FROM jobs WHERE id=:id"), {"id": body["job_id"]}).one() == ("pending", "9")
+
+
+def test_quick_print_scheduler_exception_keeps_committed_job(pipeline, monkeypatch):
+    from modules.jobs import scheduler
+    client, headers, db, uploaded = pipeline
+    calls = []
+
+    def interrupted(session, config=None):
+        calls.append(1)
+        # The job is already visible outside the request transaction.
+        job_id = db.execute(text("SELECT id FROM jobs WHERE model_id=:id"), {"id": uploaded["model_id"]}).scalar_one()
+        session.execute(text("UPDATE jobs SET hold=TRUE WHERE id=:id"), {"id": job_id})
+        raise RuntimeError("interrupted scheduler")
+
+    monkeypatch.setattr(scheduler, "run_scheduler", interrupted)
+    response = client.post(f"/models/{uploaded['model_id']}/schedule", headers=headers, json={"quick_print": True})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert calls == [1]
+    assert db.execute(text("SELECT COUNT(*) FROM audit_logs WHERE action='model.scheduled' AND entity_id=:id"),
+                      {"id": uploaded["model_id"]}).scalar_one() == 1
+    assert (body["status"], body["also_scheduled"], body["waiting_reason"]) == (
+        "pending", 0, "The scheduler could not run just now.")
+    assert db.execute(text("SELECT status,printer_id,hold FROM jobs WHERE id=:id"),
+                      {"id": body["job_id"]}).one() == ("pending", None, 0)
+
+
+def test_quick_print_on_hold_skips_the_run(pipeline, monkeypatch):
+    from modules.jobs import scheduler
+    client, headers, db, uploaded = pipeline
+    monkeypatch.setattr(scheduler, "run_scheduler", lambda *args: pytest.fail("held job triggered scheduling"))
+    response = client.post(f"/models/{uploaded['model_id']}/schedule", headers=headers,
+                           json={"quick_print": True, "hold": True})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["status"], body["hold"], body["waiting_reason"], body["also_scheduled"]) == (
+        "pending", True, "The job is on hold.", 0)
+    assert db.execute(text("SELECT COUNT(*) FROM scheduler_runs")).scalar_one() == 0
 
 
 def _pipeline_to_scheduled(pipeline, printer_model):

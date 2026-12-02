@@ -20,6 +20,7 @@ class FileScheduleOptions(BaseModel):
 
 class ModelScheduleOptions(FileScheduleOptions):
     model_config = ConfigDict(extra="forbid")
+    quick_print: bool = Field(default=False, strict=True)
     quantity: int = Field(default=1, ge=1, strict=True)
     priority: int = Field(default=5, ge=1, le=5, strict=True)
     due_date: Optional[datetime] = None

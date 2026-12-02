@@ -32,13 +32,12 @@ from core.base import JobStatus, AlertType, AlertSeverity
 from modules.jobs.models import Job
 from modules.jobs.scheduler_materials import filament_compatibility_warning
 from modules.jobs.write_access import bulk_job_writable, require_job_write
-from modules.jobs.services import deleting_job_links, JobLinkConflict, rollback_on_integrity_error
+from modules.jobs.services import deleting_job_links, JobLinkConflict, rollback_on_integrity_error, viewer_approval_required
 from modules.printers.models import Printer
 from modules.models_library.models import Model
 from modules.jobs.schemas import (
     JobCreate, JobUpdate, JobResponse, JobDetailResponse, JobSummary,
 )
-from core.models import SystemConfig
 
 log = logging.getLogger("odin.api")
 logger = log
@@ -350,7 +349,7 @@ def create_job(
     db: Session = Depends(get_db),
     # Stacked auth (Phase 2 canonical). Role floor is viewer because
     # viewers can submit jobs for approval (handled internally by the
-    # approval_required branch below). agent:write is the scoped-token
+    # viewer approval check below). agent:write is the scoped-token
     # gate. See routes_controls.py::pause_printer for full rationale.
     current_user: dict = Depends(require_action("jobs.submit")),
     _agent_scope: dict = Depends(require_any_scope("admin", AGENT_WRITE_SCOPE, "write:jobs")),
@@ -376,18 +375,10 @@ def create_job(
     if job.model_id:
         estimated_cost, suggested_price, _ = calculate_job_cost(db, model_id=job.model_id)
 
-    # Check if approval workflow is enabled
-    approval_required = False
-    approval_config = db.query(SystemConfig).filter(SystemConfig.key == "require_job_approval").first()
-    if approval_config and approval_config.value in (True, "true", "True", "1"):
-        approval_required = True
-
     # Determine initial status
     initial_status = JobStatus.PENDING
     submitted_by = None
-    if approval_required and current_user and current_user.get("role") == "viewer":
-        from core.license_manager import require_feature
-        require_feature("job_approval")
+    if viewer_approval_required(db, current_user):
         initial_status = "submitted"
         submitted_by = current_user.get("id")
 

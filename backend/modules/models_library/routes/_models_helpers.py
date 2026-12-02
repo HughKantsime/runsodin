@@ -1,5 +1,5 @@
 """Non-route helpers for models_crud.py: revision storage and numbering, 3MF plate summaries,
-and the viewer-submission gate and approval alert of schedule_from_model.
+and the approval alert of schedule_from_model.
 
 Kept apart so models_crud.py stays under the route-file size limit. The revision
 transaction and audit helpers stay in models_crud.py (test_audit_atomicity inspects them there).
@@ -13,7 +13,6 @@ from pathlib import Path
 from fastapi import HTTPException
 from sqlalchemy import text
 
-from core.models import SystemConfig
 from core.rbac import require_org_write
 from modules.models_library.models import Model
 
@@ -74,15 +73,6 @@ def _locked_revision_model(db, model_id, current_user):
 def _next_revision_number(db, model_id):
     return (db.execute(text("SELECT MAX(revision_number) FROM model_revisions WHERE model_id=:mid"),
                        {"mid": model_id}).scalar() or 0) + 1
-
-
-def _require_viewer_submission(db):
-    """Viewers submit model jobs only while the job approval workflow is enabled (as POST /jobs)."""
-    approval = db.query(SystemConfig).filter(SystemConfig.key == "require_job_approval").first()
-    if not (approval and approval.value in (True, "true", "True", "1")):
-        raise HTTPException(status_code=403, detail="Viewers can only submit jobs for approval when approval is enabled")
-    from core.license_manager import require_feature
-    require_feature("job_approval")
 
 
 def _stage_submission_alert(db, current_user, model, job_id):

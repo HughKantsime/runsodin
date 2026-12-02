@@ -51,7 +51,7 @@
 - **Fan Speed Control** — set part cooling, auxiliary, and chamber fan speeds (0–255) for Bambu printers via `POST /api/printers/{id}/fan` (operator/admin)
 - **AMS RFID Re-read** — trigger AMS RFID re-scan via `POST /api/printers/{id}/ams/refresh` (operator/admin)
 - **AMS Slot Configuration** — set material, color, and K-factor per AMS slot via `PUT /api/printers/{id}/ams/{ams_id}/slots/{slot_id}` (operator/admin)
-- **Plate Cleared Confirmation** — confirm build plate cleared to unblock next queued job via `POST /api/printers/{id}/plate-cleared` (operator/admin)
+- **Plate Cleared Confirmation** — operators and admins can record a cleared bed after a finished print with `POST /api/printers/{id}/plate-cleared`. On supported printers, “Bed clear, start next” starts the suggested job after confirmation.
 
 ### 1.6 Smart Plug Integration
 - Supported plug types: Tasmota (HTTP), MQTT, Home Assistant (REST API)
@@ -232,7 +232,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 ## 4. Job Management
 
 ### 4.1 Job Lifecycle
-- States: Pending → Printing → Completed/Failed
+- States: Submitted (awaiting approval), Rejected (declined during review), Pending, Scheduled (assigned a printer and time), Printing, Paused, Completed, Failed, Cancelled
 - With approval mode: Submitted → Pending (on approval) → Printing → Completed/Failed; rejected submissions become Rejected
 - Rejected jobs can be resubmitted by the original submitter
 

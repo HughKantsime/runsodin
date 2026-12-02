@@ -109,14 +109,23 @@ def _instant(db, column):
     return func.strftime('%Y-%m-%d %H:%M:%S', column).concat('.').concat(fraction)
 
 
-def list_job_rows(db, current_user, *, statuses, printer_id, unassigned, held, finished_since,
-                  order, org_id, q, limit, offset):
-    """(rows, total): the requested page and the number of jobs matching every filter."""
+def visible_jobs_query(db, current_user, org_id=None):
+    """Jobs visible to the caller before queue filters and pagination."""
     from core.controlled_parts import any_controlled_data, job_visibility
     query = db.query(Job).filter(text(_ARCHIVED_EDUCATION))
     if any_controlled_data(db):
         controlled, controlled_params = job_visibility(current_user)
         query = query.filter(text(controlled)).params(**controlled_params)
+    effective_org = _get_org_filter(current_user, org_id) if org_id is not None else get_org_scope(current_user)
+    if should_filter_org(current_user, effective_org):
+        query = query.filter((Job.charged_to_org_id == effective_org) | (Job.charged_to_org_id == None))  # noqa: E711
+    return query
+
+
+def list_job_rows(db, current_user, *, statuses, printer_id, unassigned, held, finished_since,
+                  order, org_id, q, limit, offset):
+    """(rows, total): the requested page and the number of jobs matching every filter."""
+    query = visible_jobs_query(db, current_user, org_id)
     if statuses:
         query = query.filter(Job.status == statuses[0]) if len(statuses) == 1 else query.filter(Job.status.in_(statuses))
     if printer_id:
@@ -137,10 +146,6 @@ def list_job_rows(db, current_user, *, statuses, printer_id, unassigned, held, f
         ended_unstarted = and_(Job.actual_end.is_(None), _instant(db, Job.updated_at) >= since,
                                Job.status.in_([JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.REJECTED]))
         query = query.filter(or_(and_(Job.actual_end.isnot(None), _instant(db, Job.actual_end) >= since), ended_unstarted))
-
-    effective_org = _get_org_filter(current_user, org_id) if org_id is not None else get_org_scope(current_user)
-    if should_filter_org(current_user, effective_org):
-        query = query.filter((Job.charged_to_org_id == effective_org) | (Job.charged_to_org_id == None))  # noqa: E711
 
     # Search comes last, on top of every visibility predicate above.
     search = search_filter(current_user, q)
