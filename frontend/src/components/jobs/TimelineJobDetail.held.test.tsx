@@ -5,7 +5,7 @@ import BlockDetail from './TimelineJobDetail'
 import { applyTheme } from '../../hooks/themePreferences'
 
 const api = vi.hoisted(() => ({ get: vi.fn() }))
-vi.mock('../../api', () => ({ jobs: { get: api.get } }))
+vi.mock('../../api', () => ({ jobs: { get: api.get }, printJobs: { get: api.get } }))
 vi.mock('../shared/ControlledPart', () => ({ default: () => null }))
 vi.mock('./JobAmsMapping', () => ({ default: () => null }))
 vi.mock('./JobTimeline', () => ({ default: () => null }))
@@ -24,4 +24,12 @@ it.each([
   expect(await screen.findByText(label)).toBeInTheDocument()
   expect(screen.getByText('12.50')).toBeVisible()
   if (hold && theme === 'foundry') expect(screen.queryByText('scheduled')).toBeNull()
+})
+
+
+it('shows the recorded printer name when a printer is deleted with its timeline detail open', async () => {
+  api.get.mockResolvedValue({ id: 1, display_name: 'Part', printer_id: null, printer_name: 'Press (deleted)', status: 'completed' })
+  const client = new QueryClient()
+  render(<QueryClientProvider client={client}><BlockDetail block={{ mqtt_job_id: 1, printer_name: 'Press' }} /></QueryClientProvider>)
+  expect(await screen.findByText('Printer: Press (deleted)')).toBeVisible()
 })

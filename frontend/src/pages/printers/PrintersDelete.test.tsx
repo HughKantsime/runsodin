@@ -24,6 +24,7 @@ it('deletes through the confirmation UI and displays warnings from an empty 204 
   const invalidate = vi.spyOn(client, 'invalidateQueries')
   render(<QueryClientProvider client={client}><MemoryRouter><Printers /><Toaster /></MemoryRouter></QueryClientProvider>)
   fireEvent.click(screen.getByRole('button', { name: 'Delete printer' }))
+  expect(screen.getByText(/its print history will be kept/i)).toBeInTheDocument()
   expect(fetchMock).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Delete', exact: true }))
   expect(await screen.findByText(warning)).toBeInTheDocument()

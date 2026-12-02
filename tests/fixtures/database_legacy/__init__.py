@@ -101,6 +101,8 @@ def build_fixture(engine, backend_root, fixture_name: str) -> dict[str, object]:
     before = _fresh_unledgered(engine, backend_root)
     if fixture_name == "intermediate_capabilities":
         with engine.begin() as connection:
+            connection.exec_driver_sql("INSERT INTO printers(id,name) VALUES(7101,'Legacy workshop')")
+            connection.exec_driver_sql("INSERT INTO print_jobs(id,printer_id,started_at) VALUES(7101,7101,CURRENT_TIMESTAMP)")
             connection.execute(
                 text("INSERT INTO system_config (key, value) VALUES (:key, :value)"),
                 {"key": "legacy_intermediate_sentinel", "value": json.dumps("preserve-me")},
@@ -180,6 +182,8 @@ def assert_fixture(engine, fixture_name: str) -> None:
             assert "mfa_enabled" in {c["name"] for c in inspector.get_columns("users")}
             assert "branding_json" in {c["name"] for c in inspector.get_columns("groups")}
         elif fixture_name == "intermediate_capabilities":
+            assert connection.exec_driver_sql("SELECT printer_id,printer_name FROM print_jobs WHERE id=7101").one() == (
+                7101, 'Legacy workshop')
             value = connection.execute(
                 text("SELECT value FROM system_config WHERE key='legacy_intermediate_sentinel'")
             ).scalar_one()

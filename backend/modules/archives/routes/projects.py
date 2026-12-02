@@ -19,6 +19,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel as PydanticBaseModel
+from modules.archives.archive_queries import ARCHIVE_PRINTER_NAME
 from sqlalchemy import text, bindparam
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import OperationalError
@@ -192,7 +193,7 @@ def get_project(
     archive_scope, archive_params = _archive_visibility(user)
     archives = db.execute(
         text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- trusted-plugin SQL from EducationPolicyProvider.archive_audience_sql() (constant per its interface contract) plus module-constant fragments; principal values are bound
-            "SELECT a.*, p.name AS printer_name, p.nickname AS printer_nickname "
+            f"SELECT a.*, {ARCHIVE_PRINTER_NAME} AS printer_name, p.nickname AS printer_nickname "
             "FROM print_archives a "
             "LEFT JOIN printers p ON p.id = a.printer_id "
             "LEFT JOIN printers ap ON ap.id = a.printer_id "

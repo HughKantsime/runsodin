@@ -33,7 +33,7 @@ _LATE_TRIGGER_MODULES = (
 )
 
 
-def _canonical_sqlite_triggers():
+def _canonical_sqlite_triggers(*, retained_print_history=True):
     from modules.system.backup_service import BackupValidationError
     allowed = {name: ("education_audit_events", definition)
                for name, definition in _ALLOWED_SQLITE_TRIGGERS.items()}
@@ -55,6 +55,10 @@ def _canonical_sqlite_triggers():
             add(name, 'spool_usage', definition)
         for name, definition in intervals.print_triggers('sqlite').items():
             add(name, 'print_jobs', definition)
+        if retained_print_history:
+            history = importlib.import_module('core.schema.migrations.070_printer_delete_history')
+            for name, definition in history.triggers('sqlite').items():
+                add(name, 'print_jobs', definition)
         for suffix in _LATE_TRIGGER_MODULES:
             module = importlib.import_module('core.schema.migrations.' + suffix)  # nosemgrep: python.lang.security.audit.non-literal-import.non-literal-import -- verified safe — suffix iterates the fixed _LATE_TRIGGER_MODULES tuple, not input
             if suffix.startswith('021_'):

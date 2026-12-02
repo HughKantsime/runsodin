@@ -26,9 +26,9 @@ export default function Utilization() {
   const allJobs = jobsData || []
 
   // Compute fleet-wide metrics
-  const fleetHours = printerStats.reduce((s, p) => s + (p.total_hours || 0), 0)
-  const fleetJobs = printerStats.reduce((s, p) => s + (p.completed_jobs || 0), 0)
-  const fleetDidNotComplete = printerStats.reduce((s, p) => s + (p.did_not_complete_jobs || 0), 0)
+  const fleetHours = statsData?.fleet_print_totals?.total_hours ?? printerStats.reduce((s, p) => s + (p.total_hours || 0), 0)
+  const fleetJobs = statsData?.fleet_print_totals?.completed_jobs ?? printerStats.reduce((s, p) => s + (p.completed_jobs || 0), 0)
+  const fleetDidNotComplete = statsData?.fleet_print_totals?.did_not_complete_jobs ?? printerStats.reduce((s, p) => s + (p.did_not_complete_jobs || 0), 0)
   const fleetAvgUtil = printerStats.length > 0
     ? (printerStats.reduce((s, p) => s + (p.utilization_pct || 0), 0) / printerStats.length).toFixed(1)
     : 0

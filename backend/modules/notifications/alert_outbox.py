@@ -200,6 +200,10 @@ def _stage_terminal(db, row, outbox_id, *, summary=None):
     if attempt is None:
         return None
     outcome, state, printer_id, job_id, name, printer_name = attempt
+    # The saved payload can still carry a deleted printer's numeric ID. Its
+    # former audience cannot be resolved through a replacement printer.
+    if printer_id is None:
+        return None
     state = json.loads(state)
     if state.get('alert_outbox_id') != outbox_id:
         return None

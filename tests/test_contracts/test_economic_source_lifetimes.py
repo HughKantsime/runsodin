@@ -24,7 +24,9 @@ def engine(tmp_path):
                     'CREATE TABLE order_items(id INTEGER PRIMARY KEY,order_id INTEGER)',
                     'CREATE TABLE jobs(id INTEGER PRIMARY KEY,order_item_id INTEGER,charged_to_org_id INTEGER)',
                     'CREATE TABLE spools(id INTEGER PRIMARY KEY,org_id INTEGER,price REAL,initial_weight_g REAL)',
-                    'CREATE TABLE print_jobs(id INTEGER PRIMARY KEY,printer_id INTEGER,scheduled_job_id INTEGER,status TEXT,spool_snapshot TEXT)'):
+                    'CREATE TABLE printers(id INTEGER PRIMARY KEY,name TEXT)',
+                    "INSERT INTO printers VALUES(1,'Test printer')",
+                    'CREATE TABLE print_jobs(id INTEGER PRIMARY KEY,printer_id INTEGER,printer_name TEXT,scheduled_job_id INTEGER,status TEXT,spool_snapshot TEXT)'):
             c.exec_driver_sql(ddl)
         F.apply(c);I.apply(c);M.apply(c)
     yield e

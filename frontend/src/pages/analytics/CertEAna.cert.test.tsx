@@ -219,3 +219,14 @@ test('F10-10.1-01 unpriced and uncosted jobs show Unknown with their counts', as
   expect(card('Pipeline')).toHaveTextContent('1 pending jobs in the current queue')
   for (const label of ['Revenue', 'Total Cost', 'Net Margin']) expect(card(label)).not.toHaveTextContent('EUR 0.00')
 })
+
+test('fleet totals include a deleted printer without adding it to the printer table', async () => {
+  api.stats.mockResolvedValue({ ...statsWire, printer_stats: [] })
+  show(<Utilization />)
+  expect((await screen.findByText('Jobs Completed')).previousSibling).toHaveTextContent('3')
+  expect(screen.getByText('Total Print Hours').previousSibling).toHaveTextContent('6h')
+  expect(screen.getByText('Success Rate').previousSibling).toHaveTextContent('75.0%')
+  for (const printer of statsWire.printer_stats) {
+    expect(screen.queryByRole('cell', { name: printer.name })).not.toBeInTheDocument()
+  }
+})

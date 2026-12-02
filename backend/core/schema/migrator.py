@@ -130,6 +130,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.067_printer_offline_alert",
         "core.schema.migrations.068_maintenance_intervals",
         "core.schema.migrations.069_alert_send_claims",
+        "core.schema.migrations.070_printer_delete_history",
         "core.schema.migrations.036_ctec_pilot",
     }
 )
@@ -526,6 +527,7 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
     if prior and prior != (checksum, dialect) and not superseded_055:
         raise MigrationError(f"Migration history mismatch: {migration_id}")
     context_token = _ACTIVE_PYTHON_MIGRATION.set(migration_id)
+
     def validate():
         if migration_id == 'python:012-dispatch-receipts':
             source = source_path.parents[2] / 'dispatch_receipt_schema.py'

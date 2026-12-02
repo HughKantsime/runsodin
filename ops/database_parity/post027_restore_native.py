@@ -723,6 +723,10 @@ def main():
             c.execute(text("INSERT INTO printers(id,name,ace_status) VALUES(990046,'Roundtrip',:ace)"), {'ace':'{"auto_refill":1}'})
             c.execute(text("INSERT INTO filament_slots(id,printer_id,slot_number,tray_observation,do_not_feed,do_not_feed_note) VALUES(990046,990046,990046,:state,TRUE,'Feed fault')"), {'state':'{"id":"roundtrip046"}'})
             c.execute(text("INSERT INTO tray_confirmations(state_id,slot_id,decision,spool_id) VALUES(:state,990046,'same',990046)"), {'state':'6'*32})
+            c.execute(text("INSERT INTO printers(id,name) VALUES(990070,'Retired workshop')"))
+            c.execute(text("INSERT INTO print_jobs(id,printer_id,printer_name,deleted_printer_public,started_at,status) "
+                           "VALUES(990070,990070,'Retired workshop',TRUE,CURRENT_TIMESTAMP,'completed')"))
+            c.execute(text("DELETE FROM printers WHERE id=990070"))
             #048 Training and completion evidence survive the canonical round trip.
             c.execute(text("INSERT INTO education_memberships(user_id,org_id) VALUES(3,1) ON CONFLICT(user_id,org_id) DO NOTHING"))
             c.execute(text("INSERT INTO education_cost_centers(id,org_id,name_key,code_key,display_name,code,state,revision,created_by) VALUES(990048,1,'training048','training048','Training048','Training048','active',1,3)"))
@@ -777,6 +781,8 @@ def main():
             verify_roster(c)
         print('post027-native-current-backup-restore-roundtrip-e1-pass', flush=True)
         with engine.connect() as c:
+            assert c.execute(text("SELECT printer_id,printer_name,deleted_printer_public FROM print_jobs "
+                                  "WHERE id=990070")).one() == (990070, 'Retired workshop', True)
             assert c.execute(text("SELECT applies_to,applies_to_values FROM maintenance_tasks "
                                   "WHERE id=990066")).one() == ('printers', '[5]')
             assert c.execute(text("SELECT COUNT(*) FROM alert_send_claims")).scalar_one() == 0

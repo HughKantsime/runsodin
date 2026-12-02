@@ -24,7 +24,7 @@ _MISSING_ARCHIVE = (" FROM print_jobs pj WHERE " + _ARCHIVABLE +
                     " AND NOT EXISTS(SELECT 1 FROM print_archives a WHERE a.print_job_id=pj.id)")
 
 
-def create_print_archive(print_job_id: int, printer_id: int, success: bool,
+def create_print_archive(print_job_id: int, printer_id: int | None, success: bool,
                          result_status: str = None):
     """Create exactly one archive and account locally in one transaction.
 
@@ -40,7 +40,7 @@ def create_print_archive(print_job_id: int, printer_id: int, success: bool,
         with notify_after_spool_commit(), get_db() as conn:
             cur = conn.cursor()
             try:
-                cur.execute("UPDATE print_jobs SET id=id WHERE id=? AND printer_id=? AND " + _ARCHIVABLE,  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- verified safe: concatenates only the module constants _ARCHIVABLE / _MISSING_ARCHIVE (fixed SQL text); every value is bound via ?
+                cur.execute("UPDATE print_jobs SET id=id WHERE id=? AND printer_id IS NOT DISTINCT FROM ? AND " + _ARCHIVABLE,  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- verified safe: concatenates only the module constants _ARCHIVABLE / _MISSING_ARCHIVE (fixed SQL text); every value is bound via ?
                             (print_job_id, printer_id, *_UNKNOWN_OUTCOMES))
                 if cur.rowcount != 1:
                     conn.rollback()
@@ -70,8 +70,15 @@ def create_print_archive(print_job_id: int, printer_id: int, success: bool,
                         duration = None
                 if duration is not None and (type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0):
                     duration = None
+                deleted_name = None
                 cur.execute('SELECT org_id FROM printers WHERE id=?', (printer_id,))
-                org = cur.fetchone()[0]
+                printer = cur.fetchone()
+                if printer is None:
+                    printer_id = None  # The archive links only to a live printer.
+                    cur.execute('SELECT deleted_printer_org_id,printer_name FROM print_jobs WHERE id=?', (print_job_id,))
+                    org, deleted_name = cur.fetchone()
+                else:
+                    org = printer[0]
                 user_id = cost = explicit_file = None
                 job_present = scheduled is None
                 if scheduled is not None:
@@ -142,11 +149,11 @@ def create_print_archive(print_job_id: int, printer_id: int, success: bool,
                     f"""INSERT INTO print_archives
                     (job_id,print_job_id,printer_id,user_id,print_name,status,started_at,completed_at,
                      actual_duration_seconds,filament_used_grams,cost_estimate,thumbnail_b64,file_path,print_file_id,plate_count,
-                     org_id,ownership_state,ownership_source,education_submission_id)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?){sql.returning_id()}""",
+                     org_id,ownership_state,ownership_source,education_submission_id,deleted_printer_name)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?){sql.returning_id()}""",
                     (scheduled,print_job_id,printer_id,user_id,name or 'Unknown',status,started,ended,
                      duration,grams,cost,thumbnail,path,file_id,plates or 1,
-                     owner_org,owner_state,owner_source,education_id))
+                     owner_org,owner_state,owner_source,education_id,deleted_name))
                 archive_id = cur.fetchone()[0] if sql.is_postgres else cur.lastrowid
                 if unconfirmed or midprint:
                     cur.execute('UPDATE print_archives SET actual_duration_seconds=NULL,filament_used_grams=NULL,cost_estimate=NULL,notes=? WHERE id=?',

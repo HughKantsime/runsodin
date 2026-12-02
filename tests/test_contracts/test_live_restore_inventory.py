@@ -38,7 +38,7 @@ def test_live_current_trigger_union_uses_table_name_keys_and_native_power_shape(
 def test_live_executable_counts():
     # Update together with the migration that adds a PostgreSQL function or trigger.
     functions, triggers = canonical_functions(), canonical_triggers()
-    assert (len(functions), len(triggers)) == (38, 58)
+    assert (len(functions), len(triggers)) == (39, 60)
     assert "power_target_operation_guard" in functions and "spool_purchase_evidence_guard" in functions
     assert all(value[6] == "" for value in functions.values())
 
@@ -122,6 +122,7 @@ POST027_RAW_TABLES = {
     },
     "python:065-mfa-last-totp-step": {},  # Adds a column to existing users.
     "python:067-printer-offline-alert": {},  # Adds a PostgreSQL enum label.
+    "python:070-printer-delete-history": {},  # Columns on existing raw tables.
     "python:069-alert-send-claims": {},  # The claims table belongs to the shared ORM inventory.
     "python:068-maintenance-intervals": {},  # Adds columns and odometer triggers on existing tables.
     "python:066-maintenance-task-targets": {},  # Adds columns to maintenance_tasks.
@@ -183,7 +184,9 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
     expected_columns["ams_telemetry"] = sorted([*expected_columns["ams_telemetry"], "humidity_percent"])
     expected_columns["users"] = sorted([*expected_columns["users"], "mfa_last_totp_step"])
     expected_columns["spool_usage"] = ["charged_printer_id"]
-    expected_columns["print_jobs"] = sorted([*expected_columns["print_jobs"], "completed_counted_at"])
+    expected_columns["print_archives"] = sorted([*expected_columns["print_archives"], "deleted_printer_name"])
+    expected_columns["print_jobs"] = sorted([*expected_columns["print_jobs"], "completed_counted_at", "printer_name",
+                                              "deleted_printer_org_id", "deleted_printer_public"])
     assert live_columns == expected_columns
     # Registered migrations add exactly their source-owned functions and triggers.
     import importlib
@@ -213,7 +216,9 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
     for key, ddl in evidence.pg_triggers().items():
         assert triggers[key] == (ddl, 'odin_print_filament_evidence_immutable', 'public', 'O')
     intervals = importlib.import_module('core.schema.migrations.068_maintenance_intervals')
+    history = importlib.import_module('core.schema.migrations.070_printer_delete_history')
     for table, function, body, definitions in (
+        ('print_jobs', history.PG_FUNCTION, history.PG_BODY, history.triggers('postgresql')),
         ('spool_usage', intervals.FUNCTION, intervals.PG_BODY, intervals.triggers('postgresql')),
         ('print_jobs', intervals.PRINT_FUNCTION, intervals.PRINT_BODY, intervals.print_triggers('postgresql')),
     ):

@@ -218,7 +218,7 @@ function MqttJobDetail({ block }) {
           <span className="text-[var(--brand-text-primary)] font-medium">{displayName(pj.display_name || pj.filename || pj.job_name ? pj : block)}</span>
           <span className={clsx('px-2 py-0.5 rounded text-xs font-medium capitalize', statusColors[pj.status] || 'bg-[var(--brand-card-border)]')}>{pj.status}</span>
         </div>
-        <p className="text-[var(--brand-text-secondary)] text-sm">Printer: {block.printer_name}</p>
+        <p className="text-[var(--brand-text-secondary)] text-sm">Printer: {pj.printer_name ?? block.printer_name}</p>
       </div>
 
       {/* Progress */}

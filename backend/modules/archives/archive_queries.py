@@ -1,6 +1,9 @@
 """Archive list filters shared by archive reads and exports."""
 
 
+ARCHIVE_PRINTER_NAME = "COALESCE(p.name, a.deleted_printer_name || ' (deleted)')"
+
+
 def build_archive_query(conditions, params, printer_id, status, search,
                          start_date, end_date, user_id, tag):
     """Build WHERE clause for archive queries."""

@@ -447,6 +447,22 @@ def _quiet_hours_tables(sites):
         for site in sites)
 
 
+PRINTER_HISTORY = "backend/core/schema/migrations/070_printer_delete_history.py"
+
+
+def _printer_history_tables(sites):
+    # The rebuild copies the current table from the PRINTER_KEYS loop in apply().
+    apply = _function_node(PRINTER_HISTORY, "apply")
+    loops = [n for n in ast.walk(apply) if isinstance(n, ast.For)
+             and ast.unparse(n.target) == "(table, column)" and ast.unparse(n.iter) == "PRINTER_KEYS.items()"]
+    return (set(job_census.resolve(PRINTER_HISTORY, "PRINTER_KEYS")) == {"print_jobs", "printer_profiles"}
+            and len(loops) == 1
+            and any(isinstance(n, ast.Call) and ast.unparse(n) == "_rebuild_sqlite(connection, table, column)"
+                    for n in ast.walk(loops[0]))
+            and job_census.call_arguments(PRINTER_HISTORY, "_rebuild_sqlite", 1) == ["table"]
+            and all(job_census.dynamic_parts(s.detail) == ["table", "columns", "columns", "table"] for s in sites))
+
+
 def _purchase_evidence_set_list(sites):
     import ast
     node = _function_node("backend/core/spool_purchase_evidence.py", "write_purchase")
@@ -506,6 +522,8 @@ SHARED_DYNAMIC = {
         (1, "legacy enum casing repair of status columns only", _enum_repair_columns),
     ("backend/core/schema/migrations/004_quiet_hours_scoped_claims.py", "apply", "sql insert (dynamic table)"):
         (1, "quiet-hours claim tables", _quiet_hours_tables),
+    (PRINTER_HISTORY, "_rebuild_sqlite", "sql insert (dynamic table)"):
+        (1, "printer history table copy", _printer_history_tables),
     # Integration (migration 032, cert-fix-E): the module's TABLE constant is the deferral table.
     ("backend/modules/notifications/deferred_deliveries.py", "record_suppressed", "sql insert (dynamic table)"):
         (1, "quiet-hours deferred-delivery table", _never_filament("backend/modules/notifications/deferred_deliveries.py")),
@@ -561,6 +579,17 @@ def test_census_no_filament_stock_writer_outside_the_ledger(target):
             (LEDGER, "_append_evidence", "sql update"): 1,
         }
     assert any(w.path == LEDGER for w in writes)  # the ledger itself is seen
+
+
+@pytest.mark.parametrize("table", sorted(FILAMENT_TABLES))
+def test_printer_history_rebuild_allowance_refuses_filament_tables(table, monkeypatch):
+    path = PRINTER_HISTORY
+    sites, _, _ = job_census.scan({path: (job_census.ROOT / path).read_text()}, target=job_census.SPOOLS)
+    key = (path, "_rebuild_sqlite", "sql insert (dynamic table)")
+    _, _, check = ALLOWED[table][key]
+    assert check(sites)
+    monkeypatch.setitem(job_census.resolve(path, "PRINTER_KEYS"), table, "printer_id")
+    assert not check(sites)
 
 
 def test_census_refuses_a_weight_write_reintroduced_in_the_monitor():
