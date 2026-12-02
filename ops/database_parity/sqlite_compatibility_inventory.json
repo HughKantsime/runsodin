@@ -346,7 +346,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 47,
+      "line": 59,
       "path": "backend/core/db_compat.py",
       "pattern": "lastrowid",
       "reason": "Provider abstraction translates qmark SQL and normalizes insert identity semantics",
@@ -354,7 +354,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 49,
+      "line": 61,
       "path": "backend/core/db_compat.py",
       "pattern": "lastrowid",
       "reason": "Provider abstraction translates qmark SQL and normalizes insert identity semantics",
@@ -362,7 +362,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 196,
+      "line": 208,
       "path": "backend/core/db_compat.py",
       "pattern": "PRAGMA",
       "reason": "Provider abstraction translates qmark SQL and normalizes insert identity semantics",
@@ -370,7 +370,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 198,
+      "line": 210,
       "path": "backend/core/db_compat.py",
       "pattern": "PRAGMA",
       "reason": "Provider abstraction translates qmark SQL and normalizes insert identity semantics",
@@ -1266,7 +1266,15 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 279,
+      "line": 223,
+      "path": "backend/core/schema/migrations/068_maintenance_intervals.py",
+      "pattern": "PRAGMA",
+      "reason": "SQLite trigger definitions and reference actions are validated against sqlite_master and PRAGMA. PostgreSQL uses its catalogs.",
+      "source": "for r in connection.exec_driver_sql('PRAGMA foreign_key_list(spool_usage)')):"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 280,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1274,7 +1282,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 589,
+      "line": 590,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1282,7 +1290,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 615,
+      "line": 616,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1290,7 +1298,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 617,
+      "line": 618,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1298,7 +1306,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 627,
+      "line": 628,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1306,7 +1314,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 642,
+      "line": 643,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1314,7 +1322,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 644,
+      "line": 645,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -2170,7 +2178,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 185,
+      "line": 186,
       "path": "backend/modules/notifications/printer_health.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2178,7 +2186,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 207,
+      "line": 206,
       "path": "backend/modules/notifications/printer_health.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2186,7 +2194,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 227,
+      "line": 226,
       "path": "backend/modules/notifications/printer_health.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2202,7 +2210,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 254,
+      "line": 255,
       "path": "backend/modules/organizations/education_policy_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Static source-discovery regex contains SQL vocabulary and regex question marks; it executes no database statement",
@@ -2962,7 +2970,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 78,
+      "line": 83,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -2970,7 +2978,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 79,
+      "line": 84,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",

@@ -4,7 +4,7 @@ from sqlalchemy import inspect, text
 from core.db_compat import sqlite_utc_timestamp
 from core.schema.migrator import MigrationError
 
-MIGRATION_ID = 'python:067-maintenance-intervals'
+MIGRATION_ID = 'python:068-maintenance-intervals'
 COLUMNS = {
     'maintenance_tasks': {'interval_print_count': 'INTEGER', 'interval_filament_g': 'FLOAT'},
     'maintenance_logs': {'print_count_at_service': 'INTEGER', 'filament_g_at_service': 'FLOAT'},

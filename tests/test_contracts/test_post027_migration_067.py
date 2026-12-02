@@ -74,15 +74,20 @@ def test_published_sqlite_fixture_upgrades_through_offline_alert(tmp_path):
 def test_native_upgrade_from_066_and_repeat_boot(pg_engine, monkeypatch):
     from core.schema import bootstrap
     # The fixture owns this isolated database. Build the previous ledger first.
+    # Later migrations exist (068 since the F31 merge): cut the registry at this migration, not at the end.
+    at = [mid for mid, _ in bootstrap.POST027_MIGRATIONS].index(migration.MIGRATION_ID)
     with monkeypatch.context() as previous:
-        previous.setattr(bootstrap, 'POST027_MIGRATIONS', bootstrap.POST027_MIGRATIONS[:-1])
+        previous.setattr(bootstrap, 'POST027_MIGRATIONS', bootstrap.POST027_MIGRATIONS[:at])
         bootstrap_database(pg_engine)
     with pg_engine.begin() as db:
         assert migration.shape(db) == migration.PRIOR
         db.exec_driver_sql("INSERT INTO alerts(user_id,alert_type,severity,title) VALUES(1,'printer_error','info','Prior')")
-    assert bootstrap_database(pg_engine)['applied'] == [migration.MIGRATION_ID]
+    with monkeypatch.context() as through:
+        through.setattr(bootstrap, 'POST027_MIGRATIONS', bootstrap.POST027_MIGRATIONS[:at + 1])
+        assert bootstrap_database(pg_engine)['applied'] == [migration.MIGRATION_ID]
     with pg_engine.begin() as db:
         migration.validate(db)
         db.exec_driver_sql("INSERT INTO alerts(user_id,alert_type,severity,title) VALUES(1,'printer_offline','warning','Offline')")
         assert db.exec_driver_sql("SELECT count(*) FROM alerts").scalar_one() == 2
+    assert bootstrap_database(pg_engine)['applied'] == [mid for mid, _ in bootstrap.POST027_MIGRATIONS[at + 1:]]
     assert bootstrap_database(pg_engine)['applied'] == []

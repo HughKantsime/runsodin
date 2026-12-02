@@ -304,7 +304,7 @@ def test_assessment_history_guards_are_registered_for_current_restore():
 @pytest.mark.parametrize('kind', ['function', 'trigger'])
 def test_interval_registry_refuses_collision(monkeypatch, kind):
     import importlib
-    intervals = importlib.import_module('core.schema.migrations.067_maintenance_intervals')
+    intervals = importlib.import_module('core.schema.migrations.068_maintenance_intervals')
     if kind == 'function':
         monkeypatch.setattr(intervals, 'FUNCTION', 'odin_print_filament_evidence_immutable')
         with pytest.raises(BackupValidationError, match='function registry collision'):

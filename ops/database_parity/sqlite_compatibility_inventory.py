@@ -47,7 +47,7 @@ CLASSIFICATIONS: dict[str, tuple[str, str]] = {
     "backend/core/audit_integrity_legacy.py": ("sqlite-provider-only", "Exact forward024 shape validator admits E1 audit hash columns without changing pinned historical sources."),
     'backend/'+AUDIT_MIGRATION.replace('.', '/')+'.py': ("sqlite-provider-only", "Dialect-specific append triggers and exact reference schemas for SQLite and PostgreSQL."),
     "backend/modules/system/sqlite_backup_guards.py": ("sqlite-provider-only", "Source-owned SQLite archive schema guards, extracted from backup_service."),
-    "backend/core/schema/migrations/067_maintenance_intervals.py": (
+    "backend/core/schema/migrations/068_maintenance_intervals.py": (
         "sqlite-provider-only", "SQLite trigger definitions and reference actions are validated against sqlite_master and PRAGMA. PostgreSQL uses its catalogs."),
     "backend/core/schema/migrations/051_roster_sync.py": ("sqlite-provider-only", "SQLite writer promotion is dialect guarded; PostgreSQL follows D2 temporary shape validation after retained memberships and classes."),
     "backend/core/schema/migrations/052_traceability.py": ("sqlite-provider-only", "Dialect-guarded SQLite PRAGMA verifies enforced foreign-key delete actions; PostgreSQL uses native reflection."),

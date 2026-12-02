@@ -50,7 +50,7 @@ def _canonical_sqlite_triggers():
         for kind, name, table, definition in contract.EXPECTED_SQLITE:
             if kind == "trigger":
                 add(name, table, definition)
-        intervals = importlib.import_module('core.schema.migrations.067_maintenance_intervals')
+        intervals = importlib.import_module('core.schema.migrations.068_maintenance_intervals')
         for name, definition in intervals.triggers('sqlite').items():
             add(name, 'spool_usage', definition)
         for name, definition in intervals.print_triggers('sqlite').items():

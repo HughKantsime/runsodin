@@ -534,7 +534,7 @@ ALLOWED = {
         ("backend/modules/jobs/services.py", "clear_job_links", "sql update"):
             (1, "unlinking a deleted job preserves the charged printer",
              _exact("UPDATE spool_usage SET job_id=NULL WHERE job_id IN :ids")),
-        ("backend/core/schema/migrations/067_maintenance_intervals.py", "apply", "sql update"):
+        ("backend/core/schema/migrations/068_maintenance_intervals.py", "apply", "sql update"):
             (1, "historical attribution during upgrade",
              lambda sites: "UPDATE spool_usage SET charged_printer_id = a.printer_id" in sites[0].detail),
         ("backend/core/economic_source_creation.py", "_insert_inside", "sql insert (dynamic table)"):
@@ -1486,7 +1486,6 @@ def test_census_every_physical_deduction_writes_evidence():
     assert physical_writers == {'record_print_usage', 'record_settlement'}
 
 
-<<<<<<< HEAD
 @pytest.mark.parametrize('broken', [False, True])
 def test_completed_klipper_charge_commits_before_low_spool_delivery(lifecycle_client, monkeypatch, broken):
     from modules.notifications import services, alert_dispatch
@@ -1534,7 +1533,8 @@ def test_rolled_back_print_deduction_does_not_alert_when_outer_transaction_commi
             filament_ledger.record_print_usage(sqlalchemy_runner(conn), 5333, source='archive', grams_by_spool={111: 10})
     assert _spool(db) == (100, 0)
     assert calls == []
-=======
+
+
 @pytest.mark.parametrize('statement', [
     "db.execute(text('UPDATE spool_usage SET charged_printer_id=9'))",
     "db.execute(text('UPDATE spool_usage SET notes=NULL'))",
@@ -1546,4 +1546,3 @@ def test_census_detects_usage_row_updates(statement):
     writes, _, _ = job_census.scan({path: 'def sync(db, usage: SpoolUsage):\n    ' + statement},
                                   job_census.SPOOL_USAGE)
     assert len(writes) == 1 and writes[0][:3] not in ALLOWED['spool_usage']
->>>>>>> feat/f31-maintenance-intervals

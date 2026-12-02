@@ -1,4 +1,4 @@
-"""A 066 database gains service intervals without inventing old service readings."""
+"""A database with the printer offline alert migration gains service intervals without inventing old service readings."""
 import importlib
 
 import pytest
@@ -8,11 +8,11 @@ from core.schema import bootstrap_database
 from core.schema.migrator import MigrationError
 from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
 
-M = importlib.import_module('core.schema.migrations.067_maintenance_intervals')
+M = importlib.import_module('core.schema.migrations.068_maintenance_intervals')
 
 
 @pytest.fixture
-def before_067(native_engine):
+def before_068(native_engine):
     fresh = bootstrap_database(native_engine)
     with native_engine.begin() as c:
         dialect = c.dialect.name
@@ -31,8 +31,8 @@ def before_067(native_engine):
 
 
 @pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
-def test_backfill_by_printer_and_service_baselines(native_engine, before_067):
-    fresh = before_067
+def test_backfill_by_printer_and_service_baselines(native_engine, before_068):
+    fresh = before_068
     with native_engine.begin() as c:
         c.exec_driver_sql("INSERT INTO printers(id,name) VALUES(1,'A'),(2,'B')")
         c.exec_driver_sql("INSERT INTO jobs(id,item_name,printer_id) VALUES(10,'Assigned',1),(11,'Queued',NULL)")
@@ -69,7 +69,7 @@ def test_backfill_by_printer_and_service_baselines(native_engine, before_067):
 
 
 @pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
-def test_upgrade_preserves_lifetime_through_next_service(native_engine, before_067):
+def test_upgrade_preserves_lifetime_through_next_service(native_engine, before_068):
     from sqlalchemy.orm import Session
     from starlette.requests import Request
     from modules.system.maintenance_status import compute_status
@@ -170,7 +170,9 @@ bootstrap_database(create_engine(sys.stdin.read()))
     result = bootstrap_database(native_engine)
     expected = {mid for mid, _ in POST027_MIGRATIONS if mid not in old_ids}
     assert set(result['applied']) == expected
-    assert result['applied'].index('python:061-print-filament-evidence') < result['applied'].index(M.MIGRATION_ID)
+    offline = result['applied'].index('python:067-printer-offline-alert')
+    assert result['applied'].index('python:061-print-filament-evidence') < offline
+    assert result['applied'][offline + 1] == 'python:068-maintenance-intervals'
     with native_engine.connect() as c:
         assert c.exec_driver_sql('SELECT total_filament_g FROM printers ORDER BY id').scalars().all() == [12, 40]
         assert c.exec_driver_sql("SELECT print_job_id,grams FROM print_filament_evidence WHERE kind='usage'").one() == (20, 40)
@@ -193,7 +195,7 @@ def test_charge_trigger_search_path_and_function_identity(pg_engine):
 
 
 @pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
-def test_old_start_only_prints_precede_backdated_service(native_engine, before_067):
+def test_old_start_only_prints_precede_backdated_service(native_engine, before_068):
     from sqlalchemy.orm import Session
     from starlette.requests import Request
     from modules.system.maintenance_status import compute_status
@@ -255,7 +257,7 @@ def test_service_readings_in_los_angeles_session(native_engine):
 
 
 @pytest.mark.parametrize('native_engine', ['sqlite'], indirect=True)
-def test_backdated_service_without_a_usable_legacy_print_date(native_engine, before_067):
+def test_backdated_service_without_a_usable_legacy_print_date(native_engine, before_068):
     from sqlalchemy.orm import Session
     from starlette.requests import Request
     from modules.system.routes_maintenance import MaintenanceLogCreate, create_maintenance_log

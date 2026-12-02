@@ -127,11 +127,8 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.064_mfa_code_attempts",
         "core.schema.migrations.065_mfa_last_totp_step",
         "core.schema.migrations.066_maintenance_task_targets",
-<<<<<<< HEAD
         "core.schema.migrations.067_printer_offline_alert",
-=======
-        "core.schema.migrations.067_maintenance_intervals",
->>>>>>> feat/f31-maintenance-intervals
+        "core.schema.migrations.068_maintenance_intervals",
         "core.schema.migrations.036_ctec_pilot",
     }
 )

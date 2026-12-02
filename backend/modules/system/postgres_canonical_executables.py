@@ -60,7 +60,7 @@ def canonical_functions(*, _contract=None):
         for name,source in (recovery.pg_functions() | global_recovery.pg_functions() | evidence.pg_functions()).items():
             if name in functions:raise BackupValidationError('Canonical function registry collision')
             functions[name]=(source,None,False,'v','u','trigger','','plpgsql',False,False,'f',False,0,100.0,0.0,'-')
-        intervals=importlib.import_module('core.schema.migrations.067_maintenance_intervals')
+        intervals=importlib.import_module('core.schema.migrations.068_maintenance_intervals')
         for name,source in [(intervals.FUNCTION,intervals.PG_BODY),(intervals.PRINT_FUNCTION,intervals.PRINT_BODY)]:
             if name in functions:raise BackupValidationError('Canonical function registry collision')
             functions[name]=(source,None,False,'v','u','trigger','','plpgsql',False,False,'f',False,0,100.0,0.0,'-')
@@ -152,7 +152,7 @@ def canonical_triggers(*, _contract=None):
         for key,definition in evidence.pg_triggers().items():
             if key in triggers:raise BackupValidationError('Canonical trigger registry collision')
             triggers[key]=(definition,'odin_print_filament_evidence_immutable','public','O')
-        intervals=importlib.import_module('core.schema.migrations.067_maintenance_intervals')
+        intervals=importlib.import_module('core.schema.migrations.068_maintenance_intervals')
         for table,function,definitions in [('spool_usage',intervals.FUNCTION,intervals.triggers('postgresql')),
                                            ('print_jobs',intervals.PRINT_FUNCTION,intervals.print_triggers('postgresql'))]:
             for name,definition in definitions.items():
