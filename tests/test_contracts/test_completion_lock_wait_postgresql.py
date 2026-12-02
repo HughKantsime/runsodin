@@ -97,6 +97,8 @@ def test_postgresql_completion_waits_for_briefly_locked_unused_spool(pg_completi
                     ).scalar_one()
                     if blocked:
                         break
+                    # End this poll's transaction so the next snapshot includes new backends.
+                    observer.rollback()
                     sleep(0.02)
                 else:
                     raise AssertionError('Completion did not wait on the held unused spool lock')
