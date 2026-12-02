@@ -36,6 +36,7 @@ All notable changes to O.D.I.N. are documented here.
 - Viewers can queue jobs from the model library when approval is turned off.
 - The possible-match notice on the Spools page can now be settled from a phone browser.
 - Alerts with the same title now reach you when their messages describe different faults.
+- Completing a job no longer fails at once with 'Spool assignments are busy' when another spool on the same printer is being updated; ODIN waits a few seconds first.
 
 ## [2.9.1] - 2026-12-01
 
