@@ -1,4 +1,5 @@
 """Working directories left by deadline-killed historical restore children."""
+import errno
 import fcntl
 import hashlib
 import io
@@ -234,6 +235,50 @@ def test_temp_root_alias_is_scanned_once(tmp_path, temp_root, monkeypatch):
     assert visited == [entry.name]
 
 
+@pytest.mark.parametrize("server_has_tempdir", [True, False])
+def test_full_child_temp_root_is_still_swept(tmp_path, temp_root, monkeypatch, server_has_tempdir):
+    child_root = tmp_path / "child-default"
+    child_root.mkdir()
+    entry = child_root / "preserved035-child-abcdefgh"
+    entry.mkdir()
+    os.utime(entry, (1, 1))
+    monkeypatch.setattr(artifacts, "_POSIX_TEMP_DIRS", (child_root, temp_root))
+
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "no space left")
+
+    monkeypatch.setattr(tempfile, "NamedTemporaryFile", full)
+    if not server_has_tempdir:
+        def no_usable_tempdir():
+            raise FileNotFoundError("no usable temporary directory")
+
+        monkeypatch.setattr(tempfile, "gettempdir", no_usable_tempdir)
+    assert artifacts._sweep_preserved_temp(time.time()) == [entry.name]
+    assert not entry.exists()
+
+
+def test_broken_bundle_does_not_stop_temp_sweep(temp_root, monkeypatch, caplog):
+    names = ("preserved034", "preserved035")
+    entries = []
+    for name in names:
+        entry = temp_root / f"{name}-child-abcdefgh"
+        entry.mkdir()
+        os.utime(entry, (1, 1))
+        entries.append(entry)
+
+    def load(name):
+        if name == "core.schema.preserved034":
+            raise RuntimeError("bundle initialization failed")
+        assert name == "core.schema.preserved035"
+        return preserved035
+
+    monkeypatch.setattr(artifacts, "iter_modules", lambda path: [SimpleNamespace(name=n) for n in names])
+    monkeypatch.setattr(artifacts, "import_module", load)
+    assert artifacts._sweep_preserved_temp(time.time()) == [entries[1].name]
+    assert entries[0].is_dir() and not entries[1].exists()
+    assert len([r for r in caplog.records if r.levelname == "WARNING" and names[0] in r.message]) == 1
+
+
 def test_child_cwd_fallback_leaves_server_cwd_alone(tmp_path, temp_root, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(artifacts, "_POSIX_TEMP_DIRS", (tmp_path / "absent",))
@@ -288,6 +333,87 @@ def test_swept_cache_is_materialized_again(temp_root, monkeypatch, identify, bef
     os.utime(fresh, (1, 1))
     assert artifacts._sweep_preserved_temp(time.time()) == []
     assert preserved035.ledger_ids() == ids
+
+
+@pytest.mark.parametrize("operation,error", [("open", errno.ELOOP), ("flock", errno.EIO)])
+def test_cache_io_error_rebuilds_cache(temp_root, monkeypatch, identify, operation, error):
+    from modules.system import pre026_restore_stage as stage
+
+    monkeypatch.setattr(preserved035.integrity, "_MATERIALIZED", None)
+    ids = preserved035.ledger_ids()
+    old = preserved035.integrity._MATERIALIZED
+    if operation == "open":
+        original = os.open
+
+        def open_cache(path, *args, **kwargs):
+            if path == old.name:
+                raise OSError(error, "cache unavailable")
+            return original(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "open", open_cache)
+    else:
+        original = fcntl.flock
+
+        def lock_cache(fd, flags):
+            if os.path.samestat(os.fstat(fd), os.stat(old.name)):
+                raise OSError(error, "cache unavailable")
+            return original(fd, flags)
+
+        monkeypatch.setattr(fcntl, "flock", lock_cache)
+    assert identify(ids) is stage.PRESERVED035
+    fresh = preserved035.integrity._MATERIALIZED
+    assert fresh is not old and fresh in stage._locked_caches
+
+
+def test_repeated_cache_removal_has_three_rebuild_attempts(temp_root, monkeypatch, identify, caplog):
+    from modules.system import pre026_restore_stage as stage
+
+    ledger_ids = preserved035.ledger_ids
+    monkeypatch.setattr(preserved035.integrity, "_MATERIALIZED", None)
+    ids = ledger_ids()
+    preserved035.integrity._MATERIALIZED = None
+    reads = 0
+
+    def read_and_remove():
+        nonlocal reads
+        reads += 1
+        if reads > 4:  # Initial contract read plus three rebuilds.
+            pytest.fail("cache rebuild limit exceeded")
+        result = ledger_ids()
+        preserved035.integrity._MATERIALIZED.cleanup()
+        return result
+
+    monkeypatch.setattr(preserved035, "ledger_ids", read_and_remove)
+    assert identify(ids) is stage.PRESERVED035
+    assert reads == 4
+    assert len([r for r in caplog.records if r.levelname == "WARNING" and "preserved035" in r.message]) == 1
+
+
+@pytest.mark.parametrize("contract_fails", [False, True])
+def test_final_cache_rebuild_preserves_contract_outcome(temp_root, monkeypatch, identify, caplog, contract_fails):
+    from modules.system import pre026_restore_stage as stage
+
+    monkeypatch.setattr(preserved035.integrity, "_MATERIALIZED", None)
+    ids = preserved035.ledger_ids()
+    cache = preserved035.integrity._MATERIALIZED
+    preserved035.integrity._MATERIALIZED = None
+
+    def read_ledger():
+        if not Path(cache.name).exists():
+            raise OSError("cache rebuild failed")
+        preserved035.integrity._MATERIALIZED = cache
+        cache.cleanup()
+        if contract_fails:
+            raise ValueError("original contract error")
+        return ids
+
+    monkeypatch.setattr(preserved035, "ledger_ids", read_ledger)
+    if contract_fails:
+        with pytest.raises(ValueError, match="original contract error"):
+            identify(ids)
+    else:
+        assert identify(ids) is stage.PRESERVED035
+    assert any(r.levelname == "WARNING" and "preserved035" in r.message for r in caplog.records)
 
 
 def test_report_removal_with_closed_stdout_preserves_result(monkeypatch, caplog):

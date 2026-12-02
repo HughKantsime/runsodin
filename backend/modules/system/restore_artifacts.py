@@ -264,19 +264,18 @@ def _remove_stale_temp_dir(entry: Path, cutoff: float) -> bool:
 
 
 def _preserved_temp_roots():
-    yield Path(tempfile.gettempdir())
-    # Frozen children omit all three temp environment variables. Like tempfile on
-    # POSIX, select the first default location where a file can actually be written.
+    try:
+        yield Path(tempfile.gettempdir())
+    except FileNotFoundError:
+        pass  # tempfile found no root accepting new files; still sweep the child default.
+    # Frozen children omit all three temp environment variables. Check directory
+    # access without allocating a probe file: a full volume still needs cleanup.
     # The child's final cwd fallback is its private control folder, which the
     # supervisor removes. The server's cwd is unrelated.
     for candidate in _POSIX_TEMP_DIRS:
-        try:
-            with tempfile.NamedTemporaryFile(dir=candidate) as probe:
-                probe.write(b"x")
-        except OSError:
-            continue
-        yield candidate
-        return
+        if os.path.isdir(candidate) and os.access(candidate, os.W_OK | os.X_OK):
+            yield candidate
+            return
 
 
 def _preserved_temp_policy():
@@ -287,7 +286,11 @@ def _preserved_temp_policy():
     prefixes = set()
     for bundle in iter_modules(schema.__path__):
         if re.fullmatch(r"preserved[0-9]{3}", bundle.name):
-            package = import_module(f"core.schema.{bundle.name}")
+            try:
+                package = import_module(f"core.schema.{bundle.name}")
+            except Exception as exc:
+                logger.warning("Could not import restore bundle %s (%s)", bundle.name, type(exc).__name__)
+                continue
             age = max(age, 2 * getattr(package, "MAX_SECONDS", 0))
             prefixes.update((f"odin-{bundle.name}-sources", f"{bundle.name}-child"))
     return age, prefixes

@@ -10,6 +10,7 @@ Archives from an intermediate post-027 build are refused.
 from contextlib import contextmanager, ExitStack
 from pathlib import Path
 import fcntl
+import logging
 import sys
 import weakref
 import json,os,re,tempfile,uuid
@@ -120,10 +121,12 @@ def archive_ledger_ids(archive,url,password_file,directory):
 
 
 _locked_caches = weakref.WeakSet()
+_MAX_CACHE_REBUILDS = 3
+logger = logging.getLogger(__name__)
 
 
 def _hold_parent_cache(cache):
-    """Return False if a sweep won the race to remove this directory."""
+    """Return False if the current cache directory cannot be locked and verified."""
     with ExitStack() as release:
         try:
             fd = os.open(cache.name, os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -131,7 +134,7 @@ def _hold_parent_cache(cache):
             fcntl.flock(fd, fcntl.LOCK_SH)
             if not os.path.samestat(os.fstat(fd), os.stat(cache.name, follow_symlinks=False)):
                 return False
-        except FileNotFoundError:
+        except OSError:
             return False
         weakref.finalize(cache, release.pop_all().close)
         _locked_caches.add(cache)
@@ -140,14 +143,21 @@ def _hold_parent_cache(cache):
 
 def _lock_parent_caches():
     for name, module in sys.modules.copy().items():
-        if not re.fullmatch(r"core\.schema\.preserved[0-9]{3}\.integrity", name):
-            continue
-        while (cache := getattr(module, "_MATERIALIZED", None)) is not None and cache not in _locked_caches:
-            if _hold_parent_cache(cache):
-                break
-            if module._MATERIALIZED is cache:
-                module._MATERIALIZED = None
-                sys.modules[name.rpartition(".")[0]].ledger_ids()
+        try:
+            if not re.fullmatch(r"core\.schema\.preserved[0-9]{3}\.integrity", name):
+                continue
+            for attempt in range(_MAX_CACHE_REBUILDS + 1):
+                cache = getattr(module, "_MATERIALIZED", None)
+                if cache is None or cache in _locked_caches or _hold_parent_cache(cache):
+                    break
+                if module._MATERIALIZED is cache:
+                    module._MATERIALIZED = None
+                    if attempt < _MAX_CACHE_REBUILDS:
+                        sys.modules[name.rpartition(".")[0]].ledger_ids()
+            else:
+                logger.warning("Could not lock restore cache for %s after %d retries", name, _MAX_CACHE_REBUILDS)
+        except Exception as exc:
+            logger.warning("Could not protect restore cache for %s (%s)", name, type(exc).__name__)
 
 
 def identify_contract(archive,url,password_file,directory):
