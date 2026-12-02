@@ -8,6 +8,7 @@ import { isPausedState, isPrintingState, parseServerDate } from '../../utils/sha
 import { displayName } from '../../utils/displayName'
 import { number, utc, useNow, useFloorData, state } from './data'
 import DetailDrawer from '../shared/DetailDrawer'
+import { useTimelineDetail } from '../jobs/useTimelineDetail'
 import BlockDetail from '../jobs/TimelineJobDetail'
 import AddVisitControl from '../jobs/AddVisitControl'
 import { unattendedRanges } from '../../utils/attendedHours'
@@ -101,6 +102,7 @@ export function ScheduleLane({ printer, blocks, start, hours = 12, unattendedBan
     const block = group.blocks[0]
     const description = `${group.blocks.length > 1 ? `${group.blocks.length} jobs · ` : ''}${group.blocks.map(blockDescription).join('\n')}`
     return <button type="button" key={group.blocks.map(b => b.key).join('-')} className={group.unknown ? 'f-lane-hit f-lane-unknown' : 'f-lane-block'}
+      data-timeline-job={group.unknown ? undefined : block.slot?.job_id}
       data-kind={group.unknown ? undefined : block.kind}
       data-deadline={group.unknown ? undefined : (block.deadlineState || undefined)}
       title={description} aria-label={description}
@@ -192,7 +194,8 @@ function TimeAxis({ start, hours }: { start: number; hours: number }) {
 export function Schedule({ printers, prints = [], queue = [], now, rangeControl = false }: { printers: Printer[]; prints?: PrintJob[]; queue?: Job[]; now: number; rangeControl?: boolean }) {
   const chart = useRef<HTMLDivElement>(null)
   const [pocketWidth, setPocketWidth] = useState(148)
-  const [selected, setSelected] = useState<TimelineSlot | null>(null)
+  const detail = useTimelineDetail()
+  const selected = detail.selected
   const [range, setRange] = useState(savedHours)
   const hours = rangeControl ? range : 12
   const title = `Next ${ranges.find(range => range.hours === hours)!.label}`
@@ -236,12 +239,12 @@ export function Schedule({ printers, prints = [], queue = [], now, rangeControl 
             {hours > 24 && midnightTicks(start, hours).map(tick => <div key={tick} className="f-day-grid-line" data-time={new Date(tick).toISOString()} style={{ left: `${(tick - start) / (hours * 3600000) * 100}%` }} />)}
             <div className="f-now-line" style={{ left: `${(now - start) / (hours * 3600000) * 100}%` }}><span>Now</span></div>
           </div>
-          {lanes.map(({ printer, blocks }) => <ScheduleLane key={printer.id} printer={printer} blocks={blocks} start={start} hours={hours} unattendedBands={unattendedBands} onSelect={setSelected} />)}
+          {lanes.map(({ printer, blocks }) => <ScheduleLane key={printer.id} printer={printer} blocks={blocks} start={start} hours={hours} unattendedBands={unattendedBands} onSelect={block => detail.open(block, chart.current)} />)}
         </div>
       </div></div>{!printers.length && <p>No printers configured.</p>}
     </>}
     <p className="f-legend"><span>Solid: printing · violet dashed: queued · amber dashed: waits for you{attendedEnabled ? ' · shaded: unattended' : ''}</span>{unknownCount > 0 && !query.isLoading && !query.isError && <> · <span className="f-time-unset">Time not set</span></>}</p>
-    <DetailDrawer open={!!selected} onClose={() => setSelected(null)} title={selected ? displayName(selected) : 'Job details'}>{selected && <BlockDetail block={selected} printers={printers} onMoved={() => setSelected(null)} attendedEnabled={attendedEnabled} />}</DetailDrawer>
+    <DetailDrawer open={!!selected} onClose={detail.close} title={selected ? displayName(selected) : 'Job details'}>{selected && <BlockDetail block={selected} printers={printers} onMoved={detail.onMoved} attendedEnabled={attendedEnabled} />}</DetailDrawer>
   </section>
 }
 export function FoundryTimeline() {

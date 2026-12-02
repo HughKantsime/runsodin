@@ -45,22 +45,26 @@ export function farmWallMinute(at: Date, zone: string): string {
   return offset === null ? '' : new Date(minute + offset * 60000).toISOString().slice(0, 16)
 }
 
-/** Visits use the first occurrence of a repeated time. A manual move needs a unique instant. */
-export function farmInstant(value: string, zone: string, rejectAmbiguous = false): string {
+/** UTC instants for a wall-clock minute, earliest first. A DST gap has no match. */
+export function farmInstants(value: string, zone: string): string[] {
   const wall = Date.parse(value + 'Z')
-  if (!Number.isFinite(wall)) throw new Error('Choose a valid date and time.')
+  if (!Number.isFinite(wall)) return []
   const day = 86_400_000
   const offsets = [wall - day, wall + day].map(ms => zoneOffsetMinutes(zone, new Date(ms)))
-  let match: string | undefined
+  const matches: string[] = []
   for (const offset of new Set(offsets)) {
     if (offset == null) continue
     const instant = new Date(wall - offset * 60_000)
-    if (zoneOffsetMinutes(zone, instant) !== offset) continue
-    if (!rejectAmbiguous) return instant.toISOString()
-    if (match) throw new Error(`That clock time occurs twice in ${zone}. Choose another time.`)
-    match = instant.toISOString()
+    if (zoneOffsetMinutes(zone, instant) === offset) matches.push(instant.toISOString())
   }
-  if (match) return match
+  return matches.sort()
+}
+
+/** Visits use the first occurrence of a repeated time. */
+export function farmInstant(value: string, zone: string): string {
+  if (!Number.isFinite(Date.parse(value + 'Z'))) throw new Error('Choose a valid date and time.')
+  const [first] = farmInstants(value, zone)
+  if (first) return first
   throw new Error(`That clock time does not exist in ${zone}.`)
 }
 

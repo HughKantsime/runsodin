@@ -57,7 +57,9 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
   if (!job) return <p className="text-[var(--brand-text-muted)] text-sm">Job not found.</p>
 
   const finishLine = attendedEnabled ? formatExpectedFinish(job) : null
-  const durationMin = differenceInMinutes(parseUTC(block.end), parseUTC(block.start))
+  const start = parseUTC(block.start)
+  const end = parseUTC(block.end)
+  const durationMin = start && end ? differenceInMinutes(end, start) : null
   const hours = Math.floor(durationMin / 60)
   const mins = durationMin % 60
 
@@ -72,7 +74,7 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
         <p className="text-[var(--brand-text-secondary)] text-sm">Printer: {block.printer_name}</p>
       </div>
 
-      {onMoved && !block.is_setup && movableStatus(job.status) && canDo('timeline.move') && (
+      {onMoved && block.printer_id != null && block.start && !block.is_setup && movableStatus(job.status) && canDo('timeline.move') && (
         <TimelineMove jobId={job.id} printerId={block.printer_id} start={block.start}
           printers={printers.filter(p => job.move_printer_ids?.includes(p.id))} onMoved={onMoved} />
       )}
@@ -96,9 +98,9 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
       <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4">
         <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">Schedule</h4>
         <div className="space-y-1.5 text-sm">
-          <Row icon={<Clock size={14} />} label="Start" value={format(parseUTC(block.start), 'MMM d, HH:mm')} />
-          <Row icon={<Clock size={14} />} label="End" value={format(parseUTC(block.end), 'MMM d, HH:mm')} />
-          <Row label="Duration" value={hours > 0 ? `${hours}h ${mins}m` : `${mins}m`} />
+          <Row icon={<Clock size={14} />} label="Start" value={start ? format(start, 'MMM d, HH:mm') : '—'} />
+          <Row icon={<Clock size={14} />} label="End" value={end ? format(end, 'MMM d, HH:mm') : '—'} />
+          <Row label="Duration" value={durationMin == null ? '—' : hours > 0 ? `${hours}h ${mins}m` : `${mins}m`} />
           {finishLine && (
             <Row
               label="Attendance"

@@ -2,6 +2,8 @@
 // Real Timeline page and real permissions module: /api/auth/me and /api/permissions return the producer
 // wire captured by tests/test_contracts/test_cert_D_jobsC_wire.py. Only the HTTP boundary is replaced.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import toast from 'react-hot-toast'
+import BlockDetail from '../../components/jobs/TimelineJobDetail'
 import userEvent from '@testing-library/user-event'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -50,7 +52,10 @@ afterEach(() => { cleanup(); applyTheme('dark', 'classic'); vi.useRealTimers(); 
 
 it('operator (granted timeline.move by default) can drag a scheduled job', async () => {
   await signIn(wire.me_operator, wire.permissions)
-  expect(await scheduledBlock(mount())).toHaveClass('cursor-grab')
+  const block = await scheduledBlock(mount())
+  expect(block).toHaveClass('cursor-grab')
+  expect(block.tagName).toBe('BUTTON')
+  expect(block.querySelector('div, p, button')).toBeNull()
 })
 
 it('viewer (not granted timeline.move) cannot drag; clicking the block opens its details instead', async () => {
@@ -108,13 +113,13 @@ it.each(themes.flatMap(theme => [375, 1440].map(width => ({ theme, width }))))(
     await user.keyboard(' ')
     expect(Array.from((screen.getByLabelText('Printer') as HTMLSelectElement).options, p => p.value)).toEqual(['9'])
     await waitFor(() => expect(screen.getByLabelText('Start time')).toHaveValue('2026-10-12T02:00'))
-    if (width === 375) {
-      const controls = [
-        action, screen.getByLabelText('Printer'), screen.getByLabelText('Start time'),
-        screen.getByRole('button', { name: 'Move job' }),
-      ]
-      for (const control of controls) {
-        expect.soft(control).toHaveClass('max-sm:min-h-[44px]', 'max-sm:min-w-[44px]')
+    for (const control of [action, screen.getByLabelText('Printer'), screen.getByLabelText('Start time'), screen.getByRole('button', { name: 'Move job' })]) {
+      if (width === 375) expect.soft(control).toHaveClass('max-sm:min-h-[44px]', 'max-sm:min-w-[44px]')
+      else {
+        // Any positive min-size utility outside the phone variant also sizes larger screens.
+        const largerMinimums = [...control.classList].filter(name =>
+          !name.startsWith('max-sm:') && /(?:^|:)min-[hw]-(?!0$)/.test(name))
+        expect.soft(largerMinimums).toEqual([])
       }
     }
   })
@@ -222,10 +227,12 @@ it('offers named printers in the Foundry Floor drawer without range controls', a
 
 it.each([
   { edit: null, instant: '2026-11-01T06:30:45.123Z' },
+  { edit: '2026-11-01T01:15', occurrence: 'Earlier (EDT)', instant: '2026-11-01T05:15:00.000Z' },
+  { edit: '2026-11-01T01:15', occurrence: 'Later (EST)', instant: '2026-11-01T06:15:00.000Z' },
   { edit: '2026-11-03T15:40', instant: '2026-11-03T20:40:00.000Z' },
   { edit: '2026-11-01T01:15', error: /occurs twice/ },
   { edit: '2026-03-08T02:15', error: /does not exist/ },
-])('moves in farm time across DST with edit $edit', async ({ edit, instant, error }) => {
+])('moves in farm time across DST with edit $edit', async ({ edit, instant, error, occurrence }) => {
   api.config.mockResolvedValue({ farm_timezone_effective: { zone: 'America/New_York' } })
   const send = vi.fn(async () => Response.json({ success: true }))
   vi.stubGlobal('fetch', send)
@@ -236,6 +243,7 @@ it.each([
   await waitFor(() => expect(time).toHaveValue('2026-11-01T01:30'))
   fireEvent.change(screen.getByLabelText('Printer'), { target: { value: '9' } })
   if (edit) fireEvent.change(time, { target: { value: edit } })
+  if (occurrence) await userEvent.selectOptions(screen.getByLabelText('Occurrence'), screen.getByRole('option', { name: occurrence }))
   fireEvent.click(screen.getByRole('button', { name: 'Move job' }))
   if (error) {
     expect(await screen.findByRole('alert')).toHaveTextContent(error)
@@ -244,5 +252,79 @@ it.each([
     await waitFor(() => expect(send).toHaveBeenCalledWith('/api/jobs/203/move', expect.objectContaining({
       body: JSON.stringify({ printer_id: 9, scheduled_start: instant }),
     })))
+    if (edit === '2026-11-03T15:40') {
+      expect(new Date(instant!).getTimezoneOffset()).toBe(0)
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Moved job to 2026-11-03 15:40 (EST)'))
+    }
   }
+})
+
+it.each(['chart', 'phone', 'Foundry'])('returns focus to the moved job in the %s after a cross-printer refetch', async surface => {
+  await signIn(wire.me_operator, wire.permissions)
+  api.get.mockResolvedValue({ ...wire.job_203, move_printer_ids: [9, 10] })
+  const view = surface === 'Foundry'
+    ? mount(<Schedule printers={wire.printers as Printer[]} now={Date.parse('2026-10-12T01:00:00Z')} />)
+    : mount()
+  await screen.findAllByRole('button', { name: /CertC order scheduled/ })
+  const region = view.container.querySelector<HTMLElement>(
+    surface === 'Foundry' ? '.f-schedule-lanes' : surface === 'phone' ? '.md\\:hidden' : '.hidden.md\\:flex.overflow-auto')!
+  const job = await within(region).findByRole('button', { name: /CertC order scheduled/ })
+  job.focus()
+  await userEvent.keyboard('{Enter}')
+  fireEvent.click(await screen.findByRole('button', { name: 'Move' }))
+  await waitFor(() => expect(screen.getByLabelText('Start time')).toBeEnabled())
+  fireEvent.change(screen.getByLabelText('Printer'), { target: { value: '9' } })
+  const originalQueries = api.timeline.mock.calls.length
+  const refreshed = { ...wire.timeline, slots: wire.timeline.slots.map(slot => slot.job_id === 203
+    ? { ...slot, printer_id: 9, printer_name: 'New printer' } : slot) }
+  let finishRefetch!: (data: typeof refreshed) => void
+  api.timeline.mockImplementationOnce(() => new Promise(resolve => { finishRefetch = resolve }))
+  fireEvent.click(screen.getByRole('button', { name: 'Move job' }))
+  await waitFor(() => expect(api.timeline.mock.calls.length).toBeGreaterThan(originalQueries))
+  finishRefetch(refreshed)
+  const destination = surface === 'chart' ? region.querySelector<HTMLElement>('[data-printer-id="9"]')!
+    : surface === 'Foundry' ? region.querySelector<HTMLElement>('.f-lane-name[href="/printers/9"]')!.parentElement! : region
+  const moved = await within(destination).findByRole('button', { name: /CertC order scheduled/ })
+  if (surface === 'phone') expect(await within(moved).findByText('New printer')).toBeVisible()
+  await waitFor(() => expect(moved).toHaveFocus())
+})
+
+it.each(['printer_id', 'start'])('omits Move if the slot has no %s', async field => {
+  await signIn(wire.me_operator, wire.permissions)
+  const block = { job_id: 203, printer_id: 10, start: '2026-10-12T02:00:00Z', end: '2026-10-12T05:00:00Z', [field]: undefined }
+  mount(<BlockDetail block={block} onMoved={vi.fn()} />)
+  expect(await screen.findByText('Duration')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Move' })).toBeNull()
+})
+
+it.each(['Printer', 'Start time'])('clears a server refusal when %s changes', async field => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ detail: 'Slot conflict' }, { status: 400 })))
+  mount(<TimelineMove jobId={203} printerId={10} start="2026-10-12T02:00:00Z" printers={wire.printers as Printer[]} onMoved={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Move' }))
+  await waitFor(() => expect(screen.getByLabelText('Start time')).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: 'Move job' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Slot conflict')
+  fireEvent.change(screen.getByLabelText(field), { target: { value: field === 'Printer' ? '9' : '2026-10-12T04:00' } })
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('reports the first drag refusal even after a second drag succeeds', async () => {
+  await signIn(wire.me_operator, wire.permissions)
+  let finishFirst!: (value: Response) => void
+  const send = vi.fn()
+    .mockImplementationOnce(() => new Promise<Response>(resolve => { finishFirst = resolve }))
+    .mockResolvedValueOnce(Response.json({ success: true }))
+  vi.stubGlobal('fetch', send)
+  const view = mount()
+  const job = await scheduledBlock(view)
+  const row = view.container.querySelector('.timeline-grid[data-printer-id="9"]')!
+  vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 960, 50))
+  for (const x of [240, 320]) {
+    fireEvent.mouseDown(job, { clientX: 1, clientY: 1 })
+    fireEvent.mouseMove(window, { clientX: x, clientY: 120 })
+    fireEvent.mouseUp(window, { clientX: x, clientY: 120 })
+  }
+  await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+  finishFirst(Response.json({ detail: 'First slot refused' }, { status: 400 }))
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Move failed: First slot refused'))
 })
