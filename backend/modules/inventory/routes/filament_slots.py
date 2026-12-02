@@ -10,7 +10,11 @@ from sqlalchemy.orm import Session
 
 from core.db import get_db
 from core.rbac import require_role, require_action, check_org_access, check_org_write
+from modules.inventory.catalogue_slots import reported_slot
+from modules.inventory.stock import sealed_slot_matches
 from modules.inventory.models import Spool
+from core.display_json import display_tray_state
+from modules.printers.services import external_filament, identified_h3c
 from modules.printers.models import FilamentSlot, Printer
 from core.interfaces.filament_ownership import ensure_local_filament_management
 
@@ -18,14 +22,7 @@ log = logging.getLogger("odin.api")
 router = APIRouter(prefix="/printers", tags=["Filament Slots"])
 
 
-@router.post("/{printer_id}/slots/{slot_number}/assign", tags=["Spools"])
-def assign_spool_to_slot(
-    printer_id: int,
-    slot_number: int,
-    spool_id: int,
-    current_user: dict = Depends(require_action("printers.slots", scope="write:printers")), db: Session = Depends(get_db)
-):
-    """Assign a spool to a printer slot."""
+def _assignable_slot(db, current_user, printer_id, slot_number):
     printer = db.query(Printer).filter(Printer.id == printer_id).first()
     if not printer or not (check_org_write(current_user, printer.org_id, operate=True) or printer.shared):
         raise HTTPException(status_code=404, detail="Printer not found")
@@ -37,6 +34,34 @@ def assign_spool_to_slot(
     if not slot:
         raise HTTPException(status_code=404, detail="Slot not found")
 
+    return printer, slot
+
+
+@router.get("/{printer_id}/slots/{slot_number}/sealed-matches", tags=["Spools"])
+def get_sealed_matches(
+    printer_id: int, slot_number: int,
+    current_user: dict = Depends(require_action("printers.slots", scope="write:printers")), db: Session = Depends(get_db)
+):
+    printer, slot = _assignable_slot(db, current_user, printer_id, slot_number)
+    state = display_tray_state(slot.tray_observation)
+    material, color = reported_slot(slot)
+    color = state.get('reported_color_hex', color)
+    if identified_h3c(printer):
+        external = external_filament(slot_number, slot.filament_type, state)
+        if external:
+            material, color = external['filament_type'], external['color_hex']
+    return sealed_slot_matches(db, current_user, material, color, printer, pending=state.get('pending'))
+
+
+@router.post("/{printer_id}/slots/{slot_number}/assign", tags=["Spools"])
+def assign_spool_to_slot(
+    printer_id: int,
+    slot_number: int,
+    spool_id: int,
+    current_user: dict = Depends(require_action("printers.slots", scope="write:printers")), db: Session = Depends(get_db)
+):
+    """Assign a spool to a printer slot."""
+    _, slot = _assignable_slot(db, current_user, printer_id, slot_number)
     spool = db.query(Spool).filter(Spool.id == spool_id).first()
     if not spool:
         raise HTTPException(status_code=404, detail="Spool not found")
@@ -56,16 +81,7 @@ def confirm_slot_assignment(
     current_user: dict = Depends(require_action("printers.slots", scope="write:printers")), db: Session = Depends(get_db)
 ):
     """Confirm the spool assignment for a slot."""
-    printer = db.query(Printer).filter(Printer.id == printer_id).first()
-    if not printer or not (check_org_write(current_user, printer.org_id, operate=True) or printer.shared):
-        raise HTTPException(status_code=404, detail="Printer not found")
-    ensure_local_filament_management(printer_id)
-    slot = db.query(FilamentSlot).filter(
-        FilamentSlot.printer_id == printer_id,
-        FilamentSlot.slot_number == slot_number,
-    ).first()
-    if not slot:
-        raise HTTPException(status_code=404, detail="Slot not found")
+    _, slot = _assignable_slot(db, current_user, printer_id, slot_number)
 
     from core.tray_identity import decode
     if decode(slot.tray_observation).get('pending'):

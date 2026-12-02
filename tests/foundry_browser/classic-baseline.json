@@ -29,7 +29,7 @@
     "frontend/src/components/printers/AmsEnvironmentChart.tsx": "05a079aaf01fc4b6f65c2f0f0f2b54eb0b57436bfd81dce22a89514669c7c8e6",
     "frontend/src/components/printers/CameraModal.tsx": "4e50b5f11b1c2e25452191c5b66a5df7fbae556f97b99808afad37625f1d7bc2",
     "frontend/src/components/printers/EmergencyStop.tsx": "f5f7ab1554538526b5944ee7465424e92a39b7bf16e45bf7cd1389a69ca70a4b",
-    "frontend/src/components/printers/FilamentSlotEditor.tsx": "b3201f1b89aff5e09d261a53cf5fa719615a884623fa2e7a0a0ebcb1a87a620d",
+    "frontend/src/components/printers/FilamentSlotEditor.tsx": "011293c8c6bbe831e2a805a37de4a67fce0da023c2d1af73cf7bedf938b95840",
     "frontend/src/components/printers/HmsHistoryPanel.tsx": "bda2987c8eee769147fd6c6fd686901f7cd099445628f6b4ad23c9136a27dce2",
     "frontend/src/components/printers/InstalledNozzles.tsx": "6fabc039e447d131f271084f689cbb179c71ba51c7feb8d4b0d63e98b5cc624f",
     "frontend/src/components/printers/NozzleStatusCard.tsx": "829ffc24f6c22703767f8692765fbb3ae21df8f2e431e36b2366d0a9e2ef0f79",

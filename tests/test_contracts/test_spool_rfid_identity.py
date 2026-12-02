@@ -89,12 +89,12 @@ def advance_sequences(c, *tables):
                        f"(SELECT COALESCE(MAX(id),0)+1 FROM {table}), false)"))
 
 
-def seed(engine, spool_id=56, color='Nardo Gray', org=1, filament=1, sealed=True, tag=None, tray_uuid=None, location=None):
+def seed(engine, spool_id=56, color='Nardo Gray', org=1, filament=1, sealed=True, tag=None, tray_uuid=None, location=None, color_hex=None):
     from modules.inventory.receiving import seal_key
     with engine.begin() as c:
-        c.execute(text('''INSERT INTO spools(id,filament_id,color_name,org_id,initial_weight_g,remaining_weight_g,
-            rfid_tag,tray_uuid,location_printer_id,location_slot,status) VALUES(:id,:filament,:color,:org,1000,1000,:tag,:uuid,:location,:slot,'active')'''),
-            dict(id=spool_id, filament=filament, color=color, org=org, tag=tag, uuid=tray_uuid, location=location, slot=1 if location else None))
+        c.execute(text('''INSERT INTO spools(id,filament_id,color_name,color_hex,org_id,initial_weight_g,remaining_weight_g,
+            rfid_tag,tray_uuid,location_printer_id,location_slot,status) VALUES(:id,:filament,:color,:color_hex,:org,1000,1000,:tag,:uuid,:location,:slot,'active')'''),
+            dict(id=spool_id, filament=filament, color=color, color_hex=color_hex, org=org, tag=tag, uuid=tray_uuid, location=location, slot=1 if location else None))
         if sealed:
             c.execute(text('INSERT INTO system_config(key,value) VALUES(:key,:value)'), dict(key=seal_key(spool_id), value=json.dumps(True)))
         advance_sequences(c, 'spools')
@@ -159,7 +159,7 @@ def test_bind_lowest_id_clear_seal_audit_and_keep_other(inventory, sync):
     assert detail.pop('bound_tag') == report()['tag_uid']
     assert detail.pop('reported_color_name') == 'Nardo Gray'
     assert detail.pop('reported_color_hex') == '9F9F9F'
-    assert detail == dict(spool_id=56, tray_uuid='a'*32, printer_id=1, slot=1, candidates=2)
+    assert detail == dict(matched_by='color_name', spool_id=56, tray_uuid='a'*32, printer_id=1, slot=1, candidates=2)
 
 
 def mark_existing_spool(inventory):
@@ -242,12 +242,43 @@ def test_slot_association_excludes_stale_seal(inventory, sync):
     assert rows(inventory, 'SELECT key FROM system_config') == [('inventory.sealed.56',)]
 
 
+@pytest.mark.parametrize('tie', [False, True])
+def test_unknown_name_matches_exact_hex_before_color_names(inventory, sync, tie):
+    # The library colour is used only for a spool without its own value.
+    with inventory.begin() as c:
+        c.execute(text("UPDATE filament_library SET color_hex='9f9f9f' WHERE id=1"))
+    seed(inventory, 56, color='Dark', color_hex='000001')
+    seed(inventory, 58, color='Grey')
+    seed(inventory, 57, color=None, color_hex='9F9F9F' if tie else '000002')
+    sync(report(tray_id_name='uncatalogued'))
+    winner = 57 if tie else 58
+    assert rows(inventory, 'SELECT id FROM spools ORDER BY id') == [(56,), (57,), (58,)]
+    assert rows(inventory, 'SELECT id FROM spools WHERE rfid_tag IS NOT NULL') == [(winner,)]
+    assert rows(inventory, f"SELECT key FROM system_config WHERE key='inventory.sealed.{winner}'") == []
+    [(audit,)] = rows(inventory, "SELECT details FROM audit_logs WHERE action='inventory.rfid_bound'")
+    details = json.loads(audit) if isinstance(audit, str) else audit
+    assert (details['matched_by'], details['candidates']) == ('color_hex', 2 if tie else 1)
+
+
+@pytest.mark.parametrize('sku', ['unknown', 'A01-D0'])
+def test_no_color_evidence_leaves_sealed_record_for_review(inventory, sync, sku):
+    seed(inventory, color=None)
+    sync(report(tray_id_name=sku))
+    [(audit,)] = rows(inventory, "SELECT details FROM audit_logs WHERE action='inventory.rfid_created'")
+    details = json.loads(audit) if isinstance(audit, str) else audit
+    assert details['possible_duplicate_spool_ids'] == [56]
+    assert rows(inventory, "SELECT rfid_tag FROM spools WHERE id=56") == [(None,)]
+    assert rows(inventory, 'SELECT count(*) FROM spools') == [(2,)]
+
+
 def test_color_fallback_one_color_and_ambiguity_audit(inventory, sync):
     seed(inventory, 56)
     seed(inventory, 57)
     sync(report(tray_id_name='unknown'))
     assert rows(inventory, 'SELECT id FROM spools WHERE tray_uuid IS NOT NULL') == [(56,)]
-    seed(inventory, 58, color='Ivory White')
+    [(audit,)] = rows(inventory, "SELECT details FROM audit_logs WHERE action='inventory.rfid_bound'")
+    assert (json.loads(audit) if isinstance(audit, str) else audit)['matched_by'] == 'color_name'
+    seed(inventory, 58, color='Ivory White', color_hex='ffffff')
     sync(report(tray_id_name='unknown', tray_uuid='b'*32, tag_uid='2222222222222222'))
     created = rows(inventory, "SELECT details FROM audit_logs WHERE action='inventory.rfid_created'")[0][0]
     detail = json.loads(created) if isinstance(created, str) else created
@@ -255,10 +286,73 @@ def test_color_fallback_one_color_and_ambiguity_audit(inventory, sync):
     assert detail['possible_duplicate_spool_ids'] == [57,58]
 
 
+def test_manual_sealed_matches_http(inventory):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from core.db import get_db
+    from core.dependencies import get_current_user
+    from modules.inventory.routes.filament_slots import router
+
+    seed(inventory, 56, filament=2, color='Ocean')
+    seed(inventory, 57, filament=2, org=2)
+    seed(inventory, 58, filament=2, color_hex='abcdee')
+    seed(inventory, 59, filament=4)
+    seed(inventory, 60, filament=2, tag='other')
+    seed(inventory, 61, filament=2)
+    seed(inventory, 62, filament=2)
+    seed(inventory, 63, filament=2)
+    seed(inventory, 64, filament=2, org=None)
+    seed(inventory, 65, filament=2, sealed=False)
+    with inventory.begin() as c:
+        c.execute(text("UPDATE filament_library SET color_hex='ABCDEF'"))
+        c.execute(text("UPDATE spools SET storage_location='Shelf A' WHERE id=56"))
+        c.execute(text("UPDATE spools SET status='archived' WHERE id=61"))
+        c.execute(text("UPDATE spools SET remaining_weight_g=700 WHERE id=62"))
+        c.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type,color_hex,assigned_spool_id) "
+                       "VALUES(1,1,'PLA','#abcdef',NULL),(1,2,'empty',NULL,NULL),(1,3,'PLA',NULL,63)"))
+    app = FastAPI()
+    app.include_router(router, prefix='/api')
+    actor = dict(id=1, role='operator', group_id=1)
+    app.dependency_overrides[get_current_user] = lambda: actor
+    def database():
+        with Session(inventory) as db:
+            yield db
+    app.dependency_overrides[get_db] = database
+    with TestClient(app) as client:
+        slots = '/api/printers/1/slots'
+        result = client.get(slots + '/1/sealed-matches')
+        assert result.status_code == 200, result.text
+        assert [s['id'] for s in result.json()] == [56, 64]
+        assert result.json()[0] == dict(id=56, filament_brand='Other', filament_name='PLA Matte',
+            filament_material='PLA', filament_color_hex='abcdef', color_name='Ocean', storage_location='Shelf A')
+        assert client.get(slots + '/2/sealed-matches').json() == []
+        assert [s['id'] for s in client.get(slots + '/3/sealed-matches').json()] == [56, 58, 64]
+        assert client.get('/api/printers/3/slots/1/sealed-matches').status_code == 404
+        actor['role'] = 'viewer'
+        assert client.get(slots + '/1/sealed-matches').status_code == 403
+        actor['role'] = 'operator'
+        assert client.post(slots + '/1/assign?spool_id=56').status_code == 200
+        assert [s['id'] for s in client.get(slots + '/1/sealed-matches').json()] == [64]
+    assert rows(inventory, 'SELECT rfid_tag,tray_uuid,location_slot FROM spools WHERE id=56') == [(None,None,1)]
+    assert rows(inventory, "SELECT key FROM system_config WHERE key='inventory.sealed.56'") == []
+
+
+@pytest.mark.parametrize('cols,expected', [([], [56, 57]), (['abcdefFF'], [57])])
+def test_manual_matches_use_reported_color_even_with_placeholder(inventory, sync, cols, expected):
+    from modules.inventory.routes.filament_slots import get_sealed_matches
+    seed(inventory, 56, filament=2, color_hex='000000')
+    seed(inventory, 57, filament=2, color_hex='ABCDEF')
+    sync(report(tag_uid='', tray_uuid='', tray_color='00000000', cols=cols))
+    with Session(inventory) as db:
+        matches = get_sealed_matches(1, 1, dict(role='operator', group_id=1), db)
+    assert [s['id'] for s in matches] == expected
+
+
 def test_known_catalog_color_mismatch_does_not_fallback(inventory, sync):
-    seed(inventory, color='Ivory White')
+    seed(inventory, color='Ivory White', color_hex='9f9f9f')
     sync()
     assert rows(inventory, 'SELECT count(*) FROM spools') == [(2,)]
+    assert rows(inventory, 'SELECT rfid_tag FROM spools WHERE id=56') == [(None,)]
 
 
 @pytest.mark.parametrize('remain', [None,-1,101,True,12.5,'bad'])
@@ -800,11 +894,11 @@ def test_null_brand_never_raises(monkeypatch, side):
                              color_name='Nardo Gray', color_hex=None)
     target = SimpleNamespace(id=2, org_id=1, filament=library(None if side == 'sealed' else 'Bambu Lab'),
                              color_name='Nardo Gray', color_hex=None)
-    monkeypatch.setattr(route.rfid, 'candidate_rows', lambda db, org: [(2, 'Nardo Gray', 'PLA Matte', 'PLA', None)])
+    monkeypatch.setattr(route.rfid, 'candidate_rows', lambda db, org: [(2, 'Nardo Gray', 'PLA Matte', 'PLA', None, None)])
     assert route.later_sealed_refusal(None, source, target) == 'Sealed record is a different product line'
     assert route.eligible_candidates(None, source, {'possible_duplicate': True, 'possible_duplicate_spool_ids': [2]}) == []
     from modules.inventory.rfid_identity import choose_candidates
-    assert choose_candidates([(2, 'Nardo Gray', 'PLA Matte', 'PLA', None)], report()) == ([], [])
+    assert choose_candidates([(2, 'Nardo Gray', 'PLA Matte', 'PLA', None, None)], report()) == ([], [], None)
 
 
 @pytest.mark.parametrize('role,auth_kind,scopes,allowed,expected', [

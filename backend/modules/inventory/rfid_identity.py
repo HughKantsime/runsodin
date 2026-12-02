@@ -6,6 +6,7 @@ from datetime import datetime
 
 from sqlalchemy import String, cast, func
 
+from core.filament_color import hex_color
 from core.models import AuditLog, SystemConfig
 from core.log_redaction import redact_structure
 from core.filament_ledger import create_rfid_spool, record_ams_measurement
@@ -69,16 +70,16 @@ def match_id(matches, tray):
 
 
 def _candidate_rows(run, org):
-    rows = run(f"""SELECT s.id, f.name, f.material, f.brand, {SEAL_FACTS}
+    rows = run(f"""SELECT s.id, f.name, f.material, f.brand, COALESCE(s.color_hex, f.color_hex), {SEAL_FACTS}
         FROM spools s JOIN filament_library f ON f.id=s.filament_id
         JOIN system_config c ON c.key='inventory.sealed.' || CAST(s.id AS VARCHAR)
         WHERE (s.org_id=:org OR (s.org_id IS NULL AND CAST(:org AS INTEGER) IS NULL))
         AND CAST(c.value AS VARCHAR)='true'
         ORDER BY s.id""", {'org': org}).fetchall()
     candidates = []
-    for spool_id, line, material, brand, *facts, color_name in rows:
+    for spool_id, line, material, brand, color_hex, *facts, color_name in rows:
         if seal_refusal(*facts, color_name, allow_missing_color=True) is None:
-            candidates.append((spool_id, color_name, line, material, brand))
+            candidates.append((spool_id, color_name, line, material, brand, hex_color(color_hex)))
     return candidates
 
 
@@ -94,17 +95,24 @@ def raw_candidate_rows(conn, org):
 def choose_candidates(rows, tray, used=()):
     material = canonical_reported_material(tray.get('tray_type'))
     if not material:
-        return [], []
+        return [], [], None
     line = tray.get('tray_sub_brands') or tray.get('tray_type')
     rows = [r for r in rows if r[0] not in used and (r[4] or '').casefold() == 'bambu lab'
             and r[2] == line and canonical_reported_material(r[3]) == material]
     name = color_name(tray)
+    uncolored = [r[0] for r in rows if not (r[1] or '').strip() and not r[5]]
     if name:
-        return [r[0] for r in rows if (r[1] or '').strip().casefold() == name.casefold()], []
+        matches = [r[0] for r in rows if (r[1] or '').strip().casefold() == name.casefold()]
+        return matches, uncolored, "color_name" if matches else None
+    reported = reported_color(tray)
+    if reported:
+        exact = [r[0] for r in rows if r[5] == reported.lower()]
+        if exact:
+            return exact, uncolored, "color_hex"
     colors = {(r[1] or '').strip().casefold() for r in rows}
     if len(colors) == 1 and '' not in colors:
-        return [r[0] for r in rows], []
-    return [], [r[0] for r in rows]
+        return [r[0] for r in rows], [], "color_name"
+    return [], [r[0] for r in rows], None
 
 
 # Reinserted rolls typically vary by 5 points. Allow a 10-point margin for a full roll.
@@ -129,7 +137,7 @@ def opened_matches(run, org, line, material, name, color_hex):
 
 
 def decide_unknown(run, org, rows, tray, used, model, machine_type, percent):
-    candidates, possible = choose_candidates(rows, tray, used)
+    candidates, possible, matched_by = choose_candidates(rows, tray, used)
     can_be_full = type(percent) is int and SEALED_MIN_REMAINING_PERCENT <= percent <= 100
     if candidates and can_be_full and measures_remaining(model, machine_type):
         # Save the shelf facts before either caller replaces them. A mistaken
@@ -137,12 +145,12 @@ def decide_unknown(run, org, rows, tray, used, model, machine_type, percent):
         shelf = run("""SELECT storage_location,color_hex,remaining_measured_at,
             remaining_measured_g,remaining_measured_printer_id FROM spools WHERE id=:id""",
             {'id': candidates[0]}).fetchone()
-        return candidates, dict(sealed_before=dict(storage_location=shelf[0], color_hex=shelf[1],
+        return candidates, dict(matched_by=matched_by, sealed_before=dict(storage_location=shelf[0], color_hex=shelf[1],
             measured_at=str(shelf[2]) if shelf[2] is not None else None,
             measured_g=shelf[3], measured_printer_id=shelf[4]),
             bound_tag=identity(tray.get('tag_uid')), reported_color_name=color_name(tray),
             reported_color_hex=reported_color(tray))
-    sealed = candidates or possible
+    sealed = sorted(candidates + possible)
     opened = opened_matches(run, org, tray.get('tray_sub_brands') or tray.get('tray_type'),
                             canonical_reported_material(tray.get('tray_type')), color_name(tray), reported_color(tray))
     details = {}
