@@ -46,7 +46,7 @@ router = APIRouter(prefix="/jobs", tags=["Jobs"])
 
 from modules.jobs.queue_creation import _stage_prospective_queue_job, _stage_prospective_queue_values, _stage_queue_entries, _deliver_queue_entries, JobBatchRequest, JobReorderRequest
 
-from modules.jobs.pinning import _pin_checked_changes, _target_columns, _target_printer_id  # noqa: E402,F401  (validated pin helpers)
+from modules.jobs.pinning import _pin_checked_changes, _target_columns, _target_printer_id, require_active_pin_printer  # noqa: E402,F401  (validated pin helpers)
 
 
 @router.get("/filament-check", tags=["Jobs"])
@@ -178,11 +178,12 @@ def create_jobs_batch(
 
     # Validate all printers exist and are accessible
     printers = db.query(Printer).filter(Printer.id.in_(body.printer_ids)).all()
-    accessible = [p for p in printers if check_org_write(current_user, p.org_id, operate=True) or p.shared]
-    found_ids = {p.id for p in accessible}
-    missing = set(body.printer_ids) - found_ids
+    accessible = {p.id: p for p in printers if check_org_write(current_user, p.org_id, operate=True) or p.shared}
+    missing = set(body.printer_ids) - accessible.keys()
     if missing:
         raise HTTPException(status_code=400, detail=f"Printer IDs not found: {sorted(missing)}")
+    for pid in body.printer_ids:
+        require_active_pin_printer(accessible[pid])
 
     estimated_cost, suggested_price = None, None
     if body.model_id:
