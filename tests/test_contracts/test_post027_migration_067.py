@@ -11,10 +11,55 @@ from sqlalchemy.dialects.postgresql import ENUM
 
 from core.schema import bootstrap_database, preserved066
 from core.schema.bootstrap import POST027_MIGRATIONS
+from core.schema.audit_integrity_version import MIGRATION_ID as AUDIT_MIGRATION_ID
 from core.schema.migrator import MigrationError, apply_python_migration
+from tests.fixtures.database_legacy import FIXTURE_NAMES, assert_fixture, build_fixture
 from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
 
 migration = import_module("core.schema.migrations.067_printer_offline_alert")
+BACKEND = Path(__file__).resolve().parents[2] / "backend"
+
+
+@pytest.mark.postgresql
+@pytest.mark.parametrize('native_engine', ['postgresql'], indirect=True)
+@pytest.mark.parametrize('fixture_name', FIXTURE_NAMES)
+def test_native_legacy_fixture_replay(native_engine, fixture_name):
+    # native_engine resets the public schema before each case.
+    built = build_fixture(native_engine, BACKEND, fixture_name)
+    first = bootstrap_database(native_engine, BACKEND)
+    assert_fixture(native_engine, fixture_name)
+    ledger = 'SELECT migration_id, checksum FROM odin_schema_migrations ORDER BY migration_id'
+    with native_engine.connect() as db:
+        before = db.exec_driver_sql(ledger).all()
+    second = bootstrap_database(native_engine, BACKEND)
+    assert second['applied'] == []
+    assert second['schema_fingerprint'] == first['schema_fingerprint']
+    assert_fixture(native_engine, fixture_name)
+    with native_engine.connect() as db:
+        assert db.exec_driver_sql(ledger).all() == before
+    if fixture_name == 'current_noop':
+        assert first['applied'] == []
+        assert first['schema_fingerprint'] == built['before']['schema_fingerprint']
+
+
+@pytest.mark.postgresql
+@pytest.mark.parametrize('native_engine', ['postgresql'], indirect=True)
+@pytest.mark.parametrize(('damage', 'error'), [
+    ('DELETE FROM audit_chain_state', 'Audit chain state'),
+    ('UPDATE audit_logs SET prev_hash=NULL', 'Audit log backfill'),
+    ('ALTER TABLE audit_logs DISABLE TRIGGER odin_audit_append', 'Audit append trigger'),
+])
+def test_unledgered_audit_requires_completed_047(native_engine, damage, error):
+    bootstrap_database(native_engine)
+    with native_engine.begin() as db:
+        db.exec_driver_sql("INSERT INTO audit_logs(action) VALUES ('retained')")
+        db.exec_driver_sql(damage)
+        db.exec_driver_sql('DROP TABLE odin_schema_migrations')
+    with pytest.raises(MigrationError, match=error):
+        bootstrap_database(native_engine)
+    with native_engine.connect() as db:
+        assert not db.execute(text('SELECT 1 FROM odin_schema_migrations WHERE migration_id=:id'),
+                              {'id': AUDIT_MIGRATION_ID}).first()
 
 
 def test_pinned_enum_matches_model():

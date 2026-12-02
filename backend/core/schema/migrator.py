@@ -572,6 +572,11 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
                 # nosemgrep: python.lang.security.audit.non-literal-import.non-literal-import -- AUDIT_MIGRATION_MODULE is derived solely from the literal MIGRATION_ID in core.schema.audit_integrity_version
                 and 'audit_integrity' in importlib.import_module(AUDIT_MIGRATION_MODULE).alert_labels(connection)):
             validate()
+        elif migration_id == AUDIT_MIGRATION_ID and dialect == 'postgresql' and 'printer_offline' in module.alert_labels(connection):
+            # 067 superseded 047's enum. Require its one-time backfill as well
+            # as the schema objects checked by validate() before adopting 047.
+            from core.schema.audit_after_offline import validate_audit_backfill
+            validate_audit_backfill(module, connection)
         elif migration_id == 'python:024-audit-actor' and inspect(connection).has_table('audit_chain_state'):
             validate()
         elif migration_id == 'python:012-dispatch-receipts' and inspect(connection).has_table('dispatch_attempt_receipts'):
