@@ -13,8 +13,19 @@ from pathlib import Path
 from fastapi import HTTPException
 from sqlalchemy import text
 
-from core.rbac import require_org_write
+from core.rbac import _is_platform_superadmin, require_org_write
+from core.rbac_policy import action_roles
 from modules.models_library.models import Model
+
+
+def require_schedule_options(db, actor, printer_id, options):
+    """Queue controls require jobs.create. File identity checks are safe for every submitter."""
+    controls = (options.model_fields_set & {'ams_mapping', 'priority', 'hold', 'plate_index'}
+                if options else set())
+    if printer_id is not None:
+        controls.add('printer_id')
+    if controls and not _is_platform_superadmin(actor) and actor['role'] not in action_roles(db, 'jobs.create'):
+        raise HTTPException(403, f"Scheduling with {', '.join(sorted(controls))} requires jobs.create")
 
 
 def _revision_directory(model_id):

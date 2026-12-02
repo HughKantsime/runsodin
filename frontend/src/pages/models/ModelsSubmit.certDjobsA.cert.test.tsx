@@ -14,7 +14,7 @@ import wire from '../../test-fixtures/certD-jobsA-approval-wire.json'
 vi.mock('../../contexts/OrgContext', () => ({ useOrg: () => ({ orgId: null }) }))
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }))
 
-type Call = { method: string; url: string }
+type Call = { method: string; url: string; body?: BodyInit | null }
 let calls: Call[] = []
 let approval = wire.approval_setting
 
@@ -28,7 +28,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn((input: string, init: RequestInit = {}) => {
     const method = (init.method || 'GET').toUpperCase()
     const url = String(input)
-    calls.push({ method, url })
+    calls.push({ method, url, body: init.body })
     if (url === '/api/auth/me') return reply(200, wire.me.student)
     if (url === '/api/permissions') return reply(200, wire.permissions)
     if (url === '/api/config/require-job-approval') return reply(200, approval)
@@ -74,4 +74,28 @@ it('F04-4.6-02 without approval mode the student queues a library model', async 
   await waitFor(() => expect(create).toBeEnabled())
   fireEvent.click(create)
   await waitFor(() => expect(calls.filter(c => c.method === 'POST').map(c => c.url)).toEqual(['/api/models/78/schedule']))
+})
+
+it('a submit-only viewer queues with quantity, date and notes and no printer controls', async () => {
+  approval = { require_job_approval: false }
+  await show()
+  fireEvent.click(await screen.findByRole('button', { name: 'Schedule print job' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const create = dialog.getByRole('button', { name: 'Create Job' })
+  await waitFor(() => expect(create).toBeEnabled())
+  expect(dialog.queryByText('Assign to Printer')).toBeNull()
+  expect(dialog.queryByText('Priority')).toBeNull()
+  expect(dialog.queryByLabelText('Hold for planned filament load')).toBeNull()
+  expect(dialog.queryByText('Plate')).toBeNull()
+  fireEvent.change(dialog.getByRole('spinbutton'), { target: { value: '2' } })
+  fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'Class project' } })
+  fireEvent.click(create)
+  await waitFor(() => expect(calls.some(c => c.method === 'POST')).toBe(true))
+  const call = calls.find(c => c.method === 'POST')!
+  expect(call.url).toBe('/api/models/78/schedule')
+  expect(JSON.parse(String(call.body))).toEqual({
+    quantity: 2, notes: 'Class project', due_date: null,
+    print_file_id: wire.library_schedule_options.body.print_file_id,
+    payload_sha256: wire.library_schedule_options.body.payload_sha256,
+  })
 })

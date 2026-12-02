@@ -1,13 +1,10 @@
 """PostgreSQL revalidation of 047 audit objects after 067 supersedes its enum check."""
-from importlib import import_module
 
 from sqlalchemy import inspect, text
-from core.schema.audit_integrity_version import MODULE
 from core.schema.migrator import MigrationError
 
 
-def validate_audit_objects(connection):
-    audit = import_module(MODULE)
+def validate_audit_objects(audit, connection):
     audit._source()
     inspector = inspect(connection)
     indexes = inspector.get_indexes('audit_logs')

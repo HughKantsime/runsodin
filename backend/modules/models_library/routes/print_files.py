@@ -476,7 +476,6 @@ async def upload_3mf(
         os.unlink(tmp_path)
 
 
-
 @router.post("/prints", status_code=status.HTTP_201_CREATED, tags=["Studio"])
 async def submit_studio_print(
     request: Request,
@@ -670,9 +669,10 @@ def delete_print_file(file_id: int, current_user: dict = Depends(require_action(
 def schedule_print_file(file_id: int, printer_id: Optional[int] = None, options: Optional[FileScheduleOptions] = None,
                         current_user: dict = Depends(require_action("upload.schedule", scope="write:jobs")), db: Session = Depends(get_db)):
     from modules.models_library.file_management import schedule_generic_file
+    from ._models_helpers import require_schedule_options
+    require_schedule_options(db, current_user, printer_id, options)
     return schedule_generic_file(db, file_id, printer_id, current_user, options.ams_mapping if options else None,
                                  hold=options.hold if options else False)
-
 
 
 @router.get("/print-files/{file_id}/mesh", tags=["3D Viewer"])

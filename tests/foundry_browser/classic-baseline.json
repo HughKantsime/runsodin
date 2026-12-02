@@ -69,7 +69,7 @@
     "frontend/src/pages/inventory/Spools.tsx": "8fa5393f02f6b4b2e44b13819dcabd2c4f53273e4d55fbd489db2c18c555e64e",
     "frontend/src/pages/jobs/Jobs.tsx": "db901712a8bf6fec1ff46454c4867adac4da7f65d68e34fea90dbdf1d9faa4ba",
     "frontend/src/pages/jobs/Timeline.tsx": "7a154ebf54022ab40c3bd432ec80b5195493ba21c04c5bab44c2a99ee7ff0266",
-    "frontend/src/pages/models/Models.tsx": "8dcdc8be813959e391299c930b9a12c077b83c3b5931680fae5fc6f9e764373d",
+    "frontend/src/pages/models/Models.tsx": "f679cc69559b942feaffe3bc049bb7db628501e984a311613432cf76ab034ad6",
     "frontend/src/pages/models/ProfileHistory.tsx": "eff558628e11b85f42f2fa7e4ab73a42c4f22cbf455e793f9f990265adfaf90b",
     "frontend/src/pages/models/Profiles.tsx": "310ff1e5f29047c7d3287c4ef5f963fd6426257eb6dcf8b3051878c6783b675f",
     "frontend/src/pages/models/Projects.tsx": "2166497cb6be6555830fdab386afec30f0045565f1d7022964e62fbcddaa630a",

@@ -30,7 +30,7 @@ from .pricing import calculate_job_cost
 from modules.models_library.library_search import LibraryFilters, apply_model_filters
 from ._models_helpers import (  # noqa: F401
     _locked_revision_model, _new_revision_file, _next_revision_number, _plate_summaries, _revision_directory,
-    _stage_submission_alert,
+    _stage_submission_alert, require_schedule_options,
 )
 
 log = logging.getLogger("odin.api")
@@ -252,6 +252,8 @@ def schedule_from_model(
     from core.db_compat import as_utc_datetime
 
     assert_generic_model_reference_allowed(db, model.id)
+    if not submission:
+        require_schedule_options(db, current_user, printer_id, options)
     opts = options or ModelScheduleOptions()
     file = _schedule_file(db, model, current_user)
     from core.print_file_binding import require_bound_target, target_printer

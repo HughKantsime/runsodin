@@ -144,6 +144,58 @@ def test_mapping_rbac_and_preview_tenant_isolation(mapping_client, review_db):
     assert client.get('/api/print-files/501?printer_id=99', headers=auth()).status_code == 404
 
 
+@pytest.mark.parametrize('query,options,field', [
+    ('?printer_id=9', {}, 'printer_id'),
+    ('', {'ams_mapping': MAPPING}, 'ams_mapping'),
+    ('', {'hold': True}, 'hold'),
+    ('', {'priority': 1}, 'priority'),
+    ('', {'plate_index': 1}, 'plate_index'),
+])
+def test_submit_only_model_schedule_rejects_operator_options(mapping_client, review_db, query, options, field):
+    client, auth = mapping_client
+    before = review_db.execute(text('SELECT count(*) FROM jobs')).scalar_one()
+    response = client.post('/api/models/501/schedule' + query, headers=auth('student'), json=options)
+    assert response.status_code == 403
+    assert field in response.json()['detail']
+    assert review_db.execute(text('SELECT count(*) FROM jobs')).scalar_one() == before
+
+
+def test_submit_only_model_schedule_queues_with_defaults(mapping_client, review_db):
+    client, auth = mapping_client
+    response = client.post('/api/models/501/schedule', headers=auth('student'))
+    assert response.status_code == 200
+    job = review_db.execute(text('SELECT status, printer_id, ams_mapping, hold, priority FROM jobs WHERE id=:id'),
+                            {'id': response.json()['job_id']}).one()
+    assert tuple(job) == ('pending', None, None, False, 5)
+
+
+def test_custom_upload_schedule_grant_does_not_grant_job_controls(mapping_client, review_db):
+    from core.models import SystemConfig
+    client, auth = mapping_client
+    review_db.add(SystemConfig(key='rbac_permissions', value={'action_access': {'upload.schedule': ['viewer']}}))
+    review_db.commit()
+    for query, body, field in [('?printer_id=9', {}, 'printer_id'), ('', {'ams_mapping': MAPPING}, 'ams_mapping'),
+                               ('', {'hold': True}, 'hold')]:
+        response = client.post('/api/print-files/501/schedule' + query, headers=auth('student'), json=body)
+        assert response.status_code == 403
+        assert field in response.json()['detail']
+    response = client.post('/api/print-files/501/schedule', headers=auth('student'))
+    assert response.status_code == 200
+    assert response.json()['status'] == 'pending'
+
+
+def test_operator_can_choose_model_schedule_options(mapping_client, review_db):
+    client, auth = mapping_client
+    review_db.execute(text("UPDATE users SET role='operator' WHERE id=3"))
+    review_db.commit()
+    response = client.post('/api/models/501/schedule?printer_id=9', headers=auth(),
+                           json={'hold': True, 'priority': 1, 'ams_mapping': MAPPING})
+    assert response.status_code == 200
+    job = review_db.execute(text('SELECT status, printer_id, ams_mapping, hold, priority FROM jobs WHERE id=:id'),
+                            {'id': response.json()['job_id']}).one()
+    assert (job.status, job.printer_id, json.loads(job.ams_mapping), job.hold, job.priority) == ('pending', 9, [3], True, 1)
+
+
 def test_mapping_wire_fixture(mapping_client):
     client, auth = mapping_client
     file = client.get('/api/print-files/501?printer_id=9', headers=auth())
