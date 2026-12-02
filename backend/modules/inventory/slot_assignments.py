@@ -1,28 +1,52 @@
 """Transactional spool moves shared by API writers (caller owns commit)."""
 from fastapi import HTTPException
+from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from core.interfaces.filament_ownership import ensure_local_filament_management
 from core.rbac import check_org_write, require_org_write
 from modules.inventory.models import Spool
 from modules.printers.models import FilamentSlot, Printer
 
+_CONSUMPTION_LOCK_TIMEOUT_MS = 2000
 
-def _involved_graph(db, slot_id=None, spool_id=None):
+
+def _read_lock_timeout_ms(connection):
+    setting = connection.execute(
+        text("SELECT setting FROM pg_settings WHERE name='lock_timeout'")
+    ).scalar_one()
+    milliseconds = int(setting)
+    if milliseconds < 0:
+        raise ValueError(f'Invalid PostgreSQL lock_timeout: {setting!r}')
+    return milliseconds
+
+
+def _set_local_lock_timeout(connection, milliseconds):
+    value = '0' if milliseconds == 0 else f'{milliseconds}ms'
+    connection.execute(
+        text("SELECT set_config('lock_timeout', :timeout, true)"),
+        {'timeout': value},
+    )
+
+
+def _involved_graph(db, slot_id=None, spool_id=None, printer_id=None):
     """Snapshot only associations that can be changed by this move."""
     slots = db.query(FilamentSlot.id, FilamentSlot.printer_id, FilamentSlot.slot_number, FilamentSlot.assigned_spool_id).all()
     spools = db.query(Spool.id, Spool.location_printer_id, Spool.location_slot).all()
-    target = next((s for s in slots if s.id == slot_id), None)
+    target_slots = [s for s in slots if s.id == slot_id or
+                    (printer_id is not None and s.printer_id == printer_id)]
     involved_slots = [s for s in slots if s.id == slot_id or
+                      (printer_id is not None and s.printer_id == printer_id) or
                       (spool_id is not None and s.assigned_spool_id == spool_id)]
     spool_ids = {spool_id} - {None}
-    if target:
+    if target_slots:
+        locations = {(s.printer_id, s.slot_number) for s in target_slots}
         spool_ids.update(s.id for s in spools if
-                         (s.location_printer_id, s.location_slot) ==
-                         (target.printer_id, target.slot_number))
-        if target.assigned_spool_id is not None:
-            spool_ids.add(target.assigned_spool_id)
+                         (s.location_printer_id, s.location_slot) in locations)
+        spool_ids.update(s.assigned_spool_id for s in target_slots
+                         if s.assigned_spool_id is not None)
     involved_spools = [s for s in spools if s.id in spool_ids]
-    printers = {s.printer_id for s in involved_slots}
+    printers = {printer_id} - {None}
+    printers.update(s.printer_id for s in involved_slots)
     printers.update(s.location_printer_id for s in involved_spools
                     if s.location_printer_id is not None)
     return (tuple(sorted(printers)),
@@ -32,7 +56,7 @@ def _involved_graph(db, slot_id=None, spool_id=None):
                          for s in involved_spools)))
 
 
-def lock_slot_graph(db, slot_id=None, spool_id=None, *, for_consumption=False):
+def lock_slot_graph(db, slot_id=None, spool_id=None, *, printer_id=None, for_consumption=False):
     """Printers, then slots, then spools, sorted, like the AMS monitor.
 
     A no-target call establishes only SQLite's writer boundary. PostgreSQL
@@ -48,26 +72,42 @@ def lock_slot_graph(db, slot_id=None, spool_id=None, *, for_consumption=False):
                 else:
                     connection.exec_driver_sql('UPDATE printers SET name=name WHERE 1=0')
             elif connection.dialect.name == 'postgresql':
-                if slot_id is None and spool_id is None:
+                if slot_id is None and spool_id is None and printer_id is None:
                     return
-                before = _involved_graph(db, slot_id, spool_id)
-                for model, ids in ((Printer, before[0]),
-                                   (FilamentSlot, [s[0] for s in before[1]]),
-                                   (Spool, [s[0] for s in before[2]])):
+                before = _involved_graph(db, slot_id, spool_id, printer_id)
+                targets = (
+                    (Printer, before[0]),
+                    (FilamentSlot, [s[0] for s in before[1]]),
+                    (Spool, [s[0] for s in before[2]]),
+                )
+                restore_timeout_ms = None
+                if for_consumption and any(ids for _, ids in targets):
+                    previous_ms = _read_lock_timeout_ms(connection)
+                    if previous_ms == 0 or previous_ms > _CONSUMPTION_LOCK_TIMEOUT_MS:
+                        _set_local_lock_timeout(connection, _CONSUMPTION_LOCK_TIMEOUT_MS)
+                        restore_timeout_ms = previous_ms
+                for model, ids in targets:
                     if ids:
                         # Consumption reads the binding. KEY SHARE still excludes
                         # assignment writers' FOR UPDATE but permits odometer updates.
                         share_printer_key = for_consumption and model is Printer
                         db.query(model.id).filter(model.id.in_(ids)).order_by(
-                            model.id).with_for_update(nowait=True, read=share_printer_key,
-                                                      key_share=share_printer_key).all()
-                if _involved_graph(db, slot_id, spool_id) != before:
+                            model.id).with_for_update(
+                                nowait=not for_consumption,
+                                read=share_printer_key,
+                                key_share=share_printer_key,
+                            ).all()
+                if restore_timeout_ms is not None:
+                    _set_local_lock_timeout(connection, restore_timeout_ms)
+                if _involved_graph(db, slot_id, spool_id, printer_id) != before:
+                    db.rollback()
                     raise HTTPException(409, 'Spool assignments changed; retry')
             else:
                 raise HTTPException(500, 'Unsupported database for slot assignments')
     except OperationalError as exc:
         db.rollback()
-        if getattr(exc.orig, 'sqlstate', None) == '55P03' or getattr(exc.orig, 'sqlite_errorcode', None) in (5, 6, 517):
+        sqlstate = getattr(exc.orig, 'sqlstate', None) or getattr(exc.orig, 'pgcode', None)
+        if sqlstate in ('55P03', '40P01') or getattr(exc.orig, 'sqlite_errorcode', None) in (5, 6, 517):
             raise HTTPException(409, 'Spool assignments are busy; retry') from None
         raise
 

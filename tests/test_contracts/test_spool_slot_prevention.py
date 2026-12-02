@@ -208,6 +208,7 @@ def test_postgres_uses_ams_order_and_exact_lock_set(monkeypatch, for_consumption
     from contextlib import nullcontext
     from modules.inventory import slot_assignments as module
     statements = []
+    config_calls = []
     # printer 99 / slot 99 / spool 99 are intentionally unrelated.
     printers = (9, 10)
     slots = ((1, 199, 9, 1), (2, 200, 10, 1))
@@ -223,15 +224,88 @@ def test_postgres_uses_ams_order_and_exact_lock_set(monkeypatch, for_consumption
             self.statement = self.statement.with_for_update(**kwargs); return self
         def all(self):
             statements.append(str(self.statement.compile(dialect=postgresql.dialect(), compile_kwargs={'literal_binds': True}))); return []
+    def execute(statement, params=None):
+        sql = str(statement)
+        if 'pg_settings' in sql:
+            return SimpleNamespace(scalar_one=lambda: '0')
+        if 'set_config' in sql:
+            config_calls.append((len(statements), params['timeout']))
+            return SimpleNamespace(scalar_one=lambda: params['timeout'])
+        raise AssertionError(f'Unexpected SQL: {sql}')
+    conn = SimpleNamespace(dialect=SimpleNamespace(name='postgresql'), execute=execute)
     db = SimpleNamespace(no_autoflush=nullcontext(),
-                         connection=lambda:SimpleNamespace(dialect=SimpleNamespace(name='postgresql')),
+                         connection=lambda: conn,
                          query=lambda column: Query(column))
     module.lock_slot_graph(db, 2, 199, for_consumption=for_consumption)
     assert len(statements) == 3
     for sql, table, ids in zip(statements, ['printers', 'filament_slots', 'spools'], ['9, 10', '1, 2', '199, 200, 201']):
         mode = 'KEY SHARE' if for_consumption and table == 'printers' else 'UPDATE'
-        assert f'WHERE {table}.id IN ({ids}) ORDER BY {table}.id FOR {mode} NOWAIT' in sql
+        suffix = '' if for_consumption else ' NOWAIT'
+        assert f'WHERE {table}.id IN ({ids}) ORDER BY {table}.id FOR {mode}{suffix}' in sql
+        if for_consumption:
+            assert 'NOWAIT' not in sql
         assert 'IN (99,' not in sql
+    assert config_calls == ([(0, '2000ms'), (3, '0')] if for_consumption else [])
+
+
+@pytest.mark.parametrize('existing_ms,expected_calls', [
+    ('0', [(0, '2000ms'), (3, '0')]),
+    ('5000', [(0, '2000ms'), (3, '5000ms')]),
+    ('500', []),
+], ids=['unlimited', 'longer_5s', 'stricter_500ms'])
+def test_postgres_consumption_lock_timeout_bounds_and_restores(monkeypatch, existing_ms, expected_calls):
+    from contextlib import nullcontext
+    from modules.inventory import slot_assignments as module
+    lock_count = 0
+    config_calls = []
+    monkeypatch.setattr(module, '_involved_graph', lambda *args: ((9,), ((1, 199, 9, 1),), ((199, 9, 1),)))
+    class Query:
+        def filter(self, *_): return self
+        def order_by(self, *_): return self
+        def with_for_update(self, **_): return self
+        def all(self):
+            nonlocal lock_count
+            lock_count += 1
+            return []
+    def execute(statement, params=None):
+        sql = str(statement)
+        if 'pg_settings' in sql:
+            return SimpleNamespace(scalar_one=lambda: existing_ms)
+        if 'set_config' in sql:
+            config_calls.append((lock_count, params['timeout']))
+            return SimpleNamespace(scalar_one=lambda: params['timeout'])
+        raise AssertionError(f'Unexpected SQL: {sql}')
+    conn = SimpleNamespace(dialect=SimpleNamespace(name='postgresql'), execute=execute)
+    db = SimpleNamespace(no_autoflush=nullcontext(), connection=lambda: conn, query=lambda *_: Query())
+    module.lock_slot_graph(db, printer_id=9, for_consumption=True)
+    assert config_calls == expected_calls
+
+
+def test_locked_printer_slots_locks_whole_printer_in_one_sorted_pass(graph, monkeypatch):
+    from modules.inventory import slot_assignments as module
+    from modules.jobs.material_slots import locked_printer_slots
+    # Put spool 200 in slot 1 and spool 199 in slot 2 so per-slot locking would visit spools out of order.
+    graph.execute(text("INSERT INTO spools(id,filament_id,org_id,location_printer_id,location_slot) VALUES(200,199,1,9,1)"))
+    graph.execute(text("UPDATE spools SET location_printer_id=9,location_slot=2 WHERE id=199"))
+    graph.execute(text("UPDATE filament_slots SET assigned_spool_id=200 WHERE printer_id=9 AND slot_number=1"))
+    graph.execute(text("INSERT INTO filament_slots(printer_id,slot_number,assigned_spool_id) VALUES(9,2,199)"))
+    graph.commit()
+
+    printers, slots, spools = module._involved_graph(graph, printer_id=9)
+    assert printers == (9,)
+    assert [s[0] for s in slots] == sorted(s[0] for s in slots) and len(slots) == 2
+    assert [s[0] for s in spools] == [199, 200]
+
+    calls = []
+    original = module.lock_slot_graph
+    def spy(db, slot_id=None, spool_id=None, *, printer_id=None, for_consumption=False):
+        calls.append((slot_id, spool_id, printer_id, for_consumption))
+        return original(db, slot_id, spool_id, printer_id=printer_id, for_consumption=for_consumption)
+    monkeypatch.setattr(module.TelemetryInventoryMoves, 'lock_slot_graph', staticmethod(spy))
+
+    result = locked_printer_slots(graph, 9)
+    assert calls == [(None, None, 9, True)]
+    assert {s.slot_number: s.assigned_spool_id for s in result} == {1: 200, 2: 199}
 
 
 def test_involved_graph_includes_displaced_previous_and_all_links(graph):
@@ -246,20 +320,75 @@ def test_involved_graph_includes_displaced_previous_and_all_links(graph):
     assert {s[2] for s in slots} == {9, 10}
 
 
-def test_postgres_contention_returns_retryable_conflict():
+@pytest.mark.parametrize('sqlstate,for_consumption', [
+    ('55P03', False), ('40P01', False), ('55P03', True), ('40P01', True),
+])
+def test_postgres_contention_returns_retryable_conflict(monkeypatch, sqlstate, for_consumption):
     from contextlib import nullcontext
     from sqlalchemy.exc import OperationalError
     from fastapi import HTTPException
-    from modules.inventory.slot_assignments import lock_slot_graph
-    class Busy(Exception): sqlstate = '55P03'
-    def busy(*_): raise OperationalError('locked', {}, Busy())
+    from modules.inventory import slot_assignments as module
+    class Busy(Exception): pass
+    cause = Busy()
+    cause.sqlstate = sqlstate
+    monkeypatch.setattr(module, '_involved_graph', lambda *args: ((9,), ((1, 199, 9, 1),), ((199, 9, 1),)))
+    def busy(*_): raise OperationalError('locked', {}, cause)
     rolled_back = []
+    config_calls = []
+    def execute(statement, params=None):
+        sql = str(statement)
+        if 'pg_settings' in sql:
+            return SimpleNamespace(scalar_one=lambda: '0')
+        if 'set_config' in sql:
+            config_calls.append(params['timeout'])
+            return SimpleNamespace(scalar_one=lambda: params['timeout'])
+        raise AssertionError(f'Unexpected SQL: {sql}')
+    conn = SimpleNamespace(dialect=SimpleNamespace(name='postgresql'), execute=execute)
     db = SimpleNamespace(no_autoflush=nullcontext(),
-                         connection=lambda:SimpleNamespace(dialect=SimpleNamespace(name='postgresql')),
-                         query=busy, rollback=lambda:rolled_back.append(True))
+                         connection=lambda: conn,
+                         query=busy, rollback=lambda: rolled_back.append(True))
     with pytest.raises(HTTPException) as error:
-        lock_slot_graph(db, 1, 199)
-    assert error.value.status_code == 409 and rolled_back == [True]
+        module.lock_slot_graph(db, 1, 199, for_consumption=for_consumption)
+    assert error.value.status_code == 409
+    assert error.value.detail == 'Spool assignments are busy; retry'
+    assert rolled_back == [True]
+    # Never run set_config restore on an aborted transaction after OperationalError.
+    assert config_calls == (['2000ms'] if for_consumption else [])
+
+
+def test_postgres_graph_change_during_consumption_lock_refuses_and_rolls_back(monkeypatch):
+    from contextlib import nullcontext
+    from fastapi import HTTPException
+    from modules.inventory import slot_assignments as module
+    snapshots = iter([
+        ((9,), ((1, 199, 9, 1),), ((199, 9, 1),)),
+        ((9,), ((1, 200, 9, 1),), ((200, 9, 1),)),
+    ])
+    monkeypatch.setattr(module, '_involved_graph', lambda *args: next(snapshots))
+    class Query:
+        def filter(self, *_): return self
+        def order_by(self, *_): return self
+        def with_for_update(self, **_): return self
+        def all(self): return []
+    rolled_back = []
+    config_calls = []
+    def execute(statement, params=None):
+        sql = str(statement)
+        if 'pg_settings' in sql:
+            return SimpleNamespace(scalar_one=lambda: '0')
+        if 'set_config' in sql:
+            config_calls.append(params['timeout'])
+            return SimpleNamespace(scalar_one=lambda: params['timeout'])
+        raise AssertionError(f'Unexpected SQL: {sql}')
+    conn = SimpleNamespace(dialect=SimpleNamespace(name='postgresql'), execute=execute)
+    db = SimpleNamespace(no_autoflush=nullcontext(), connection=lambda: conn,
+                         query=lambda *_: Query(), rollback=lambda: rolled_back.append(True))
+    with pytest.raises(HTTPException) as error:
+        module.lock_slot_graph(db, printer_id=9, for_consumption=True)
+    assert error.value.status_code == 409
+    assert error.value.detail == 'Spool assignments changed; retry'
+    assert config_calls == ['2000ms', '0']
+    assert rolled_back == [True]
 
 
 def test_sqlite_stale_explicit_snapshot_refuses_without_duplicate(graph):
