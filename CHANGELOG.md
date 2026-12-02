@@ -28,6 +28,8 @@ All notable changes to O.D.I.N. are documented here.
 - Email and push alerts are no longer held back by an old unread in-app alert when in-app alerts are turned off.
 - If one expired browser push subscription cannot be removed, the remaining expired subscriptions are still removed.
 - A browser that received an alert no longer gets it again within five minutes if removing another browser’s expired subscription fails.
+- A job can no longer be moved onto an inactive printer, or onto a printer outside the job's model or protocol limit.
+- Plate cleared releases the same waiting job on SQLite and PostgreSQL when a job has no priority.
 - A job without a priority no longer stops scheduling for the whole queue.
 - Email and push alerts no longer repeat within five minutes for people who turned in-app alerts off.
 - The upload page lists every accepted file type.

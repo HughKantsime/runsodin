@@ -39,6 +39,32 @@ def can_operate_move_printer(actor, printer):
     return printer is not None and (printer.shared or check_org_write(actor, printer.org_id, operate=True))
 
 
+def move_destination_refusal(job, printer) -> Optional[str]:
+    """Why ``job`` cannot be moved onto ``printer`` (409 detail), or None when allowed.
+
+    Shared by ``move_job`` and ``move_printer_ids`` so the Move form offers a
+    printer if and only if the server accepts it for a free slot.
+    """
+    if not getattr(printer, "is_active", False):
+        name = (getattr(printer, "name", None) or f"#{getattr(printer, 'id', '')}").strip()
+        return f"Printer {name} is inactive; choose an active printer"
+
+    target_type = getattr(job, "target_type", "specific") or "specific"
+    target_filter = getattr(job, "target_filter", None)
+    if target_type == "model" and target_filter:
+        from modules.jobs.scheduler import _printer_identity, _same_printer_model
+        identity = _printer_identity(printer)
+        if not identity or not _same_printer_model(identity, target_filter):
+            label = str(target_filter).strip() or "its target model"
+            return f"This job is limited to {label}; change the job's printer target first"
+    elif target_type == "protocol" and target_filter:
+        from modules.printers.services import matches_protocol_target
+        if not matches_protocol_target(getattr(printer, "api_type", None), target_filter):
+            label = str(target_filter).strip() or "its target protocol"
+            return f"This job is limited to {label}; change the job's printer target first"
+    return None
+
+
 def move_printer_ids(db, job, actor):
     from fastapi import HTTPException
     from core.errors import OdinError
@@ -60,14 +86,20 @@ def move_printer_ids(db, job, actor):
         bound = target_printer(db, job_file_id(db, job.model_id, job.print_file_id))
     except (OdinError, HTTPException):
         return []
-    choices = db.query(Printer.id, Printer.org_id, Printer.shared).filter(Printer.is_active.is_(True))
+    choices = db.query(
+        Printer.id, Printer.name, Printer.org_id, Printer.shared,
+        Printer.is_active, Printer.machine_type, Printer.model, Printer.api_type,
+    ).filter(Printer.is_active.is_(True))
     if not may_read(actor, 'printers'):
         # Job detail already names the assignment and pin. Other fleet IDs require printer read access.
         known = [pid for pid in (job.printer_id, job_pin(job)) if pid is not None]
         choices = choices.filter(Printer.id.in_(known))
     if bound is not None:
         choices = choices.filter(Printer.id == bound)
-    return [p.id for p in choices.order_by(Printer.id) if can_operate_move_printer(actor, p)]
+    return [
+        p.id for p in choices.order_by(Printer.id)
+        if can_operate_move_printer(actor, p) and move_destination_refusal(job, p) is None
+    ]
 
 
 def is_printer_id_text(value) -> bool:
