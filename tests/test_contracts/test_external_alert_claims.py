@@ -152,7 +152,7 @@ def test_daemon_unread_spool_repeat_skips_shared_delivery(review_db, deliveries,
 
 def test_entirely_deduplicated_api_plan_claims_nothing(review_db, deliveries):
     db = review_db
-    prefs(db, 1, 'maintenance_overdue', in_app=False, email=True, push=True)
+    prefs(db, 1, 'maintenance_overdue', in_app=True, email=True, push=True)
     db.execute(text("INSERT INTO alerts(user_id,printer_id,alert_type,severity,title,is_read,created_at) "
                     "VALUES(1,9,'maintenance_overdue','warning','Earlier',FALSE,CURRENT_TIMESTAMP)"))
     plan = alert_dispatcher.stage_alert(db, AlertType.MAINTENANCE_OVERDUE, AlertSeverity.WARNING,

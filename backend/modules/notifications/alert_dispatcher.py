@@ -114,6 +114,8 @@ def _should_deduplicate(db, user_id, alert_type, printer_id, spool_id, job_id, m
     """
     if alert_policy.is_print_event(alert_type) or alert_policy.has_own_identity(alert_type):
         return False
+    if not in_app:
+        return False
     if alert_type in (AlertType.QUEUE_SKIPPED, AlertType.QUEUE_FAILED_START) and job_id:
         reason = (metadata or {}).get("reason")
         existing = db.query(Alert.metadata_json).filter(Alert.user_id == user_id,
@@ -130,7 +132,7 @@ def _should_deduplicate(db, user_id, alert_type, printer_id, spool_id, job_id, m
                 return True
     if alert_type == AlertType.PRINTER_ERROR and (metadata or {}).get("kind") == "control_timeout":
         return False  # The pending command is consumed in this same transaction.
-    if in_app and alert_policy.active_resource_duplicate(db, user_id, alert_type, printer_id, spool_id, message):
+    if alert_policy.active_resource_duplicate(db, user_id, alert_type, printer_id, spool_id, message):
         return True
 
     # Maintenance task alerts (kind=maintenance_task) are de-duplicated by their stage state in
@@ -480,14 +482,20 @@ def stage_alert(
     
     alerts_created = 0
     deduplicated = 0
+    history_duplicates = 0
     in_app_users = []
     push_users = []
     email_users = []
     for pref in preferences:
-        if _should_deduplicate(db, pref.user_id, alert_type, printer_id, spool_id, job_id, metadata, message,
-                               in_app=pref.in_app):
-            deduplicated += 1
-            continue
+        # Shared destinations use every candidate's unread history. Personal email and
+        # push follow that history only for recipients with in-app alerts enabled.
+        has_unread = _should_deduplicate(db, pref.user_id, alert_type, printer_id, spool_id, job_id,
+                                         metadata, message, in_app=True)
+        if has_unread:
+            history_duplicates += 1
+            if pref.in_app:
+                deduplicated += 1
+                continue
         if pref.in_app:
             _deliver_in_app(db, pref.user_id, alert_type, severity, title, message,
                             printer_id, job_id, spool_id, metadata)
@@ -497,13 +505,14 @@ def stage_alert(
             push_users.append(pref.user_id)
         if pref.email:
             email_users.append(pref.user_id)
+    shared_duplicate = bool(preferences) and history_duplicates == len(preferences)
     claims = {}
     attempted_claim = (not _suppress_external and alert_policy.uses_external_send_claim(alert_type)
                        and bool((set(push_users) | set(email_users)) - set(in_app_users)))
     if attempted_claim:
         claims = claim_recipients(db, in_app_users, email_users, push_users, alert_type=alert_type,
                                   org_id=_printer_org_id, printer_id=printer_id, job_id=job_id,
-                                  spool_id=spool_id, title=title, message=message)
+                                  spool_id=spool_id, title=title, message=message, metadata=metadata)
     deferred_recorded = 0
     if _suppress_external and not (bool(preferences) and deduplicated == len(preferences)):
         # Quiet hours: record what was suppressed so the digest of the scope that
@@ -521,13 +530,13 @@ def stage_alert(
         atype = alert_type.value if hasattr(alert_type, "value") else alert_type
         deferred_recorded = record_suppressed(
             db, org_id=_printer_org_id, scope=governing_scope(_printer_org_id, db), recipients=deferred,
-            webhook=webhook_destination_exists(db, _printer_org_id, atype),
+            webhook=(not shared_duplicate) and webhook_destination_exists(db, _printer_org_id, atype),
             alert_type=atype, severity=severity.value if hasattr(severity, "value") else severity,
             title=title, message=message, printer_id=printer_id, job_id=job_id, spool_id=spool_id)
     return StagedAlert(alerts_created, attempted_claim or seeded_preferences or alerts_created > 0 or deferred_recorded > 0 or
                        (job_id is not None and alert_type in (AlertType.QUEUE_SKIPPED, AlertType.QUEUE_FAILED_START)), alert_type, severity, title, message,
                        printer_id, job_id, spool_id, _printer_org_id,
-                       _suppress_external or (bool(preferences) and deduplicated == len(preferences)), tuple(push_users), tuple(email_users), tuple(in_app_users), admin_database_alert, tuple(claims.values()))
+                       _suppress_external or (shared_duplicate and not (push_users or email_users)), tuple(push_users), tuple(email_users), tuple(in_app_users), admin_database_alert, tuple(claims.values()), shared_duplicate)
 
 
 @dataclass(frozen=True, repr=False)
@@ -548,6 +557,7 @@ class StagedAlert:
     in_app_users: tuple[int, ...]
     admin_database_alert: bool = False
     claims: tuple[SendClaim, ...] = ()
+    suppress_webhook: bool = False
 
 
 def deliver_staged_alert(db: Session, plan: Optional[StagedAlert]):
@@ -624,18 +634,19 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
                 except Exception:
                     release()
                     logger.warning("Postcommit email handoff failed for user %s", uid)
-        if org_id is None:
-            from modules.notifications.channels import send_webhook
-            send_webhook(plan.alert_type.value, plan.title, plan.message, plan.severity.value,
-                         printer_id=plan.printer_id, job_id=plan.job_id)
-        else:
-            from core.registry import registry
-            provider = registry.get_provider("OrgSettingsProvider")
-            with dispatch_transaction(db.get_bind()) as settings_connection:
-                settings = provider.get_org_settings(settings_connection, org_id) if provider else {}
-            if settings.get("webhook_url"):
-                _send_org_webhook(settings["webhook_url"], settings.get("webhook_type", "generic"),
-                    plan.alert_type.value, external_title, external_message, plan.severity.value)
+        if not plan.suppress_webhook:
+            if org_id is None:
+                from modules.notifications.channels import send_webhook
+                send_webhook(plan.alert_type.value, plan.title, plan.message, plan.severity.value,
+                             printer_id=plan.printer_id, job_id=plan.job_id)
+            else:
+                from core.registry import registry
+                provider = registry.get_provider("OrgSettingsProvider")
+                with dispatch_transaction(db.get_bind()) as settings_connection:
+                    settings = provider.get_org_settings(settings_connection, org_id) if provider else {}
+                if settings.get("webhook_url"):
+                    _send_org_webhook(settings["webhook_url"], settings.get("webhook_type", "generic"),
+                        plan.alert_type.value, external_title, external_message, plan.severity.value)
     except Exception:
         logger.warning("External alert delivery failed after confirmed commit")
     finally:
