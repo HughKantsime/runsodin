@@ -364,7 +364,7 @@ def schedule_from_model(
     db.commit()
     assignment = {}
     if run_quick_print:
-        assignment = assign_quick_print(db, job_id)
+        assignment = assign_quick_print(db, job_id, current_user)
     elif opts.quick_print and opts.hold and not submission:
         assignment = {"waiting_reason": "The job is on hold.", "also_scheduled": 0}
     if alert_plan is not None:

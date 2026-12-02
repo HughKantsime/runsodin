@@ -439,7 +439,10 @@ class Scheduler(SchedulerPlanning):
     def _finish_run(db: Session, result: SchedulerResult, total_jobs: int, skipped, before_commit=None):
         from modules.notifications.alert_dispatcher import lock_queue_alert, stage_alert, deliver_staged_alert
         plans = []
-        result.waiting_reasons = {job_id: SKIP_MESSAGES[reason] for job_id, reason in skipped}
+        result.waiting_reasons = {
+            job_id: SKIP_MESSAGES.get(reason, "The job could not be scheduled. It remains queued.")
+            for job_id, reason in skipped
+        }
         for job_id, reason in sorted(skipped, key=lambda item: item[0]):
             if not lock_queue_alert(db, job_id, AlertType.QUEUE_SKIPPED):
                 continue

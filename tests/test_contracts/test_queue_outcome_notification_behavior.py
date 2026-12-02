@@ -45,6 +45,60 @@ def test_scheduler_final_skipped_job_notifies_only_configured_creator(quiet_outc
     assert db.execute(text('SELECT status FROM jobs WHERE id=901')).scalar_one()=='pending'
 
 
+def test_planner_skip_reasons_have_messages():
+    import ast
+    import inspect
+    from modules.jobs import scheduler_planning
+    from modules.jobs.pinning import BLOCKING
+    from modules.jobs.scheduler import SKIP_MESSAGES
+
+    reasons = set()
+    for call in ast.walk(ast.parse(inspect.getsource(scheduler_planning))):
+        if not isinstance(call, ast.Call):
+            continue
+        if ast.unparse(call.func) == "skipped.append":
+            pair = call.args[0]
+        elif ast.unparse(call.func) == "self._finish_run":
+            skips = call.args[3]
+            if isinstance(skips, ast.Name) and skips.id == "skipped":
+                continue  # Collected at each append above.
+            assert isinstance(skips, ast.ListComp), ast.unparse(skips)
+            pair = skips.elt
+        else:
+            continue
+        reason = pair.elts[1]
+        for value in (reason.body, reason.orelse) if isinstance(reason, ast.IfExp) else (reason,):
+            if isinstance(value, ast.Name) and value.id == "issue":
+                reasons.update(BLOCKING)
+            else:
+                assert isinstance(value, ast.Constant), ast.unparse(value)
+                reasons.add(value.value)
+    assert reasons
+    assert reasons <= SKIP_MESSAGES.keys(), reasons - SKIP_MESSAGES.keys()
+
+
+@pytest.mark.parametrize("mapped", [True, False], ids=["binding-message", "missing-message"])
+def test_scheduler_alert_for_conflicting_file_binding(quiet_outcomes, monkeypatch, mapped):
+    from core.print_file_binding import bind_file
+    from modules.jobs.scheduler import Scheduler, SKIP_MESSAGES
+    db = quiet_outcomes
+    db.execute(text("INSERT INTO print_files(id,filename,org_id) VALUES(900,'bound.3mf',1)"))
+    bind_file(db, 900, 9)
+    db.execute(text("INSERT INTO jobs(id,item_name,print_file_id,target_type,target_filter,status,quantity,hold,"
+                    "charged_to_org_id,charged_to_user_id) VALUES(901,'Conflicting pin',900,'specific','10',"
+                    "'pending',1,FALSE,1,3)"))
+    db.commit()
+    if not mapped:
+        monkeypatch.delitem(SKIP_MESSAGES, "upload_binding_mismatch")
+    expected = ("The file is bound to a different printer." if mapped
+                else "The job could not be scheduled. It remains queued.")
+    result = Scheduler().run(db)
+    assert result.skipped_count == 1 and result.waiting_reasons[901] == expected
+    assert db.execute(text("SELECT message FROM alerts WHERE job_id=901 AND alert_type='queue_skipped' "
+                           "AND user_id=3")).scalar_one() == expected
+    assert db.execute(text("SELECT skipped_count FROM scheduler_runs")).scalar_one() == 1
+
+
 @pytest.fixture
 def dispatch_outcome(quiet_outcomes,tmp_path,monkeypatch):
     from modules.printers import dispatch, smart_plug, dispatch_acquisition

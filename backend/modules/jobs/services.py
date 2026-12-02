@@ -103,10 +103,12 @@ def viewer_approval_required(db, user):
     return True
 
 
-def assign_quick_print(db, job_id):
+def assign_quick_print(db, job_id, current_user):
     """Run normal queue assignment after admission commits and report this job's outcome."""
     from core.base import JobStatus
     from modules.jobs.models import Job
+    from core.printer_display_facts import may_read
+    from modules.jobs.list_query import visible_jobs_query
     from modules.jobs.scheduler import run_scheduler
 
     unavailable = "The scheduler could not run just now."
@@ -118,7 +120,11 @@ def assign_quick_print(db, job_id):
         result = None
 
     job = db.get(Job, job_id, populate_existing=True)
-    also_scheduled = sum(a.job_id != job_id for a in result.assignments) if result else 0
+    also_scheduled = 0
+    if result and may_read(current_user, "jobs"):
+        other_ids = [a.job_id for a in result.assignments if a.job_id != job_id]
+        if other_ids:
+            also_scheduled = visible_jobs_query(db, current_user).filter(Job.id.in_(other_ids)).count()
     if job is not None and job.status == JobStatus.SCHEDULED:
         return {"status": "scheduled", "printer_id": job.printer_id, "printer_name": job.printer.name,
                 "also_scheduled": also_scheduled}

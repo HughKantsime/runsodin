@@ -505,7 +505,7 @@ def test_quick_print_retries_selection_and_keeps_committed_job(policy_db, monkey
         return None
     monkeypatch.setattr(policy, "locked_snapshot", unavailable)
     policy_db.commit()  # Model scheduling commits admission before it offers the queue.
-    outcome = assign_quick_print(policy_db, job)
+    outcome = assign_quick_print(policy_db, job, {"id": 3, "role": "admin", "group_id": None})
     assert len(calls) == 2
     assert outcome == {"status": "pending", "waiting_reason": "The scheduler could not run just now.", "also_scheduled": 0}
     row = policy_db.execute(text("SELECT status,printer_id FROM jobs WHERE id=:id"), {"id": job}).one()
