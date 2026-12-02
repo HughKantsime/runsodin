@@ -64,6 +64,17 @@ def test_postgres_native_enum_upgrade_exact_shape_and_retry(monkeypatch):
         migration.validate(connection)
 
 
+def test_offline_audit_checks_the_migration_supplied_by_the_migrator(monkeypatch):
+    from core.schema import audit_after_offline
+    audit = Mock()
+    inspector = Mock()
+    inspector.get_indexes.return_value = []
+    monkeypatch.setattr(audit_after_offline, 'inspect', lambda db: inspector)
+    with pytest.raises(MigrationError, match='Audit sequence index differs'):
+        audit_after_offline.validate_audit_objects(audit, Mock())
+    audit._source.assert_called_once_with()
+
+
 def test_published_sqlite_fixture_upgrades_through_offline_alert(tmp_path):
     from tests.test_contracts.test_post027_migration_032 import test_published_v1_9_24_database_upgrades_through_032_with_the_entrypoint_command
     test_published_v1_9_24_database_upgrades_through_032_with_the_entrypoint_command(tmp_path)

@@ -154,11 +154,12 @@ function ModelModal({ isOpen, onClose, onSubmit, editingModel }) {
   )
 }
 
-export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling }) {
+export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling, submitForApproval = false }) {
+  const canChooseControls = canDo('jobs.create') || submitForApproval
   const { data: printersData } = useQuery({
     queryKey: ['printers'],
     queryFn: () => printers.list(true),
-    enabled: isOpen
+    enabled: isOpen && canChooseControls
   })
   const { data: variantsData } = useQuery({
     queryKey: ['model-variants', model?.id],
@@ -172,7 +173,7 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling 
     staleTime: 0,
   })
   const { data: plateData, isLoading: loadingPlates, error: plateError } = useQuery({
-    queryKey: ['model-plates', model?.id], queryFn: () => models.plates(model.id), enabled: isOpen && !!model?.id, staleTime: 0,
+    queryKey: ['model-plates', model?.id], queryFn: () => models.plates(model.id), enabled: isOpen && canChooseControls && canDo('models.plates') && !!model?.id, staleTime: 0,
   })
   useEffect(() => {
     const indices = payloadOptions?.plate_indices || []
@@ -217,7 +218,7 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling 
     return false
   }
   const sortedPrinters = [...activePrinters].sort((a,b) => Number(hasMatch(b)) - Number(hasMatch(a)))
-  const canMapFilaments = supportsFilamentMapping(activePrinters.find(p => p.id === selectedPrinter))
+  const canMapFilaments = canChooseControls && supportsFilamentMapping(activePrinters.find(p => p.id === selectedPrinter))
   const { data: mappingFile, isLoading: mappingLoading, isError: mappingError } = useQuery({
     queryKey: ['schedule-ams', payloadOptions?.print_file_id, selectedPrinter],
     queryFn: () => printFiles.get(payloadOptions!.print_file_id!, selectedPrinter),
@@ -225,6 +226,16 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling 
   })
   const mapping = useAmsMapping(mappingFile?.ams_preview, `${model?.id}:${payloadOptions?.print_file_id}:${selectedPrinter}`)
 
+
+  const confirm = () => onConfirm(canChooseControls ? selectedPrinter : null, {
+    quantity: Number(scheduleOpts.quantity),
+    due_date: scheduleOpts.due_date ? scheduleOpts.due_date + 'T00:00:00Z' : null,
+    notes: scheduleOpts.notes || null,
+    print_file_id: payloadOptions?.print_file_id,
+    payload_sha256: payloadOptions?.payload_sha256,
+    ...(canChooseControls && { priority: scheduleOpts.priority, hold: scheduleOpts.hold, plate_index: scheduleOpts.plate_index }),
+    ...(canMapFilaments && mapping.value && { ams_mapping: mapping.value }),
+  })
 
   if (!model) return null
 
@@ -288,7 +299,7 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling 
         </div>
 
         <div className="grid grid-cols-2 gap-3 mb-4">
-          <div>
+          {canChooseControls && <div>
             <label className="block text-xs text-[var(--brand-muted)] mb-1">Priority</label>
             <select value={scheduleOpts.priority} onChange={(e) => setScheduleOpts(prev => ({ ...prev, priority: Number(e.target.value) }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-1.5 text-sm">
               <option value={1}>1 - Highest</option>
@@ -297,7 +308,7 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling 
               <option value={4}>4 - Low</option>
               <option value={5}>5 - Lowest</option>
             </select>
-          </div>
+          </div>}
           <div>
             <label className="block text-xs text-[var(--brand-muted)] mb-1">Quantity</label>
             <input type="number" min="1" value={scheduleOpts.quantity} onChange={(e) => setScheduleOpts(prev => ({ ...prev, quantity: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-1.5 text-sm" />
@@ -313,7 +324,7 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling 
         </div>
 
         {/* Plate selector for multi-plate files */}
-        {(() => {
+        {canChooseControls && (() => {
           const plateIndices = payloadOptions?.plate_indices || []
           const summaries = plateData?.plates || plateIndices.map(i => ({ plate_index: i, is_sliced: true }))
           if (!summaries.length) return null
@@ -341,6 +352,7 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling 
           )
         })()}
 
+        {canChooseControls && <>
         <p className="text-sm text-[var(--brand-muted)] mb-2">Assign to Printer</p>
         <div className="flex flex-wrap gap-2 mb-6">
           <button
@@ -373,12 +385,13 @@ export function ScheduleModal({ isOpen, onClose, model, onConfirm, isScheduling 
           )}
         </div>
 
-      {payloadError && <p role="alert" className="text-red-400 text-sm mb-3">Scheduling options could not be loaded: {payloadError.message}</p>}
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={scheduleOpts.hold} onChange={e => setScheduleOpts(prev => ({ ...prev, hold: e.target.checked }))} />Hold for planned filament load</label>
+        </>}
+      {payloadError && <p role="alert" className="text-red-400 text-sm mb-3">Scheduling options could not be loaded: {payloadError.message}</p>}
       {canMapFilaments && payloadOptions?.print_file_id && <AmsMappingEditor planned={scheduleOpts.hold} preview={mappingFile?.ams_preview} loading={mappingLoading} error={mappingError} {...mapping} />}
       <div data-modal-footer className="flex justify-end gap-3">
         <button onClick={onClose} disabled={isScheduling} className="px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-sm transition-colors">Cancel</button>
-        <button onClick={() => onConfirm(selectedPrinter, { ...scheduleOpts, quantity: Number(scheduleOpts.quantity), due_date: scheduleOpts.due_date ? scheduleOpts.due_date + 'T00:00:00Z' : null, notes: scheduleOpts.notes || null, print_file_id: payloadOptions?.print_file_id, payload_sha256: payloadOptions?.payload_sha256, ...(canMapFilaments && mapping.value ? { ams_mapping: mapping.value } : {}) })} disabled={isScheduling || (canMapFilaments && (mappingLoading || mappingError || (mapping.enabled && !mapping.valid))) || loadingPayload || loadingPlates || !!payloadError || !!plateError || (!!payloadOptions?.plate_indices?.length && !payloadOptions.plate_indices.includes(scheduleOpts.plate_index)) || !Number.isInteger(Number(scheduleOpts.quantity)) || Number(scheduleOpts.quantity) < 1} className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] rounded-md text-sm transition-colors">
+        <button onClick={confirm} disabled={isScheduling || (canMapFilaments && (mappingLoading || mappingError || (mapping.enabled && !mapping.valid))) || loadingPayload || loadingPlates || !!payloadError || !!plateError || (canChooseControls && !!payloadOptions?.plate_indices?.length && !payloadOptions.plate_indices.includes(scheduleOpts.plate_index)) || !Number.isInteger(Number(scheduleOpts.quantity)) || Number(scheduleOpts.quantity) < 1} className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] rounded-md text-sm transition-colors">
           {isScheduling ? 'Scheduling...' : 'Create Job'}
         </button>
       </div>
@@ -444,12 +457,10 @@ export default function Models() {
   const analyticsLicensed = useLicense().hasFeature('analytics')
   const { data: costPerPrint } = useQuery({ queryKey: ['cost-per-print', 'model'], queryFn: () => analytics.costPerPrint('model'), enabled: analyticsLicensed && pricingConfigured, retry: false, staleTime: 60000 })
   const actualCosts = analyticsLicensed && pricingConfigured && Array.isArray(costPerPrint?.rows) ? costPerPrint.rows : []
-  // Viewers (students) submit library models for approval when the approval workflow is on;
-  // the backend creates the job as 'submitted' for an operator/admin to approve.
-  // Roles that cannot schedule directly (viewers by default RBAC) get the approval path.
-  const mayScheduleDirectly = canDo('models.create')
-  const { data: approvalSetting } = useQuery({ queryKey: ['approval-setting'], queryFn: () => getApprovalSetting(), enabled: !mayScheduleDirectly })
-  const submitForApproval = !mayScheduleDirectly && !!approvalSetting?.require_job_approval
+  const { data: principal } = useQuery<{ role: string }>({ queryKey: ['auth', 'me'], enabled: false })
+  const isViewer = principal?.role === 'viewer'
+  const { data: approvalSetting } = useQuery({ queryKey: ['approval-setting'], queryFn: () => getApprovalSetting(), enabled: isViewer })
+  const submitForApproval = isViewer && !!approvalSetting?.require_job_approval
 
   // Auto-open schedule modal if ?schedule=modelId is present
   useEffect(() => {
@@ -653,6 +664,7 @@ export default function Models() {
         model={scheduleModel}
         onConfirm={handleScheduleConfirm}
         isScheduling={scheduleMutation.isPending}
+        submitForApproval={submitForApproval}
       />
 
       {viewerModelId && (

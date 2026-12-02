@@ -532,15 +532,19 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
                 raise MigrationError('Dispatch receipt source contract changed')
             receipt_revision = importlib.import_module('core.schema.migrations.043_recipe_configuration')
             receipt_revision.validate_legacy(connection)
-        elif (dialect == 'postgresql' and migration_id in ('python:045-pause-cancel-alerts', AUDIT_MIGRATION_ID)
-              and 'printer_offline' in importlib.import_module(AUDIT_MIGRATION_MODULE).alert_labels(connection)):
-            importlib.import_module('core.schema.migrations.067_printer_offline_alert').validate(connection)
-            if migration_id == AUDIT_MIGRATION_ID:
-                from core.schema.audit_after_offline import validate_audit_objects
-                validate_audit_objects(connection)
-        elif migration_id == 'python:045-pause-cancel-alerts':
+        elif migration_id in ('python:045-pause-cancel-alerts', AUDIT_MIGRATION_ID):
+            # 047 owns the legacy enum checks and the surviving audit objects.
             # nosemgrep: python.lang.security.audit.non-literal-import.non-literal-import -- AUDIT_MIGRATION_MODULE is derived solely from the literal MIGRATION_ID in core.schema.audit_integrity_version
-            importlib.import_module(AUDIT_MIGRATION_MODULE).validate_alert_legacy(connection)
+            audit = module if migration_id == AUDIT_MIGRATION_ID else importlib.import_module(AUDIT_MIGRATION_MODULE)
+            if dialect == 'postgresql' and 'printer_offline' in audit.alert_labels(connection):
+                importlib.import_module('core.schema.migrations.067_printer_offline_alert').validate(connection)
+                if migration_id == AUDIT_MIGRATION_ID:
+                    from core.schema.audit_after_offline import validate_audit_objects
+                    validate_audit_objects(audit, connection)
+            elif migration_id == AUDIT_MIGRATION_ID:
+                audit.validate(connection)
+            else:
+                audit.validate_alert_legacy(connection)
         elif migration_id == 'python:024-audit-actor' and inspect(connection).has_table('audit_chain_state'):
             module._source()
             # nosemgrep: python.lang.security.audit.non-literal-import.non-literal-import -- AUDIT_MIGRATION_MODULE is derived solely from the literal MIGRATION_ID in core.schema.audit_integrity_version
