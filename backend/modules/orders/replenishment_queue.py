@@ -51,7 +51,9 @@ def plate_source(db, owner, user, recipe, hashes):
     from modules.jobs.services import move_destination_refusal
     refusal = move_destination_refusal(None, SimpleNamespace(**printer))
     if refusal is not None:
-        return None, refusal
+        name = (printer['name'] or '').strip() or f"#{printer['id']}"
+        return None, (f"The recipe's printer {name} is inactive. "
+                      "Turn it back on or qualify a new recipe on another printer.")
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- scope is the fixed text defined above; id and owner are bound
     file = db.execute(text('SELECT id,model_id,stored_path FROM print_files WHERE id=:id AND ' + scope),
                       {'id': payload['print_file_id'], 'owner': owner}).mappings().first()

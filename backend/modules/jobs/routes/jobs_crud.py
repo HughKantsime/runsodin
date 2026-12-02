@@ -672,7 +672,7 @@ async def repeat_job(job_id: int, current_user: dict = Depends(require_action("j
     from modules.jobs.repeat import build_repeated_job, repeat_response, resolve_repeat_target
     target = resolve_repeat_target(db, current_user, original)
     mapping, held_for_planned_load = (
-        (None, False) if target.unpin_reason
+        (None, False) if target.printer_cleared
         else await run_in_threadpool(checked_repeat_mapping, db, current_user, original)
     )
     new_job = build_repeated_job(original, current_user, mapping, held_for_planned_load, target=target)

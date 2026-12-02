@@ -9,6 +9,7 @@ class RepeatTarget(NamedTuple):
     target_type: Optional[str]
     target_filter: Optional[str]
     unpin_reason: Optional[str]
+    printer_cleared: bool = False
 
 
 def resolve_repeat_target(db, actor, original) -> RepeatTarget:
@@ -35,8 +36,10 @@ def resolve_repeat_target(db, actor, original) -> RepeatTarget:
     def _cleared(reason):
         if target_type == "specific":
             cols = pin_columns(None)
-            return RepeatTarget(None, cols["target_type"], cols["target_filter"], reason)
-        return RepeatTarget(None, target_type, target_filter, reason)
+            if pin is None and pin_problem is None:
+                reason = None  # Dropping a printer preference does not remove a pin.
+            return RepeatTarget(None, cols["target_type"], cols["target_filter"], reason, printer_cleared=True)
+        return RepeatTarget(None, target_type, target_filter, reason, printer_cleared=True)
 
     if pin_problem == ISSUE_DELETED:
         reason = "The original job's pinned printer was deleted"

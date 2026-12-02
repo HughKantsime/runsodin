@@ -503,15 +503,20 @@ def test_bound_quick_print_uses_the_upload_printer_even_with_an_idle_alternative
     db.execute(text("UPDATE filament_slots SET filament_type='PETG' WHERE printer_id IN (9,10)"))
     db.execute(text("UPDATE printers SET is_active=:active WHERE id=10"), {"active": bound_active})
     bind_file(db, uploaded["id"], 10)
+    db.execute(text("UPDATE users SET quota_jobs=5 WHERE id=3"))
     db.commit()
+    counts = text("SELECT (SELECT COUNT(*) FROM jobs), "
+                  "(SELECT COALESCE(SUM(jobs_used), 0) FROM quota_usage WHERE user_id=3)")
+    before = db.execute(counts).one()
     response = client.post(f"/models/{uploaded['model_id']}/schedule", headers=headers, json={"quick_print": True})
+    if not bound_active:
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "Printer P1S-10 is inactive; choose an active printer"
+        assert db.execute(counts).one() == before
+        return
     assert response.status_code == 200, response.text
     body = response.json()
-    if bound_active:
-        assert (body["status"], body["printer_id"]) == ("scheduled", 10)
-    else:
-        assert body["status"] == "pending"
-        assert "pinned to is inactive" in body["waiting_reason"]
+    assert (body["status"], body["printer_id"]) == ("scheduled", 10)
     assert db.execute(text("SELECT printer_id FROM jobs WHERE id=:id"), {"id": body["job_id"]}).scalar_one() == 10
 
 

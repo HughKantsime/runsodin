@@ -267,7 +267,9 @@ def test_replenishment_queue_skips_inactive_recipe_printer_without_job_or_quota(
     assert body["queued"] == []
     assert len(body["skipped"]) == 1
     assert body["skipped"][0]["product_id"] == 101
-    assert "is inactive; choose an active printer" in body["skipped"][0]["reason"]
+    assert body["skipped"][0]["reason"] == (
+        "The recipe's printer Test X1 is inactive. Turn it back on or qualify a new recipe on another printer."
+    )
     assert _job_and_quota_counts(db) == before
 
 
@@ -302,6 +304,29 @@ def test_repeat_of_job_pinned_to_inactive_printer_creates_unpinned_copy_and_repo
         {"id": new_id},
     ).first()
     assert audit is not None
+
+
+def test_repeat_drops_inactive_printer_preference_without_reporting_an_unpin(reprint_client, review_db):
+    client, _, _ = reprint_client
+    review_db.execute(text("UPDATE jobs SET target_type='specific', target_filter=NULL, ams_mapping='[0]' WHERE id=101"))
+    review_db.execute(text("UPDATE printers SET is_active=0 WHERE id=9"))
+    review_db.commit()
+
+    repeated = client.post("/jobs/101/repeat")
+    assert repeated.status_code == 200, repeated.text
+    body = repeated.json()
+    assert body["message"] == "Job cloned successfully"
+    assert "unpinned" not in body and "unpinned_reason" not in body
+
+    from modules.jobs.models import Job
+    copied = review_db.get(Job, body["new_job_id"])
+    assert (copied.printer_id, copied.target_type, copied.target_filter, copied.ams_mapping) == (
+        None, "specific", None, None,
+    )
+    assert review_db.execute(
+        text("SELECT COUNT(*) FROM audit_logs WHERE entity_type='job' AND entity_id=:id AND action='job.repeat_unpinned'"),
+        {"id": copied.id},
+    ).scalar_one() == 0
 
 
 @pytest.mark.parametrize("target_type,target_filter", [
