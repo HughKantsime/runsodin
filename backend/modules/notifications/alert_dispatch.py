@@ -141,7 +141,8 @@ def dispatch_alert(
             if use_claims:
                 claims = claim_recipients(conn, in_app_users, _email_users, _push_users,
                                           alert_type=alert_type, org_id=resource_org_id, printer_id=printer_id,
-                                          job_id=job_id, spool_id=spool_id, title=title, message=message)
+                                          job_id=job_id, spool_id=spool_id, title=title, message=message,
+                                          metadata=metadata)
             if shared_duplicate and not (_email_users or _push_users):
                 return
 

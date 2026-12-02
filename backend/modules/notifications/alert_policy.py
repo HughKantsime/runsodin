@@ -22,6 +22,17 @@ def uses_external_send_claim(alert_type, crossing_key=None):
     return not (is_print_event(alert_type) or has_own_identity(alert_type, crossing_key))
 
 
+def external_claim_spec(alert_type, *, org_id, printer_id, job_id, spool_id, title, message, metadata=None):
+    """Return (identity, window_offset) for per-recipient external send claims."""
+    kind = getattr(alert_type, 'value', alert_type).lower()
+    meta = metadata if isinstance(metadata, dict) else {}
+    if kind in ('queue_skipped', 'queue_failed_start') and job_id:
+        return ['job_reason', kind, org_id, job_id, meta.get('reason')], '-24 hours'
+    if kind == 'maintenance_overdue' and printer_id and meta.get('kind') != 'maintenance_task':
+        return ['printer_maintenance', kind, org_id, printer_id], '-24 hours'
+    return [kind, org_id, printer_id, job_id, spool_id, title, message], '-5 minutes'
+
+
 def uses_active_resource_rule(alert_type, printer_id, spool_id):
     """Which in-app alerts use an unread resource match instead of the daemon's global window."""
     if is_print_event(alert_type) or has_own_identity(alert_type):
