@@ -14,10 +14,11 @@ from sqlalchemy import (
     Column, Integer, String, Float, DateTime, Boolean,
     ForeignKey, Enum as SQLEnum, Text, JSON, event
 )
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
-from core.base import Base, JobStatus, FilamentType, _ENUM_VALUES
+from core.base import DEFAULT_JOB_PRIORITY, Base, JobStatus, FilamentType, _ENUM_VALUES
 
 
 class Job(Base):
@@ -55,7 +56,7 @@ class Job(Base):
 
     # Scheduling
     status = Column(SQLEnum(JobStatus, values_callable=_ENUM_VALUES), default=JobStatus.PENDING)
-    priority = Column(Integer, default=3)  # 1 = highest, 5 = lowest
+    priority = Column(Integer, default=DEFAULT_JOB_PRIORITY)  # 1 = highest, 5 = lowest
 
     # Assignment (filled by scheduler)
     printer_id = Column(Integer, ForeignKey("printers.id", ondelete="SET NULL"), nullable=True)
@@ -127,6 +128,14 @@ class Job(Base):
     # Relationships (string-based to avoid cross-module import)
     model = relationship("Model", back_populates="jobs")
     printer = relationship("Printer", back_populates="jobs")
+
+    @hybrid_property
+    def effective_priority(self):
+        return DEFAULT_JOB_PRIORITY if self.priority is None else self.priority
+
+    @effective_priority.expression
+    def effective_priority(cls):
+        return func.coalesce(cls.priority, DEFAULT_JOB_PRIORITY)
 
     @property
     def colors_list(self) -> List[str]:

@@ -73,6 +73,7 @@ def test_start_next_previews_rack_slots_for_an_unassigned_job(queue, review_db, 
 
 
 def test_scheduler_nulls_and_final_id(queue,review_db):
+    review_db.execute(text('UPDATE jobs SET priority=NULL WHERE id=201'))
     assert advice(review_db,queue)['job_id']==202
     review_db.execute(text('UPDATE jobs SET queue_position=1 WHERE id IN (202,203)'));review_db.commit()
     assert advice(review_db,queue)['job_id']==202

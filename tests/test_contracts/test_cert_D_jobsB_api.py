@@ -152,6 +152,36 @@ def test_named_priority_levels_persist_as_scheduler_ranks(api, label, stored):
     assert str(raw[2]).startswith('2026-10-20 00:00:00')
 
 
+def test_legacy_null_priority_in_queue(api):
+    client, _, db = api
+    db.execute(text("INSERT INTO jobs(id,item_name,status,priority,queue_position,charged_to_org_id) "
+                    "VALUES (901,'First','pending',0,NULL,1), (902,'Second','pending',3,1,1), "
+                    "(903,'Third','pending',NULL,2,1), (904,'Fourth','pending',4,NULL,1)"))
+    db.commit()
+    listed = client.get('/api/jobs', params={'status': 'pending'})
+    assert listed.status_code == 200
+    assert [row['id'] for row in listed.json() if 901 <= row['id'] <= 904] == [901, 902, 903, 904]
+
+
+def test_repeat_observed_job_with_legacy_null_priority(api):
+    from core.observed_jobs import link_ended_print
+    from modules.jobs.models import Job
+    from modules.jobs.repeat import build_repeated_job
+
+    client, actor, db = api
+    print_id = db.execute(text("INSERT INTO print_jobs(printer_id,job_name,status,started_at,ended_at) "
+                               "VALUES(9,'observed.gcode','completed',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) "
+                               "RETURNING id")).scalar_one()
+    job_id = link_ended_print(db.connection(), print_id)
+    db.execute(text("UPDATE jobs SET priority=NULL WHERE id=:id"), {'id': job_id})
+    db.commit()
+    original = db.get(Job, job_id)
+    repeated = client.post(f'/api/jobs/{job_id}/repeat')
+    assert repeated.status_code == 200, repeated.text
+    assert db.get(Job, repeated.json()['new_job_id']).priority == 3
+    assert build_repeated_job(original, actor, None, False).priority == 3
+
+
 def test_numeric_priority_and_due_date_round_trip_and_order_queue(api):
     client, _, db = api
     for name, priority, due in (('Synthetic low', 4, '2026-10-30T00:00:00'), ('Synthetic urgent', 1, '2026-10-13T00:00:00'),

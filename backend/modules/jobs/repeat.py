@@ -32,7 +32,7 @@ def build_repeated_job(original, actor, mapping, held_for_planned_load):
         item_name=original.item_name,
         quantity=original.quantity,
         status="pending",
-        priority=original.priority,
+        priority=original.effective_priority,
         printer_id=original.printer_id,  # Same printer preference (not a pin)
         # Same target (an explicit pin, model or protocol target) as the original.
         target_type=original.target_type,

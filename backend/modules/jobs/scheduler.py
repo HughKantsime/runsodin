@@ -595,7 +595,7 @@ class Scheduler(SchedulerPlanning):
             score -= state.job_count * 5
             
             # Priority bonus (higher priority jobs = lower number = more important)
-            score += (5 - job.priority) * 10
+            score += (5 - job.effective_priority) * 10
             
             candidates.append({
                 "printer_id": printer_id,

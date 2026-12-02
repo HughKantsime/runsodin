@@ -2,6 +2,8 @@
 from collections import defaultdict
 from sqlalchemy import text
 
+from core.base import DEFAULT_JOB_PRIORITY
+
 
 def education_order(rows, education_ids, value=lambda row, key: getattr(row, key)):
     result = list(rows)
@@ -26,8 +28,8 @@ def waiting_rows(conn, printer_id):
         "EXISTS(SELECT 1 FROM education_monitor_claims m WHERE m.job_id=j.id) AS monitor_claim "
         "FROM jobs j JOIN education_submissions s ON s.job_id=j.id "
         "WHERE j.printer_id=:pid AND j.status IN ('pending','scheduled') "
-        "ORDER BY j.priority,(j.queue_position IS NULL),j.queue_position,j.created_at,j.id"
-    ), {'pid': printer_id})]
+        "ORDER BY COALESCE(j.priority, :default_priority),(j.queue_position IS NULL),j.queue_position,j.created_at,j.id"
+    ), {'pid': printer_id, 'default_priority': DEFAULT_JOB_PRIORITY})]
 
 
 def ordered_waiting(conn, printer_id):

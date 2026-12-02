@@ -74,6 +74,15 @@ def test_superadmin_explicit_org_readonly(queued):
     assert error.value.status == 403
 
 
+def test_reorder_uses_displayed_revision_with_null_priority(queued):
+    queued.execute(text('UPDATE jobs SET priority=CASE id WHEN 13 THEN 1 WHEN 41 THEN NULL ELSE 4 END '
+                        'WHERE id IN (13,41,42)'))
+    queued.commit()
+    displayed = group(queued)
+    assert [row['job_id'] for row in displayed['items']] == [13, 41, 42]
+    assert order(queued, [42, 41, 13], rev=displayed['revision'])['job_ids'] == [42, 41, 13]
+
+
 def test_reorder_audit_manual_priority_and_dispatch(queued):
     from modules.printers.dispatch import _get_next_scheduled_job
     before=group(queued)['revision']

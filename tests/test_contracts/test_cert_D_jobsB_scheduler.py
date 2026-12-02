@@ -83,6 +83,36 @@ def as_utc(value):
 
 # ---------------- F04-4.2-01 color-match scoring ----------------
 
+def test_null_priority_scores_and_schedules_like_three(fleet, monkeypatch):
+    from modules.jobs.scheduler import Scheduler
+
+    only_active(fleet, [9])
+    for job_id, priority in ((901, 0), (902, 3), (903, None), (904, 4)):
+        add_job(fleet, job_id, priority=priority)
+
+    scores = {}
+    apply = Scheduler._apply_assignment
+
+    def capture_score(self, job, fit, *args, **kwargs):
+        scores[job.id] = fit['score']
+        return apply(self, job, fit, *args, **kwargs)
+
+    monkeypatch.setattr(Scheduler, '_apply_assignment', capture_score)
+
+    def schedule():
+        result = run(fleet)
+        assert result.success and result.scheduled_count == 4
+        assert [a.job_id for a in result.assignments] == [901, 902, 903, 904]
+        return rows(fleet, scores), scores.copy()
+
+    legacy = schedule()
+    fleet.execute(text("UPDATE jobs SET status='pending', printer_id=NULL, scheduled_start=NULL, "
+                      "scheduled_end=NULL, match_score=NULL WHERE id BETWEEN 901 AND 904"))
+    fleet.execute(text('UPDATE jobs SET priority=3 WHERE id=903'))
+    fleet.commit()
+    assert schedule() == legacy
+
+
 def test_competing_printers_job_goes_to_printer_with_matching_loaded_color(fleet):
     only_active(fleet, [9, 10])
     colors(fleet, {9: 'white', 10: 'red'})
