@@ -47,6 +47,25 @@ def test_released_history_upgrades_twice(tmp_path):
         assert not c.execute('PRAGMA foreign_key_check').fetchall()
 
 
+@both
+def test_unledgered_boot_adopts_retained_history(native_engine):
+    from core.schema import bootstrap_database
+
+    first = bootstrap_database(native_engine)
+    with native_engine.begin() as c:
+        c.exec_driver_sql("INSERT INTO printers(id,name) VALUES(201,'Retired printer')")
+        c.exec_driver_sql("INSERT INTO print_jobs(printer_id,printer_name,started_at) "
+                          "VALUES(201,'Retired printer',CURRENT_TIMESTAMP)")
+        c.exec_driver_sql('DELETE FROM printers WHERE id=201')
+        c.exec_driver_sql('DROP TABLE odin_schema_migrations')
+
+    adopted = bootstrap_database(native_engine)
+    assert MIGRATION in adopted['applied']
+    assert adopted['schema_fingerprint'] == first['schema_fingerprint']
+    with native_engine.connect() as c:
+        assert c.exec_driver_sql('SELECT printer_id,printer_name FROM print_jobs').one() == (201, 'Retired printer')
+
+
 @pytest.fixture
 def farm(native_engine, signed_license, monkeypatch):
     from core import db_compat
