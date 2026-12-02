@@ -1,15 +1,15 @@
 {
   "report_hashes": [
-    "12ae1b0f92fb200cbc2e56751efd378094dca8a8839ef1ee4ca6d7fa6b8dfddb",
-    "29bb20d6ae16f404830b1b71dfe022d005bd57079990628474bd3b6af48ca266",
-    "c6a5f739c402fa8565b72fa362587e26d350a967d81a5fa04f5b20af67277e26"
+    "4555b04375fe86e4b4affa7c6100b33afa8e13d4df4ba99dcd07a8023f03df02",
+    "cb6b450fde94a9e4467104b421d1c0718879675a62b97a3ede79aa8e01e48b70",
+    "f3578ef9c21f27b7e932d63b420256c588ea7079878b9212f69979c6ae293c05"
   ],
   "final": {
     "observations": [
-      "{\"id\": \"00000003000000000000000000000000\", \"observed\": {\"tag\": \"7D1B7F3600000100\", \"uuid\": \"CD723B683D244E6F95885E1F45D43967\", \"type\": \"PLA\", \"sub_brand\": \"PLA Basic\", \"preset\": \"GFA00\", \"color\": \"000000\", \"exists\": true}, \"pending\": false, \"remaining\": 0, \"reported_preset\": {\"tray_info_idx\": \"GFA00\", \"tray_type\": \"PLA\", \"nozzle_temp_min\": \"190\", \"nozzle_temp_max\": \"230\"}}",
-      "{\"id\": \"00000004000000000000000000000000\", \"observed\": {\"tag\": \"C7F5387C00000100\", \"uuid\": \"7B79291898B54C45B57BF942E6106773\", \"type\": \"PLA\", \"sub_brand\": \"PLA Basic\", \"preset\": \"GFA00\", \"color\": \"FFFFFF\", \"exists\": true}, \"pending\": false, \"remaining\": 0, \"reported_preset\": {\"tray_info_idx\": \"GFA00\", \"tray_type\": \"PLA\", \"nozzle_temp_min\": \"190\", \"nozzle_temp_max\": \"230\"}}",
-      "{\"id\": \"00000008000000000000000000000000\", \"observed\": {\"tag\": null, \"uuid\": null, \"type\": \"\", \"sub_brand\": \"\", \"preset\": \"\", \"color\": \"\", \"exists\": false}, \"pending\": false, \"remaining\": null, \"reported_preset\": {\"tray_info_idx\": null, \"tray_type\": \"\", \"nozzle_temp_min\": null, \"nozzle_temp_max\": null}}",
-      "{\"id\": \"00000006000000000000000000000000\", \"observed\": {\"tag\": null, \"uuid\": null, \"type\": \"PLA\", \"sub_brand\": \"\", \"preset\": \"GFA01\", \"color\": \"76D9F4\", \"exists\": true}, \"pending\": false, \"remaining\": null, \"reported_preset\": {\"tray_info_idx\": \"GFA01\", \"tray_type\": \"PLA\", \"nozzle_temp_min\": \"190\", \"nozzle_temp_max\": \"240\"}}"
+      "{\"id\": \"00000003000000000000000000000000\", \"observed\": {\"tag\": \"7D1B7F3600000100\", \"uuid\": \"CD723B683D244E6F95885E1F45D43967\", \"type\": \"PLA\", \"sub_brand\": \"PLA Basic\", \"preset\": \"GFA00\", \"color\": \"000000\", \"exists\": true}, \"pending\": false, \"remaining\": 0, \"reported_preset\": {\"tray_info_idx\": \"GFA00\", \"tray_type\": \"PLA\", \"nozzle_temp_min\": \"190\", \"nozzle_temp_max\": \"230\"}, \"reported_color_hex\": \"000000\"}",
+      "{\"id\": \"00000004000000000000000000000000\", \"observed\": {\"tag\": \"C7F5387C00000100\", \"uuid\": \"7B79291898B54C45B57BF942E6106773\", \"type\": \"PLA\", \"sub_brand\": \"PLA Basic\", \"preset\": \"GFA00\", \"color\": \"FFFFFF\", \"exists\": true}, \"pending\": false, \"remaining\": 0, \"reported_preset\": {\"tray_info_idx\": \"GFA00\", \"tray_type\": \"PLA\", \"nozzle_temp_min\": \"190\", \"nozzle_temp_max\": \"230\"}, \"reported_color_hex\": \"FFFFFF\"}",
+      "{\"id\": \"00000008000000000000000000000000\", \"observed\": {\"tag\": null, \"uuid\": null, \"type\": \"\", \"sub_brand\": \"\", \"preset\": \"\", \"color\": \"\", \"exists\": false}, \"pending\": false, \"remaining\": null, \"reported_preset\": {\"tray_info_idx\": null, \"tray_type\": \"\", \"nozzle_temp_min\": null, \"nozzle_temp_max\": null}, \"reported_color_hex\": null}",
+      "{\"id\": \"00000006000000000000000000000000\", \"observed\": {\"tag\": null, \"uuid\": null, \"type\": \"PLA\", \"sub_brand\": \"\", \"preset\": \"GFA01\", \"color\": \"76D9F4\", \"exists\": true}, \"pending\": false, \"remaining\": null, \"reported_preset\": {\"tray_info_idx\": \"GFA01\", \"tray_type\": \"PLA\", \"nozzle_temp_min\": \"190\", \"nozzle_temp_max\": \"240\"}, \"reported_color_hex\": \"76D9F4\"}"
     ],
     "slots": [
       {

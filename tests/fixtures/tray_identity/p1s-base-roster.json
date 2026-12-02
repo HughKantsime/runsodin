@@ -1,10 +1,10 @@
 {
   "report_hashes": [
-    "3e3a9bc64da5d82a5af43f6d7910ea50f56effbf1f897f5248a41ffaceb9e4d3"
+    "dd78b033d03b1c7797e02f3329511f000b0ace4edb0a5923c91c976633a0ccac"
   ],
   "final": {
     "observations": [
-      "{\"id\": \"00000002000000000000000000000000\", \"observed\": {\"tag\": \"1111111111111111\", \"uuid\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"type\": \"PLA\", \"sub_brand\": \"PLA Matte\", \"preset\": \"\", \"color\": \"9F9F9F\", \"exists\": null}, \"pending\": false, \"remaining\": 95, \"reported_preset\": {\"tray_info_idx\": null, \"tray_type\": \"PLA\", \"nozzle_temp_min\": null, \"nozzle_temp_max\": null}}"
+      "{\"id\": \"00000002000000000000000000000000\", \"observed\": {\"tag\": \"1111111111111111\", \"uuid\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"type\": \"PLA\", \"sub_brand\": \"PLA Matte\", \"preset\": \"\", \"color\": \"9F9F9F\", \"exists\": null}, \"pending\": false, \"remaining\": 95, \"reported_preset\": {\"tray_info_idx\": null, \"tray_type\": \"PLA\", \"nozzle_temp_min\": null, \"nozzle_temp_max\": null}, \"reported_color_hex\": \"9F9F9F\"}"
     ],
     "slots": [
       {
