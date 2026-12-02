@@ -122,6 +122,7 @@ POST027_RAW_TABLES = {
     },
     "python:065-mfa-last-totp-step": {},  # Adds a column to existing users.
     "python:067-printer-offline-alert": {},  # Adds a PostgreSQL enum label.
+    "python:070-printer-delete-history": {},  # Columns on existing raw tables.
     "python:069-alert-send-claims": {},  # The claims table belongs to the shared ORM inventory.
     "python:068-maintenance-intervals": {},  # Adds columns and odometer triggers on existing tables.
     "python:066-maintenance-task-targets": {},  # Adds columns to maintenance_tasks.
@@ -183,7 +184,9 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
     expected_columns["ams_telemetry"] = sorted([*expected_columns["ams_telemetry"], "humidity_percent"])
     expected_columns["users"] = sorted([*expected_columns["users"], "mfa_last_totp_step"])
     expected_columns["spool_usage"] = ["charged_printer_id"]
-    expected_columns["print_jobs"] = sorted([*expected_columns["print_jobs"], "completed_counted_at"])
+    expected_columns["print_archives"] = sorted([*expected_columns["print_archives"], "deleted_printer_name"])
+    expected_columns["print_jobs"] = sorted([*expected_columns["print_jobs"], "completed_counted_at", "printer_name",
+                                              "deleted_printer_id", "deleted_printer_org_id", "deleted_printer_public"])
     assert live_columns == expected_columns
     # Registered migrations add exactly their source-owned functions and triggers.
     import importlib
@@ -223,6 +226,8 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
             added_triggers[table, name] = ddl
             assert triggers[table, name] == (ddl, function, 'public', 'O')
     assert set(functions)-set(accepted['functions']) == set(added_functions)
+    history = importlib.import_module('core.schema.migrations.070_printer_delete_history')
+    accepted['functions'][history.PG_GUARD][0] = history.pg_guards()[history.PG_GUARD]
     assert json.loads(json.dumps({k:v for k,v in functions.items() if k not in added_functions})) == accepted["functions"]
     assert json.loads(json.dumps([[list(k), list(v)] for k, v in sorted(triggers.items()) if k not in added_triggers])) == accepted["triggers"]
     for key,ddl in retained.pg_triggers().items():assert triggers[key] == (ddl,key[1],'public','O')

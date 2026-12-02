@@ -60,6 +60,7 @@ export interface StatsData {
   jobs: { pending: number; scheduled: number; printing: number; completed_today: number };
   models: number;
   spoolman_connected: boolean;
+  fleet_print_totals?: Pick<PrinterStats, 'completed_jobs' | 'did_not_complete_jobs' | 'total_hours'>;
   printer_stats: PrinterStats[];
 }
 

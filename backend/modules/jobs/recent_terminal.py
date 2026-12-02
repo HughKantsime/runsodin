@@ -133,6 +133,15 @@ def project_recent(db,user,org_id=None):
         if row['printer_id'] is not None and _scope(user,'read:printers'):
             candidate=db.execute(text('SELECT name,org_id,shared FROM printers WHERE id=:id'),{'id':row['printer_id']}).mappings().first()
             if candidate and (check_org_access(user,candidate['org_id']) or candidate['shared'] in (True,1)):printer=candidate['name']
+        elif row['printer_id'] is None and _scope(user, 'read:printers'):
+            retired = db.execute(text(
+                'SELECT printer_id,printer_name,deleted_printer_org_id,deleted_printer_public FROM print_jobs '
+                'WHERE scheduled_job_id=:id ORDER BY started_at DESC,id DESC LIMIT 1'
+            ), {'id': row['id']}).mappings().first()
+            if (retired and retired['printer_id'] is None and retired['printer_name']
+                    and (not should_filter_org(user, effective) or retired['deleted_printer_public']
+                         or (effective is not None and retired['deleted_printer_org_id'] == effective))):
+                printer = retired['printer_name'] + ' (deleted)'
         result.append(dict(id=row['id'],item_name=row['item_name'],status=row['status'],actual_end=end.isoformat().replace('+00:00','Z') if end else None,
             duration_seconds=duration,printer_name=printer,model_name=model['name'] if model else None,fail_reason=row['fail_reason'],
             thumbnail_data=thumbnail_data(file.thumbnail_b64) if file else None))

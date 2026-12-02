@@ -247,7 +247,8 @@ for _source_table in ('spools', 'print_jobs'):
 RAW_REQUIRED_COLUMNS['dispatch_recovery_history'] = frozenset('id created_at audit_id actor_id actor_identity owner_org_id charged_org_id printer_id job_id attempt_handle snapshot_handle decision reason_category facts'.split())
 RAW_REQUIRED_TABLES = RAW_REQUIRED_TABLES | frozenset({'dispatch_recovery_global_history', 'print_filament_evidence'})
 RAW_REQUIRED_COLUMNS['spool_usage'] = RAW_REQUIRED_COLUMNS.get('spool_usage', frozenset()) | {'charged_printer_id'}
-RAW_REQUIRED_COLUMNS['print_jobs'] |= {'completed_counted_at'}
+RAW_REQUIRED_COLUMNS['print_archives'] |= {'deleted_printer_name'}
+RAW_REQUIRED_COLUMNS['print_jobs'] |= {'completed_counted_at', 'printer_name', 'deleted_printer_id', 'deleted_printer_org_id', 'deleted_printer_public'}
 RAW_REQUIRED_COLUMNS['print_filament_evidence'] = frozenset('id print_job_id print_birth_nonce kind claim source usage_id spool_id grams used_at reason recorded_at'.split())
 RAW_REQUIRED_COLUMNS['dispatch_recovery_global_history'] = frozenset('id created_at audit_id actor_id actor_identity printer_id job_id attempt_handle snapshot_handle decision reason_category facts'.split())
 RAW_REQUIRED_COLUMNS['terminal_filament_measurements'] = frozenset('observation_id attempt_uid attempt_birth owner_scope owner_key order_uid item_uid allocation_key outcome measurement_basis measured_grams reported_value reconciliation_reason snapshot_json created_at'.split())
@@ -397,6 +398,7 @@ POST027_MIGRATIONS = (
     ("python:067-printer-offline-alert", "core.schema.migrations.067_printer_offline_alert"),
     ("python:068-maintenance-intervals", "core.schema.migrations.068_maintenance_intervals"),
     ("python:069-alert-send-claims", "core.schema.migrations.069_alert_send_claims"),
+    ("python:070-printer-delete-history", "core.schema.migrations.070_printer_delete_history"),
 )
 
 
@@ -663,7 +665,7 @@ def _bootstrap_database_contract(
             applied.append("python:027-power-target-operations")
         if contract is None:
             for migration_id, module_name in POST027_MIGRATIONS:
-                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert", "python:068-maintenance-intervals", "python:069-alert-send-claims"}:
+                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert", "python:068-maintenance-intervals", "python:069-alert-send-claims", "python:070-printer-delete-history"}:
                     continue
                 if apply_python_migration(connection, module_name):
                     applied.append(migration_id)
@@ -704,6 +706,14 @@ def _bootstrap_database_contract(
         for migration_id, module_name in POST027_MIGRATIONS if contract is None else ():
             if migration_id in {"python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert", "python:068-maintenance-intervals", "python:069-alert-send-claims"} and apply_python_migration(connection, module_name):
                 applied.append(migration_id)
+    if contract is None and apply_dedicated_python_migration(engine, "core.schema.migrations.070_printer_delete_history"):
+        applied.append("python:070-printer-delete-history")
+
+    with engine.begin() as connection:
+        if connection.dialect.name == "postgresql":
+            acquire_schema_writer_lock(connection)
+        elif connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
         if _record_orm_baseline(connection):
             applied.append("orm-baseline:1")
         if contract is None:

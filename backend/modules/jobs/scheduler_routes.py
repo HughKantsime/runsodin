@@ -230,7 +230,7 @@ def get_timeline(
         mqtt_params["org"] = org
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- verified safe — see docs/SEMGREP_TRIAGE.md (params bound, f-string interpolates only allowlisted/internal symbols)
     mqtt_jobs_query = text(f"""
-        SELECT pj.*, p.name as printer_name
+        SELECT pj.*
         FROM print_jobs pj
         JOIN printers p ON p.id = pj.printer_id
         WHERE pj.started_at < :end_date

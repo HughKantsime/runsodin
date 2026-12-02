@@ -297,7 +297,7 @@ def next_suggestion(db, printer, *, visible=None, at=None, actor=None, include_p
 
 
 def build_summary(db, attempt_uid):
-    row = db.execute(text('SELECT p.*,s.job_id AS summary_job_id,s.org_id AS summary_org_id,r.name AS printer_name FROM job_summary_outbox s JOIN print_jobs p ON p.economic_uid=s.print_attempt_uid AND p.economic_birth_nonce=s.attempt_birth LEFT JOIN printers r ON r.id=s.printer_id WHERE s.print_attempt_uid=:uid'), {'uid': attempt_uid}).mappings().one()
+    row = db.execute(text('SELECT p.*,s.job_id AS summary_job_id,s.org_id AS summary_org_id,r.name AS live_printer_name FROM job_summary_outbox s JOIN print_jobs p ON p.economic_uid=s.print_attempt_uid AND p.economic_birth_nonce=s.attempt_birth LEFT JOIN printers r ON r.id=p.printer_id WHERE s.print_attempt_uid=:uid'), {'uid': attempt_uid}).mappings().one()
     job_id, owner = row['summary_job_id'], row['summary_org_id'] or 0
     job = db.execute(text('SELECT * FROM jobs WHERE id=:id'), {'id': job_id}).mappings().one()
     receipt_config = db.execute(text("SELECT stable_configuration_key FROM dispatch_attempt_receipts WHERE observed_print_job_id=:id AND stable_key_source IN ('dispatch','backfilled_no_printer_audit')"), {'id': row['id']}).scalar_one_or_none()
@@ -331,7 +331,7 @@ def build_summary(db, attempt_uid):
     from core.printer_maintenance import read_maintenance
     maintenance = read_maintenance(db, row['printer_id']) if printer else None
     maintenance = {k: maintenance[k] for k in ('state', 'note')} if maintenance else None
-    summary = {'maintenance': maintenance, 'version': 1, 'print_attempt_uid': attempt_uid, 'printer_id': row['printer_id'], 'printer': clean(row['printer_name']),
+    summary = {'maintenance': maintenance, 'version': 1, 'print_attempt_uid': attempt_uid, 'printer_id': row['printer_id'], 'printer': clean(row['live_printer_name'] or (row['printer_name'] or 'Printer') + ' (deleted)'),
         'job_id': job_id, 'job_name': clean(job['item_name']), 'actual_print_seconds': duration,
         'recipe_state': 'matched' if recipe else 'Recipe ambiguous' if recipes else 'No qualified recipe',
         'recipe_id': recipe['id'] if recipe else None, 'product': [clean(o['product_name']) for o in recipe['outputs'] if o['kind']=='main'] if recipe else [],

@@ -23,7 +23,9 @@ def canonical_functions(*, _contract=None):
     for table in identity.TABLES:
         functions[table+'_economic_guard']=(identity._pg_body(table),['search_path=pg_catalog, public'],False,'v','u','trigger','','plpgsql',False,False,'f',False,0,100.0,0.0,'-')
     lifetimes=importlib.import_module('core.schema.migrations.022_economic_source_lifetimes')
-    for name,source in lifetimes._pg_functions().items():
+    birth_functions = (importlib.import_module('core.schema.migrations.070_printer_delete_history').pg_guards()
+                       if _contract is None else lifetimes._pg_functions())
+    for name,source in birth_functions.items():
         functions[name]=(source,['search_path=pg_catalog, public'],False,'v','u','trigger','','plpgsql',False,False,'f',False,0,100.0,0.0,'-')
     membership=importlib.import_module('core.timelapse_retirement_membership_validation')
     actor=importlib.import_module('core.audit_actor_schema')

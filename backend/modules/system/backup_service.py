@@ -221,7 +221,8 @@ def validate_database(path: Path) -> dict[str, object]:
                     )
             if any(kind == "view" for kind, _, _, _ in objects):
                 raise BackupValidationError("Backup contains unexpected triggers or views")
-            allowed_triggers = _canonical_sqlite_triggers()
+            allowed_triggers = _canonical_sqlite_triggers(
+                retained_print_history="deleted_printer_public" in all_columns.get("print_jobs", ()))
             for kind, name, table_name, statement in objects:
                 if kind != "trigger":
                     continue

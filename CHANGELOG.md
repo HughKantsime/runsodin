@@ -25,6 +25,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- A printer that has already printed can now be deleted; its print history is kept.
 - Email and push alerts are no longer held back by an old unread in-app alert when in-app alerts are turned off.
 - If one expired browser push subscription cannot be removed, the remaining expired subscriptions are still removed.
 - A browser that received an alert no longer gets it again within five minutes if removing another browser’s expired subscription fails.

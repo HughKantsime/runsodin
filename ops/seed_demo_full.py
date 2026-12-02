@@ -494,13 +494,13 @@ def main(argv=None):
 
         conn.execute("""
             INSERT INTO print_jobs (
-                printer_id, job_id, filename, job_name, started_at, ended_at,
+                printer_id, printer_name, job_id, filename, job_name, started_at, ended_at,
                 status, progress_percent, remaining_minutes,
                 total_layers, current_layer,
                 bed_temp_target, nozzle_temp_target, error_code
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, (SELECT name FROM printers WHERE id=?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
-            pid, f"bambu_{random.randint(10000,99999)}", fname,
+            pid, pid, f"bambu_{random.randint(10000,99999)}", fname,
             fname.replace(".3mf", "").replace("_", " ").title(),
             iso(started), iso(ended) if ended else None,
             pj_status, progress,

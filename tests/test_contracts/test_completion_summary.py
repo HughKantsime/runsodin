@@ -717,3 +717,31 @@ def test_refusal_restores_claim_assignment_even_when_printer_configuration_chang
     monkeypatch.setattr(dispatch,'dispatch_job',refused)
     assert start_next.start(review_db,queue,{'id':3,'role':'admin'},data)['state']=='refused'
     assert review_db.execute(text('SELECT printer_id FROM jobs WHERE id=202')).scalar_one() is None
+
+
+def test_summary_after_printer_deletion_uses_attempt_name(private_attempt, review_db, monkeypatch):
+    from core.job_terminal_observations import claim_terminal
+    physical = private_attempt[3]
+    review_db.execute(text("UPDATE print_jobs SET status='completed',ended_at='2026-10-13 13:00:00' WHERE id=:id"),
+                      {'id': physical})
+    assert claim_terminal(review_db.connection(), physical)
+    pid, uid, name = review_db.execute(text("SELECT printer_id,economic_uid,printer_name FROM print_jobs WHERE id=:id"),
+                                       {'id': physical}).one()
+    from sqlalchemy.exc import IntegrityError
+    with pytest.raises(IntegrityError), review_db.begin_nested():
+        review_db.execute(text('UPDATE print_jobs SET printer_id=NULL WHERE id=:id'), {'id': physical})
+    review_db.execute(text('DELETE FROM printers WHERE id=:id'), {'id': pid})
+    summary = service.build_summary(review_db, uid)
+    assert summary['printer_id'] is None and summary['printer'] == name + ' (deleted)'
+    with pytest.raises(IntegrityError), review_db.begin_nested():
+        review_db.execute(text('UPDATE print_jobs SET printer_id=9 WHERE id=:id'), {'id': physical})
+
+    # A pending physical alert must not reach the replacement printer's audience.
+    from modules.notifications import alert_dispatcher, alert_outbox
+    review_db.execute(text("INSERT INTO printers(id,name) VALUES(:id,'Replacement')"), {'id': pid})
+    pending = review_db.execute(text("SELECT * FROM alert_outbox WHERE alert_kind=:kind"),
+                                {'kind': 'terminal:' + str(physical)}).mappings().one()
+    send = Mock()
+    monkeypatch.setattr(alert_dispatcher, 'stage_alert', send)
+    assert alert_outbox._stage_terminal(review_db, pending, pending['id'], summary=summary) is None
+    send.assert_not_called()

@@ -208,7 +208,8 @@ export interface PrintJob {
   progress_percent: number | null;
   error_code: string | null;
   id: number;
-  printer_id: number;
+  printer_id: number | null;
+  printer_name: string;
   job_id: number | null;
   file_name: string | null;
   status: string;

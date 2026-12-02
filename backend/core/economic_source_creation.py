@@ -96,6 +96,11 @@ def _insert_inside(executor,table,values,owner):
     if not isinstance(values,dict) or set(values)-allowed:raise SourceCreationError('Unsupported fresh source fields')
     if table=='print_jobs' and values.get('status')!='running':raise SourceCreationError('Fresh running attempt required')
     nonce=uuid4().hex
+    if table == 'print_jobs':
+        printer = _one(executor, 'SELECT name FROM printers WHERE id=?', (values.get('printer_id'),))
+        if printer is None:
+            raise SourceCreationError('A current printer is required to record a print')
+        values = {**values, 'printer_name': printer[0]}
     names=list(values)+['economic_birth_nonce']
     row=_one(executor,f"INSERT INTO {table}({','.join(names)}) VALUES({','.join('?' for _ in names)}) RETURNING id",(*values.values(),nonce))
     identifier=row[0]

@@ -33,7 +33,7 @@ _LATE_TRIGGER_MODULES = (
 )
 
 
-def _canonical_sqlite_triggers():
+def _canonical_sqlite_triggers(*, retained_print_history=True):
     from modules.system.backup_service import BackupValidationError
     allowed = {name: ("education_audit_events", definition)
                for name, definition in _ALLOWED_SQLITE_TRIGGERS.items()}
@@ -69,7 +69,8 @@ def _canonical_sqlite_triggers():
             elif suffix.startswith(('037_', '038_', '039_', '040_', '049_', '056_', '061_')):
                 definitions = module.sqlite_triggers()
             elif suffix.startswith('022_'):
-                definitions = module._sqlite_triggers()
+                definitions = (importlib.import_module('core.schema.migrations.070_printer_delete_history').sqlite_guards()
+                               if retained_print_history else module._sqlite_triggers())
             else:
                 module._source()
                 if suffix.startswith('023_'):

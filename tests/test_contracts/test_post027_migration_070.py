@@ -1,0 +1,257 @@
+"""Retiring a printer keeps the print record, its audience and its measurements."""
+import json
+import sqlite3
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import text
+
+from core.dependencies import get_current_user
+from core.registry import registry
+from modules.jobs.routes import presets
+from modules.organizations.services import EducationPolicyService
+from modules.printers import routes_crud
+from modules.reporting.routes import analytics
+from tests.test_contracts.test_cert_D_jobsB_scheduler import specific_client, signed_license
+from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
+from tests.test_contracts.test_education_review_workflow import review_session
+from tests.test_contracts.test_released_database_upgrade import _bootstrap, _load
+
+both = pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+MIGRATION = 'python:070-printer-delete-history'
+
+
+def test_released_history_upgrades_twice(tmp_path):
+    path = tmp_path / 'released.db'
+    _load('odin-v1.9.24-sqlite.sql', path)
+    with sqlite3.connect(path) as c:
+        c.execute("INSERT INTO printers(id,name) VALUES(777,'Old printer')")
+        c.execute("INSERT INTO print_jobs(id,printer_id,started_at) VALUES(987,777,CURRENT_TIMESTAMP)")
+        c.execute("CREATE INDEX custom_history_filename ON print_jobs(filename)")
+        c.execute("CREATE TRIGGER custom_history_guard BEFORE DELETE ON print_jobs BEGIN SELECT RAISE(ABORT,'history'); END")
+        c.execute("UPDATE sqlite_sequence SET seq=2048 WHERE name='print_jobs'")
+    first, second = _bootstrap(path), _bootstrap(path)
+    assert first.returncode == 0, first.stderr
+    assert second.returncode == 0, second.stderr
+    upgraded, repeated = [json.loads(run.stdout.splitlines()[-1]) for run in (first, second)]
+    assert MIGRATION in upgraded['applied'] and repeated['applied'] == []
+    assert repeated['schema_fingerprint'] == upgraded['schema_fingerprint']
+    with sqlite3.connect(path) as c:
+        c.execute('PRAGMA foreign_keys=ON')
+        c.execute('DELETE FROM printers WHERE id=777')
+        assert c.execute('SELECT printer_id, printer_name FROM print_jobs WHERE id=987').fetchone() == (None, 'Old printer')
+        assert c.execute("SELECT seq FROM sqlite_sequence WHERE name='print_jobs'").fetchone() == (2048,)
+        assert c.execute("SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'custom_history_%'").fetchone() == (2,)
+        assert not c.execute('PRAGMA foreign_key_check').fetchall()
+
+
+@pytest.fixture
+def farm(native_engine, signed_license, monkeypatch):
+    from core import db_compat
+    monkeypatch.setattr(db_compat, 'IS_SQLITE', native_engine.dialect.name == 'sqlite')
+    monkeypatch.setattr(db_compat, 'IS_POSTGRES', native_engine.dialect.name == 'postgresql')
+    with review_session(native_engine) as db:
+        monkeypatch.setitem(registry._providers, 'EducationPolicyProvider', EducationPolicyService())
+        client = specific_client(db, signed_license, monkeypatch)
+        for router in (routes_crud.router, presets.router, analytics.router):
+            client.app.include_router(router, prefix='/api/v1')
+        db.execute(text("INSERT INTO printers(id,name,org_id,is_active) VALUES(12,'Workshop',1,TRUE)"))
+        now = datetime.now(timezone.utc)
+        db.execute(text("INSERT INTO print_jobs(id,printer_id,started_at,ended_at,status,filament_used_g) "
+                        "VALUES(101,12,:start,:end,'completed',20),(102,12,:start,:end,'failed',4)"),
+                   {'start': now - timedelta(hours=2), 'end': now})
+        db.execute(text("INSERT INTO printer_profiles(name,slicer,category,raw_content,last_applied_printer_id) "
+                        "VALUES('Retained profile','generic','test','{}',12)"))
+        db.commit()
+        yield db, client
+
+
+def retire(client):
+    result = client.delete('/api/v1/printers/12')
+    assert result.status_code == 204, result.text
+
+
+@both
+def test_delete_retains_history_profile_and_audit(farm):
+    db, client = farm
+    retire(client)
+    assert db.execute(text('SELECT printer_id,printer_name FROM print_jobs ORDER BY id')).all() == [(None, 'Workshop')] * 2
+    assert db.execute(text('SELECT last_applied_printer_id FROM printer_profiles')).one() == (None,)
+    details = db.scalar(text("SELECT details FROM audit_logs WHERE action='printer.deleted'"))
+    assert (json.loads(details) if isinstance(details, str) else details)['history_rows_kept'] == 2
+    db.execute(text("INSERT INTO printers(id,name) VALUES(12,'Replacement')"))
+    db.commit()
+    assert client.get('/api/v1/print-jobs?printer_id=12').json() == []
+    assert db.scalar(text('SELECT COUNT(*) FROM print_jobs WHERE printer_id=12')) == 0
+
+
+@both
+@pytest.mark.parametrize('path', ['print-jobs', 'print-jobs/101', 'print-jobs/unlinked', 'print-jobs/stats'])
+def test_history_readers_retain_names_and_audience(farm, path):
+    db, client = farm
+    retire(client)
+    url = '/api/v1/' + path
+    response = client.get(url)
+    assert response.status_code == 200, response.text
+    rows = response.json()
+    rows = rows if isinstance(rows, list) else [rows]
+    assert rows and all(row['printer_id'] is None and row['printer_name'] == 'Workshop (deleted)' for row in rows)
+    if path.endswith('/stats'):
+        assert (rows[0]['total_jobs'], rows[0]['completed_jobs'], rows[0]['total_hours']) == (2, 1, 4)
+    client.app.dependency_overrides[get_current_user] = lambda: {'id': 5, 'role': 'admin', 'group_id': 2}
+    response = client.get(url)
+    if path.endswith('/101'):
+        assert response.status_code == 404
+    else:
+        assert response.status_code == 200 and response.json() == []
+
+
+@both
+@pytest.mark.parametrize('active', [True, False])
+def test_fleet_metrics_survive_deletion(farm, active):
+    db, client = farm
+    db.execute(text('UPDATE printers SET is_active=:active WHERE id=12'), {'active': active})
+
+    def totals():
+        stats = client.get('/api/v1/stats').json()
+        prints = client.get('/api/v1/print-jobs').json()
+        return (stats['jobs']['completed_today'], stats['fleet_print_totals'],
+                sum(p['filament_used_g'] for p in prints), sum(p['energy_cost'] or 0 for p in prints))
+    db.execute(text("INSERT INTO print_archives(print_job_id,printer_id,energy_kwh,energy_cost) VALUES(101,12,1.5,0.75)"))
+    db.commit()
+    before = totals()
+    assert before[1:] == ({'completed_jobs': 1, 'did_not_complete_jobs': 1, 'total_hours': 4}, 24, 0.75)
+    retire(client)
+    assert totals() == before
+    assert all(p['id'] != 12 for p in client.get('/api/v1/stats').json()['printer_stats'])
+
+
+@both
+def test_education_entitlement_still_blocks_deletion(farm):
+    db, client = farm
+    db.execute(text('INSERT INTO education_cost_center_printers(org_id,cost_center_id,printer_id,state,granted_by) '
+                    "VALUES(1,7,12,'active',3)"))
+    db.commit()
+    assert client.delete('/api/v1/printers/12').status_code == 409
+    assert db.scalar(text('SELECT COUNT(*) FROM print_jobs WHERE printer_id=12')) == 2
+
+
+@both
+def test_archive_views_and_export_keep_printer_name(farm):
+    from modules.archives.routes import archives_crud, projects
+    db, client = farm
+    for router in (archives_crud.router, projects.router):
+        client.app.include_router(router, prefix='/api/v1')
+    db.execute(text("INSERT INTO projects(id,name,org_id) VALUES(41,'Workshop project',1)"))
+    db.execute(text("INSERT INTO print_archives(id,project_id,print_job_id,printer_id,org_id,ownership_state) "
+                    "VALUES(41,41,101,12,1,'known'),(42,41,102,12,1,'known'),(43,41,NULL,12,1,'known')"))
+    db.commit()
+    retire(client)
+    db.execute(text("INSERT INTO printers(id,name) VALUES(12,'Replacement')"))
+    db.commit()
+    for path in ('archives', 'archives/41', 'archives/43', 'archives/compare?a=41&b=42', 'archives/log',
+                 'archives/log/export', 'projects/41'):
+        response = client.get('/api/v1/' + path)
+        assert response.status_code == 200, (path, response.text)
+        assert 'Workshop (deleted)' in response.text and 'Replacement' not in response.text, path
+    assert client.get('/api/v1/archives?printer_id=12').json()['total'] == 0
+
+
+@both
+def test_new_attempt_snapshots_original_name(farm):
+    from core.economic_source_creation import _create_attempt
+    db, client = farm
+    attempt = _create_attempt(db.connection(), {'printer_id': 12, 'status': 'running',
+                                                'started_at': datetime.now(timezone.utc)})
+    assert db.scalar(text('SELECT printer_name FROM print_jobs WHERE id=:id'), {'id': attempt.id}) == 'Workshop'
+    db.execute(text("UPDATE printers SET name='Renamed' WHERE id=12"))
+    db.commit()
+    retire(client)
+    assert client.get(f'/api/v1/print-jobs/{attempt.id}').json()['printer_name'] == 'Workshop (deleted)'
+    assert client.get('/api/v1/stats').json()['jobs']['printing'] == 0
+
+
+@both
+def test_retired_history_keeps_file_name_and_failure_note(farm):
+    from modules.jobs.routes.print_failure import router
+
+    db, client = farm
+    client.app.include_router(router, prefix='/api/v1')
+    db.execute(text("INSERT INTO print_files(id,filename,original_filename,stored_path,org_id) "
+                    "VALUES(41,'opaque.gcode','Gear.gcode','/opaque/gear',1)"))
+    db.execute(text("UPDATE print_jobs SET status='cancelled',filename='opaque.gcode' WHERE id=101"))
+    db.execute(text("INSERT INTO print_archives(id,print_job_id,printer_id,status,org_id,ownership_state) "
+                    "VALUES(41,101,12,'cancelled',1,'known')"))
+    db.commit()
+    path = '/api/v1/print-jobs/101'
+    marked = client.post(path + '/mark-failed', json={'reason': 'first_layer', 'note': 'Plate was loose.'})
+    assert marked.status_code == 200, marked.text
+    original = client.get(path).json()
+    assert original['display_name'] == 'Gear' and original['failure_correction']['note'] == 'Plate was loose.'
+    retire(client)
+    history = client.get(path).json()
+    assert history['display_name'] == original['display_name']
+    assert history['failure_correction'] == original['failure_correction']
+    assert history['failure_correction_allowed'] is False
+
+
+@both
+def test_recovery_can_archive_prints_after_deletion(farm, monkeypatch):
+    from core import db_utils
+    from modules.archives import archive
+    db, client = farm
+    monkeypatch.setattr(db_utils, 'engine', db.get_bind())
+    retire(client)
+    result = archive.recover_missing_archives()
+    assert result['recovered'] == 2 and result['pending_count'] == 0
+    assert db.execute(text('SELECT printer_id,deleted_printer_name FROM print_archives ORDER BY id')).all() == [
+        (None, 'Workshop'), (None, 'Workshop')]
+
+
+@both
+def test_wrong_history_shape_does_not_enter_ledger(native_engine):
+    from core.schema import bootstrap_database
+    from core.schema.migrator import MigrationError
+    bootstrap_database(native_engine)
+    with native_engine.begin() as c:
+        c.execute(text('DELETE FROM odin_schema_migrations WHERE migration_id=:id'), {'id': MIGRATION})
+        c.exec_driver_sql('ALTER TABLE print_jobs DROP COLUMN printer_name')
+        c.exec_driver_sql('ALTER TABLE print_jobs ADD COLUMN printer_name INTEGER')
+    with pytest.raises(MigrationError, match='printer_name'):
+        bootstrap_database(native_engine)
+    with native_engine.connect() as c:
+        assert not c.execute(text('SELECT 1 FROM odin_schema_migrations WHERE migration_id=:id'), {'id': MIGRATION}).first()
+
+
+@both
+def test_upgrade_from_069_preserves_existing_references(native_engine, monkeypatch):
+    from core.schema import bootstrap, bootstrap_database
+    original = bootstrap.apply_dedicated_python_migration
+
+    class Reached070(Exception):
+        pass
+
+    def stop_before_history(engine, module_name):
+        if module_name.endswith('070_printer_delete_history'):
+            raise Reached070
+        return original(engine, module_name)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bootstrap, 'apply_dedicated_python_migration', stop_before_history)
+        with pytest.raises(Reached070):
+            bootstrap_database(native_engine)
+    with native_engine.begin() as c:
+        assert c.exec_driver_sql("SELECT COUNT(*) FROM odin_schema_migrations "
+                                 "WHERE migration_id='python:069-alert-send-claims'").scalar_one() == 1
+        c.exec_driver_sql("INSERT INTO printers(id,name) VALUES(201,'First workshop')")
+        c.exec_driver_sql("INSERT INTO print_jobs(printer_id,started_at,status) VALUES(201,CURRENT_TIMESTAMP,'completed')")
+        c.exec_driver_sql("INSERT INTO printer_profiles(name,slicer,category,raw_content,last_applied_printer_id) "
+                          "VALUES('First profile','test','test','{}',201)")
+    first = bootstrap_database(native_engine)
+    second = bootstrap_database(native_engine)
+    assert MIGRATION in first['applied'] and second['applied'] == []
+    assert first['schema_fingerprint'] == second['schema_fingerprint']
+    with native_engine.begin() as c:
+        c.exec_driver_sql('DELETE FROM printers WHERE id=201')
+        assert c.exec_driver_sql('SELECT printer_id,printer_name FROM print_jobs').one() == (None, 'First workshop')
+        assert c.exec_driver_sql('SELECT last_applied_printer_id FROM printer_profiles').one() == (None,)

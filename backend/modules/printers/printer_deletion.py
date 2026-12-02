@@ -9,7 +9,11 @@ from modules.printers.models import Printer
 
 
 def delete_printer(db, printer_id, current_user):
-    printer = db.query(Printer).filter(Printer.id == printer_id).first()
+    # Take the write lock before reading the name or audience. SQLite SELECT
+    # does not acquire a writer lock, even with SQLAlchemy's with_for_update.
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(text("UPDATE printers SET id=id WHERE id=:id"), {"id": printer_id})
+    printer = db.query(Printer).filter(Printer.id == printer_id).with_for_update().populate_existing().first()
     if not printer:
         raise HTTPException(status_code=404, detail="Printer not found")
     require_org_write(current_user, printer.org_id, "printer")
@@ -56,11 +60,22 @@ def delete_printer(db, printer_id, current_user):
     from core.printer_live_values import cache_key
     db.execute(text("DELETE FROM system_config WHERE key=:key"), {"key": cache_key(printer_id)})
     from modules.system.services import remove_deleted_printer_target
+    # The parent lock also prevents a concurrent PostgreSQL FK insert from
+    # slipping between the audience snapshot and the delete.
+    kept = db.execute(text(
+        "UPDATE print_jobs SET printer_name=COALESCE(printer_name,:name), "
+        "deleted_printer_id=printer_id, deleted_printer_org_id=:org, deleted_printer_public=:public WHERE printer_id=:id"
+    ), {"name": printer_name, "org": printer.org_id, "public": printer.org_id is None or bool(printer.shared),
+        "id": printer_id}).rowcount
+    # Archives also include imported prints with no physical print record.
+    db.execute(text("UPDATE print_archives SET printer_id=NULL, deleted_printer_name=COALESCE("
+                    "(SELECT pj.printer_name FROM print_jobs pj WHERE pj.id=print_archives.print_job_id "
+                    "AND pj.printer_id=:id), :name) WHERE printer_id=:id"), {"id": printer_id, "name": printer_name})
     db.delete(printer)
     db.flush()
     remove_deleted_printer_target(db, printer_id)
     log_audit(db, "printer.deleted", "printer", printer_id,
-              {"name": printer_name, "pinned_job_count": len(pins.marked), "queued_pinned_jobs": live_jobs[:200]})
+              {"name": printer_name, "history_rows_kept": kept, "pinned_job_count": len(pins.marked), "queued_pinned_jobs": live_jobs[:200]})
     db.commit()
     for plan in plans:
         deliver_staged_alert(db, plan)

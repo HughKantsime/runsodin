@@ -67,7 +67,7 @@ from modules.archives.settlement_data import archive_statuses
 from modules.archives.materials import add_materials
 
 
-from modules.archives.archive_queries import build_archive_query as _build_archive_query
+from modules.archives.archive_queries import ARCHIVE_PRINTER_NAME, build_archive_query as _build_archive_query
 
 
 from modules.archives.access import archive_visibility, assert_archive_access
@@ -165,7 +165,7 @@ def list_archives(
 
     rows = db.execute(
         text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- verified safe — see docs/SEMGREP_TRIAGE.md (params bound, f-string interpolates only allowlisted/internal symbols)
-            f"SELECT a.*, p.name AS printer_name, p.nickname AS printer_nickname "
+            f"SELECT a.*, {ARCHIVE_PRINTER_NAME} AS printer_name, p.nickname AS printer_nickname "
             f"FROM print_archives a "
             f"LEFT JOIN printers p ON p.id = a.printer_id "
             f"WHERE {where} "
@@ -195,7 +195,7 @@ def compare_archives(
     """Side-by-side comparison of two archive entries."""
     row_a = db.execute(
         text(
-            "SELECT a.*, p.name AS printer_name, p.nickname AS printer_nickname "
+            f"SELECT a.*, {ARCHIVE_PRINTER_NAME} AS printer_name, p.nickname AS printer_nickname "
             "FROM print_archives a LEFT JOIN printers p ON p.id = a.printer_id "
             "WHERE a.id = :id"
         ),
@@ -203,7 +203,7 @@ def compare_archives(
     ).fetchone()
     row_b = db.execute(
         text(
-            "SELECT a.*, p.name AS printer_name, p.nickname AS printer_nickname "
+            f"SELECT a.*, {ARCHIVE_PRINTER_NAME} AS printer_name, p.nickname AS printer_nickname "
             "FROM print_archives a LEFT JOIN printers p ON p.id = a.printer_id "
             "WHERE a.id = :id"
         ),
@@ -276,7 +276,7 @@ def archive_log(
             f"SELECT a.id, a.org_id, a.consumption_json, a.print_job_id, a.print_name, a.printer_id, a.user_id, a.status, "
             f"a.started_at, a.completed_at, a.actual_duration_seconds, "
             f"a.filament_used_grams, a.cost_estimate, a.tags, a.notes AS recording_note, "
-            f"p.name AS printer_name, p.nickname AS printer_nickname, "
+            f"{ARCHIVE_PRINTER_NAME} AS printer_name, p.nickname AS printer_nickname, "
             f"u.username AS user_name "
             f"FROM print_archives a "
             f"LEFT JOIN printers p ON p.id = a.printer_id "
@@ -335,7 +335,7 @@ def export_archive_log(
         text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- verified safe — see docs/SEMGREP_TRIAGE.md (params bound, f-string interpolates only allowlisted/internal symbols)
             f"SELECT a.id, a.org_id, a.consumption_json, a.print_name, a.status, a.started_at, a.completed_at, "
             f"a.actual_duration_seconds, a.filament_used_grams, a.cost_estimate, "
-            f"a.tags, p.name AS printer_name, u.username AS user_name "
+            f"a.tags, {ARCHIVE_PRINTER_NAME} AS printer_name, u.username AS user_name "
             f"FROM print_archives a "
             f"LEFT JOIN printers p ON p.id = a.printer_id "
             f"LEFT JOIN users u ON u.id = a.user_id "
@@ -387,7 +387,7 @@ def get_archive(
     """Get a single print archive with full detail."""
     row = db.execute(
         text(
-            "SELECT a.*, p.name AS printer_name, p.nickname AS printer_nickname "
+            f"SELECT a.*, {ARCHIVE_PRINTER_NAME} AS printer_name, p.nickname AS printer_nickname "
             "FROM print_archives a "
             "LEFT JOIN printers p ON p.id = a.printer_id "
             "WHERE a.id = :id"

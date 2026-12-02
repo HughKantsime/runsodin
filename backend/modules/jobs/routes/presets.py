@@ -13,6 +13,7 @@ from datetime import datetime as dt, timezone
 import logging
 import json
 
+from core.print_history import PRINTER_NAME, PRINTER_VISIBLE
 from core.print_outcomes import PRINT_FAILED_SQL, PRINT_STOPPED_SQL, PRINT_DID_NOT_COMPLETE_SQL
 from core.db import get_db
 from core.rbac import require_role, get_org_scope, _get_org_filter
@@ -156,14 +157,14 @@ def _print_jobs(db, current_user, *, printer_id=None, status=None, limit=50,
     org = _get_org_filter(current_user, org_id)
     # Build query dynamically
     sql = f"""
-        SELECT {PRINT_JOB_PUBLIC_COLUMNS}, p.name as printer_name,
+        SELECT {PRINT_JOB_PUBLIC_COLUMNS}, {PRINTER_NAME} as printer_name,
                rp.value as restart_record, rq.value as restart_question,
                (SELECT pa.energy_kwh FROM print_archives pa WHERE pa.print_job_id = pj.id
                 AND pa.energy_kwh IS NOT NULL ORDER BY pa.id LIMIT 1) AS energy_kwh,
                (SELECT pa.energy_cost FROM print_archives pa WHERE pa.print_job_id = pj.id
                 AND pa.energy_kwh IS NOT NULL ORDER BY pa.id LIMIT 1) AS energy_cost
         FROM print_jobs pj
-        JOIN printers p ON p.id = pj.printer_id
+        LEFT JOIN printers p ON p.id = pj.printer_id
         LEFT JOIN system_config rp ON rp.key = 'restart_print:' || CAST(pj.id AS TEXT)
         LEFT JOIN system_config rq ON rq.key = 'restart_question:' || CAST(pj.printer_id AS TEXT)
         WHERE 1=1
@@ -171,7 +172,7 @@ def _print_jobs(db, current_user, *, printer_id=None, status=None, limit=50,
     params = {}
 
     if should_filter_org(current_user, org):
-        sql += " AND (p.org_id = :org OR p.org_id IS NULL OR p.shared IS TRUE)"
+        sql += " AND " + PRINTER_VISIBLE
         params["org"] = org
     if printer_id is not None:
         sql += " AND pj.printer_id = :printer_id"
@@ -259,7 +260,7 @@ def get_print_job_stats(db: Session = Depends(get_db), current_user: dict = Depe
     org_filter = ""
     params = {}
     if should_filter_org(current_user, org):
-        org_filter = "WHERE (p.org_id = :org OR p.org_id IS NULL OR p.shared IS TRUE)"
+        org_filter = "WHERE " + PRINTER_VISIBLE
         params["org"] = org
     duration_hours = (
         "EXTRACT(EPOCH FROM (pj.ended_at - pj.started_at)) / 3600.0"
@@ -270,7 +271,7 @@ def get_print_job_stats(db: Session = Depends(get_db), current_user: dict = Depe
     query = text(f"""
         SELECT
             p.id as printer_id,
-            p.name as printer_name,
+            {PRINTER_NAME} as printer_name,
             COUNT(*) as total_jobs,
             SUM(CASE WHEN pj.status = 'completed' THEN 1 ELSE 0 END) as completed_jobs,
             SUM(CASE WHEN {PRINT_FAILED_SQL.format(prefix='pj.')} THEN 1 ELSE 0 END) as failed_jobs,
@@ -283,9 +284,9 @@ def get_print_job_stats(db: Session = Depends(get_db), current_user: dict = Depe
                 ELSE 0 END
             ), 2) as total_hours
         FROM print_jobs pj
-        JOIN printers p ON p.id = pj.printer_id
+        LEFT JOIN printers p ON p.id = pj.printer_id
         {org_filter}
-        GROUP BY p.id
+        GROUP BY p.id, {PRINTER_NAME}
         ORDER BY total_hours DESC
     """)
     result = db.execute(query, params).fetchall()
@@ -297,15 +298,15 @@ def get_unlinked_print_jobs(printer_id: int = None, db: Session = Depends(get_db
     """Get recent print jobs not linked to scheduled jobs."""
     org = get_org_scope(current_user)
     sql = f"""
-        SELECT {PRINT_JOB_PUBLIC_COLUMNS}, p.name as printer_name
+        SELECT {PRINT_JOB_PUBLIC_COLUMNS}, {PRINTER_NAME} as printer_name
         FROM print_jobs pj
-        JOIN printers p ON p.id = pj.printer_id
+        LEFT JOIN printers p ON p.id = pj.printer_id
         WHERE pj.scheduled_job_id IS NULL
     """
     params = {}
 
     if should_filter_org(current_user, org):
-        sql += " AND (p.org_id = :org OR p.org_id IS NULL OR p.shared IS TRUE)"
+        sql += " AND " + PRINTER_VISIBLE
         params["org"] = org
     if printer_id:
         sql += " AND pj.printer_id = :printer_id"

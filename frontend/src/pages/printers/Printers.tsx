@@ -452,7 +452,7 @@ export default function Printers() {
         onConfirm={() => { deletePrinter.mutate(deleteConfirmId); setDeleteConfirmId(null) }}
         onCancel={() => setDeleteConfirmId(null)}
         title="Delete Printer"
-        message="Permanently delete this printer? This cannot be undone."
+        message="Permanently delete this printer? Its print history will be kept."
         confirmText="Delete"
         confirmVariant="danger"
       />

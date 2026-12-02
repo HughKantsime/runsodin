@@ -52,7 +52,7 @@ _QUERIES = {
             (SELECT MIN(pf.id) FROM print_files pf WHERE pf.job_id=j.id HAVING COUNT(*)=1),
             (SELECT MIN(pf.id) FROM print_files pf
              WHERE (pf.filename=p.filename OR pf.filename=p.job_name OR pf.original_filename=p.filename OR pf.original_filename=p.job_name)
-             AND (pf.org_id=printer.org_id OR pf.org_id IS NULL) HAVING COUNT(*)=1))
+             AND (pf.org_id=COALESCE(printer.org_id,p.deleted_printer_org_id) OR pf.org_id IS NULL) HAVING COUNT(*)=1))
         LEFT JOIN models m ON m.id=COALESCE(j.model_id,f.model_id) WHERE p.id IN :ids""",
     'archive': """SELECT a.id,a.print_name AS raw_name,m.name AS model_name,
         m.org_id AS model_org,f.original_filename,f.org_id AS file_org
