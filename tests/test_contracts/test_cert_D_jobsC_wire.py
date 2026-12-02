@@ -237,7 +237,8 @@ def test_scheduler_honours_reordered_pending_queue(wire_client):
     assert starts[202] is not None and starts[201] is not None and str(starts[202]) < str(starts[201])
 
 
-def test_queue_order_is_priority_then_position_nulls_last_then_age(wire_client, monkeypatch):
+@pytest.mark.parametrize('unplaced_priority', [3, None], ids=['priority-3', 'priority-null'])
+def test_queue_order_is_priority_then_position_nulls_last_then_age(wire_client, monkeypatch, unplaced_priority):
     """GET /jobs, the scheduler and dispatch share one order on SQLite (PostgreSQL in the native probe)."""
     import core.db
     from modules.printers.dispatch import _get_next_scheduled_job
@@ -247,7 +248,7 @@ def test_queue_order_is_priority_then_position_nulls_last_then_age(wire_client, 
                     "VALUES(207,'CertC urgent late','pending',1,1,0,1,'2026-10-02 00:00:00')"))
     db.commit()
     ok(client.patch('/jobs/reorder', json={'job_ids': [207, 202]}))  # positions only set for 207 and 202
-    db.execute(text('UPDATE jobs SET priority=NULL, queue_position=NULL WHERE id=201')); db.commit()
+    db.execute(text('UPDATE jobs SET priority=:p, queue_position=NULL WHERE id=201'), {'p': unplaced_priority}); db.commit()
     listed = [j['id'] for j in ok(client.get('/jobs', params={'status': 'pending'}))]
     # 207 (P1) beats every P3 job; among P3 the placed 202 precedes unplaced 201 despite 201 being older.
     assert listed == [207, 202, 201], listed
@@ -259,6 +260,34 @@ def test_queue_order_is_priority_then_position_nulls_last_then_age(wire_client, 
     assert _get_next_scheduled_job(9)['id'] == 201          # lower position first within the priority
     db.execute(text('UPDATE jobs SET priority=1 WHERE id=202')); db.commit()
     assert _get_next_scheduled_job(9)['id'] == 202          # priority beats position
+
+
+@pytest.mark.parametrize('module_path', [
+    'modules.printers.dispatch_loading',
+    'modules.printers.dispatch_records',
+], ids=['dispatch_loading', 'dispatch_records'])
+def test_dispatch_selectors_order_priority_one_null_and_three(wire_client, monkeypatch, module_path):
+    """Both dispatch selectors treat NULL priority as 3 (1 before NULL and 3; NULL ties with 3 by position)."""
+    import importlib
+    import core.db
+    selector = importlib.import_module(module_path)._get_next_scheduled_job
+    _, _, db = wire_client
+    db.execute(text("UPDATE jobs SET status='completed' WHERE status='scheduled' AND id NOT IN (201,202,203)"))
+    db.execute(text("UPDATE jobs SET status='scheduled', printer_id=9, priority=NULL, queue_position=1 WHERE id=201"))
+    db.execute(text("UPDATE jobs SET status='scheduled', printer_id=9, priority=3, queue_position=2 WHERE id=202"))
+    db.execute(text("UPDATE jobs SET status='scheduled', printer_id=9, priority=1, queue_position=9 WHERE id=203"))
+    db.commit()
+    monkeypatch.setattr(core.db, 'engine', db.get_bind())
+    # Priority 1 beats NULL (even with a worse queue_position) and explicit 3.
+    assert selector(9)['id'] == 203
+    # Once priority 1 is gone, NULL (pos 1) beats explicit 3 (pos 2).
+    db.execute(text("UPDATE jobs SET status='completed' WHERE id=203")); db.commit()
+    assert selector(9)['id'] == 201
+    # And explicit 3 with a lower position beats NULL (NULL does not outrank 3).
+    db.execute(text("UPDATE jobs SET queue_position=0 WHERE id=202"))
+    db.execute(text("UPDATE jobs SET queue_position=5 WHERE id=201"))
+    db.commit()
+    assert selector(9)['id'] == 202
 
 
 @pytest.mark.parametrize('route', ['complete', 'fail', 'cancel'])

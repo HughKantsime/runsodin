@@ -483,6 +483,178 @@ def test_moving_a_job_with_a_deleted_pin_repins_it_to_the_chosen_printer(fleet, 
     assert _pin(fleet, 915) == 11
 
 
+def _move_snapshot(db, job_id):
+    db.expire_all()
+    return tuple(db.execute(text(
+        'SELECT status,printer_id,scheduled_start,scheduled_end,target_type,target_filter FROM jobs WHERE id=:id'
+    ), {'id': job_id}).one())
+
+
+@pytest.mark.parametrize('same_printer', [False, True], ids=['other-printer', 'same-printer'])
+def test_move_job_refuses_inactive_destination_and_leaves_job_unchanged(fleet, signed_license, monkeypatch, same_printer):
+    client = _pin_client(fleet, signed_license, monkeypatch)
+    initial_printer = 11 if same_printer else 9
+    add_job(fleet, 920, status='scheduled', printer=initial_printer, start=START,
+            target_type='specific', target_filter=str(initial_printer))
+    fleet.execute(text('UPDATE printers SET is_active=0 WHERE id=11'))
+    fleet.commit()
+    before = _move_snapshot(fleet, 920)
+    response = client.patch('/api/v1/jobs/920/move', json={'printer_id': 11, 'scheduled_start': '2026-10-20T12:00:00'})
+    assert response.status_code == 409, response.text
+    assert response.json()['detail'] == 'Printer X1C-11 is inactive; choose an active printer'
+    assert _move_snapshot(fleet, 920) == before
+
+
+def test_move_job_returns_404_for_inactive_printer_actor_cannot_operate(fleet, signed_license, monkeypatch):
+    client = _pin_client(fleet, signed_license, monkeypatch)
+    fleet.execute(text(
+        "INSERT INTO printers(id,name,model,machine_type,is_active,api_type,org_id,shared) "
+        "VALUES (13,'Foreign-13','Bambu Lab X1C','X1C',0,'bambu',2,0)"
+    ))
+    add_job(fleet, 921, status='scheduled', printer=9, start=START)
+    before = _move_snapshot(fleet, 921)
+    response = client.patch('/api/v1/jobs/921/move', json={'printer_id': 13, 'scheduled_start': '2026-10-20T12:00:00'})
+    assert response.status_code == 404, response.text
+    assert response.json()['detail'] == 'Printer not found'
+    assert _move_snapshot(fleet, 921) == before
+
+
+@pytest.mark.parametrize('same_printer', [False, True], ids=['other-printer', 'same-printer'])
+def test_move_job_refuses_wrong_model_destination(fleet, signed_license, monkeypatch, same_printer):
+    client = _pin_client(fleet, signed_license, monkeypatch)
+    add_job(fleet, 922, status='scheduled', printer=9 if same_printer else 11, start=START,
+            target_type='model', target_filter='X1C')
+    before = _move_snapshot(fleet, 922)
+    response = client.patch('/api/v1/jobs/922/move', json={'printer_id': 9, 'scheduled_start': '2026-10-20T12:00:00'})
+    assert response.status_code == 409, response.text
+    assert response.json()['detail'] == "This job is limited to X1C; change the job's printer target first"
+    assert _move_snapshot(fleet, 922) == before
+
+
+@pytest.mark.parametrize('target_filter', ['X1C', 'Bambu Lab X1 Carbon', 'BL-P001'])
+def test_move_job_accepts_matching_model_under_scheduler_spellings(fleet, signed_license, monkeypatch, target_filter):
+    client = _pin_client(fleet, signed_license, monkeypatch)
+    add_job(fleet, 923, target_type='model', target_filter=target_filter)
+    response = client.patch('/api/v1/jobs/923/move', json={'printer_id': 11, 'scheduled_start': '2026-10-20T12:00:00'})
+    assert response.status_code == 200, response.text
+    status, printer_id, _, _, tt, tf = _move_snapshot(fleet, 923)
+    assert (status, printer_id, tt, tf) == ('scheduled', 11, 'model', target_filter)
+
+
+@pytest.mark.parametrize('same_printer', [False, True], ids=['other-printer', 'same-printer'])
+def test_move_job_refuses_wrong_protocol_destination(fleet, signed_license, monkeypatch, same_printer):
+    client = _pin_client(fleet, signed_license, monkeypatch)
+    add_job(fleet, 924, status='scheduled', printer=9 if same_printer else 12, start=START,
+            target_type='protocol', target_filter='moonraker')
+    before = _move_snapshot(fleet, 924)
+    response = client.patch('/api/v1/jobs/924/move', json={'printer_id': 9, 'scheduled_start': '2026-10-20T12:00:00'})
+    assert response.status_code == 409, response.text
+    assert response.json()['detail'] == "This job is limited to moonraker; change the job's printer target first"
+    assert _move_snapshot(fleet, 924) == before
+
+
+@pytest.mark.parametrize('target_filter', ['moonraker', '  mOoNrAkEr '])
+def test_move_job_accepts_matching_protocol_destination(fleet, signed_license, monkeypatch, target_filter):
+    client = _pin_client(fleet, signed_license, monkeypatch)
+    fleet.execute(text("UPDATE printers SET api_type=' Moonraker ' WHERE id=12"))
+    add_job(fleet, 925, target_type='protocol', target_filter=target_filter)
+    response = client.patch('/api/v1/jobs/925/move', json={'printer_id': 12, 'scheduled_start': '2026-10-20T12:00:00'})
+    assert response.status_code == 200, response.text
+    status, printer_id, _, _, tt, tf = _move_snapshot(fleet, 925)
+    assert (status, printer_id, tt, tf) == ('scheduled', 12, 'protocol', target_filter)
+
+
+def test_move_job_unfiltered_and_pinned_behaviour_unchanged(fleet, signed_license, monkeypatch):
+    client = _pin_client(fleet, signed_license, monkeypatch)
+    add_job(fleet, 926, target_type='specific', target_filter=None)
+    moved_free = client.patch('/api/v1/jobs/926/move', json={'printer_id': 12, 'scheduled_start': '2026-10-20T12:00:00'})
+    assert moved_free.status_code == 200, moved_free.text
+    assert rows(fleet, [926])[926][:2] == ('scheduled', 12) and _pin(fleet, 926) is None
+
+    add_job(fleet, 927, target_type='specific', target_filter='9')
+    moved_pinned = client.patch('/api/v1/jobs/927/move', json={'printer_id': 11, 'scheduled_start': '2026-10-20T14:00:00'})
+    assert moved_pinned.status_code == 200, moved_pinned.text
+    assert rows(fleet, [927])[927][:2] == ('scheduled', 11) and _pin(fleet, 927) == 11
+
+
+@pytest.mark.parametrize('target_type,target_filter,expected_ids', [
+    ('specific', None, [9, 11, 12, 15]),
+    ('specific', '12', [9, 11, 12, 15]),
+    ('model', 'Bambu Lab X1 Carbon', [11, 15]),
+    ('protocol', 'bambu', [9, 11, 15]),
+    ('protocol', 'moonraker', [12]),
+])
+def test_move_form_list_and_move_job_agree_across_mixed_fleet(
+    fleet, signed_license, monkeypatch, target_type, target_filter, expected_ids
+):
+    client = _pin_client(fleet, signed_license, monkeypatch)
+    fleet.execute(text('UPDATE printers SET is_active=0 WHERE id=10'))
+    fleet.execute(text(
+        "INSERT INTO printers(id,name,model,machine_type,is_active,api_type,org_id,shared) VALUES "
+        "(13,'X1C-inactive','Bambu Lab X1C','X1C',0,'bambu',1,0),"
+        "(14,'X1C-foreign-private','Bambu Lab X1C','X1C',1,'bambu',2,0),"
+        "(15,'X1C-foreign-shared','Bambu Lab X1C','X1C',1,'bambu',2,1)"
+    ))
+    fleet.commit()
+    fleet_ids = [9, 10, 11, 12, 13, 14, 15]
+    for offset, printer_id in enumerate(fleet_ids):
+        job_id = 940 + offset
+        add_job(fleet, job_id, target_type=target_type, target_filter=target_filter)
+        detail = client.get(f'/api/v1/jobs/{job_id}')
+        assert detail.status_code == 200, detail.text
+        offered = detail.json()['move_printer_ids']
+        assert offered == expected_ids
+        slot = (datetime(2026, 10, 21, 8, tzinfo=timezone.utc) + timedelta(hours=offset * 2)).replace(tzinfo=None).isoformat()
+        response = client.patch(f'/api/v1/jobs/{job_id}/move', json={'printer_id': printer_id, 'scheduled_start': slot})
+        if printer_id in offered:
+            assert response.status_code == 200, f'printer {printer_id}: {response.text}'
+        else:
+            assert response.status_code == (404 if printer_id == 14 else 409), f'printer {printer_id}: {response.text}'
+
+
+def test_expired_operator_moved_unpinned_slot_resets_to_pending_without_printer(fleet, signed_license, monkeypatch):
+    from modules.jobs.scheduler import Scheduler
+    client = _pin_client(fleet, signed_license, monkeypatch)
+    job = client.post('/api/v1/jobs', json={'item_name': 'Synthetic unpinned moved', 'duration_hours': 1}).json()['id']
+    expired = (START - timedelta(hours=3)).replace(tzinfo=None).isoformat()
+    moved = client.patch(f'/api/v1/jobs/{job}/move', json={'printer_id': 11, 'scheduled_start': expired})
+    assert moved.status_code == 200, moved.text
+    assert rows(fleet, [job])[job][:2] == ('scheduled', 11) and _pin(fleet, job) is None
+    assert Scheduler()._cleanup_stale_schedules(fleet) == 1
+    fleet.commit()
+    fleet.expire_all()
+    row = tuple(fleet.execute(text(
+        'SELECT status,printer_id,scheduled_start,scheduled_end,match_score FROM jobs WHERE id=:id'
+    ), {'id': job}).one())
+    assert row == ('pending', None, None, None, None) and _pin(fleet, job) is None
+
+
+def test_expired_operator_moved_pinned_slot_keeps_pin_and_reschedules_only_there(fleet, signed_license, monkeypatch):
+    from modules.jobs.scheduler import Scheduler
+    client = _pin_client(fleet, signed_license, monkeypatch)
+    job = client.post('/api/v1/jobs', json={
+        'item_name': 'Synthetic pinned moved', 'duration_hours': 1, 'printer_id': 12, 'colors_required': 'red'
+    }).json()['id']
+    expired = (START - timedelta(hours=3)).replace(tzinfo=None).isoformat()
+    moved = client.patch(f'/api/v1/jobs/{job}/move', json={'printer_id': 11, 'scheduled_start': expired})
+    assert moved.status_code == 200, moved.text
+    assert rows(fleet, [job])[job][:2] == ('scheduled', 11) and _pin(fleet, job) == 11
+    assert Scheduler()._cleanup_stale_schedules(fleet) == 1
+    fleet.commit()
+    fleet.expire_all()
+    row = tuple(fleet.execute(text(
+        'SELECT status,printer_id,scheduled_start,scheduled_end,match_score FROM jobs WHERE id=:id'
+    ), {'id': job}).one())
+    assert row == ('pending', None, None, None, None) and _pin(fleet, job) == 11
+    # Even when another printer has the exact color loaded, the next scheduler run places it only on printer 11.
+    colors(fleet, {9: 'red', 10: 'red', 11: 'white', 12: 'red'})
+    result = run(fleet)
+    assert result.scheduled_count == 1
+    status, printer_id, scheduled_start, _ = rows(fleet, [job])[job]
+    assert (status, printer_id) == ('scheduled', 11) and as_utc(scheduled_start) >= START
+    assert _pin(fleet, job) == 11
+
+
 @pytest.mark.parametrize('fail_hint', [False, True], ids=['hint-read', 'hint-rollback'])
 def test_job_list_reads_printers_once_for_pin_issues(fleet, signed_license, monkeypatch, fail_hint):
     from sqlalchemy import event

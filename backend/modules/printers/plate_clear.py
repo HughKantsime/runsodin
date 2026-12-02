@@ -38,14 +38,16 @@ def select_plate_clear(db, printer_ids):
     Select before applying reader visibility: hiding the first waiting job must
     never make the control advertise a different job or promise nothing starts.
     """
+    from core.base import DEFAULT_JOB_PRIORITY
+
     ids = list(printer_ids)
     if not ids:
         return {}, {}, set()
     waiting = {}
     for row in db.execute(text(
             "SELECT id,printer_id FROM jobs WHERE printer_id IN :ids AND CAST(status AS TEXT)='waiting_plate_clear' "
-            "ORDER BY priority ASC, (queue_position IS NULL) ASC, queue_position ASC, created_at ASC, id ASC")
-            .bindparams(bindparam("ids", expanding=True)), {"ids": ids}):
+            "ORDER BY COALESCE(priority, :default_priority) ASC, (queue_position IS NULL) ASC, queue_position ASC, created_at ASC, id ASC")
+            .bindparams(bindparam("ids", expanding=True)), {"ids": ids, "default_priority": DEFAULT_JOB_PRIORITY}):
         waiting.setdefault(row.printer_id, row.id)
     busy = set(db.execute(text(
         "SELECT printer_id FROM jobs WHERE printer_id IN :ids AND status IN ('printing','paused') "

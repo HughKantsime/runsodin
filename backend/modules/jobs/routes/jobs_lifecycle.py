@@ -562,10 +562,14 @@ def move_job(
     if job.status not in (JobStatus.PENDING, JobStatus.SCHEDULED):
         raise HTTPException(409, 'Only pending or scheduled jobs can be moved; reset terminal work explicitly')
 
-    from modules.jobs.pinning import can_operate_move_printer
+    from modules.jobs.pinning import can_operate_move_printer, move_destination_refusal
     printer = db.query(Printer).filter(Printer.id == request.printer_id).first()
     if not can_operate_move_printer(current_user, printer):
         raise HTTPException(status_code=404, detail="Printer not found")
+
+    refusal = move_destination_refusal(job, printer)
+    if refusal is not None:
+        raise HTTPException(status_code=409, detail=refusal)
 
     # Calculate end time based on job duration
     duration_hours = job.effective_duration

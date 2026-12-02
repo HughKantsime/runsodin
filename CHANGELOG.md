@@ -25,6 +25,8 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- A job can no longer be moved onto an inactive printer, or onto a printer outside the job's model or protocol limit.
+- Plate cleared releases the same waiting job on SQLite and PostgreSQL when a job has no priority.
 - A job without a priority no longer stops scheduling for the whole queue.
 - Email and push alerts no longer repeat within five minutes for people who turned in-app alerts off.
 - The upload page lists every accepted file type.
