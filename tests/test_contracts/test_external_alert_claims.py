@@ -83,19 +83,45 @@ def test_channel_and_message_have_separate_claims(review_db, deliveries, first, 
 
 
 @pytest.mark.parametrize('first,second', [('daemon', 'api'), ('api', 'daemon')])
-def test_org_spool_only_claim_shared_across_dispatchers(review_db, deliveries, org_spool_id, first, second):
+@pytest.mark.parametrize('resource', ['spool', 'job'])
+def test_org_resource_only_claim_shared_across_dispatchers(review_db, deliveries, org_spool_id, first, second, resource):
     db = review_db
-    prefs(db, 1, 'spool_low', in_app=False, email=True, push=True)
+    kind, job_id, spool_id = ('spool_low', None, org_spool_id) if resource == 'spool' else ('job_approved', 13, None)
+    prefs(db, 1, kind, in_app=False, email=True, push=True)
     for path in (first, second):
-        send(path, db, 'spool_low', spool_id=org_spool_id)
+        send(path, db, kind, job_id=job_id, spool_id=spool_id)
     assert [mock.call_count for mock in deliveries] == [1, 1]
     recipient_arg = 1 if first == 'api' else 0
     assert all(mock.call_args.args[recipient_arg] == 1 for mock in deliveries)
-    identity = ['spool_low', 1, None, None, org_spool_id, 'Same title', 'First message']
+    identity = [kind, 1, None, job_id, spool_id, 'Same title', 'First message']
     key = hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
     assert db.execute(text('SELECT user_id,channel,alert_key FROM alert_send_claims ORDER BY channel')).all() == [
         (1, 'email', key), (1, 'push', key)]
     assert db.scalar(text('SELECT count(*) FROM alerts')) == 0
+
+
+@pytest.mark.parametrize('path', ['api', 'daemon'])
+@pytest.mark.parametrize('kind', ['spool_low', 'printer_error'])
+@pytest.mark.parametrize('in_app', [False, True])
+def test_old_unread_resource_alert_after_preference_change(review_db, deliveries, org_spool_id, path, kind, in_app):
+    db = review_db
+    db.execute(text('UPDATE users SET is_active=FALSE WHERE id<>1'))
+    prefs(db, 1, kind, in_app=True)
+    resource = {'spool_id': org_spool_id} if kind == 'spool_low' else {'printer_id': 9}
+    send(path, db, kind, **resource)
+    db.execute(text(f"UPDATE alerts SET created_at={sql.now_offset('-1 hour')}"))
+    prefs(db, 1, kind, in_app=in_app, email=True, push=True)
+    send(path, db, kind, **resource)
+    send(path, db, kind, **resource)
+    expected = 0 if in_app else 1
+    assert [m.call_count for m in deliveries] == [expected, expected]
+    assert db.scalars(text('SELECT channel FROM alert_send_claims ORDER BY channel')).all() == (
+        [] if in_app else ['email', 'push'])
+    db.execute(text(f"UPDATE alert_send_claims SET claimed_at={sql.now_offset('-6 minutes')}"))
+    db.commit()
+    send(path, db, kind, **resource)
+    assert [m.call_count for m in deliveries] == [2 * expected, 2 * expected]
+    assert db.execute(text('SELECT user_id,is_read,is_dismissed FROM alerts')).all() == [(1, False, False)]
 
 
 def test_entirely_deduplicated_api_plan_claims_nothing(review_db, deliveries):
@@ -395,6 +421,35 @@ def test_one_accepted_push_prevents_resend_to_that_device(transport_db, monkeypa
     send(path, db)
     assert transport.call_count == 2
     assert db.scalar(text('SELECT count(*) FROM alert_send_claims')) == 1
+
+
+@pytest.mark.parametrize('path,failure', [('daemon', 'delete'), ('api', 'flush'), ('api', 'mark_deleted')])
+def test_accepted_push_survives_expired_subscription_cleanup(transport_db, monkeypatch, caplog, path, failure):
+    import pywebpush
+    from requests import Response
+    from sqlalchemy.orm import Session
+    from modules.notifications import vapid
+    db = transport_db
+    db.execute(text("INSERT INTO push_subscriptions(user_id,endpoint,p256dh_key,auth_key) VALUES "
+                    "(1,'https://example.test/one','test','test'),(1,'https://example.test/two','test','test')"))
+    if failure == 'mark_deleted':
+        monkeypatch.setattr(Session, 'delete', Mock(side_effect=RuntimeError('cleanup refused')))
+    else:
+        db.execute(text("CREATE TRIGGER refuse_cleanup BEFORE DELETE ON push_subscriptions "
+                        "BEGIN SELECT RAISE(ABORT, 'cleanup refused'); END"))
+    prefs(db, 1, 'bed_cooled', in_app=False, push=True)
+    monkeypatch.setattr(vapid, 'env_override', lambda: {'private_key': 'fixture'})
+    response = Response()
+    response.status_code = 410
+    transport = Mock(side_effect=[None, pywebpush.WebPushException('expired', response=response)])
+    monkeypatch.setattr(pywebpush, 'webpush', transport)
+    send(path, db)
+    send(path, db)
+    assert transport.call_count == 2
+    assert db.scalar(text("SELECT count(*) FROM alert_send_claims WHERE user_id=1 AND channel='push'")) == 1
+    assert db.scalar(text('SELECT count(*) FROM push_subscriptions')) == 2
+    assert 'cleanup' in caplog.text.lower()
+
 
 @pytest.mark.parametrize('path', ['api', 'daemon'])
 @pytest.mark.parametrize('in_app', [False, True])

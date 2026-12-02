@@ -24,6 +24,8 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Email and push alerts are no longer held back by an old unread in-app alert when in-app alerts are turned off.
+- A browser that received an alert no longer gets it again within five minutes if removing another browser’s expired subscription fails.
 - A job without a priority no longer stops scheduling for the whole queue.
 - Email and push alerts no longer repeat within five minutes for people who turned in-app alerts off.
 - The upload page lists every accepted file type.

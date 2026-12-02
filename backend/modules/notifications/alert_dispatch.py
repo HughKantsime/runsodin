@@ -107,20 +107,19 @@ def dispatch_alert(
             pref_rows = preferences_for(conn, alert_type)
             default_in_app = not pref_rows or target_users is not None
             pref_rows = [r for r in pref_rows if r.user_id in eligible_users]
-            # Deduplicate per user before selecting ANY external recipients.
             configured = {r.user_id for r in pref_rows}
             candidates = eligible_users if default_in_app else configured
-            deduped = {uid for uid in candidates if alert_policy.active_resource_duplicate(
+            in_app_users = [r.user_id for r in pref_rows if r.in_app]
+            if default_in_app:
+                in_app_users.extend(sorted(candidates - configured))
+            deduped = {uid for uid in in_app_users if alert_policy.active_resource_duplicate(
                 conn, uid, alert_type, printer_id, spool_id, message)}
             if candidates and deduped == candidates and not (crossing_key and webhook):
                 return
             pref_rows = [r for r in pref_rows if r.user_id not in deduped]
-            in_app_users = [r.user_id for r in pref_rows if r.in_app]
+            in_app_users = [uid for uid in in_app_users if uid not in deduped]
             _push_users = [r.user_id for r in pref_rows if r.browser_push]
             _email_users = [r.user_id for r in pref_rows if r.email]
-
-            if default_in_app:
-                in_app_users.extend(sorted(candidates - configured - deduped))
 
             shared_duplicate = alert_policy.daemon_window_duplicate(
                 conn, alert_type, printer_id, job_id, spool_id, title, message)
