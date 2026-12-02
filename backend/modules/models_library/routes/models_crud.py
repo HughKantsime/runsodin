@@ -257,6 +257,7 @@ def schedule_from_model(
     opts = options or ModelScheduleOptions()
     file = _schedule_file(db, model, current_user)
     from core.print_file_binding import require_bound_target, target_printer
+    explicit_printer = printer_id is not None
     run_quick_print = opts.quick_print and not submission and not opts.hold
     if run_quick_print and printer_id is None:
         printer_id = target_printer(db, file.id if file else None)
@@ -265,6 +266,9 @@ def schedule_from_model(
         printer = db.query(Printer).filter(Printer.id == printer_id).first()
         if not printer or not (check_org_write(current_user, printer.org_id, operate=True) or printer.shared):
             raise HTTPException(404, "Printer not found")
+        if explicit_printer:
+            from modules.jobs.services import require_active_pin_printer
+            require_active_pin_printer(printer)
     from core.ams_mapping import validate_for_printer
     mapping = validate_for_printer(db, opts.ams_mapping, file.filaments_json if file else None, printer_id, current_user, stored_path=file.stored_path if file else None, plate_index=opts.plate_index or 0, check_material=not opts.hold)
     bound = require_bound_target(db, file.id if file else None, printer_id)

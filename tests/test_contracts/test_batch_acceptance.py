@@ -18,7 +18,7 @@ def batch(shop, monkeypatch):
     from modules.organizations.services import EducationPolicyService
     monkeypatch.setitem(registry._providers,"EducationPolicyProvider",EducationPolicyService())
     # Existing fixture bootstraps through migration035.
-    db.execute(text("INSERT INTO printers(id,name,model,org_id) VALUES(301,'Test X1','X1',1)"))
+    db.execute(text("INSERT INTO printers(id,name,model,org_id,is_active) VALUES(301,'Test X1','X1',1,1)"))
     db.execute(text("UPDATE printers SET api_type='bambu' WHERE id=301"))
     db.execute(text("INSERT INTO models(id,name,org_id) VALUES(301,'Part',1)"))
     from core.economic_identity import _add_created

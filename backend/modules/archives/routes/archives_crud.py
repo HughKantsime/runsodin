@@ -571,6 +571,8 @@ def reprint_archive(
     printer = db.query(Printer).filter(Printer.id == body.printer_id).first()
     if not printer or not (check_org_write(user, printer.org_id, operate=True) or printer.shared):
         raise HTTPException(404, "Printer not found")
+    from modules.jobs.services import require_active_pin_printer
+    require_active_pin_printer(printer)
     file = db.execute(text("SELECT * FROM print_files WHERE id=:id"),
                       {"id": ad.get("print_file_id")}).mappings().first()
     model = db.query(Model).filter(Model.id == file["model_id"]).first() if file else None

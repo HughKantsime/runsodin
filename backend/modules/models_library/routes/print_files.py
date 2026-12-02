@@ -500,9 +500,10 @@ async def submit_studio_print(
     printer = _get_accessible_printer(db, target_printer_id, current_user)
     from modules.models_library.queue_payload import TARGET_FIELDS, capture
     initial_target = capture(printer, TARGET_FIELDS)
+    from modules.jobs.services import require_active_pin_printer
+    require_active_pin_printer(printer)
     compatible_suffixes = {'bambu': ('.3mf',), 'moonraker': ('.gcode',), 'prusalink': ('.gcode', '.bgcode'), 'octoprint': ('.gcode',), 'elegoo': ('.gcode',)}
-    if (not printer.is_active or printer.api_type not in compatible_suffixes
-            or Path(filename).suffix.lower() not in compatible_suffixes[printer.api_type]):
+    if printer.api_type not in compatible_suffixes or Path(filename).suffix.lower() not in compatible_suffixes[printer.api_type]:
         raise HTTPException(400, 'Uploaded file is incompatible with the selected printer API')
 
     if is_dry_run(request):
@@ -590,12 +591,10 @@ async def submit_studio_print(
                 "colors_required": ",".join(colors), "quantity": 1, "priority": 5,
                 "status": "pending", "printer_id": target_printer_id,
                 # A printer chosen in ODIN Studio is an explicit choice: pin it.
-                **({"target_type": "specific", "target_filter": str(target_printer_id)}
-                   if target_printer_id is not None else {}),
+                **({"target_type": "specific", "target_filter": str(target_printer_id)} if target_printer_id is not None else {"target_type": "specific"}),
                 "hold": False, "is_locked": False, "notes": notes,
                 "charged_to_user_id": current_user.get("id") if current_user else None,
                 "charged_to_org_id": current_user.get("group_id") if current_user else None,
-                "target_type": "specific",
             }, current_user)
             job_id = job.id
             assert_unchanged(db, 'print_files', file_capture)

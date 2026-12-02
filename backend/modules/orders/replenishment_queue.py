@@ -41,12 +41,17 @@ def plate_source(db, owner, user, recipe, hashes):
     assert_generic_model_reference_allowed(db, payload['model_id'])
     scope = '((:owner=0 AND org_id IS NULL) OR (:owner>0 AND org_id=:owner))'
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- scope is the fixed text defined above; id and owner are bound
-    printer = db.execute(text('SELECT id,api_type FROM printers WHERE id=:id AND ' + scope),
+    printer = db.execute(text('SELECT id,name,api_type,is_active FROM printers WHERE id=:id AND ' + scope),
                          {'id': payload['printer_id'], 'owner': owner}).mappings().first()
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- scope is the fixed text defined above; id and owner are bound
     if printer is None or not db.execute(text('SELECT 1 FROM models WHERE id=:id AND ' + scope),
                                          {'id': payload['model_id'], 'owner': owner}).first():
         return None, 'The recipe\'s printer or model is no longer in this organization. Qualify a new recipe.'
+    from types import SimpleNamespace
+    from modules.jobs.services import move_destination_refusal
+    refusal = move_destination_refusal(None, SimpleNamespace(**printer))
+    if refusal is not None:
+        return None, refusal
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- scope is the fixed text defined above; id and owner are bound
     file = db.execute(text('SELECT id,model_id,stored_path FROM print_files WHERE id=:id AND ' + scope),
                       {'id': payload['print_file_id'], 'owner': owner}).mappings().first()

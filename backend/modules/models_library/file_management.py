@@ -212,6 +212,8 @@ def schedule_generic_file(db, file_id, printer_id, actor, ams_mapping=None, hold
             target = lock_queue_reference(db, 'printers', printer_id, TARGET_FIELDS)
             if not target or not (check_org_write(actor, target.org_id, operate=True) or target.shared):
                 raise HTTPException(404, 'Printer not found')
+            from modules.jobs.services import require_active_pin_printer
+            require_active_pin_printer(target)
         from core.ams_mapping import validate_for_printer
         mapping = validate_for_printer(db, ams_mapping, row.filaments_json, printer_id, actor, stored_path=row.stored_path, check_material=not hold)
         file_capture = capture(row, FILE_FIELDS)

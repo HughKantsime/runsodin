@@ -669,22 +669,22 @@ async def repeat_job(job_id: int, current_user: dict = Depends(require_action("j
         await run_in_threadpool(verify_repeat_file, original.payload_sha256, payload)
     from fastapi.concurrency import run_in_threadpool
     from modules.jobs.ams_mapping import checked_repeat_mapping, mapping_audit_details
-    mapping, held_for_planned_load = await run_in_threadpool(checked_repeat_mapping, db, current_user, original)
-    from modules.jobs.repeat import build_repeated_job
-    new_job = build_repeated_job(original, current_user, mapping, held_for_planned_load)
+    from modules.jobs.repeat import build_repeated_job, repeat_response, resolve_repeat_target
+    target = resolve_repeat_target(db, current_user, original)
+    mapping, held_for_planned_load = (
+        (None, False) if target.unpin_reason
+        else await run_in_threadpool(checked_repeat_mapping, db, current_user, original)
+    )
+    new_job = build_repeated_job(original, current_user, mapping, held_for_planned_load, target=target)
 
     charge_job_quota(db, current_user)
     _stage_prospective_queue_job(db, new_job, current_user)
     plans = _stage_queue_entries(db, [new_job], current_user)
     if new_job.ams_mapping is not None:
         log_audit(db, 'job.ams_mapping_changed', 'job', new_job.id, mapping_audit_details(new_job))
+    if target.unpin_reason:
+        log_audit(db, 'job.repeat_unpinned', 'job', new_job.id, {'original_job_id': job_id, 'reason': target.unpin_reason})
     db.commit()
     _deliver_queue_entries(db, plans)
     db.refresh(new_job)
-    return {
-        "success": True,
-        "message": f"Job cloned successfully",
-        "original_job_id": job_id,
-        "new_job_id": new_job.id,
-        "held_for_planned_load": bool(new_job.hold),
-    }
+    return repeat_response(job_id, new_job, target.unpin_reason)
