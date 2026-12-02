@@ -112,19 +112,19 @@ def dispatch_alert(
             in_app_users = [r.user_id for r in pref_rows if r.in_app]
             if default_in_app:
                 in_app_users.extend(sorted(candidates - configured))
-            deduped = {uid for uid in in_app_users if alert_policy.active_resource_duplicate(
+            resource_duplicates = {uid for uid in candidates if alert_policy.active_resource_duplicate(
                 conn, uid, alert_type, printer_id, spool_id, message)}
-            if candidates and deduped == candidates and not (crossing_key and webhook):
-                return
+            # Shared destinations use every candidate's history. Personal email and
+            # push follow that history only for recipients with in-app alerts enabled.
+            shared_duplicate = bool(candidates) and resource_duplicates == candidates and not (crossing_key and webhook)
+            deduped = resource_duplicates.intersection(in_app_users)
             pref_rows = [r for r in pref_rows if r.user_id not in deduped]
             in_app_users = [uid for uid in in_app_users if uid not in deduped]
             _push_users = [r.user_id for r in pref_rows if r.browser_push]
             _email_users = [r.user_id for r in pref_rows if r.email]
 
-            shared_duplicate = alert_policy.daemon_window_duplicate(
-                conn, alert_type, printer_id, job_id, spool_id, title, message)
             use_claims = not suppress and alert_policy.uses_external_send_claim(alert_type, crossing_key)
-            if shared_duplicate:
+            if alert_policy.daemon_window_duplicate(conn, alert_type, printer_id, job_id, spool_id, title, message):
                 # The global in-app lookup also gates shared channels. Another user's
                 # row cannot tell us whether an external-only recipient got this channel.
                 if not use_claims:
@@ -134,6 +134,8 @@ def dispatch_alert(
                 if not (_email_users or _push_users):
                     return
                 in_app_users = []
+                shared_duplicate = True
+            if shared_duplicate:
                 webhook = False
             claims = {}
             if use_claims:
