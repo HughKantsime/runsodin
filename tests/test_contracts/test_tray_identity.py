@@ -27,11 +27,11 @@ def assign(engine, spool=56):
         db.commit()
 
 
-def confirm(engine, decision='same', spool_id=None, observed=None):
+def confirm(engine, decision='same', spool_id=None, observed=None, user=USER):
     from modules.inventory.routes.filament_slots import confirm_tray_identity, ConfirmTrayIdentity
     state = observed or slot(engine)['observed_state']
     with Session(engine) as db:
-        return confirm_tray_identity(1, 1, ConfirmTrayIdentity(observed_state=state, decision=decision, spool_id=spool_id), current_user=USER, db=db)
+        return confirm_tray_identity(1, 1, ConfirmTrayIdentity(observed_state=state, decision=decision, spool_id=spool_id), current_user=user, db=db)
 
 
 @pytest.mark.parametrize('printer', [1, 2])
@@ -217,6 +217,71 @@ def test_pending_unbound_tray_can_confirm_new_spool(inventory,sync):
     assert print_case(inventory)[1]=='spool_change_pending'
     confirm(inventory,'new',56)
     assert rows(inventory,'SELECT spool_id,weight_used_g FROM spool_usage')==[(56,165.89)]
+
+
+def test_pending_sealed_pick_breaks_seal_without_tagging(inventory, sync):
+    from modules.inventory.routes.filament_slots import get_sealed_matches
+    seed(inventory, filament=4, color='Grey', color_hex='898989')
+    sync(FIXTURES['tagless'])
+    sync(FIXTURES['grey'])
+    assert slot(inventory)['spool_change_pending']
+    with Session(inventory) as db:
+        [match] = get_sealed_matches(1, 1, USER, db)
+    assert confirm(inventory, 'new', match['id'])['spool_id'] == 56
+    assert not slot(inventory)['spool_change_pending']
+    assert rows(inventory, "SELECT key FROM system_config WHERE key='inventory.sealed.56'") == []
+    assert rows(inventory, 'SELECT rfid_tag,tray_uuid,location_printer_id,location_slot FROM spools') == [
+        (None, None, 1, 1)]
+
+
+def test_shared_printer_pending_matches_follow_confirmation_scope(inventory, sync):
+    from fastapi import HTTPException
+    from modules.inventory.routes.filament_slots import get_sealed_matches
+    seed(inventory, 56, org=1, filament=4, color_hex='898989')
+    seed(inventory, 57, org=None, filament=4, color_hex='898989')
+    sync(FIXTURES['tagless'])
+    sync(FIXTURES['grey'])
+    with inventory.begin() as c:
+        c.execute(text('UPDATE printers SET shared=true,org_id=2 WHERE id=1'))
+    observed = slot(inventory)['observed_state']
+    visitor = dict(id=1, role='operator', group_id=1)
+    for spool_id in (56, 57):
+        with pytest.raises(HTTPException) as refused:
+            confirm(inventory, 'new', spool_id, observed=observed, user=visitor)
+        assert refused.value.status_code == 404
+    with Session(inventory) as db:
+        assert get_sealed_matches(1, 1, visitor, db) == []
+    # Even a user who can write both organisations can only confirm compatible stock.
+    admin = dict(id=1, role='admin', group_id=None)
+    with Session(inventory) as db:
+        assert [s['id'] for s in get_sealed_matches(1, 1, admin, db)] == [57]
+    with pytest.raises(HTTPException) as foreign_spool:
+        confirm(inventory, 'new', 56, observed=observed, user=admin)
+    assert foreign_spool.value.status_code == 404
+    assert confirm(inventory, 'new', 57, observed=observed, user=admin)['spool_id'] == 57
+
+
+@pytest.mark.parametrize('pending', [False, True])
+def test_first_sync_with_legacy_color_state_preserves_observation(inventory, sync, pending):
+    seed(inventory, sealed=False)
+    sync(FIXTURES['tagless'])
+    assign(inventory)
+    tray = FIXTURES['grey'] if pending else FIXTURES['tagless']
+    if pending:
+        sync(tray)
+    with inventory.begin() as c:
+        legacy = json.loads(c.execute(text('SELECT tray_observation FROM filament_slots')).scalar_one())
+        del legacy['reported_color_hex']
+        c.execute(text('UPDATE filament_slots SET tray_observation=:legacy'), {'legacy': json.dumps(legacy)})
+    assert legacy['pending'] is pending
+    sync(tray)
+    [(stored, assigned)] = rows(inventory, 'SELECT tray_observation,assigned_spool_id FROM filament_slots')
+    state = json.loads(stored)
+    assert state.pop('reported_color_hex') == tray['tray_color'][:6]
+    assert state == legacy
+    assert assigned == 56
+    if pending:
+        assert confirm(inventory, observed=legacy['id'])['spool_id'] == 56
 
 
 def test_failed_audit_rolls_back_confirmation_and_consumption(inventory,sync,monkeypatch):

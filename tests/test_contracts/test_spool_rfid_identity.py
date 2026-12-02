@@ -244,11 +244,11 @@ def test_slot_association_excludes_stale_seal(inventory, sync):
 
 @pytest.mark.parametrize('tie', [False, True])
 def test_unknown_name_matches_exact_hex_before_color_names(inventory, sync, tie):
-    # The library colour is used only for a spool without its own value.
+    # The unnamed roll can inherit its library colour.
     with inventory.begin() as c:
         c.execute(text("UPDATE filament_library SET color_hex='9f9f9f' WHERE id=1"))
     seed(inventory, 56, color='Dark', color_hex='000001')
-    seed(inventory, 58, color='Grey')
+    seed(inventory, 58, color=None)
     seed(inventory, 57, color=None, color_hex='9F9F9F' if tie else '000002')
     sync(report(tray_id_name='uncatalogued'))
     winner = 57 if tie else 58
@@ -260,15 +260,38 @@ def test_unknown_name_matches_exact_hex_before_color_names(inventory, sync, tie)
     assert (details['matched_by'], details['candidates']) == ('color_hex', 2 if tie else 1)
 
 
+def test_named_roll_without_hex_does_not_match_its_library_color(inventory, sync):
+    with inventory.begin() as c:
+        c.execute(text("UPDATE filament_library SET color_hex='9F9F9F' WHERE id=1"))
+    seed(inventory, 56, color='Ivory White')
+    seed(inventory, 57, color='Black', color_hex='000000')
+    sync(report(tray_id_name='unknown'))
+    assert rows(inventory, 'SELECT id FROM spools WHERE rfid_tag IS NOT NULL') == [(58,)]
+    assert rows(inventory, "SELECT key FROM system_config WHERE key LIKE 'inventory.sealed.%' ORDER BY key") == [
+        ('inventory.sealed.56',), ('inventory.sealed.57',)]
+
+
 @pytest.mark.parametrize('sku', ['unknown', 'A01-D0'])
-def test_no_color_evidence_leaves_sealed_record_for_review(inventory, sync, sku):
+def test_no_color_evidence_leaves_sealed_record_unbound(inventory, sync, sku):
     seed(inventory, color=None)
     sync(report(tray_id_name=sku))
     [(audit,)] = rows(inventory, "SELECT details FROM audit_logs WHERE action='inventory.rfid_created'")
     details = json.loads(audit) if isinstance(audit, str) else audit
-    assert details['possible_duplicate_spool_ids'] == [56]
+    if sku == 'unknown':
+        assert details['possible_duplicate_spool_ids'] == details['possible_sealed_spool_ids'] == [56]
+    else:
+        assert not {'possible_duplicate', 'possible_duplicate_spool_ids', 'possible_sealed_spool_ids'} & details.keys()
     assert rows(inventory, "SELECT rfid_tag FROM spools WHERE id=56") == [(None,)]
     assert rows(inventory, 'SELECT count(*) FROM spools') == [(2,)]
+
+
+def test_partial_roll_duplicate_list_prefers_exact_hex_matches(inventory, sync):
+    seed(inventory, 56, color=None)
+    seed(inventory, 57, color='Grey', color_hex='9F9F9F')
+    sync(report(tray_id_name='unknown', remain=60))
+    [(audit,)] = rows(inventory, "SELECT details FROM audit_logs WHERE action='inventory.rfid_created'")
+    details = json.loads(audit) if isinstance(audit, str) else audit
+    assert details['possible_duplicate_spool_ids'] == details['possible_sealed_spool_ids'] == [57]
 
 
 def test_color_fallback_one_color_and_ambiguity_audit(inventory, sync):
@@ -286,24 +309,28 @@ def test_color_fallback_one_color_and_ambiguity_audit(inventory, sync):
     assert detail['possible_duplicate_spool_ids'] == [57,58]
 
 
-def test_manual_sealed_matches_http(inventory):
+@pytest.mark.parametrize('printer_type,balance', [('bambu', (None, None)), ('moonraker', (1000, 100))])
+def test_manual_sealed_matches_http(inventory, printer_type, balance):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from core.db import get_db
     from core.dependencies import get_current_user
     from modules.inventory.routes.filament_slots import router
+    from modules.printers.routes_crud import router as printer_router
 
-    seed(inventory, 56, filament=2, color='Ocean')
-    seed(inventory, 57, filament=2, org=2)
+    seed(inventory, 56, filament=2, color='Ocean', color_hex='abcdef')
+    seed(inventory, 57, filament=2, org=2, color_hex='abcdef')
     seed(inventory, 58, filament=2, color_hex='abcdee')
-    seed(inventory, 59, filament=4)
-    seed(inventory, 60, filament=2, tag='other')
-    seed(inventory, 61, filament=2)
-    seed(inventory, 62, filament=2)
-    seed(inventory, 63, filament=2)
-    seed(inventory, 64, filament=2, org=None)
-    seed(inventory, 65, filament=2, sealed=False)
+    seed(inventory, 59, filament=4, color_hex='abcdef')
+    seed(inventory, 60, filament=2, tag='other', color_hex='abcdef')
+    seed(inventory, 61, filament=2, color_hex='abcdef')
+    seed(inventory, 62, filament=2, color_hex='abcdef')
+    seed(inventory, 63, filament=2, color_hex='abcdef')
+    seed(inventory, 64, filament=2, org=None, color_hex='abcdef')
+    seed(inventory, 65, filament=2, sealed=False, color_hex='abcdef')
+    seed(inventory, 66, filament=2, color='Ivory White')
     with inventory.begin() as c:
+        c.execute(text('UPDATE printers SET api_type=:kind WHERE id=1'), {'kind': printer_type})
         c.execute(text("UPDATE filament_library SET color_hex='ABCDEF'"))
         c.execute(text("UPDATE spools SET storage_location='Shelf A' WHERE id=56"))
         c.execute(text("UPDATE spools SET status='archived' WHERE id=61"))
@@ -312,6 +339,7 @@ def test_manual_sealed_matches_http(inventory):
                        "VALUES(1,1,'PLA','#abcdef',NULL),(1,2,'empty',NULL,NULL),(1,3,'PLA',NULL,63)"))
     app = FastAPI()
     app.include_router(router, prefix='/api')
+    app.include_router(printer_router, prefix='/api')
     actor = dict(id=1, role='operator', group_id=1)
     app.dependency_overrides[get_current_user] = lambda: actor
     def database():
@@ -326,12 +354,16 @@ def test_manual_sealed_matches_http(inventory):
         assert result.json()[0] == dict(id=56, filament_brand='Other', filament_name='PLA Matte',
             filament_material='PLA', filament_color_hex='abcdef', color_name='Ocean', storage_location='Shelf A')
         assert client.get(slots + '/2/sealed-matches').json() == []
-        assert [s['id'] for s in client.get(slots + '/3/sealed-matches').json()] == [56, 58, 64]
+        assert [s['id'] for s in client.get(slots + '/3/sealed-matches').json()] == [56, 58, 64, 66]
         assert client.get('/api/printers/3/slots/1/sealed-matches').status_code == 404
         actor['role'] = 'viewer'
         assert client.get(slots + '/1/sealed-matches').status_code == 403
         actor['role'] = 'operator'
         assert client.post(slots + '/1/assign?spool_id=56').status_code == 200
+        saved = client.patch(slots + '/1', json=dict(assigned_spool_id=56, color='Other PLA Matte',
+                                                     filament_type='PLA', color_hex='abcdef'))
+        assert saved.status_code == 200, saved.text
+        assert (saved.json()['remaining_weight'], saved.json()['remaining']) == balance
         assert [s['id'] for s in client.get(slots + '/1/sealed-matches').json()] == [64]
     assert rows(inventory, 'SELECT rfid_tag,tray_uuid,location_slot FROM spools WHERE id=56') == [(None,None,1)]
     assert rows(inventory, "SELECT key FROM system_config WHERE key='inventory.sealed.56'") == []

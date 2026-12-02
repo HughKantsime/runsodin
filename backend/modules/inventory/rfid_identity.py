@@ -70,16 +70,17 @@ def match_id(matches, tray):
 
 
 def _candidate_rows(run, org):
-    rows = run(f"""SELECT s.id, f.name, f.material, f.brand, COALESCE(s.color_hex, f.color_hex), {SEAL_FACTS}
+    rows = run(f"""SELECT s.id, f.name, f.material, f.brand, s.color_hex, f.color_hex, {SEAL_FACTS}
         FROM spools s JOIN filament_library f ON f.id=s.filament_id
         JOIN system_config c ON c.key='inventory.sealed.' || CAST(s.id AS VARCHAR)
         WHERE (s.org_id=:org OR (s.org_id IS NULL AND CAST(:org AS INTEGER) IS NULL))
         AND CAST(c.value AS VARCHAR)='true'
         ORDER BY s.id""", {'org': org}).fetchall()
     candidates = []
-    for spool_id, line, material, brand, color_hex, *facts, color_name in rows:
+    for spool_id, line, material, brand, spool_hex, library_hex, *facts, color_name in rows:
         if seal_refusal(*facts, color_name, allow_missing_color=True) is None:
-            candidates.append((spool_id, color_name, line, material, brand, hex_color(color_hex)))
+            color = spool_color_hex(spool_hex, color_name, library_hex)
+            candidates.append((spool_id, color_name, line, material, brand, hex_color(color)))
     return candidates
 
 
@@ -100,14 +101,14 @@ def choose_candidates(rows, tray, used=()):
     rows = [r for r in rows if r[0] not in used and (r[4] or '').casefold() == 'bambu lab'
             and r[2] == line and canonical_reported_material(r[3]) == material]
     name = color_name(tray)
-    uncolored = [r[0] for r in rows if not (r[1] or '').strip() and not r[5]]
     if name:
         matches = [r[0] for r in rows if (r[1] or '').strip().casefold() == name.casefold()]
-        return matches, uncolored, "color_name" if matches else None
+        return matches, [], "color_name" if matches else None
     reported = reported_color(tray)
     if reported:
         exact = [r[0] for r in rows if r[5] == reported.lower()]
         if exact:
+            uncolored = [r[0] for r in rows if not (r[1] or '').strip() and not r[5]]
             return exact, uncolored, "color_hex"
     colors = {(r[1] or '').strip().casefold() for r in rows}
     if len(colors) == 1 and '' not in colors:
@@ -150,7 +151,7 @@ def decide_unknown(run, org, rows, tray, used, model, machine_type, percent):
             measured_g=shelf[3], measured_printer_id=shelf[4]),
             bound_tag=identity(tray.get('tag_uid')), reported_color_name=color_name(tray),
             reported_color_hex=reported_color(tray))
-    sealed = sorted(candidates + possible)
+    sealed = candidates or possible
     opened = opened_matches(run, org, tray.get('tray_sub_brands') or tray.get('tray_type'),
                             canonical_reported_material(tray.get('tray_type')), color_name(tray), reported_color(tray))
     details = {}

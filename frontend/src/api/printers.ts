@@ -122,7 +122,7 @@ export const printers = {
   skipObjects: (printerId: number, printJobId: number, objectIds: string[]): Promise<SkipObjectsReceipt> => fetchAPI(`/printers/${printerId}/skip-objects`, { method: 'POST', quiet: true, body: JSON.stringify({ print_job_id: printJobId, object_ids: objectIds }) }),
   setSpeed: (printerId: number, speed: number): Promise<{ lights_on?: boolean; success?: boolean }> => fetchAPI(`/printers/${printerId}/speed`, { method: 'POST', body: JSON.stringify({ speed }) }),
   confirmTrayIdentity: (printerId: number, slot: number, data: { observed_state: string; decision: 'same' | 'new'; spool_id?: number }): Promise<{ spool_id: number; replayed: boolean }> => fetchAPI(`/printers/${printerId}/slots/${slot}/confirm-identity`, { method: 'POST', body: JSON.stringify(data) }),
-  sealedMatches: (printerId: number, slot: number): Promise<SealedSlotMatch[]> => fetchAPI(`/printers/${printerId}/slots/${slot}/sealed-matches`),
+  sealedMatches: (printerId: number, slot: number): Promise<SealedSlotMatch[]> => fetchAPI(`/printers/${printerId}/slots/${slot}/sealed-matches`, { quiet: true }),
   assignSlotSpool: (printerId: number, slotNumber: number, spoolId: number): Promise<void> => fetchAPI(`/printers/${printerId}/slots/${slotNumber}/assign?spool_id=${spoolId}`, { method: 'POST' }),
   getCameras: (): Promise<Camera[]> => fetchAPI('/cameras'),
   discoverMoonraker: (): Promise<MoonrakerDiscoveryResult> => fetchAPI('/printers/discover/moonraker', { method: 'POST' }),

@@ -9,7 +9,7 @@ from sqlalchemy.orm import joinedload
 
 from core.filament_color import hex_color
 from core.material_identity import canonical_reported_material
-from core.rbac import get_org_scope, should_filter_org
+from core.rbac import check_org_write, get_org_scope, should_filter_org
 from core.models import SystemConfig
 from core.print_attempts import sqlalchemy_runner
 from core.spool_seals import break_spool_seal, seal_key
@@ -102,6 +102,8 @@ def sealed_slot_matches(db, actor, material, color, printer, *, pending):
         query = query.filter((Spool.org_id == org) | Spool.org_id.is_(None))
     if pending:
         # The observation-token confirmation also checks the spool against the printer's org.
+        if not check_org_write(actor, printer.org_id, operate=True):
+            return []
         query = query.filter((Spool.org_id == printer.org_id) | Spool.org_id.is_(None))
     matches = []
     for spool, flag, assigned, used, _ in query.order_by(Spool.id):
@@ -110,7 +112,7 @@ def sealed_slot_matches(db, actor, material, color, printer, *, pending):
         filament = spool.filament
         if not filament or canonical_reported_material(filament.material) != material:
             continue
-        rgb = hex_color(spool.color_hex if spool.color_hex is not None else filament.color_hex)
+        rgb = hex_color(spool_color_hex(spool.color_hex, spool.color_name, filament.color_hex))
         if color and rgb != color:
             continue
         matches.append(dict(id=spool.id, filament_brand=filament.brand, filament_name=filament.name,

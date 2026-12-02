@@ -132,8 +132,9 @@ it.each([true, false])('shows matching sealed stock first only when available (%
     filament_color_hex: '123456', color_name: 'Ocean', storage_location: 'Top shelf' }
   vi.mocked(printers.sealedMatches).mockResolvedValueOnce(hasMatch ? [match] : [])
   const ordinary = { ...match, id: 6, filament_name: 'Basic', remaining_weight_g: 700, initial_weight_g: 1000 }
+  const onSave = vi.fn()
   render(<FilamentSlotEditor slot={slot} spools={[ordinary, { ...ordinary, ...match }]} allFilaments={[]}
-    printerId={2} onSave={vi.fn()} />)
+    printerId={2} onSave={onSave} />)
   fireEvent.click(screen.getByTestId('filament-slot'))
   await waitFor(() => expect(printers.sealedMatches).toHaveBeenCalledWith(2, 1))
   const dialog = within(screen.getByRole('dialog'))
@@ -147,8 +148,28 @@ it.each([true, false])('shows matching sealed stock first only when available (%
     expect(printers.assignSlotSpool).not.toHaveBeenCalled()
     fireEvent.click(first)
     await waitFor(() => expect(printers.assignSlotSpool).toHaveBeenCalledWith(2, 1, 7))
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({
+      assigned_spool_id: 7, color: 'Example Silk', color_hex: '123456', filament_type: 'PLA',
+    }))
   } else {
     expect(dialog.queryByText('Sealed stock that matches')).toBeNull()
     expect(dialog.getByRole('button', { name: /Example Silk/ })).toBeInTheDocument()
   }
+})
+
+it('displays the refreshed slot balance after a sealed pick with no weight fields', async () => {
+  document.documentElement.dataset.themeFamily = 'foundry'
+  try {
+    const match = { id: 7, filament_brand: 'Example', filament_name: 'Silk', filament_material: 'PLA',
+      filament_color_hex: '123456', color_name: 'Ocean', storage_location: 'Top shelf' }
+    vi.mocked(printers.sealedMatches).mockResolvedValueOnce([match])
+    const props = { printerId: 2, spools: [], allFilaments: [], onSave: vi.fn() }
+    const view = render(<FilamentSlotEditor {...props} slot={slot} />)
+    fireEvent.click(screen.getByTestId('filament-slot'))
+    fireEvent.click(await screen.findByRole('button', { name: /Example · Silk · Ocean/ }))
+    await waitFor(() => expect(props.onSave).toHaveBeenCalledTimes(1))
+    view.rerender(<FilamentSlotEditor {...props} slot={{ ...slot, assigned_spool_id: match.id,
+      remaining: 100, remaining_weight: 1000 }} />)
+    expect(screen.getByTestId('filament-slot')).toHaveTextContent('Remaining 1000 g')
+  } finally { document.documentElement.dataset.themeFamily = 'classic' }
 })
