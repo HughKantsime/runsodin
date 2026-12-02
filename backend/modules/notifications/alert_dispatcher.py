@@ -247,7 +247,13 @@ def _deliver_browser_push(db, user_id, title, message, severity):
                 expired.append(sub)
     for sub in expired:
         try:
-            db.delete(sub)
+            connection = db.connection()
+            if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+                # sqlite3 can release the first savepoint as a commit unless BEGIN precedes it.
+                connection.exec_driver_sql("BEGIN")
+            with db.begin_nested():
+                db.delete(sub)
+                db.flush()
         except Exception as exc:
             logger.warning("Expired push subscription cleanup failed for user %s (%s)", user_id, type(exc).__name__)
     return accepted

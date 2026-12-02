@@ -493,6 +493,26 @@ def test_raw_cleanup_continues_after_first_expired_endpoint_fails(transport_db, 
     assert db.scalars(text('SELECT endpoint FROM push_subscriptions')).all() == ['first']
 
 
+def test_api_cleanup_continues_after_first_expired_endpoint_fails(transport_db, monkeypatch, caplog):
+    import pywebpush
+    from modules.notifications import vapid
+    db = transport_db
+    db.execute(text("INSERT INTO push_subscriptions(user_id,endpoint,p256dh_key,auth_key) VALUES "
+                    "(1,'first','test','test'),(1,'second','test','test')"))
+    db.execute(text("CREATE TRIGGER refuse_first BEFORE DELETE ON push_subscriptions WHEN OLD.endpoint='first' "
+                    "BEGIN SELECT RAISE(ABORT, 'cleanup refused'); END"))
+    prefs(db, 1, 'bed_cooled', in_app=False, push=True)
+    monkeypatch.setattr(vapid, 'env_override', lambda: {'private_key': 'fixture'})
+    transport = Mock(side_effect=push_response_error(410))
+    monkeypatch.setattr(pywebpush, 'webpush', transport)
+
+    send('api', db)
+
+    assert [call.kwargs['subscription_info']['endpoint'] for call in transport.call_args_list] == ['first', 'second']
+    assert db.scalars(text('SELECT endpoint FROM push_subscriptions')).all() == ['first']
+    assert 'Expired push subscription cleanup failed for user 1' in caplog.text
+
+
 @pytest.mark.parametrize('path,failure', [('daemon', 'delete'), ('api', 'flush'), ('api', 'mark_deleted')])
 def test_accepted_push_survives_expired_subscription_cleanup(transport_db, monkeypatch, caplog, path, failure):
     import pywebpush
