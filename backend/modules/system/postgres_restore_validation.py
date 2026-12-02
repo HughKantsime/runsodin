@@ -177,11 +177,14 @@ def _inspect_compatible_archive(archive,target_url,password_file,directory):
 
 def validate_postgres_restore(archive,target_url,maintenance_url,*,password_file=None,maintenance_password_file=None,base_dir=None):
     """Validate an archive; a migration refusal is an actionable validation error, not a 500."""
+    from modules.system import restore_artifacts
     from core.schema.migrator import MigrationError
     try:
         return service._validate_postgres_restore(archive,target_url,maintenance_url,password_file=password_file,maintenance_password_file=maintenance_password_file,base_dir=base_dir)
     except MigrationError as error:
         raise service.BackupValidationError('PostgreSQL archive cannot be upgraded by this ODIN version: '+str(error)[:300]) from error
+    finally:
+        restore_artifacts.sweep_temp_after_restore()
 
 
 def _validate_postgres_restore(archive,target_url,maintenance_url,*,password_file=None,maintenance_password_file=None,base_dir=None):

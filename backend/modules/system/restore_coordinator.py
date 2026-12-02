@@ -44,9 +44,7 @@ def _check_server_version(url, password_file):
 
 def _sweep_stale(maintenance_url, maintenance_password_file):
     try:
-        swept = restore_artifacts.sweep_stale(postgres_paths().backups, maintenance_url, maintenance_password_file)
-        if swept["databases"] or swept["files"]:
-            print(json.dumps({"stale_restore_artifacts_removed": swept}, sort_keys=True))
+        restore_artifacts.sweep_stale(postgres_paths().backups, maintenance_url, maintenance_password_file)
     except Exception as exc:  # A sweep failure must not block startup; it is retried.
         print(json.dumps({"stale_restore_artifact_sweep_failed": type(exc).__name__}), file=sys.stderr)
 
@@ -80,13 +78,17 @@ def _apply_postgres_with_retry(database_url, maintenance_url, password_file, mai
                     _check_server_version(url, secret_file)
                 checked = True
                 _sweep_stale(maintenance_url, maintenance_password_file)
-            return apply_pending_postgres_restore(
-                database_url,
-                maintenance_url,
-                acknowledgement=os.getenv("ODIN_POSTGRES_RESTORE_ACKNOWLEDGEMENT"),
-                password_file=password_file,
-                maintenance_password_file=maintenance_password_file,
-            )
+            try:
+                return apply_pending_postgres_restore(
+                    database_url,
+                    maintenance_url,
+                    acknowledgement=os.getenv("ODIN_POSTGRES_RESTORE_ACKNOWLEDGEMENT"),
+                    password_file=password_file,
+                    maintenance_password_file=maintenance_password_file,
+                )
+            finally:
+                if preflight:
+                    restore_artifacts.sweep_temp_after_restore()
         except UnsupportedPostgresVersion:
             raise
         except ArchiveRefused as exc:

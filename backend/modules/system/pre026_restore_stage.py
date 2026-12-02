@@ -9,6 +9,8 @@ Archives from an intermediate post-027 build are refused.
 """
 from contextlib import contextmanager
 from pathlib import Path
+import fcntl
+import weakref
 import json,os,re,tempfile,uuid
 from time import monotonic
 from sqlalchemy import inspect,text
@@ -116,6 +118,25 @@ def archive_ledger_ids(archive,url,password_file,directory):
     return frozenset(ids)
 
 
+_locked_caches = weakref.WeakSet()
+
+
+def _parent_ledger_ids(package):
+    """Keep the parent's reusable source tree until the frozen package releases it."""
+    ids = package.ledger_ids()
+    cache = getattr(package.integrity, "_MATERIALIZED", None)
+    if cache is not None and cache not in _locked_caches:
+        fd = os.open(cache.name, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH)
+            weakref.finalize(cache, os.close, fd)
+        except BaseException:
+            os.close(fd)
+            raise
+        _locked_caches.add(cache)
+    return ids
+
+
 def identify_contract(archive,url,password_file,directory):
     """None for a current archive, PRESERVED029 for a 025/026/027-era archive; else refuse."""
     from modules.system import postgres_backup_service as b
@@ -127,25 +148,17 @@ def identify_contract(archive,url,password_file,directory):
     post=set(post027_migration_ids())
     if post<=ids:return None # Current path validates tables, structure and schema exactly.
     from core.schema import preserved034, preserved035, preserved036, preserved037, preserved038, preserved039, preserved040, preserved043, preserved044, preserved045, preserved046, preserved053, preserved055, preserved056, preserved057, preserved060, preserved062, preserved065, preserved066
-    if ids == preserved034.ledger_ids():return PRESERVED034
-    if ids == preserved035.ledger_ids():return PRESERVED035
-    if ids == preserved036.ledger_ids():return PRESERVED036
-    if ids == preserved037.ledger_ids():return PRESERVED037
-    if ids == preserved038.ledger_ids():return PRESERVED038
-    if ids == preserved039.ledger_ids():return PRESERVED039
-    if ids == preserved040.ledger_ids():return PRESERVED040
-    if ids == preserved043.ledger_ids():return PRESERVED043
-    if ids == preserved044.ledger_ids():return PRESERVED044
-    if ids == preserved045.ledger_ids():return PRESERVED045
-    if ids == preserved046.ledger_ids():return PRESERVED046
-    if ids == preserved053.ledger_ids():return PRESERVED053
-    if ids == preserved055.ledger_ids():return PRESERVED055
-    if ids == preserved056.ledger_ids():return PRESERVED056
-    if ids == preserved057.ledger_ids():return PRESERVED057
-    if ids == preserved060.ledger_ids():return PRESERVED060
-    if ids == preserved062.ledger_ids():return PRESERVED062
-    if ids == preserved065.ledger_ids():return PRESERVED065
-    if ids == preserved066.ledger_ids():return PRESERVED066
+    for package, contract in (
+        (preserved034, PRESERVED034), (preserved035, PRESERVED035), (preserved036, PRESERVED036),
+        (preserved037, PRESERVED037), (preserved038, PRESERVED038), (preserved039, PRESERVED039),
+        (preserved040, PRESERVED040), (preserved043, PRESERVED043), (preserved044, PRESERVED044),
+        (preserved045, PRESERVED045), (preserved046, PRESERVED046), (preserved053, PRESERVED053),
+        (preserved055, PRESERVED055), (preserved056, PRESERVED056), (preserved057, PRESERVED057),
+        (preserved060, PRESERVED060), (preserved062, PRESERVED062), (preserved065, PRESERVED065),
+        (preserved066, PRESERVED066),
+    ):
+        if ids == _parent_ledger_ids(package):
+            return contract
     if ids&post:
         raise b.BackupValidationError('PostgreSQL archive is from an intermediate post-027 build; restore it on that build or a matching release')
     if not ids<=ledger_ids():raise b.BackupValidationError('Unsupported PostgreSQL archive schema version or partial table inventory')
