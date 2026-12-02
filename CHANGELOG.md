@@ -19,6 +19,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- ODIN now logs why a classroom AMS check was refused.
 - Quick Print assigns a printer straight away when one fits and tells you why the job is waiting when none does.
 - PostgreSQL backups made with ODIN 2.9.0 can be restored after a later update changes the database schema.
 

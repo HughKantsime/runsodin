@@ -1,4 +1,5 @@
 """Mixed reports retain the trial/2.3.0 durable outcomes for every selection."""
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -14,6 +15,29 @@ from tests.test_contracts.test_six_materials import SIX
 @pytest.mark.parametrize('baseline', [True, False], ids=['trial230-vocabulary', 'stage1'])
 @pytest.mark.parametrize('selected', [[1], [2], [1, 2]], ids=['PLA', 'six', 'both'])
 def test_mixed_report_durable_outcome(token_client, review_db, monkeypatch, material, baseline, selected):
+    check_mixed_report(token_client, review_db, monkeypatch, material, baseline, selected,
+                       accepted=selected == [1])
+
+
+@pytest.mark.parametrize('read_time,persist_wait,clock_latency,accepted', [
+    # A wait before the receipt or before the query advances both clocks equally.
+    (0.5, 0, 0, True), (2, 0, 0, True), (5, 0, 0, True),
+    (2, 0.5, 0, True), (2, 2, 0, True), (2, 5, 0, True),
+    # Delay after the DB samples its clock counts against the uncertainty budget.
+    (2, 0, 0.5, True), (2, 0, 1, True), (2, 0, 1.000001, False),
+    (2, 0, 2, False), (2, 0, 5, False),
+    # Even a short query cannot move the estimated receipt before generation start.
+    (0.25, 0, 0.25, True), (0.25, 0, 0.250001, False),
+])
+def test_pla_read_under_delay(token_client, review_db, monkeypatch, read_time,
+                              persist_wait, clock_latency, accepted):
+    check_mixed_report(token_client, review_db, monkeypatch, 'TPU-AMS', False, [1],
+                       accepted=accepted, read_time=read_time, persist_wait=persist_wait,
+                       clock_latency=clock_latency)
+
+
+def check_mixed_report(token_client, review_db, monkeypatch, material, baseline, selected, *,
+                       accepted, read_time=1, persist_wait=0, clock_latency=0):
     from core import material_identity, runtime_identity
     from core.ams_evidence_schema import SCHEMA_MATERIALS
     from modules.organizations import education_access, routes_education_reviews, education_ams_read_service
@@ -43,11 +67,40 @@ def test_mixed_report_durable_outcome(token_client, review_db, monkeypatch, mate
     monkeypatch.setattr(ams_database_clock, 'revalidate_runtime_identity', lambda _: None)
     monkeypatch.setattr(education_ams_read_service, 'SessionLocal', lambda: Session(review_db.get_bind()))
 
+    # The collector and database observe one synthetic timeline. Keep the real
+    # receipt estimator, chronology, persistence and approval checks in the path.
+    epoch = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    elapsed = 0
+
+    def sample_clock(db):
+        return ams_database_clock.DatabaseClockAnchor(epoch + timedelta(seconds=elapsed), elapsed, elapsed)
+
+    def sample_receipt_clock(db):
+        nonlocal elapsed
+        anchor = sample_clock(db)
+        elapsed += clock_latency
+        return ams_database_clock.DatabaseClockAnchor(anchor.database_now, anchor.query_started_monotonic, elapsed)
+
+    monkeypatch.setattr(ams_evidence_transactions, 'sample_database_clock', sample_clock)
+    monkeypatch.setattr(ams_database_clock, 'sample_database_clock', sample_clock)
+    persist = education_ams_read_service.persist_ams_report
+
+    def delayed_persist(*args, **kwargs):
+        nonlocal elapsed
+        elapsed += persist_wait
+        with monkeypatch.context() as receipt:
+            receipt.setattr(ams_database_clock, 'sample_database_clock', sample_receipt_clock)
+            return persist(*args, **kwargs)
+
+    monkeypatch.setattr(education_ams_read_service, 'persist_ams_report', delayed_persist)
+
     def network(config, **kwargs):
+        nonlocal elapsed
+        elapsed += read_time
         collector = RawAMSAcquisitionCollector(topic='device/fixture/report',
             configuration_key=kwargs['configuration_key'], owner_org_id=kwargs['owner_org_id'],
             selected_slots=kwargs['selected_slots'], subscribe_mid=1,
-            incarnation=kwargs['operation_id'], allow_unreported=True)
+            incarnation=kwargs['operation_id'], allow_unreported=True, clock=lambda: elapsed)
         assert collector.acknowledge_subscription(collector.incarnation, 1, [0])
         assert collector.observe(incarnation=collector.incarnation, topic='device/fixture/report', retained=False, packet=packet)
         snapshot = collector.snapshot(configuration_key=kwargs['configuration_key'], owner_org_id=kwargs['owner_org_id'])
@@ -59,7 +112,6 @@ def test_mixed_report_durable_outcome(token_client, review_db, monkeypatch, mate
     client.app.include_router(routes_education_reviews.router)
     response = client.post('/education/submissions/14/ams-read', headers=issue(['write:education']),
         json={'revision': 1, 'printer_id': 9, 'selected_slots': selected})
-    accepted = selected == [1]
     assert response.status_code == (200 if accepted else 409), response.text
     if not accepted:
         assert 'Selected AMS trays could not be verified' in response.text
