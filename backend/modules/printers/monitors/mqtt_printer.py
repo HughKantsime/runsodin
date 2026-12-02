@@ -680,19 +680,36 @@ class PrinterMonitor:
             worst = max(errors, key=lambda e: {'critical': 3, 'error': 2, 'warning': 1}.get(e['severity'], 0)) if errors else None
             code = self._state.get('print_error') or (worst['code'] if worst else None)
             # Record runout before the pause so both lanes agree on its cause.
+            slot = None
             if self._state.get('stg_cur') == 6:
+                slot = getattr(self, '_feeding_slot', None)
                 for_printer(self.printer_id, 'runout')
             for_printer(self.printer_id, 'paused', code=str(code).upper() if code else None,
                         context={'before_printing': not self._state.get('layer_num', 0),
                                  'hms_codes': [error['code'] for error in errors],
                                  'print_error': self._state.get('print_error'),
                                  'filename': self._state.get('gcode_file') or self._state.get('subtask_name')})
+            if slot is not None:
+                try:
+                    Thread(target=self._record_runout, args=(slot,), daemon=True).start()
+                except RuntimeError:
+                    log.warning("Could not start runout history writer for printer %s", self.printer_id, exc_info=True)
         elif new_state != 'PAUSE':
             if old_state == 'PAUSE' and new_state == 'RUNNING':
                 for_printer(self.printer_id, 'resumed')
             else:
                 from core.job_timeline import close_pause_episode
                 close_pause_episode(self.printer_id)
+
+    def _record_runout(self, slot):
+        try:
+            from core.spool_weight_history import record_bound_runout
+            with get_db() as conn:
+                record_bound_runout(conn, self.printer_id, slot)
+                conn.commit()
+        except Exception:
+            log.warning("Could not record spool runout for printer %s, slot %s", self.printer_id, slot,
+                        exc_info=True)
 
     def _job_started(self):
         """Thin wrapper: delegate to mqtt_job_lifecycle.record_job_started()."""

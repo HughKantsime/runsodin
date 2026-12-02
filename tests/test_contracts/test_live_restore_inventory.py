@@ -122,6 +122,9 @@ POST027_RAW_TABLES = {
     },
     "python:065-mfa-last-totp-step": {},  # Adds a column to existing users.
     "python:067-printer-offline-alert": {},  # Adds a PostgreSQL enum label.
+    "python:071-spool-weight-readings": {
+        "spool_weight_readings": frozenset("id spool_id kind printer_id grams recorded_at".split()),
+    },
     "python:070-printer-delete-history": {},  # Columns on existing raw tables.
     "python:069-alert-send-claims": {},  # The claims table belongs to the shared ORM inventory.
     "python:068-maintenance-intervals": {},  # Adds columns and odometer triggers on existing tables.

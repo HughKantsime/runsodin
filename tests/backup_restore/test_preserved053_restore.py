@@ -52,7 +52,8 @@ print('BACKUP='+str(path))
         'python:060-print-files-stored-path-index', 'python:061-print-filament-evidence',
         'python:062-ams-humidity-percent', 'python:063-mfa-recovery-codes', 'python:064-mfa-code-attempts',
         'python:065-mfa-last-totp-step', 'python:066-maintenance-task-targets', 'python:067-printer-offline-alert',
-        'python:068-maintenance-intervals', 'python:069-alert-send-claims', 'python:070-printer-delete-history']
+        'python:068-maintenance-intervals', 'python:069-alert-send-claims', 'python:070-printer-delete-history',
+        'python:071-spool-weight-readings']
     assert bootstrap_database(engine)['applied'] == []
     engine.dispose()
     backup.finalize_pending_restore(url, pid_file=None)
