@@ -57,7 +57,9 @@ def test_move_conflict_hides_controlled_name(marked, monkeypatch):
     from modules.jobs.routes.jobs_lifecycle import move_job, MoveJobRequest
     start = datetime.now(timezone.utc).replace(tzinfo=None)
     marked.execute(text("UPDATE jobs SET status='scheduled',printer_id=1,scheduled_start=:s,scheduled_end=:e WHERE id=1"), {'s':start, 'e':start+timedelta(hours=2)})
-    marked.execute(text('UPDATE jobs SET duration_hours=1,quantity=1 WHERE id=2')); marked.commit()
+    marked.execute(text('UPDATE jobs SET duration_hours=1,quantity=1 WHERE id=2'))
+    # The destination must be active: B181 refuses an inactive printer before the time check (D162).
+    marked.execute(text('UPDATE printers SET is_active=TRUE WHERE id=1')); marked.commit()
     with pytest.raises(HTTPException) as exc:
         move_job(2, MoveJobRequest(printer_id=1,scheduled_start=start), actor(2), marked)
     assert exc.value.status_code == 400
