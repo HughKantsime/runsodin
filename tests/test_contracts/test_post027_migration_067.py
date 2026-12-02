@@ -1,4 +1,7 @@
+import subprocess
+import sys
 from importlib import import_module
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -6,9 +9,10 @@ import pytest
 from sqlalchemy import String, create_engine, text
 from sqlalchemy.dialects.postgresql import ENUM
 
-from core.schema import bootstrap_database
+from core.schema import bootstrap_database, preserved066
+from core.schema.bootstrap import POST027_MIGRATIONS
 from core.schema.migrator import MigrationError, apply_python_migration
-from tests.test_contracts.test_education_classes_migration import pg_engine
+from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
 
 migration = import_module("core.schema.migrations.067_printer_offline_alert")
 
@@ -70,24 +74,34 @@ def test_published_sqlite_fixture_upgrades_through_offline_alert(tmp_path):
     engine.dispose()
 
 
-@pytest.mark.postgresql
-def test_native_upgrade_from_066_and_repeat_boot(pg_engine, monkeypatch):
-    from core.schema import bootstrap
-    # The fixture owns this isolated database. Build the previous ledger first.
-    # Later migrations exist (068 since the F31 merge): cut the registry at this migration, not at the end.
-    at = [mid for mid, _ in bootstrap.POST027_MIGRATIONS].index(migration.MIGRATION_ID)
-    with monkeypatch.context() as previous:
-        previous.setattr(bootstrap, 'POST027_MIGRATIONS', bootstrap.POST027_MIGRATIONS[:at])
-        bootstrap_database(pg_engine)
-    with pg_engine.begin() as db:
-        assert migration.shape(db) == migration.PRIOR
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+def test_native_upgrade_from_066_and_repeat_boot(native_engine, tmp_path):
+    runner = Path(preserved066.__file__).with_name('runner.py')
+    code = """
+import runpy, sys
+runpy.run_path(sys.argv[1])['prepare_sources']()
+from core.schema import bootstrap_database
+from sqlalchemy import create_engine
+bootstrap_database(create_engine(sys.stdin.read()))
+"""
+    subprocess.run([sys.executable, '-I', '-c', code, str(runner)], check=True, cwd=tmp_path,
+                   timeout=90, text=True, input=native_engine.url.render_as_string(hide_password=False))
+    with native_engine.begin() as db:
+        released = set(db.exec_driver_sql("SELECT migration_id FROM odin_schema_migrations").scalars())
+        assert released == preserved066.ledger_ids()
+        if db.dialect.name == 'postgresql':
+            assert migration.shape(db) == migration.PRIOR
         db.exec_driver_sql("INSERT INTO alerts(user_id,alert_type,severity,title) VALUES(1,'printer_error','info','Prior')")
-    with monkeypatch.context() as through:
-        through.setattr(bootstrap, 'POST027_MIGRATIONS', bootstrap.POST027_MIGRATIONS[:at + 1])
-        assert bootstrap_database(pg_engine)['applied'] == [migration.MIGRATION_ID]
-    with pg_engine.begin() as db:
+
+    applied = bootstrap_database(native_engine)['applied']
+    assert applied[0] == migration.MIGRATION_ID
+    assert applied == [mid for mid, _ in POST027_MIGRATIONS if mid not in released]
+    with native_engine.begin() as db:
         migration.validate(db)
         db.exec_driver_sql("INSERT INTO alerts(user_id,alert_type,severity,title) VALUES(1,'printer_offline','warning','Offline')")
-        assert db.exec_driver_sql("SELECT count(*) FROM alerts").scalar_one() == 2
-    assert bootstrap_database(pg_engine)['applied'] == [mid for mid, _ in bootstrap.POST027_MIGRATIONS[at + 1:]]
-    assert bootstrap_database(pg_engine)['applied'] == []
+        assert db.exec_driver_sql("SELECT alert_type,title FROM alerts ORDER BY id").all() == [
+            ('printer_error', 'Prior'), ('printer_offline', 'Offline')]
+        # Exercise adoption of an already-upgraded enum with just 067 missing from the ledger.
+        db.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id=:id"), {"id": migration.MIGRATION_ID})
+    assert bootstrap_database(native_engine)['applied'] == [migration.MIGRATION_ID]
+    assert bootstrap_database(native_engine)['applied'] == []
