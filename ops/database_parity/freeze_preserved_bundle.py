@@ -265,9 +265,19 @@ def control_files(manifest, era, base_era, *, migration):
     # Preserve the generator's original bytes for existing single-migration bundles.
     ledger_additions = ('{ERA_MIGRATION}' if additions == [migration]
                         else '{' + ', '.join(repr(item) for item in additions) + '}')
+    parent = _wrapper((base / '__init__.py').read_text(), era, base_era)
+    # The historical generator must still reproduce released wrappers byte for byte.
+    if base_era <= 66 < era:
+        for anchor, replacement in (
+            ("'PYTHONDONTWRITEBYTECODE':'1'}", "'PYTHONDONTWRITEBYTECODE':'1','TMPDIR':str(control_path.parent)}"),
+            (f"prefix='preserved{era:03}-parent-')", f"prefix='preserved{era:03}-parent-',dir=work)"),
+        ):
+            if parent.count(anchor) != 1:
+                raise FreezeError(f'Expected exactly one parent wrapper anchor: {anchor}')
+            parent = parent.replace(anchor, replacement)
     return {
         'manifest.json': raw,
-        '__init__.py': _wrapper((base / '__init__.py').read_text(), era, base_era).encode(),
+        '__init__.py': parent.encode(),
         'runner.py': _wrapper((base / 'runner.py').read_text(), era, base_era).encode(),
         'integrity.py': _INTEGRITY.format(era=f'{era:03}', base=f'{base_era:03}', pin=hashlib.sha256(raw).hexdigest(),
                                           profile=manifest['profile'], commit=manifest['source_commit'],

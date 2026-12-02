@@ -8,15 +8,24 @@ swept at startup and before each restore once it is older than ``STALE_SECONDS``
 """
 from __future__ import annotations
 
+import fcntl
+from importlib import import_module
+import json
+import logging
 import os
 from pathlib import Path
+from pkgutil import iter_modules
 import re
 import shutil
 import stat
+import tempfile
 import time
 
 JOURNAL = ".odin-stage-journal"
 STALE_SECONDS = 6 * 3600
+_TEMP_SUFFIX = re.compile(r"[a-z0-9_]{8}")
+_POSIX_TEMP_DIRS = (Path("/tmp"), Path("/var/tmp"), Path("/usr/tmp"))
+logger = logging.getLogger(__name__)
 _NAME = re.compile(r"odin_validate_[0-9a-f]{20}")
 # Disposable working files and the preserved029 child work directories.
 _STALE_FILE = re.compile(r"\.odin-(?:canonical-schema|restore-list|trusted025|upgraded027|upgraded029)-[A-Za-z0-9_]+(?:\.dump)?")
@@ -233,12 +242,113 @@ def _sweep_quarantine(backups: Path, cutoff: float) -> list[str]:
     return removed
 
 
+def _remove_stale_temp_dir(entry: Path, cutoff: float) -> bool:
+    facts = entry.lstat()
+    if not stat.S_ISDIR(facts.st_mode) or facts.st_uid != os.getuid() or facts.st_mtime >= cutoff:
+        return False
+    fd = os.open(entry, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False  # A restore parent still holds this source cache.
+        current = os.fstat(fd)
+        if (not os.path.samestat(facts, current) or current.st_uid != os.getuid()
+                or current.st_mtime >= cutoff or not os.path.samestat(current, entry.lstat())):
+            return False
+        # On the supported POSIX platforms rmtree walks by fd and does not follow links.
+        shutil.rmtree(entry)
+        return True
+    finally:
+        os.close(fd)
+
+
+def _preserved_temp_roots():
+    try:
+        yield Path(tempfile.gettempdir())
+    except FileNotFoundError:
+        pass  # tempfile found no root accepting new files; still sweep the child default.
+    # Frozen children omit all three temp environment variables. Check directory
+    # access without allocating a probe file: a full volume still needs cleanup.
+    # The child's final cwd fallback is its private control folder, which the
+    # supervisor removes. The server's cwd is unrelated.
+    for candidate in _POSIX_TEMP_DIRS:
+        if os.path.isdir(candidate) and os.access(candidate, os.W_OK | os.X_OK):
+            yield candidate
+            return
+
+
+def _preserved_temp_policy():
+    # Discover the installed bundles lazily: frozen sources also import this module.
+    from core import schema
+
+    age = STALE_SECONDS
+    prefixes = set()
+    for bundle in iter_modules(schema.__path__):
+        if re.fullmatch(r"preserved[0-9]{3}", bundle.name):
+            try:
+                package = import_module(f"core.schema.{bundle.name}")
+            except Exception as exc:
+                logger.warning("Could not import restore bundle %s (%s)", bundle.name, type(exc).__name__)
+                continue
+            age = max(age, 2 * getattr(package, "MAX_SECONDS", 0))
+            prefixes.update((f"odin-{bundle.name}-sources", f"{bundle.name}-child"))
+    return age, prefixes
+
+
+def _sweep_preserved_temp(now: float) -> list[str]:
+    removed = []
+    seen = set()
+    try:
+        age, prefixes = _preserved_temp_policy()
+        cutoff = now - age
+        for root in _preserved_temp_roots():
+            try:
+                facts = root.stat()
+                identity = (facts.st_dev, facts.st_ino)
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                entries = list(root.iterdir())
+            except OSError as exc:
+                logger.warning("Could not scan restore temp folder %s (%s)", root, type(exc).__name__)
+                continue
+            for entry in entries:
+                prefix, _, suffix = entry.name.rpartition("-")
+                if prefix not in prefixes or not _TEMP_SUFFIX.fullmatch(suffix):
+                    continue
+                try:
+                    if _remove_stale_temp_dir(entry, cutoff):
+                        removed.append(entry.name)
+                except Exception as exc:
+                    logger.warning("Could not remove restore temp folder %s (%s)", entry.name, type(exc).__name__)
+    except Exception as exc:
+        logger.warning("Could not scan the restore temp folder (%s)", type(exc).__name__)
+    return removed
+
+
+def _report_removed(databases, files) -> dict[str, list[str]]:
+    swept = {"databases": list(databases), "files": sorted(files)}
+    if databases or files:
+        try:
+            print(json.dumps({"stale_restore_artifacts_removed": swept}, sort_keys=True))
+        except Exception as exc:
+            logger.warning("Could not report restore cleanup (%s)", type(exc).__name__)
+    return swept
+
+
+def sweep_temp_after_restore() -> None:
+    _report_removed([], _sweep_preserved_temp(time.time()))
+
+
 def sweep_stale(backups: Path, maintenance_url: str, maintenance_password_file: str | None, *, older_than: float = STALE_SECONDS, now: float | None = None, drop=None) -> dict[str, list[str]]:
     """Drop journaled stage databases and remove working files older than ``older_than``."""
     backups = Path(backups)
+    now = time.time() if now is None else now
+    removed = _sweep_preserved_temp(now)
     if not backups.is_dir():
-        return {"databases": [], "files": []}
-    cutoff = (time.time() if now is None else now) - older_than
+        return _report_removed([], removed)
+    cutoff = now - older_than
     records = list(_journal_records(backups))
     parents = {name: parent for name, _, parent, _ in records if parent}
     children = {name for name, _, parent, _ in records if parent is not None}
@@ -272,12 +382,11 @@ def sweep_stale(backups: Path, maintenance_url: str, maintenance_password_file: 
     _sweep_child_journals(backups, cutoff, deferred)
     for name in dropped:
         forget(backups, name)
-    removed = []
     # Quarantined restores: kept QUARANTINE_RETENTION_DAYS from the quarantine (the record's
     # failed_at, else the archive's mtime, which the quarantine resets); orphan records
     # whose archive is gone are removed at once.
-    removed.extend(_sweep_quarantine(backups, (time.time() if now is None else now) - QUARANTINE_RETENTION_DAYS * 86400))
-    removed.extend(_sweep_rollbacks(backups, (time.time() if now is None else now) - ROLLBACK_RETENTION_DAYS * 86400))
+    removed.extend(_sweep_quarantine(backups, now - QUARANTINE_RETENTION_DAYS * 86400))
+    removed.extend(_sweep_rollbacks(backups, now - ROLLBACK_RETENTION_DAYS * 86400))
     for entry in backups.iterdir():
         facts = entry.lstat()
         if facts.st_mtime >= cutoff:
@@ -286,4 +395,4 @@ def sweep_stale(backups: Path, maintenance_url: str, maintenance_password_file: 
             entry.unlink(missing_ok=True); removed.append(entry.name)
         elif _STALE_DIR.fullmatch(entry.name) and stat.S_ISDIR(facts.st_mode):
             shutil.rmtree(entry, ignore_errors=True); removed.append(entry.name)
-    return {"databases": list(dropped), "files": sorted(removed)}
+    return _report_removed(dropped, removed)

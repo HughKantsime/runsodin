@@ -41,3 +41,59 @@ def test_freeze_refuses_nonprefix_base(released, monkeypatch):
     monkeypatch.setattr(freeze, 'verify_release', lambda *a: [tail[0], base[1], *tail[1:]])
     with pytest.raises(freeze.FreezeError, match='registry does not extend'):
         freeze.build('owned', '2.3.0', 60, 57, migration=tail[-1])
+
+
+def test_generated_child_temp_is_private_only_in_future_eras(tmp_path, monkeypatch):
+    import json
+    from pathlib import Path
+    import subprocess
+    from core.schema.preserved066 import integrity
+
+    current = freeze.SCHEMA / 'preserved066'
+    manifest = json.loads((current / 'manifest.json').read_bytes())
+    frozen = freeze.control_files(manifest, 66, 65, migration='python:066-maintenance-task-targets')
+    for name, raw in frozen.items():
+        assert raw == (current / name).read_bytes()
+
+    future_manifest = {**manifest, 'profile': 'restore-067', 'ledger_ids': [*manifest['ledger_ids'], 'python:067-future']}
+    future = freeze.control_files(future_manifest, 67, 66, migration='python:067-future')
+    monkeypatch.setattr(integrity, 'Preserved067Error', RuntimeError, raising=False)
+    namespace = {'__package__': 'core.schema.preserved066', '__file__': str(tmp_path / '__init__.py')}
+    exec(future['__init__.py'], namespace)
+    work = tmp_path / 'work'
+    journal = tmp_path / 'journal'
+    work.mkdir()
+    journal.mkdir()
+
+    def launch(argv, *, env, **kwargs):
+        temp = Path(env['TMPDIR'])
+        assert temp.is_dir() and temp.is_relative_to(work)
+        (temp / 'left-by-child').touch()
+        raise RuntimeError('child stopped')
+
+    monkeypatch.setattr(subprocess, 'Popen', launch)
+    with pytest.raises(RuntimeError, match='child stopped'):
+        namespace['_supervised']({}, namespace['monotonic']() + 30, journal=journal, work=work,
+                                 keep=set(), drop=None, existing=set)
+    assert not work.exists()
+
+
+@pytest.mark.parametrize('anchor', ["'PYTHONDONTWRITEBYTECODE':'1'}", "prefix='preserved066-parent-')"])
+@pytest.mark.parametrize('copies', [0, 2])
+def test_future_wrapper_requires_each_anchor_once(monkeypatch, anchor, copies):
+    from pathlib import Path
+
+    wrapper = freeze.SCHEMA / 'preserved066' / '__init__.py'
+    read_text = Path.read_text
+
+    def changed_base(path, *args, **kwargs):
+        source = read_text(path, *args, **kwargs)
+        if path == wrapper:
+            return source.replace(anchor, anchor * copies)
+        return source
+
+    monkeypatch.setattr(Path, 'read_text', changed_base)
+    manifest = freeze.base_manifest(66)
+    with pytest.raises(freeze.FreezeError) as error:
+        freeze.control_files(manifest, 67, 66, migration='python:067-future')
+    assert anchor.replace('066', '067') in str(error.value)
