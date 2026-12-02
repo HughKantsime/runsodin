@@ -44,14 +44,15 @@ def triggers(dialect):
     return definitions
 
 
-def _reference(connection, table, column):
+def _reference(connection, table, column, *, allow_missing=False):
     if connection.dialect.name == 'sqlite':
-        rows = [row for row in connection.exec_driver_sql(f'PRAGMA foreign_key_list({table})') if row[3] == column]
-        if len(rows) == 1:
+        keys = connection.exec_driver_sql(f'PRAGMA foreign_key_list({table})').all()
+        rows = [row for row in keys if row[3] == column]
+        if len(rows) == 1 and rows[0][5] == 'NO ACTION' and sum(key[0] == rows[0][0] for key in keys) == 1:
             return rows[0][2], rows[0][4], rows[0][6], None
     else:
-        rows = [fk for fk in inspect(connection).get_foreign_keys(table) if fk['constrained_columns'] == [column]]
-        if (len(rows) == 1 and rows[0]['referred_columns'] == ['id']
+        rows = [fk for fk in inspect(connection).get_foreign_keys(table) if column in fk['constrained_columns']]
+        if (len(rows) == 1 and rows[0]['constrained_columns'] == [column] and rows[0]['referred_columns'] == ['id']
                 and rows[0]['referred_schema'] in (None, 'public')):
             fk = rows[0]
             valid = connection.execute(text(
@@ -61,6 +62,8 @@ def _reference(connection, table, column):
             if not valid:
                 raise MigrationError(f'Unexpected foreign key definition on {table}.{column}')
             return fk['referred_table'], 'id', fk['options'].get('ondelete', 'NO ACTION'), fk['name']
+    if allow_missing and not rows:
+        return None
     raise MigrationError(f'Unexpected foreign key on {table}.{column}')
 
 
@@ -110,7 +113,12 @@ def apply(connection):
         validate_column_shape(connection, 'print_archives', 'deleted_printer_name', 'TEXT')
 
     for table, column in PRINTER_KEYS.items():
-        target, remote, action, name = _reference(connection, table, column)
+        reference = _reference(connection, table, column, allow_missing=(table == 'print_jobs'))
+        if reference is None:
+            continue
+        target, remote, action, name = reference
+        if table == 'printer_profiles' and (target, remote, action) == ('printers', 'id', 'SET NULL'):
+            continue
         if (target, remote, action) != ('printers', 'id', 'NO ACTION'):
             raise MigrationError(f'Unexpected printer reference on {table}.{column}')
         if connection.dialect.name == 'sqlite':
@@ -130,10 +138,18 @@ def apply(connection):
                                'WHERE printer_id IS NOT NULL AND printer_name IS NULL')
     dialect = connection.dialect.name
     if dialect == 'postgresql':
-        connection.exec_driver_sql(f'CREATE FUNCTION public.{PG_FUNCTION}() RETURNS trigger '
-                                   f'LANGUAGE plpgsql SET search_path TO pg_catalog, public AS $${PG_BODY}$$')
-    for ddl in triggers(dialect).values():
-        connection.exec_driver_sql(ddl.replace('EXECUTE FUNCTION ', 'EXECUTE FUNCTION public.'))
+        function_exists = connection.execute(text('SELECT to_regprocedure(:function) IS NOT NULL'),
+                                             {'function': f'public.{PG_FUNCTION}()'}).scalar_one()
+        if not function_exists:
+            connection.exec_driver_sql(f'CREATE FUNCTION public.{PG_FUNCTION}() RETURNS trigger '
+                                       f'LANGUAGE plpgsql SET search_path TO pg_catalog, public AS $${PG_BODY}$$')
+        trigger_names = "SELECT tgname FROM pg_trigger WHERE tgrelid='public.print_jobs'::regclass"
+    else:
+        trigger_names = "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='print_jobs'"
+    existing_triggers = set(connection.exec_driver_sql(trigger_names).scalars())
+    for name, ddl in triggers(dialect).items():
+        if name not in existing_triggers:
+            connection.exec_driver_sql(ddl.replace('EXECUTE FUNCTION ', 'EXECUTE FUNCTION public.'))
     validate(connection)
 
 
