@@ -20,7 +20,7 @@ def job_identity_floor(database):
         engine.dispose()
 
 
-def preserve_job_identity(database, floor):
+def preserve_job_identity(database, floor, *, clear_send_claims=False):
     """Also supports pre-055 backups; startup will apply the remaining migration."""
     history = importlib.import_module('core.schema.migrations.055_controlled_history')
     engine = create_engine('sqlite:///' + str(database), poolclass=NullPool)
@@ -32,5 +32,7 @@ def preserve_job_identity(database, floor):
             connection.exec_driver_sql('INSERT INTO job_id_high_water(singleton,high_water) VALUES(1,?) '
                 'ON CONFLICT(singleton) DO UPDATE SET high_water=max(high_water,excluded.high_water)', (floor,))
             history.initialize_job_ids(connection)
+            if clear_send_claims and inspect(connection).has_table('alert_send_claims'):
+                connection.exec_driver_sql('DELETE FROM alert_send_claims')
     finally:
         engine.dispose()

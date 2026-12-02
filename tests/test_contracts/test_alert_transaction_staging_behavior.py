@@ -58,6 +58,14 @@ def test_external_delivery_rechecks_recipient_and_resource_after_commit(review_d
     assert calls == []
 
 
+def push_response_error(status):
+    from pywebpush import WebPushException
+    from requests import Response
+    response = Response()
+    response.status_code = status
+    return WebPushException('Synthetic push rejection', response=response)
+
+
 @pytest.mark.parametrize('status,remaining', [(404,0),(410,0),(503,1)])
 def test_postcommit_expired_push_cleanup_persists(review_db, monkeypatch, status, remaining):
     import pywebpush
@@ -71,7 +79,7 @@ def test_postcommit_expired_push_cleanup_persists(review_db, monkeypatch, status
     calls = []
     def webpush(**kwargs):
         calls.append(True)
-        raise RuntimeError(f'Synthetic push response {status}')
+        raise push_response_error(status)
     monkeypatch.setattr(pywebpush, 'webpush', webpush)
     dispatcher.dispatch_alert(review_db, AlertType.PRINT_COMPLETE, AlertSeverity.INFO,
         'Synthetic push cleanup', job_id=13, target_user_ids=[1])
@@ -93,7 +101,7 @@ def test_push_cleanup_commit_failure_preserves_committed_job_and_alert(review_db
         'Synthetic cleanup failure', job_id=992, target_user_ids=[4])
     review_db.commit()
     def webpush(**kwargs):
-        raise RuntimeError('Synthetic 410 response')
+        raise push_response_error(410)
     monkeypatch.setattr(pywebpush, 'webpush', webpush)
     original = Session.commit
     def commit(db):
@@ -105,6 +113,7 @@ def test_push_cleanup_commit_failure_preserves_committed_job_and_alert(review_db
     monkeypatch.setattr(dispatcher, '_deliver_email', lambda *args: emails.append(True))
     dispatcher.deliver_staged_alert(review_db, plan)
     assert emails == [True]
+    assert 'Postcommit push delivery or cleanup failed' in caplog.text
     assert 'Synthetic cleanup commit marker' not in caplog.text
     with Session(review_db.get_bind()) as independent:
         assert independent.execute(text('SELECT COUNT(*) FROM jobs WHERE id=992')).scalar_one() == 1

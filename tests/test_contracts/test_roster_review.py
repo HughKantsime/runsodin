@@ -126,13 +126,22 @@ def test_noncredential_settings_retain_tokens_and_credentials_rotation_clears_th
     assert store.load(db, connection['id'])['connected_by'] is None
 
 
-def test_periodic_cleanup_purges_expired_preview_without_new_activity(setup, monkeypatch):
+@pytest.mark.parametrize('purge_failure', [False, True])
+def test_periodic_cleanup_purges_expired_preview_without_new_activity(setup, monkeypatch, purge_failure):
+    if purge_failure:
+        from modules.notifications import send_claims
+        def fail(db):
+            raise RuntimeError('claims purge failed')
+        monkeypatch.setattr(send_claims, 'purge', fail)
     from core import app_maintenance, db as database
     db, principal, _ = setup
     connection = enable(setup)
     expired = sync.preview(db, principal, connection, sample())
-    db.execute(text('UPDATE education_roster_receipts SET expires_at=1')); db.commit()
-    future = store.receipt(db, connection['id'], 'preview', {'live':True}); db.commit()
+    future = store.receipt(db, connection['id'], 'preview', {'live':True})
+    db.execute(text('UPDATE education_roster_receipts SET expires_at=1 WHERE id=:id'),
+               {'id': store.digest(expired['preview_token'])})
+    db.commit()
+    assert db.scalar(text('SELECT count(*) FROM education_roster_receipts')) == 2
     # Execute the real scheduled loop once, stopping at its next hourly wait.
     waits = []
     async def sleep(seconds):

@@ -38,10 +38,12 @@ def test_staged_postgres_restore_keeps_pre_restore_sequence(tmp_path, monkeypatc
     maintenance = 'postgresql://owned@localhost/postgres'
     options = dict(password_file=str(secret), maintenance_password_file=str(maintenance_secret), base_dir=data)
     assert create_jobs(10) == list(range(1, 11))
+    state['alert_send_claims'] = ['candidate']
     candidate, _ = backup.create_postgres_backup(target, maintenance_url=maintenance, **options)
     state['jobs'] = [identifier for identifier in state['jobs'] if identifier < 6]
     staged = backup.stage_postgres_restore(candidate, target, maintenance, **options)
     # IDs issued after staging must be captured at offline apply, even if deleted.
+    state['alert_send_claims'] = ['live']
     assert create_jobs(5) == list(range(11, 16))
     state['jobs'] = [identifier for identifier in state['jobs'] if identifier < 11]
     assert job_identity_floor(connection()) == (15, True)
@@ -53,6 +55,7 @@ def test_staged_postgres_restore_keeps_pre_restore_sequence(tmp_path, monkeypatc
         result = backup.apply_pending_postgres_restore(target, maintenance,
             acknowledgement=staged['candidate_sha256'], **options)
         assert result['status'] == 'restored'
+    assert state['alert_send_claims'] == (['live'] if fail_after_restore else [])
     assert state['jobs'] == list(range(1, 6 if fail_after_restore else 11))
     assert create_jobs(1) == [16]
     assert create_jobs(1) == [17]

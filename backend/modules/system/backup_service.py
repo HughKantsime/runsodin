@@ -391,10 +391,6 @@ def _insert_restore_audit(database: Path, action: str, details: dict[str, object
     try:
         with engine.begin() as connection:
             install_sqlite(connection.connection.driver_connection)
-            if action == "restore_completed":
-                from sqlalchemy import inspect
-                if inspect(connection).has_table("alert_send_claims"):
-                    connection.execute(text("DELETE FROM alert_send_claims"))
             details = seal_marker(action, details, connection)
             connection.execute(text(
                 "INSERT INTO audit_logs (action, entity_type, details) VALUES (:action, 'system', :details)"),
@@ -563,7 +559,7 @@ def apply_pending_restore(
             _secure(paths.database)
             _remove_sidecars(paths.database)
             validate_database(paths.database)
-            preserve_job_identity(paths.database, live_job_floor)
+            preserve_job_identity(paths.database, live_job_floor, clear_send_claims=True)
             validate_database(paths.database)
             manifest.update(
                 {

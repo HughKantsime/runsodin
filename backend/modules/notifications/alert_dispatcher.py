@@ -44,7 +44,7 @@ from core.webhook_utils import safe_post, trusted_post, WebhookSSRFError
 from modules.notifications.models import Alert, AlertPreference, PushSubscription, stored_classification_matches
 
 from core.alert_preferences import preferences_for
-from modules.notifications.alert_policy import active_resource_duplicate, uses_external_send_claim
+from modules.notifications import alert_policy
 from modules.notifications.send_claims import SendClaim, claim_recipients
 
 logger = logging.getLogger("alert_dispatcher")
@@ -112,6 +112,8 @@ def _should_deduplicate(db, user_id, alert_type, printer_id, spool_id, job_id, m
     - maintenance_overdue: Skip if unread alert exists for same printer within 24h
     - print events: Never deduplicate
     """
+    if alert_policy.is_print_event(alert_type):
+        return False
     if alert_type in (AlertType.QUEUE_SKIPPED, AlertType.QUEUE_FAILED_START) and job_id:
         reason = (metadata or {}).get("reason")
         existing = db.query(Alert.metadata_json).filter(Alert.user_id == user_id,
@@ -129,7 +131,7 @@ def _should_deduplicate(db, user_id, alert_type, printer_id, spool_id, job_id, m
     if alert_type == AlertType.PRINTER_ERROR and (metadata or {}).get("kind") == "control_timeout":
         return False  # The pending command is consumed in this same transaction.
     if alert_type in (AlertType.SPOOL_LOW, AlertType.PRINTER_ERROR):
-        return active_resource_duplicate(db, user_id, alert_type, printer_id, spool_id, message)
+        return alert_policy.active_resource_duplicate(db, user_id, alert_type, printer_id, spool_id, message)
 
     # Maintenance task alerts (kind=maintenance_task) are de-duplicated by their stage state in
     # modules/system/maintenance_alerts.py; the per-printer rule would hide a second task or the
@@ -175,7 +177,10 @@ def _deliver_in_app(db, user_id, alert_type, severity, title, message,
 # ============================================================
 
 def _deliver_browser_push(db, user_id, title, message, severity):
-    """Send browser push notification to all of a user's subscriptions."""
+    """Send browser push notification to all of a user's subscriptions.
+
+    One accepting device keeps the immediate claim even if another device fails.
+    """
     # v1.8.9 (codex pass 19): ITAR mode hard-disables web push here
     # too. The `channels.py` send_push_notification path is gated by
     # Fix 44; this legacy dispatcher path was missed in that pass.
@@ -221,6 +226,7 @@ def _deliver_browser_push(db, user_id, title, message, severity):
         "url": "/alerts"
     })
     
+    from modules.notifications.channels import push_subscription_expired
     accepted = False
     retryable = False
     for sub in subscriptions:
@@ -237,8 +243,7 @@ def _deliver_browser_push(db, user_id, title, message, severity):
             accepted = True
         except Exception as e:
             logger.error(f"Push failed for subscription {sub.id}: {e}")
-            status = getattr(getattr(e, "response", None), "status_code", None)
-            if status in (404, 410) or (status is None and ("410" in str(e) or "404" in str(e))):
+            if push_subscription_expired(e):
                 db.delete(sub)
                 logger.info(f"Removed expired push subscription {sub.id}")
             else:
@@ -485,7 +490,7 @@ def stage_alert(
         if pref.email:
             email_users.append(pref.user_id)
     claims = {}
-    attempted_claim = (not _suppress_external and uses_external_send_claim(alert_type, crossing_key)
+    attempted_claim = (not _suppress_external and alert_policy.uses_external_send_claim(alert_type, crossing_key)
                        and bool((set(push_users) | set(email_users)) - set(in_app_users)))
     if attempted_claim:
         claims = claim_recipients(db, in_app_users, email_users, push_users, alert_type=alert_type,

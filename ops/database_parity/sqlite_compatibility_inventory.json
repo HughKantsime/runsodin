@@ -1906,7 +1906,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 40,
+      "line": 47,
       "path": "backend/modules/notifications/channels.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -1914,7 +1914,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 115,
+      "line": 122,
       "path": "backend/modules/notifications/channels.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -1922,7 +1922,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 298,
+      "line": 301,
       "path": "backend/modules/notifications/channels.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2930,7 +2930,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 538,
+      "line": 534,
       "path": "backend/modules/system/backup_service.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite backup, validation, and offline restore provider",

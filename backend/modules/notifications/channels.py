@@ -27,10 +27,17 @@ from modules.notifications.quiet_hours import governed_by, governing_scope  # no
 log = logging.getLogger("printer_events")
 
 
+def push_subscription_expired(error):
+    return getattr(getattr(error, "response", None), "status_code", None) in (404, 410)
+
+
 def send_push_notification(user_id: int, alert_type: str, title: str, message: str,
                            alert_id: int = None, printer_id: int = None, job_id: int = None,
                            *, immediate_claim: bool = False):
-    """Send push notification to user's subscribed devices."""
+    """Send push notification to user's subscribed devices.
+
+    One accepting device keeps the immediate claim even if another device fails.
+    """
 
     with get_db() as conn:
         cur = conn.cursor()
@@ -67,7 +74,7 @@ def send_push_notification(user_id: int, alert_type: str, title: str, message: s
 
             # Send to each subscription
             try:
-                from pywebpush import webpush, WebPushException
+                from pywebpush import webpush
 
                 # v1.8.9 (codex pass 18): ITAR mode hard-disables
                 # browser push entirely. The earlier
@@ -108,9 +115,9 @@ def send_push_notification(user_id: int, alert_type: str, title: str, message: s
                         )
                         accepted = True
                         log.info(f"Push sent to user {user_id}")
-                    except WebPushException as e:
+                    except Exception as e:
                         delivered = False
-                        if e.response is not None and e.response.status_code in (404, 410):
+                        if push_subscription_expired(e):
                             # Subscription expired, remove it
                             cur.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (endpoint,))
                             conn.commit()
@@ -118,10 +125,6 @@ def send_push_notification(user_id: int, alert_type: str, title: str, message: s
                         else:
                             retryable = True
                             log.error(f"Push failed: {e}")
-                    except Exception as e:
-                        delivered = False
-                        retryable = True
-                        log.error(f"Push error: {e}")
                 return (accepted or not retryable) if immediate_claim else delivered
             except ImportError:
                 log.debug("pywebpush not installed, skipping push notifications")

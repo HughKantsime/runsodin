@@ -150,7 +150,8 @@ def test_two_overlapping_dispatches(native_engine, monkeypatch, contender):
 
 
 @pytest.mark.parametrize('native_engine', ['sqlite'], indirect=True)
-def test_restore_clears_recent_claim(native_engine):
+@pytest.mark.parametrize('audit_enabled', [True, False])
+def test_restore_clears_recent_claim(native_engine, monkeypatch, audit_enabled):
     from modules.system.backup_service import (
         apply_pending_restore, create_online_backup, finalize_pending_restore, stage_restore,
     )
@@ -163,6 +164,9 @@ def test_restore_clears_recent_claim(native_engine):
     backup, _ = create_online_backup(url)
     stage_restore(backup, url)
     apply_pending_restore(url, pid_file=None)
+    if not audit_enabled:
+        from modules.system import backup_service
+        monkeypatch.setattr(backup_service, '_insert_restore_audit', lambda *args: None)
     assert finalize_pending_restore(url, pid_file=None)['status'] == 'restored'
     with native_engine.begin() as c:
         assert c.exec_driver_sql('SELECT count(*) FROM alert_send_claims').scalar_one() == 0

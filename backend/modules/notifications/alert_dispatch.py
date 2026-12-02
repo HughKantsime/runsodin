@@ -142,7 +142,7 @@ def dispatch_alert(
             if shared_duplicate:
                 # The global in-app lookup also gates shared channels. Another user's
                 # row cannot tell us whether an external-only recipient got this channel.
-                if suppress:
+                if not use_claims:
                     return
                 _email_users = [uid for uid in _email_users if uid not in in_app_users]
                 _push_users = [uid for uid in _push_users if uid not in in_app_users]

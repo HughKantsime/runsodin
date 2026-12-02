@@ -5,10 +5,15 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
 
 
+def is_print_event(alert_type):
+    """Print lifecycle alerts bypass per-recipient repeat suppression."""
+    return getattr(alert_type, 'value', alert_type).startswith('print_')
+
+
 def uses_external_send_claim(alert_type, crossing_key=None):
     """Print lifecycle events can repeat. Crossings and outages have their own identity."""
     kind = getattr(alert_type, 'value', alert_type)
-    return not (kind.startswith('print_') or kind == 'printer_offline'
+    return not (is_print_event(alert_type) or kind == 'printer_offline'
                 or (kind == 'spool_low' and crossing_key is not None))
 
 
@@ -20,6 +25,8 @@ def error_identity(message):
 
 def active_resource_duplicate(db, user_id, alert_type, printer_id, spool_id, message=''):
     """Unread/undismissed spool alerts persist; printer identities expire at 6h."""
+    if is_print_event(alert_type):
+        return False
     kind = getattr(alert_type, 'value', alert_type).lower()
     params = {'user': user_id, 'kind': kind}
     if kind == 'spool_low' and spool_id is not None:
