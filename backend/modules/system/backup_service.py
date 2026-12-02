@@ -559,7 +559,7 @@ def apply_pending_restore(
             _secure(paths.database)
             _remove_sidecars(paths.database)
             validate_database(paths.database)
-            preserve_job_identity(paths.database, live_job_floor)
+            preserve_job_identity(paths.database, live_job_floor, clear_send_claims=True)
             validate_database(paths.database)
             manifest.update(
                 {

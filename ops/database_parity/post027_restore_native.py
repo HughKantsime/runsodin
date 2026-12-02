@@ -527,6 +527,7 @@ def main():
         with engine.connect() as c:
             assert set(c.execute(text('SELECT migration_id FROM odin_schema_migrations')).scalars()) == ledger066 | set(post_ids)
             verify_released066_data(c)
+            assert c.execute(text("SELECT count(*) FROM alert_send_claims")).scalar_one() == 0
             importlib.import_module('core.schema.migrations.066_maintenance_task_targets').validate(c)
             validate_executables(c)
         again066 = bootstrap_database(engine)
@@ -677,6 +678,8 @@ def main():
             c.execute(text("UPDATE system_config SET value='\"current-backup\"' WHERE key='historical_marker'"))
             c.execute(text("INSERT INTO maintenance_tasks(id,name,applies_to,applies_to_values) "
                            "VALUES(990066,'Service rails','printers','[5]')"))
+            c.execute(text("INSERT INTO alert_send_claims(user_id,channel,alert_key,claimed_at) "
+                           "VALUES(3,'email',:key,CURRENT_TIMESTAMP)"), {"key": "a" * 64})
             c.execute(text("UPDATE users SET mfa_last_totp_step=990065 WHERE id=3"))
             c.execute(text("INSERT INTO mfa_code_attempts(user_id,failure_times) VALUES(3,'[100,101]')"))
             c.execute(text("INSERT INTO mfa_recovery_codes(id,user_id,code_salt,code_hash,created_at,used_at) "
@@ -776,6 +779,7 @@ def main():
         with engine.connect() as c:
             assert c.execute(text("SELECT applies_to,applies_to_values FROM maintenance_tasks "
                                   "WHERE id=990066")).one() == ('printers', '[5]')
+            assert c.execute(text("SELECT COUNT(*) FROM alert_send_claims")).scalar_one() == 0
             assert c.execute(text("SELECT mfa_last_totp_step FROM users WHERE id=3")).scalar_one() == 990065
             assert c.execute(text("SELECT failure_times FROM mfa_code_attempts WHERE user_id=3")).scalar_one() == '[100,101]'
             assert c.execute(text("SELECT user_id,code_salt,code_hash,used_at IS NOT NULL FROM mfa_recovery_codes "

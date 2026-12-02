@@ -27,9 +27,17 @@ from modules.notifications.quiet_hours import governed_by, governing_scope  # no
 log = logging.getLogger("printer_events")
 
 
+def push_subscription_expired(error):
+    return getattr(getattr(error, "response", None), "status_code", None) in (404, 410)
+
+
 def send_push_notification(user_id: int, alert_type: str, title: str, message: str,
-                           alert_id: int = None, printer_id: int = None, job_id: int = None):
-    """Send push notification to user's subscribed devices."""
+                           alert_id: int = None, printer_id: int = None, job_id: int = None,
+                           *, immediate_claim: bool = False):
+    """Send push notification to user's subscribed devices.
+
+    One accepting device keeps the immediate claim even if another device fails.
+    """
 
     with get_db() as conn:
         cur = conn.cursor()
@@ -66,7 +74,7 @@ def send_push_notification(user_id: int, alert_type: str, title: str, message: s
 
             # Send to each subscription
             try:
-                from pywebpush import webpush, WebPushException
+                from pywebpush import webpush
 
                 # v1.8.9 (codex pass 18): ITAR mode hard-disables
                 # browser push entirely. The earlier
@@ -92,6 +100,7 @@ def send_push_notification(user_id: int, alert_type: str, title: str, message: s
                     return False
 
                 delivered = True
+                accepted = False
                 for endpoint, p256dh, auth in subscriptions:
                     try:
                         webpush(
@@ -103,20 +112,18 @@ def send_push_notification(user_id: int, alert_type: str, title: str, message: s
                             vapid_private_key=vapid_keys["private_key"],
                             vapid_claims={"sub": "mailto:admin@runsodin.com"}
                         )
+                        accepted = True
                         log.info(f"Push sent to user {user_id}")
-                    except WebPushException as e:
+                    except Exception as e:
                         delivered = False
-                        if e.response is not None and e.response.status_code in (404, 410):
+                        if push_subscription_expired(e):
                             # Subscription expired, remove it
                             cur.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (endpoint,))
                             conn.commit()
                             log.info(f"Removed expired push subscription")
                         else:
                             log.error(f"Push failed: {e}")
-                    except Exception as e:
-                        delivered = False
-                        log.error(f"Push error: {e}")
-                return delivered
+                return accepted if immediate_claim else delivered
             except ImportError:
                 log.debug("pywebpush not installed, skipping push notifications")
 
@@ -269,8 +276,9 @@ def send_email(user_id: int, alert_type: str, title: str, message: str,
     """Send email notification to user (Pro: license feature email_notifications)."""
     from core.license_manager import get_license
     if not get_license().has_feature("email_notifications"):
-        return
+        return False
 
+    accepted = False
     try:
         with get_db() as conn:
             cur = conn.cursor()
@@ -280,19 +288,19 @@ def send_email(user_id: int, alert_type: str, title: str, message: str,
             smtp_row = cur.fetchone()
             if not smtp_row:
                 log.debug("SMTP not configured, skipping email")
-                return
+                return False
 
             from modules.notifications.vapid import decode_config_value
             smtp_config = decode_config_value(smtp_row[0])
             if not isinstance(smtp_config, dict) or not smtp_config.get("enabled"):
-                return
+                return False
 
             # Get user email
             cur.execute("SELECT email FROM users WHERE id = ?", (user_id,))
             user_row = cur.fetchone()
             if not user_row or not user_row[0]:
                 log.debug(f"No email for user {user_id}")
-                return
+                return False
 
             user_email = user_row[0]
             from core.branding_name import email_brand_name
@@ -355,10 +363,12 @@ def send_email(user_id: int, alert_type: str, title: str, message: str,
             if username and password:
                 server.login(username, password)
             server.send_message(msg)
+            accepted = True
         finally:
             server.quit()
 
         log.info(f"Email sent to {user_email} for alert {alert_type}")
 
     except Exception as e:
-        log.error(f"Failed to send email: {e}")
+        log.error("Email delivery failed for user %s (%s)", user_id, type(e).__name__)
+    return accepted

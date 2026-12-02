@@ -16,11 +16,12 @@ from typing import Optional
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from core.alert_preferences import preferences_for
-from modules.notifications.alert_policy import active_resource_duplicate
+from modules.notifications import alert_policy
+from modules.notifications.send_claims import claim_recipients
 from modules.notifications.models import AlertPreference, stored_classification_matches
 
 # Resolved at use time: never a stale engine bound at import.
-from core.db import live_engine as engine
+from core.db import concrete_engine, live_engine as engine
 from core.db_compat import sql
 from core.event_bus import get_event_bus
 from core.interfaces.event_bus import Event
@@ -62,8 +63,10 @@ def dispatch_alert(
     _push_users = []  # user_ids with browser_push enabled
     _email_users = []  # user_ids with email enabled
 
+    pending_claims = {}
     try:
-        with engine.begin() as conn:
+        dispatch_engine = concrete_engine(engine)
+        with dispatch_engine.begin() as conn:
             from modules.notifications.recipient_policy import resolve_alert_scope
             eligible_users, resource_org_id = resolve_alert_scope(
                 conn, printer_id=printer_id, job_id=job_id, spool_id=spool_id)
@@ -107,7 +110,7 @@ def dispatch_alert(
             # Deduplicate per user before selecting ANY external recipients.
             configured = {r.user_id for r in pref_rows}
             candidates = eligible_users if default_in_app else configured
-            deduped = {uid for uid in candidates if active_resource_duplicate(
+            deduped = {uid for uid in candidates if alert_policy.active_resource_duplicate(
                 conn, uid, alert_type, printer_id, spool_id, message)}
             if candidates and deduped == candidates and not (crossing_key and webhook):
                 return
@@ -119,24 +122,27 @@ def dispatch_alert(
             if default_in_app:
                 in_app_users.extend(sorted(candidates - configured - deduped))
 
-            # Check for duplicate (same type, resources, title and message in last 5 minutes)
-            # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- verified safe — see docs/SEMGREP_TRIAGE.md (params bound, f-string interpolates only allowlisted/internal symbols)
-            dup = conn.execute(text(f"""
-                SELECT id FROM alerts
-                WHERE LOWER(CAST(alert_type AS TEXT)) = :atype
-                  AND (printer_id = :pid OR (printer_id IS NULL AND :pid IS NULL))
-                  AND (job_id = :jid OR (job_id IS NULL AND :jid IS NULL))
-                  AND (spool_id = :sid OR (spool_id IS NULL AND :sid IS NULL))
-                  AND title = :title AND (message = :message OR (message IS NULL AND :message IS NULL))
-                  AND created_at > {sql.now_offset('-5 minutes')}
-                LIMIT 1
-            """), {"atype": alert_type.lower(), "pid": printer_id, "jid": job_id, "sid": spool_id, "title": title, "message": message}).fetchone()
-
-            # Resource-keyed types use active_resource_duplicate above instead.
-            keyed = (alert_type == "spool_low" and spool_id is not None) or (
-                alert_type == "printer_error" and printer_id is not None)
-            if dup and not keyed:
-                return  # Duplicate, skip
+            shared_duplicate = alert_policy.daemon_window_duplicate(
+                conn, alert_type, printer_id, job_id, spool_id, title, message)
+            use_claims = not suppress and alert_policy.uses_external_send_claim(alert_type, crossing_key)
+            if shared_duplicate:
+                # The global in-app lookup also gates shared channels. Another user's
+                # row cannot tell us whether an external-only recipient got this channel.
+                if not use_claims:
+                    return
+                _email_users = [uid for uid in _email_users if uid not in in_app_users]
+                _push_users = [uid for uid in _push_users if uid not in in_app_users]
+                if not (_email_users or _push_users):
+                    return
+                in_app_users = []
+                webhook = False
+            claims = {}
+            if use_claims:
+                claims = claim_recipients(conn, in_app_users, _email_users, _push_users,
+                                          alert_type=alert_type, org_id=resource_org_id, printer_id=printer_id,
+                                          job_id=job_id, spool_id=spool_id, title=title, message=message)
+            if shared_duplicate and not (_email_users or _push_users):
+                return
 
             # Create in-app alert for each user
             metadata_json = json.dumps(metadata) if metadata else None
@@ -152,25 +158,27 @@ def dispatch_alert(
                        "title": title, "msg": message, "pid": printer_id, "jid": job_id,
                        "sid": spool_id, "meta": metadata_json})
 
+        pending_claims = claims
         log.debug(f"Dispatched alert '{title}' to {len(in_app_users)} users")
 
         # Publish alert event so WebSocket hub and mqtt_republish subscribers can react
-        get_event_bus().publish(Event(
-            event_type="notifications.alert_dispatched",
-            source_module="notifications",
-            data={
-                "alert_type": alert_type,
-                "severity": severity,
-                "title": title,
-                "message": message,
-                "printer_id": printer_id,
-                "job_id": job_id,
-                "spool_id": spool_id,
-                "count": len(in_app_users),
-                "_ws_user_ids": in_app_users,
-                **({"_skip_mqtt": True} if crossing_key and not webhook else {}),
-            },
-        ))
+        if not shared_duplicate:
+            get_event_bus().publish(Event(
+                event_type="notifications.alert_dispatched",
+                source_module="notifications",
+                data={
+                    "alert_type": alert_type,
+                    "severity": severity,
+                    "title": title,
+                    "message": message,
+                    "printer_id": printer_id,
+                    "job_id": job_id,
+                    "spool_id": spool_id,
+                    "count": len(in_app_users),
+                    "_ws_user_ids": in_app_users,
+                    **({"_skip_mqtt": True} if crossing_key and not webhook else {}),
+                },
+            ))
 
         # --- External channel delivery (webhooks, push, email) ---
         if suppress:
@@ -188,7 +196,7 @@ def dispatch_alert(
             try:
                 from modules.notifications.deferred_deliveries import record_suppressed, webhook_destination_exists
                 from modules.notifications.quiet_hours import governing_scope
-                with engine.begin() as conn:
+                with dispatch_engine.begin() as conn:
                     record_suppressed(conn, org_id=resource_org_id, scope=governing_scope(resource_org_id, conn),
                                       recipients=deferred,
                                       webhook=webhook and webhook_destination_exists(conn, resource_org_id, alert_type),
@@ -207,8 +215,7 @@ def dispatch_alert(
             # Session keys its connections by the concrete Engine. The live
             # proxy misses that key on every query, opening another connection
             # while the recipient cursor still holds a SQLite read lock.
-            from core.db import concrete_engine
-            with Session(bind=concrete_engine(engine)) as mobile_db:
+            with Session(bind=dispatch_engine) as mobile_db:
                 deliver_mobile(mobile_db, plan)
             # Webhooks (system-wide, not per-user)
             try:
@@ -221,7 +228,7 @@ def dispatch_alert(
                     from modules.notifications.alert_dispatcher import _send_org_webhook
                     provider = registry.get_provider("OrgSettingsProvider")
                     if provider:
-                        with engine.connect() as connection:
+                        with dispatch_engine.connect() as connection:
                             org_settings = provider.get_org_settings(connection, resource_org_id)
                         if org_settings.get("webhook_url"):
                             from core.controlled_events import external_copy
@@ -232,34 +239,33 @@ def dispatch_alert(
             except Exception as e:
                 log.debug(f"Webhook delivery failed: {e}")
 
-            # Per-user push notifications
-            if _push_users:
+            for channel, users in (('push', _push_users), ('email', _email_users)):
+                if not users:
+                    continue
                 try:
-                    from modules.notifications.channels import send_push_notification
-                    for uid in _push_users:
-                        try:
-                            send_push_notification(uid, alert_type, title, message,
-                                                   printer_id=printer_id, job_id=job_id)
-                        except Exception as e:
-                            log.debug(f"Push delivery failed for user {uid}: {e}")
+                    if channel == 'push':
+                        from modules.notifications.channels import send_push_notification as send
+                    else:
+                        from modules.notifications.channels import send_email as send
                 except ImportError:
-                    pass
-
-            # Per-user email
-            if _email_users:
-                try:
-                    from modules.notifications.channels import send_email
-                    for uid in _email_users:
-                        try:
-                            send_email(uid, alert_type, title, message,
-                                       printer_id=printer_id, job_id=job_id)
-                        except Exception as e:
-                            log.debug(f"Email delivery failed for user {uid}: {e}")
-                except ImportError:
-                    pass
+                    continue  # The finally block releases this channel's unsent claims.
+                for uid in users:
+                    claim = pending_claims.pop((uid, channel), None)
+                    options = {'immediate_claim': True} if claim and channel == 'push' else {}
+                    try:
+                        delivered = send(uid, alert_type, title, message,
+                                         printer_id=printer_id, job_id=job_id, **options)
+                    except Exception as exc:
+                        log.debug("%s delivery failed for user %s (%s)", channel, uid, type(exc).__name__)
+                        delivered = False
+                    if claim and not delivered:
+                        claim.release(dispatch_engine)
 
     except Exception as e:
         log.error(f"Failed to dispatch alert: {e}")
+    finally:
+        for claim in pending_claims.values():
+            claim.release(dispatch_engine)
 
 
 def check_low_spool(spool_id, before, remaining):

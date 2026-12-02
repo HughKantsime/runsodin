@@ -186,7 +186,7 @@ def apply_pending_postgres_restore(
                             service._write_pending_manifest(paths, manifest)
                             try:
                                 service._restore_postgres_archive(
-                                    prepared, target_url, password_file, paths.backups
+                                    prepared, target_url, password_file, paths.backups, clear_send_claims=True
                                 )
                                 if fail_after_restore:
                                     raise RuntimeError("Injected post-restore failure")

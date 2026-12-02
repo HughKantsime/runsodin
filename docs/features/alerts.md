@@ -2,6 +2,10 @@
 
 Under **Settings → Notifications**, choose which alerts appear in the app and which arrive by push or email. Every plan includes browser push. Pro, Education and Enterprise also include email and webhooks. Webhook setup lists the supported destinations and lets you choose which alert types each destination receives.
 
+## Alert delivery
+
+With in-app alerts off, the same alert reaches you by email or push at most once in five minutes.
+
 Set **Spool Low** to the weight at which you want an alert. The default is 100 g. ODIN checks when a print uses filament, an AMS records a measurement, or someone weighs or corrects a spool. This applies to spools loaded on a printer or assigned to a slot. Shared webhooks and MQTT fire once when the weight drops below the lowest threshold among users who can see the spool. Each threshold resets when the weight rises above it by at least 5 g or 5% of the threshold, whichever is larger.
 
 Platform administrators can set **Farm alert quiet hours** in the web app at any screen width. Choose start and end times and whether to send a digest when the window ends. Hours use UTC until you confirm the displayed local time zone. An organization with its own quiet hours uses its own settings.

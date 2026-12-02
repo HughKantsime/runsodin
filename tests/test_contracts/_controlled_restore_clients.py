@@ -62,6 +62,9 @@ def install(monkeypatch, backup):
         def exec_driver_sql(self, sql):
             if sql == 'SELECT last_value,is_called FROM "public"."jobs_id_seq"':
                 return Result(tuple(state['sequence']))
+            if sql == 'DELETE FROM public.alert_send_claims':
+                state['alert_send_claims'] = []
+                return
             assert sql == 'TRUNCATE public."jobs" RESTART IDENTITY', sql
             calls.append(('truncate', tuple(state['sequence'])))
             state.update(jobs=[], sequence=[1, False])

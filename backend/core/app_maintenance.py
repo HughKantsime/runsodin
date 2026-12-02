@@ -151,6 +151,14 @@ async def _periodic_cleanup():
                     db.rollback()
                 db.commit()
 
+                try:
+                    from modules.notifications.send_claims import purge as purge_alert_send_claims
+                    purge_alert_send_claims(db)
+                    db.commit()
+                except Exception as exc:
+                    db.rollback()
+                    log.warning("Alert send claim purge failed (%s)", type(exc).__name__)
+
                 # Roster previews contain personal data; purge even on idle installs.
                 from modules.organizations.education_roster_store import purge_expired
                 purge_expired(db)
