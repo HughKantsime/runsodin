@@ -42,8 +42,8 @@ def can_operate_move_printer(actor, printer):
 def move_destination_refusal(job, printer) -> Optional[str]:
     """Why ``job`` cannot be moved onto ``printer`` (409 detail), or None when allowed.
 
-    Shared by ``move_job`` and ``move_printer_ids`` so the Move form offers a
-    printer if and only if the server accepts it for a free slot.
+    Pass job=None for a new explicit pin: it replaces the job's target, so
+    only the active-printer rule applies.
     """
     if not getattr(printer, "is_active", False):
         name = (getattr(printer, "name", None) or f"#{getattr(printer, 'id', '')}").strip()
@@ -277,13 +277,25 @@ def _target_columns(job, pinned):
 def _pin_checked_changes(db, current_user, job, updates):
     """PATCH /jobs/{id}: the JobUpdate changes with printer access checked and the pin reconciled."""
     from fastapi import HTTPException
-    from core.rbac import check_org_write
     from modules.printers.models import Printer
-    for candidate in (updates.printer_id, updates.pinned_printer_id):
+    printers = {}
+    for candidate in (updates.pinned_printer_id, updates.printer_id):
         if candidate is not None:
-            printer = db.query(Printer).filter(Printer.id == candidate).first()
-            if not printer or not (check_org_write(current_user, printer.org_id, operate=True) or printer.shared):
+            printer = db.get(Printer, candidate)
+            if not can_operate_move_printer(current_user, printer):
                 raise HTTPException(status_code=404, detail="Printer not found")
+            printers[candidate] = printer
+
+    if updates.pinned_printer_id is not None:
+        refusal = move_destination_refusal(None, printers[updates.pinned_printer_id])
+        if refusal is not None:
+            raise HTTPException(409, refusal)
+    if updates.printer_id is not None and updates.printer_id != job.printer_id:
+        target_job = job if updates.pinned_printer_id is None else None
+        refusal = move_destination_refusal(target_job, printers[updates.printer_id])
+        if refusal is not None:
+            raise HTTPException(409, refusal)
+
     changes = updates.model_dump(exclude_unset=True)
     from core.print_file_binding import job_file_id, target_printer, require_bound_target
     file_id = job_file_id(db, changes.get("model_id", job.model_id), job.print_file_id)
