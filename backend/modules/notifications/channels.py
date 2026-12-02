@@ -23,7 +23,7 @@ from modules.notifications.send_claims import handoff_webhook
 from core.webhook_utils import safe_post, trusted_post, WebhookSSRFError
 from modules.notifications.webhook_payloads import post_typed_webhook, webhook_accepted  # noqa: F401 -- sanctioned delivery surface
 from modules.notifications.deferred_deliveries import (  # noqa: F401 -- digest delivery surface
-    available as deferred_available, mark as mark_deferred, org_webhook_key, pending_for_window, purge as purge_deferred)
+    available as deferred_available, mark as mark_deferred, pending_for_window, purge as purge_deferred)
 from modules.notifications.quiet_hours import governed_by, governing_scope  # noqa: F401 -- digest scope surface
 
 log = logging.getLogger("printer_events")
@@ -274,7 +274,10 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
                         "severity": severity
                     }, timeout=10)
 
-                log.debug(f"Webhook sent to {wtype}")
+                if response is None:
+                    log.warning("Skipped %s webhook with incomplete configuration", wtype)
+                else:
+                    log.debug(f"Webhook sent to {wtype}")
 
             except Exception as e:
                 from core.redaction import redact_urls

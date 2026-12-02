@@ -214,17 +214,15 @@ def dispatch_alert(
                                 org_id=resource_org_id, printer_id=printer_id, job_id=job_id,
                                 spool_id=spool_id, title=title, message=message, metadata=metadata)
                         deferred = digest_recipients(in_app_users, _email_users, _push_users, digest_claims)
-                        deferred_hooks = None
                         if webhook and daily_claim:
-                            deferred_hooks = claim_webhooks(
+                            defer_webhook = bool(claim_webhooks(
                                 conn, alert_type=alert_type, org_id=resource_org_id, printer_id=printer_id,
                                 job_id=job_id, spool_id=spool_id, title=title, message=message,
-                                metadata=metadata)
-                            defer_webhook = bool(deferred_hooks)
+                                metadata=metadata))
                         else:
                             defer_webhook = webhook and webhook_destination_exists(conn, resource_org_id, alert_type)
                         record_suppressed(conn, org_id=resource_org_id, scope=governing_scope(resource_org_id, conn),
-                                          recipients=deferred, webhook=defer_webhook, webhook_destinations=deferred_hooks,
+                                          recipients=deferred, webhook=defer_webhook,
                                           alert_type=alert_type, severity=severity, title=title, message=message,
                                           printer_id=printer_id, job_id=job_id, spool_id=spool_id)
             except Exception as e:

@@ -545,19 +545,17 @@ def stage_alert(
                     spool_id=spool_id, title=title, message=message, metadata=metadata)
             deferred = digest_recipients(in_app_users, email_users, push_users, digest_claims)
             atype = alert_type.value if hasattr(alert_type, "value") else alert_type
-            deferred_hooks = None
             if not shared_duplicate and daily_claim:
                 attempted_webhook_claim = True
-                deferred_hooks = claim_webhooks(
+                defer_webhook = bool(claim_webhooks(
                     db, alert_type=alert_type, org_id=_printer_org_id, printer_id=printer_id,
                     job_id=job_id, spool_id=spool_id, title=title, message=message,
-                    metadata=metadata)
-                defer_webhook = bool(deferred_hooks)
+                    metadata=metadata))
             else:
                 defer_webhook = not shared_duplicate and webhook_destination_exists(db, _printer_org_id, atype)
             deferred_recorded = record_suppressed(
                 db, org_id=_printer_org_id, scope=governing_scope(_printer_org_id, db), recipients=deferred,
-                webhook=defer_webhook, webhook_destinations=deferred_hooks,
+                webhook=defer_webhook,
                 alert_type=atype, severity=severity.value if hasattr(severity, "value") else severity,
                 title=title, message=message, printer_id=printer_id, job_id=job_id, spool_id=spool_id)
     return StagedAlert(alerts_created, attempted_claim or attempted_webhook_claim or seeded_preferences or alerts_created > 0 or deferred_recorded > 0 or

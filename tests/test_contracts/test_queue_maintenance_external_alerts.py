@@ -1,4 +1,6 @@
 """B184: queue and maintenance alerts with in-app OFF use 24 h send claims, not old unread rows."""
+import json
+import threading
 from contextlib import closing
 from unittest.mock import Mock
 
@@ -273,14 +275,15 @@ def _enable_org_webhook(db, monkeypatch):
 
 @pytest.fixture(params=['orm', 'daemon'])
 def dispatch_cycle(request):
-    def dispatch(db, kind, *, reason='no_fit', job_id=13, printer_id=9):
+    def dispatch(db, kind, *, reason='no_fit', job_id=13, printer_id=9, target_user_ids=(1,)):
         if kind == 'print_failed':
             args = (AlertType.PRINT_FAILED, AlertSeverity.CRITICAL, 'Print Failed', 'Extruder jam')
             if request.param == 'orm':
-                return alert_dispatcher.dispatch_alert(db, *args, printer_id=printer_id, job_id=job_id, target_user_ids=[1])
+                return alert_dispatcher.dispatch_alert(db, *args, printer_id=printer_id, job_id=job_id, target_user_ids=list(target_user_ids))
             return alert_dispatch.dispatch_alert(*args, printer_id=printer_id, job_id=job_id)
         if request.param == 'orm':
-            return _dispatch_case(db, kind, reason=reason, job_id=job_id, printer_id=printer_id)
+            return _dispatch_case(db, kind, reason=reason, job_id=job_id, printer_id=printer_id,
+                                  target_user_ids=target_user_ids)
         alert_dispatch.dispatch_alert(
             kind, 'warning', 'Alert title', 'Alert detail',
             job_id=job_id if kind.startswith('queue_') else None,
@@ -582,7 +585,10 @@ def test_changed_org_webhook_has_own_window(review_db, monkeypatch, dispatch_cyc
 
 def _queue_workers(monkeypatch):
     workers = []
-    monkeypatch.setattr(channels.threading, 'Thread', lambda *, target, daemon: Mock(start=lambda: workers.append(target)))
+    thread_module = Mock()
+    thread_module.Thread.side_effect = lambda *, target, daemon: Mock(start=lambda: workers.append(target))
+    for sender in (channels, alert_dispatcher):
+        monkeypatch.setattr(sender, 'threading', thread_module)
     return workers
 
 
@@ -670,3 +676,116 @@ def test_quiet_webhook_digest_routes_each_alert_once_per_destination(review_db, 
     report_runner._deliver_webhook_digests(review_db, None, 'system', {}, end, rows, from_rows=True)
     expected = ['https://hooks.example.test/1', 'https://hooks.example.test/2'] if system else ['https://other.example.test']
     assert [(call.args[0], len(call.args[2])) for call in post.call_args_list] == [(url, 1) for url in expected]
+
+
+@pytest.mark.parametrize('system', [False, True], ids=['org', 'system'])
+def test_configured_digest_url_receives_daily_alert(review_db, monkeypatch, pro_license, system, dispatch_cycle):
+    from datetime import datetime, timedelta, timezone
+    from modules.notifications.deferred_deliveries import pending_for_window
+    from modules.reporting import report_runner
+
+    _patch_delivery(monkeypatch, review_db.get_bind())
+    _quiet(monkeypatch)
+    if system:
+        kind, printer, owner, scope = 'maintenance_overdue', 11, None, 'system'
+        review_db.execute(text("INSERT INTO printers(id,name,is_active) VALUES(11,'Unscoped',TRUE)"))
+        _system_hook(review_db, 1)
+    else:
+        kind, printer, owner, scope = 'queue_skipped', 9, 1, 'org:1'
+        review_db.execute(text("UPDATE groups SET settings_json=:settings WHERE id=1"), {
+            'settings': json.dumps({'quiet_hours_enabled': True, 'webhook_url': 'https://org.example.test/hook'})})
+    _set_prefs(review_db, 1, kind, in_app=False)
+    for _ in range(3):
+        dispatch_cycle(review_db, kind, printer_id=printer)
+
+    end = datetime.now(timezone.utc) + timedelta(minutes=1)
+    rows = pending_for_window(review_db, scope, end - timedelta(hours=1), end, channels=('webhook',))
+    assert len(rows) == 1
+    assert review_db.execute(text(
+        "SELECT outcome_reason FROM quiet_hours_deferred_deliveries WHERE id=:id"
+    ), {'id': rows[0]['id']}).scalar_one() is None
+    digest_url = 'https://digest.example.test/alerts'
+    post = Mock(return_value=True)
+    monkeypatch.setattr(report_runner, '_deliver_digest_webhook', post)
+    report_runner._deliver_webhook_digests(review_db, owner, scope, {'webhook_url': digest_url},
+                                          end, rows, from_rows=True)
+    expected = [('https://hooks.example.test/1', [kind])] if system else []
+    expected.append((digest_url, [kind]))
+    assert [(call.args[0], [row['alert_type'] for row in call.args[2]]) for call in post.call_args_list] == expected
+    assert review_db.scalar(text("SELECT state FROM quiet_hours_deferred_deliveries")) == 'sent'
+
+
+def test_digest_claims_exclude_user_with_in_app_row(review_db, monkeypatch, dispatch_cycle):
+    _patch_delivery(monkeypatch, review_db.get_bind())
+    _quiet(monkeypatch)
+    for uid in (1, 2):
+        _set_prefs(review_db, uid, 'queue_skipped', in_app=uid == 1, email=True, push=True)
+    dispatch_cycle(review_db, 'queue_skipped', target_user_ids=(1, 2))
+    assert review_db.scalars(text('SELECT user_id FROM alerts')).all() == [1]
+    assert review_db.execute(text(
+        'SELECT user_id,channel FROM quiet_hours_deferred_deliveries ORDER BY channel'
+    )).all() == [(2, 'email'), (2, 'push')]
+
+
+def test_org_destination_identity_depends_on_server_key(monkeypatch):
+    from core import auth
+    from modules.notifications.deferred_deliveries import org_webhook_key
+
+    url = 'https://org.example.test/hook'
+    monkeypatch.setattr(auth, 'SECRET_KEY', 'first-test-key')
+    first = org_webhook_key(url)
+    assert first == org_webhook_key(url)
+    monkeypatch.setattr(auth, 'SECRET_KEY', 'second-test-key')
+    assert first != org_webhook_key(url)
+
+
+@pytest.mark.parametrize('failure', ['raises', 'unchanged', 'empty'])
+def test_unreadable_org_webhook_preserves_dispatch(review_db, monkeypatch, caplog, dispatch_cycle, failure):
+    from core import crypto
+
+    _patch_delivery(monkeypatch, review_db.get_bind())
+    webhook = _enable_org_webhook(review_db, monkeypatch)
+    ciphertext = 'gAAAAA' + 'x' * 60
+    review_db.execute(text("UPDATE groups SET settings_json=:settings WHERE id=1"),
+                      {'settings': json.dumps({'webhook_url': ciphertext})})
+    _set_prefs(review_db, 1, 'queue_skipped', in_app=True)
+    decrypt = Mock(side_effect=ValueError(ciphertext)) if failure == 'raises' else Mock(
+        return_value=ciphertext if failure == 'unchanged' else None)
+    monkeypatch.setattr(crypto, 'decrypt', decrypt)
+    dispatch_cycle(review_db, 'queue_skipped')
+    assert review_db.scalars(text('SELECT user_id FROM alerts')).all() == [1]
+    webhook.assert_not_called()
+    assert review_db.scalar(text("SELECT count(*) FROM system_config WHERE key LIKE 'alert_webhook_claim:%'")) == 0
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == 'WARNING' and 'webhook' in r.getMessage().lower()]
+    assert len(warnings) == 1
+    assert ciphertext not in caplog.text
+
+
+@pytest.mark.parametrize('kind', ['telegram', 'pushover', 'whatsapp'])
+def test_malformed_global_webhook_warns_and_releases_claim(review_db, monkeypatch, caplog, pro_license, kind):
+    engine = review_db.get_bind()
+    real_sender = channels.send_webhook
+    _patch_delivery(monkeypatch, engine)
+    monkeypatch.setattr(channels, 'send_webhook', real_sender)
+    monkeypatch.setattr(channels, 'get_db', lambda: closing(engine.raw_connection()))
+    review_db.execute(text("INSERT INTO printers(id,name,is_active) VALUES(11,'Unscoped',TRUE)"))
+    _system_hook(review_db, 1)
+    raw = 'synthetic-invalid-configuration'
+    review_db.execute(text('UPDATE webhooks SET webhook_type=:kind,url=:raw WHERE id=1'), {'kind': kind, 'raw': raw})
+    _set_prefs(review_db, 1, 'maintenance_overdue', in_app=False)
+    workers = _queue_workers(monkeypatch)
+    post = Mock()
+    monkeypatch.setattr(channels, 'trusted_post', post)
+    _dispatch_case(review_db, 'maintenance_overdue', printer_id=11)
+    for worker in workers:
+        worker()
+    post.assert_not_called()
+    assert review_db.scalar(text("SELECT count(*) FROM system_config WHERE key LIKE 'alert_webhook_claim:%'")) == 0
+    assert any(r.levelname == 'WARNING' and kind in r.getMessage() for r in caplog.records)
+    assert raw not in caplog.text
+
+
+def test_queued_webhook_workers_leave_threading_intact(monkeypatch):
+    original = threading.Thread
+    _queue_workers(monkeypatch)
+    assert threading.Thread is original

@@ -10,7 +10,7 @@ caller's transaction. When the table is absent (a database not yet upgraded by
 migration 032) recording is a no-op and reads return nothing, i.e. exactly the
 pre-032 behaviour.
 """
-import hashlib
+import hmac
 import json
 import logging
 import uuid
@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import inspect, text
 
+from core import crypto
 from core.quiet_hours_deferral_schema import CHANNELS, TABLE
 from modules.notifications.event_selection import selects_event
 
@@ -40,7 +41,8 @@ def available(executor) -> bool:
 
 
 def org_webhook_key(url):
-    return 'org:' + hashlib.sha256(url.encode()).hexdigest()
+    from core.auth import SECRET_KEY
+    return 'org:' + hmac.digest(SECRET_KEY.encode(), b'org-webhook\0' + url.encode(), 'sha256').hex()
 
 
 def webhook_destinations(executor, org_id, alert_type):
@@ -48,14 +50,23 @@ def webhook_destinations(executor, org_id, alert_type):
     if not selects_event(None, alert_type):
         return []
     if org_id is not None:
-        from modules.notifications.quiet_hours import _decrypt_org_webhook_url
         raw = executor.execute(text("SELECT settings_json FROM groups WHERE id=:id"), {"id": org_id}).scalar()
         try:
             settings = json.loads(raw) if isinstance(raw, str) else (raw or {})
         except ValueError:
             return []
         url = settings.get("webhook_url") if isinstance(settings, dict) else None
-        return [org_webhook_key(_decrypt_org_webhook_url(url))] if url else []
+        if not url:
+            return []
+        if crypto.is_encrypted(url):
+            try:
+                url = crypto.decrypt(url)
+            except Exception:
+                url = None
+        if not isinstance(url, str) or not url or crypto.is_encrypted(url):
+            log.warning("Skipping unreadable webhook destination for org %s", org_id)
+            return []
+        return [org_webhook_key(url)]
     hooks = executor.execute(text("SELECT id, alert_types FROM webhooks WHERE is_enabled IS TRUE ORDER BY id"))
     return [f"webhook:{hook_id}" for hook_id, selection in hooks if selects_event(selection, alert_type)]
 
@@ -76,7 +87,7 @@ def digest_recipients(in_app_users, email_users, push_users, claims):
 
 
 def record_suppressed(executor, *, org_id, scope, recipients, alert_type, severity, title, message=None,
-                      printer_id=None, job_id=None, spool_id=None, webhook=True, webhook_destinations=None) -> int:
+                      printer_id=None, job_id=None, spool_id=None, webhook=True) -> int:
     """Record suppressed deliveries of one alert.
 
     ``scope`` is the quiet-hours scope that caused the suppression ('system' or
@@ -87,21 +98,18 @@ def record_suppressed(executor, *, org_id, scope, recipients, alert_type, severi
     if not available(executor):
         return 0
     base = {"org_id": org_id, "scope": scope, "atype": str(alert_type).lower(), "sev": str(severity).lower(),
-            "title": title, "msg": message, "pid": printer_id, "jid": job_id, "sid": spool_id, "reason": None}
+            "title": title, "msg": message, "pid": printer_id, "jid": job_id, "sid": spool_id}
     rows = []
     for user_id, channels in sorted((recipients or {}).items()):
         for channel in sorted(set(channels) & {"email", "push"}):
             rows.append({**base, "id": uuid.uuid4().hex, "user_id": int(user_id), "channel": channel})
     if webhook and selects_event(None, alert_type):
-        # While pending, keep the claimed destinations with the row. mark() replaces
-        # this with the delivery outcome. Older rows continue to use event selection.
-        reason = json.dumps(list(webhook_destinations)) if webhook_destinations is not None else None
-        rows.append({**base, "id": uuid.uuid4().hex, "user_id": None, "channel": "webhook", "reason": reason})
+        rows.append({**base, "id": uuid.uuid4().hex, "user_id": None, "channel": "webhook"})
     for row in rows:
         executor.execute(text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table is the TABLE module constant; values are bound
             f"INSERT INTO {TABLE}(id,user_id,org_id,scope_key,channel,alert_type,severity,title,message,"
-            "printer_id,job_id,spool_id,outcome_reason,state) VALUES(:id,:user_id,:org_id,:scope,:channel,:atype,:sev,:title,"
-            ":msg,:pid,:jid,:sid,:reason,'pending')"), row)
+            "printer_id,job_id,spool_id,state) VALUES(:id,:user_id,:org_id,:scope,:channel,:atype,:sev,:title,"
+            ":msg,:pid,:jid,:sid,'pending')"), row)
     if rows:
         log.info("Quiet hours deferred %s deliveries (%s) for the digest", len(rows), scope)
     return len(rows)
@@ -119,19 +127,12 @@ def pending_for_window(executor, scope, window_start, window_end, channels=("ema
         return []
     channel_list = ",".join(f"'{c}'" for c in wanted)  # literals from the fixed CHANNELS tuple
     rows = executor.execute(text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table is the TABLE constant; channels checked against the CHANNELS allowlist; values are bound
-        f"SELECT id,user_id,org_id,channel,alert_type,severity,title,message,printer_id,job_id,spool_id,created_at,outcome_reason "
+        f"SELECT id,user_id,org_id,channel,alert_type,severity,title,message,printer_id,job_id,spool_id,created_at "
         f"FROM {TABLE} WHERE scope_key=:scope AND state='pending' AND channel IN ({channel_list}) AND {predicate} "
         "ORDER BY created_at, id"),
         {"scope": scope, "start": _sqlite_stamp(window_start, dialect),
          "end": _sqlite_stamp(window_end, dialect)}).mappings().all()
-    entries = []
-    for row in rows:
-        entry = dict(row)
-        reason = entry.pop("outcome_reason")
-        if entry["channel"] == "webhook" and reason is not None:
-            entry["webhook_destinations"] = json.loads(reason)
-        entries.append(entry)
-    return entries
+    return [dict(row) for row in rows]
 
 
 def _sqlite_stamp(value, dialect):

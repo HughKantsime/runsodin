@@ -267,13 +267,11 @@ def _deliver_webhook_digests(session, org_id, org_name, config, window_end, entr
         if owner is None:
             outcome = _deliver_global_webhook_digests(session, items, window_end)
             # A system-level target that carries its own digest webhook URL also gets them.
-            digest_url = config.get("webhook_url") if org_id is None else None
-            selected = _org_digest_entries(items, digest_url)
-            if selected and _claim_org_webhook_send(session, None, window_end):
+            if org_id is None and config.get("webhook_url") and _claim_org_webhook_send(session, None, window_end):
                 ok = _deliver_digest_webhook(config["webhook_url"], config.get("webhook_type", "generic"),
-                                             _external_digest_rows(session, selected), org_name, window_end)
+                                             _external_digest_rows(session, items), org_name, window_end)
                 _update_org_digest_status(session, None, window_end, "sent" if ok else "failed:webhook")
-                for item in selected:
+                for item in items:
                     previous = outcome.get(id(item))
                     if previous != "claimed_elsewhere":
                         outcome[id(item)] = ok if previous is None else (previous and ok)
@@ -282,15 +280,13 @@ def _deliver_webhook_digests(session, org_id, org_name, config, window_end, entr
                 destination = (config["webhook_url"], config.get("webhook_type", "generic"), org_name)
             else:
                 destination = _org_webhook_settings(session, owner)
-            selected = _org_digest_entries(items, destination[0] if destination else None)
-            outcome = {id(item): None for item in items}
-            if selected:
-                if _claim_org_webhook_send(session, owner, window_end):
-                    ok = _deliver_digest_webhook(destination[0], destination[1], _external_digest_rows(session, selected), destination[2], window_end)
-                    _update_org_digest_status(session, owner, window_end, "sent" if ok else "failed:webhook")
-                    outcome.update((id(item), ok) for item in selected)
-                else:
-                    outcome.update((id(item), "claimed_elsewhere") for item in selected)
+            outcome = None
+            if destination and _claim_org_webhook_send(session, owner, window_end):
+                ok = _deliver_digest_webhook(destination[0], destination[1], _external_digest_rows(session, items), destination[2], window_end)
+                _update_org_digest_status(session, owner, window_end, "sent" if ok else "failed:webhook")
+                outcome = {id(item): ok for item in items}
+            elif not destination:
+                outcome = {id(item): None for item in items}
         if from_rows and outcome:
             for item in items:
                 result = outcome.get(id(item), "claimed_elsewhere")
@@ -302,19 +298,6 @@ def _deliver_webhook_digests(session, org_id, org_name, config, window_end, entr
                     mark_deferred(session, [item["id"]], "failed",
                                   "webhook:no_destination" if result is None else "webhook:not_delivered")
             session.commit()
-
-
-def _org_digest_entries(entries, url):
-    from modules.notifications.channels import org_webhook_key
-    if not url:
-        return []
-    destination = org_webhook_key(url)
-    return [entry for entry in entries if _digest_targets_webhook(entry, destination)]
-
-
-def _digest_targets_webhook(entry, destination):
-    targets = entry.get("webhook_destinations")
-    return targets is None or destination in targets
 
 
 def _deliver_global_webhook_digests(session, alerts: list, window_end):
@@ -337,10 +320,10 @@ def _deliver_global_webhook_digests(session, alerts: list, window_end):
         "SELECT id, url, webhook_type, alert_types FROM webhooks WHERE is_enabled IS TRUE ORDER BY id"
     )).fetchall()
     for hook_id, raw_url, wtype, alert_types in hooks:
-        scope = f"webhook:{int(hook_id)}"
-        selected = [a for a in alerts if _digest_targets_webhook(a, scope) and selects_event(alert_types, a.get("alert_type"))]
+        selected = [a for a in alerts if selects_event(alert_types, a.get("alert_type"))]
         if not selected:
             continue
+        scope = f"webhook:{int(hook_id)}"
         if not _claim_org_webhook_send(session, None, window_end, scope_key=scope):
             for a in selected:
                 outcome[id(a)] = "claimed_elsewhere"
