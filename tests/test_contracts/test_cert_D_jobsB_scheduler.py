@@ -725,6 +725,73 @@ def test_patch_printer_id_on_a_deleted_pin_asks_for_an_explicit_choice(fleet, si
     assert _pin(fleet, 917) == 11
 
 
+@pytest.mark.parametrize('body', [
+    {'printer_id': 11},
+    {'pinned_printer_id': 11},
+    {'pinned_printer_id': 11, 'printer_id': 12},
+    {'pinned_printer_id': 12, 'printer_id': 11},
+], ids=['assignment', 'pin', 'inactive-pin-first', 'inactive-assignment-after-active-pin'])
+def test_job_edit_refuses_inactive_printer(fleet, signed_license, monkeypatch, body):
+    client = specific_client(fleet, signed_license, monkeypatch)
+    add_job(fleet, 930, printer=9, status='scheduled', start=START)
+    only_active(fleet, [9, 12])
+    before = _move_snapshot(fleet, 930)
+    response = client.patch('/api/v1/jobs/930', json=body)
+    assert response.status_code == 409, response.text
+    assert response.json()['detail'] == 'Printer X1C-11 is inactive; choose an active printer'
+    assert _move_snapshot(fleet, 930) == before
+
+
+@pytest.mark.parametrize('body', [{'printer_id': 11}, {'pinned_printer_id': 12, 'printer_id': 11}])
+def test_job_edit_checks_access_before_inactive_printers(fleet, signed_license, monkeypatch, body):
+    client = specific_client(fleet, signed_license, monkeypatch)
+    fleet.execute(text('UPDATE printers SET org_id=2, shared=0 WHERE id=11'))
+    only_active(fleet, [9])
+    add_job(fleet, 930, printer=9)
+    response = client.patch('/api/v1/jobs/930', json=body)
+    assert response.status_code == 404, response.text
+    assert response.json()['detail'] == 'Printer not found'
+
+
+@pytest.mark.parametrize('target,limit,body', [
+    ('model', 'X1C', {'printer_id': 12}),
+    ('protocol', 'bambu', {'printer_id': 12}),
+    ('model', 'X1C', {'printer_id': 12, 'pinned_printer_id': None}),
+], ids=['model', 'protocol', 'null-pin-preserves-limit'])
+def test_job_edit_refuses_assignment_outside_target(fleet, signed_license, monkeypatch, target, limit, body):
+    client = specific_client(fleet, signed_license, monkeypatch)
+    add_job(fleet, 930, target_type=target, target_filter=limit)
+    before = _move_snapshot(fleet, 930)
+    response = client.patch('/api/v1/jobs/930', json=body)
+    assert response.status_code == 409, response.text
+    assert response.json()['detail'] == f"This job is limited to {limit}; change the job's printer target first"
+    assert _move_snapshot(fleet, 930) == before
+
+
+@pytest.mark.parametrize('body,expected', [
+    ({'printer_id': 11}, (11, 'model', 'Bambu Lab X1 Carbon')),
+    ({'pinned_printer_id': 12}, (None, 'specific', '12')),
+    ({'printer_id': 12, 'pinned_printer_id': 12}, (12, 'specific', '12')),
+], ids=['model-alias', 'pin-replaces-limit', 'assign-to-new-pin'])
+def test_job_edit_uses_resulting_target(fleet, signed_license, monkeypatch, body, expected):
+    client = specific_client(fleet, signed_license, monkeypatch)
+    add_job(fleet, 930, target_type='model', target_filter='Bambu Lab X1 Carbon')
+    response = client.patch('/api/v1/jobs/930', json=body)
+    assert response.status_code == 200, response.text
+    _, printer, _, _, target, limit = _move_snapshot(fleet, 930)
+    assert (printer, target, limit) == expected
+
+
+def test_job_edit_can_rename_with_unchanged_inactive_assignment(fleet, signed_license, monkeypatch):
+    client = specific_client(fleet, signed_license, monkeypatch)
+    add_job(fleet, 930, printer=11, target_filter='11')
+    only_active(fleet, [9, 12])
+    response = client.patch('/api/v1/jobs/930', json={'item_name': 'New name', 'printer_id': 11})
+    assert response.status_code == 200, response.text
+    job = response.json()
+    assert (job['item_name'], job['printer_id'], job['pinned_printer_issue']) == ('New name', 11, 'pinned_printer_inactive')
+
+
 def _delete_printer_12(client, fleet):
     from modules.printers import routes_crud
     client.app.include_router(routes_crud.router, prefix='/api/v1')
