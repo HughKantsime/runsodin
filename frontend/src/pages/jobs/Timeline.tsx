@@ -2,11 +2,12 @@ import PageState from '../../components/ui/PageState'
 import { useFoundry } from '../../hooks/themePreferences'
 import { FoundryTimeline } from '../../components/foundry/ScheduleLane'
 import { displayName } from '../../utils/displayName'
+import { movableStatus, useTimelineMove } from '../../components/jobs/TimelineMove'
 import BlockDetail from '../../components/jobs/TimelineJobDetail'
 import AddVisitControl from '../../components/jobs/AddVisitControl'
 import { unattendedRanges } from '../../utils/attendedHours'
 import { useState, useRef, useEffect, useCallback } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
   ChevronLeft,
   ChevronRight,
@@ -22,7 +23,7 @@ import { useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
 import toast from 'react-hot-toast'
 
-import { timeline, printers, jobActions } from '../../api'
+import { timeline, printers } from '../../api'
 import DetailDrawer from '../../components/shared/DetailDrawer'
 import { canDo } from '../../permissions'
 import { Card, StatusBadge } from '../../components/ui'
@@ -196,39 +197,36 @@ function MobileTimelineList({ slots, printersData, onSelectBlock, attendedEnable
                 {dateLabel}
               </h3>
             )}
-            <Card
-              padding="sm"
-              hover
-              className="active:border-[var(--brand-text-muted)]"
-              onClick={() => onSelectBlock(item)}
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-[var(--brand-text-primary)] truncate">
-                    {displayName(item)}
-                  </p>
-                  <p className="text-xs text-[var(--brand-text-secondary)] mt-0.5 truncate">
-                    {item._printerName}
-                  </p>
-                  <div className="flex items-center gap-3 mt-1.5 text-xs text-[var(--brand-text-muted)]">
-                    <span className="flex items-center gap-1">
-                      <Clock size={12} />
-                      {item._start ? format(item._start, 'HH:mm') : '--'}
-                    </span>
-                    <span>{item._durationLabel}</span>
+            <button type="button" className="block min-h-11 w-full text-left" onClick={() => onSelectBlock(item)}>
+              <Card padding="sm">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-[var(--brand-text-primary)] truncate">
+                      {displayName(item)}
+                    </p>
+                    <p className="text-xs text-[var(--brand-text-secondary)] mt-0.5 truncate">
+                      {item._printerName}
+                    </p>
+                    <div className="flex items-center gap-3 mt-1.5 text-xs text-[var(--brand-text-muted)]">
+                      <span className="flex items-center gap-1">
+                        <Clock size={12} />
+                        {item._start ? format(item._start, 'HH:mm') : '--'}
+                      </span>
+                      <span>{item._durationLabel}</span>
+                    </div>
+                  </div>
+                  <div className={clsx('shrink-0 pt-0.5', (attendedEnabled || item.deadline_state) && 'flex items-center gap-1.5')}>
+                    {item.deadline_state === 'late' && (
+                      <span data-deadline-state="late" className="px-1.5 py-0.5 rounded text-xs font-medium bg-red-900/60 text-red-300">Late</span>
+                    )}
+                    {item.deadline_state === 'tight' && (
+                      <span data-deadline-state="tight" className="px-1.5 py-0.5 rounded text-xs font-medium bg-amber-900/50 text-amber-300">Tight</span>
+                    )}
+                    <StatusBadge status={item.status} size="sm" kind="job" />
                   </div>
                 </div>
-                <div className={clsx('shrink-0 pt-0.5', (attendedEnabled || item.deadline_state) && 'flex items-center gap-1.5')}>
-                  {item.deadline_state === 'late' && (
-                    <span data-deadline-state="late" className="px-1.5 py-0.5 rounded text-xs font-medium bg-red-900/60 text-red-300">Late</span>
-                  )}
-                  {item.deadline_state === 'tight' && (
-                    <span data-deadline-state="tight" className="px-1.5 py-0.5 rounded text-xs font-medium bg-amber-900/50 text-amber-300">Tight</span>
-                  )}
-                  <StatusBadge status={item.status} size="sm" kind="job" />
-                </div>
-              </div>
-            </Card>
+              </Card>
+            </button>
           </div>
         )
       })}
@@ -237,11 +235,10 @@ function MobileTimelineList({ slots, printersData, onSelectBlock, attendedEnable
 }
 
 export default function Timeline() {
-  return useFoundry() ? <><FoundryTimeline /><details className="f-planning"><summary>Move jobs: drag them in the planner below</summary><ClassicTimeline /></details></> : <ClassicTimeline />
+  return useFoundry() ? <><FoundryTimeline /><details className="f-planning"><summary>Open the job planner</summary><ClassicTimeline /></details></> : <ClassicTimeline />
 }
 
 function ClassicTimeline() {
-  const queryClient = useQueryClient()
   const navigate = useNavigate()
   const containerRef = useRef(null)
   const scrollAreaRef = useRef(null)
@@ -284,19 +281,7 @@ function ClassicTimeline() {
 
   const canMove = canDo('timeline.move')
 
-  const moveJobMutation = useMutation({
-    mutationFn: ({ jobId, printerId, scheduledStart }: { jobId: number; printerId: number; scheduledStart: string }) =>
-      jobActions.move(jobId, printerId, scheduledStart),
-    onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['timeline'] })
-      queryClient.invalidateQueries({ queryKey: ['jobs'] })
-      const newTime = new Date(variables.scheduledStart)
-      toast.success(`Moved job to ${format(newTime, 'MMM d HH:mm')}`)
-    },
-    onError: (error) => {
-      toast.error('Move failed: ' + (error?.message || 'Unknown error'))
-    }
-  })
+  const moveJobMutation = useTimelineMove()
 
   const handleDragMove = useCallback((clientX, clientY) => {
     if (!dragRef.current.active || !containerRef.current) return
@@ -355,7 +340,7 @@ function ClassicTimeline() {
         jobId: job.job_id,
         printerId: printerId,
         scheduledStart: isoTime
-      })
+      }, { onError: error => toast.error('Move failed: ' + error.message) })
     }
 
     dragRef.current = { active: false, job: null, printerId: null, slotIndex: null, newStartTime: null }
@@ -580,15 +565,16 @@ function ClassicTimeline() {
 
                       {jobBlocks.map((block) => {
                         // Dragging is the RBAC action timeline.move (the server enforces the same permission).
-                        const canDrag = canMove && (block.status === 'scheduled' || block.status === 'pending')
+                        const canDrag = canMove && movableStatus(block.status)
+                        const Block = block.is_setup ? 'div' : 'button'
                         const isDragging = dragUI.active && dragUI.jobId === block.job_id
                         return (
-                          <div
+                          <Block
                             key={block.job_id || block.mqtt_job_id || `${block.printer_id}-${block.start}`}
                             data-deadline-state={block.deadline_state || undefined}
                             onMouseDown={canDrag ? (e) => handleJobMouseDown(e, block) : undefined}
                             onTouchStart={canDrag ? (e) => handleJobTouchStart(e, block) : undefined}
-                            onClick={!canDrag && !block.is_setup ? () => setSelectedBlock(block) : undefined}
+                            onClick={block.is_setup ? undefined : e => { if (!canDrag || e.detail === 0) setSelectedBlock(block) }}
                             className={clsx(
                               'absolute top-1 bottom-1 rounded-md px-2 py-1 overflow-hidden select-none',
                               block.is_setup ? 'bg-amber-700/50' : statusColors[block.status],
@@ -611,7 +597,7 @@ function ClassicTimeline() {
                                 <span className="ml-auto shrink-0 rounded bg-amber-900/50 px-1 text-[10px] font-semibold text-amber-200">Tight</span>
                               )}
                             </div>
-                          </div>
+                          </Block>
                         )
                       })}
                     </div>
@@ -646,7 +632,7 @@ function ClassicTimeline() {
         onClose={() => setSelectedBlock(null)}
         title={selectedBlock ? displayName(selectedBlock) : 'Job Details'}
       >
-        {selectedBlock && <BlockDetail block={selectedBlock} attendedEnabled={attendedEnabled} />}
+        {selectedBlock && <BlockDetail block={selectedBlock} printers={printersData} onMoved={() => setSelectedBlock(null)} attendedEnabled={attendedEnabled} />}
       </DetailDrawer>
     </div>
   )

@@ -34,6 +34,26 @@ BLOCKING = frozenset({ISSUE_MISSING, ISSUE_DELETED, ISSUE_INACTIVE, ISSUE_INACCE
 DELETED_PREFIX = "deleted:"
 
 
+def bound_move_printers(db, job, actor):
+    """An unbound file permits all visible planner rows. Never expose a private binding."""
+    from core.errors import OdinError
+    from core.print_file_binding import job_file_id, target_printer
+    from core.rbac import check_org_write
+    from modules.printers.models import Printer
+
+    try:
+        bound = target_printer(db, job_file_id(db, job.model_id, job.print_file_id))
+    except OdinError:
+        return []  # An invalid binding refuses every destination.
+    if bound is None:
+        return None
+    printer = db.query(Printer.id, Printer.org_id, Printer.shared).filter(
+        Printer.id == bound, Printer.is_active.is_(True)).first()
+    if printer and (printer.shared or check_org_write(actor, printer.org_id, operate=True)):
+        return [bound]
+    return []
+
+
 def is_printer_id_text(value) -> bool:
     text_value = str(value).strip()
     return bool(text_value) and text_value.isascii() and text_value.isdigit() and int(text_value) > 0

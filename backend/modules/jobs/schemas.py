@@ -259,6 +259,7 @@ class JobResponse(JobBase):
 
 
 class JobDetailResponse(JobResponse):
+    move_printer_ids: Optional[List[int]] = None  # Omitted when the file imposes no printer restriction.
     ams_preview: Optional[dict] = None
     ams_mapping_editable: bool = False
 

@@ -9,6 +9,9 @@ import { Clock, Star, Layers, Thermometer, AlertTriangle } from 'lucide-react'
 import { format, differenceInMinutes } from 'date-fns'
 import clsx from 'clsx'
 import { jobs, printJobs } from '../../api'
+import { canDo } from '../../permissions'
+import type { Printer, TimelineSlot } from '../../types'
+import { TimelineMove, movableStatus } from './TimelineMove'
 import JobTimeline from './JobTimeline'
 import JobAmsMapping from './JobAmsMapping'
 import JobCost from './JobCost'
@@ -32,13 +35,15 @@ const statusColors = {
   failed: 'bg-status-failed',
 }
 
-export default function BlockDetail({ block, attendedEnabled = false }) {
-  if (block.job_id) return <ScheduledJobDetail block={block} attendedEnabled={attendedEnabled} />
+type DetailProps = { block: Partial<TimelineSlot>; attendedEnabled?: boolean; printers?: Printer[]; onMoved?: () => void }
+
+export default function BlockDetail({ block, attendedEnabled = false, printers, onMoved }: DetailProps) {
+  if (block.job_id) return <ScheduledJobDetail key={block.job_id} block={block} printers={printers} onMoved={onMoved} attendedEnabled={attendedEnabled} />
   if (block.mqtt_job_id) return <MqttJobDetail block={block} />
   return <p className="text-[var(--brand-text-muted)] text-sm">No details available.</p>
 }
 
-function ScheduledJobDetail({ block, attendedEnabled }) {
+function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: DetailProps) {
   const money = useMoney()
   const foundry = useFoundry()
   const { data: job, isLoading } = useQuery({
@@ -67,6 +72,10 @@ function ScheduledJobDetail({ block, attendedEnabled }) {
         <p className="text-[var(--brand-text-secondary)] text-sm">Printer: {block.printer_name}</p>
       </div>
 
+      {onMoved && !block.is_setup && movableStatus(job.status) && canDo('timeline.move') && (
+        <TimelineMove jobId={job.id} printerId={block.printer_id} start={block.start}
+          printers={printers.filter(p => !job.move_printer_ids || job.move_printer_ids.includes(p.id))} onMoved={onMoved} />
+      )}
       <ControlledPart kind="jobs" id={job.id} />
       <JobNoStart key={job.id} job={job} inTimeline />
       <JobAmsMapping job={job} />

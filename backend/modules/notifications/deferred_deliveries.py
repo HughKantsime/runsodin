@@ -14,9 +14,9 @@ import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import inspect, text
+from sqlalchemy import inspect, select, text
 
-from core.quiet_hours_deferral_schema import CHANNELS, TABLE
+from core.quiet_hours_deferral_schema import CHANNELS, TABLE, deferred_deliveries
 from modules.notifications.event_selection import selects_event
 
 log = logging.getLogger("odin.notifications")
@@ -81,6 +81,60 @@ def record_suppressed(executor, *, org_id, scope, recipients, alert_type, severi
     if rows:
         log.info("Quiet hours deferred %s deliveries (%s) for the digest", len(rows), scope)
     return len(rows)
+
+
+def plan_channels(db, *, in_app, email, push, quiet, webhook, org_id, alert_type, severity,
+                  title, message, printer_id, job_id, spool_id, repeat_guard=True):
+    """Claim each external-only channel in the same transaction as its alert.
+
+    A pending row belongs to the digest. A sent row marked immediate_dispatch represents
+    handing a notification to the real-time channel, not a provider acknowledgement.
+    """
+    external = (set(email) | set(push)) - set(in_app)
+    if (not external and not quiet) or not available(db):
+        return email, push, 0
+
+    from modules.notifications.quiet_hours import governing_scope
+    scope = governing_scope(org_id, db) if quiet else (f"org:{org_id}" if org_id else "system")
+    kind = getattr(alert_type, "value", alert_type)
+    level = getattr(severity, "value", severity)
+    details = dict(org_id=org_id, alert_type=kind, severity=level, title=title, message=message,
+                   printer_id=printer_id, job_id=job_id, spool_id=spool_id)
+    pending = {}
+    blocked = set()
+    recorded = 0
+    rows = deferred_deliveries
+    postgres = _bind(db).dialect.name == "postgresql"
+    cutoff = text("CURRENT_TIMESTAMP - INTERVAL '5 minutes'" if postgres else "datetime('now', '-5 minutes')")
+    for uid in sorted(external):
+        channels = {c for c, users in (("email", email), ("push", push)) if uid in users}
+        if repeat_guard:
+            # Both dispatchers already hold SQLite's writer lock from preference seeding.
+            # Under PostgreSQL, serialize checks for this recipient in stable user order.
+            if postgres:
+                db.execute(text("SELECT id FROM users WHERE id=:uid FOR NO KEY UPDATE"), {"uid": uid})
+            recent = db.execute(select(rows.c.channel).where(
+                rows.c.user_id == uid, rows.c.alert_type == kind, rows.c.org_id == org_id,
+                rows.c.printer_id == printer_id, rows.c.job_id == job_id, rows.c.spool_id == spool_id,
+                rows.c.title == title, rows.c.message == message,
+                rows.c.created_at > cutoff,
+            )).scalars()
+            for channel in recent:
+                blocked.add((uid, channel))
+                channels.discard(channel)
+        if quiet:
+            pending[uid] = channels
+        elif repeat_guard:
+            for channel in sorted(channels):
+                db.execute(rows.insert().values(**details, id=uuid.uuid4().hex, user_id=uid,
+                           channel=channel, scope_key=scope, state="sent", outcome_reason="immediate_dispatch"))
+                recorded += 1
+
+    if quiet:
+        recorded += record_suppressed(db, **details, scope=scope, recipients=pending,
+            webhook=webhook and webhook_destination_exists(db, org_id, kind))
+    return ([uid for uid in email if (uid, "email") not in blocked],
+            [uid for uid in push if (uid, "push") not in blocked], recorded)
 
 
 def pending_for_window(executor, scope, window_start, window_end, channels=("email", "push")) -> list:

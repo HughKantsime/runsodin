@@ -399,6 +399,28 @@ await runKeyboardCase('K06', '/', 'fleet.json', 'admin', { width: 1440, height: 
   assertions.push({ name: 'shortcut help does not steal input focus', pass: await search.evaluate((element) => document.activeElement === element && element.value === '?') })
   assertions.push({ name: 'shortcut dialog stays closed while typing', pass: await page.getByRole('dialog', { name: 'Keyboard Shortcuts' }).count() === 0 })
 })
+await runKeyboardCase('K07', '/timeline', 'timeline.json', 'operator', { width: 375, height: 812 }, async (page, assertions) => {
+  const job = page.getByRole('button', { name: /Scheduled bracket/ })
+  await job.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog')
+  const move = dialog.getByRole('button', { name: 'Move', exact: true })
+  await move.waitFor()
+  await page.keyboard.press('Tab')
+  assertions.push({ name: 'Move is keyboard reachable from the drawer close button', pass: await move.evaluate(el => el === document.activeElement) })
+  await page.keyboard.press('Enter')
+  const submit = dialog.getByRole('button', { name: 'Move job' })
+  for (const control of [move, dialog.getByLabel('Printer'), dialog.getByLabel('Start time'), submit]) {
+    const box = await control.boundingBox()
+    assertions.push({ name: 'Move control fits the screen and has a 44 px target',
+      pass: box && box.width >= 44 && box.height >= 44 && box.x >= 0 && box.x + box.width <= 375 })
+  }
+  assertions.push({ name: 'Move drawer fits at phone width', pass: await dialog.evaluate(el => el.scrollWidth <= el.clientWidth) })
+  await submit.focus()
+  await Promise.all([page.waitForResponse(r => r.url().endsWith('/jobs/1/move') && r.request().method() === 'PATCH'), page.keyboard.press('Enter')])
+  await dialog.waitFor({ state: 'hidden' })
+  assertions.push({ name: 'Move returns focus to the job', pass: await job.evaluate(el => el === document.activeElement) })
+})
 await browser.close()
 fs.mkdirSync(path.dirname(output), { recursive: true })
 fs.writeFileSync(output, JSON.stringify({ tool: { axe: '4.10.2', playwright: '1.58.0' }, results }, null, 2) + '\n')

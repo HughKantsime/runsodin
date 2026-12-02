@@ -96,6 +96,7 @@ def reference_reason(db, spool, *, sealed_record=False, allow_departure=False):
         UNION ALL SELECT 'drying history' FROM drying_logs WHERE spool_id=:id
         UNION ALL SELECT 'alerts' FROM alerts WHERE spool_id=:id
         UNION ALL SELECT 'queued notifications' FROM quiet_hours_deferred_deliveries WHERE spool_id=:id
+            AND COALESCE(outcome_reason, '') <> 'immediate_dispatch'
         UNION ALL SELECT 'pending consumption delivery' FROM filament_delivery_outbox WHERE spool_id=:id
         UNION ALL SELECT 'inventory repairs' FROM inventory_repairs WHERE spool_id=:id
             AND (:departure=0 OR action NOT IN ('telemetry.relocate','telemetry.retire'))

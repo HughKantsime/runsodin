@@ -1,0 +1,24 @@
+{
+  "$include": ["jobs.json"],
+  "GET /api/timeline": {
+    "slots": [
+      {
+        "job_id": 1,
+        "printer_id": 1,
+        "printer_name": "EDU Printer",
+        "item_name": "Scheduled bracket",
+        "status": "scheduled",
+        "start": "2026-12-01T10:00:00Z",
+        "end": "2026-12-01T11:00:00Z"
+      }
+    ]
+  },
+  "GET /api/jobs/1": {
+    "id": 1,
+    "item_name": "Scheduled bracket",
+    "status": "scheduled",
+    "move_printer_ids": [1]
+  },
+  "GET /api/jobs/1/timeline": { "events": [] },
+  "PATCH /api/jobs/1/move": { "success": true, "job_id": 1, "printer_id": 1 }
+}

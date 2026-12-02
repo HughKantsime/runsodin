@@ -241,7 +241,7 @@ export function Schedule({ printers, prints = [], queue = [], now, rangeControl 
       </div></div>{!printers.length && <p>No printers configured.</p>}
     </>}
     <p className="f-legend"><span>Solid: printing · violet dashed: queued · amber dashed: waits for you{attendedEnabled ? ' · shaded: unattended' : ''}</span>{unknownCount > 0 && !query.isLoading && !query.isError && <> · <span className="f-time-unset">Time not set</span></>}</p>
-    <DetailDrawer open={!!selected} onClose={() => setSelected(null)} title={selected ? displayName(selected) : 'Job details'}>{selected && <BlockDetail block={selected} attendedEnabled={attendedEnabled} />}</DetailDrawer>
+    <DetailDrawer open={!!selected} onClose={() => setSelected(null)} title={selected ? displayName(selected) : 'Job details'}>{selected && <BlockDetail block={selected} printers={printers} onMoved={rangeControl ? () => setSelected(null) : undefined} attendedEnabled={attendedEnabled} />}</DetailDrawer>
   </section>
 }
 export function FoundryTimeline() {

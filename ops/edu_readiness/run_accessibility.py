@@ -50,7 +50,7 @@ def main() -> int:
     failed = [item for item in data["results"] if not item.get("pass")]
     matrix = [item for item in data["results"] if item.get("id", "").startswith("A")]
     keyboard = [item for item in data["results"] if item.get("id", "").startswith("K")]
-    expected_keyboard = {f"K{index:02d}" for index in range(1, 7)}
+    expected_keyboard = {f"K{index:02d}" for index in range(1, 8)}
     observed_keyboard = {item.get("id") for item in keyboard}
     # 93 Classic cases plus 126 Fjord cases across both appearances.
     expected_matrix = 219
