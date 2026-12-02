@@ -7,6 +7,9 @@ import hashlib
 from sqlalchemy import and_, String, case, cast, literal_column, text
 from sqlalchemy.orm import joinedload
 
+from core.filament_color import hex_color
+from core.material_identity import canonical_reported_material
+from core.rbac import check_org_write, get_org_scope, should_filter_org
 from core.models import SystemConfig
 from core.print_attempts import sqlalchemy_runner
 from core.spool_seals import break_spool_seal, seal_key
@@ -86,6 +89,36 @@ def read_spool_seal(spool, flag, assigned, used):
     return flag is True and seal_refusal(
         spool.status, spool.rfid_tag, spool.tray_uuid, spool.location_printer_id, spool.location_slot,
         assigned, used, spool.initial_weight_g, spool.remaining_weight_g, spool.color_name) is None
+
+
+def sealed_slot_matches(db, actor, material, color, printer, *, pending):
+    material = canonical_reported_material(material)
+    if not material:
+        return []
+    color = hex_color(color)
+    query = spools_with_seals(db).filter(SystemConfig.key.is_not(None))
+    org = get_org_scope(actor)
+    if should_filter_org(actor, org):
+        query = query.filter((Spool.org_id == org) | Spool.org_id.is_(None))
+    if pending:
+        # The observation-token confirmation also checks the spool against the printer's org.
+        if not check_org_write(actor, printer.org_id, operate=True):
+            return []
+        query = query.filter((Spool.org_id == printer.org_id) | Spool.org_id.is_(None))
+    matches = []
+    for spool, flag, assigned, used, _ in query.order_by(Spool.id):
+        if not read_spool_seal(spool, flag, assigned, used):
+            continue
+        filament = spool.filament
+        if not filament or canonical_reported_material(filament.material) != material:
+            continue
+        rgb = hex_color(spool_color_hex(spool.color_hex, spool.color_name, filament.color_hex))
+        if color and rgb != color:
+            continue
+        matches.append(dict(id=spool.id, filament_brand=filament.brand, filament_name=filament.name,
+                            filament_material=filament.material, filament_color_hex=rgb,
+                            color_name=spool.color_name, storage_location=spool.storage_location))
+    return matches
 
 
 def spool_color_hex(hex_value, color_name, library_hex):

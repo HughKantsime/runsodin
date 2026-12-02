@@ -1,9 +1,17 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { fetchAPI, dataFolderLockMessage } from './client'
 import { auth, sessions } from './auth'
+import { printers } from './printers'
 import { clearSensitiveBrowserState } from '../permissions'
 vi.mock('../permissions', () => ({clearSensitiveBrowserState: vi.fn()}))
 afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); vi.unstubAllGlobals() })
+
+test('opening the sealed-stock picker keeps background request errors quiet', async () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ detail: 'Suggestions unavailable' }, { status: 503 }))
+  await expect(printers.sealedMatches(2, 1)).rejects.toMatchObject({ status: 503 })
+  expect(error).not.toHaveBeenCalled()
+})
 
 test('caller headers keep the JSON Content-Type on a JSON body', async () => {
   const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}'))

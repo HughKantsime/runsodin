@@ -191,6 +191,7 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
     "printers.delete": [("DELETE", "/api/printers/{printer_id}")],
     "printers.slots": [
         ("PATCH", "/api/printers/{printer_id}/slots/{slot_number}"),
+        ("GET", "/api/printers/{printer_id}/slots/{slot_number}/sealed-matches"),
         ("POST", "/api/printers/{printer_id}/slots/{slot_number}/assign"),
         ("POST", "/api/printers/{printer_id}/slots/{slot_number}/confirm"),
         ("POST", "/api/printers/{printer_id}/slots/{slot_number}/confirm-identity"),

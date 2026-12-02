@@ -81,6 +81,16 @@ export interface MoonrakerDiscoveryResult {
   reason: string | null
 }
 
+export interface SealedSlotMatch {
+  id: number
+  filament_brand: string | null
+  filament_name: string
+  filament_material: string
+  filament_color_hex: string | null
+  color_name: string | null
+  storage_location: string | null
+}
+
 export const printers = {
   plateCleared: (id: number, expected: { expected_release_job_id: number | null } | { expected_has_waiting_job: boolean }) => fetchAPI<{ success: boolean; message: string; plate_clear_confirmed_at?: string }>(`/printers/${id}/plate-cleared`, { method: 'POST', body: JSON.stringify(expected), quiet: true }),
   recoverDispatch: (id: number, action: DispatchRecoveryAction, body: Record<string, unknown>): Promise<DispatchRecoveryDecision> => fetchAPI(`/printers/${id}/dispatch-recovery/${action}`, { method: 'POST', body: JSON.stringify(body) }),
@@ -112,6 +122,7 @@ export const printers = {
   skipObjects: (printerId: number, printJobId: number, objectIds: string[]): Promise<SkipObjectsReceipt> => fetchAPI(`/printers/${printerId}/skip-objects`, { method: 'POST', quiet: true, body: JSON.stringify({ print_job_id: printJobId, object_ids: objectIds }) }),
   setSpeed: (printerId: number, speed: number): Promise<{ lights_on?: boolean; success?: boolean }> => fetchAPI(`/printers/${printerId}/speed`, { method: 'POST', body: JSON.stringify({ speed }) }),
   confirmTrayIdentity: (printerId: number, slot: number, data: { observed_state: string; decision: 'same' | 'new'; spool_id?: number }): Promise<{ spool_id: number; replayed: boolean }> => fetchAPI(`/printers/${printerId}/slots/${slot}/confirm-identity`, { method: 'POST', body: JSON.stringify(data) }),
+  sealedMatches: (printerId: number, slot: number): Promise<SealedSlotMatch[]> => fetchAPI(`/printers/${printerId}/slots/${slot}/sealed-matches`, { quiet: true }),
   assignSlotSpool: (printerId: number, slotNumber: number, spoolId: number): Promise<void> => fetchAPI(`/printers/${printerId}/slots/${slotNumber}/assign?spool_id=${spoolId}`, { method: 'POST' }),
   getCameras: (): Promise<Camera[]> => fetchAPI('/cameras'),
   discoverMoonraker: (): Promise<MoonrakerDiscoveryResult> => fetchAPI('/printers/discover/moonraker', { method: 'POST' }),

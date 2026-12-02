@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { printers, spools as spoolApi } from '../../api'
+import { sealedSpoolLabel, useSealedSlotMatches } from '../../hooks/useSealedSlotMatches'
 import { canDo } from '../../permissions'
 
 type Props = {
@@ -21,6 +22,8 @@ export default function TrayIdentityConfirm({ printerId, slot, observedState, bo
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [confirmed, setConfirmed] = useState<string | null>(null)
+  const sealed = useSealedSlotMatches(printerId, slot, choosing && confirmed !== observedState, observedState)
+  const sealedIds = new Set(sealed.map(s => s.id))
   if (confirmed === observedState) return null
 
   const confirm = async (decision: 'same' | 'new') => {
@@ -55,7 +58,10 @@ export default function TrayIdentityConfirm({ printerId, slot, observedState, bo
       {choosing && <div className="space-y-2 mt-2">
         <select aria-label="New spool" value={selected} disabled={busy || created != null} onChange={e => setSelected(e.target.value)} className="w-full bg-[var(--brand-input-bg)]">
           <option value="">Select a spool</option>
-          {spools.filter(s => s.id !== boundSpool).map(s => <option key={s.id} value={s.id}>#{s.id} {s.filament_brand} {s.filament_name}</option>)}
+          {sealed.length > 0 && <optgroup label="Sealed stock that matches">
+            {sealed.map(s => <option key={s.id} value={s.id}>{sealedSpoolLabel(s)}</option>)}
+          </optgroup>}
+          {spools.filter(s => s.id !== boundSpool && !sealedIds.has(s.id)).map(s => <option key={s.id} value={s.id}>#{s.id} {s.filament_brand} {s.filament_name}</option>)}
         </select>
         {!selected && canDo('spools.edit') && <>
           <label className="block">Or create a spool from its actual filament record

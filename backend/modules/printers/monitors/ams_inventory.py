@@ -260,6 +260,7 @@ def sync_ams_inventory(conn, printer_id, units, *, h3c=False):
         state = states[number] if number in states else advance({}, tray)[0]
         if h3c:
             state['ams_unit'] = 32
+        state['reported_color_hex'] = reported_color(tray)
         observe(qmark_runner(conn), identifier, state, assigned)
     if not material_incomplete and not h3c:
         _clear_unplugged_ht(conn, printer_id, reported_slots)

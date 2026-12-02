@@ -305,6 +305,7 @@ ENDPOINTS = [
     ("POST",   "/api/printers/bulk-update",                                  _admin_only(), {"printer_ids": [], "action": "enable"}, "Bulk update printers"),
     ("PATCH",  "/api/printers/{printer_id}/slots/{slot_number}",             _op_write(),   {"filament_type": "PLA"},                 "Update slot (template)"),
     ("PATCH",  "/api/printers/{printer_id}/slots/{slot_number}/manual-assign", _op_write(), {"filament_type": "PLA", "color": "Red"}, "Manual assign (template)"),
+    ("GET",    "/api/printers/{printer_id}/slots/{slot_number}/sealed-matches", _op_write(), None, "Matching sealed spools"),
     ("POST",   "/api/printers/{printer_id}/slots/{slot_number}/assign",      _op_write(),   None, "Assign spool (template)"),
     ("POST",   "/api/printers/{printer_id}/slots/{slot_number}/confirm",     _op_write(),   None, "Confirm spool assign (template)"),
 

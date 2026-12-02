@@ -11,6 +11,8 @@ import { filaments as catalogueApi } from '../../api/inventory'
 import { canDo, getCurrentUser } from '../../permissions'
 import SlotLabel from './SlotLabel'
 import { SpoolRing, Button } from '../ui'
+import { sealedSpoolLabel, useSealedSlotMatches } from '../../hooks/useSealedSlotMatches'
+import type { SealedSlotMatch } from '../../api/printers'
 import TrayIdentityConfirm from './TrayIdentityConfirm'
 
 // TODO: type these properly when the filament/spool API types are finalized
@@ -100,16 +102,20 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
   const spoolmanFilaments = filteredFilaments.filter(f => f.source === 'spoolman')
   const libraryFilaments = filteredFilaments.filter(f => f.source === 'library')
 
+  const sealed = useSealedSlotMatches(printerId, slot.slot_number, isEditing && !slot.spool_change_pending,
+    `${slot.observed_state || ''}/${slot.material_type || slot.filament_type}/${slot.color_hex}`)
+  const visibleSealed = sealed.filter(s => sealedSpoolLabel(s).toLowerCase().includes(search.toLowerCase()))
+  const sealedIds = new Set(sealed.map(s => s.id))
   const filteredSpools = (spools?.filter(s =>
-    s.filament_brand?.toLowerCase().includes(search.toLowerCase()) ||
-    s.filament_name?.toLowerCase().includes(search.toLowerCase())
+    !sealedIds.has(s.id) && (s.filament_brand?.toLowerCase().includes(search.toLowerCase()) ||
+    s.filament_name?.toLowerCase().includes(search.toLowerCase()))
   ).sort((a, b) => {
     if (a.id === slot.assigned_spool_id) return -1;
     if (b.id === slot.assigned_spool_id) return 1;
     return 0;
   })) || []
 
-  const handleSelectSpool = async (spool: SpoolOption) => {
+  const handleSelectSpool = async (spool: SpoolOption | SealedSlotMatch) => {
     if (slot.spool_change_pending) return
     await printers.assignSlotSpool(printerId, slot.slot_number, spool.id)
     onSave({
@@ -231,6 +237,13 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
               />
             </div>
             <div className="flex-1 overflow-y-auto space-y-1 max-h-96 max-sm:max-h-none max-sm:min-h-0">
+              {visibleSealed.length > 0 && <>
+                <h3 className="text-xs font-medium px-1 py-1">Sealed stock that matches</h3>
+                {visibleSealed.map(s => <button type="button" key={s.id} onClick={() => handleSelectSpool(s)}
+                  className="w-full px-2 py-2 hover:bg-[var(--brand-input-bg)] rounded-md text-left text-sm">
+                  {sealedSpoolLabel(s)}
+                </button>)}
+              </>}
               {filteredSpools.length > 0 && (
                 <>
                   <div className="text-xs text-green-400 font-medium px-1 py-1">Tracked Spools</div>
@@ -293,7 +306,7 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
                   ))}
                 </>
               )}
-              {filteredFilaments.length === 0 && (
+              {filteredFilaments.length === 0 && visibleSealed.length === 0 && (
                 <PageState kind="empty" className="text-sm text-[var(--brand-text-muted)] px-1 py-4 text-center">No filaments found</PageState>
               )}
             </div>

@@ -1882,7 +1882,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 213,
+      "line": 222,
       "path": "backend/modules/inventory/rfid_identity.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries.",
@@ -1890,7 +1890,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 222,
+      "line": 231,
       "path": "backend/modules/inventory/rfid_identity.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries.",
@@ -1898,7 +1898,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 224,
+      "line": 233,
       "path": "backend/modules/inventory/rfid_identity.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor identity helpers use literal portable SQL through the shared qmark DBAPI adapter; HTTP uses ORM queries.",
@@ -2506,7 +2506,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 281,
+      "line": 282,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
@@ -2514,7 +2514,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 286,
+      "line": 287,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
@@ -2522,7 +2522,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 289,
+      "line": 290,
       "path": "backend/modules/printers/monitors/ams_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned shared DBAPI adapter binds qmark SQL on both providers; guarded SQLite writer boundary and PostgreSQL NOWAIT locks have owned persistence tests",
