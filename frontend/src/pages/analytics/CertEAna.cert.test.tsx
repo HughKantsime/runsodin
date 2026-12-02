@@ -221,11 +221,12 @@ test('F10-10.1-01 unpriced and uncosted jobs show Unknown with their counts', as
 })
 
 test('fleet totals include a deleted printer without adding it to the printer table', async () => {
-  api.stats.mockResolvedValue({ ...statsWire, printer_stats: [], fleet_print_totals: {
-    completed_jobs: 3, did_not_complete_jobs: 1, total_hours: 8,
-  } })
+  api.stats.mockResolvedValue({ ...statsWire, printer_stats: [] })
   show(<Utilization />)
   expect((await screen.findByText('Jobs Completed')).previousSibling).toHaveTextContent('3')
-  expect(screen.getByText('Total Print Hours').previousSibling).toHaveTextContent('8h')
+  expect(screen.getByText('Total Print Hours').previousSibling).toHaveTextContent('6h')
   expect(screen.getByText('Success Rate').previousSibling).toHaveTextContent('75.0%')
+  for (const printer of statsWire.printer_stats) {
+    expect(screen.queryByRole('cell', { name: printer.name })).not.toBeInTheDocument()
+  }
 })

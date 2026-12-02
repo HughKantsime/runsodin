@@ -1,4 +1,9 @@
 {
+  "fleet_print_totals": {
+    "completed_jobs": 3,
+    "did_not_complete_jobs": 1,
+    "total_hours": 6.0
+  },
   "jobs": {
     "completed_today": 0,
     "pending": 1,
