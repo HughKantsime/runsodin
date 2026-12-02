@@ -110,6 +110,41 @@ it.each(themes.flatMap(theme => [375, 1440].map(width => ({ theme, width }))))(
     await waitFor(() => expect(screen.getByLabelText('Start time')).toHaveValue('2026-10-12T02:00'))
   })
 
+it('moves a phone job by keyboard from the drawer close button and restores focus to the job', async () => {
+  vi.stubGlobal('innerWidth', 375)
+  await signIn(wire.me_operator, wire.permissions)
+  api.get.mockResolvedValue({ ...wire.job_203, move_printer_ids: [10] })
+  // jsdom allows focus inside inert panels. Record such attempts while exercising real Tab navigation.
+  const inertTargets: Element[] = []
+  const view = mount(<div onFocus={event => {
+    if (event.target.closest('[inert]')) inertTargets.push(event.target)
+  }}><Timeline /></div>)
+  const list = view.container.querySelector<HTMLElement>('.md\\:hidden')!
+  const job = await within(list).findByRole('button', { name: /CertC order scheduled/ })
+  const user = userEvent.setup()
+  job.focus()
+  await user.keyboard('{Enter}')
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByRole('button', { name: 'Close' })).toHaveFocus()
+  expect(inertTargets).toHaveLength(0)
+  const move = await dialog.findByRole('button', { name: 'Move' })
+  await user.tab()
+  expect(move).toHaveFocus()
+  await user.keyboard('{Enter}')
+  await user.tab()
+  expect(dialog.getByLabelText('Printer')).toHaveFocus()
+  const start = dialog.getByLabelText('Start time')
+  await waitFor(() => expect(start).toBeEnabled())
+  await user.tab()
+  expect(start).toHaveFocus()
+  await user.tab()
+  expect(dialog.getByRole('button', { name: 'Move job' })).toHaveFocus()
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(job).toHaveFocus())
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(fetch).toHaveBeenCalledWith('/api/jobs/203/move', expect.objectContaining({ method: 'PATCH' }))
+})
+
 it('submits the same PATCH as drag, shows a refusal, and refreshes after a successful retry', async () => {
   await signIn(wire.me_operator, wire.permissions)
   api.get.mockResolvedValue({ ...wire.job_203, move_printer_ids: [9, 10] })

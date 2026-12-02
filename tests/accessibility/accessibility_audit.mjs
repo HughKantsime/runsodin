@@ -406,17 +406,31 @@ await runKeyboardCase('K07', '/timeline', 'timeline.json', 'operator', { width: 
   const dialog = page.getByRole('dialog')
   const move = dialog.getByRole('button', { name: 'Move', exact: true })
   await move.waitFor()
+  const hasFocus = el => el === document.activeElement
+  assertions.push({ name: 'Job detail opens with focus on Close', pass: await dialog.getByRole('button', { name: 'Close', exact: true }).evaluate(hasFocus) })
   await page.keyboard.press('Tab')
-  assertions.push({ name: 'Move is keyboard reachable from the drawer close button', pass: await move.evaluate(el => el === document.activeElement) })
+  const reachedMove = await move.evaluate(hasFocus)
+  assertions.push({ name: 'Move is keyboard reachable from the drawer close button', pass: reachedMove })
+  if (!reachedMove) return
   await page.keyboard.press('Enter')
-  const submit = dialog.getByRole('button', { name: 'Move job' })
-  for (const control of [move, dialog.getByLabel('Printer'), dialog.getByLabel('Start time'), submit]) {
+  const printer = dialog.getByLabel('Printer')
+  const start = dialog.getByLabel('Start time')
+  const submit = dialog.getByRole('button', { name: 'Move job', disabled: false })
+  for (const control of [move, printer, start, submit]) {
     const box = await control.boundingBox()
     assertions.push({ name: 'Move control fits the screen and has a 44 px target',
       pass: box && box.width >= 44 && box.height >= 44 && box.x >= 0 && box.x + box.width <= 375 })
   }
   assertions.push({ name: 'Move drawer fits at phone width', pass: await dialog.evaluate(el => el.scrollWidth <= el.clientWidth) })
-  await submit.focus()
+  await page.keyboard.press('Tab')
+  assertions.push({ name: 'Tab reaches Printer', pass: await printer.evaluate(hasFocus) })
+  await page.keyboard.press('Tab')
+  assertions.push({ name: 'Tab reaches Start time', pass: await start.evaluate(hasFocus) })
+  // Chromium tabs through the native date/time segments before leaving the input.
+  for (let tab = 0; tab < 10 && await start.evaluate(hasFocus); tab++) await page.keyboard.press('Tab')
+  const reachedSubmit = await submit.evaluate(hasFocus)
+  assertions.push({ name: 'Tab reaches Move job', pass: reachedSubmit })
+  if (!reachedSubmit) return
   await Promise.all([page.waitForResponse(r => r.url().endsWith('/jobs/1/move') && r.request().method() === 'PATCH'), page.keyboard.press('Enter')])
   await dialog.waitFor({ state: 'hidden' })
   assertions.push({ name: 'Move returns focus to the job', pass: await job.evaluate(el => el === document.activeElement) })
