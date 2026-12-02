@@ -380,6 +380,21 @@ def test_manual_matches_use_reported_color_even_with_placeholder(inventory, sync
     assert [s['id'] for s in matches] == expected
 
 
+def test_sealed_matches_use_each_slots_reported_color(inventory, sync):
+    from modules.inventory.routes.filament_slots import get_sealed_matches
+    seed(inventory, 56, filament=2, color_hex='123456')
+    seed(inventory, 57, filament=2, color_hex='ABCDEF')
+    sync(trays=[report(id='0', tag_uid='', tray_uuid='', tray_color='123456FF'),
+                report(id='1', tag_uid='', tray_uuid='', tray_color='ABCDEFFF')])
+
+    observations = rows(inventory, 'SELECT slot_number,tray_observation FROM filament_slots WHERE printer_id=1')
+    assert {slot: json.loads(state)['reported_color_hex'] for slot, state in observations} == {
+        1: '123456', 2: 'ABCDEF'}
+    with Session(inventory) as db:
+        matches = get_sealed_matches(1, 1, dict(role='operator', group_id=1), db)
+    assert [spool['id'] for spool in matches] == [56]
+
+
 def test_known_catalog_color_mismatch_does_not_fallback(inventory, sync):
     seed(inventory, color='Ivory White', color_hex='9f9f9f')
     sync()

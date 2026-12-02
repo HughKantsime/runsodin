@@ -488,6 +488,7 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
         state = states.setdefault(ams_slot.slot_number, advance({}, tray)[0])
         # The normalised reported colour: None for an absent or placeholder colour.
         color_hex = ams_slot.reported_color_hex
+        state['reported_color_hex'] = color_hex
         ftype = FilamentType(slot_filament_value(ams_slot.filament_type))
         previous = (db_slot.filament_type, db_slot.color_hex, *previous_slots.get(ams_slot.slot_number, (None, {})))
 
@@ -628,7 +629,6 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
         db_slot = db.query(FilamentSlot).filter_by(printer_id=printer_id, slot_number=number).one()
         if h3c:
             state['ams_unit'] = 32
-        state['reported_color_hex'] = color_hex
         observe(sqlalchemy_runner(db), db_slot.id, state, db_slot.assigned_spool_id)
         db.refresh(db_slot)
 
