@@ -1,6 +1,7 @@
 """Catch a missing release ledger before expensive validation/publication."""
 import json
 import hashlib
+import re
 from pathlib import Path
 from ops.release_control.record_post027_ledger import registered_ids
 
@@ -19,6 +20,7 @@ def test_changelog_preserves_released_history_after_train_merge():
     assert headings == sorted(set(headings), key=order.index)
     bullets = [line for line in unreleased.splitlines() if line.startswith(b'- ')]
     assert len(bullets) == len(set(bullets))
+    assert not re.search(rb"(?m)^- [^\n]+\n\s*\n- ", unreleased), "Keep consecutive changelog bullets together"
 
 
 def test_current_release_records_exact_registered_migrations():

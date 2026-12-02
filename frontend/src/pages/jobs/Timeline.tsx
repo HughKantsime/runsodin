@@ -26,7 +26,7 @@ import toast from 'react-hot-toast'
 import { timeline, printers } from '../../api'
 import DetailDrawer from '../../components/shared/DetailDrawer'
 import { canDo } from '../../permissions'
-import { Card, StatusBadge } from '../../components/ui'
+import { StatusBadge } from '../../components/ui'
 
 function parseUTC(dateStr) {
   if (!dateStr) return null
@@ -197,35 +197,34 @@ function MobileTimelineList({ slots, printersData, onSelectBlock, attendedEnable
                 {dateLabel}
               </h3>
             )}
-            <button type="button" className="block min-h-11 w-full text-left" onClick={() => onSelectBlock(item)}>
-              <Card padding="sm">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-[var(--brand-text-primary)] truncate">
-                      {displayName(item)}
-                    </p>
-                    <p className="text-xs text-[var(--brand-text-secondary)] mt-0.5 truncate">
-                      {item._printerName}
-                    </p>
-                    <div className="flex items-center gap-3 mt-1.5 text-xs text-[var(--brand-text-muted)]">
-                      <span className="flex items-center gap-1">
-                        <Clock size={12} />
-                        {item._start ? format(item._start, 'HH:mm') : '--'}
-                      </span>
-                      <span>{item._durationLabel}</span>
-                    </div>
-                  </div>
-                  <div className={clsx('shrink-0 pt-0.5', (attendedEnabled || item.deadline_state) && 'flex items-center gap-1.5')}>
-                    {item.deadline_state === 'late' && (
-                      <span data-deadline-state="late" className="px-1.5 py-0.5 rounded text-xs font-medium bg-red-900/60 text-red-300">Late</span>
-                    )}
-                    {item.deadline_state === 'tight' && (
-                      <span data-deadline-state="tight" className="px-1.5 py-0.5 rounded text-xs font-medium bg-amber-900/50 text-amber-300">Tight</span>
-                    )}
-                    <StatusBadge status={item.status} size="sm" kind="job" />
-                  </div>
-                </div>
-              </Card>
+            <button type="button" onClick={() => onSelectBlock(item)}
+              className="min-h-11 w-full rounded-md border border-transparent bg-[var(--brand-card-bg)] p-3 text-left shadow-[var(--brand-card-shadow)] transition-colors hover:brightness-110 active:border-[var(--brand-text-muted)]">
+              <span className="flex items-start justify-between gap-3">
+                <span className="flex-1 min-w-0">
+                  <span className="block text-sm font-medium text-[var(--brand-text-primary)] truncate">
+                    {displayName(item)}
+                  </span>
+                  <span className="block text-xs text-[var(--brand-text-secondary)] mt-0.5 truncate">
+                    {item._printerName}
+                  </span>
+                  <span className="flex items-center gap-3 mt-1.5 text-xs text-[var(--brand-text-muted)]">
+                    <span className="flex items-center gap-1">
+                      <Clock size={12} />
+                      {item._start ? format(item._start, 'HH:mm') : '--'}
+                    </span>
+                    <span>{item._durationLabel}</span>
+                  </span>
+                </span>
+                <span className={clsx('shrink-0 pt-0.5', (attendedEnabled || item.deadline_state) && 'flex items-center gap-1.5')}>
+                  {item.deadline_state === 'late' && (
+                    <span data-deadline-state="late" className="px-1.5 py-0.5 rounded text-xs font-medium bg-red-900/60 text-red-300">Late</span>
+                  )}
+                  {item.deadline_state === 'tight' && (
+                    <span data-deadline-state="tight" className="px-1.5 py-0.5 rounded text-xs font-medium bg-amber-900/50 text-amber-300">Tight</span>
+                  )}
+                  <StatusBadge status={item.status} size="sm" kind="job" />
+                </span>
+              </span>
             </button>
           </div>
         )

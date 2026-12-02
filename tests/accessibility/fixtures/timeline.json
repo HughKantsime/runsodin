@@ -1,5 +1,10 @@
 {
   "$include": ["jobs.json"],
+  "GET /api/config": {
+    "currency": null,
+    "currency_basis": null,
+    "farm_timezone_effective": { "zone": "America/New_York" }
+  },
   "GET /api/timeline": {
     "slots": [
       {

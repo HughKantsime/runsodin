@@ -135,23 +135,8 @@ def dispatch_alert(
             # Resource-keyed types use active_resource_duplicate above instead.
             keyed = (alert_type == "spool_low" and spool_id is not None) or (
                 alert_type == "printer_error" and printer_id is not None)
-            previous_in_app = bool(dup and not keyed)
-            if previous_in_app:
-                # Keep the historical in-app and shared webhook rules. External-only
-                # recipients may still be receiving this alert on a channel for the first time.
-                _email_users = [uid for uid in _email_users if uid not in in_app_users]
-                _push_users = [uid for uid in _push_users if uid not in in_app_users]
-                in_app_users = []
-                webhook = False
-
-            from modules.notifications.deferred_deliveries import plan_channels
-            _email_users, _push_users, _ = plan_channels(
-                conn, in_app=in_app_users, email=_email_users, push=_push_users, quiet=suppress,
-                webhook=webhook, org_id=resource_org_id, alert_type=alert_type, severity=severity,
-                title=title, message=message, printer_id=printer_id, job_id=job_id, spool_id=spool_id,
-                repeat_guard=not crossing_key)
-            if previous_in_app and not (_email_users or _push_users):
-                return
+            if dup and not keyed:
+                return  # Duplicate, skip
 
             # Create in-app alert for each user
             metadata_json = json.dumps(metadata) if metadata else None
@@ -170,23 +155,47 @@ def dispatch_alert(
         log.debug(f"Dispatched alert '{title}' to {len(in_app_users)} users")
 
         # Publish alert event so WebSocket hub and mqtt_republish subscribers can react
-        if not previous_in_app:
-            get_event_bus().publish(Event(
-                event_type="notifications.alert_dispatched",
-                source_module="notifications",
-                data={
-                    "alert_type": alert_type,
-                    "severity": severity,
-                    "title": title,
-                    "message": message,
-                    "printer_id": printer_id,
-                    "job_id": job_id,
-                    "spool_id": spool_id,
-                    "count": len(in_app_users),
-                    "_ws_user_ids": in_app_users,
-                    **({"_skip_mqtt": True} if crossing_key and not webhook else {}),
-                },
-            ))
+        get_event_bus().publish(Event(
+            event_type="notifications.alert_dispatched",
+            source_module="notifications",
+            data={
+                "alert_type": alert_type,
+                "severity": severity,
+                "title": title,
+                "message": message,
+                "printer_id": printer_id,
+                "job_id": job_id,
+                "spool_id": spool_id,
+                "count": len(in_app_users),
+                "_ws_user_ids": in_app_users,
+                **({"_skip_mqtt": True} if crossing_key and not webhook else {}),
+            },
+        ))
+
+        # --- External channel delivery (webhooks, push, email) ---
+        if suppress:
+            log.info("Push skip reason=quiet_hours alert_type=%s", alert_type)
+            # Quiet hours: record what was suppressed so the digest of the scope
+            # that caused it delivers it once: external channels of recipients
+            # without an in-app row, and one webhook row per alert.
+            deferred = {}
+            for uid in _email_users:
+                if uid not in in_app_users:
+                    deferred.setdefault(uid, set()).add("email")
+            for uid in _push_users:
+                if uid not in in_app_users:
+                    deferred.setdefault(uid, set()).add("push")
+            try:
+                from modules.notifications.deferred_deliveries import record_suppressed, webhook_destination_exists
+                from modules.notifications.quiet_hours import governing_scope
+                with engine.begin() as conn:
+                    record_suppressed(conn, org_id=resource_org_id, scope=governing_scope(resource_org_id, conn),
+                                      recipients=deferred,
+                                      webhook=webhook and webhook_destination_exists(conn, resource_org_id, alert_type),
+                                      alert_type=alert_type, severity=severity, title=title, message=message,
+                                      printer_id=printer_id, job_id=job_id, spool_id=spool_id)
+            except Exception as e:
+                log.error(f"Failed to defer quiet-hours deliveries: {type(e).__name__}")
 
         if not suppress:
             # Native push shares the committed plan and recipient policy with API alerts.

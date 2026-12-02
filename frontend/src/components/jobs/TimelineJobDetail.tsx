@@ -74,7 +74,7 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
 
       {onMoved && !block.is_setup && movableStatus(job.status) && canDo('timeline.move') && (
         <TimelineMove jobId={job.id} printerId={block.printer_id} start={block.start}
-          printers={printers.filter(p => !job.move_printer_ids || job.move_printer_ids.includes(p.id))} onMoved={onMoved} />
+          printers={printers.filter(p => job.move_printer_ids?.includes(p.id))} onMoved={onMoved} />
       )}
       <ControlledPart kind="jobs" id={job.id} />
       <JobNoStart key={job.id} job={job} inTimeline />

@@ -7,13 +7,16 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import Timeline from './Timeline'
+import { Schedule } from '../../components/foundry/ScheduleLane'
+import { TimelineMove } from '../../components/jobs/TimelineMove'
+import type { Printer } from '../../types'
 import { applyTheme, type ThemeFamily } from '../../hooks/themePreferences'
 import { clearSensitiveBrowserState, refreshPermissions } from '../../permissions'
 import wire from '../../test-fixtures/certD-jobsC-wire.json'
 
-const api = vi.hoisted(() => ({ timeline: vi.fn(), get: vi.fn() }))
+const api = vi.hoisted(() => ({ timeline: vi.fn(), get: vi.fn(), config: vi.fn() }))
 vi.mock('../../api', async () => ({
-  timeline: { get: api.timeline }, printers: { list: vi.fn(async () => wire.printers) },
+  config: { get: api.config }, timeline: { get: api.timeline }, printers: { list: vi.fn(async () => wire.printers) },
   jobActions: (await import('../../api/jobs')).jobActions, jobs: { get: api.get }, printJobs: { get: vi.fn(), list: vi.fn(async () => []) }, alerts: { list: vi.fn(async () => []) },
 }))
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }))
@@ -25,9 +28,9 @@ async function signIn(me: unknown, permissions: unknown) {
   }))
   expect(await refreshPermissions()).not.toBeNull()
 }
-function mount() {
+function mount(page = <Timeline />) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<QueryClientProvider client={client}><MemoryRouter><Timeline /></MemoryRouter></QueryClientProvider>)
+  return render(<QueryClientProvider client={client}><MemoryRouter>{page}</MemoryRouter></QueryClientProvider>)
 }
 async function scheduledBlock(view: ReturnType<typeof mount>) {
   await screen.findAllByText('CertC order scheduled')
@@ -39,6 +42,7 @@ beforeEach(async () => {
   await clearSensitiveBrowserState()
   process.env.TZ = 'UTC'
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-10-12T12:00:00Z'))
+  api.config.mockResolvedValue({ farm_timezone_effective: { zone: 'UTC' } })
   api.timeline.mockResolvedValue(wire.timeline)
   api.get.mockImplementation(async (id: number) => (wire as any)[`job_${id}`])
 })
@@ -103,7 +107,7 @@ it.each(themes.flatMap(theme => [375, 1440].map(width => ({ theme, width }))))(
     action.focus()
     await user.keyboard(' ')
     expect(Array.from((screen.getByLabelText('Printer') as HTMLSelectElement).options, p => p.value)).toEqual(['9'])
-    expect(screen.getByLabelText('Start time')).toHaveValue('2026-10-12T02:00')
+    await waitFor(() => expect(screen.getByLabelText('Start time')).toHaveValue('2026-10-12T02:00'))
   })
 
 it('submits the same PATCH as drag, shows a refusal, and refreshes after a successful retry', async () => {
@@ -128,6 +132,7 @@ it('submits the same PATCH as drag, shows a refusal, and refreshes after a succe
   fireEvent.click(bar)
   fireEvent.click(await screen.findByRole('button', { name: 'Move' }))
   fireEvent.change(screen.getByLabelText('Printer'), { target: { value: '9' } })
+  await waitFor(() => expect(screen.getByLabelText('Start time')).toBeEnabled())
   fireEvent.change(screen.getByLabelText('Start time'), { target: { value: '2026-10-12T03:00' } })
   refused = true
   fireEvent.click(screen.getByRole('button', { name: 'Move job' }))
@@ -140,4 +145,60 @@ it('submits the same PATCH as drag, shows a refusal, and refreshes after a succe
   expect(await within(target).findByText('CertC order scheduled')).toBeVisible()
   expect(await screen.findByText('New printer')).toBeVisible()
   expect(calls).toEqual([request, request, request])
+})
+
+it('opens a movable desktop block on a plain mouse click', async () => {
+  await signIn(wire.me_operator, wire.permissions)
+  await userEvent.click(await scheduledBlock(mount()))
+  expect(await screen.findByRole('button', { name: 'Move' })).toBeVisible()
+  expect(fetch).not.toHaveBeenCalledWith(expect.stringMatching(/\/move$/), expect.anything())
+})
+
+it('uses a native phone card button with valid contents and pointer feedback', async () => {
+  await signIn(wire.me_operator, wire.permissions)
+  const view = mount()
+  const list = view.container.querySelector<HTMLElement>('.md\\:hidden')!
+  const entry = await within(list).findByRole('button', { name: /CertC order scheduled/ })
+  expect(entry.tagName).toBe('BUTTON')
+  expect(entry.querySelector('div, p, button')).toBeNull()
+  expect(entry).toHaveClass('min-h-11', 'hover:brightness-110', 'active:border-[var(--brand-text-muted)]')
+})
+
+it('offers named printers in the Foundry Floor drawer without range controls', async () => {
+  applyTheme('dark', 'foundry')
+  await signIn(wire.me_operator, wire.permissions)
+  api.get.mockResolvedValue({ ...wire.job_203, move_printer_ids: [9, 10] })
+  const printers = wire.printers.map(p => ({ ...p, nickname: p.id === 9 ? 'Workshop' : null })) as Printer[]
+  mount(<Schedule printers={printers} now={Date.parse('2026-10-12T01:00:00Z')} />)
+  fireEvent.click(await screen.findByRole('button', { name: /CertC order scheduled/ }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Move' }))
+  const options = within(screen.getByLabelText('Printer')).getAllByRole('option')
+  expect(options.map(o => o.textContent)).toEqual(['Workshop', printers[1].name])
+})
+
+it.each([
+  { edit: null, instant: '2026-11-01T06:30:45.123Z' },
+  { edit: '2026-11-03T15:40', instant: '2026-11-03T20:40:00.000Z' },
+  { edit: '2026-11-01T01:15', error: /occurs twice/ },
+  { edit: '2026-03-08T02:15', error: /does not exist/ },
+])('moves in farm time across DST with edit $edit', async ({ edit, instant, error }) => {
+  api.config.mockResolvedValue({ farm_timezone_effective: { zone: 'America/New_York' } })
+  const send = vi.fn(async () => Response.json({ success: true }))
+  vi.stubGlobal('fetch', send)
+  mount(<TimelineMove jobId={203} printerId={10} start="2026-11-01T06:30:45.123Z"
+    printers={wire.printers as Printer[]} onMoved={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Move' }))
+  const time = screen.getByLabelText('Start time')
+  await waitFor(() => expect(time).toHaveValue('2026-11-01T01:30'))
+  fireEvent.change(screen.getByLabelText('Printer'), { target: { value: '9' } })
+  if (edit) fireEvent.change(time, { target: { value: edit } })
+  fireEvent.click(screen.getByRole('button', { name: 'Move job' }))
+  if (error) {
+    expect(await screen.findByRole('alert')).toHaveTextContent(error)
+    expect(send).not.toHaveBeenCalled()
+  } else {
+    await waitFor(() => expect(send).toHaveBeenCalledWith('/api/jobs/203/move', expect.objectContaining({
+      body: JSON.stringify({ printer_id: 9, scheduled_start: instant }),
+    })))
+  }
 })

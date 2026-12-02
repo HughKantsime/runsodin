@@ -1,10 +1,11 @@
-import { useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useId, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { format } from 'date-fns'
 import toast from 'react-hot-toast'
-import { jobActions } from '../../api'
+import { config, jobActions } from '../../api'
 import type { Printer } from '../../types'
 import { parseServerDate } from '../../utils/shared'
+import { farmInstant, farmWallMinute } from '../../utils/farmTime'
 
 type Move = { jobId: number; printerId: number; scheduledStart: string }
 
@@ -34,10 +35,15 @@ type Props = {
 }
 
 export function TimelineMove({ jobId, printerId, start, printers, onMoved }: Props) {
+  const zoneNote = useId()
   const [open, setOpen] = useState(false)
   const move = useTimelineMove()
   const [selected, setSelected] = useState(printerId)
-  const [time, setTime] = useState(() => format(parseServerDate(start), "yyyy-MM-dd'T'HH:mm"))
+  const [editedTime, setEditedTime] = useState<string | null>(null)
+  const [timeError, setTimeError] = useState('')
+  const farm = useQuery({ queryKey: ['config'], queryFn: () => config.get(), enabled: open, staleTime: 30000 })
+  const zone = farm.data?.farm_timezone_effective?.zone
+  const time = editedTime ?? (zone ? farmWallMinute(parseServerDate(start), zone) : '')
   const destination = printers.some(p => p.id === selected) ? selected : printers[0]?.id
   const field = 'block min-h-11 w-full min-w-0 rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-input-bg)] px-2'
   return (
@@ -46,7 +52,14 @@ export function TimelineMove({ jobId, printerId, start, printers, onMoved }: Pro
       {open && (destination == null ? <p className="pb-3">No printers are available for this job.</p> : (
         <form className="space-y-3 pb-3" onSubmit={event => {
           event.preventDefault()
-          if (!move.isPending) move.mutate({ jobId, printerId: destination, scheduledStart: new Date(time).toISOString() }, { onSuccess: onMoved })
+          if (move.isPending || !zone) return
+          try {
+            const scheduledStart = editedTime === null ? parseServerDate(start).toISOString() : farmInstant(time, zone, true)
+            setTimeError('')
+            move.mutate({ jobId, printerId: destination, scheduledStart }, { onSuccess: onMoved })
+          } catch (error) {
+            setTimeError((error as Error).message)
+          }
         }}>
           <label className="block">Printer
             <select className={field} value={destination} onChange={event => setSelected(Number(event.target.value))}>
@@ -54,10 +67,16 @@ export function TimelineMove({ jobId, printerId, start, printers, onMoved }: Pro
             </select>
           </label>
           <label className="block">Start time
-            <input type="datetime-local" required className={field} value={time} onChange={event => setTime(event.target.value)} />
+            <input type="datetime-local" required aria-describedby={zone ? zoneNote : undefined} disabled={!zone} className={field} value={time} onChange={event => {
+              setEditedTime(event.target.value)
+              setTimeError('')
+            }} />
           </label>
+          {zone ? <p id={zoneNote} className="text-sm">Farm time ({zone})</p> : farm.isFetching ? <p>Loading farm time zone…</p> :
+            <p role="alert">Could not load the farm time zone. <button type="button" className="min-h-11" onClick={() => farm.refetch()}>Retry</button></p>}
+          {timeError && <p role="alert">{timeError}</p>}
           {move.isError && <p role="alert">{move.error.message}</p>}
-          <button type="submit" disabled={move.isPending} className="min-h-11 rounded-md bg-[var(--brand-input-bg)] px-4">
+          <button type="submit" disabled={move.isPending || !zone} className="min-h-11 rounded-md bg-[var(--brand-input-bg)] px-4">
             {move.isPending ? 'Moving…' : 'Move job'}
           </button>
         </form>

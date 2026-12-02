@@ -38,17 +38,29 @@ export function timeZoneChoices(...always: string[]): string[] {
   return Array.from(new Set([...always.filter(Boolean), 'UTC', ...known])).sort()
 }
 
-/** Resolve a farm wall clock, choosing the first occurrence when clocks turn back. */
-export function farmInstant(value: string, zone: string): string {
+/** The farm wall-clock minute for a datetime-local input. */
+export function farmWallMinute(at: Date, zone: string): string {
+  const minute = Math.floor(at.getTime() / 60000) * 60000
+  const offset = zoneOffsetMinutes(zone, new Date(minute))
+  return offset === null ? '' : new Date(minute + offset * 60000).toISOString().slice(0, 16)
+}
+
+/** Visits use the first occurrence of a repeated time. A manual move needs a unique instant. */
+export function farmInstant(value: string, zone: string, rejectAmbiguous = false): string {
   const wall = Date.parse(value + 'Z')
   if (!Number.isFinite(wall)) throw new Error('Choose a valid date and time.')
   const day = 86_400_000
   const offsets = [wall - day, wall + day].map(ms => zoneOffsetMinutes(zone, new Date(ms)))
-  for (const offset of offsets) {
+  let match: string | undefined
+  for (const offset of new Set(offsets)) {
     if (offset == null) continue
     const instant = new Date(wall - offset * 60_000)
-    if (zoneOffsetMinutes(zone, instant) === offset) return instant.toISOString()
+    if (zoneOffsetMinutes(zone, instant) !== offset) continue
+    if (!rejectAmbiguous) return instant.toISOString()
+    if (match) throw new Error(`That clock time occurs twice in ${zone}. Choose another time.`)
+    match = instant.toISOString()
   }
+  if (match) return match
   throw new Error(`That clock time does not exist in ${zone}.`)
 }
 

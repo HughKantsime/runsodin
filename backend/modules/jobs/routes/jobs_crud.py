@@ -497,7 +497,7 @@ def create_job(
     return response
 
 
-@router.get("/{job_id}", response_model=JobDetailResponse, response_model_exclude_unset=True, tags=["Jobs"])
+@router.get("/{job_id}", response_model=JobDetailResponse, tags=["Jobs"])
 def get_job(
     job_id: int,
     current_user: dict = Depends(require_role("viewer")),
@@ -515,12 +515,10 @@ def get_job(
     from core.controlled_parts import assert_access
     assert_access(db, 'job', job_id, current_user)
     from modules.jobs.ams_mapping import detail_view
-    from modules.jobs.pinning import bound_move_printers
+    from modules.jobs.pinning import move_printer_ids
     detail = detail_view(db, job, current_user)
     if job.status in (JobStatus.PENDING, JobStatus.SCHEDULED):
-        targets = bound_move_printers(db, job, current_user)
-        if targets is not None:
-            detail["move_printer_ids"] = targets
+        detail["move_printer_ids"] = move_printer_ids(db, job, current_user)
     return detail
 
 

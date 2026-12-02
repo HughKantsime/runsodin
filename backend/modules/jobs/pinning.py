@@ -34,24 +34,40 @@ BLOCKING = frozenset({ISSUE_MISSING, ISSUE_DELETED, ISSUE_INACTIVE, ISSUE_INACCE
 DELETED_PREFIX = "deleted:"
 
 
-def bound_move_printers(db, job, actor):
-    """An unbound file permits all visible planner rows. Never expose a private binding."""
+def can_operate_move_printer(actor, printer):
+    from core.rbac import check_org_write
+    return printer is not None and (printer.shared or check_org_write(actor, printer.org_id, operate=True))
+
+
+def move_printer_ids(db, job, actor):
+    from fastapi import HTTPException
     from core.errors import OdinError
     from core.print_file_binding import job_file_id, target_printer
-    from core.rbac import check_org_write
+    from core.printer_display_facts import may_read
+    from core.rbac import _is_platform_superadmin, _check_token_scope
+    from core.rbac_policy import action_roles
+    from modules.jobs.education_guard import assert_generic_job_mutation_allowed
+    from modules.jobs.write_access import can_write_job
     from modules.printers.models import Printer
 
+    if not can_write_job(actor, job) or job.effective_duration is None:
+        return []
+    if not _is_platform_superadmin(actor) and actor.get('role') not in action_roles(db, 'timeline.move'):
+        return []
     try:
+        _check_token_scope(actor, 'write:jobs')
+        assert_generic_job_mutation_allowed(db, job.id)
         bound = target_printer(db, job_file_id(db, job.model_id, job.print_file_id))
-    except OdinError:
-        return []  # An invalid binding refuses every destination.
-    if bound is None:
-        return None
-    printer = db.query(Printer.id, Printer.org_id, Printer.shared).filter(
-        Printer.id == bound, Printer.is_active.is_(True)).first()
-    if printer and (printer.shared or check_org_write(actor, printer.org_id, operate=True)):
-        return [bound]
-    return []
+    except (OdinError, HTTPException):
+        return []
+    choices = db.query(Printer.id, Printer.org_id, Printer.shared).filter(Printer.is_active.is_(True))
+    if not may_read(actor, 'printers'):
+        # Job detail already names the assignment and pin. Other fleet IDs require printer read access.
+        known = [pid for pid in (job.printer_id, job_pin(job)) if pid is not None]
+        choices = choices.filter(Printer.id.in_(known))
+    if bound is not None:
+        choices = choices.filter(Printer.id == bound)
+    return [p.id for p in choices.order_by(Printer.id) if can_operate_move_printer(actor, p)]
 
 
 def is_printer_id_text(value) -> bool:

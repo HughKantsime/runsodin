@@ -7,7 +7,6 @@ All notable changes to O.D.I.N. are documented here.
 ### Added
 
 - A job on the Timeline can be moved with a Move action, without dragging.
-
 - Administrators can set farm alert quiet hours in Settings and choose whether to receive a digest when they end. Farms and organizations can choose to receive critical alerts immediately during quiet hours.
 - Low filament alerts now use each person's threshold. A webhook uses the lowest threshold among people who can see the spool.
 - Loaded spools now trigger low filament alerts across printer brands when a print uses filament, a scale or AMS reports a weight, or someone corrects the balance.
@@ -24,8 +23,6 @@ All notable changes to O.D.I.N. are documented here.
 - PostgreSQL backups made with ODIN 2.9.0 can be restored after a later update changes the database schema.
 
 ### Fixed
-
-- Identical alerts are no longer emailed or pushed twice within five minutes to people who turned in-app alerts off.
 
 - The upload page lists every accepted file type.
 - Viewers can queue jobs from the model library when approval is turned off.
