@@ -1422,7 +1422,7 @@
       "path": "backend/core/spool_weight_history.py",
       "pattern": "qmark-parameter",
       "reason": "Runout attribution uses a SQLite writer transaction or PostgreSQL row locks. Bound qmark SQL uses the monitor adapter.",
-      "source": "conn.execute(\"\"\"INSERT INTO spool_weight_readings(spool_id,kind,printer_id,grams,recorded_at)"
+      "source": "inserted = conn.execute(\"\"\"INSERT INTO spool_weight_readings(spool_id,kind,printer_id,grams,recorded_at)"
     },
     {
       "classification": "dialect-neutral",
@@ -2706,7 +2706,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 724,
+      "line": 731,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2714,7 +2714,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 773,
+      "line": 780,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2722,7 +2722,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 817,
+      "line": 824,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",

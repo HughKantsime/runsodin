@@ -1,10 +1,14 @@
 """Spool history across bootstrap, monitor events, and hardware retirement."""
 from contextlib import contextmanager
+from importlib import import_module
+from threading import Thread
 from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.schema import CreateColumn
 
 from core import job_timeline
 from core.db_utils import _ConnectionAdapter
@@ -29,6 +33,23 @@ def seed(conn):
 
 def readings(conn):
     return conn.exec_driver_sql('SELECT spool_id,kind,printer_id,grams FROM spool_weight_readings ORDER BY id').all()
+
+
+@pytest.mark.parametrize('dialect,expected', [(sqlite.dialect(), 'REAL'), (postgresql.dialect(), 'DOUBLE PRECISION')])
+def test_native_grams_type(dialect, expected):
+    migration = import_module('core.schema.migrations.071_spool_weight_readings')
+    column = migration._table(migration.TABLE).c.grams
+    assert str(CreateColumn(column).compile(dialect=dialect)) == f'grams {expected}'
+
+
+@both
+def test_measurements_preserve_double_precision(native_engine):
+    bootstrap_database(native_engine)
+    with native_engine.begin() as c:
+        seed(c)
+        for grams in (500.000001, 500.000002, 500.000002):
+            record_ams_measurement(sqlalchemy_runner(c), 701, grams, 701)
+        assert [row.grams for row in readings(c)] == [500.000001, 500.000002]
 
 
 @both
@@ -76,7 +97,7 @@ def test_changed_measurements_and_retirement(native_engine):
     bootstrap_database(native_engine)
     with native_engine.begin() as c:
         if c.dialect.name == 'sqlite':
-            c.exec_driver_sql('PRAGMA foreign_keys=ON')
+            assert c.exec_driver_sql('PRAGMA foreign_keys').scalar_one() == 1
         seed(c)
         for printer, value in [(701, 12.34), (701, 12.34), (702, 12.34), (701, 12.34), (701, 0)]:
             record_ams_measurement(sqlalchemy_runner(c), 701, value, printer)
@@ -108,33 +129,57 @@ def test_cap_keeps_newest_per_spool(native_engine):
         assert readings(c) == [(702, 'ams', 701, 50)] + [(701, 'ams', 701, g) for g in range(1, 501)]
 
 
-@both
-def test_bambu_runout_requires_bound_feeding_slot_and_preserves_pause(native_engine, monkeypatch, caplog):
-    bootstrap_database(native_engine)
-    with native_engine.begin() as c:
-        seed(c)
-        c.exec_driver_sql('INSERT INTO filament_slots(printer_id,slot_number,assigned_spool_id) VALUES(701,1,702),(701,17,701)')
-        record_ams_measurement(sqlalchemy_runner(c), 701, 25, 701)
+@pytest.fixture
+def runout_monitor(native_engine, monkeypatch):
+    events = []
 
     @contextmanager
     def database():
+        events.append('history')
         raw = native_engine.raw_connection()
         try:
             yield _ConnectionAdapter(raw, native_engine.dialect.name == 'postgresql')
         finally:
             raw.close()
 
-    events = []
+    workers = []
+
+    def thread(**kwargs):
+        worker = Thread(**kwargs)
+        workers.append(worker)
+        return worker
+
+    def finish_writes():
+        for worker in workers:
+            worker.join(timeout=5)
+            assert not worker.is_alive()
+        workers.clear()
+
+    monkeypatch.setattr(mqtt_printer, 'Thread', thread)
     monkeypatch.setattr(mqtt_printer, 'get_db', database)
     monkeypatch.setattr(job_timeline, 'for_printer', lambda pid, kind, **kw: events.append(kind))
     monitor = object.__new__(mqtt_printer.PrinterMonitor)
     monitor.printer_id, monitor.name, monitor._current_job_id = 701, 'Test printer', 77
     monitor._state = {'stg_cur': 6}
+    yield monitor, events, finish_writes
+    finish_writes()
+
+
+@both
+def test_bambu_runout_requires_bound_feeding_slot_and_preserves_pause(native_engine, runout_monitor, caplog):
+    bootstrap_database(native_engine)
+    with native_engine.begin() as c:
+        seed(c)
+        c.exec_driver_sql('INSERT INTO filament_slots(printer_id,slot_number,assigned_spool_id) VALUES(701,1,702),(701,17,701)')
+        record_ams_measurement(sqlalchemy_runner(c), 701, 25, 701)
+    monitor, events, finish_writes = runout_monitor
 
     def pause(ams, *, retained=False):
+        events.clear()
         live_state.stage_mqtt(monitor, SimpleNamespace(mqtt_retained=retained), {'gcode_state': 'PAUSE', 'ams': ams})
         monitor._on_state_change('RUNNING', 'PAUSE')
-        assert events[-2:] == ['runout', 'paused']
+        finish_writes()
+        assert events[:2] == ['runout', 'paused']
 
     live_state.stage_mqtt(monitor, SimpleNamespace(), {'gcode_state': 'RUNNING', 'ams': {'tray_now': '128'}})
     pause({})  # The runout packet may omit the tray that was reported during the print.
@@ -157,6 +202,95 @@ def test_bambu_runout_requires_bound_feeding_slot_and_preserves_pause(native_eng
     assert any('runout' in r.getMessage().lower() for r in caplog.records if r.levelname in ('ERROR', 'WARNING'))
     with native_engine.connect() as c:
         assert readings(c) == [(701, 'ams', 701, 25), (701, 'runout', 701, None)]
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite'], indirect=True)
+def test_pause_completes_while_history_writer_is_locked(native_engine, runout_monitor):
+    bootstrap_database(native_engine)
+    with native_engine.begin() as c:
+        seed(c)
+        c.exec_driver_sql('INSERT INTO filament_slots(printer_id,slot_number,assigned_spool_id) VALUES(701,1,701)')
+    monitor, events, finish_writes = runout_monitor
+    monitor._feeding_slot = 1
+
+    def pause():
+        monitor._on_state_change('RUNNING', 'PAUSE')
+        monitor._feeding_slot = 2
+
+    callback = Thread(target=pause)
+    try:
+        with native_engine.begin() as writer:
+            writer.exec_driver_sql('BEGIN IMMEDIATE')
+            callback.start()
+            callback.join(timeout=2)
+            assert not callback.is_alive()
+            assert events[:2] == ['runout', 'paused']
+    finally:
+        callback.join(timeout=5)
+        finish_writes()
+    assert events == ['runout', 'paused', 'history']
+    with native_engine.connect() as c:
+        assert readings(c) == [(701, 'runout', 701, None)]
+
+
+def test_pause_survives_history_worker_start_failure(monkeypatch, caplog):
+    events = []
+    monitor = object.__new__(mqtt_printer.PrinterMonitor)
+    monitor.printer_id, monitor.name, monitor._current_job_id = 701, 'Test printer', 77
+    monitor._state, monitor._feeding_slot = {'stg_cur': 6}, 1
+
+    def unavailable():
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(mqtt_printer, 'Thread', lambda **kw: SimpleNamespace(start=unavailable))
+    monkeypatch.setattr(job_timeline, 'for_printer', lambda pid, kind, **kw: events.append(kind))
+    monitor._on_state_change('RUNNING', 'PAUSE')
+    assert events == ['runout', 'paused']
+    assert 'runout' in caplog.text.lower()
+
+
+@pytest.mark.parametrize('unknown', [None, '255'])
+def test_pause_keeps_last_running_slot_until_finish(unknown):
+    monitor = SimpleNamespace()
+
+    def stage(state, tray):
+        live_state.stage_mqtt(monitor, SimpleNamespace(), {'gcode_state': state, 'ams': {'tray_now': tray}})
+
+    stage('RUNNING', '0')
+    stage('RUNNING', '128')
+    stage('PAUSE', unknown)
+    assert monitor._feeding_slot == 17
+    stage('FINISH', '128')
+    stage('PAUSE', unknown)
+    assert monitor._feeding_slot is None
+
+
+@both
+def test_repause_with_confirmed_tray_records_one_runout_until_next_reading(native_engine, runout_monitor):
+    bootstrap_database(native_engine)
+    with native_engine.begin() as c:
+        seed(c)
+        c.execute(text('INSERT INTO filament_slots(printer_id,slot_number,assigned_spool_id,tray_observation) '
+                       'VALUES(701,1,701,:state)'), {'state': '{"pending":false}'})
+    monitor, _, finish_writes = runout_monitor
+    monitor._feeding_slot = 1
+
+    def pause():
+        monitor._on_state_change('RUNNING', 'PAUSE')
+        finish_writes()
+
+    pause()
+    with native_engine.connect() as c:
+        assert readings(c) == [(701, 'runout', 701, None)]
+    monitor._on_state_change('PAUSE', 'RUNNING')
+    pause()
+    with native_engine.begin() as c:
+        assert readings(c) == [(701, 'runout', 701, None)]
+        record_ams_measurement(sqlalchemy_runner(c), 701, 25, 701)
+    monitor._on_state_change('PAUSE', 'RUNNING')
+    pause()
+    with native_engine.connect() as c:
+        assert readings(c) == [(701, 'runout', 701, None), (701, 'ams', 701, 25), (701, 'runout', 701, None)]
 
 
 @both

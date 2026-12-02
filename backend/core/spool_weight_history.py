@@ -12,7 +12,7 @@ def _prune(run, spool_id):
 
 def record_ams_reading(run, spool_id, printer_id, grams, at):
     inserted = run("""INSERT INTO spool_weight_readings(spool_id,kind,printer_id,grams,recorded_at)
-        SELECT :spool,'ams',:printer,:grams,:at WHERE CAST(:grams AS REAL) IS DISTINCT FROM (
+        SELECT :spool,'ams',:printer,:grams,:at WHERE CAST(:grams AS DOUBLE PRECISION) IS DISTINCT FROM (
             SELECT grams FROM spool_weight_readings WHERE spool_id=:spool AND kind='ams'
             AND printer_id IS NOT DISTINCT FROM :printer ORDER BY id DESC LIMIT 1)""",
         dict(spool=spool_id, printer=printer_id, grams=grams, at=at))
@@ -38,6 +38,9 @@ def record_bound_runout(conn, printer_id, slot):
     row = conn.execute(query, (printer_id, slot)).fetchone()
     if row is None or (row[1] and json.loads(row[1]).get('pending')):
         return
-    conn.execute("""INSERT INTO spool_weight_readings(spool_id,kind,printer_id,grams,recorded_at)
-                    VALUES(?,'runout',?,NULL,CURRENT_TIMESTAMP)""", (row[0], printer_id))
-    _prune(qmark_runner(conn), row[0])
+    inserted = conn.execute("""INSERT INTO spool_weight_readings(spool_id,kind,printer_id,grams,recorded_at)
+        SELECT ?,'runout',?,NULL,CURRENT_TIMESTAMP WHERE (
+            SELECT kind FROM spool_weight_readings WHERE spool_id=? ORDER BY id DESC LIMIT 1
+        ) IS DISTINCT FROM 'runout'""", (row[0], printer_id, row[0]))
+    if inserted.rowcount:
+        _prune(qmark_runner(conn), row[0])

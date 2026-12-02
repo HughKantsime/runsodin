@@ -784,6 +784,10 @@ def main():
         print('post027-native-current-backup-restore-roundtrip-e1-pass', flush=True)
         with engine.connect() as c:
             assert c.execute(text("SELECT kind,printer_id,grams FROM spool_weight_readings WHERE spool_id=990046")).one() == ('ams', 990070, 17.5)
+            restored_max = c.execute(text("SELECT MAX(id) FROM spool_weight_readings")).scalar_one()
+            next_id = c.execute(text("INSERT INTO spool_weight_readings(spool_id,kind,grams,recorded_at) "
+                                     "VALUES(990046,'ams',16.5,CURRENT_TIMESTAMP) RETURNING id")).scalar_one()
+            assert next_id > restored_max
             assert c.execute(text("SELECT printer_id,printer_name,deleted_printer_public FROM print_jobs "
                                   "WHERE id=990070")).one() == (990070, 'Retired workshop', True)
             assert c.execute(text("SELECT applies_to,applies_to_values FROM maintenance_tasks "

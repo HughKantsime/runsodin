@@ -70,7 +70,10 @@ def stage_mqtt(monitor, status, raw):
         monitor._feeding_slot = None
     elif 'ams' in raw and 'tray_now' in _mapping(raw['ams']):
         from core.printer_display_facts import feeding_slot
-        monitor._feeding_slot = feeding_slot(raw['ams']['tray_now'], h3c=getattr(monitor, '_identified_h3c', False))
+        tray = raw['ams']['tray_now']
+        # A runout can report no current tray before the pause handler consumes the last feeder.
+        if tray not in (None, 255, '255'):
+            monitor._feeding_slot = feeding_slot(tray, h3c=getattr(monitor, '_identified_h3c', False))
     return True
 
 

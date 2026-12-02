@@ -1,6 +1,6 @@
 """Bounded AMS measurement and runout history, owned by the spool."""
 from sqlalchemy import (
-    CheckConstraint, Column, ForeignKey, Identity, Index, Integer, MetaData,
+    CheckConstraint, Column, DOUBLE_PRECISION, ForeignKey, Identity, Index, Integer, MetaData,
     REAL, TIMESTAMP, Table, Text, inspect, text,
 )
 
@@ -18,7 +18,7 @@ def _table(name):
         Column('spool_id', Integer, ForeignKey('spools.id', ondelete='CASCADE'), nullable=False),
         Column('kind', Text, nullable=False),
         Column('printer_id', Integer),
-        Column('grams', REAL),
+        Column('grams', REAL().with_variant(DOUBLE_PRECISION(), 'postgresql')),
         Column('recorded_at', TIMESTAMP, nullable=False),
         CheckConstraint("kind IN ('ams','runout')"),
         sqlite_autoincrement=True)
