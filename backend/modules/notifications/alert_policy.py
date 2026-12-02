@@ -5,6 +5,13 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
 
 
+def uses_external_send_claim(alert_type, crossing_key=None):
+    """Print lifecycle events can repeat. Crossings and outages have their own identity."""
+    kind = getattr(alert_type, 'value', alert_type)
+    return not (kind.startswith('print_') or kind == 'printer_offline'
+                or (kind == 'spool_low' and crossing_key is not None))
+
+
 def error_identity(message):
     message = message or ''
     prefix = re.match(r'^\[[^\]\s:]+:[^\]]+\]', message)

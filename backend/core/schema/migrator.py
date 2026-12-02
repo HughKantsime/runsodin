@@ -129,6 +129,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.066_maintenance_task_targets",
         "core.schema.migrations.067_printer_offline_alert",
         "core.schema.migrations.068_maintenance_intervals",
+        "core.schema.migrations.069_alert_send_claims",
         "core.schema.migrations.036_ctec_pilot",
     }
 )

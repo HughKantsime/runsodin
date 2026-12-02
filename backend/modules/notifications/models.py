@@ -5,6 +5,7 @@ Owns tables: alerts, alert_preferences, push_subscriptions
 """
 
 from datetime import datetime
+from importlib import import_module
 from sqlalchemy import (
     Column, Integer, String, Float, DateTime, Boolean,
     ForeignKey, Enum as SQLEnum, Text, JSON, cast
@@ -76,6 +77,10 @@ class Alert(Base):
 
     def __repr__(self):
         return f"<Alert {self.id}: {self.alert_type.value} for user {self.user_id}>"
+
+
+class AlertSendClaim(Base):
+    __table__ = import_module('core.schema.migrations.069_alert_send_claims').claim_table(Base.metadata)
 
 
 class AlertPreference(Base):

@@ -21,6 +21,7 @@ Usage:
 import json
 import logging
 from dataclasses import dataclass
+from functools import partial
 
 try:
     from modules.notifications.quiet_hours import should_suppress_notification
@@ -43,7 +44,8 @@ from core.webhook_utils import safe_post, trusted_post, WebhookSSRFError
 from modules.notifications.models import Alert, AlertPreference, PushSubscription, stored_classification_matches
 
 from core.alert_preferences import preferences_for
-from modules.notifications.alert_policy import active_resource_duplicate
+from modules.notifications.alert_policy import active_resource_duplicate, uses_external_send_claim
+from modules.notifications.send_claims import SendClaim, claim_recipients
 
 logger = logging.getLogger("alert_dispatcher")
 
@@ -185,7 +187,7 @@ def _deliver_browser_push(db, user_id, title, message, severity):
         logger.info(
             "Browser push skipped entirely under ITAR (user %s)", user_id,
         )
-        return
+        return False
 
     import os
     # Sign with the effective pair whose public half /push/vapid-key serves:
@@ -200,13 +202,13 @@ def _deliver_browser_push(db, user_id, title, message, severity):
     # and self-hosted EDU case). Configuration is authoritative here.
     if not vapid_private_key:
         logger.debug("No VAPID key pair stored or configured — skipping browser push")
-        return
+        return False
 
     try:
         from pywebpush import webpush
     except ImportError:
         logger.warning("pywebpush not installed — skipping browser push")
-        return
+        return False
 
     subscriptions = db.query(PushSubscription).filter(
         PushSubscription.user_id == user_id
@@ -219,6 +221,8 @@ def _deliver_browser_push(db, user_id, title, message, severity):
         "url": "/alerts"
     })
     
+    accepted = False
+    retryable = False
     for sub in subscriptions:
         try:
             webpush(
@@ -230,11 +234,16 @@ def _deliver_browser_push(db, user_id, title, message, severity):
                 vapid_private_key=vapid_private_key,
                 vapid_claims={"sub": vapid_email}
             )
+            accepted = True
         except Exception as e:
             logger.error(f"Push failed for subscription {sub.id}: {e}")
-            if "410" in str(e) or "404" in str(e):
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if status in (404, 410) or (status is None and ("410" in str(e) or "404" in str(e))):
                 db.delete(sub)
                 logger.info(f"Removed expired push subscription {sub.id}")
+            else:
+                retryable = True
+    return accepted or (bool(subscriptions) and not retryable)
 
 
 # ============================================================
@@ -260,14 +269,14 @@ def _get_smtp_config(db):
     return smtp
 
 
-def _deliver_email(db, user_id, title, message, severity):
+def _deliver_email(db, user_id, title, message, severity, on_failure=None):
     """Send email notification in a background thread (Pro: email_notifications)."""
     from core.license_manager import get_license
     if not get_license().has_feature("email_notifications"):
-        return
+        return False
     smtp_config = _get_smtp_config(db)
     if not smtp_config:
-        return
+        return False
     
     user = db.execute(
         text("SELECT email FROM users WHERE id = :id"),
@@ -275,7 +284,7 @@ def _deliver_email(db, user_id, title, message, severity):
     ).fetchone()
     
     if not user or not user.email:
-        return
+        return False
     
     emoji_map = {"critical": "\U0001f534", "warning": "\U0001f7e1", "info": "\U0001f7e2"}
     emoji = emoji_map.get(severity, "")
@@ -295,6 +304,7 @@ Manage preferences in Settings > Notifications.
     user_email = user.email
     
     def send():
+        accepted = False
         try:
             msg = MIMEMultipart("alternative")
             msg["Subject"] = subject
@@ -316,10 +326,13 @@ Manage preferences in Settings > Notifications.
                 server.login(smtp_config["username"], smtp_config["password"])
             
             server.send_message(msg)
+            accepted = True
             server.quit()
             logger.info(f"Email sent to {user_email}: {title}")
         except Exception as e:
-            logger.error(f"Failed to send email to {user_email}: {e}")
+            logger.error("Email delivery failed for user %s (%s)", user_id, type(e).__name__)
+            if on_failure and not accepted:
+                on_failure()
     
     thread = threading.Thread(target=send, daemon=True)
     thread.start()
@@ -395,6 +408,7 @@ def stage_alert(
     metadata: dict = None,
     target_user_ids: List[int] = None,
     admin_database_alert: bool = False,
+    *, crossing_key: Optional[str] = None,
 ):
     """Stage tenant-scoped in-app alerts and immutable delivery intent without committing.
 
@@ -470,6 +484,13 @@ def stage_alert(
             push_users.append(pref.user_id)
         if pref.email:
             email_users.append(pref.user_id)
+    claims = {}
+    attempted_claim = (not _suppress_external and uses_external_send_claim(alert_type, crossing_key)
+                       and bool((set(push_users) | set(email_users)) - set(in_app_users)))
+    if attempted_claim:
+        claims = claim_recipients(db, in_app_users, email_users, push_users, alert_type=alert_type,
+                                  org_id=_printer_org_id, printer_id=printer_id, job_id=job_id,
+                                  spool_id=spool_id, title=title, message=message)
     deferred_recorded = 0
     if _suppress_external and not (bool(preferences) and deduplicated == len(preferences)):
         # Quiet hours: record what was suppressed so the digest of the scope that
@@ -490,10 +511,10 @@ def stage_alert(
             webhook=webhook_destination_exists(db, _printer_org_id, atype),
             alert_type=atype, severity=severity.value if hasattr(severity, "value") else severity,
             title=title, message=message, printer_id=printer_id, job_id=job_id, spool_id=spool_id)
-    return StagedAlert(alerts_created, seeded_preferences or alerts_created > 0 or deferred_recorded > 0 or
+    return StagedAlert(alerts_created, attempted_claim or seeded_preferences or alerts_created > 0 or deferred_recorded > 0 or
                        (job_id is not None and alert_type in (AlertType.QUEUE_SKIPPED, AlertType.QUEUE_FAILED_START)), alert_type, severity, title, message,
                        printer_id, job_id, spool_id, _printer_org_id,
-                       _suppress_external or (bool(preferences) and deduplicated == len(preferences)), tuple(push_users), tuple(email_users), tuple(in_app_users), admin_database_alert)
+                       _suppress_external or (bool(preferences) and deduplicated == len(preferences)), tuple(push_users), tuple(email_users), tuple(in_app_users), admin_database_alert, tuple(claims.values()))
 
 
 @dataclass(frozen=True, repr=False)
@@ -513,6 +534,7 @@ class StagedAlert:
     email_users: tuple[int, ...]
     in_app_users: tuple[int, ...]
     admin_database_alert: bool = False
+    claims: tuple[SendClaim, ...] = ()
 
 
 def deliver_staged_alert(db: Session, plan: Optional[StagedAlert]):
@@ -529,6 +551,7 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
     from core.dispatch_connection import dispatch_transaction
     from core.controlled_cache import delivery_cache
     from modules.notifications.recipient_policy import resolve_alert_scope
+    pending_claims = {(claim.user_id, claim.channel): claim for claim in plan.claims}
     try:
         with dispatch_transaction(db.get_bind()) as scope_connection, delivery_cache(scope_connection):
             eligible, org_id = resolve_alert_scope(scope_connection, printer_id=plan.printer_id,
@@ -562,17 +585,32 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
             if uid in eligible:
                 # Push may remove expired subscriptions. Keep that cleanup in
                 # its own transaction, separate from the committed job session.
+                delivered = False
                 try:
                     with dispatch_transaction(db.get_bind()) as push_connection, Session(bind=push_connection) as push_db:
-                        _deliver_browser_push(push_db, uid, plan.title, plan.message, plan.severity.value)
+                        delivered = _deliver_browser_push(push_db, uid, plan.title, plan.message, plan.severity.value)
                         if push_db.deleted:
                             # Joins the dispatch transaction; a failure rolls the cleanup back.
                             push_db.commit()
                 except Exception:
                     logger.warning("Postcommit push delivery or cleanup failed")
+                claim = pending_claims.pop((uid, 'push'), None)
+                if claim and delivered is False:
+                    claim.release(db.get_bind().engine)
         for uid in plan.email_users:
             if uid in eligible:
-                _deliver_email(db, uid, plan.title, plan.message, plan.severity.value)
+                args = (db, uid, plan.title, plan.message, plan.severity.value)
+                claim = pending_claims.pop((uid, 'email'), None)
+                if claim is None:
+                    _deliver_email(*args)
+                    continue
+                release = partial(claim.release, db.get_bind().engine)
+                try:
+                    if _deliver_email(*args, release) is False:
+                        release()
+                except Exception:
+                    release()
+                    logger.warning("Postcommit email handoff failed for user %s", uid)
         if org_id is None:
             from modules.notifications.channels import send_webhook
             send_webhook(plan.alert_type.value, plan.title, plan.message, plan.severity.value,
@@ -587,15 +625,18 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
                     plan.alert_type.value, external_title, external_message, plan.severity.value)
     except Exception:
         logger.warning("External alert delivery failed after confirmed commit")
+    finally:
+        for claim in pending_claims.values():
+            claim.release(db.get_bind().engine)
 
 
 def dispatch_alert(db: Session, alert_type: AlertType, severity: AlertSeverity,
                    title: str, message: str = "", printer_id: int = None,
                    job_id: int = None, spool_id: int = None, metadata: dict = None,
-                   target_user_ids: List[int] = None):
+                   target_user_ids: List[int] = None, *, crossing_key: Optional[str] = None):
     try:
         plan = stage_alert(db, alert_type, severity, title, message, printer_id,
-                           job_id, spool_id, metadata, target_user_ids)
+                           job_id, spool_id, metadata, target_user_ids, crossing_key=crossing_key)
     except ValueError:
         # Legacy callers refuse invalid resource references without delivery.
         return 0

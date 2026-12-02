@@ -122,6 +122,7 @@ POST027_RAW_TABLES = {
     },
     "python:065-mfa-last-totp-step": {},  # Adds a column to existing users.
     "python:067-printer-offline-alert": {},  # Adds a PostgreSQL enum label.
+    "python:069-alert-send-claims": {},  # The claims table belongs to the shared ORM inventory.
     "python:068-maintenance-intervals": {},  # Adds columns and odometer triggers on existing tables.
     "python:066-maintenance-task-targets": {},  # Adds columns to maintenance_tasks.
     "python:064-mfa-code-attempts": {

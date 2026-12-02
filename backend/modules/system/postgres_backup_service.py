@@ -419,6 +419,10 @@ def _insert_postgres_restore_audit(
     try:
         with engine.begin() as connection:
             from core.audit_restore_markers import seal_marker
+            if action == "restore_completed":
+                from sqlalchemy import inspect
+                if inspect(connection).has_table("alert_send_claims"):
+                    connection.execute(text("DELETE FROM alert_send_claims"))
             details = seal_marker(action, details, connection)
             connection.execute(
                 text(

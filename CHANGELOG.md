@@ -23,6 +23,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Email and push alerts no longer repeat within five minutes for people who turned in-app alerts off.
 - The upload page lists every accepted file type.
 - Viewers can queue jobs from the model library when approval is turned off.
 - The possible-match notice on the Spools page can now be settled from a phone browser.

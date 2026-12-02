@@ -151,6 +151,10 @@ async def _periodic_cleanup():
                     db.rollback()
                 db.commit()
 
+                from modules.notifications.send_claims import purge as purge_alert_send_claims
+                purge_alert_send_claims(db)
+                db.commit()
+
                 # Roster previews contain personal data; purge even on idle installs.
                 from modules.organizations.education_roster_store import purge_expired
                 purge_expired(db)

@@ -23,7 +23,7 @@ def test_literal_registry_orders_released_then_controlled_migrations():
         'python:060-print-files-stored-path-index', 'python:061-print-filament-evidence',
         'python:062-ams-humidity-percent', 'python:063-mfa-recovery-codes', 'python:064-mfa-code-attempts',
         'python:065-mfa-last-totp-step', 'python:066-maintenance-task-targets', 'python:067-printer-offline-alert',
-        'python:068-maintenance-intervals']
+        'python:068-maintenance-intervals', 'python:069-alert-send-claims']
 
 
 def test_history_repair_commits_a_valid_audit_chain(tmp_path):
