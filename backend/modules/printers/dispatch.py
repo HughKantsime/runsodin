@@ -749,18 +749,11 @@ def _run_admitted_dispatch(job,creds,stored_path,remote_filename,print_options,e
     return True, message if is_kobra_s1(creds) else "Print started"
 
 
-def _defer_scheduled_start(printer_id, cutoff):
-    if _get_next_scheduled_job(printer_id, deferred=True, now=cutoff):
-        from modules.printers.quiet_dispatch import save_marker
-        save_marker(printer_id)
-        return False
-
-
 def attempt_dispatch(printer_id: int):
     """Try to dispatch the next scheduled job to this printer.
 
     Called automatically when the printer transitions to idle after a print.
-    No-ops unless AUTO_DISPATCH=true in environment. Returns False if quiet hours defer the attempt.
+    No-ops unless AUTO_DISPATCH=true. Returns False while waiting for quiet hours or a scheduled start.
     """
     from core.scheduler_settings import auto_dispatch_enabled
     if not auto_dispatch_enabled():
@@ -775,7 +768,12 @@ def attempt_dispatch(printer_id: int):
     cutoff = not_before.now_utc()
     job = _get_next_scheduled_job(printer_id)
     if not job:
-        return _defer_scheduled_start(printer_id, cutoff)
+        if _get_next_scheduled_job(printer_id, deferred=True, now=cutoff):
+            from modules.printers.quiet_dispatch import save_marker
+            save_marker(printer_id)
+            return False
+        log.info(f"[dispatch] No queued jobs with stored files for printer {printer_id}")
+        return
 
     if _is_quiet_hours_now(printer_id=printer_id):
         log.info(f"[dispatch] Auto-dispatch paused during quiet hours for printer {printer_id}")
@@ -793,9 +791,7 @@ def attempt_dispatch(printer_id: int):
             # an uncertain send/claim therefore continues to block all sends.
             fallback = _get_next_scheduled_job(printer_id, generic_only=True)
             if fallback:
-                success, _ = dispatch_job(printer_id, fallback['id'])
-        if not success:
-            return _defer_scheduled_start(printer_id, cutoff)
+                dispatch_job(printer_id, fallback['id'])
 
 from modules.printers.dispatch_loading import (_get_printer_info, _get_next_scheduled_job, _is_quiet_hours_now, _load_job)
 

@@ -1,6 +1,5 @@
 """Dispatch configuration and selected payload loading; no device I/O."""
 import logging
-import os
 from contextlib import nullcontext
 from typing import Optional
 log = logging.getLogger("odin.dispatch")
@@ -175,7 +174,7 @@ def _is_quiet_hours_now(now=None, *, printer_id=None) -> bool:
 
 
 def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, deferred: bool = False, now=None) -> Optional[dict]:
-    """Find the next SCHEDULED job for this printer that has a stored file on disk."""
+    """Find the next scheduled job for this printer with a recorded file path."""
     from modules.jobs.services import not_before
     from core.base import DEFAULT_JOB_PRIORITY
     from core.db import engine
@@ -219,7 +218,6 @@ def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, defe
             candidates = [
                 dict(row._mapping) for row in rows
                 if not_before.blocks(row.not_before, now) == deferred
-                and (not deferred or os.path.isfile(row.stored_path))
                 and not dispatch_refusal(conn, row.id, printer_id)
             ]
             candidates = education_order(candidates,

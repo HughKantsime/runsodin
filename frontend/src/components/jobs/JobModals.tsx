@@ -339,7 +339,7 @@ export function EditJobModal({ isOpen, onClose, onSubmit, job, printersData, mod
       colors_required: formData.colors_required || null,
       filament_type: formData.filament_type || null,
       notes: formData.notes || null,
-      ...jobTimeValues(e.currentTarget, job.due_date),
+      ...jobTimeValues(e.currentTarget, job),
       // Send a pin only when the user changed it: a printer id, or null for any printer.
       // An untouched field (including a deleted/invalid pin) is never sent, so model and
       // protocol targets and unresolved pins survive every other edit.

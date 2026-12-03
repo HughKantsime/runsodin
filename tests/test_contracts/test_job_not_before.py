@@ -129,6 +129,43 @@ def test_idle_retry_respects_start(dispatch_case, monkeypatch, delta):
     assert calls == [True] and not marked()
 
 
+def test_refused_dispatch_with_a_future_job_is_not_retried(dispatch_case, now, monkeypatch):
+    from modules.printers import dispatch, quiet_dispatch
+
+    engine, _ = dispatch_case
+    monkeypatch.setenv("AUTO_DISPATCH", "true")
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE jobs SET status='scheduled' WHERE id IN (53, 54)"))
+        conn.execute(text("UPDATE jobs SET not_before=:later WHERE id=53"), {"later": now + timedelta(hours=1)})
+    attempts = []
+
+    def refuse(printer_id, job_id):
+        attempts.append((printer_id, job_id))
+        return False, "Insufficient filament"
+
+    monkeypatch.setattr(dispatch, "dispatch_job", refuse)
+    quiet_dispatch.dispatch_after_idle(59)
+    with engine.connect() as conn:
+        marker = conn.execute(text("SELECT key FROM system_config WHERE key='quiet-dispatch:59'")).first()
+    quiet_dispatch.retry_quiet_dispatches()
+    assert attempts == [(59, 54)]
+    assert marker is None
+
+
+def test_deferred_and_due_lookups_accept_the_same_stored_path(dispatch_case, now, tmp_path):
+    from modules.printers.dispatch_loading import _get_next_scheduled_job
+
+    engine, _ = dispatch_case
+    later = now + timedelta(minutes=1)
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE jobs SET status='completed' WHERE id=54"))
+        conn.execute(text("UPDATE jobs SET status='scheduled', not_before=:later WHERE id=53"), {"later": later})
+        conn.execute(text("UPDATE print_files SET stored_path=:path"), {"path": str(tmp_path / "unmounted.gcode")})
+    due = _get_next_scheduled_job(59, now=later)
+    assert due["id"] == 53
+    assert _get_next_scheduled_job(59, deferred=True, now=now) == due
+
+
 def test_finish_by_and_printer_override(wire_client, now):
     client, identity, db = wire_client
     identity["role"] = "admin"

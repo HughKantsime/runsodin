@@ -38,6 +38,7 @@ function FarmTimeField({ label, stored }: { label: string; stored?: string | nul
 type Props = { notBefore?: string | null; due?: string | null; date: string; setDate: (date: string) => void; dueLabel: string }
 
 export function JobStartFields({ notBefore, due, date, setDate, dueLabel }: Props) {
+  const dueId = useId()
   const [mode, setMode] = useState(notBefore ? 'after' : 'soon')
   return <fieldset className="min-w-0 space-y-2">
     <legend>Start</legend>
@@ -52,18 +53,27 @@ export function JobStartFields({ notBefore, due, date, setDate, dueLabel }: Prop
       stored={mode === 'after' ? notBefore : due} />}
     {mode === 'finish' ? <label className="flex min-h-[44px] items-center gap-2">
       <input type="checkbox" name="holdStart" /> Hold the start so it finishes then
-    </label> : <label className="block">{dueLabel}
-      <input type="date" name="jobDue" className={field} value={date || ''} onChange={e => setDate(e.target.value)} />
-    </label>}
+    </label> : <div>
+      <label htmlFor={dueId} className="block">{dueLabel}</label>
+      <input id={dueId} type="date" name="jobDue" className={field} value={date || ''} onChange={e => setDate(e.target.value)} />
+    </div>}
   </fieldset>
 }
 
-export function jobTimeValues(form: HTMLFormElement, previousDue?: string | null) {
+export function jobTimeValues(form: HTMLFormElement, original?: { due_date?: string | null; not_before?: string | null }) {
   const data = new FormData(form)
-  const finish = data.get('jobStart') === 'finish'
+  const mode = data.get('jobStart')
   const instant = data.get('jobInstant')
+  if (mode === 'finish') {
+    return data.has('holdStart') ? { due_date: instant, hold_start_until_due: true } : { due_date: instant, not_before: null }
+  }
   const date = data.get('jobDue')
+  const previousDue = original?.due_date
   const due = date && previousDue?.split('T')[0] === date ? previousDue : date || null
-  if (finish && data.has('holdStart')) return { due_date: instant, hold_start_until_due: true }
-  return { due_date: finish ? instant : due, not_before: data.get('jobStart') === 'after' ? instant : null }
+  const start = mode === 'after' ? instant : null
+  if (original) {
+    const previousStart = original.not_before ? parseServerDate(original.not_before).toISOString() : null
+    if (start === previousStart) return { due_date: due }
+  }
+  return { due_date: due, not_before: start }
 }
