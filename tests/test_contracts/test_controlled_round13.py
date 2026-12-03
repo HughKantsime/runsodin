@@ -182,6 +182,8 @@ def test_job_creation_census_requires_shared_allocator():
         'modules/jobs/routes/presets.py': 1,
         'modules/jobs/queue_creation.py': 1,
         'modules/jobs/repeat.py': 1,
+        # preview_start builds a transient Job to compute a start time; it is never added to a session.
+        'modules/jobs/not_before.py': 1,
         'modules/orders/routes/orders_crud.py': 1,
         # stage_job adds the ORM Job; its before_insert hook allocates the durable ID.
         'modules/orders/replenishment_queue.py': 1,
