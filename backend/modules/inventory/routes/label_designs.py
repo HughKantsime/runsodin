@@ -17,7 +17,8 @@ from modules.inventory.models import LabelDesign, Spool
 
 router = APIRouter(prefix="/spools/labels", tags=["Spool labels"])
 Reader = Annotated[dict, Depends(require_role("viewer", scope="read:spools"))]
-Designer = Annotated[dict, Depends(require_action("spools.edit", scope="read:spools"))]
+# Preview is a POST: like every non-GET route it needs a write scope (the read-only token census).
+Designer = Annotated[dict, Depends(require_action("spools.edit", scope="write:spools"))]
 Editor = Annotated[dict, Depends(require_action("spools.edit", scope="write:spools"))]
 Database = Annotated[Session, Depends(get_db)]
 
