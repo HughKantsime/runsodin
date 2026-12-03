@@ -599,17 +599,18 @@ async def update_job(job_id: int, updates: JobUpdate, request: Request, current_
     from fastapi.concurrency import run_in_threadpool
     changes = await run_in_threadpool(checked_changes, db, current_user, job, _pin_checked_changes(db, current_user, job, updates))
     previous_mapping, previous_start = job.ams_mapping, job.not_before
+    old_booking = job.scheduled_start, job.printer_id
     for field, value in changes.items():
         setattr(job, field, value)
     apply_due_hold(db, job, updates.hold_start_until_due)
-    moved = adjust_scheduled_start(db, job, previous_start)
+    audience = adjust_scheduled_start(db, job, previous_start, old_booking)
     if "ams_mapping" in changes:
         log_audit(db, 'job.ams_mapping_changed', 'job', job.id, mapping_audit_details(job, previous_mapping))
     reconcile_job_write(db, production_orders)
     db.commit()
     db.refresh(job)
-    if moved:
-        push_event("job_schedule_changed", {"job_id": job.id}, audience={"org_id": job.charged_to_org_id})
+    if audience:
+        push_event("job_schedule_changed", {"job_id": job_id}, audience=audience)
     return job
 
 

@@ -131,6 +131,27 @@ class ConnectionManager:
             principal.get("role") == "admin" and principal.get("group_id") is None
         ) or principal.get("group_id") == org_id
 
+    @classmethod
+    def _timeline_connections(cls, connections, printer_id):
+        """A Timeline slot also requires access to its active printer and page."""
+        from core.db import SessionLocal
+        from core.rbac import _is_platform_superadmin
+        from core.rbac_policy import page_roles
+
+        try:
+            with SessionLocal() as db:
+                printer = db.execute(text(
+                    "SELECT org_id, shared = :enabled AS shared FROM printers WHERE id=:id AND is_active = :enabled"
+                ), {"id": printer_id, "enabled": True}).first()
+                if printer is None:
+                    return []
+                roles = page_roles(db, "timeline")
+        except Exception:
+            log.exception("Unable to resolve Timeline audience")
+            return []
+        return [(ws, p) for ws, p in connections if _is_platform_superadmin(p)
+                or (p.get("role") in roles and cls._can_receive(p, None, printer.org_id, printer.shared))]
+
     @staticmethod
     def _printer_scope(message: dict) -> tuple[int | None, bool]:
         printer_id = message.get("data", {}).get("printer_id")
@@ -190,12 +211,14 @@ class ConnectionManager:
         public_message = {key: value for key, value in message.items() if key != "_audience"}
         dead = []
         delivered = 0
-        audience = list(self.active)
+        connections = list(self.active)
+        if message.get("type") == "job_schedule_changed":
+            connections = await asyncio.to_thread(self._timeline_connections, connections, audience.get("printer_id"))
         from core.controlled_events import audience_messages
         from core.license_lock import enabled
         license_enabled = enabled()  # env read once per broadcast; never cache it longer, the rollout flag can change
-        messages = await asyncio.to_thread(audience_messages, [p for _, p in audience], public_message)
-        for (ws, principal), controlled_message in zip(audience, messages):
+        messages = await asyncio.to_thread(audience_messages, [p for _, p in connections], public_message)
+        for (ws, principal), controlled_message in zip(connections, messages):
             # Admission is fresh; ongoing delivery uses the shared heartbeat's
             # individual decisions, never a database session per socket/event.
             allowed = principal.get('_license_allowed')

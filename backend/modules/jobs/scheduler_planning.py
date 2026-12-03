@@ -486,7 +486,7 @@ class SchedulerPlanning:
                 state.colors = [c.lower() for c in job.colors_list]
             state.job_count += 1
             state.last_item = job.item_name
-            state.last_end_slot = max(state.last_end_slot, end_slot)
+            state.last_end_slot = max(state.last_end_slot, occupied_until)
 
             if (
                 attended_enabled

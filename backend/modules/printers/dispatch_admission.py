@@ -8,6 +8,7 @@ import hmac
 import re
 from sqlalchemy import text,update,select
 from sqlalchemy.sql import func
+from modules.printers.dispatch_start_gates import starts_later
 from core.dispatch_claim_schema import PrinterDispatchClaim
 from core.dispatch_identity import build_identity,ownership_refusal
 
@@ -62,7 +63,7 @@ def deploy_window_refusal(job):
 
 def not_before_refusal(job):
     from modules.jobs.services import not_before
-    if job and not_before.blocks(job.get('not_before')):
+    if job and starts_later(job):
         return _record_not_before(job, not_before.message(job['not_before']))
     return None
 
@@ -153,7 +154,7 @@ def _check_attempt(engine,*,token,job,creds,key,payload_sha256,transport_filenam
                 raise _Refused(controlled)
             current_job=dispatch._load_job(job['id'],connection=conn)
             from modules.jobs.services import not_before
-            if current_job and not_before.blocks(current_job.get('not_before')):
+            if current_job and starts_later(current_job):
                 from sqlalchemy.orm import Session
                 with Session(bind=conn) as db:
                     raise _Refused('not_before: ' + not_before.message(current_job['not_before'], db))

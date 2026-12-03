@@ -532,7 +532,8 @@ def dispatch_job(printer_id: int, job_id: int) -> tuple[bool, str]:
     from core.dispatch_identity import ownership_refusal
     ownership_error=ownership_refusal(job,creds)
     if ownership_error:return False,ownership_error
-    if creds.get('is_active') is not True or job.get('hold') not in (None,False,0):
+    from modules.printers.dispatch_start_gates import held
+    if creds.get('is_active') is not True or held(job):
         return False,'Printer is inactive or the job is held; no command was sent'
 
     api_type = creds["api_type"]

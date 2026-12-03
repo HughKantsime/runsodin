@@ -1,5 +1,7 @@
 """Job start times through the real API, planner, and simulated dispatch boundary."""
+import asyncio
 import json
+from unittest.mock import AsyncMock
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -10,6 +12,7 @@ from sqlalchemy.orm import Session
 from core import job_timeline
 from core.farm_time import set_farm_timezone
 from modules.jobs import not_before
+from modules.printers.dispatch_start_gates import PERSON_START_GATES, person_start_refusal
 from tests.test_contracts.test_archive_reprint_behavior import reprint_client
 from tests.test_contracts.test_cert_D_jobsC_wire import wire_client
 from tests.test_contracts.test_deploy_dispatch_freeze import dispatch_case, window, assert_unstarted
@@ -130,21 +133,33 @@ def test_idle_retry_respects_start(dispatch_case, monkeypatch, delta):
     assert calls == [True] and not marked()
 
 
-@pytest.mark.parametrize("gate", ["hold", "not_before"])
+BLOCKED_HEAD_VALUES = {"hold": (True, False), "not_before": (False, True)}
+
+
+def test_dispatch_gate_cases_cover_all_person_start_gates():
+    assert set(PERSON_START_GATES) == set(BLOCKED_HEAD_VALUES)
+
+
+@pytest.mark.parametrize("gate", PERSON_START_GATES)
 def test_auto_dispatch_skips_blocked_head_then_starts_it(dispatch_case, now, monkeypatch, gate):
     from modules.printers import dispatch
 
     engine, _ = dispatch_case
+    held, delayed = BLOCKED_HEAD_VALUES[gate]
     later = now + timedelta(minutes=30)
     monkeypatch.setenv("AUTO_DISPATCH", "true")
     monkeypatch.setattr(dispatch, "_dispatch_moonraker", lambda *args: (True, "Accepted"))
     with engine.begin() as conn:
         conn.execute(text("UPDATE jobs SET status='scheduled', priority=id-52 WHERE id IN (53,54)"))
         conn.execute(text("UPDATE jobs SET hold=:held, not_before=:start WHERE id=53"),
-                     {"held": gate == "hold", "start": later if gate == "not_before" else None})
+                     {"held": held, "start": later if delayed else None})
         snapshot = text("SELECT * FROM jobs WHERE id=53")
         before = conn.execute(snapshot).one()
+        assert person_start_refusal(before._mapping, now) == gate
 
+    started, reason = dispatch.dispatch_job(59, 53)
+    assert not started
+    assert ("job is held" if held else "not_before: Set to start after") in reason
     dispatch.attempt_dispatch(59)
     with engine.begin() as conn:
         assert conn.execute(text("SELECT status FROM jobs WHERE id=54")).scalar_one() == "printing"
@@ -254,7 +269,121 @@ def test_later_start_refits_only_the_edited_booking(booked_jobs, now, attended, 
         assert 201 not in slots
     assert db.execute(other).one() == before
     event = db.execute(text("SELECT data FROM ws_events WHERE event_type='job_schedule_changed'")).scalar_one()
-    assert json.loads(event) == {"type": "job_schedule_changed", "data": {"job_id": 201}, "_audience": {"org_id": 1}}
+    assert json.loads(event) == {"type": "job_schedule_changed", "data": {"job_id": 201}, "_audience": {"org_id": 1, "printer_id": 9}}
+
+
+@pytest.mark.parametrize("job_org, printer_org, shared, expected_groups", [
+    (1, 1, True, {1}), (None, 1, False, {1}), (None, 1, True, {1, 2}),
+    (None, None, False, {1, 2}), (2, 1, False, set()),
+])
+def test_schedule_event_reaches_timeline_readers(booked_jobs, wire_client, now, monkeypatch,
+                                                job_org, printer_org, shared, expected_groups):
+    from core import db as core_db
+    from core.app_websocket import ConnectionManager
+    from sqlalchemy.orm import sessionmaker
+
+    client, identity, db = wire_client
+    monkeypatch.setattr(core_db, "SessionLocal", sessionmaker(db.get_bind()))
+    db.execute(text("INSERT INTO printers(id,name,is_active,org_id,shared) VALUES (12,'Timeline',TRUE,:org,:shared)"),
+               {"org": printer_org, "shared": shared})
+    db.execute(text("UPDATE jobs SET printer_id=12, charged_to_org_id=:org WHERE id=201"), {"org": job_org})
+    db.execute(text("INSERT INTO system_config (key,value) VALUES ('rbac_permissions',:value)"),
+               {"value": json.dumps({"page_access": {"timeline": ["operator"]}})})
+    db.commit()
+
+    manager = ConnectionManager()
+    expected = []
+    for uid, role, group in [(3, "operator", 1), (5, "operator", 2), (1, "viewer", 1), (4, "admin", None)]:
+        identity.update(id=uid, role=role, group_id=group)
+        timeline = client.get("/timeline", params={"start_date": now.isoformat(), "days": 1})
+        if role == "viewer":
+            assert timeline.status_code == 403
+            visible = False
+        else:
+            assert timeline.status_code == 200
+            visible = any(slot["job_id"] == 201 for slot in timeline.json()["slots"])
+        assert visible == (role == "admin" or role == "operator" and group in expected_groups)
+        manager.active.append((AsyncMock(), {**identity, "_license_allowed": True}))
+        expected.append(visible)
+
+    # Exercise a move as well as returns to pending, which clear the printer assignment.
+    earliest = "2026-12-01T14:00:00" if shared else "2026-12-09T12:00:00"
+    response = client.patch("/jobs/201", json={"not_before": earliest})
+    assert response.status_code == 200, response.text
+    event = json.loads(db.execute(text("SELECT data FROM ws_events WHERE event_type='job_schedule_changed'")).scalar_one())
+    asyncio.run(manager.broadcast(event))
+    for (socket, _), visible in zip(manager.active, expected, strict=True):
+        if visible:
+            socket.send_json.assert_awaited_once_with({"type": "job_schedule_changed", "data": {"job_id": 201}})
+        else:
+            socket.send_json.assert_not_awaited()
+
+
+@pytest.mark.parametrize("earliest,action,new_start", [
+    ("2026-12-01T12:01:00", "job.schedule_moved", "2026-12-01T12:15:00"),
+    ("2026-12-09T12:00:00", "job.returned_to_queue", None),
+    ("2026-12-01T11:00:00", None, None),
+])
+def test_schedule_edit_audits_editing_user(booked_jobs, wire_client, earliest, action, new_start):
+    from core.audit_actor import RequestAuditScope, bind_verified_actor
+    from core.db import get_db
+
+    client, identity, db = wire_client
+
+    def request_db():
+        with Session(db.get_bind()) as session:
+            scope = RequestAuditScope(None)
+            scope.register(session)
+            bind_verified_actor(session, {**identity, "username": "admin"}, "session_jwt")
+            try:
+                yield session
+            finally:
+                scope.clear()
+
+    client.app.dependency_overrides[get_db] = request_db
+    response = client.patch("/jobs/201", json={"not_before": earliest})
+    assert response.status_code == 200, response.text
+    rows = db.execute(text("SELECT action,actor_user_id,CAST(details AS TEXT) AS details FROM audit_logs WHERE entity_type='job' AND entity_id=201")).all()
+    assert [(r.action, r.actor_user_id) for r in rows] == ([(action, identity["id"])] if action else [])
+    if action:
+        assert json.loads(rows[0].details) == {
+            "old_start": "2026-12-01T12:00:00", "old_printer_id": 9,
+            "new_start": new_start, "new_printer_id": 9 if new_start else None,
+        }
+
+
+@pytest.mark.parametrize("earliest", ["2026-12-01T12:01:00", "2026-12-09T12:00:00"])
+def test_failed_schedule_audit_rolls_back_booking(booked_jobs, earliest):
+    from core.models import AuditLog
+    from sqlalchemy import event
+
+    client, db = booked_jobs
+    booking = text("SELECT status,printer_id,scheduled_start,scheduled_end,not_before FROM jobs WHERE id=201")
+    before = db.execute(booking).one()
+
+    def reject_audit(mapper, connection, entry):
+        if entry.action in ("job.schedule_moved", "job.returned_to_queue"):
+            raise RuntimeError("audit unavailable")
+
+    event.listen(AuditLog, "before_insert", reject_audit)
+    try:
+        assert client.patch("/jobs/201", json={"not_before": earliest}).status_code == 500
+    finally:
+        event.remove(AuditLog, "before_insert", reject_audit)
+    assert db.execute(booking).one() == before
+    assert db.execute(text("SELECT count(*) FROM ws_events WHERE event_type='job_schedule_changed'")).scalar_one() == 0
+
+
+def test_refit_capacity_tracks_end_of_manual_booking(booked_jobs, now):
+    from modules.jobs.scheduler import PrinterState, Scheduler, SchedulerConfig
+    from modules.printers.models import Printer
+
+    _, db = booked_jobs
+    db.execute(text("UPDATE jobs SET scheduled_end=:end WHERE id=202"), {"end": now.replace(hour=17, minute=7)})
+    state = PrinterState(db.get(Printer, 9))
+    planner = Scheduler(SchedulerConfig.from_saved_settings(db))
+    occupied = planner._booked_capacity(db, {9: state}, now, now, 96, [], exclude_job=201)
+    assert state.last_end_slot == max(slot for pid, slot in occupied if pid == 9) + 1 == 21
 
 
 def test_clear_time_starts_at_the_exact_end_of_an_existing_booking(booked_jobs, now):
