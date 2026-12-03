@@ -26,14 +26,31 @@ export function useCustomFieldDefinitions(entity: CustomFieldEntity, scope: Defi
   })
 }
 
+function useFieldFarmTime(definitions: CustomFieldDefinition[]) {
+  const enabled = definitions.some(d => d.field_type === 'datetime')
+  const config = useFarmConfig(enabled)
+  const zone = config.data?.farm_timezone_effective?.zone
+  const retry = enabled && !zone && config.isError ? () => { void config.refetch() } : undefined
+  const label = zone ?? (retry ? '' : 'Loading farm time')
+  return { zone, label, retry }
+}
+
+function FarmTimeError({ retry }: { retry?: () => void }) {
+  if (!retry) return null
+  return <p role="alert">
+    Farm time could not be loaded.{' '}
+    <button type="button" className="underline" onClick={retry}>Try again</button>
+  </p>
+}
+
 export function useCustomFieldDraft(definitions: CustomFieldDefinition[], values?: CustomFieldValues) {
   const [edits, setDraft] = useState<CustomFieldDraft>({})
-  const farmZone = useFarmConfig(definitions.some(d => d.field_type === 'datetime')).data?.farm_timezone_effective?.zone
+  const farmTime = useFieldFarmTime(definitions)
   const draft: CustomFieldDraft = {}
   for (const def of definitions) {
     draft[def.key] = own(edits, def.key) ?? { original: own(values, def.key), changed: false }
   }
-  return { draft, setDraft, farmZone }
+  return { draft, setDraft, farmTime }
 }
 
 function displayedInput(entry: DraftEntry | undefined, def: CustomFieldDefinition, zone?: string): InputValue {
@@ -165,7 +182,7 @@ interface CustomFieldsFormGroupProps {
   definitions: CustomFieldDefinition[]
   draft: CustomFieldDraft
   onChange: (next: CustomFieldDraft) => void
-  farmZone: string
+  farmTime: ReturnType<typeof useFieldFarmTime>
   idPrefix: string
 }
 
@@ -173,7 +190,7 @@ export function CustomFieldsFormGroup({
   definitions,
   draft,
   onChange,
-  farmZone,
+  farmTime,
   idPrefix,
 }: CustomFieldsFormGroupProps) {
   if (definitions.length === 0) return null
@@ -188,9 +205,10 @@ export function CustomFieldsFormGroup({
   return (
     <fieldset className="space-y-3 border-t border-[var(--brand-card-border)] pt-3 min-w-0">
       <legend className="text-sm font-medium text-[var(--brand-text-secondary)]">More details</legend>
+      <FarmTimeError retry={farmTime.retry} />
       {definitions.map(def => {
         const fieldId = `${idPrefix}-cf-${def.key}`
-        const val = displayedInput(own(draft, def.key), def, farmZone)
+        const val = displayedInput(own(draft, def.key), def, farmTime.zone)
 
         if (def.field_type === 'text') {
           return (
@@ -270,11 +288,11 @@ export function CustomFieldsFormGroup({
           return (
             <div key={def.key} className="min-w-0">
               <label htmlFor={fieldId} className="block text-sm text-[var(--brand-text-muted)] mb-1">
-                {def.label} ({farmZone || 'Loading farm time'})
+                {def.label}{farmTime.label && ` (${farmTime.label})`}
               </label>
               <input
                 id={fieldId}
-                disabled={!farmZone}
+                disabled={!farmTime.zone}
                 type="datetime-local"
                 value={typeof val === 'string' ? val : ''}
                 onChange={e => setKey(def.key, e.target.value)}
@@ -440,13 +458,34 @@ type FilterInput = string | { start: string; end: string }
 type FilterEntry = { input: FilterInput; applied?: string; invalid?: boolean }
 type FilterEntries = Record<number, FilterEntry>
 
-export function useSpoolCustomFilters(definitions: CustomFieldDefinition[], orgId?: number | null) {
+function spoolFilterDefinitions(visible: CustomFieldDefinition[]): CustomFieldDefinition[] {
+  const byKey = new Map<string, CustomFieldDefinition[]>()
+  for (const def of visible) {
+    const group = byKey.get(def.key)
+    if (group) group.push(def)
+    else byKey.set(def.key, [def])
+  }
+  return Array.from(byKey.values(), group => {
+    const first = group[0]
+    if (group.length === 1) return first
+    const type = group.every(d => d.field_type === first.field_type) ? first.field_type : 'text'
+    return {
+      ...first,
+      label: [...new Set(group.map(d => d.label))].join(' / '),
+      field_type: type,
+      choices: type === 'choice' ? [...new Set(group.flatMap(d => d.choices ?? []))] : null,
+    }
+  })
+}
+
+export function useSpoolCustomFilters(visible: CustomFieldDefinition[], orgId?: number | null) {
+  const definitions = spoolFilterDefinitions(visible)
   const scope = String(orgId ?? 'all')
   const [byScope, setByScope] = useState<Record<string, FilterEntries>>({})
   const entries = byScope[scope] ?? {}
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   useEffect(() => () => timers.current.forEach(clearTimeout), [])
-  const farmZone = useFarmConfig(definitions.some(d => d.field_type === 'datetime')).data?.farm_timezone_effective?.zone
+  const farmTime = useFieldFarmTime(definitions)
 
   function setEntry(id: number, patch: Partial<FilterEntry>) {
     setByScope(prev => {
@@ -457,10 +496,10 @@ export function useSpoolCustomFilters(definitions: CustomFieldDefinition[], orgI
 
   function update(def: CustomFieldDefinition, input: FilterInput) {
     if (typeof input !== 'string') {
-      if (!farmZone) return
+      if (!farmTime.zone) return
       try {
-        const start = input.start && farmInstant(input.start, farmZone)
-        const end = input.end && farmInstant(input.end, farmZone)
+        const start = input.start && farmInstant(input.start, farmTime.zone)
+        const end = input.end && farmInstant(input.end, farmTime.zone)
         setEntry(def.id, { input, applied: start || end ? `${start}|${end}` : '', invalid: false })
       } catch {
         setEntry(def.id, { input, invalid: true })
@@ -488,17 +527,15 @@ export function useSpoolCustomFilters(definitions: CustomFieldDefinition[], orgI
     setByScope(prev => ({ ...prev, [scope]: {} }))
   }
 
-  const custom: Record<string, string | string[]> = {}
+  const custom: Record<string, string> = {}
   for (const def of definitions) {
     const value = entries[def.id]?.applied
-    if (!value) continue
-    const previous = own(custom, def.key)
-    custom[def.key] = previous === undefined ? value : [previous, value].flat()
+    if (value) custom[def.key] = value
   }
-  return { custom, controls: { definitions, entries, farmZone, update, clear } }
+  return { custom, controls: { definitions, entries, farmTime, update, clear } }
 }
 
-export function SpoolCustomFieldFilters({ definitions, entries, farmZone, update, clear }:
+export function SpoolCustomFieldFilters({ definitions, entries, farmTime, update, clear }:
   ReturnType<typeof useSpoolCustomFilters>['controls']) {
   if (definitions.length === 0) return null
 
@@ -524,6 +561,7 @@ export function SpoolCustomFieldFilters({ definitions, entries, farmZone, update
           </button>
         )}
       </div>
+      <FarmTimeError retry={farmTime.retry} />
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 min-w-0">
         {definitions.map(def => {
           const id = `spool-filter-cf-${def.id}`
@@ -575,11 +613,11 @@ export function SpoolCustomFieldFilters({ definitions, entries, farmZone, update
             return (
               <fieldset key={def.id} className="min-w-0 sm:col-span-2 lg:col-span-1">
                 <legend className="text-xs text-[var(--brand-text-muted)] mb-1">
-                  {def.label} ({farmZone || 'Loading farm time'})
+                  {def.label}{farmTime.label && ` (${farmTime.label})`}
                 </legend>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
-                    disabled={!farmZone}
+                    disabled={!farmTime.zone}
                     type="datetime-local"
                     aria-label={`${def.label} from`}
                     value={pair.start}
@@ -587,7 +625,7 @@ export function SpoolCustomFieldFilters({ definitions, entries, farmZone, update
                     className={inputClass}
                   />
                   <input
-                    disabled={!farmZone}
+                    disabled={!farmTime.zone}
                     type="datetime-local"
                     aria-label={`${def.label} to`}
                     value={pair.end}

@@ -35,7 +35,7 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
 
   const [error, setError] = useState('');
   const { data: spoolCustomDefs = [] } = useCustomFieldDefinitions('spool', { spool_id: spool.id })
-  const { draft: customDraft, setDraft: setCustomDraft, farmZone } = useCustomFieldDraft(spoolCustomDefs, spool.custom_fields)
+  const { draft: customDraft, setDraft: setCustomDraft, farmTime } = useCustomFieldDraft(spoolCustomDefs, spool.custom_fields)
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -63,7 +63,7 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
       return;
     }
     const { payload: customPayload, error: customError } = buildCustomFieldsPayload(
-      spoolCustomDefs, customDraft, farmZone, false
+      spoolCustomDefs, customDraft, farmTime.zone, false
     );
     if (customError) {
       setError(customError);
@@ -199,7 +199,7 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
           definitions={spoolCustomDefs}
           draft={customDraft}
           onChange={setCustomDraft}
-          farmZone={farmZone}
+          farmTime={farmTime}
           idPrefix="edit-spool"
         />
 
@@ -279,7 +279,7 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
     Array.isArray(filament?.multi_color_hexes) ? [...filament.multi_color_hexes] : []
   )
   const { data: filamentCustomDefs = [] } = useCustomFieldDefinitions('filament')
-  const { draft: customDraft, setDraft: setCustomDraft, farmZone } = useCustomFieldDraft(filamentCustomDefs, filament?.custom_fields)
+  const { draft: customDraft, setDraft: setCustomDraft, farmTime } = useCustomFieldDraft(filamentCustomDefs, filament?.custom_fields)
 
   const hasColourPair = (colors: string[]) => colors.filter(color => color.trim()).length >= 2
   const updateColors = (colors: string[]) => {
@@ -357,7 +357,7 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
     }
 
     const { payload: customPayload, error: customError } = buildCustomFieldsPayload(
-      filamentCustomDefs, customDraft, farmZone, !filament
+      filamentCustomDefs, customDraft, farmTime.zone, !filament
     )
     if (customError) {
       setFormError(customError)
@@ -672,7 +672,7 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
           definitions={filamentCustomDefs}
           draft={customDraft}
           onChange={setCustomDraft}
-          farmZone={farmZone}
+          farmTime={farmTime}
           idPrefix="edit-filament"
         />
 

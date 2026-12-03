@@ -265,6 +265,64 @@ it('renders stored instants when farm time arrives and submits only edited keys'
   })
 })
 
+it('leaves an unparseable stored datetime empty and omits it on save', async () => {
+  cfApi.list.mockResolvedValue([ALL_TYPE_DEFS[5]])
+  const save = vi.fn()
+  mount(<EditSpoolModal spool={{ id: 4, remaining_weight_g: 500, custom_fields: {
+    inspected_at: 'invalid',
+  } }} onClose={() => {}} onSave={save} />)
+  const when = await screen.findByLabelText(/Inspected at .*New_York/)
+  expect(when).toHaveValue('')
+  fireEvent.submit(when.closest('form')!)
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(save.mock.calls[0][0]).not.toHaveProperty('custom_fields')
+})
+
+it.each(['form', 'filters'])('retries a failed farm time request in the %s', async surface => {
+  vi.mocked(config.get).mockRejectedValueOnce(new Error('Unavailable'))
+  const definitions = [ALL_TYPE_DEFS[5]]
+  cfApi.list.mockResolvedValue(definitions)
+  mount(surface === 'form'
+    ? <EditSpoolModal spool={{ id: 4, remaining_weight_g: 500 }} onClose={() => {}} onSave={vi.fn()} />
+    : <FilterHarness definitions={definitions} />)
+  expect(await screen.findByText('Farm time could not be loaded.')).toBeVisible()
+  const field = screen.getByLabelText(surface === 'form' ? /^Inspected at/ : 'Inspected at from')
+  expect(field).toBeDisabled()
+  expect(screen.queryByText(/Loading farm time/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  await waitFor(() => expect(field).toBeEnabled())
+  expect(screen.queryByText('Farm time could not be loaded.')).toBeNull()
+  expect(config.get).toHaveBeenCalledTimes(2)
+})
+
+it('combines mixed types into one text filter and sends its key once', async () => {
+  const definitions = [
+    { ...ALL_TYPE_DEFS[0], key: 'size', label: 'Size' },
+    { ...ALL_TYPE_DEFS[1], key: 'size', label: 'Local size', org_id: 12 },
+  ]
+  mount(<FilterHarness definitions={definitions} />)
+  expect(screen.queryAllByRole('spinbutton')).toHaveLength(0)
+  const size = screen.getByRole('textbox', { name: 'Size / Local size' })
+  fireEvent.change(size, { target: { value: '10' } })
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('{"size":"10"}'))
+  const fetch = vi.fn().mockResolvedValue(Response.json([]))
+  vi.stubGlobal('fetch', fetch)
+  try {
+    await spools.list({ custom: JSON.parse(screen.getByRole('status').textContent!) })
+    const url = new URL(fetch.mock.calls[0][0], 'http://localhost')
+    expect(url.searchParams.getAll('custom.size')).toEqual(['10'])
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('uses one choice filter for matching types and labels across organizations', () => {
+  const shared = ALL_TYPE_DEFS[7]
+  mount(<FilterHarness definitions={[shared, { ...shared, id: 99, org_id: 12, choices: ['B', 'C'] }]} />)
+  const grade = screen.getByRole('combobox', { name: 'Grade' })
+  expect(within(grade).getAllByRole('option').map(item => item.textContent)).toEqual(['Any', 'A', 'B', 'C'])
+})
+
 it('selects the effective label and type per spool owner', () => {
   const shared = ALL_TYPE_DEFS[0]
   const local = { ...ALL_TYPE_DEFS[2], key: shared.key, org_id: 12 }

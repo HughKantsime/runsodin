@@ -109,18 +109,17 @@ def export_spools_csv(current_user: dict = Depends(require_role("operator", scop
         sq = sq.filter((Spool.org_id == org) | (Spool.org_id == None))
     spools = sq.order_by(Spool.id).all()
     from modules.inventory.services import spool_csv_custom_columns
-    cf_headers, cf_row_values = spool_csv_custom_columns(db, current_user)
 
     output = io.StringIO()
     writer = csv.writer(output)
 
-    # Header
-    writer.writerow([
+    builtin_headers = [
         "ID", "Filament ID", "QR Code", "RFID Tag", "Color Hex",
         "Initial Weight (g)", "Remaining Weight (g)", "Status",
         "Printer ID", "Slot", "Storage Location", "Vendor", "Price", "Created At",
-        *cf_headers,
-    ])
+    ]
+    cf_headers, cf_row_values = spool_csv_custom_columns(db, current_user, builtin_headers)
+    writer.writerow(builtin_headers + cf_headers)
 
     # Data
     for spool in spools:

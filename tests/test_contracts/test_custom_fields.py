@@ -593,6 +593,30 @@ def test_org_deletion_removes_org_custom_field_definitions_and_keeps_shared(clie
     ]
 
 
+def test_org_deletion_clears_values_of_previously_deleted_definitions(client, review_db, monkeypatch):
+    import asyncio
+    from modules.inventory.models import Spool
+    from modules.organizations import routes as org_routes
+    monkeypatch.setattr(org_routes, 'require_feature', lambda _: None)
+    review_db.execute(text("INSERT INTO groups(id,name,is_org) VALUES(750,'DeleteOrg',TRUE)"))
+    filament = _filament(client)
+    _as(client, {**ADMIN_A, 'group_id': 750})
+    definition = _def(client, 'spool', 'lot', 'Lot', 'text').json()
+    spool = Spool(org_id=750, filament_id=filament['id'], custom_fields={'lot': 'local batch'})
+    review_db.add(spool)
+    review_db.commit()
+    sid = spool.id
+    assert client.delete(f"/api/custom-fields/{definition['id']}").status_code == 204
+
+    assert asyncio.run(org_routes.delete_org(750, SUPERADMIN, review_db)) == {'status': 'ok'}
+    _as(client, SUPERADMIN)
+    assert _def(client, 'spool', 'lot', 'Lot', 'text').status_code == 201
+    _as(client, VIEWER_B)
+    assert client.get(f'/api/spools/{sid}').json()['custom_fields'] == {}
+    assert review_db.execute(text('SELECT org_id, custom_fields FROM spools WHERE id=:id'),
+                             {'id': sid}).one() == (None, None)
+
+
 @pytest.mark.parametrize(('kind', 'value'), [
     ('float', 10**399), ('float_range', [0, 10**399]), ('float_range', [-10**399, 0]),
     ('datetime', '0001-01-01T00:00:00+01:00'),
@@ -606,7 +630,9 @@ def test_unrepresentable_write_read_and_filter(client, review_db, kind, value):
     review_db.commit()
     assert client.get(f'/api/spools/{sid}').json()['custom_fields'] == {}
     if kind == 'datetime':
-        assert client.get('/api/spools', params={'custom.measurement': value}).status_code == 400
+        response = client.get('/api/spools', params={'custom.measurement': value})
+        assert response.status_code == 400
+        assert response.json()['detail'] == 'Measurement is outside the supported date range'
     else:
         assert client.get('/api/spools?custom.measurement=0').json() == []
 
@@ -641,6 +667,32 @@ def test_csv_shadowed_definitions_and_formula_cells(client, monkeypatch):
         rows = {int(r['ID']): r for r in reader}
         assert [rows[shared['id']][k] for k in reader.fieldnames[-5:]] == ['M', "'=1+1", "'=1+1", "'=1+1, B", '']
         assert [rows[owned['id']][k] for k in reader.fieldnames[-5:]] == ['', '', '', '', '1 - 2']
+
+
+@pytest.mark.parametrize('route', ['/api/spools/export', '/api/export/spools'])
+def test_csv_headers_unique_after_org_names_and_builtin_headers(client, monkeypatch, route):
+    from modules.inventory.routes import spool_ops
+    from modules.reporting.routes import exports
+    for module in (spool_ops, exports):
+        monkeypatch.setattr(module, 'require_feature', lambda _: None)
+    _as(client, ADMIN_A)
+    for key, label in [('identifier', 'ID'), ('width', 'Size'), ('height', 'Size'),
+                       ('literal', 'Size (school) [width]')]:
+        assert _def(client, 'spool', key, label, 'text').status_code == 201
+    response = client.get(route)
+    assert response.status_code == 200
+    headers = next(csv.reader(io.StringIO(response.text)))
+    assert len(headers) == len(set(headers))
+    assert 'ID' in headers and 'ID [identifier]' in headers
+    assert 'Size (school) [height]' in headers
+    assert 'Size (school) [width]' in headers and 'Size (school) [width] [width]' in headers
+
+
+def test_csv_negative_range_is_text():
+    from modules.inventory.custom_fields import format_csv_custom_value
+    from modules.inventory.models import CustomFieldDefinition
+    definition = CustomFieldDefinition(field_type='float_range')
+    assert format_csv_custom_value([-5, 3], definition) == "'-5 - 3"
 
 
 def test_null_custom_fields_on_all_writers(client):

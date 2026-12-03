@@ -51,15 +51,15 @@ def export_spools_csv(
     if should_filter_org(current_user, org):
         query = query.filter((Spool.org_id == org) | Spool.org_id.is_(None))
     spools = query.all()
-    cf_headers, cf_row_values = spool_csv_custom_columns(db, current_user)
-    output = io_mod.StringIO()
-    writer = csv_mod.writer(output)
-    writer.writerow([
+    builtin_headers = [
         "ID", "Brand", "Name", "Material", "Color", "Initial Weight (g)",
         "Remaining Weight (g)", "% Remaining", "Status", "Vendor", "Price",
         "Storage Location", "Notes", "PA Profile",
-        *cf_headers,
-    ])
+    ]
+    cf_headers, cf_row_values = spool_csv_custom_columns(db, current_user, builtin_headers)
+    output = io_mod.StringIO()
+    writer = csv_mod.writer(output)
+    writer.writerow(builtin_headers + cf_headers)
     for s in spools:
         writer.writerow([
             s.id,

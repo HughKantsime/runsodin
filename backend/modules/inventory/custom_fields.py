@@ -483,18 +483,20 @@ def delete_definition(db: Session, field_id: int, current_user: dict) -> None:
 
 
 def remove_org_custom_fields(db: Session, org_id: int) -> list[tuple[int, dict[str, Any]]]:
-    """Strip an organisation's own custom values and delete its definitions.
+    """Keep only unshadowed shared spool values before unlinking the organisation.
 
     Returns ``(definition id, audit details)`` per deleted definition: the caller stages one
     ``custom_field.deleted`` audit row each and commits (audit and change in one transaction).
     """
     definitions = db.query(CustomFieldDefinition).filter_by(org_id=org_id).all()
-    keys = {d.key for d in definitions if d.entity == "spool"}
-    if keys:
-        spools = db.query(Spool).filter(Spool.org_id == org_id, Spool.custom_fields.isnot(None))
-        for spool in spools:
-            if isinstance(spool.custom_fields, dict) and keys.intersection(spool.custom_fields):
-                assign_custom_fields(spool, {k: v for k, v in spool.custom_fields.items() if k not in keys})
+    owned_keys = {d.key for d in definitions if d.entity == "spool"}
+    keep_keys = definitions_for_org(db, "spool", None).keys() - owned_keys
+    spools = db.query(Spool).filter(Spool.org_id == org_id, Spool.custom_fields.isnot(None))
+    for spool in spools:
+        fields = spool.custom_fields if isinstance(spool.custom_fields, dict) else {}
+        kept = {k: v for k, v in fields.items() if k in keep_keys}
+        if not kept or len(kept) != len(fields):
+            assign_custom_fields(spool, kept)
     removed = [(d.id, {"entity": d.entity, "key": d.key, "org_id": d.org_id}) for d in definitions]
     for definition in definitions:
         db.delete(definition)
@@ -915,7 +917,7 @@ def format_csv_custom_value(value: Any, defn: CustomFieldDefinition) -> str:
     if ft == "boolean":
         return "true" if value is True else "false"
     if ft in ("integer_range", "float_range"):
-        return f"{value[0]} - {value[1]}"
+        return csv_text(f"{value[0]} - {value[1]}")
     if ft == "choice" and defn.multi_choice:
         return csv_text(", ".join(value))
     if ft in ("text", "choice"):
@@ -923,7 +925,7 @@ def format_csv_custom_value(value: Any, defn: CustomFieldDefinition) -> str:
     return str(value)
 
 
-def spool_csv_custom_columns(db: Session, current_user: dict) -> tuple[list[str], Any]:
+def spool_csv_custom_columns(db: Session, current_user: dict, builtin_headers: list[str]) -> tuple[list[str], Any]:
     """Return headers and a row formatter in visible definition order."""
     index = load_spool_definitions_index(db, current_user)
     cols = index.visible_defs
@@ -935,6 +937,14 @@ def spool_csv_custom_columns(db: Session, current_user: dict) -> tuple[list[str]
         names = dict(db.execute(query, {"ids": sorted(orgs)}).all())
     headers = [csv_text(f"{d.label} ({names[d.org_id]})" if d.org_id in names and labels[d.label] > 1 else d.label)
                for d in cols]
+    counts = Counter([*builtin_headers, *headers])
+    reserved = set(counts)
+    for i, header in enumerate(headers):
+        if counts[header] > 1:
+            while header in reserved:
+                header += f" [{cols[i].key}]"
+            headers[i] = header
+            reserved.add(header)
 
     def row_values(spool: Spool) -> list[str]:
         effective = index.for_spool_org(spool.org_id)

@@ -48,7 +48,7 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
   const [purchase, setPurchase] = useState({ currency: '', price: '', weight: '' })
   const [purchaseError, setPurchaseError] = useState('')
   const { data: spoolCustomDefs = [] } = useCustomFieldDefinitions('spool', { for_new: true })
-  const { draft: customDraft, setDraft: setCustomDraft, farmZone } = useCustomFieldDraft(spoolCustomDefs)
+  const { draft: customDraft, setDraft: setCustomDraft, farmTime } = useCustomFieldDraft(spoolCustomDefs)
 
   const handleSubmit = (e) => {
     e.preventDefault()
@@ -57,7 +57,7 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
       setPurchaseError('Enter a supported currency, plain nonnegative purchase price and positive purchased net weight.'); return
     }
     const { payload: customPayload, error: customError } = buildCustomFieldsPayload(
-      spoolCustomDefs, customDraft, farmZone, true
+      spoolCustomDefs, customDraft, farmTime.zone, true
     )
     if (customError) {
       setPurchaseError(customError); return
@@ -145,7 +145,7 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
           definitions={spoolCustomDefs}
           draft={customDraft}
           onChange={setCustomDraft}
-          farmZone={farmZone}
+          farmTime={farmTime}
           idPrefix="create-spool"
         />
         {purchaseError && <p role="alert">{purchaseError}</p>}
