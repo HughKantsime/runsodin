@@ -411,7 +411,7 @@ def test_last_scan_matches_current_spool_org_for_each_caller(tag_env):
     tag = {"uid": "CAFEBABE"}
     assert client.post("/api/spools/10/tags", headers=editor, json=tag).status_code == 201
     for actor in (editor, admin):
-        assert client.post("/api/tags/scan", headers=actor, json=tag).json()["matched_spool_id"] == 10
+        assert client.post("/api/tags/scan", headers=actor, json={**tag, "reader_id": "default"}).json()["matched_spool_id"] == 10
     with tag_env["engine"].begin() as c:
         c.execute(text("UPDATE spools SET org_id=2 WHERE id=10"))
         c.execute(text("UPDATE users SET group_id=NULL WHERE id=4"))

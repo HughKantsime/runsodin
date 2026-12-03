@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from slowapi.util import get_remote_address
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from core.api_token_policy import TAG_SCAN_SCOPE
 from core.db import get_db
 from core.dependencies import log_audit
+from core.material_identity import canonical_reported_material
 from core.rate_limit import limiter
 from core.rbac import (
     _get_org_filter,
@@ -27,7 +28,7 @@ from core.rbac import (
 from core.base import SpoolStatus
 from modules.inventory import openprinttag
 from modules.inventory.models import FilamentLibrary, Spool, SpoolTag
-from modules.inventory.filament_record import FILAMENT_RECORD_FIELDS, clean_optional_text
+from modules.inventory.filament_record import FILAMENT_RECORD_FIELDS
 from modules.inventory.spool_insert import _insert_spool_record
 from modules.inventory.spool_tags import (
     BAMBU_TAG_CONFLICT_DETAIL,
@@ -46,6 +47,7 @@ from modules.inventory.spool_tags import (
     tags_for_spool,
     validate_payload_b64,
 )
+from ._helpers import FilamentCreateRequest, custom_filament_row
 
 spools_tags_router = APIRouter(prefix="/spools", tags=["Spools"])
 tag_scan_router = APIRouter(prefix="/tags", tags=["Spools"])
@@ -288,7 +290,6 @@ def report_tag_scan(
         spool_payload = None
         known = False
 
-    org_bucket = current_user.get("group_id")
     details = {}
     if body.payload_b64 is not None and body.format in TAG_FORMATS:
         # The idempotency middleware also honours this header when persisting replies.
@@ -297,7 +298,8 @@ def report_tag_scan(
             details["tag"] = _decode_tag(body.format, body.payload_b64, body.uid)
         except openprinttag.TagError as exc:
             details["tag_error"] = str(exc)
-    last_scan_store.record(org_bucket, body.reader_id, body.uid, tag=details.get("tag"))
+    if body.reader_id is not None or current_user.get("_auth_kind") == "user_api_token":
+        last_scan_store.record(current_user.get("group_id"), body.reader_id, body.uid, tag=details.get("tag"))
 
     return {
         "uid": body.uid,
@@ -360,15 +362,26 @@ class CreateFromScanRequest(BaseModel):
     remaining_weight_g: float | None = Field(None, ge=0, le=100000, allow_inf_nan=False)
     spool_weight_g: float | None = Field(None, ge=0, le=100000, allow_inf_nan=False)
 
+    @field_validator("material", mode="before")
+    @classmethod
+    def _listed_material(cls, value):
+        if value is None:
+            return None
+        material = canonical_reported_material(value)
+        if material is None:
+            raise HTTPException(422, "Choose a listed material.")
+        return material
+
     @model_validator(mode="after")
     def validate_choices(self):
         self.reader_id = clean_reader_id(self.reader_id)
-        self.material = clean_optional_text(self.material, 32, "Material")
         if self.create_filament == (self.filament_id is not None):
             raise ValueError("Choose a library filament or create a new one.")
         if self.reader_id:
             if self.payload_b64 is not None or self.uid is not None:
                 raise ValueError("Choose one source for the tag.")
+            if not self.expected_scanned_at:
+                raise ValueError("expected_scanned_at is required with reader_id.")
         else:
             if self.payload_b64 is None or self.uid is None:
                 raise ValueError("Choose a reader or provide the scanned tag.")
@@ -384,7 +397,7 @@ def _confirmed_tag(body, org_id):
         scan = last_scan_store.get(org_id, body.reader_id)
         if not scan or "tag" not in scan:
             raise HTTPException(404, "No recent filament tag was found. Scan it again.")
-        if body.expected_scanned_at is not None and body.expected_scanned_at != scan["scanned_at"]:
+        if body.expected_scanned_at != scan["scanned_at"]:
             raise HTTPException(409, "The reader has a newer scan. Review that tag before continuing.")
         return scan["uid"], scan["tag"]
     try:
@@ -415,22 +428,30 @@ def create_from_scan(
     if body.create_filament:
         material = tag["material"] or body.material
         if not material:
-            raise HTTPException(422, "Choose a material for the new filament.")
-        filament = FilamentLibrary(
-            brand=tag.get("brand", "Unknown"), name=tag.get("name", material),
-            material=material, color_hex=tag.get("color_hex"), is_custom=True,
-            **{field: tag[field] for field in FILAMENT_RECORD_FIELDS if field in tag},
-        )
+            raise HTTPException(422, "Choose a listed material.")
+        try:
+            data = FilamentCreateRequest(
+                brand=tag.get("brand", "Unknown"), name=tag.get("name", material),
+                material=material, color_hex=tag.get("color_hex"),
+                **{field: tag[field] for field in FILAMENT_RECORD_FIELDS if field in tag},
+            )
+        except ValidationError as exc:
+            error = exc.errors(include_input=False)[0]
+            field = ".".join(map(str, error["loc"]))
+            detail = f"{field}: {error['msg']}" if field else error["msg"]
+            raise HTTPException(422, detail) from None
+        filament = custom_filament_row(data)
     else:
         filament = db.get(FilamentLibrary, body.filament_id)
         if filament is None:
             raise HTTPException(404, "Filament not found")
-    full = body.initial_weight_g if body.initial_weight_g is not None else tag.get("net_weight_g")
-    remaining = body.remaining_weight_g if body.remaining_weight_g is not None else tag["remaining_weight_g"]
+    confirmed = body.model_fields_set
+    full = body.initial_weight_g if "initial_weight_g" in confirmed else tag.get("net_weight_g")
+    remaining = body.remaining_weight_g if "remaining_weight_g" in confirmed else tag["remaining_weight_g"]
     if remaining is not None and full is not None and remaining > full:
         raise HTTPException(422, "Remaining weight cannot exceed full weight.")
     tare = body.spool_weight_g
-    if tare is None:
+    if "spool_weight_g" not in confirmed:
         tare = tag.get("empty_spool_weight_g", filament.empty_spool_weight_g)
     if body.create_filament:
         db.add(filament)

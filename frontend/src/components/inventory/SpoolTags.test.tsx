@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EditSpoolModal } from './SpoolEditModals'
 import FindByTagModal from './FindByTagModal'
+import CreateFromTag from './CreateFromTag'
 import { scanWebNfcUid } from './webNfc'
 import APITokenManager from '../auth/APITokenManager'
 import { apiTokens, filaments, getEducationMode, spools as spoolsApi, spoolTags as spoolTagsApi } from '../../api'
@@ -383,6 +384,44 @@ describe('creating a spool from OpenPrintTag', () => {
   const entry = { reader_id: 'Bench', uid: 'E0040108662F6FBC', scanned_at: '2026-12-03T12:00:00Z', matched_spool_id: null, tag }
   const libraryRow = { id: 'lib_12', name: 'PLA Galaxy Black', brand: 'prusament', material: 'PLA' }
 
+  it('sends null for every cleared weight and follows the confirmed full weight limit', async () => {
+    vi.mocked(filaments.list).mockResolvedValue([libraryRow] as any)
+    vi.mocked(spoolTagsApi.lastScan).mockResolvedValue(entry)
+    vi.mocked(spoolsApi.lookupByTag).mockRejectedValue(Object.assign(new Error('unknown'), { status: 404 }))
+    vi.mocked(spoolTagsApi.createFromScan).mockResolvedValue({ spool_id: 33, filament_id: 12, uid: entry.uid })
+    mount(<FindByTagModal isOpen orgId={1} onClose={() => {}} spoolsList={[]} />, true)
+    fireEvent.click(screen.getByRole('button', { name: 'Use the last scan from a reader' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Use last scan' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Create a spool from this tag' }))
+    await waitFor(() => expect(screen.getByLabelText('Filament')).toHaveValue('lib_12'))
+    const full = screen.getByLabelText('Full filament weight (g)')
+    const remaining = screen.getByLabelText('Remaining filament weight (g)')
+    expect(remaining).toHaveValue(700)
+    fireEvent.change(full, { target: { value: '500' } })
+    expect(remaining).toHaveAttribute('max', '500')
+    for (const input of [full, remaining, screen.getByLabelText('Empty spool weight (g, optional)')]) {
+      fireEvent.change(input, { target: { value: '' } })
+    }
+    expect(remaining).not.toHaveAttribute('max')
+    fireEvent.click(screen.getByRole('button', { name: 'Create spool' }))
+    expect(await screen.findByText(/Created spool #33/)).toBeVisible()
+    expect(spoolTagsApi.createFromScan).toHaveBeenCalledWith({
+      reader_id: 'Bench', expected_scanned_at: entry.scanned_at, org_id: 1,
+      filament_id: 12, initial_weight_g: null, remaining_weight_g: null, spool_weight_g: null,
+    })
+  })
+
+  it('offers only library rows even when an external row is an exact match', async () => {
+    vi.mocked(filaments.list).mockResolvedValue([
+      { ...libraryRow, id: 'spool_12' }, { ...libraryRow, id: 'spool_13', name: 'External' }, libraryRow,
+    ] as any)
+    mount(<CreateFromTag tag={tag} busy={false} onConfirm={vi.fn()} onCancel={() => {}} />, true)
+    await screen.findByRole('option', { name: /prusament PLA Galaxy Black/ })
+    expect(screen.getAllByRole<HTMLOptionElement>('option').map(option => option.value))
+      .toEqual(['', 'lib_12', 'new'])
+    expect(screen.getByLabelText('Filament')).toHaveValue('lib_12')
+  })
+
   it('reviews the reader scan, selects the exact library match, and creates only on confirmation', async () => {
     vi.mocked(filaments.list).mockResolvedValue([libraryRow] as any)
     vi.mocked(spoolTagsApi.lastScan).mockResolvedValue(entry)
@@ -429,16 +468,16 @@ describe('creating a spool from OpenPrintTag', () => {
       ] } }))
     })
     const source = { uid: entry.uid, payload_b64: 'BQY=', format: 'openprinttag-ndef' }
-    expect(spoolTagsApi.scan).toHaveBeenCalledWith({ ...source, reader_id: 'Phone NFC' })
+    expect(spoolTagsApi.scan).toHaveBeenCalledWith(source)
     fireEvent.click(await screen.findByRole('button', { name: 'Create a spool from this tag' }))
     fireEvent.change(screen.getByLabelText('Filament'), { target: { value: 'new' } })
-    fireEvent.change(screen.getByLabelText('Material'), { target: { value: 'PCTG' } })
+    fireEvent.change(screen.getByLabelText('Material'), { target: { value: 'PETG-CF' } })
     const remaining = screen.getByLabelText('Remaining filament weight (g)')
     expect(remaining).toHaveValue(null)
     fireEvent.change(remaining, { target: { value: '0' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create spool' }))
     await screen.findByText(/Created spool #34/)
     expect(spoolTagsApi.createFromScan).toHaveBeenCalledWith({ ...source, org_id: null, create_filament: true,
-      material: 'PCTG', initial_weight_g: 1012, remaining_weight_g: 0, spool_weight_g: 100 })
+      material: 'PETG-CF', initial_weight_g: 1012, remaining_weight_g: 0, spool_weight_g: 100 })
   })
 })

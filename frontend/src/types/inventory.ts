@@ -82,16 +82,16 @@ export interface OpenPrintTag extends FilamentRecordFields {
 }
 
 export type TagSource =
-  | { reader_id: string; expected_scanned_at?: string }
+  | { reader_id: string; expected_scanned_at: string }
   | { uid: string; payload_b64: string; format?: 'openprinttag' | 'openprinttag-ndef' };
 
 export interface CreateFromTagChoices {
   filament_id?: number;
   create_filament?: boolean;
   material?: string;
-  initial_weight_g?: number;
-  remaining_weight_g?: number;
-  spool_weight_g?: number;
+  initial_weight_g: number | null;
+  remaining_weight_g: number | null;
+  spool_weight_g: number | null;
 }
 
 export interface TagScanEntry {

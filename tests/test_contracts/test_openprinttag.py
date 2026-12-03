@@ -94,7 +94,7 @@ def test_record_and_region_layout():
     cbor({8: 0, 99: [[[[0]]]]}), cbor({8: 0, 99: [0] * 33}),
     cbor({i: 0 for i in range(129)}),
     b'\xbf' + b''.join(cbor(i) + cbor(0) for i in range(129)) + b'\xff',
-    cbor({8: 0}) + b'\x01', cbor({8: 0}).ljust(513, b'\0'),
+    cbor({8: 0}) + b'\x01', cbor({8: 0, 99: bytes(512)}),
     b'\xa2\x08\x00\x08\x00', b'\xa1\x81\x00\x00',
 ])
 def test_malformed_main(main):
@@ -102,11 +102,13 @@ def test_malformed_main(main):
         decode_payload(cbor({}) + main, UID)
 
 
-@pytest.mark.parametrize('meta', [{0: 200}, {0: 0}, {2: 200}, {1: 513}, {2: 10, 3: 513},
+@pytest.mark.parametrize('meta', [{0: 200}, {0: 0}, {2: 200}, {1: 513}, {0: 10, 2: 13, 3: 513},
                                   {0: 10, 1: 5, 2: 11}, {0: False}, {3: 1}, {1: 0}])
 def test_invalid_regions(meta):
+    # Supply the entire aux region so its size limit is tested independently of truncation.
+    aux = cbor({}).ljust(meta.get(3, 1), b'\0')
     with pytest.raises(TagError):
-        decode_payload(cbor(meta).ljust(10, b'\0') + cbor({8: 0}), UID)
+        decode_payload(cbor(meta).ljust(10, b'\0') + cbor({8: 0}) + aux, UID)
 
 
 @pytest.mark.parametrize('data', [
@@ -127,8 +129,15 @@ def test_all_limits_at_boundary():
     for main in (cbor({i: 0 for i in range(128)}), cbor({8: 0, 99: [0] * 32}),
                  cbor({8: 0, 99: [[[0]]]}), cbor({8: 0}).ljust(512, b'\0')):
         assert decode_payload(cbor({}) + main, UID)['material_class'] == 0
-    with pytest.raises(TagError):
+    with pytest.raises(TagError, match=r"^The tag's section table is too large\.$"):
         decode_payload(cbor({99: bytes(512)}) + cbor({8: 0}), UID)
+
+
+def test_undeclared_section_with_long_padding():
+    main = cbor({8: 0, 10: 'A' * 13, 9: 0})
+    assert decode_payload(cbor({}) + main + bytes(600), UID)['name'] == 'A' * 13
+    with pytest.raises(TagError, match='unexpected data'):
+        decode_payload(cbor({}) + main + bytes(599) + b'x', UID)
 
 
 def test_every_truncation_is_a_refusal():
@@ -171,15 +180,25 @@ def test_float_widths(marker, fmt):
 
 @pytest.mark.parametrize('field,value', [(10, 'a'*64), (11, 'b'*32), (52, 'z'*8), (10, 'a\nb'),
     (16, -1), (17, True), (18, 100001), (30, 6), (29, float('nan')), (36, float('inf')),
-    (34, 150.2), (35, 601), (58, 14401), (28, list(range(17))), (19, bytes(5))])
+    (34, 150.2), (35, 601), (58, 14401), (28, list(range(17))), (19, bytes(5)),
+    *((key, value) for key in (10, 11, 52) for value in (42, [1], b'PLA'))])
 def test_bad_field_is_dropped_and_counted(field, value):
     result = decode_payload(payload({8: 0, field: value}), UID)
     assert result['ignored_values'] == 1
+    if field in (10, 11, 52):
+        assert {10: 'name', 11: 'brand', 52: 'material_abbreviation'}[field] not in result
     if field == 30:
         assert 'diameter_mm' not in result and not result['diameter_assumed']
 
 
-@pytest.mark.parametrize('aux', [b'garbage', cbor({0: 1001}), cbor({0: -1}), cbor({0: True}),
+@pytest.mark.parametrize('low,high,prefix', [(34, 35, 'nozzle'), (37, 38, 'bed')])
+def test_reversed_temperature_pair_is_dropped_and_counted(low, high, prefix):
+    result = decode_payload(payload({8: 0, low: 150, high: 100}), UID)
+    assert result['ignored_values'] == 2
+    assert f'{prefix}_temp_min_c' not in result and f'{prefix}_temp_max_c' not in result
+
+
+@pytest.mark.parametrize('aux', [b'garbage', b'\xff', b'\xa1\x00\x19\x01', cbor([1]), cbor({0: 1001}), cbor({0: -1}), cbor({0: True}),
                                   cbor({0: 10}) + b'x'])
 def test_unusable_aux_preserves_main(aux):
     result = decode_payload(payload({8: 0, 16: 1000}, aux), UID)
@@ -188,7 +207,7 @@ def test_unusable_aux_preserves_main(aux):
 
 
 def test_binary_uuid_and_resin_reason():
-    # Verified with Python 3.15 uuid5(namespace, bytes.fromhex(UID)).
+    # RFC 4122 version 5 over the namespace bytes and the 8 UID bytes; checked independently by Dev.
     expected = 'bf63e92d-9ca5-53d7-9fab-ffdd0240c585'
     for uid in (UID, 'BC:6F:2F:66:08:01:04:E0'):
         assert decode_payload(payload({8: 0}), uid)['instance_uuid'] == expected
@@ -196,10 +215,107 @@ def test_binary_uuid_and_resin_reason():
         decode_payload(payload({8: 1}), UID)
 
 
+def test_seven_byte_uid_only_loses_derived_uuid():
+    result = decode_payload(payload({8: 0, 10: 'Roll'}), '04112233445566')
+    assert result['name'] == 'Roll' and result['ignored_values'] == 1
+    assert 'instance_uuid' not in result
+
+
 def scan_body(uid=UID, main=SAMPLE, aux=cbor({0: 312}), phone=False):
     p = payload(main, aux)
     return {'uid': uid, 'payload_b64': base64.b64encode(p if phone else memory(record(p))).decode(),
             'format': 'openprinttag-ndef' if phone else 'openprinttag'}
+
+
+@pytest.mark.parametrize('material', ['PCTG', 42])
+def test_unknown_typed_material_refused(tag_env, material):
+    response = tag_env['client'].post('/api/tags/create-from-scan', headers=tag_env['session']('op1', 'operator'),
+                                      json={**scan_body(main={8: 0}), 'create_filament': True, 'material': material})
+    assert response.status_code == 422 and response.json()['detail'] == 'Choose a listed material.'
+
+
+def test_reader_filament_uses_add_filament_validation(tag_env):
+    from modules.inventory.routes.drying_logs import router as filament_router
+    from modules.inventory.spool_tags import last_scan_store
+
+    client = tag_env['client']
+    client.app.include_router(filament_router, prefix='/api')
+    op = tag_env['session']('op1', 'operator')
+    # Exercise validation at the create boundary, independently of the decoder's bounds.
+    invalid = {'diameter_mm': 6}
+    added = client.post('/api/filaments', headers=op, json={'brand': 'Test', 'name': 'Roll', **invalid})
+    assert added.status_code == 422 and 'diameter_mm' in added.text
+    tag = {**decode_payload(payload(), UID), **invalid}
+    scan = last_scan_store.record(1, 'bench', UID, tag=tag)
+    created = client.post('/api/tags/create-from-scan', headers=op, json={
+        'reader_id': 'bench', 'expected_scanned_at': scan['scanned_at'], 'create_filament': True,
+    })
+    assert created.status_code == 422 and 'diameter_mm' in created.text
+    with tag_env['engine'].connect() as db:
+        assert db.scalar(text('SELECT count(*) FROM filament_library')) == 1
+
+
+def test_create_from_tag_stores_same_filament_as_add(tag_env):
+    from modules.inventory.routes.drying_logs import router as filament_router
+
+    client = tag_env['client']
+    client.app.include_router(filament_router, prefix='/api')
+    op = tag_env['session']('op1', 'operator')
+    main = {8: 0, 9: 0, 10: 'Roll', 11: 'Maker', 16: 500, 19: bytes.fromhex('12ab34'), 28: [16]}
+    created = client.post('/api/tags/create-from-scan', headers=op, json={**scan_body(main=main), 'create_filament': True})
+    added = client.post('/api/filaments', headers=op, json={
+        'brand': 'Maker', 'name': 'Roll', 'material': 'PLA', 'color_hex': '12AB34', 'net_weight_g': 500,
+        'diameter_mm': 1.75, 'finish': 'matte', 'glow': False, 'translucent': False,
+    })
+    assert created.status_code == 201 and added.status_code == 200
+    with tag_env['engine'].connect() as db:
+        def row(fid):
+            fields = db.execute(text('SELECT * FROM filament_library WHERE id=:id'), {'id': fid}).mappings().one()
+            return {k: v for k, v in fields.items() if k not in ('id', 'created_at')}
+        from_tag = row(created.json()['filament_id'])
+        assert from_tag == row(added.json()['id'])
+        assert from_tag['cost_per_gram'] is None
+
+
+@pytest.mark.parametrize('choices,weights', [
+    ({}, (1012, 700, 100)),
+    ({'initial_weight_g': None, 'remaining_weight_g': None, 'spool_weight_g': None}, (None, None, None)),
+    ({'initial_weight_g': None, 'remaining_weight_g': 1500}, (None, 1500, 100)),
+])
+def test_only_absent_weight_keys_use_defaults(tag_env, choices, weights):
+    created = tag_env['client'].post('/api/tags/create-from-scan', headers=tag_env['session']('op1', 'operator'),
+                                     json={**scan_body(), 'filament_id': 1, **choices})
+    assert created.status_code == 201
+    with tag_env['engine'].connect() as db:
+        assert db.execute(text('SELECT initial_weight_g, remaining_weight_g, spool_weight_g FROM spools WHERE id=:id'),
+                          {'id': created.json()['spool_id']}).one() == weights
+
+
+def test_reader_requires_reviewed_timestamp(tag_env):
+    client = tag_env['client']
+    op = tag_env['session']('op1', 'operator')
+    assert client.post('/api/tags/scan', headers=op, json={**scan_body(), 'reader_id': 'bench'}).status_code == 200
+    created = client.post('/api/tags/create-from-scan', headers=op, json={'reader_id': 'bench', 'filament_id': 1})
+    assert created.status_code == 422 and 'expected_scanned_at' in created.text
+
+
+@pytest.mark.parametrize('use_token,reader,stored', [
+    (False, None, None), (True, None, 'default'), (False, 'bench', 'bench'),
+])
+def test_only_reader_scans_enter_last_scan_store(tag_env, use_token, reader, stored):
+    client = tag_env['client']
+    session = tag_env['session']('op1', 'operator')
+    actor = tag_env['mint'](2, ['write:tag_scan']) if use_token else session
+    body = scan_body()
+    if reader is not None:
+        body['reader_id'] = reader
+    result = client.post('/api/tags/scan', headers=actor, json=body)
+    assert result.status_code == 200 and result.json()['tag']['remaining_weight_g'] == 700
+    latest = client.get('/api/tags/last-scan', headers=session).json()
+    if stored is None:
+        assert latest is None
+    else:
+        assert latest['reader_id'] == stored and latest['tag'] == result.json()['tag']
 
 
 def test_create_from_reader_and_session_boundaries(tag_env):
@@ -254,7 +370,7 @@ def test_direct_phone_create_choices_and_new_filament(tag_env):
     assert reply['tag']['material'] is None and reply['tag']['remaining_weight_g'] is None
     body = {**scan, 'create_filament': True}
     assert post(body).status_code == 422
-    body.update(material='PCTG')
+    body.update(material='petg_cf')
     body.update(remaining_weight_g=750, initial_weight_g=999, spool_weight_g=98)
     for extra in ({'filament_id': 1}, {'reader_id': 'bench'}, {'remaining_weight_g': True},
                   {'initial_weight_g': -1}, {'remaining_weight_g': 1000}):
@@ -265,7 +381,7 @@ def test_direct_phone_create_choices_and_new_filament(tag_env):
         f = db.execute(text('SELECT * FROM filament_library WHERE id=:id'),
                        {'id': result.json()['filament_id']}).mappings().one()
         assert (f['brand'], f['is_custom'], f['material'], f['diameter_mm'], f['drying_hours'],
-                f['net_weight_g'], f['pattern']) == ('Prusament', 1, 'PCTG', 2.85, 2, 1012, 'sparkle')
+                f['net_weight_g'], f['pattern']) == ('Prusament', 1, 'PETG-CF', 2.85, 2, 1012, 'sparkle')
         assert db.execute(text('SELECT initial_weight_g, remaining_weight_g, spool_weight_g FROM spools WHERE id=:id'),
                           {'id': result.json()['spool_id']}).one() == (999, 750, 98)
 
@@ -308,11 +424,12 @@ def test_declared_region_bounds_and_padding():
 def test_last_scan_replacement_discards_decoded_fields(tag_env):
     op = tag_env['session']('op1', 'operator')
     client = tag_env['client']
-    assert 'tag' in client.post('/api/tags/scan', headers=op, json=scan_body()).json()
-    client.post('/api/tags/scan', headers=op, json={'uid': 'DEADBEEF'})
-    assert 'tag' not in client.get('/api/tags/last-scan?reader_id=default', headers=op).json()
+    assert 'tag' in client.post('/api/tags/scan', headers=op, json={**scan_body(), 'reader_id': 'bench'}).json()
+    client.post('/api/tags/scan', headers=op, json={'uid': 'DEADBEEF', 'reader_id': 'bench'})
+    latest = client.get('/api/tags/last-scan?reader_id=bench', headers=op).json()
+    assert latest['uid'] == 'DEADBEEF' and 'tag' not in latest
     assert client.post('/api/tags/create-from-scan', headers=op,
-                       json={'reader_id': 'default', 'filament_id': 1}).status_code == 404
+                       json={'reader_id': 'bench', 'expected_scanned_at': latest['scanned_at'], 'filament_id': 1}).status_code == 404
 
 
 def test_reader_scan_expires_with_its_fields():
@@ -330,7 +447,8 @@ def test_superadmin_creates_in_selected_reader_organization(tag_env):
     op = tag_env['session']('op1', 'operator')
     client = tag_env['client']
     client.post('/api/tags/scan', json={**scan_body(), 'reader_id': 'bench'}, headers=op)
-    body = {'reader_id': 'bench', 'filament_id': 1}
+    latest = client.get('/api/tags/last-scan?reader_id=bench', headers=op).json()
+    body = {'reader_id': 'bench', 'filament_id': 1, 'expected_scanned_at': latest['scanned_at']}
     assert client.post('/api/tags/create-from-scan', json=body, headers=admin).status_code == 404
     result = client.post('/api/tags/create-from-scan', json={**body, 'org_id': 1}, headers=admin)
     assert result.status_code == 201

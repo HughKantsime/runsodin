@@ -129,17 +129,22 @@ def decode(memory: bytes, uid: str) -> dict:
     raise TagError('No OpenPrintTag filament record was found.')
 
 
-def _map(reader):
-    value = reader.item()
+def _read_map(data, size_error):
+    reader = _Reader(data[:512])
+    try:
+        value = reader.item()
+    except TagError as exc:
+        if exc.truncated and len(data) > 512:
+            raise TagError(size_error) from None
+        raise
     if not isinstance(value, dict):
         raise TagError('A section on the tag is not a map.')
-    return value
+    return value, reader.pos
 
 
 def _section(data):
-    reader = _Reader(data)
-    fields = _map(reader)
-    if any(data[reader.pos:]):
+    fields, end = _read_map(data, 'A tag section exceeds 512 bytes.')
+    if any(data[end:]):
         raise TagError('A tag section contains unexpected data after its fields.')
     return fields
 
@@ -147,21 +152,20 @@ def _section(data):
 def decode_payload(payload: bytes, uid: str) -> dict:
     if len(payload) > 8192:
         raise TagError('The tag data exceeds 8 KB.')
-    reader = _Reader(payload[:512])
-    meta = _map(reader)
+    meta, meta_end = _read_map(payload, "The tag's section table is too large.")
     if any(type(meta[k]) is not int or meta[k] < 0 for k in (0, 1, 2, 3) if k in meta):
         raise TagError('The tag has an invalid section location.')
-    main_at = meta.get(0, reader.pos)
+    main_at = meta.get(0, meta_end)
     aux_at = meta.get(2)
     starts = [main_at] if aux_at is None else [main_at, aux_at]
     if (len(set(starts)) != len(starts) or (3 in meta and aux_at is None)
-            or any(pos < reader.pos or pos >= len(payload) for pos in starts)):
+            or any(pos < meta_end or pos >= len(payload) for pos in starts)):
         raise TagError('A section location is outside the available tag data.')
 
     def region(start, size_key):
         limit = min((pos for pos in starts if pos > start), default=len(payload))
         size = meta.get(size_key, limit - start)
-        if size > 512:
+        if size_key in meta and size > 512:
             raise TagError('A tag section exceeds 512 bytes.')
         if not size or start + size > limit:
             raise TagError('A tag section is incomplete or overlaps another section.')
@@ -175,10 +179,10 @@ def decode_payload(payload: bytes, uid: str) -> dict:
         try:
             aux = _section(data)
         except TagError as exc:
-            # With no declared length a cut-off read cannot be distinguished from a partial scan.
+            # E2-2 tolerates unreadable user-writable aux contents. E2-1 still refuses
+            # a cut-off transfer when an undeclared region ends in the middle of an item.
             if exc.truncated and 3 not in meta:
                 raise
-            # The user-writable region is optional. Never use partially read weights.
             ignored = 1
     return _fields(main, aux, uid, ignored)
 
@@ -189,7 +193,7 @@ def _derived_uuid(uid):
     except ValueError:
         raw = b''
     if len(raw) != 8 or 0xE0 not in (raw[0], raw[-1]):
-        raise TagError('A full NFC-V tag UID is needed to identify this filament.')
+        return None
     if raw[0] != 0xE0:
         raw = raw[::-1]
     # Python 3.11 uuid5 accepts text only. Hash the binary name per RFC 4122.
@@ -217,7 +221,11 @@ def _fields(main, aux, uid, ignored):
         out['instance_uuid'] = str(UUID(bytes=main[0]))
     else:
         ignored += int(0 in main)
-        out['instance_uuid'] = _derived_uuid(uid)
+        derived = _derived_uuid(uid)
+        if derived is None:
+            ignored += 1
+        else:
+            out['instance_uuid'] = derived
     if 9 in main:
         enum = main[9]
         if type(enum) is int:

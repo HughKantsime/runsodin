@@ -21,13 +21,12 @@ from modules.inventory.custom_fields import (
     validate_and_merge_custom_fields,
 )
 from modules.inventory.filament_record import (
-    FILAMENT_RECORD_FIELDS,
     filament_record_fields,
     validate_multi_color_pair,
     validate_temp_pair,
 )
 from modules.inventory.models import FilamentLibrary, Spool
-from ._helpers import FilamentCreateRequest, FilamentUpdateRequest
+from ._helpers import FilamentCreateRequest, FilamentUpdateRequest, custom_filament_row
 
 log = logging.getLogger("odin.api")
 router = APIRouter(prefix="/filaments", tags=["Filaments"])
@@ -88,16 +87,7 @@ def add_custom_filament(data: FilamentCreateRequest, current_user: dict = Depend
         if data.custom_fields is not None
         else None
     )
-    filament = FilamentLibrary(
-        brand=data.brand,
-        name=data.name,
-        material=data.material,
-        color_hex=data.color_hex,
-        cost_per_gram=data.cost_per_gram,
-        is_custom=True,
-        **{field: getattr(data, field) for field in FILAMENT_RECORD_FIELDS},
-        custom_fields=null() if not merged_cf else merged_cf,
-    )
+    filament = custom_filament_row(data, merged_cf)
     db.add(filament)
     db.commit()
     return {

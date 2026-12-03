@@ -10,8 +10,9 @@ export default function CreateFromTag({ tag, busy, onConfirm, onCancel }: {
 }) {
   const { data: filaments, isError, refetch } = useQuery({ queryKey: ['filaments'], queryFn: library.list })
   const norm = (value?: string | null) => value?.trim().toLowerCase()
-  const matches = filaments?.filter(f => tag.material && tag.brand && tag.name &&
-    norm(f.brand) === norm(tag.brand) && norm(f.name) === norm(tag.name) && norm(f.material) === norm(tag.material)) ?? []
+  const libraryRows = filaments?.filter(f => /^lib_\d+$/.test(String(f.id))) ?? []
+  const matches = libraryRows.filter(f => tag.material && tag.brand && tag.name &&
+    norm(f.brand) === norm(tag.brand) && norm(f.name) === norm(tag.name) && norm(f.material) === norm(tag.material))
   const [choice, setChoice] = useState<string | null>(null)
   const selected = choice ?? (matches.length === 1 ? String(matches[0].id) : '')
   const [material, setMaterial] = useState('')
@@ -29,9 +30,9 @@ export default function CreateFromTag({ tag, busy, onConfirm, onCancel }: {
     void onConfirm({
       ...(selected === 'new' ? { create_filament: true, ...(!tag.material && { material: material.trim() }) } :
         { filament_id: Number(selected.replace(/^lib_/, '')) }),
-      ...(full !== '' && { initial_weight_g: Number(full) }),
-      ...(remaining !== '' && { remaining_weight_g: Number(remaining) }),
-      ...(tare !== '' && { spool_weight_g: Number(tare) }),
+      initial_weight_g: full === '' ? null : Number(full),
+      remaining_weight_g: remaining === '' ? null : Number(remaining),
+      spool_weight_g: tare === '' ? null : Number(tare),
     })
   }
   const inputClass = 'block w-full min-w-0 rounded border border-[var(--brand-card-border)] bg-[var(--brand-card-bg)] p-2'
@@ -51,7 +52,7 @@ export default function CreateFromTag({ tag, busy, onConfirm, onCancel }: {
         <option value="">Choose a filament</option>
         {matches.map(f => <option key={f.id} value={f.id}>{f.brand} {f.name} ({materialLabel(f.material)})</option>)}
         <option value="new">Create a new filament</option>
-        {filaments?.filter(f => !matches.includes(f)).map(f =>
+        {libraryRows.filter(f => !matches.includes(f)).map(f =>
           <option key={f.id} value={f.id}>{f.brand} {f.name} ({materialLabel(f.material)})</option>)}
       </select>
     </label>
@@ -63,7 +64,7 @@ export default function CreateFromTag({ tag, busy, onConfirm, onCancel }: {
       <input className={inputClass} type="number" min="0" max="100000" step="any" value={full} onChange={e => setFull(e.target.value)} />
     </label>
     <label className="block">Remaining filament weight (g)
-      <input className={inputClass} type="number" min="0" max={full || 100000} step="any" value={remaining} onChange={e => setRemaining(e.target.value)} />
+      <input className={inputClass} type="number" min="0" max={full || undefined} step="any" value={remaining} onChange={e => setRemaining(e.target.value)} />
     </label>
     <label className="block">Empty spool weight (g, optional)
       <input className={inputClass} type="number" min="0" max="100000" step="any" value={tare} onChange={e => setTare(e.target.value)} />

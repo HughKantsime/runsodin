@@ -82,7 +82,7 @@ function FindByTagContent({
     setLinkedNotice('')
     try {
       if (canEdit && source && 'payload_b64' in source) {
-        const scan = await spoolTags.scan({ ...source, reader_id: 'Phone NFC' })
+        const scan = await spoolTags.scan(source)
         if (request !== lookupRequest.current) return
         setFound(scan.spool)
         if (!scan.known) {
