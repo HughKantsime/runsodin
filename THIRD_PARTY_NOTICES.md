@@ -15,6 +15,8 @@ These files ship with O.D.I.N. but are not part of its Licensed Work. They are l
 
 ---
 
+Optional filament catalogue: SpoolmanDB, MIT licence.
+
 ## Backend Dependencies (Python)
 
 | Package | Version | License |

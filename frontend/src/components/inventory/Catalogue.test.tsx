@@ -11,7 +11,7 @@ import { filaments } from '../../api/inventory'
 import { printers } from '../../api'
 
 const auth = vi.hoisted(() => ({ role: 'admin', group_id: null as number | null }))
-vi.mock('../../api/inventory', () => ({ filaments: { list: vi.fn(), importBambu: vi.fn(), chooseSlot: vi.fn() } }))
+vi.mock('../../api/inventory', () => ({ openCatalogue: { status: vi.fn().mockResolvedValue({ loaded: false, download_allowed: false }) }, filaments: { list: vi.fn(), importBambu: vi.fn(), chooseSlot: vi.fn() } }))
 vi.mock('../../api', async () => ({ printers: { assignSlotSpool: vi.fn() }, spools: {}, filaments: (await import('../../api/inventory')).filaments }))
 vi.mock('../../permissions', () => ({ getCurrentUser: () => auth, canDo: () => true }))
 const entries = [

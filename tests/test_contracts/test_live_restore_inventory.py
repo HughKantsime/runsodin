@@ -131,6 +131,7 @@ POST027_RAW_TABLES = {
     # finish, pattern, translucent, glow, multi_color_hexes, multi_color_direction.
     "python:072-filament-record": {},
     "python:073-spoolman-filament-id": {},  # Adds filament_library.spoolman_filament_id.
+    "python:074-open-catalogue": {},  # Adds filament_library.external_id.
     "python:070-printer-delete-history": {},  # Columns on existing raw tables.
     "python:069-alert-send-claims": {},  # The claims table belongs to the shared ORM inventory.
     "python:068-maintenance-intervals": {},  # Adds columns and odometer triggers on existing tables.

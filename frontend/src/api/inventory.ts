@@ -171,6 +171,28 @@ type CombinedFilament = Pick<Filament, 'brand' | 'name' | 'material' | 'color_he
   remaining_weight?: number
 }
 
+export type OpenCatalogueHeader = { loaded: false; corrupt?: boolean } | {
+  loaded: true; entry_count: number; dropped_count: number; invalid_value_count: number;
+  loaded_at: string; source: 'upload' | 'fetch'; sha256: string
+}
+export type OpenCatalogueEntry = {
+  id: string; manufacturer: string; name: string; material: string;
+  net_weight_g: number | null; diameter_mm: number | null
+}
+export type AddedCatalogueFilament = Pick<Filament, 'id' | 'name' | 'brand' | 'material' | 'net_weight_g' | 'empty_spool_weight_g'> & { existing: boolean }
+
+export const openCatalogue = {
+  status: (): Promise<OpenCatalogueHeader & { download_allowed: boolean }> => fetchAPI('/filaments/open-catalogue'),
+  search: (q: string): Promise<{ loaded: boolean; entries: OpenCatalogueEntry[] }> =>
+    fetchAPI(`/filaments/open-catalogue/search?q=${encodeURIComponent(q)}`),
+  add: (id: string): Promise<AddedCatalogueFilament> =>
+    fetchAPI('/filaments/open-catalogue/add', { method: 'POST', body: JSON.stringify({ id }) }),
+  upload: (file: File): Promise<OpenCatalogueHeader> =>
+    fetchAPI('/filaments/open-catalogue/upload', { method: 'POST', body: file }),
+  download: (): Promise<OpenCatalogueHeader> => fetchAPI('/filaments/open-catalogue/fetch', { method: 'POST' }),
+  remove: (): Promise<OpenCatalogueHeader> => fetchAPI('/filaments/open-catalogue', { method: 'DELETE' }),
+}
+
 export const filaments = {
   importBambu: (file: File): Promise<{ created: number; updated: number; preserved: number; skipped: { catalogue_code: string; reason: string }[]; unrecognised_types: string[] }> => fetchAPI('/filaments/import-bambu', { method: 'POST', body: file }),
   chooseSlot: (printerId: number, slot: number, spoolId: number, filamentId: number): Promise<{ success: boolean }> => fetchAPI(`/printers/${printerId}/slots/${slot}/catalogue`, { method: 'POST', body: JSON.stringify({ spool_id: spoolId, filament_id: filamentId }) }),

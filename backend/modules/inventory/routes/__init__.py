@@ -23,6 +23,8 @@ router.include_router(filament_slots_router)
 from .catalogue import router as catalogue_router, slot_router as catalogue_slot_router
 router.include_router(catalogue_slot_router)
 router.include_router(catalogue_router)
+from .open_catalogue import router as open_catalogue_router
+router.include_router(open_catalogue_router)
 router.include_router(drying_logs_router)
 # Phase 2 agent-surface alias for MCP list_filaments tool.
 router.include_router(filament_library_router)

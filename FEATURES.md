@@ -346,6 +346,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 ## 6. Filament & Spool Inventory
 
 ### 6.1 Spool Management
+- Administrators can load the SpoolmanDB catalogue so you can search for a filament and add it to your library.
 - Slot pickers show matching sealed stock and its storage location first. A new Bambu tag with an unknown colour name can match sealed stock by its exact colour value.
 - Mark a full, unused shelf spool as sealed. A new Bambu tag can take that record when the product matches and a measuring printer reports at least 90% remaining.
 - For a lower or unavailable reading, the opened roll gets its own record. Review possible sealed matches and opened duplicates on the spool card or in its details. You can also undo a mistaken sealed match before the spool has recorded use. [Matching Bambu rolls](docs/features/rfid-spool-matching.md)

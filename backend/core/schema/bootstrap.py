@@ -354,7 +354,7 @@ def _orm_checksum() -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-CURRENT_ORM_BASELINE = "spoolman_filament_id_073"
+CURRENT_ORM_BASELINE = "open_catalogue_074"
 
 # Post-027 migrations, applied in this order on the current path only. Each must be
 # additive and must never fail because of existing user data (data-dependent
@@ -404,6 +404,7 @@ POST027_MIGRATIONS = (
     ("python:071-spool-weight-readings", "core.schema.migrations.071_spool_weight_readings"),
     ("python:072-filament-record", "core.schema.migrations.072_filament_record"),
     ("python:073-spoolman-filament-id", "core.schema.migrations.073_spoolman_filament_id"),
+    ("python:074-open-catalogue", "core.schema.migrations.074_open_catalogue"),
 )
 
 
@@ -670,7 +671,7 @@ def _bootstrap_database_contract(
             applied.append("python:027-power-target-operations")
         if contract is None:
             for migration_id, module_name in POST027_MIGRATIONS:
-                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert", "python:068-maintenance-intervals", "python:069-alert-send-claims", "python:070-printer-delete-history", "python:071-spool-weight-readings", "python:072-filament-record", "python:073-spoolman-filament-id"}:
+                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert", "python:068-maintenance-intervals", "python:069-alert-send-claims", "python:070-printer-delete-history", "python:071-spool-weight-readings", "python:072-filament-record", "python:073-spoolman-filament-id", "python:074-open-catalogue"}:
                     continue
                 if apply_python_migration(connection, module_name):
                     applied.append(migration_id)
@@ -725,6 +726,8 @@ def _bootstrap_database_contract(
             applied.append("python:072-filament-record")
         if contract is None and apply_python_migration(connection, "core.schema.migrations.073_spoolman_filament_id"):
             applied.append("python:073-spoolman-filament-id")
+        if contract is None and apply_python_migration(connection, "core.schema.migrations.074_open_catalogue"):
+            applied.append("python:074-open-catalogue")
         if _record_orm_baseline(connection):
             applied.append("orm-baseline:1")
         if contract is None:

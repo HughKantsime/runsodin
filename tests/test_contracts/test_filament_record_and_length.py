@@ -92,6 +92,23 @@ def test_unset_and_cleared_colours_are_sql_null(native_engine):
         assert set(rows) == {bare['id'], coloured['id'], legacy['id']}
 
 
+@pytest.mark.parametrize('method', ['create', 'update'])
+def test_filament_numeric_coercion_and_bool_rejection(client, method):
+    _set_user(client, ADMIN)
+    if method == 'update':
+        row = _create_filament(client)
+        def send(fields):
+            return client.patch(f"/api/filaments/{row['id']}", json=fields)
+    else:
+        def send(fields):
+            return client.post('/api/filaments', json={'brand': 'Test', 'name': 'PLA', **fields})
+    accepted = send({'density_g_cm3': '1.24', 'nozzle_temp_max_c': 220.0, 'cost_per_gram': '0.02'})
+    assert accepted.status_code == 200
+    for key, value in [('density_g_cm3', 1.24), ('nozzle_temp_max_c', 220), ('cost_per_gram', .02)]:
+        assert accepted.json()[key] == value
+        assert send({key: True}).status_code == 422
+
+
 def test_pure_length_weight_conversion_round_trip():
     grams = length_to_grams(10_000.0, 1.24, 1.75)
     assert grams == pytest.approx(29.83, abs=0.01)
