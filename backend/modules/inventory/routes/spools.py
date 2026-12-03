@@ -1,5 +1,10 @@
 """Spool CRUD and action endpoints (load/unload/use/weigh/drying)."""
 
+from typing import Annotated
+from fastapi import Response
+from modules.inventory.listing import LibraryFilters, SpoolFields, select_rows
+from modules.inventory.list_records import spool_records
+from modules.inventory.change_events import stage
 from modules.inventory.slot_assignments import assign_slot, lock_slot_graph, unload_spool_graph
 from core.tray_identity import bound_reading
 from core.spool_purchase_evidence import read_purchase, write_purchase, require_financial_owner
@@ -14,14 +19,12 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.db import get_db
-from core.enum_filters import enum_filter
 from core.dependencies import get_current_user, log_audit
 from core.errors import ErrorCode, OdinError
 from core.middleware.dry_run import dry_run_preview, is_dry_run
 from core.rbac import (
     AGENT_READ_SCOPE,
     AGENT_WRITE_SCOPE,
-    _get_org_filter,
     check_org_access,
     check_org_write,
     require_org_write,
@@ -32,13 +35,13 @@ from core.rbac import (
 from core.responses import build_next_actions, next_action
 from core.base import SpoolStatus
 from modules.inventory.custom_fields import (
-    assign_custom_fields, definitions_for_org, filter_spools_by_custom_fields,
-    load_spool_definitions_index, parse_custom_query_filters, validate_and_merge_custom_fields,
+    assign_custom_fields, definitions_for_org,
+    load_spool_definitions_index, validate_and_merge_custom_fields,
 )
 from modules.inventory.filament_record import resolve_spool_use, resolve_spool_weights, spool_length_fields
 from modules.inventory.stock import low_stock_rows, read_spool_seal, spool_color_hex, spools_with_seals
-from modules.inventory.models import Spool, SpoolTag
-from modules.inventory.spool_tags import normalize_tag_uid, tags_by_spool_ids, tags_for_spool
+from modules.inventory.models import Spool
+from modules.inventory.spool_tags import tags_for_spool
 from modules.inventory.spool_insert import _insert_spool_record  # noqa: F401
 from modules.inventory.services import (  # noqa: F401
     OTHER_ORG_SPOOL, spoolman_link_conflicts, visible_spoolman_link_conflicts,
@@ -70,11 +73,9 @@ def low_stock_spools(
 
 @router.get("", tags=["Spools"])
 def list_spools(
-    status: Optional[str] = None,
-    filament_id: Optional[int] = None,
-    printer_id: Optional[int] = None,
-    org_id: Optional[int] = None,
-    tag: Optional[str] = None,
+    fields: Annotated[SpoolFields, Depends()] = None,
+    filters: Annotated[LibraryFilters, Depends()] = None,
+    response: Response = None,
     request: Request = None,
     # Stacked auth (Phase 2 canonical read shape).
     current_user: dict = Depends(require_role("viewer")),
@@ -84,73 +85,10 @@ def list_spools(
     db: Session = Depends(get_db),
 ):
     """List all spools with optional filters."""
-    raw_custom_filters = parse_custom_query_filters(request)
-    query = spools_with_seals(db)
+    fields = fields or SpoolFields()
+    records = spool_records(db, current_user, request, fields)
+    return [row for row, _ in select_rows(records, filters or LibraryFilters(), fields, response)]
 
-    if status:
-        query = query.filter(Spool.status == enum_filter(status, SpoolStatus, "status"))
-    if filament_id:
-        query = query.filter(Spool.filament_id == filament_id)
-    if printer_id:
-        query = query.filter(Spool.location_printer_id == printer_id)
-    if tag is not None:
-        try:
-            normalized_tag = normalize_tag_uid(tag)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from None
-        query = query.join(SpoolTag, SpoolTag.spool_id == Spool.id).filter(SpoolTag.uid == normalized_tag)
-
-    effective_org = _get_org_filter(current_user, org_id) if org_id is not None else get_org_scope(current_user)
-    if should_filter_org(current_user, effective_org):
-        query = query.filter((Spool.org_id == effective_org) | (Spool.org_id == None))
-
-    defs_index = load_spool_definitions_index(db, current_user, requested_org_id=org_id)
-    spools = filter_spools_by_custom_fields(query.all(), raw_custom_filters, defs_index)
-    tags_map = tags_by_spool_ids(db, [s.id for s, *_ in spools])
-
-    result = []
-    for s, flag, assigned, used, observation in spools:
-        spool_dict = {
-            "sealed": read_spool_seal(s, flag, assigned, used),
-            "org_write_allowed": check_org_write(current_user, s.org_id),
-            "id": s.id,
-            "filament_id": s.filament_id,
-            "catalogue_code": s.filament.catalogue_code if s.filament else None,
-            "color_name": s.color_name,
-            "color_hex": s.color_hex,
-            "qr_code": s.qr_code,
-            "initial_weight_g": s.initial_weight_g,
-            "remaining_weight_g": s.remaining_weight_g,
-            "spool_weight_g": s.spool_weight_g,
-            "percent_remaining": s.percent_remaining,
-            "price": s.price,
-            "purchase_date": s.purchase_date,
-            "vendor": s.vendor,
-            "lot_number": s.lot_number,
-            "status": s.status.value if s.status else None,
-            "location_printer_id": s.location_printer_id,
-            "location_slot": s.location_slot,
-            "storage_location": s.storage_location,
-            "notes": s.notes,
-            "created_at": s.created_at,
-            "filament_brand": s.filament.brand if s.filament else None,
-            "filament_name": s.filament.name if s.filament else None,
-            "filament_material": s.filament.material if s.filament else None,
-            "filament_color_hex": spool_color_hex(s.color_hex, s.color_name, s.filament.color_hex if s.filament else None),
-            "pa_profile": s.pa_profile,
-            "low_stock_threshold_g": s.low_stock_threshold_g,
-            "spoolman_spool_id": s.spoolman_spool_id,
-            "is_low_stock": (s.remaining_weight_g or 0) < (s.low_stock_threshold_g if s.low_stock_threshold_g is not None else 50),
-            **spool_length_fields(s),
-            "custom_fields": defs_index.project(s),
-            "tags": tags_map.get(s.id, []),
-        }
-        # Always present: the web picks each spool's applicable definitions by its organisation.
-        spool_dict["org_id"] = s.org_id
-        spool_dict.update(bound_reading(observation, s, s.location_printer_id, s.location_slot))
-        result.append(spool_dict)
-
-    return result
 
 
 SPOOLMAN_LINK_LOCK_CLASS = 1330071887  # pg_advisory_xact_lock(class, spoolman_spool_id) namespace
@@ -341,13 +279,19 @@ def get_spool(spool_id: int, current_user: dict = Depends(require_role("viewer",
 
 @router.patch("/{spool_id}", tags=["Spools"])
 @notify_after_spool_session_commit
-def update_spool(spool_id: int, updates: SpoolUpdate, current_user: dict = Depends(require_action("spools.edit", scope="write:spools")), db: Session = Depends(get_db)):
+def update_spool(spool_id: int, updates: SpoolUpdate, current_user: dict = Depends(require_action("spools.edit", scope="write:spools")), db: Session = Depends(get_db), if_unloaded: bool = False):
     """Update spool details."""
-    spool = db.query(Spool).filter(Spool.id == spool_id).first()
+    query = db.query(Spool).filter(Spool.id == spool_id)
+    if if_unloaded:
+        lock_slot_graph(db)
+        query = query.with_for_update()
+    spool = query.first()
     if not spool:
         raise HTTPException(status_code=404, detail="Spool not found")
     require_org_write(current_user, spool.org_id, "spool")
 
+    if if_unloaded and spool.location_printer_id is not None:
+        raise HTTPException(409, "Unload the spool before moving it to storage.")
     update_data = updates.model_dump(exclude_unset=True)
     remaining = update_data.pop("remaining_weight_g", None)
     if "remaining_weight_g" in updates.model_fields_set:
@@ -367,6 +311,7 @@ def update_spool(spool_id: int, updates: SpoolUpdate, current_user: dict = Depen
     if "price" in update_data and update_data["price"] != spool.price:
         require_financial_owner(db, spool_id, current_user, legacy_allowed=True)
     if purchase_operation:
+        stage(db, "spool", spool.id, spool.org_id, "updated", ["purchase_evidence"])
         legacy_fields = {"price": update_data.pop("price")} if "price" in update_data else None
         write_purchase(db, spool_id, current_user, purchase, expected, legacy_fields=legacy_fields)
         log_audit(db, "spool.purchase_evidence_updated", "spool", spool_id,
@@ -406,6 +351,7 @@ def update_spool(spool_id: int, updates: SpoolUpdate, current_user: dict = Depen
         db.refresh(spool)
         updates.validate_balance_edit(spool)
         if remaining != spool.remaining_weight_g:
+            stage(db, "spool", spool.id, spool.org_id, "updated", ["remaining_weight_g"])
             balance = record_balance_edit(sqlalchemy_runner(db), spool_id, remaining)
             db.refresh(spool)
             if remaining <= 10:
@@ -569,6 +515,7 @@ def use_spool(
     from core.filament_ledger import record_manual_usage
     from core.print_attempts import sqlalchemy_runner
     db.flush()
+    stage(db, "spool", spool.id, spool.org_id, "updated", ["remaining_weight_g"])
     record_manual_usage(sqlalchemy_runner(db), spool.id, grams, job_id=body.job_id, notes=body.notes)
     db.refresh(spool)
     if will_deplete:
@@ -605,6 +552,8 @@ def weigh_spool(spool_id: int, request: SpoolWeighRequest, current_user: dict = 
     from core.filament_ledger import record_weighed_spool
     from core.print_attempts import sqlalchemy_runner
     db.flush()
+    if old_weight != new_weight:
+        stage(db, "spool", spool.id, spool.org_id, "updated", ["remaining_weight_g"])
     record_weighed_spool(sqlalchemy_runner(db), spool.id, new_weight)
     db.refresh(spool)
 

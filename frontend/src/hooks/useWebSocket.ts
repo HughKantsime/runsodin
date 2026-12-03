@@ -39,6 +39,7 @@ export default function useWebSocket() {
   const tokenFailures = useRef(0)
   const stopped = useRef(false)
 
+  const inventoryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const silenceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const refreshPrinters = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ['printers'] })
@@ -135,6 +136,18 @@ export default function useWebSocket() {
           if (!d) return
 
           switch (msg.type) {
+            case 'inventory.spool_created':
+            case 'inventory.spool_updated':
+            case 'inventory.spool_deleted':
+            case 'inventory.filament_created':
+            case 'inventory.filament_updated':
+            case 'inventory.filament_deleted':
+              clearTimeout(inventoryTimer.current)
+              inventoryTimer.current = setTimeout(() => {
+                queryClient.invalidateQueries({ queryKey: ['spools'] })
+                queryClient.invalidateQueries({ queryKey: ['filaments'] })
+              }, 500)
+              break
             case 'printer_telemetry':
               const updatePrinter = (p: Printer) => {
                 if (p.id !== d.printer_id) return p
@@ -258,6 +271,7 @@ export default function useWebSocket() {
     window.addEventListener('online', refreshPrinters)
     document.addEventListener('visibilitychange', onVisible)
     return () => {
+      clearTimeout(inventoryTimer.current)
       window.removeEventListener('online', refreshPrinters)
       document.removeEventListener('visibilitychange', onVisible)
       clearTimeout(silenceTimer.current)

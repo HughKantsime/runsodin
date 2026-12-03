@@ -346,6 +346,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 ## 6. Filament & Spool Inventory
 
 ### 6.1 Spool Management
+- Search spools and filaments by words or colour. Filter and group stock, move rolls between storage locations, and export filtered lists as CSV or JSON. Inventory changes refresh the web view, and monitoring includes spool weights and low-stock totals.
 - Administrators can load the SpoolmanDB catalogue so you can search for a filament and add it to your library.
 - Slot pickers show matching sealed stock and its storage location first. A new Bambu tag with an unknown colour name can match sealed stock by its exact colour value.
 - Mark a full, unused shelf spool as sealed. A new Bambu tag can take that record when the product matches and a measuring printer reports at least 90% remaining.

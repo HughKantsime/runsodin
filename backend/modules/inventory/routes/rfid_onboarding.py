@@ -16,7 +16,7 @@ from core.models import AuditLog, SystemConfig
 from core.rbac import require_role, require_action, check_org_access, require_org_write, check_org_write, get_org_scope, should_filter_org, _get_org_filter
 from core.material_identity import canonical_reported_material
 from core.print_attempts import sqlalchemy_runner
-from core.filament_ledger import create_rfid_spool, restore_sealed_rfid_balance, transfer_rfid_balance
+from core.filament_ledger import restore_sealed_rfid_balance, transfer_rfid_balance
 from modules.inventory.models import Spool, SpoolUsage
 from modules.inventory import rfid_identity as rfid
 from modules.inventory.slot_assignments import lock_slot_graph, _involved_graph
@@ -316,7 +316,7 @@ def undo_binding(spool_id: int, body: UndoBinding,
         source.rfid_tag = source.tray_uuid = source.location_printer_id = source.location_slot = None
         db.flush()
         run = sqlalchemy_runner(db)
-        new_id = create_rfid_spool(run, filament_id=source.filament_id, org_id=source.org_id,
+        new_id = rfid.create_session_spool(db, filament_id=source.filament_id, org_id=source.org_id,
             qr_code='SPL-' + uuid.uuid4().hex[:8].upper(), tag=tag, tray_uuid=tray,
             color_name=details['reported_color_name'], color_hex=details['reported_color_hex'])
         opened = db.get(Spool, new_id)

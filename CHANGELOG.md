@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Search and group spools, move rolls between storage locations, and export filtered spool or filament lists as CSV or JSON. Inventory views refresh when another operator makes a change.
 - Scan an OpenPrintTag with a reader or compatible phone, review its filament details, and create a linked spool (Experimental).
 - You can link hardware tag UIDs to spools, look up spools by tag or phone Web NFC, and let tag readers report scans using a dedicated `write:tag_scan` API token scope.
 - Administrators can define custom fields on spools and filaments, enter values in forms, filter spools and filaments by them, and include them in spool CSV exports.

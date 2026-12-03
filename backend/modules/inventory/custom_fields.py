@@ -925,9 +925,9 @@ def format_csv_custom_value(value: Any, defn: CustomFieldDefinition) -> str:
     return str(value)
 
 
-def spool_csv_custom_columns(db: Session, current_user: dict, builtin_headers: list[str]) -> tuple[list[str], Any]:
+def spool_csv_custom_columns(db: Session, current_user: dict, builtin_headers: list[str], requested_org_id=None) -> tuple[list[str], Any]:
     """Return headers and a row formatter in visible definition order."""
-    index = load_spool_definitions_index(db, current_user)
+    index = load_spool_definitions_index(db, current_user, requested_org_id=requested_org_id)
     cols = index.visible_defs
     labels = Counter(d.label for d in cols)
     orgs = {d.org_id for d in cols if d.org_id is not None and labels[d.label] > 1}

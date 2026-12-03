@@ -553,18 +553,8 @@ async def prometheus_metrics(db: Session = Depends(get_db), current_user: dict =
     lines.append("# TYPE odin_queue_depth gauge")
     lines.append(f"odin_queue_depth {dict(queue._mapping)['cnt']}")
 
-    spool_data = db.execute(text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragments: tenant_clause() and alert_clause select from closed literal clauses; org and user are bound
-        """
-        SELECT COUNT(*) as total, SUM(CASE WHEN remaining_weight_g < 100 THEN 1 ELSE 0 END) as low
-        FROM spools WHERE remaining_weight_g IS NOT NULL
-    """ + tenant_clause("org_id")), params).fetchone()
-    sd = dict(spool_data._mapping)
-    lines.append("# HELP odin_spools_total Total tracked spools")
-    lines.append("# TYPE odin_spools_total gauge")
-    lines.append(f"odin_spools_total {sd['total'] or 0}")
-    lines.append("# HELP odin_spools_low Spools under 100g remaining")
-    lines.append("# TYPE odin_spools_low gauge")
-    lines.append(f"odin_spools_low {sd['low'] or 0}")
+    from modules.inventory.services import spool_metric_lines
+    lines.extend(spool_metric_lines(db, current_user, label_value))
 
     order_data = db.execute(text("SELECT status, COUNT(*) as cnt FROM orders WHERE 1=1"  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragments: tenant_clause() and alert_clause select from closed literal clauses; org and user are bound
                                  + tenant_clause("org_id") + " GROUP BY status"), params).fetchall()

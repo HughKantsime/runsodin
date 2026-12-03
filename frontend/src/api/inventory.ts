@@ -127,7 +127,37 @@ export const spoolman = {
 export interface ReorderRow { material: string; color: string; color_name?: string; sealed_rolls: number; sealed_g: number; open_g: number; total_g: number; threshold_g: number; reorder: boolean; shortfall_g: number }
 export interface ReceiveRolls { filament_id?: number; brand?: string; product_line?: string; material?: string; color_name?: string; color_hex?: string; quantity: number; initial_weight_g: number; spool_weight_g?: number; storage_location: string; sealed: boolean; vendor?: string; note?: string }
 export interface RfidRoll { spool_id: number; tray_uuid: string | null; color_name: string | null; filament_name: string; outcome: 'bound' | 'created' | 'identified' | 'merged'; printer_id: number | null; slot: number | null; found_at: string; possible_duplicate: boolean; possible_duplicate_spool_ids?: number[]; possible_opened_spool_ids?: number[]; bound_event_id?: number | null; org_write_allowed?: boolean; checked: boolean }
+function spoolParams(filters: SpoolListFilters) {
+  const params = new URLSearchParams()
+  if (filters.status) params.append('status', filters.status)
+  if (filters.printer_id) params.append('printer_id', String(filters.printer_id))
+  if (filters.org_id != null) params.append('org_id', String(filters.org_id))
+  if (filters.tag) params.append('tag', filters.tag)
+  if (filters.custom) {
+    for (const [key, value] of Object.entries(filters.custom)) {
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (item !== '') params.append(`custom.${key}`, item)
+        }
+      } else if (value !== '') {
+        params.append(`custom.${key}`, value)
+      }
+    }
+  }
+  for (const key of ['q', 'sort', 'material', 'brand', 'storage_location', 'lot_number', 'sealed', 'low_stock', 'color', 'color_distance'] as const) {
+    const value = filters[key]
+    if (value != null) {
+      for (const item of Array.isArray(value) ? value : [value]) params.append(key, item)
+    }
+  }
+  return params
+}
+
 export const spools = {
+  groups: (by: string, filters: SpoolListFilters): Promise<{ key: string | null; count: number }[]> =>
+    fetchAPI(`/spools/groups?by=${encodeURIComponent(by)}&${spoolParams(filters)}`),
+  locations: (org_id?: number): Promise<{ name: string; count: number }[]> =>
+    fetchAPI(`/spools/locations?${spoolParams({ org_id })}`),
   setSealed: (id: number, sealed: boolean): Promise<{ sealed: boolean }> =>
     fetchAPI(`/spools/${id}/seal`, { method: sealed ? 'POST' : 'DELETE' }),
   undoRfidBinding: (spoolId: number, boundEventId: number) => fetchAPI(`/spools/rfid-onboarding/${spoolId}/undo-binding`, { method: 'POST', body: JSON.stringify({ bound_event_id: boundEventId }) }),
@@ -140,28 +170,12 @@ export const spools = {
   /** Admin-only: Spoolman spools linked to more than one ODIN spool (403 for other roles). */
   linkConflicts: (): Promise<SpoolmanLinkConflict[]> => fetchAPI('/spools/spoolman-link-conflicts'),
   list: (filters: SpoolListFilters = {}): Promise<Spool[]> => {
-    const params = new URLSearchParams()
-    if (filters.status) params.append('status', filters.status)
-    if (filters.printer_id) params.append('printer_id', String(filters.printer_id))
-    if (filters.org_id != null) params.append('org_id', String(filters.org_id))
-    if (filters.tag) params.append('tag', filters.tag)
-    if (filters.custom) {
-      for (const [key, value] of Object.entries(filters.custom)) {
-        if (Array.isArray(value)) {
-          for (const item of value) {
-            if (item !== '') params.append(`custom.${key}`, item)
-          }
-        } else if (value !== '') {
-          params.append(`custom.${key}`, value)
-        }
-      }
-    }
-    return fetchAPI(`/spools?${params}`)
+    return fetchAPI(`/spools?${spoolParams(filters)}`)
   },
   purchaseEvidence: (id: number): Promise<PurchaseEvidence> => fetchAPI(`/spools/${id}/purchase-evidence`),
   get: (id: number): Promise<Spool> => fetchAPI(`/spools/${id}`),
   create: (data: SpoolCreate): Promise<Spool> => fetchAPI('/spools', { method: 'POST', body: JSON.stringify(data) }),
-  update: ({ id, ...data }: { id: number } & Record<string, unknown>): Promise<Spool> => fetchAPI(`/spools/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  update: ({ id, if_unloaded, ...data }: { id: number } & Record<string, unknown>): Promise<Spool> => fetchAPI(`/spools/${id}${if_unloaded ? "?if_unloaded=true" : ""}`, { method: 'PATCH', body: JSON.stringify(data) }),
   load: ({ id, printer_id, slot_number }: { id: number; printer_id: number; slot_number: number }): Promise<Spool> => fetchAPI(`/spools/${id}/load`, {
     method: 'POST', body: JSON.stringify({ printer_id, slot_number }),
   }),

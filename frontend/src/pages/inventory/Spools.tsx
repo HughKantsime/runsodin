@@ -12,6 +12,7 @@ import { bulkOps, config as configApi, spools as spoolsApi, filaments as filamen
 import { PageHeader, StatCard, SearchInput, TabBar, Button, EmptyState, Modal } from '../../components/ui'
 import ConfirmModal from '../../components/shared/ConfirmModal'
 import FilamentLibraryView from '../../components/inventory/FilamentLibraryView'
+import SpoolFilters, { matchingSpools, readSpoolFilters } from '../../components/inventory/SpoolFilters'
 import SpoolGrid from '../../components/inventory/SpoolGrid'
 import { CreateSpoolModal, LoadSpoolModal, UseSpoolModal, DryingModal } from '../../components/inventory/SpoolModals'
 import { purchaseAudience, type PurchasePrincipal } from '../../components/inventory/PurchaseEvidenceModal'
@@ -53,17 +54,21 @@ export default function Spools() {
   const [usingSpool, setUsingSpool] = useState(null)
   const [editingSpool, setEditingSpool] = useState(null)
   const [dryingSpool, setDryingSpool] = useState(null)
-  const [filter, _setFilter] = useState(() => searchParams.get('status') || 'active')
-  const [sortBy, _setSortBy] = useState(() => searchParams.get('sort') || 'printer')
-  const [groupByPrinter, setGroupByPrinter] = useState(true)
-  const [searchQuery, _setSearchQuery] = useState(() => searchParams.get('q') || '')
+  const filter = searchParams.get('status') || 'active'
+  const sortBy = searchParams.get('sort') || 'printer'
+  const group = searchParams.get('group') || (sortBy === 'printer' ? 'printer' : 'none')
+  const board = searchParams.get('view') === 'locations'
+  const searchQuery = searchParams.get('q') || ''
   const { data: spoolCustomDefs = [] } = useCustomFieldDefinitions('spool', { org_id: org.orgId })
 
-  const updateSearchParams = useCallback((updates: Record<string, string>) => {
+  const updateSearchParams = useCallback((updates: Record<string, string | string[]>) => {
     setSearchParams(prev => {
       const next = new URLSearchParams(prev)
       Object.entries(updates).forEach(([key, value]) => {
-        if (value && value !== '' && !(key === 'status' && value === 'active') && !(key === 'sort' && value === 'printer')) {
+        if (Array.isArray(value)) {
+          next.delete(key)
+          for (const item of value) next.append(key, item)
+        } else if (value && value !== '' && !(key === 'status' && value === 'active') && !(key === 'sort' && value === 'printer')) {
           next.set(key, value)
         } else {
           next.delete(key)
@@ -74,17 +79,14 @@ export default function Spools() {
   }, [setSearchParams])
 
   const setFilter = useCallback((value) => {
-    _setFilter(value)
     updateSearchParams({ status: value })
   }, [updateSearchParams])
 
   const setSortBy = useCallback((value) => {
-    _setSortBy(value)
     updateSearchParams({ sort: value })
   }, [updateSearchParams])
 
   const setSearchQuery = useCallback((value) => {
-    _setSearchQuery(value)
     updateSearchParams({ q: value })
   }, [updateSearchParams])
 
@@ -97,18 +99,30 @@ export default function Spools() {
   const applicable = new Set([...scopes].flatMap(scope => effectiveDefinitions(spoolCustomDefs, scope)))
   const filterDefs = scopes.size ? spoolCustomDefs.filter(d => applicable.has(d)) : spoolCustomDefs
   const { custom, controls } = useSpoolCustomFilters(filterDefs, org.orgId)
-  const { data: spools, isLoading } = useQuery(Object.keys(custom).length ? {
-    queryKey: ['spools', filter, org.orgId, custom],
-    queryFn: () => spoolsApi.list({ status: filter === 'all' ? undefined : filter, org_id: org.orgId, custom })
-  } : {
-    queryKey: ['spools', filter, org.orgId],
-    queryFn: () => spoolsApi.list({ status: filter === 'all' ? undefined : filter, org_id: org.orgId })
+  const remote = (allSpools?.length || 0) > 500
+  const sort = { name: 'brand:asc,name:asc', material: 'material:asc', remaining: 'percent_remaining:asc', printer: 'id:asc' }[sortBy]
+  const browse = readSpoolFilters(searchParams)
+  const base = { status: filter === 'all' ? undefined : filter, org_id: org.orgId, ...(Object.keys(custom).length ? { custom } : {}) }
+  const filters = { ...base, ...browse, q: searchQuery, sort }
+  const { data: listed, isLoading } = useQuery({
+    queryKey: ['spools', filter, org.orgId, ...(Object.keys(custom).length ? [custom] : []), ...(remote ? [filters] : [])],
+    queryFn: () => spoolsApi.list(remote ? filters : base),
   })
-
+  const { data: summary } = useQuery({
+    queryKey: ['spools', 'groups', group, filters],
+    queryFn: () => spoolsApi.groups(group, filters),
+    enabled: !board && ['brand', 'material', 'storage_location'].includes(group),
+  })
+  const { data: locations } = useQuery({
+    queryKey: ['spools', 'locations', org.orgId],
+    queryFn: () => spoolsApi.locations(org.orgId), enabled: board,
+  })
   const { data: filaments } = useQuery({
     queryKey: ['filaments'],
     queryFn: filamentApi.list
   })
+
+  const spools = remote ? listed : listed && matchingSpools(listed, filters, filaments || [])
 
   const { data: printers } = useQuery({
     queryKey: ['printers'],
@@ -306,7 +320,7 @@ export default function Spools() {
           {/* Low warning */}
           {lowSpools.length > 0 && (
             <button
-              onClick={() => { setFilter('active'); setSortBy('remaining') }}
+              onClick={() => updateSearchParams({ status: 'active', sort: 'remaining' })}
               className="mb-4 md:mb-6 p-3 md:p-4 bg-yellow-500/10 border border-yellow-500/30 rounded-md flex items-center gap-3 w-full text-left hover:bg-yellow-500/20 transition-colors"
             >
               <AlertTriangle className="text-yellow-500 shrink-0" size={20} />
@@ -325,6 +339,7 @@ export default function Spools() {
             />
           </div>
 
+          <SpoolFilters spools={allSpools || []} params={searchParams} set={(k, v) => updateSearchParams(k === 'color' && !v ? { color: '', color_distance: '' } : { [k]: v })} />
           <SpoolCustomFieldFilters {...controls} />
 
           {/* Filter tabs + Sort controls */}
@@ -340,7 +355,7 @@ export default function Spools() {
               onChange={setFilter}
             />
 
-            <div className="flex gap-3 items-center sm:ml-auto">
+            <div className="flex flex-wrap gap-3 items-center sm:ml-auto">
               <span className="text-xs md:text-sm text-[var(--brand-text-muted)]">Sort:</span>
               <select aria-label="Sort spools"
                 value={sortBy}
@@ -352,16 +367,12 @@ export default function Spools() {
                 <option value="remaining">Remaining %</option>
                 <option value="material">Material</option>
               </select>
-              <label className="flex items-center gap-1.5 md:gap-2 text-xs md:text-sm text-[var(--brand-text-muted)]">
-                <input
-                  type="checkbox"
-                  checked={groupByPrinter}
-                  onChange={(e) => setGroupByPrinter(e.target.checked)}
-                  className="rounded-md bg-[var(--brand-input-bg)] border-[var(--brand-card-border)]"
-                />
-                <span className="hidden sm:inline">Group by printer</span>
-                <span className="sm:hidden">Group</span>
-              </label>
+              <label className="text-sm">Group by <select value={group} onChange={e => updateSearchParams({ group: e.target.value, view: '' })}>
+                <option value="printer">Printer</option><option value="material">Material</option>
+                <option value="brand">Brand</option><option value="storage_location">Location</option>
+                <option value="none">None</option>
+              </select></label>
+              <Button variant="secondary" aria-pressed={board} onClick={() => updateSearchParams({ view: board ? '' : 'locations' })}>By location</Button>
             </div>
           </div>
 
@@ -400,9 +411,19 @@ export default function Spools() {
             <SpoolGrid
               spools={spools}
               printers={printers}
-              sortBy={sortBy}
-              groupByPrinter={groupByPrinter}
-              searchQuery={searchQuery}
+              sortBy={remote && sortBy !== 'printer' ? '' : sortBy}
+              groupByPrinter={group === 'printer'}
+              group={group}
+              summary={summary}
+              board={board}
+              locations={locations?.map(location => location.name) || []}
+              onMove={async (id, storage_location) => {
+                try {
+                  await spoolsApi.update({ id, storage_location, if_unloaded: true })
+                  queryClient.invalidateQueries({ queryKey: ['spools'] })
+                } catch (error) { toast.error(error.message || 'Could not move spool') }
+              }}
+              searchQuery=""
               selectedSpools={selectedSpools}
               onToggleSelect={toggleSpoolSelect}
               onLoad={setLoadingSpool}

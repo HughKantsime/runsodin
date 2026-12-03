@@ -570,10 +570,8 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
                         db.flush()
                         library_entry = new_lib
 
-                from core.filament_ledger import create_rfid_spool
-                from core.print_attempts import sqlalchemy_runner
                 try:
-                    new_id = create_rfid_spool(sqlalchemy_runner(db),
+                    new_id = rfid.create_session_spool(db,
                         filament_id=library_entry.id, qr_code=f"SPL-{uuid.uuid4().hex[:8].upper()}",
                         tag=tray["tag_uid"], tray_uuid=tray["tray_uuid"],
                         color_name=rfid.color_name(tray), color_hex=color_hex, org_id=printer.org_id)

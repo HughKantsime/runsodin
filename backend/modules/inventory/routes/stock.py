@@ -58,6 +58,8 @@ def _set_spool_seal(db, user, spool_id, sealed, *, commit=True):
             flag.value = True
         else:
             db.delete(flag)
+        from modules.inventory.change_events import stage
+        stage(db, "spool", spool_id, spool.org_id, "updated", ["sealed"])
         action = 'inventory.spool_sealed' if sealed else 'inventory.spool_unsealed'
         log_audit(db, action, 'spool', spool_id)
     if commit:

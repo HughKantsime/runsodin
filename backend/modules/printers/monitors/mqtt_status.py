@@ -592,7 +592,8 @@ def handle_status(self, status, generation, runtime):
                         try:
                             from modules.printers.monitors.ams_inventory import sync_ams_inventory
                             from core.spool_weight_changes import notify_after_spool_commit
-                            with notify_after_spool_commit():
+                            from core.inventory_events import monitor_inventory_commit
+                            with monitor_inventory_commit(), notify_after_spool_commit():
                                 if identity:
                                     sync_ams_inventory(conn, self.printer_id, pending_ams, h3c=True)
                                 else:
