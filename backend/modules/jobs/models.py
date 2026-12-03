@@ -125,6 +125,8 @@ class Job(Base):
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
+    not_before = Column(DateTime, nullable=True)
+
     # Relationships (string-based to avoid cross-module import)
     model = relationship("Model", back_populates="jobs")
     printer = relationship("Printer", back_populates="jobs")

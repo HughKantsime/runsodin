@@ -41,7 +41,7 @@ def _lock(conn,table,identifier,column):
 
 def admit(engine, **inputs):
     """Confirm current authority and durably enter the adapter exactly once."""
-    frozen = deploy_window_refusal(inputs.get('job'))
+    frozen = deploy_window_refusal(inputs.get('job')) or not_before_refusal(inputs.get('job'))
     if frozen:
         return frozen
     return _check_attempt(engine, already_admitted=False, **inputs)
@@ -58,6 +58,20 @@ def deploy_window_refusal(job):
         _notify_start_outcome(job, 'gate_refused',
             gate_refusal=GateRefusal('deploy_window', deploy_freeze.MESSAGE), message=deploy_freeze.MESSAGE)
     return Admission(False, 'deploy_window')
+
+
+def not_before_refusal(job):
+    from modules.jobs.services import not_before
+    if job and not_before.blocks(job.get('not_before')):
+        return _record_not_before(job, not_before.message(job['not_before']))
+    return None
+
+
+def _record_not_before(job, message):
+    from modules.printers.dispatch import _notify_start_outcome
+    from modules.printers.dispatch_ams_gate import GateRefusal
+    _notify_start_outcome(job, 'gate_refused', gate_refusal=GateRefusal('not_before', message), message=message)
+    return Admission(False, 'not_before: ' + message)
 
 
 def recheck_admitted(engine, **inputs):
@@ -138,6 +152,11 @@ def _check_attempt(engine,*,token,job,creds,key,payload_sha256,transport_filenam
             if controlled:
                 raise _Refused(controlled)
             current_job=dispatch._load_job(job['id'],connection=conn)
+            from modules.jobs.services import not_before
+            if current_job and not_before.blocks(current_job.get('not_before')):
+                from sqlalchemy.orm import Session
+                with Session(bind=conn) as db:
+                    raise _Refused('not_before: ' + not_before.message(current_job['not_before'], db))
             current_creds=dispatch._get_printer_info(job['printer_id'],connection=conn)
             from modules.printers.printer_models import identified_h3c
             # An admitted H3C can reconcile after revocation. A rack discovered
@@ -245,6 +264,8 @@ def _check_attempt(engine,*,token,job,creds,key,payload_sha256,transport_filenam
                     broker_connection=broker_connection,power_accepted=power_accepted)
         return Admission(True,'Admitted dispatch authority rechecked' if already_admitted else 'Dispatch admitted')
     except _Refused as exc:
+        if str(exc).startswith('not_before: '):
+            return _record_not_before(job, str(exc).removeprefix('not_before: '))
         if str(exc).startswith('controlled_part_'):
             from sqlalchemy.orm import Session
             from core.audit import audit_download

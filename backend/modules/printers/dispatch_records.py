@@ -3,7 +3,10 @@ import json
 import logging
 from contextlib import nullcontext
 from typing import Optional
+from modules.printers.dispatch_loading import _get_next_scheduled_job, _load_job  # compatibility exports
+
 log = logging.getLogger("odin.dispatch")
+
 
 def _get_printer_info(printer_id: int, *, connection=None) -> Optional[dict]:
     """Load printer credentials and api_type from DB.
@@ -146,100 +149,3 @@ def _get_printer_info(printer_id: int, *, connection=None) -> Optional[dict]:
                 info["api_key"] = api_key_raw
 
     return info
-
-
-# ──────────────────────────────────────────────
-# Job lookup
-# ──────────────────────────────────────────────
-
-def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False) -> Optional[dict]:
-    """Find the next SCHEDULED job for this printer that has a stored file on disk."""
-    from core.base import DEFAULT_JOB_PRIORITY
-    from core.db import engine
-    from sqlalchemy import text
-    from core.dispatch_payload_selection import SELECTED_PRINT_FILE_JOIN_SQL
-
-    try:
-        with engine.connect() as conn:
-            rows = conn.execute(
-                text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragment: the SELECTED_PRINT_FILE_JOIN_SQL module constant; values are bound
-                    f"""
-                SELECT j.id, j.item_name, j.printer_id, j.priority, j.queue_position, j.created_at,
-                       s.id AS education_submission_id, pf.stored_path, pf.original_filename
-                FROM jobs j
-                LEFT JOIN education_submissions s ON s.job_id=j.id
-                JOIN models m ON j.model_id=m.id
-                JOIN print_files pf ON {SELECTED_PRINT_FILE_JOIN_SQL}
-                WHERE j.printer_id = :pid
-                  AND j.status = 'scheduled'
-                  AND pf.stored_path IS NOT NULL
-                  AND pf.stored_path != ''
-                ORDER BY COALESCE(j.priority, :default_priority) ASC, (j.queue_position IS NULL) ASC, j.queue_position ASC,
-                         j.created_at ASC, j.id ASC
-                """),
-                {"pid": printer_id, "default_priority": DEFAULT_JOB_PRIORITY},
-            ).fetchall()
-            from modules.jobs.services import education_order, ordered_waiting
-            from core.controlled_parts import dispatch_refusal
-            candidates = [dict(row._mapping) for row in rows if not dispatch_refusal(conn, row.id, printer_id)]
-            candidates = education_order(candidates,
-                {row['id'] for row in candidates if row['education_submission_id'] is not None},
-                lambda row, key: row[key])
-            waiting = ordered_waiting(conn, printer_id)
-            head = waiting[0]['id'] if waiting and not waiting[0]['hold'] else None
-            # A blocked/pending head stalls Education only; generic candidates remain.
-            return next((row for row in candidates
-                if row['education_submission_id'] is None or (not generic_only and row['id'] == head)), None)
-    except Exception as e:
-        log.error(f"[dispatch] Job lookup failed for printer {printer_id}: {e}")
-        return None
-
-
-def _load_job(job_id: int, *, connection=None) -> Optional[dict]:
-    """Load a specific job's dispatch info from the DB."""
-    from core.db import engine
-    from sqlalchemy import text
-    from core.dispatch_payload_selection import SELECTED_PRINT_FILE_JOIN_SQL
-
-    try:
-        with (nullcontext(connection) if connection is not None else engine.connect()) as conn:
-            row = conn.execute(
-                text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragment: the SELECTED_PRINT_FILE_JOIN_SQL module constant; values are bound
-                    f"""
-                SELECT j.id, j.model_id, j.item_name, j.status, j.printer_id, j.hold, j.order_item_id,
-                       j.charged_to_user_id, j.charged_to_org_id, j.submitted_by,
-                       j.print_file_id, j.payload_sha256, j.plate_index, j.ams_mapping,
-                       pf.id AS resolved_print_file_id, pf.org_id AS print_file_org_id,
-                       m.org_id AS model_org_id, m.print_file_id AS model_print_file_id, pf.filaments_json,
-                       pf.stored_path, pf.original_filename, pf.file_hash,
-                       pf.bed_x_mm, pf.bed_y_mm, pf.compatible_api_types,
-                       pf.compatibility_facts_json,
-                       s.id AS education_submission_id,
-                       s.org_id AS education_org_id,
-                       s.cost_center_id AS education_cost_center_id,
-                       s.status AS education_status,
-                       s.lifecycle_revision AS education_lifecycle_revision,
-                       s.approved_printer_id AS education_approved_printer_id
-                FROM jobs j
-                LEFT JOIN education_submissions s ON s.job_id = j.id
-                JOIN models m ON j.model_id = m.id
-                JOIN print_files pf ON {SELECTED_PRINT_FILE_JOIN_SQL}
-                WHERE j.id = :jid
-                """),
-                {"jid": job_id},
-            ).fetchone()
-            if row:
-                from core.print_file_binding import target_printer
-                job = dict(row._mapping)
-                job["upload_target_printer_id"] = target_printer(conn, job["resolved_print_file_id"])
-                return job
-        return None
-    except Exception as e:
-        log.error("[dispatch] Job configuration could not be loaded")
-        return None
-
-
-# ──────────────────────────────────────────────
-# Protocol-specific dispatch handlers
-# ──────────────────────────────────────────────
-

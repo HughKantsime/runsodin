@@ -36,6 +36,7 @@ export interface Job {
   notes: string | null;
   hold: boolean | null;
   due_date: string | null;
+  not_before?: string | null;
   required_tags: string[];
   target_type: string | null;
   target_filter: string | null;
@@ -65,7 +66,7 @@ export interface Job {
   /** Why a queued job is not printing; computed by the server on GET /jobs and GET /jobs/{id}. */
   waiting_reason?: {
     code: 'awaiting_approval' | 'on_hold' | 'needs_filament_mapping' | 'printer_offline' | 'printer_busy'
-      | 'quiet_hours' | 'no_printer_can_run_it' | 'dispatch_refused' | (string & {});
+      | 'quiet_hours' | 'scheduled_later' | 'no_printer_can_run_it' | 'dispatch_refused' | (string & {});
     detail?: string | null;
     until?: string | null;
     /** Present only when the caller may open the printer. */
@@ -96,7 +97,9 @@ export interface JobCreate {
   filament_type?: FilamentType;
   notes?: string;
   hold?: boolean;
-  due_date?: string;
+  due_date?: string | null;
+  not_before?: string | null;
+  hold_start_until_due?: boolean;
   required_tags?: string[];
   target_type?: string;
   target_filter?: string;
@@ -124,7 +127,9 @@ export interface JobUpdate {
   notes?: string;
   hold?: boolean;
   is_locked?: boolean;
-  due_date?: string;
+  due_date?: string | null;
+  not_before?: string | null;
+  hold_start_until_due?: boolean;
   /** The only field that changes a pin: a printer id pins, null clears a specific pin. */
   pinned_printer_id?: number | null;
 }

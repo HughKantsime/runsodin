@@ -14,7 +14,7 @@ import toast from 'react-hot-toast'
 import { runBulkUpdate } from '../../utils/bulkUpdate'
 import ConfirmModal from '../../components/shared/ConfirmModal'
 import { getPlugState, plugPowerOn, plugPowerOff, updatePlugConfig, removePlugConfig } from '../../api'
-import { printers, filaments, bulkOps, spools as spoolsApi } from '../../api'
+import { config, printers, filaments, bulkOps, spools as spoolsApi } from '../../api'
 import { canDo, getCurrentUser } from '../../permissions'
 import { canControlPlug } from '../../utils/plugControl'
 import { useLicense } from '../../LicenseContext'
@@ -104,6 +104,7 @@ export default function Printers() {
   const { data: printersData, isLoading, isError, error, refetch } = useQuery({ queryKey: ['printers', org.orgId], queryFn: () => printers.list(false, '', org.orgId) })
   const lic = useLicense()
   const atLimit = lic.atPrinterLimit(printersData?.length || 0)
+  const { data: farm } = useQuery({ queryKey: ['config'], queryFn: () => config.get(), enabled: showModal, staleTime: 30000 })
   const { data: filamentsData } = useQuery({ queryKey: ['filaments-combined'], queryFn: () => filaments.combined() })
   const { data: spoolsData } = useQuery({ queryKey: ['spools'], queryFn: () => spoolsApi.list({ status: 'active' }) })
 
@@ -433,7 +434,7 @@ export default function Printers() {
         </DensityCards>
         </>
       )}
-      <PrinterModal isOpen={showModal} onClose={handleCloseModal} onSubmit={handleSubmit} printer={editingPrinter} />
+      <PrinterModal defaultBedClear={farm?.attended_hours?.bed_clear_minutes} isOpen={showModal} onClose={handleCloseModal} onSubmit={handleSubmit} printer={editingPrinter} />
       {cameraTarget && <CameraModal printer={cameraTarget} onClose={() => setCameraTarget(null)} />}
       {showScanner && (
         <QRScannerModal

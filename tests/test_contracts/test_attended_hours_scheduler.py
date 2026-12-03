@@ -166,16 +166,17 @@ def test_scheduler_preserves_pinned_plan(review_db, monkeypatch, enabled, auto_d
 # ---------------- Attended-hours scheduler planning ----------------
 
 @pytest.mark.parametrize(
-    "bed_clear_minutes, expected_start",
+    "bed_clear_minutes, override, expected_start",
     [
-        (0, datetime(2026, 10, 12, 5, 0, tzinfo=timezone.utc)),
-        (5, datetime(2026, 10, 12, 5, 15, tzinfo=timezone.utc)),
-        (15, datetime(2026, 10, 12, 5, 15, tzinfo=timezone.utc)),
-        (30, datetime(2026, 10, 12, 5, 30, tzinfo=timezone.utc)),
+        (0, None, datetime(2026, 10, 12, 5, 0, tzinfo=timezone.utc)),
+        (5, None, datetime(2026, 10, 12, 5, 15, tzinfo=timezone.utc)),
+        (15, None, datetime(2026, 10, 12, 5, 15, tzinfo=timezone.utc)),
+        (30, None, datetime(2026, 10, 12, 5, 30, tzinfo=timezone.utc)),
+        (30, 0, datetime(2026, 10, 12, 5, 0, tzinfo=timezone.utc)),
     ],
 )
 def test_job_ending_at_0310_frees_printer_at_0500_plus_clear_time(
-    review_db, monkeypatch, bed_clear_minutes, expected_start  # noqa: F811
+    review_db, monkeypatch, bed_clear_minutes, override, expected_start  # noqa: F811
 ):
     from modules.jobs.scheduler import Scheduler, SchedulerConfig, needs_person_between_jobs
 
@@ -185,6 +186,8 @@ def test_job_ending_at_0310_frees_printer_at_0500_plus_clear_time(
     _setup_fixed_fleet(review_db, monkeypatch, start)
     review_db.execute(text("UPDATE printers SET is_active=CASE WHEN id=9 THEN 1 ELSE 0 END"))
     review_db.commit()
+
+    review_db.execute(text("UPDATE printers SET bed_clear_minutes=:minutes WHERE id=9"), {"minutes": override})
 
     # Locked printing job on printer 9 ending at 03:10 UTC (nobody there until 05:00)
     _add_job(
@@ -852,3 +855,27 @@ def test_fresh_idle_transition_consumes_existing_marker_after_dispatch(review_db
     mqtt_printer.PrinterMonitor._try_dispatch(SimpleNamespace(printer_id=9, name="test"))
     quiet_dispatch.retry_quiet_dispatches()
     assert dispatched == [999]
+
+
+@pytest.mark.parametrize("override,second_start", [(None, (7, 45)), (0, (7, 15)), (60, (8, 15))])
+def test_not_before_rounding_and_clear_override(review_db, monkeypatch, override, second_start):
+    from modules.jobs.scheduler import Scheduler, SchedulerConfig
+
+    _setup_fixed_fleet(review_db, monkeypatch)
+    review_db.execute(text("UPDATE printers SET is_active=(id=9), bed_clear_minutes=:clear"),
+                      {"clear": override})
+    for index in range(3):
+        _add_job(review_db, 981 + index, colors="red", priority=index + 1)
+    review_db.execute(text("UPDATE jobs SET not_before='2026-10-12 06:06:00' WHERE id=981"))
+    review_db.execute(text("UPDATE jobs SET not_before='2026-10-15 00:00:00' WHERE id=983"))
+    review_db.commit()
+    config = default_attended_hours()
+    config.update(enabled=True, bed_clear_minutes=30)
+    config["weekly"]["mon"] = [["06:00", "18:00"]]
+    scheduler = Scheduler(SchedulerConfig.from_time_strings("00:00", "00:00", horizon_days=1, attended_hours=config))
+    result = scheduler.run(review_db, start_date=BASELINE_START)
+    assert (result.scheduled_count, result.skipped_count) == (2, 1)
+    first, second, beyond = review_db.scalars(text("SELECT scheduled_start FROM jobs WHERE id BETWEEN 981 AND 983 ORDER BY id")).all()
+    assert _as_utc(first) == BASELINE_START.replace(minute=15)
+    assert _as_utc(second) == BASELINE_START.replace(hour=second_start[0], minute=second_start[1])
+    assert beyond is None

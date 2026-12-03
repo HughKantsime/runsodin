@@ -8,7 +8,7 @@ from tests.test_contracts.test_license_user_limits import signed_license
 import pytest
 
 
-@pytest.mark.parametrize('mode,expected', [('own',200),('foreign',403),('foreign_org',404),('pending',403),('unknown_field',403),('printer',403),('null_name',422),('null_quantity',422),('changed_state',409),('claimed',409),('api_read',403),('api_write',200),('correct_and_resubmit',200),('resubmit_read',403),('resubmit_write',200)])
+@pytest.mark.parametrize('mode,expected', [('own',200),('foreign',403),('foreign_org',404),('pending',403),('unknown_field',403),('printer',403),('not_before',403),('finish_hold',403),('null_name',422),('null_quantity',422),('changed_state',409),('claimed',409),('api_read',403),('api_write',200),('correct_and_resubmit',200),('resubmit_read',403),('resubmit_write',200)])
 def test_original_submitter_can_correct_own_rejected_job(review_db, signed_license, monkeypatch, mode, expected):
     from core import auth
     from core.db import get_db
@@ -56,6 +56,8 @@ def test_original_submitter_can_correct_own_rejected_job(review_db, signed_licen
         headers = {'X-API-Key':raw}
     body = {'notes':'Corrected before resubmitting'}
     if mode == 'unknown_field': body['invented_privileged_field'] = True
+    if mode == 'not_before': body['not_before'] = None
+    if mode == 'finish_hold': body.update(hold_start_until_due=True, due_date='2026-01-01')
     if mode == 'printer': body['printer_id'] = 1
     if mode == 'null_name': body['item_name'] = None
     if mode == 'null_quantity': body['quantity'] = None

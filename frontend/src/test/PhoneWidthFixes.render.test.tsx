@@ -7,6 +7,8 @@ import { MemoryRouter } from 'react-router-dom'
 import { chromium, type Browser } from '@playwright/test'
 import postcss from 'postcss'
 import tailwind from '@tailwindcss/postcss'
+import { CreateJobModal, EditJobModal } from '../components/jobs/JobModals'
+import PrinterModal from '../components/printers/PrinterModal'
 import LabelDesigner from '../pages/inventory/LabelDesigner'
 import { labelDesigns } from '../api/labelDesigns'
 import CataloguePicker from '../components/inventory/CataloguePicker'
@@ -59,6 +61,33 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(['classic', 'foundry'])('%s: job timing and printer bed-clear fields fit at 390px', async family => {
+    const client = new QueryClient()
+    client.setQueryData(['config'], { farm_timezone_effective: { zone: 'America/New_York' } })
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      for (const dialog of [
+        <CreateJobModal isOpen onClose={noop} onSubmit={noop} />,
+        <EditJobModal isOpen job={{ id: 3, item_name: 'Part', not_before: '2026-12-03T17:00:00' }} onClose={noop} onSubmit={noop} />,
+        <PrinterModal isOpen defaultBedClear={5} onClose={noop} onSubmit={noop} />,
+      ]) {
+        const view = mount(dialog, client)
+        const mode = screen.queryByLabelText('Start preference')
+        if (mode) fireEvent.change(mode, { target: { value: 'finish' } })
+        await page.setContent(`<!doctype html><html data-theme-family="${family}"><head><meta name="viewport" content="width=device-width"><style>${css}</style></head><body>${document.body.innerHTML}</body></html>`)
+        const controls = mode ? [page.getByLabel('Start preference'), page.getByLabel(/^Finish by/), page.locator('label').filter({ hasText: 'Hold the start so it finishes then' })] : [page.getByLabel('Bed-clear time (minutes)')]
+        for (const control of controls) {
+          const box = await control.boundingBox()
+          expect(box!.height).toBeGreaterThanOrEqual(44)
+          expect(box!.x).toBeGreaterThanOrEqual(0)
+          expect(box!.x + box!.width).toBeLessThanOrEqual(390)
+        }
+        expect(await page.locator('form').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+        view.unmount()
+      }
+    } finally { await page.close() }
+  })
 
   it('fits the label designer, preview and exact inputs at phone width with drag handles hidden', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })

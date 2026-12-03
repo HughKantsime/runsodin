@@ -173,8 +173,9 @@ def _is_quiet_hours_now(now=None, *, printer_id=None) -> bool:
     return quiet
 
 
-def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False) -> Optional[dict]:
-    """Find the next SCHEDULED job for this printer that has a stored file on disk."""
+def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, deferred: bool = False, now=None) -> Optional[dict]:
+    """Find the next scheduled job for this printer with a recorded file path."""
+    from modules.jobs.services import not_before
     from core.base import DEFAULT_JOB_PRIORITY
     from core.db import engine
     from sqlalchemy import text
@@ -182,10 +183,16 @@ def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False) -> O
 
     try:
         with engine.connect() as conn:
+            if deferred:
+                from core.printer_maintenance import hold_reason
+                if hold_reason(conn, printer_id):
+                    return None
+            now = now or not_before.now_utc()
+            cutoff = not_before.sql_cutoff(now, conn.dialect.name)
             rows = conn.execute(
                 text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragment: the SELECTED_PRINT_FILE_JOIN_SQL module constant; values are bound
                     f"""
-                SELECT j.id, j.item_name, j.printer_id, j.priority, j.queue_position, j.created_at,
+                SELECT j.not_before, j.id, j.item_name, j.printer_id, j.priority, j.queue_position, j.created_at,
                        s.id AS education_submission_id, pf.stored_path, pf.original_filename
                 FROM jobs j
                 LEFT JOIN education_submissions s ON s.job_id=j.id
@@ -193,16 +200,26 @@ def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False) -> O
                 JOIN print_files pf ON {SELECTED_PRINT_FILE_JOIN_SQL}
                 WHERE j.printer_id = :pid
                   AND j.status = 'scheduled'
+                  AND ((NOT :deferred AND (j.not_before IS NULL OR j.not_before <= :now))
+                       OR (:deferred AND j.not_before > :now AND j.hold IS NOT TRUE
+                           AND EXISTS (SELECT 1 FROM printers p WHERE p.id=j.printer_id AND p.is_active IS TRUE)
+                           AND NOT EXISTS (SELECT 1 FROM printer_dispatch_claims c WHERE c.printer_id=j.printer_id)
+                           AND NOT EXISTS (SELECT 1 FROM jobs busy WHERE busy.printer_id=j.printer_id
+                                           AND busy.status IN ('printing', 'paused'))))
                   AND pf.stored_path IS NOT NULL
                   AND pf.stored_path != ''
                 ORDER BY COALESCE(j.priority, :default_priority) ASC, (j.queue_position IS NULL) ASC, j.queue_position ASC,
                          j.created_at ASC, j.id ASC
                 """),
-                {"pid": printer_id, "default_priority": DEFAULT_JOB_PRIORITY},
+                {"pid": printer_id, "default_priority": DEFAULT_JOB_PRIORITY, "deferred": deferred, "now": cutoff},
             ).fetchall()
             from modules.jobs.services import education_order, ordered_waiting
             from core.controlled_parts import dispatch_refusal
-            candidates = [dict(row._mapping) for row in rows if not dispatch_refusal(conn, row.id, printer_id)]
+            candidates = [
+                dict(row._mapping) for row in rows
+                if not_before.blocks(row.not_before, now) == deferred
+                and not dispatch_refusal(conn, row.id, printer_id)
+            ]
             candidates = education_order(candidates,
                 {row['id'] for row in candidates if row['education_submission_id'] is not None},
                 lambda row, key: row[key])
@@ -228,7 +245,7 @@ def _load_job(job_id: int, *, connection=None) -> Optional[dict]:
             row = conn.execute(
                 text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragment: the SELECTED_PRINT_FILE_JOIN_SQL module constant; values are bound
                     f"""
-                SELECT j.id, j.model_id, j.item_name, j.status, j.printer_id, j.hold, j.order_item_id,
+                SELECT j.id, j.model_id, j.item_name, j.not_before, j.status, j.printer_id, j.hold, j.order_item_id,
                        j.charged_to_user_id, j.charged_to_org_id, j.submitted_by,
                        j.print_file_id, j.payload_sha256, j.plate_index, j.ams_mapping,
                        pf.id AS resolved_print_file_id, pf.org_id AS print_file_org_id,

@@ -441,7 +441,7 @@ def _notify_start_outcome(job: dict, reason: str, *, gate_refusal=None, message=
         code = str(gate_refusal.code).upper()
         try:enqueue(event(job['id'], 'gate_refused', printer_id=job.get('printer_id'), code=code, detail={'gate': code[:64]}))
         except Exception:pass
-        if gate_refusal.code == 'deploy_window':
+        if gate_refusal.code in ('deploy_window', 'not_before'):
             return
     creator = job.get("charged_to_user_id") or job.get("submitted_by")
     if creator is None:
@@ -753,7 +753,7 @@ def attempt_dispatch(printer_id: int):
     """Try to dispatch the next scheduled job to this printer.
 
     Called automatically when the printer transitions to idle after a print.
-    No-ops unless AUTO_DISPATCH=true in environment. Returns False if quiet hours defer the attempt.
+    No-ops unless AUTO_DISPATCH=true. Returns False while waiting for quiet hours or a scheduled start.
     """
     from core.scheduler_settings import auto_dispatch_enabled
     if not auto_dispatch_enabled():
@@ -764,8 +764,14 @@ def attempt_dispatch(printer_id: int):
     if automatic_dispatch_unsupported_reason(_get_printer_info(printer_id)):
         return
 
+    from modules.jobs.services import not_before
+    cutoff = not_before.now_utc()
     job = _get_next_scheduled_job(printer_id)
     if not job:
+        if _get_next_scheduled_job(printer_id, deferred=True, now=cutoff):
+            from modules.printers.quiet_dispatch import save_marker
+            save_marker(printer_id)
+            return False
         log.info(f"[dispatch] No queued jobs with stored files for printer {printer_id}")
         return
 

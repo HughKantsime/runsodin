@@ -2,6 +2,7 @@
   "scope": "Owned real-router responses after real monitor ingestion of captured Bambu A1/H2D MQTT frames and protocol-accurate Moonraker/PrusaLink/SDCP payloads. Timestamps normalized: last_seen = 2026-10-14 12:00:00 UTC (just reported), others whole minutes before it.",
   "printers": [
     {
+      "bed_clear_minutes": null,
       "name": "Cert Bambu",
       "model": "A1",
       "slot_count": 4,
@@ -321,6 +322,7 @@
       "support_source": "Bambu Lab LAN-mode MQTT and FTPS. Skipping objects was verified on a P2S. Other supported controls were verified on real hardware."
     },
     {
+      "bed_clear_minutes": null,
       "name": "Cert Voron",
       "model": "Voron 2.4",
       "slot_count": 1,
@@ -406,6 +408,7 @@
       "support_source": "Moonraker REST API; verified on real hardware"
     },
     {
+      "bed_clear_minutes": null,
       "name": "Cert MK4",
       "model": "MK4",
       "slot_count": 1,
@@ -489,6 +492,7 @@
       "support_source": "PrusaLink REST API; verified on real hardware"
     },
     {
+      "bed_clear_minutes": null,
       "name": "Cert Centauri",
       "model": "Centauri Carbon",
       "slot_count": 1,

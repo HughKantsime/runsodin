@@ -84,6 +84,7 @@ export interface FilamentSlotUpdate {
 
 export type PrintControlAction = 'pause' | 'resume' | 'stop'
 export interface Printer {
+  bed_clear_minutes?: number | null;
   telemetry_at?: string | null;
   mc_percent?: number | null;
   mc_remaining_time?: number | null;
@@ -157,6 +158,7 @@ export interface Printer {
 }
 
 export interface PrinterCreate {
+  bed_clear_minutes?: number | null;
   name: string;
   model?: string;
   slot_count?: number;
@@ -178,6 +180,7 @@ export interface PrinterCreate {
 }
 
 export interface PrinterUpdate {
+  bed_clear_minutes?: number | null;
   name?: string;
   model?: string;
   slot_count?: number;

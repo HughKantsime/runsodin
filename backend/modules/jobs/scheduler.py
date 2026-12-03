@@ -226,14 +226,14 @@ class Scheduler(SchedulerPlanning):
     def _attended_enabled(self) -> bool:
         return bool(self.config.attended_hours and self.config.attended_hours.get("enabled"))
 
-    def _printer_ready_slot(self, end_time: datetime, start_date: datetime, total_slots: int) -> int:
+    def _printer_ready_slot(self, end_time: datetime, start_date: datetime, total_slots: int, bed_clear_minutes=None) -> int:
         """Slot index when a printer is free for the next job after a print ends at ``end_time``."""
         from core.attended_hours import printer_ready_at
 
         ready_dt = printer_ready_at(
             end_time,
             self.config.attended_hours,
-            self.config.attended_timezone,
+            self.config.attended_timezone, bed_clear_minutes=bed_clear_minutes,
         )
         if ready_dt is None:
             return total_slots
@@ -292,6 +292,7 @@ class Scheduler(SchedulerPlanning):
         must_start_attended: bool = False,
         attended_mask: Optional[List[bool]] = None,
         setup_slots: int = 0,
+        bed_clear_minutes: Optional[int] = None,
     ) -> Optional[int]:
         """Find the first available slot for a job on a specific printer."""
         def slot_is_attended(slot: int) -> bool:
@@ -321,7 +322,7 @@ class Scheduler(SchedulerPlanning):
                 continue
             if must_start_attended:
                 end_time = self._slot_to_time(end_slot, start_date)
-                ready_slot = min(total_slots, self._printer_ready_slot(end_time, start_date, total_slots))
+                ready_slot = min(total_slots, self._printer_ready_slot(end_time, start_date, total_slots, bed_clear_minutes))
                 if any((printer_id, s) in usage_map for s in range(end_slot, ready_slot)):
                     continue
             return start_slot
@@ -559,6 +560,8 @@ class Scheduler(SchedulerPlanning):
                 usage_map=usage_map,
                 start_date=start_date,
                 total_slots=total_slots,
+                search_start=max(0, self._time_to_slot_ceil(job.not_before, start_date)) if job.not_before else 0,
+                bed_clear_minutes=state.printer.bed_clear_minutes,
                 setup_slots=setup_slots,
                 must_start_attended=self._attended_enabled() and needs_person_between_jobs(state.printer),
                 attended_mask=attended_mask,
@@ -653,7 +656,7 @@ class Scheduler(SchedulerPlanning):
             and start_date is not None
             and total_slots is not None
         ):
-            ready_slot = self._printer_ready_slot(fit["end_time"], start_date, total_slots)
+            ready_slot = self._printer_ready_slot(fit["end_time"], start_date, total_slots, state.printer.bed_clear_minutes)
             for s in range(max(0, fit["end_slot"]), min(total_slots, ready_slot)):
                 usage_map.setdefault((printer_id, s), "CLEAR")
             state.last_end_slot = max(state.last_end_slot, ready_slot)

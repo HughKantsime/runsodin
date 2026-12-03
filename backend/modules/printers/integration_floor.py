@@ -64,6 +64,7 @@ REFUSAL_WORDS = {
     "NOZZLE_MISMATCH": "Installed nozzle does not match the file",
     "SOURCE_MAPPING_UNVERIFIED": "Filament mapping could not be verified",
     "UNSUPPORTED_PRINTER": "Printer is not supported for this dispatch",
+    "NOT_BEFORE": "The job was set to start later",
     "DEPLOY_WINDOW": "Dispatch is paused during a deployment window",
     "FILAMENT_SHORT": "Not enough filament loaded",
     "CONTROLLED_PART_PRINTER_GROUP_REQUIRED": "Printer is not in the required printer group",

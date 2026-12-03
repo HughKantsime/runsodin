@@ -46,6 +46,7 @@ router = APIRouter(prefix="/jobs", tags=["Jobs"])
 
 from modules.jobs.queue_creation import _stage_prospective_queue_job, _stage_prospective_queue_values, _stage_queue_entries, _deliver_queue_entries, JobBatchRequest, JobReorderRequest
 
+from modules.jobs.not_before import apply_due_hold, preview_start
 from modules.jobs.pinning import _pin_checked_changes, _target_columns, _target_printer_id, require_active_pin_printer  # noqa: E402,F401  (validated pin helpers)
 
 
@@ -133,10 +134,12 @@ def create_jobs_bulk(jobs: List[JobCreate], current_user: dict = Depends(require
             charged_to_user_id=current_user.get("id") if current_user else None,
             charged_to_org_id=current_user.get("group_id") if current_user else None,
             due_date=job.due_date,
+            not_before=job.not_before,
             required_tags=job.required_tags or [],
             **_target_columns(job, pinned_printer_id),
         )
         _stage_prospective_queue_job(db, db_job, current_user)
+        apply_due_hold(db, db_job, job.hold_start_until_due)
         db_jobs.append(db_job)
 
     db.flush()
@@ -426,6 +429,7 @@ def create_job(
                 "suggested_price": suggested_price,
                 "target_type": job.target_type or "specific",
                 "due_date": job.due_date.isoformat() if job.due_date else None,
+                **preview_start(db, job, pinned_printer_id),
             },
             next_actions=[
                 next_action(
@@ -457,6 +461,7 @@ def create_job(
         suggested_price=suggested_price,
         submitted_by=submitted_by,
         due_date=job.due_date,
+        not_before=job.not_before,
         charged_to_user_id=current_user["id"] if current_user else None,
         charged_to_org_id=current_user.get("group_id") if current_user else None,
         required_tags=job.required_tags or [],
@@ -467,6 +472,7 @@ def create_job(
 
     charge_job_quota(db, current_user)
     _stage_prospective_queue_job(db, db_job, current_user)
+    apply_due_hold(db, db_job, job.hold_start_until_due)
     db.flush()
     db.refresh(db_job)
     # Audit is atomic with the job it records; so is the alert it owes (one outbox row,
@@ -595,6 +601,8 @@ async def update_job(job_id: int, updates: JobUpdate, request: Request, current_
     previous_mapping = job.ams_mapping
     for field, value in changes.items():
         setattr(job, field, value)
+
+    apply_due_hold(db, job, updates.hold_start_until_due)
 
     if "ams_mapping" in changes:
         log_audit(db, 'job.ams_mapping_changed', 'job', job.id, mapping_audit_details(job, previous_mapping))

@@ -151,7 +151,7 @@ class SchedulerPlanning:
             from modules.printers.services import uncleared_printers
             manual = [p for p in printers if needs_person_between_jobs(p)]
             for pid in uncleared_printers(db, manual):
-                ready = self._printer_ready_slot(planning_now, start_date, total_slots)
+                ready = self._printer_ready_slot(planning_now, start_date, total_slots, printer_states[pid].printer.bed_clear_minutes)
                 for slot in range(min(ready, total_slots)):
                     usage_map[(pid, slot)] = "CLEAR"
 
@@ -210,7 +210,7 @@ class SchedulerPlanning:
                 else:
                     effective_end = computed_end
                 if effective_end > (start_date.replace(tzinfo=timezone.utc) if start_date.tzinfo is None else start_date):
-                    ready_slot = self._printer_ready_slot(effective_end, start_date, total_slots)
+                    ready_slot = self._printer_ready_slot(effective_end, start_date, total_slots, state.printer.bed_clear_minutes)
                     for s in range(max(0, end_slot), min(total_slots, ready_slot)):
                         usage_map.setdefault((job.printer_id, s), "CLEAR")
                     state.last_end_slot = max(state.last_end_slot, ready_slot)
@@ -397,12 +397,14 @@ class SchedulerPlanning:
                         )
                         continue
                 else:
+                    from modules.jobs.not_before import sql_cutoff
                     payload_guard, payload_parameters = assignment_guard(payload_snapshot)
                     from modules.jobs.state_machine import transition_job
                     changed = transition_job(db, job.id, JobStatus.SCHEDULED, "scheduler",
                         extra_fields={"printer_id": best_fit['printer_id'], "scheduled_start": best_fit['start_time'],
                                       "scheduled_end": best_fit['end_time'], "match_score": best_fit['match_score']},
                         where=f"""hold IS FALSE
+                          AND (not_before IS NULL OR not_before <= :planned_start)
                           AND quantity=:quantity
                           AND {payload_guard}
                           AND NOT EXISTS (SELECT 1 FROM printer_dispatch_claims dc WHERE dc.printer_id=:printer)
@@ -414,6 +416,7 @@ class SchedulerPlanning:
                             AND (p.org_id IS NULL OR p.org_id=jobs.charged_to_org_id OR p.shared=:enabled))
                           AND NOT EXISTS (SELECT 1 FROM education_submissions s WHERE s.job_id=jobs.id)""",
                         params={'printer':best_fit['printer_id'], **payload_parameters, 'id': job.id,
+                                'planned_start': sql_cutoff(best_fit['start_time'], db.get_bind().dialect.name),
                                 'quantity':job.quantity, 'tenant':job.charged_to_org_id, 'enabled':True,
                                 'owner':printer_states[best_fit['printer_id']].authority['org_id'],
                                 'sharing':printer_states[best_fit['printer_id']].authority['stored_shared']}) or None

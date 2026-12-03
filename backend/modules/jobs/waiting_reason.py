@@ -4,6 +4,7 @@ One reason per job, the first that applies:
 
     awaiting_approval       status 'submitted'
     on_hold                 the job's hold flag
+    scheduled_later         earliest start has not arrived (until: the start time)
     needs_filament_mapping  the last dispatch was refused for a missing AMS mapping and none is saved yet
     printer_offline         scheduled; the assigned printer is not reporting
     printer_busy            scheduled; the assigned printer is printing or paused (until: the print's estimated end)
@@ -20,6 +21,7 @@ never included. The printers considered for no_printer_can_run_it are a superset
 """
 from datetime import datetime, timedelta, timezone
 
+from modules.jobs.not_before import blocks
 from core.printer_display_facts import may_read
 from core.rbac import check_org_access
 
@@ -147,6 +149,8 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None):
             job.waiting_reason = {"code": "awaiting_approval"}
         elif status in QUEUED and job.hold is True:
             job.waiting_reason = {"code": "on_hold"}
+        elif status in QUEUED and blocks(job.not_before, now):
+            job.waiting_reason = {"code": "scheduled_later", "until": job.not_before}
         elif status in QUEUED:
             undecided.append(job)
     if not undecided:

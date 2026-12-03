@@ -14,7 +14,9 @@ from modules.jobs.pinning import job_pin, pin_columns, pinned_printer_id
 
 def lock_mapping_edit(db, job_id, updates):
     # Target edits also serialize: a retained mapping may never drift to another printer.
-    if not updates.model_fields_set.intersection({'ams_mapping', 'printer_id', 'pinned_printer_id', 'model_id', 'hold'}):
+    from modules.jobs.not_before import blocks
+    timing = blocks(updates.not_before) or updates.hold_start_until_due
+    if not timing and not updates.model_fields_set.intersection({'ams_mapping', 'printer_id', 'pinned_printer_id', 'model_id', 'hold'}):
         return
     statement = ('SELECT id FROM jobs WHERE id=:id FOR UPDATE NOWAIT'
                  if db.get_bind().dialect.name == 'postgresql' else
@@ -23,7 +25,11 @@ def lock_mapping_edit(db, job_id, updates):
         db.execute(text(statement), {'id': job_id})
     except OperationalError:
         db.rollback()
-        raise HTTPException(409, 'Job is busy; reload before editing its AMS mapping') from None
+        raise HTTPException(409, 'Job is busy; reload before editing it') from None
+    if timing and db.execute(text(
+        "SELECT 1 FROM printer_dispatch_claims WHERE job_id=:id AND state <> 'preparing'"
+    ), {'id': job_id}).first():
+        raise HTTPException(409, 'This print is already starting. Its start time cannot change.')
 
 
 def assert_editable(db, job):
