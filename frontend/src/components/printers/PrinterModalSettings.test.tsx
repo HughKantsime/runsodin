@@ -102,6 +102,26 @@ it('allows an external camera to override the automatic chamber camera', () => {
  expect(submit.mock.calls[0][0].camera_url).toBe('rtsp://192.0.2.2/live')
 })
 
+it('allows both bed-size inputs to shrink in a narrow row', () => {
+  modal()
+  for (const axis of ['X mm', 'Y mm']) {
+    expect(screen.getByPlaceholderText(axis)).toHaveClass('min-w-0')
+  }
+})
+
+it('explains the farm default on the empty bed-clear field', () => {
+  const props = { isOpen: true, onClose: vi.fn(), onSubmit: vi.fn() }
+  const view = render(<PrinterModal {...props} defaultBedClear={0} />)
+  const input = screen.getByRole('spinbutton', { name: 'Bed-clear time (minutes)' })
+  expect(input).toHaveValue(null)
+  expect(input).toHaveAttribute('placeholder', '0')
+  expect(input).toHaveAccessibleDescription('Leave empty to use the farm default (0 minutes).')
+
+  view.rerender(<PrinterModal {...props} defaultBedClear={null} />)
+  expect(input).toHaveAttribute('placeholder', 'Farm default')
+  expect(input).toHaveAccessibleDescription('Leave empty to use the farm default.')
+})
+
 it.each([['', null], ['0', 0], ['120', 120]])('saves the bed-clear setting %s', (value, expected) => {
   const submit = vi.fn()
   render(<PrinterModal isOpen defaultBedClear={17} onClose={vi.fn()} onSubmit={submit}
