@@ -24,6 +24,9 @@ PUBLIC={
     'GET /api/settings/language','GET /api/push/vapid-key','GET /api/bambu/filament-types','GET /api/version',
     'GET /api/health','GET /api/health/ready','GET /health','GET /health/ready','GET /api/system/license-server-status',
     'GET /api/docs','GET /api/redoc',
+    # Slicer print-host receiver: the handler authenticates the request itself with a submit-only
+    # slicer key before reading the body (modules/models_library/routes/slicer.py authorize; test_slicer_receiver.py)
+    'GET /slicer/api/version','POST /slicer/api/files/local',
     # Public OBS overlay (no stored camera URL, see test_overlay_never_exposes_stored_camera_url)
     'GET /api/overlay/{printer_id}',
     # Internal HTTP-camera relay for go2rtc/ffmpeg: loopback peers without forwarding
