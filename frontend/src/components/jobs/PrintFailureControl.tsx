@@ -18,7 +18,7 @@ type Props = {
 }
 export default function PrintFailureControl(props: Props) {
   if (props.printId && (props.outcomeAnswer || props.status === 'completed' && props.endedAt && props.outcomeAllowed !== undefined)) {
-    return <PrintOutcomePrompt printId={props.printId} answer={props.outcomeAnswer} allowed={props.outcomeAllowed}
+    return <PrintOutcomePrompt hideUnansweredWhenLocked printId={props.printId} answer={props.outcomeAnswer} allowed={props.outcomeAllowed}
       reason={props.correction?.reason_label} note={props.correction?.note} inline={props.inline} />
   }
   if (!props.printId || (!props.correction && (props.status !== 'cancelled' || !props.endedAt))) return null

@@ -93,3 +93,32 @@ it('lets a permitted phone-width web user change a recorded answer', () => {
 it('keeps viewport gates out of the web prompt', () => {
   expect(promptSource).not.toMatch(/hidden|sm:|md:|useMediaQuery/)
 })
+
+it('leaves an unanswered, unavailable history row empty', () => {
+  const { container } = show(<PrintFailureControl printId={902} status="completed" endedAt={good.at}
+    outcomeAnswer={null} outcomeAllowed={false} />)
+  expect(container).toBeEmptyDOMElement()
+})
+
+it('keeps warnings through a refetch of the same print and clears them for the next print', async () => {
+  const warning = 'Archive 904 was added after the correction; it was left unchanged.'
+  vi.mocked(fetchAPI).mockResolvedValue({ outcome_answer: good, warnings: [warning] })
+  const client = new QueryClient()
+  const prompt = (printId: number, answer: React.ComponentProps<typeof PrintOutcomePrompt>['answer']) =>
+    <QueryClientProvider client={client}><PrintOutcomePrompt printId={printId} allowed answer={answer} /></QueryClientProvider>
+  const view = render(prompt(902, { ...good, at: '2026-12-02T10:00:00Z', answer: 'reject' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Change' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Good' }))
+  expect(await screen.findByText(warning)).toBeVisible()
+  view.rerender(prompt(902, good))
+  expect(screen.getByText(warning)).toBeVisible()
+  view.rerender(prompt(903, null))
+  expect(screen.queryByText(warning)).toBeNull()
+})
+
+it('keeps the unanswered printer card read-only for a viewer', () => {
+  vi.mocked(canDo).mockReturnValue(false)
+  show(<PlateCleared printer={{ ...printer, last_print_outcome: { ...printer.last_print_outcome, allowed: false } }} />)
+  expect(screen.getByText('No print outcome recorded.')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Good' })).toBeNull()
+})

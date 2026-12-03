@@ -149,6 +149,7 @@ function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate
   const [reprinting, setReprinting] = useState(false)
   const [show3DViewer, setShow3DViewer] = useState(false)
 
+  const reviewingPrint = Boolean(archive.outcome_answer || archive.status === 'completed')
   const plateCount = archive.plate_count || 1
   const targetPrinter = (printerList || []).find(p => String(p.id) === String(reprintPrinterId))
   const { data: amsPreview, isLoading: amsLoading, isError: amsError } = useQuery({
@@ -243,8 +244,8 @@ function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate
           </div>
         </div>
 
-        {!archive.failure_correction && <OutcomeCorrection key={archive.id} jobId={archive.job_id} printId={archive.print_job_id} status={archive.status} onCorrected={onClose} />}
-        <PrintFailureControl outcomeAnswer={archive.outcome_answer} outcomeAllowed={archive.outcome_answer_allowed} canCorrect={archive.failure_correction_allowed} inline key={`${archive.id}:${archive.status}`} printId={archive.print_job_id} status={archive.status} endedAt={archive.completed_at} correction={archive.failure_correction} onCorrected={onClose} />
+        {!archive.failure_correction && !reviewingPrint && <OutcomeCorrection key={archive.id} jobId={archive.job_id} printId={archive.print_job_id} status={archive.status} onCorrected={onClose} />}
+        <PrintFailureControl outcomeAnswer={archive.outcome_answer} outcomeAllowed={archive.outcome_answer_allowed} canCorrect={archive.failure_correction_allowed} inline key={reviewingPrint ? `outcome-${archive.id}` : `${archive.id}:${archive.status}`} printId={archive.print_job_id} status={archive.status} endedAt={archive.completed_at} correction={archive.failure_correction} onCorrected={onClose} />
         <p>Material: <ArchiveMaterial archive={archive} /></p>
         <FilamentAccounting archive={archive} />
 

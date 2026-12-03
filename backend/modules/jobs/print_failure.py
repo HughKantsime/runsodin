@@ -21,6 +21,7 @@ from modules.jobs.state_machine import transition_job
 
 PREFIX = 'quota_attempt:print_failure:'
 GOOD_PREFIX = 'print_outcome:'
+CHANGE_PRINT_ANSWER = "Change this print's answer under How did the print come out?"
 REASONS = {
     'no_filament': 'No filament fed / printed air',
     'filament_supply': 'Filament ran out or tangled',
@@ -104,12 +105,26 @@ def _matching(row, key):
     return saved if saved and matches_print(row, saved) else None
 
 
-def _rejected(correction):
+def rejected_from_completed(correction):
     return bool(correction and correction.get('active') and correction['before']['print']['status'] == 'completed')
 
 
+def jobs_with_completed_reject(db, job_ids):
+    """Identify failed jobs whose latest print must use the print outcome route."""
+    if not job_ids:
+        return set()
+    query = text("""
+        SELECT p.scheduled_job_id, p.printer_id, p.economic_birth_nonce, p.started_at, c.value AS correction
+        FROM (SELECT MAX(id) AS id FROM print_jobs WHERE scheduled_job_id IN :ids GROUP BY scheduled_job_id) latest
+        JOIN print_jobs p ON p.id=latest.id
+        JOIN system_config c ON c.key=:prefix || CAST(p.id AS TEXT)
+    """).bindparams(bindparam('ids', expanding=True))
+    rows = db.execute(query, {'ids': job_ids, 'prefix': PREFIX}).mappings()
+    return {row['scheduled_job_id'] for row in rows if rejected_from_completed(_matching(row, 'correction'))}
+
+
 def _answer(correction, good):
-    if _rejected(correction):
+    if rejected_from_completed(correction):
         return dict(answer='reject', by=correction['by'], at=correction['at'])
     if good:
         return {key: good[key] for key in ('answer', 'by', 'at')}
@@ -129,19 +144,23 @@ def _cutoff(row, saved):
         current = int(decoded(row['current_attempt']) or 0) if row['current_attempt'] else 0
         bound = decoded(row['print_attempt']) if row['print_attempt'] else {}
         reset = moment(decoded(row['reset_at'])) if row['reset_at'] else None
-    except (ValueError, TypeError):
+        if not isinstance(bound, dict):
+            return 'The print attempt could not be verified.'
+        seq = bound.get('seq') if bound.get('job_id') == row['scheduled_job_id'] else None
+        if seq is None and saved.get('job_id') == row['scheduled_job_id']:
+            seq = saved.get('job_attempt')
+        if seq is None and current:
+            # Legacy unbound print: only accept it in the current reset's time window.
+            begun = moment(row['started_at'])
+            if begun is None:
+                return 'The print attempt could not be verified.'
+            seq = current if reset and begun >= reset else 0
+    except (ValueError, TypeError, OverflowError):
         return 'The print attempt could not be verified.'
-    if not isinstance(bound, dict):
-        return 'The print attempt could not be verified.'
-    seq = bound.get('seq') if bound.get('job_id') == row['scheduled_job_id'] else None
-    if seq is None and saved.get('job_id') == row['scheduled_job_id']:
-        seq = saved.get('job_attempt')
-    if seq is None and current:
-        # Legacy unbound print: only accept it in the current reset's time window.
-        begun = moment(row['started_at'])
-        seq = current if reset and begun and begun >= reset else 0
-    if row['newer'] or (seq or 0) != current or row['job_status'] in ('pending', 'scheduled', 'printing', 'paused'):
+    if row['newer'] or row['job_status'] in ('printing', 'paused'):
         return 'This job has been printed again. Answer the newer print instead.'
+    if (seq or 0) != current or row['job_status'] in ('pending', 'scheduled'):
+        return 'This job has been queued again. Answer the newer print when it finishes.'
 
 
 def _history(db, ids, user):
@@ -176,7 +195,7 @@ def _history(db, ids, user):
                 user, row['job_org'], operate=is_job_submitter(user, row['submitted_by']))))
             correction = _matching(row, 'correction')
             good = _matching(row, 'good')
-            visible = (bool(row['ended_at']) and (row['status'] == 'completed' or row['status'] == 'failed' and _rejected(correction))
+            visible = (bool(row['ended_at']) and (row['status'] == 'completed' or row['status'] == 'failed' and rejected_from_completed(correction))
                        and (row['scheduled_job_id'] is None or row['live_job_id'] is not None)
                        and not row['education'] and not any(is_education_reserved_filename(row[k]) for k in ('filename', 'job_name')))
             result[row['id']] = dict(
@@ -322,8 +341,10 @@ def change(db, identifier, user, body=None, *, outcome=False):
         fail('The print linkage changed. Reload before correcting this print.')
     row, job, archives = _load(db, identifier, user)
     saved = record(db, identifier)
-    if outcome or (body is None and _rejected(saved)):
+    if outcome:
         return _change_answer(db, row, job, archives, saved, user, body, parents)
+    if rejected_from_completed(saved):
+        fail(CHANGE_PRINT_ANSWER)
     if body is None:
         return _undo(db, row, job, archives, saved, user)
     _settled(db, row, job, archives)
@@ -335,13 +356,8 @@ def change(db, identifier, user, body=None, *, outcome=False):
     return {'id': identifier, 'status': 'failed'}
 
 
-def _audit(db, action, identifier, details, *, local):
-    entry = log_audit(db, action, 'print_job', identifier, details)
-    if local:
-        # The audit INSERT trigger stages SIEM deliveries. Keep this inspection
-        # in the sealed local log without publishing it to a configured receiver.
-        db.flush()
-        db.execute(text('DELETE FROM audit_siem_outbox WHERE audit_id=:id'), {'id': entry.id})
+def _audit(db, action, identifier, details):
+    log_audit(db, action, 'print_job', identifier, details)
 
 
 def _reject(db, row, job, archives, user, body):
@@ -360,7 +376,7 @@ def _reject(db, row, job, archives, user, body):
     saved = dict(_provenance(db, row, job, user), active=True, reason=body.reason,
                  reason_label=REASONS[body.reason], note=body.note, before=before, after=after)
     _save(db, identifier, saved)
-    _audit(db, 'print.marked_failed', identifier, saved, local=row['status'] == 'completed')
+    _audit(db, 'print.marked_failed', identifier, saved)
     return saved
 
 
@@ -424,13 +440,13 @@ def _undo(db, row, job, archives, saved, user):
         warnings.append(f"Archive {aid} was deleted or moved after the correction; it was left unchanged.")
     saved.update(active=False, undone_by=user.get('username') or 'Operator', undone_by_id=user.get('id'), undone_at=datetime.now(timezone.utc).isoformat(), undo_warnings=warnings)
     _save(db, row['id'], saved)
-    _audit(db, 'print.failure_undone', row['id'], saved, local=saved['before']['print']['status'] == 'completed')
+    _audit(db, 'print.failure_undone', row['id'], saved)
     return {'id': row['id'], 'status': status, 'warnings': warnings}
 
 
 def _change_answer(db, row, job, archives, correction, user, body, parents):
     identifier = row['id']
-    rejected = _rejected(correction)
+    rejected = rejected_from_completed(correction)
     if not row['ended_at'] or not (row['status'] == 'completed' or row['status'] == 'failed' and rejected):
         fail('Only a completed print can be reviewed.')
     facts = db.execute(text(f'SELECT {_OUTCOME_FIELDS} FROM print_jobs p {_OUTCOME_JOINS} WHERE p.id=:id'),
@@ -441,7 +457,7 @@ def _change_answer(db, row, job, archives, correction, user, body, parents):
     cutoff = _cutoff(facts, good or correction or {})
     if cutoff:
         fail(cutoff)
-    target = body.answer if body else 'none'
+    target = body.answer
     _settled(db, row, job, archives, outcome=True, check_archives=target == 'reject')
     result = dict(id=identifier, status=row['status'], warnings=[], outcome_answer=_answer(correction, good))
     if rejected and target == 'reject' and correction['reason'] == body.reason and correction['note'] == body.note:
@@ -452,7 +468,7 @@ def _change_answer(db, row, job, archives, correction, user, body, parents):
     if good and target != 'good':
         db.execute(text('DELETE FROM system_config WHERE key=:key'), {'key': GOOD_PREFIX + str(identifier)})
         _audit(db, 'print.good_cleared', identifier, dict(good, cleared_by=user.get('username'),
-               cleared_by_id=user.get('id'), cleared_at=datetime.now(timezone.utc).isoformat()), local=True)
+               cleared_by_id=user.get('id'), cleared_at=datetime.now(timezone.utc).isoformat()))
     result['outcome_answer'] = None
     if target == 'reject':
         correction = _reject(db, row, job, archives, user, body)
@@ -461,7 +477,7 @@ def _change_answer(db, row, job, archives, correction, user, body, parents):
         if not good:
             good = dict(_provenance(db, row, job, user), answer='good')
             _save(db, identifier, good, GOOD_PREFIX)
-            _audit(db, 'print.confirmed_good', identifier, good, local=True)
+            _audit(db, 'print.confirmed_good', identifier, good)
         result['outcome_answer'] = {k: good[k] for k in ('answer', 'by', 'at')}
     if rejected or target == 'reject':
         reconcile_job_write(db, parents)

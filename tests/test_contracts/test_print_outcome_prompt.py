@@ -30,8 +30,12 @@ def post(completed, answer, **fields):
 
 
 def effects(db):
-    return {**snapshot(db), **{name: list(db.execute(text('SELECT * FROM ' + name))) for name in
-            ('orders', 'order_items', 'quota_usage', 'filament_delivery_outbox', 'audit_siem_outbox', 'ws_events')}}
+    from modules.notifications.send_claims import WEBHOOK_CLAIM_PREFIX
+    hooks = db.execute(text("SELECT key,value,updated_at FROM system_config WHERE substr(key,1,length(:p))=:p ORDER BY key"),
+                       {'p': WEBHOOK_CLAIM_PREFIX}).all()
+    return {**snapshot(db), 'webhook_claims': hooks, **{name: list(db.execute(text('SELECT * FROM ' + name))) for name in
+            ('orders', 'order_items', 'quota_usage', 'filament_delivery_outbox', 'audit_siem_outbox', 'ws_events',
+             'alert_send_claims', 'quiet_hours_deferred_deliveries')}}
 
 
 def audits(db):
@@ -104,17 +108,24 @@ def test_reject_and_undo_four_pieces(order, completed, review_db):
     assert demand() is None
 
 
-def test_change_and_clear_without_delivery(completed, review_db):
+def test_changes_queue_each_audit_for_siem_without_notification_delivery(completed, review_db):
     review_db.execute(text("INSERT INTO audit_siem_destinations(id,name,kind,endpoint,enabled,tls) VALUES('fixture','Test','syslog','syslog://192.0.2.10:514',1,0)"))
     review_db.execute(text('UPDATE audit_chain_state SET siem_until=9999999999'))
     review_db.commit()
     before = effects(review_db)
+    assert before.pop('audit_siem_outbox') == []
     for answer in ('good', 'reject', 'good', 'none', 'reject', 'none'):
         result = post(completed, answer, **(BODY if answer == 'reject' else {}))
         assert result.status_code == 200, result.text
         public = result.json()['outcome_answer']
         assert (public['answer'] if public else 'none') == answer
-        assert effects(review_db) == before
+        after = effects(review_db)
+        queued = after.pop('audit_siem_outbox')
+        audit_ids = review_db.execute(text(
+            "SELECT id FROM audit_logs WHERE entity_type='print_job' AND entity_id=902 ORDER BY id"
+        )).scalars().all()
+        assert sorted((row.destination_id, row.audit_id) for row in queued) == [('fixture', aid) for aid in audit_ids]
+        assert after == before
     assert [action for action, _ in audits(review_db)] == [
         'print.confirmed_good', 'print.good_cleared', 'print.marked_failed', 'print.failure_undone',
         'print.confirmed_good', 'print.good_cleared', 'print.marked_failed', 'print.failure_undone']
@@ -131,18 +142,20 @@ def test_concurrent_answers(completed, review_db):
     assert review_db.execute(text('SELECT status FROM jobs WHERE id=901')).scalar_one() == ('completed' if good else 'failed')
 
 
-@pytest.mark.parametrize('cutoff', ['shipped', 'cancelled', 'reset', 'later'])
+@pytest.mark.parametrize('cutoff', ['shipped', 'cancelled', 'reset', 'queued', 'later'])
 def test_cutoff_for_reads_and_writes(order, completed, review_db, cutoff):
     from core.print_attempts import bump_print_attempt, sqlalchemy_runner
     assert post(completed, 'reject', **BODY).status_code == 200
     if cutoff in ('shipped', 'cancelled'):
         review_db.execute(text('UPDATE orders SET status=:status WHERE id=901'), {'status': cutoff})
         message = "This print's order has shipped." if cutoff == 'shipped' else "This print's order was cancelled."
+    elif cutoff in ('reset', 'queued'):
+        bump_print_attempt(sqlalchemy_runner(review_db), 901)
+        if cutoff == 'queued':
+            review_db.execute(text("UPDATE jobs SET status='pending' WHERE id=901"))
+        message = 'This job has been queued again. Answer the newer print when it finishes.'
     else:
-        if cutoff == 'reset':
-            bump_print_attempt(sqlalchemy_runner(review_db), 901)
-        else:
-            review_db.execute(text("INSERT INTO print_jobs(id,scheduled_job_id,printer_id,status,started_at) VALUES(905,901,10,'running',CURRENT_TIMESTAMP)"))
+        review_db.execute(text("INSERT INTO print_jobs(id,scheduled_job_id,printer_id,status,started_at) VALUES(905,901,10,'running',CURRENT_TIMESTAMP)"))
         message = 'This job has been printed again. Answer the newer print instead.'
     review_db.commit()
     before = tables(review_db), effects(review_db), audits(review_db)
@@ -151,7 +164,7 @@ def test_cutoff_for_reads_and_writes(order, completed, review_db, cutoff):
         assert (r.status_code, r.json()['detail']) == (409, message)
     http, headers = completed
     undo = http.post(URL + '/undo-failure', headers=headers)
-    assert (undo.status_code, undo.json()['detail']) == (409, message)
+    assert (undo.status_code, undo.json()['detail']) == (409, "Change this print's answer under How did the print come out?")
     assert (tables(review_db), effects(review_db), audits(review_db)) == before
     for path in (URL, '/archives/903'):
         row = http.get(path, headers=headers).json()
@@ -282,3 +295,71 @@ def test_support_bundle_omits_answer(completed, review_db):
     assert response.status_code == 200, response.text[:120] if response.status_code != 200 else ''
     with zipfile.ZipFile(io.BytesIO(response.content)) as bundle:
         assert 'print_outcome:902' not in json.loads(bundle.read('settings_safe.json'))
+
+
+@pytest.mark.parametrize('path,body', [
+    (URL + '/undo-failure', None),
+    (URL + '/mark-failed', BODY),
+    ('/jobs/901/outcome', {'from_status': 'failed', 'status': 'cancelled', 'print_id': 902}),
+])
+def test_completed_reject_requires_print_outcome_route(completed, review_db, path, body):
+    assert post(completed, 'reject', **BODY).status_code == 200
+    before = tables(review_db), effects(review_db), audits(review_db)
+    response = completed[0].post(path, headers=completed[1], json=body)
+    assert response.status_code == 409
+    assert response.json()['detail'] == "Change this print's answer under How did the print come out?"
+    assert (tables(review_db), effects(review_db), audits(review_db)) == before
+
+
+def test_jobs_identify_a_reject_only_while_it_is_the_latest_print(completed, review_db):
+    from modules.jobs.routes.jobs_crud import router
+    http, headers = completed
+    http.app.include_router(router)
+    assert post(completed, 'reject', **BODY).status_code == 200
+
+    def latest_rejected():
+        rows = http.get('/jobs', params={'status': 'failed'}, headers=headers)
+        assert rows.status_code == 200, rows.text
+        return next(job for job in rows.json() if job['id'] == 901).get('outcome_correction_blocked', False)
+
+    assert latest_rejected()
+    review_db.execute(text("INSERT INTO print_jobs(id,printer_id,scheduled_job_id,status,started_at) VALUES(905,9,901,'failed',CURRENT_TIMESTAMP)"))
+    review_db.commit()
+    assert not latest_rejected()
+
+
+@pytest.mark.parametrize('invalid', ['unparseable', '0001-01-01T00:00:00+01:00'])
+def test_unbound_invalid_start_refuses_only_that_print(completed, review_db, invalid):
+    from core.print_attempts import bump_print_attempt, sqlalchemy_runner
+    bump_print_attempt(sqlalchemy_runner(review_db), 901)
+    review_db.execute(text("UPDATE print_jobs SET started_at=:value WHERE id=902"), {'value': invalid})
+    review_db.execute(text("INSERT INTO print_jobs(id,printer_id,status,started_at,ended_at) "
+                           "VALUES(905,9,'completed',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"))
+    review_db.commit()
+    http, headers = completed
+    history = http.get('/print-jobs', headers=headers)
+    assert history.status_code == 200
+    allowed = {row['id']: row['outcome_answer_allowed'] for row in history.json()}
+    assert not allowed[902] and allowed[905]
+    response = post(completed, 'good')
+    assert (response.status_code, response.json()['detail']) == (409, 'The print attempt could not be verified.')
+
+
+@pytest.mark.parametrize('channel', ['push', 'webhook'])
+def test_effects_detects_deferred_delivery(review_db, channel):
+    before = effects(review_db)
+    review_db.execute(text("INSERT INTO quiet_hours_deferred_deliveries(id,channel,user_id,scope_key,alert_type,severity,title) "
+                           "VALUES('queued',:channel,:user,'system','print_complete','info','Print complete')"),
+                      {'channel': channel, 'user': 3 if channel == 'push' else None})
+    assert effects(review_db) != before
+
+
+@pytest.mark.parametrize('stage', [
+    "INSERT INTO alert_outbox(job_id,alert_kind,actor_user_id) VALUES(901,'queue_added',3)",
+    "INSERT INTO alert_send_claims(user_id,channel,alert_key,claimed_at) VALUES(3,'push',:digest,CURRENT_TIMESTAMP)",
+    "INSERT INTO system_config(key,value) VALUES('alert_webhook_claim:fixture','true')",
+], ids=['alert', 'push', 'webhook'])
+def test_effects_detects_immediate_delivery(completed, review_db, stage):
+    before = effects(review_db)
+    review_db.execute(text(stage), {'digest': '0' * 64})
+    assert effects(review_db) != before

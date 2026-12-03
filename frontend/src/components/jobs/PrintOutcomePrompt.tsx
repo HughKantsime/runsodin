@@ -10,14 +10,25 @@ import PrintFailureForm, { canCorrectPrint, reasonLabel } from './PrintFailureFo
 
 type Props = {
   printId: number; allowed?: boolean; answer?: OutcomeAnswer | null
-  reason?: string | null; note?: string | null; inline?: boolean
+  reason?: string | null; note?: string | null; inline?: boolean; hideUnansweredWhenLocked?: boolean
 }
 
 export default function PrintOutcomePrompt(props: Props) {
-  return <Prompt key={JSON.stringify([props.printId, props.answer?.at, props.allowed])} {...props} />
+  return <PrintReview key={props.printId} {...props} />
 }
 
-function Prompt({ printId, allowed, answer, reason, note, inline }: Props) {
+function PrintReview(props: Props) {
+  const [warnings, setWarnings] = useState<string[]>([])
+  return <>
+    {(!props.hideUnansweredWhenLocked || props.answer || props.allowed) && <Prompt key={JSON.stringify([props.answer?.at, props.allowed])}
+      {...props} onWarnings={setWarnings} />}
+    {warnings.map(warning => <p key={warning} role="status">{warning}</p>)}
+  </>
+}
+
+function Prompt({ printId, allowed, answer, reason, note, inline, onWarnings }: Props & {
+  onWarnings: (warnings: string[]) => void
+}) {
   const client = useQueryClient()
   const editable = allowed && canCorrectPrint()
   const [saved, setSaved] = useState(answer)
@@ -29,7 +40,6 @@ function Prompt({ printId, allowed, answer, reason, note, inline }: Props) {
   const [comment, setComment] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
-  const [warnings, setWarnings] = useState<string[]>([])
   const sending = useRef(false)
   async function save(target: 'good' | 'reject' | 'none') {
     if (!editable || sending.current || (target === 'reject' && !choice)) return
@@ -42,7 +52,7 @@ function Prompt({ printId, allowed, answer, reason, note, inline }: Props) {
       setSaved(result.outcome_answer)
       setSavedReason(reasonLabel(choice))
       setSavedNote(target === 'reject' ? comment : null)
-      setWarnings(result.warnings)
+      onWarnings(result.warnings ?? [])
       setChanging(false)
       setOpen(false)
       await client.invalidateQueries()
@@ -68,7 +78,6 @@ function Prompt({ printId, allowed, answer, reason, note, inline }: Props) {
         {saved && <Button variant="secondary" className="min-h-11" disabled={pending} onClick={() => void save('none')}>Clear answer</Button>}
       </div>)}
     {error && !open && <p role="alert">{error}</p>}
-    {warnings?.map(warning => <p key={warning} role="status">{warning}</p>)}
     {editable && open && (inline ? <section aria-label="Reject print">{form}</section>
       : createPortal(<Modal isOpen title="Reject print" size="md" onClose={() => { if (!sending.current) setOpen(false) }}>
         {form}

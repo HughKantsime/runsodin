@@ -73,3 +73,33 @@ test.each(['import', 'education', 'records', 'reconciliation'])('%s has no actio
  expect(screen.queryByText('Needs its filament settled')).not.toBeInTheDocument()
  if(kind==='records') expect(screen.getByText('Records disagree')).toBeInTheDocument()
 })
+
+test.each(['reject', 'good'])('an archived failure with a print answer of %s shows only the print control', answer => {
+ const at = '2026-12-03T12:00:00Z'
+ state.data = { items: [{ ...archivedPrint(50), status: 'failed', job_id: 901, print_job_id: 902,
+   outcome_answer: { answer, by: 'Operator', at }, outcome_answer_allowed: true,
+   failure_correction: answer === 'reject' ? { by: 'Operator', at, reason_label: 'Other', note: '' } : null }], total: 1 }
+ mount()
+ fireEvent.click(screen.getByText('Synthetic measurement'))
+ const detail = within(screen.getByRole('dialog'))
+ expect(detail.getByRole('button', { name: 'Change' })).toBeVisible()
+ expect(detail.queryByRole('button', { name: 'Correct outcome to cancelled' })).toBeNull()
+})
+
+test('archive detail keeps a change warning when the refreshed print returns to completed', async () => {
+ const warning = 'Archive 904 was added after the correction; it was left unchanged.'
+ const good = { answer: 'good', by: 'Operator', at: '2026-12-03T12:00:00Z' }
+ const archive = { ...archivedPrint(50), id: 903, status: 'failed', job_id: 901, print_job_id: 902,
+   outcome_answer: { ...good, answer: 'reject', at: '2026-12-02T12:00:00Z' }, outcome_answer_allowed: true,
+   completed_at: good.at, failure_correction: { by: 'Operator', at: good.at, reason_label: 'Other', note: '' } }
+ state.data = { items: [archive], total: 1 }
+ vi.mocked(fetchAPI).mockResolvedValue({ outcome_answer: good, warnings: [warning] })
+ const view = mount()
+ fireEvent.click(screen.getByText('Synthetic measurement'))
+ fireEvent.click(screen.getByRole('button', { name: 'Change' }))
+ fireEvent.click(screen.getByRole('button', { name: 'Good' }))
+ expect(await screen.findByText(warning)).toBeVisible()
+ state.data = { items: [{ ...archive, status: 'completed', outcome_answer: good, failure_correction: null }], total: 1 }
+ view.rerender(<MemoryRouter><ArchivesPage /></MemoryRouter>)
+ expect(within(screen.getByRole('dialog')).getByText(warning)).toBeVisible()
+})
