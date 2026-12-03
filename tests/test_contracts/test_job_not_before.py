@@ -381,6 +381,16 @@ def test_schedule_edit_audits_editing_user(booked_jobs, wire_client, earliest, a
         }
 
 
+def test_schedule_and_mapping_edit_keep_audit_order(booked_jobs):
+    client, db = booked_jobs
+    db.execute(text("UPDATE jobs SET ams_mapping='[0]' WHERE id=201"))
+    db.commit()
+    response = client.patch("/jobs/201", json={"not_before": "2026-12-01T12:01:00", "ams_mapping": None})
+    assert response.status_code == 200, response.text
+    actions = db.scalars(text("SELECT action FROM audit_logs WHERE entity_type='job' AND entity_id=201 ORDER BY id"))
+    assert actions.all() == ["job.schedule_moved", "job.ams_mapping_changed"]
+
+
 @pytest.mark.parametrize("earliest", ["2026-12-01T12:01:00", "2026-12-09T12:00:00"])
 def test_failed_schedule_audit_rolls_back_booking(booked_jobs, earliest):
     from core.models import AuditLog
