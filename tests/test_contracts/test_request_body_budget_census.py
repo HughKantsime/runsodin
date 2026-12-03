@@ -56,3 +56,10 @@ def test_only_real_mounts_methods_and_single_segments_get_larger_limits():
         ("GET", "/api/profiles/1"), ("POST", "/api/profiles/1/revisions/more"),
     ]:
         assert request_limit(method, path) == DEFAULT_REQUEST_BODY_BYTES
+
+
+def test_only_headroom_rows_are_fractional():
+    # The refusal names whole MiB; a row may exceed a whole MiB only by the catalogue headroom.
+    from core.print_upload_limits import MIB
+    from core.request_body_budget import CATALOGUE_HEADROOM
+    assert all(limit % MIB in (0, CATALOGUE_HEADROOM) for _, _, limit in EXCEPTIONS)
