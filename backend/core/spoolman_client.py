@@ -175,7 +175,7 @@ def _fetch_paged(
     """Read all pages from a Spoolman list endpoint up to max_rows (never silently truncates)."""
     rows: list[dict] = []
     offset = 0
-    previous_first_id = None
+    previous_first = None
     while True:
         response = spoolman_request(
             "GET",
@@ -194,10 +194,11 @@ def _fetch_paged(
             raise SpoolmanRowLimitError(
                 f"Spoolman returned more than {max_rows:,} records. Narrow the inventory in Spoolman before importing."
             )
-        first_id = data[0].get("id") if isinstance(data[0], dict) else None
-        if first_id is not None and first_id == previous_first_id:
+        # Sorted by id, a later page can never start with the row the previous page started with,
+        # whatever its length: that is an upstream ignoring offset.
+        if offset and data[0] == previous_first:
             raise ValueError("Spoolman repeated a page")
-        previous_first_id = first_id
+        previous_first = data[0]
         rows.extend(item for item in data if isinstance(item, dict))
         if len(data) < page_size:
             break

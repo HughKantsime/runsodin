@@ -7,15 +7,19 @@ from core.rbac import should_filter_org, require_action
 
 from typing import Optional
 import logging
+import uuid
 
 from core.spool_weight_changes import clear_spool_crossings, notify_after_spool_session_commit
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.db import get_db
 from core.enum_filters import enum_filter
 from core.dependencies import get_current_user, log_audit
+from core.models import SystemConfig
+from core.spool_seals import seal_key
 from core.errors import ErrorCode, OdinError
 from core.middleware.dry_run import dry_run_preview, is_dry_run
 from core.rbac import (
@@ -192,8 +196,6 @@ def create_spool(spool: SpoolCreate, current_user: dict = Depends(require_action
 
 
 def _insert_spool_record(db, current_user, values):
-    import uuid
-    values["qr_code"] = f"SPL-{uuid.uuid4().hex[:8].upper()}"
     # Preserve mapped bind semantics (notably SQLite datetime formatting) while
     # the reviewed factory owns the fresh INSERT and immutable birth evidence.
     dialect = db.get_bind().dialect
@@ -212,7 +214,19 @@ def _insert_spool_record(db, current_user, values):
         attestation = {"owner_org_id": owner}
     elif owner is None and global_authority:
         attestation = {"owner_org_id": None, "global_authority": True}
-    return _create_spool(db, values, **attestation)
+    while True:
+        values["qr_code"] = f"SPL-{uuid.uuid4().hex[:8].upper()}"
+        try:
+            created = _create_spool(db, values, **attestation)
+            break
+        except IntegrityError:
+            # The factory rolled back its savepoint. Retry only an occupied QR code.
+            if db.query(Spool.id).filter_by(qr_code=values["qr_code"]).first() is None:
+                raise
+    # A recycled SQLite id may still have a seal from an older deletion.
+    if db.get(SystemConfig, seal_key(created.id)) is not None:
+        break_seal(db, created.id)
+    return created
 
 
 def _create_spool_record(spool, current_user, db, *, commit=True):
@@ -247,8 +261,6 @@ def _create_spool_record(spool, current_user, db, *, commit=True):
         org_id=current_user.get("group_id") if current_user else None,
     )
     created = _insert_spool_record(db, current_user, values)
-    # A recycled SQLite id may still have a seal from an older deletion.
-    break_seal(db, created.id)
     if spool.purchase_evidence is not None:
         write_purchase(db, created.id, current_user, spool.purchase_evidence, 0)
     db_spool = db.get(Spool, created.id)

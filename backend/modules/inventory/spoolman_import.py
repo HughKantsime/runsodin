@@ -172,20 +172,18 @@ def classify_spoolman_spools(
 
         if sm_id is not None and sm_id in existing_links:
             visible = [link for link in existing_links[sm_id] if check_org_access(current_user, link[2])]
+            if not visible:
+                linked_elsewhere += 1
+                continue
+            ignored_values += row_ignored
             if sm_id in seen_ids:
-                if visible:
-                    ignored_values += row_ignored
                 skipped_rows.append({
-                    "spoolman_spool_id": sm_id if visible else None,
+                    "spoolman_spool_id": sm_id,
                     "brand": None, "name": None, "material": None,
                     "reason_code": "duplicate_id", "reason": "Duplicate Spoolman spool ID.",
                 })
                 continue
             seen_ids.add(sm_id)
-            if not visible:
-                linked_elsewhere += 1
-                continue
-            ignored_values += row_ignored
             odin_id, odin_qr, _ = visible[0]
             data = row.get("data") if not row.get("refused_text") else None
             fil = data.get("filament") if isinstance(data, dict) else None

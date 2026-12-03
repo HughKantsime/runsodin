@@ -58,6 +58,8 @@ def _clean_text(value, max_length: int, ignored: list[int], *, multiline: bool =
     if not isinstance(value, str):
         ignored[0] += 1
         return None
+    if multiline:
+        value = value.replace("\r\n", "\n").replace("\r", "\n")
     if _has_control_character(value.replace("\n", "").replace("\t", "") if multiline else value):
         raise _RefusedRowText("Control character in Spoolman text")
     stripped = value.strip()

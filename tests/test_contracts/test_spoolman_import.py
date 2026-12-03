@@ -883,3 +883,124 @@ def test_malformed_second_page_returns_502_instead_of_an_import_preview(import_a
     result = client.post("/api/spoolman/import/preview")
     assert result.status_code == 502
     assert "private details" not in result.text
+
+
+@pytest.mark.parametrize("manual", [True, False], ids=["manual", "import"])
+def test_qr_allocation_retries_collisions(import_api, monkeypatch, manual):
+    import uuid
+    client, db, rows = import_api
+    filament = FilamentLibrary(brand="Fixture", name="Existing", material="PLA")
+    db.add(filament)
+    db.flush()
+    filament_id = filament.id
+    db.add(Spool(filament_id=filament_id, qr_code="SPL-AAAAAAAA"))
+    db.commit()
+
+    candidates = ["aaaaaaaa", "bbbbbbbb"] if manual else ["aaaaaaaa", "bbbbbbbb", "bbbbbbbb", "cccccccc"]
+    generator = Mock()
+    generator.uuid4.side_effect = [uuid.UUID(hex=c + "0" * 24) for c in candidates]
+    monkeypatch.setattr(spools_routes, "uuid", generator)
+    if manual:
+        result = client.post("/api/spools", json={"filament_id": filament_id})
+        expected = ["SPL-AAAAAAAA", "SPL-BBBBBBBB"]
+    else:
+        rows.extend([_make_spool(1), _make_spool(2)])
+        snapshot = client.post("/api/spoolman/import/preview").json()["snapshot"]
+        result = client.post("/api/spoolman/import", json={"snapshot": snapshot})
+        expected = ["SPL-AAAAAAAA", "SPL-BBBBBBBB", "SPL-CCCCCCCC"]
+    assert result.status_code == 200
+    assert [row.qr_code for row in db.query(Spool).order_by(Spool.id)] == expected
+
+
+def test_import_clears_only_recycled_ids_seal(import_api):
+    from core.models import SystemConfig
+    from core.spool_seals import seal_key
+    client, db, rows = import_api
+    next_id = db.scalar(text("SELECT COALESCE(MAX(id), 0) + 1 FROM spools"))
+    db.add_all([SystemConfig(key=seal_key(i), value=True) for i in (next_id, next_id + 1)])
+    db.commit()
+    rows.append(_make_spool(1))
+    snapshot = client.post("/api/spoolman/import/preview").json()["snapshot"]
+    result = client.post("/api/spoolman/import", json={"snapshot": snapshot})
+    assert result.json()["spool_ids"] == [next_id]
+    assert db.get(SystemConfig, seal_key(next_id)) is None
+    assert db.get(SystemConfig, seal_key(next_id + 1)) is not None
+
+
+def test_import_normalizes_carriage_returns_only_in_comments(import_api):
+    client, db, rows = import_api
+    rows.extend([_make_spool(1, comment="one\r\ntwo\rthree"), _make_spool(2, location="a\rb")])
+    preview = client.post("/api/spoolman/import/preview").json()
+    assert [(r["spoolman_spool_id"], r["reason_code"]) for r in preview["skipped"]] == [(2, "refused_text")]
+    assert client.post("/api/spoolman/import", json={"snapshot": preview["snapshot"]}).status_code == 200
+    assert db.query(Spool).one().notes == "one\ntwo\nthree"
+
+
+def test_invisible_repeats_only_increment_linked_elsewhere(import_api):
+    client, db, rows = import_api
+    filament = FilamentLibrary(brand="Fixture", name="Private", material="PLA")
+    db.add(filament)
+    db.flush()
+    db.add(Spool(filament_id=filament.id, org_id=2, spoolman_spool_id=81))
+    db.commit()
+    rows.extend([_make_spool(81), _make_spool(81, initial_weight="invalid")])
+    preview = client.post("/api/spoolman/import/preview").json()
+    assert preview["totals"]["linked_elsewhere"] == 2
+    assert preview["new"] == preview["linked"] == preview["skipped"] == []
+    assert preview["ignored_values"] == 0
+
+
+def test_repeated_page_without_first_id_returns_502(import_api, monkeypatch):
+    from core import spoolman_client
+    client, _, _ = import_api
+    page = [{}] + [{"id": sid} for sid in range(1, 500)]
+    response = Mock()
+    response.json.side_effect = [page, page, []]
+    monkeypatch.setattr(spoolman_client, "spoolman_request", Mock(return_value=response))
+    assert client.post("/api/spoolman/import/preview").status_code == 502
+    assert response.json.call_count == 2
+
+
+@pytest.mark.parametrize("last_page", [
+    [{"id": 1, "comment": "changed"}, {"id": 2}],
+], ids=["different-first-row"])
+def test_distinct_pages_can_start_with_same_id(monkeypatch, last_page):
+    from core import spoolman_client
+    first_page = [{"id": 1}, {"id": 1, "comment": "duplicate upstream ID"}]
+    response = Mock()
+    response.json.side_effect = [first_page, last_page, []]
+    monkeypatch.setattr(spoolman_client, "spoolman_request", Mock(return_value=response))
+    assert fetch_spools(page_size=2, project=project_spool) == [
+        project_spool(row) for row in first_page + last_page
+    ]
+
+
+@pytest.mark.parametrize("confirm", [False, True], ids=["preview", "confirm"])
+def test_import_releases_config_read_before_fetch(import_api, monkeypatch, confirm):
+    from core.spoolman_settings import set_spoolman_url
+    client, db, rows = import_api
+    rows.append(_make_spool(1))
+    snapshot = client.post("/api/spoolman/import/preview").json()["snapshot"]
+    monkeypatch.setattr(settings, "spoolman_url", "")
+    set_spoolman_url(db, "http://spoolman.test")
+    db.commit()
+
+    pool = db.get_bind().pool
+    fetch = spoolman_routes._fetch_spools
+
+    def check_then_fetch(**kwargs):
+        assert pool.checkedout() == 0
+        return fetch(**kwargs)
+
+    monkeypatch.setattr(spoolman_routes, "_fetch_spools", check_then_fetch)
+    result = (client.post("/api/spoolman/import", json={"snapshot": snapshot}) if confirm
+              else client.post("/api/spoolman/import/preview"))
+    assert result.status_code == 200
+
+
+@pytest.mark.parametrize("row,reason", [({"id": 1}, "no_filament"), ({"id": 1, "filament": {}}, "no_material")])
+def test_missing_and_empty_filament_skip_reasons(import_api, row, reason):
+    client, _, rows = import_api
+    rows.append(row)
+    skipped, = client.post("/api/spoolman/import/preview").json()["skipped"]
+    assert skipped["reason_code"] == reason

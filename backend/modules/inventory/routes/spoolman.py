@@ -91,6 +91,7 @@ def preview_spoolman_import(
     if not spoolman_url:
         raise HTTPException(status_code=400, detail="Spoolman URL not configured")
     include_archived = body.include_archived if body is not None else False
+    db.rollback()  # Release the config read's connection while fetching upstream pages.
     projected = _fetch_spools(url=spoolman_url, detailed=True)
     return build_import_preview(db, current_user, projected, include_archived=include_archived)
 
@@ -105,6 +106,7 @@ def import_from_spoolman(
     spoolman_url = get_spoolman_url(db)
     if not spoolman_url:
         raise HTTPException(status_code=400, detail="Spoolman URL not configured")
+    db.rollback()
     projected = _fetch_spools(url=spoolman_url, detailed=True)
     return confirm_spoolman_import(
         db,
