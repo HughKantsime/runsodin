@@ -113,6 +113,8 @@ def export_spools_csv(current_user: dict = Depends(require_role("operator", scop
     if should_filter_org(current_user, org):
         sq = sq.filter((Spool.org_id == org) | (Spool.org_id == None))
     spools = sq.order_by(Spool.id).all()
+    from modules.inventory.services import spool_csv_custom_columns
+    cf_headers, cf_row_values = spool_csv_custom_columns(db, current_user)
 
     output = io.StringIO()
     writer = csv.writer(output)
@@ -121,7 +123,8 @@ def export_spools_csv(current_user: dict = Depends(require_role("operator", scop
     writer.writerow([
         "ID", "Filament ID", "QR Code", "RFID Tag", "Color Hex",
         "Initial Weight (g)", "Remaining Weight (g)", "Status",
-        "Printer ID", "Slot", "Storage Location", "Vendor", "Price", "Created At"
+        "Printer ID", "Slot", "Storage Location", "Vendor", "Price", "Created At",
+        *cf_headers,
     ])
 
     # Data
@@ -140,7 +143,8 @@ def export_spools_csv(current_user: dict = Depends(require_role("operator", scop
             spool.storage_location,
             spool.vendor,
             spool.price,
-            spool.created_at.isoformat() if spool.created_at else ""
+            spool.created_at.isoformat() if spool.created_at else "",
+            *cf_row_values(spool),
         ])
 
     audit_download(db, "export.downloaded", details={"export": "spools", "filters": {}})

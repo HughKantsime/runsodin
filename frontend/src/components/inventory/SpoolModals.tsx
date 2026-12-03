@@ -11,6 +11,14 @@ import { Modal } from '../ui'
 import { PurchaseFields, PURCHASE_CURRENCIES, validPurchaseDecimal, purchaseAudience, type PurchasePrincipal } from './PurchaseEvidenceModal'
 import type { PurchaseInput } from '../../types/inventory'
 import { parseServerDate } from '../../utils/shared'
+import {
+  CustomFieldsFormGroup,
+  buildCustomFieldsPayload,
+  initialDraftForFields,
+  useCustomFieldDefinitions,
+  useFarmTimeZone,
+  type CustomFieldDraft,
+} from './CustomFieldsInputs'
 
 const HYGROSCOPIC_TYPES = new Set([
   'PA', 'NYLON_CF', 'NYLON_GF', 'PPS', 'PPS_CF',
@@ -41,6 +49,15 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
   const [purchaseEnabled, setPurchaseEnabled] = useState(false)
   const [purchase, setPurchase] = useState({ currency: '', price: '', weight: '' })
   const [purchaseError, setPurchaseError] = useState('')
+  const farmZone = useFarmTimeZone()
+  const { data: spoolCustomDefs = [] } = useCustomFieldDefinitions('spool')
+  const [customDraft, setCustomDraft] = useState<CustomFieldDraft>({})
+
+  useEffect(() => {
+    if (spoolCustomDefs.length > 0) {
+      setCustomDraft(prev => ({ ...initialDraftForFields(spoolCustomDefs, undefined, farmZone), ...prev }))
+    }
+  }, [spoolCustomDefs, farmZone])
 
   const handleSubmit = (e) => {
     e.preventDefault()
@@ -48,11 +65,19 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
     if (purchaseEnabled && (!PURCHASE_CURRENCIES.includes(purchase.currency as PurchaseInput['currency']) || !validPurchaseDecimal(purchase.price, false) || !validPurchaseDecimal(purchase.weight, true))) {
       setPurchaseError('Enter a supported currency, plain nonnegative purchase price and positive purchased net weight.'); return
     }
+    const { payload: customPayload, error: customError } = buildCustomFieldsPayload(
+      spoolCustomDefs, customDraft, undefined, farmZone, true
+    )
+    if (customError) {
+      setPurchaseError(customError); return
+    }
+    setPurchaseError('')
     onCreate({
       ...form,
       filament_id: parseInt(form.filament_id),
       price: form.price ? parseFloat(form.price) : null,
-      ...(purchaseEnabled ? { purchase_evidence: { currency: purchase.currency, price: purchase.price, net_weight_g: purchase.weight } } : {})
+      ...(purchaseEnabled ? { purchase_evidence: { currency: purchase.currency, price: purchase.price, net_weight_g: purchase.weight } } : {}),
+      ...(customPayload ? { custom_fields: customPayload } : {}),
     }, owner)
   }
 
@@ -125,6 +150,13 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
 
         <label className="block"><input type="checkbox" checked={purchaseEnabled} onChange={e => setPurchaseEnabled(e.target.checked)} /> Record explicit purchase evidence</label>
         {purchaseEnabled && <PurchaseFields {...purchase} onChange={(field, value) => setPurchase({ ...purchase, [field]: value })} />}
+        <CustomFieldsFormGroup
+          definitions={spoolCustomDefs}
+          draft={customDraft}
+          onChange={setCustomDraft}
+          farmZone={farmZone}
+          idPrefix="create-spool"
+        />
         {purchaseError && <p role="alert">{purchaseError}</p>}
         <div data-modal-footer className="flex gap-3 pt-2">
           <button

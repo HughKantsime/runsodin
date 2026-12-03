@@ -3,7 +3,7 @@
 from datetime import datetime
 from io import BytesIO
 from modules.inventory.constants import MAX_LOW_STOCK_THRESHOLD_G
-from typing import Optional
+from typing import Any, Optional
 import math
 
 from fastapi import HTTPException
@@ -78,6 +78,7 @@ class SpoolCreate(PydanticBaseModel):
     storage_location: Optional[str] = None
     notes: Optional[str] = None
     spoolman_spool_id: Optional[int] = Field(default=None, strict=True, ge=1, le=MAX_SPOOLMAN_ID)  # Spoolman link (usage push)
+    custom_fields: Optional[dict[str, Any]] = None
 
 
 class SpoolUpdate(PydanticBaseModel):
@@ -139,6 +140,7 @@ class SpoolUpdate(PydanticBaseModel):
     vendor: Optional[str] = None
     lot_number: Optional[str] = None
     spoolman_spool_id: Optional[int] = Field(default=None, strict=True, ge=1, le=MAX_SPOOLMAN_ID)  # null unlinks
+    custom_fields: Optional[dict[str, Any]] = None
 
 
 class SpoolResponse(PydanticBaseModel):
@@ -230,6 +232,7 @@ class _FilamentRecordFields(PydanticBaseModel):
     glow: Optional[bool] = None
     multi_color_hexes: Optional[list[str]] = None
     multi_color_direction: Optional[str] = None
+    custom_fields: Optional[dict[str, Any]] = None
 
     @field_validator(
         "density_g_cm3", "diameter_mm", "net_weight_g", "empty_spool_weight_g",

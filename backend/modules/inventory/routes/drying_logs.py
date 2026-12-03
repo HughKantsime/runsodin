@@ -12,6 +12,14 @@ from core.spoolman_settings import get_spoolman_url
 from core.db import get_db
 from core.rbac import require_role, require_action
 from modules.inventory.catalogue import catalogue_fields
+from modules.inventory.custom_fields import (
+    assign_custom_fields,
+    filter_filaments_by_custom_fields,
+    load_filament_definitions_map,
+    parse_custom_query_filters,
+    project_custom_fields,
+    validate_and_merge_custom_fields,
+)
 from modules.inventory.filament_record import (
     FILAMENT_RECORD_FIELDS,
     filament_record_fields,
@@ -37,17 +45,20 @@ def _require_global_rate_writer(current_user: dict) -> None:
 def list_filaments(
     brand: Optional[str] = None,
     material: Optional[str] = None,
+    request: Request = None,
     current_user: dict = Depends(require_role("viewer", scope="read:spools")),
     db: Session = Depends(get_db)
 ):
     """Get filaments from library."""
+    raw_custom_filters = parse_custom_query_filters(request)
     query = db.query(FilamentLibrary)
     if brand:
         query = query.filter(FilamentLibrary.brand == brand)
     if material:
         query = query.filter(FilamentLibrary.material == material)
 
-    library_filaments = query.all()
+    defs_by_key = load_filament_definitions_map(db)
+    library_filaments = filter_filaments_by_custom_fields(query.all(), raw_custom_filters, defs_by_key)
     result = []
     for f in library_filaments:
         result.append({
@@ -55,6 +66,7 @@ def list_filaments(
             "source": "library",
             **catalogue_fields(f),
             **filament_record_fields(f),
+            "custom_fields": project_custom_fields(f.custom_fields, defs_by_key),
             "brand": f.brand,
             "name": f.name,
             "material": f.material,
@@ -70,6 +82,12 @@ def add_custom_filament(data: FilamentCreateRequest, current_user: dict = Depend
     """Add a custom filament to the library."""
     if data.cost_per_gram is not None:
         _require_global_rate_writer(current_user)
+    defs_by_key = load_filament_definitions_map(db)
+    merged_cf = (
+        validate_and_merge_custom_fields(None, data.custom_fields, defs_by_key)
+        if data.custom_fields is not None
+        else None
+    )
     filament = FilamentLibrary(
         brand=data.brand,
         name=data.name,
@@ -78,6 +96,7 @@ def add_custom_filament(data: FilamentCreateRequest, current_user: dict = Depend
         cost_per_gram=data.cost_per_gram,
         is_custom=True,
         **{field: getattr(data, field) for field in FILAMENT_RECORD_FIELDS},
+        custom_fields=null() if not merged_cf else merged_cf,
     )
     db.add(filament)
     db.commit()
@@ -87,6 +106,7 @@ def add_custom_filament(data: FilamentCreateRequest, current_user: dict = Depend
         "name": filament.name,
         "cost_per_gram": filament.cost_per_gram,
         **filament_record_fields(filament),
+        "custom_fields": project_custom_fields(filament.custom_fields, defs_by_key),
         "message": "Filament added",
     }
 
@@ -119,6 +139,7 @@ async def get_combined_filaments(current_user: dict = Depends(require_role("view
         except Exception as e:
             log.debug(f"Failed to fetch spoolman spools: {e}")
 
+    defs_by_key = load_filament_definitions_map(db)
     library = db.query(FilamentLibrary).all()
     for f in library:
         result.append({
@@ -126,6 +147,7 @@ async def get_combined_filaments(current_user: dict = Depends(require_role("view
             "source": "library",
             **catalogue_fields(f),
             **filament_record_fields(f),
+            "custom_fields": project_custom_fields(f.custom_fields, defs_by_key),
             "brand": f.brand,
             "name": f.name,
             "material": f.material,
@@ -149,11 +171,13 @@ def get_filament(filament_id: str, current_user: dict = Depends(require_role("vi
     filament = db.query(FilamentLibrary).filter(FilamentLibrary.id == fid).first()
     if not filament:
         raise HTTPException(status_code=404, detail="Filament not found")
+    defs_by_key = load_filament_definitions_map(db)
     return {
         "id": f"lib_{filament.id}",
         "source": "library",
         **catalogue_fields(filament),
         **filament_record_fields(filament),
+        "custom_fields": project_custom_fields(filament.custom_fields, defs_by_key),
         "brand": filament.brand,
         "name": filament.name,
         "material": filament.material,
@@ -212,6 +236,12 @@ def update_filament(filament_id: str, updates: FilamentUpdateRequest, request: R
     if ("material" in update_data and update_data["material"] != filament.material
             and filament.cost_per_gram is not None):
         _require_global_rate_writer(current_user)
+    defs_by_key = load_filament_definitions_map(db)
+    if "custom_fields" in updates.model_fields_set:
+        update_data.pop("custom_fields", None)
+        merged_cf = validate_and_merge_custom_fields(filament.custom_fields, updates.custom_fields, defs_by_key)
+        assign_custom_fields(filament, merged_cf)
+
     for field, value in update_data.items():
         # Force an explicit clear even when a legacy JSON null loaded as Python None.
         if field == 'multi_color_hexes' and value is None:
@@ -222,6 +252,7 @@ def update_filament(filament_id: str, updates: FilamentUpdateRequest, request: R
     return {
         "id": f"lib_{filament.id}",
         **filament_record_fields(filament),
+        "custom_fields": project_custom_fields(filament.custom_fields, defs_by_key),
         "brand": filament.brand,
         "name": filament.name,
         "material": filament.material,

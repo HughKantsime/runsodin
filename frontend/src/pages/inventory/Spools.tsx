@@ -22,6 +22,13 @@ import StockReliability from '../../components/inventory/StockReliability'
 import InventoryConflicts from '../../components/inventory/InventoryConflicts'
 import SpoolmanLinkConflicts from '../../components/inventory/SpoolmanLinkConflicts'
 import SpoolmanImportModal from '../../components/inventory/SpoolmanImportModal'
+import {
+  SpoolCustomFieldFilters,
+  serializeSpoolCustomFilters,
+  useCustomFieldDefinitions,
+  useFarmTimeZone,
+  type SpoolCustomFilterState,
+} from '../../components/inventory/CustomFieldsInputs'
 
 export default function Spools() {
   const org = useOrg()
@@ -49,6 +56,10 @@ export default function Spools() {
   const [sortBy, _setSortBy] = useState(() => searchParams.get('sort') || 'printer')
   const [groupByPrinter, setGroupByPrinter] = useState(true)
   const [searchQuery, _setSearchQuery] = useState(() => searchParams.get('q') || '')
+  const [customFilterState, setCustomFilterState] = useState<SpoolCustomFilterState>({})
+  const farmZone = useFarmTimeZone()
+  const { data: spoolCustomDefs = [] } = useCustomFieldDefinitions('spool', org.orgId)
+  const serializedCustomFilters = serializeSpoolCustomFilters(spoolCustomDefs, customFilterState, farmZone)
 
   const updateSearchParams = useCallback((updates: Record<string, string>) => {
     setSearchParams(prev => {
@@ -80,8 +91,12 @@ export default function Spools() {
   }, [updateSearchParams])
 
   const { data: spools, isLoading } = useQuery({
-    queryKey: ['spools', filter, org.orgId],
-    queryFn: () => spoolsApi.list({ status: filter === 'all' ? undefined : filter, org_id: org.orgId })
+    queryKey: ['spools', filter, org.orgId, serializedCustomFilters],
+    queryFn: () => spoolsApi.list({
+      status: filter === 'all' ? undefined : filter,
+      org_id: org.orgId,
+      ...(Object.keys(serializedCustomFilters).length > 0 ? { custom: serializedCustomFilters } : {}),
+    })
   })
 
   const { data: allSpools } = useQuery({
@@ -304,6 +319,13 @@ export default function Spools() {
             />
           </div>
 
+          <SpoolCustomFieldFilters
+            definitions={spoolCustomDefs}
+            state={customFilterState}
+            onChange={setCustomFilterState}
+            farmZone={farmZone}
+          />
+
           {/* Filter tabs + Sort controls */}
           <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 mb-4 md:mb-6">
             <TabBar
@@ -389,6 +411,7 @@ export default function Spools() {
               onArchive={handleArchive}
               onEdit={setEditingSpool}
               onDry={setDryingSpool}
+              customFieldDefs={spoolCustomDefs}
             />
           )}
         </>

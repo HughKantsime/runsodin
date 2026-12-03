@@ -52,6 +52,7 @@ class FilamentLibrary(Base):
     multi_color_direction = Column(Text, nullable=True)
     spoolman_filament_id = Column(Integer, nullable=True)
     external_id = Column(String(200), nullable=True)
+    custom_fields = Column(JSON(none_as_null=True), nullable=True)
     __table_args__ = (
         Index('uq_filament_catalogue_code', 'brand', 'catalogue_code', unique=True,
               sqlite_where=text('catalogue_code IS NOT NULL'),
@@ -118,6 +119,7 @@ class Spool(Base):
     remaining_measured_at = Column(DateTime, nullable=True)
     remaining_measured_g = Column(Float, nullable=True)
     remaining_measured_printer_id = Column(Integer, nullable=True)
+    custom_fields = Column(JSON(none_as_null=True), nullable=True)
 
     # Relationships
     filament = relationship("FilamentLibrary", back_populates="spools")
@@ -213,3 +215,34 @@ class ConsumableUsage(Base):
 
     consumable = relationship("Consumable", back_populates="usage_history")
     order = relationship("Order")
+
+
+class CustomFieldDefinition(Base):
+    """User-defined custom field schema for spools (per-org or shared) and filaments (global)."""
+    __tablename__ = "custom_field_definitions"
+
+    id = Column(Integer, primary_key=True)
+    entity = Column(String(16), nullable=False)
+    org_id = Column(Integer, nullable=True)
+    key = Column(String(40), nullable=False)
+    label = Column(String(80), nullable=False)
+    field_type = Column(String(16), nullable=False)
+    choices = Column(JSON(none_as_null=True), nullable=True)
+    multi_choice = Column(Boolean, nullable=False, default=False)
+    sort_order = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, server_default=func.now())
+
+    __table_args__ = (
+        Index(
+            'uq_custom_field_def_org', 'entity', 'org_id', 'key',
+            unique=True,
+            sqlite_where=text('org_id IS NOT NULL'),
+            postgresql_where=text('org_id IS NOT NULL'),
+        ),
+        Index(
+            'uq_custom_field_def_global', 'entity', 'key',
+            unique=True,
+            sqlite_where=text('org_id IS NULL'),
+            postgresql_where=text('org_id IS NULL'),
+        ),
+    )

@@ -13,6 +13,10 @@ import type {
   ConsumableCreate,
   ConsumableUpdate,
   ConsumableAdjust,
+  CustomFieldEntity,
+  CustomFieldDefinition,
+  CustomFieldCreate,
+  CustomFieldUpdate,
 } from '../types'
 
 // QR code spool scanning + full CRUD
@@ -135,6 +139,17 @@ export const spools = {
     if (filters.status) params.append('status', filters.status)
     if (filters.printer_id) params.append('printer_id', String(filters.printer_id))
     if (filters.org_id != null) params.append('org_id', String(filters.org_id))
+    if (filters.custom) {
+      for (const [key, value] of Object.entries(filters.custom)) {
+        if (Array.isArray(value)) {
+          for (const item of value) {
+            if (item !== '') params.append(`custom.${key}`, item)
+          }
+        } else if (value !== '') {
+          params.append(`custom.${key}`, value)
+        }
+      }
+    }
     return fetchAPI(`/spools?${params}`)
   },
   purchaseEvidence: (id: number): Promise<PurchaseEvidence> => fetchAPI(`/spools/${id}/purchase-evidence`),
@@ -202,6 +217,20 @@ export const filaments = {
   create: (data: FilamentCreate): Promise<Filament> => fetchAPI('/filaments', { method: 'POST', body: JSON.stringify(data) }),
   update: ({ id, ...data }: { id: number } & Record<string, unknown>): Promise<Filament> => fetchAPI(`/filaments/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   remove: (id: number): Promise<void> => fetchAPI(`/filaments/${id}`, { method: 'DELETE' }),
+}
+
+export const customFields = {
+  list: (entity: CustomFieldEntity, orgId?: number | null): Promise<CustomFieldDefinition[]> => {
+    const params = new URLSearchParams({ entity })
+    if (orgId != null) params.set('org_id', String(orgId))
+    return fetchAPI(`/custom-fields?${params}`)
+  },
+  create: (data: CustomFieldCreate): Promise<CustomFieldDefinition> =>
+    fetchAPI('/custom-fields', { method: 'POST', body: JSON.stringify(data) }),
+  update: (id: number, data: CustomFieldUpdate): Promise<CustomFieldDefinition> =>
+    fetchAPI(`/custom-fields/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  remove: (id: number): Promise<void> =>
+    fetchAPI(`/custom-fields/${id}`, { method: 'DELETE' }),
 }
 
 // Consumables

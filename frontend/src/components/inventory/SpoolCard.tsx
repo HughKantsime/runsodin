@@ -10,8 +10,9 @@ import PurchaseEvidenceAction from './PurchaseEvidenceModal'
 import { Printer as PrinterIcon, Package, QrCode, Scale, Archive, Pencil, Droplets } from 'lucide-react'
 import { canDo } from '../../permissions'
 import { ProgressBar, Button, SpoolRing } from '../ui'
-import type { Spool, Printer } from '../../types'
+import type { Spool, Printer, CustomFieldDefinition } from '../../types'
 import { useFoundry } from '../../hooks/themePreferences'
+import { CustomFieldsDisplay } from './CustomFieldsInputs'
 
 const HYGROSCOPIC_TYPES = new Set([
   'PA', 'NYLON_CF', 'NYLON_GF', 'PPS', 'PPS_CF',
@@ -28,8 +29,9 @@ interface SpoolCardProps {
   onSetSealed?: (change: { id: number; sealed: boolean }) => void
   onDry: (spool: Spool) => void
   printers?: Printer[]
+  customFieldDefs?: CustomFieldDefinition[]
 }
-export default function SpoolCard({ spool, onLoad, onUnload, onUse, onArchive, onEdit, onSetSealed, onDry, printers }: SpoolCardProps) {
+export default function SpoolCard({ spool, onLoad, onUnload, onUse, onArchive, onEdit, onSetSealed, onDry, printers, customFieldDefs }: SpoolCardProps) {
   const foundry = useFoundry()
   const fullName = `${spool.filament_brand || ''} ${spool.filament_name || ''}`.trim()
   const { ref: titleRef, overflow: titleClamped } = useTextOverflow<HTMLSpanElement>(fullName)
@@ -137,6 +139,8 @@ export default function SpoolCard({ spool, onLoad, onUnload, onUse, onArchive, o
           PA profile: <span className="font-mono">{spool.pa_profile}</span>
         </div>
       )}
+
+      <CustomFieldsDisplay values={spool.custom_fields} definitions={customFieldDefs} />
 
       {/* Hygroscopic indicator */}
       {HYGROSCOPIC_TYPES.has(spool.filament_material) && (

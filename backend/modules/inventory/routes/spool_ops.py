@@ -21,6 +21,10 @@ from core.db import get_db
 from core.dependencies import log_audit
 from core.rbac import (check_org_access, check_org_write, get_org_scope, require_action, require_role,
                        should_filter_org, unscoped_write_detail)
+from modules.inventory.custom_fields import (
+    assign_custom_fields, definitions_for_org, load_spool_definitions_index,
+    spool_csv_custom_columns, validate_and_merge_custom_fields,
+)
 from modules.inventory.filament_record import spool_length_fields
 from modules.inventory.stock import break_seal
 from modules.inventory.models import Spool
@@ -47,12 +51,14 @@ def export_spools_csv(
     if should_filter_org(current_user, org):
         query = query.filter((Spool.org_id == org) | Spool.org_id.is_(None))
     spools = query.all()
+    cf_headers, cf_row_values = spool_csv_custom_columns(db, current_user)
     output = io_mod.StringIO()
     writer = csv_mod.writer(output)
     writer.writerow([
         "ID", "Brand", "Name", "Material", "Color", "Initial Weight (g)",
         "Remaining Weight (g)", "% Remaining", "Status", "Vendor", "Price",
         "Storage Location", "Notes", "PA Profile",
+        *cf_headers,
     ])
     for s in spools:
         writer.writerow([
@@ -70,6 +76,7 @@ def export_spools_csv(
             s.storage_location or "",
             s.notes or "",
             s.pa_profile or "",
+            *cf_row_values(s),
         ])
     audit_download(db, "export.downloaded", details={"export": "spools", "filters": {}})
     output.seek(0)
@@ -145,6 +152,7 @@ def lookup_spool_by_qr(qr_code: str, current_user: dict = Depends(require_role("
     spool = db.query(Spool).filter(Spool.qr_code == qr_code).first()
     if not spool or not check_org_access(current_user, spool.org_id):
         raise HTTPException(status_code=404, detail="Spool not found")
+    defs_index = load_spool_definitions_index(db, current_user)
 
     return {
         "id": spool.id,
@@ -155,6 +163,7 @@ def lookup_spool_by_qr(qr_code: str, current_user: dict = Depends(require_role("
         "color_hex": spool.filament.color_hex if spool.filament else None,
         "remaining_weight": spool.remaining_weight_g,
         **spool_length_fields(spool),
+        "custom_fields": defs_index.project(spool),
         "initial_weight": spool.initial_weight_g,
         "location_printer_id": spool.location_printer_id,
         "location_slot": spool.location_slot,
@@ -261,13 +270,28 @@ async def bulk_update_spools(body: dict, current_user: dict = Depends(require_ac
             or any(not check_org_access(current_user, spool.org_id) for spool in selected)):
         raise HTTPException(status_code=404, detail="Spool not found")
     skipped = []
-    writable_ids = []
+    writable_spools = []
     for spool in selected:
         if check_org_write(current_user, spool.org_id):
-            writable_ids.append(spool.id)
+            writable_spools.append(spool)
         else:
             skipped.append({"spool_id": spool.id, "detail": unscoped_write_detail("spool")})
+    writable_ids = [s.id for s in writable_spools]
     action = body.get("action", "")
+    has_custom_fields = "custom_fields" in body
+    merged_custom_by_id = {}
+    if has_custom_fields:
+        if action == "delete":
+            raise HTTPException(status_code=400, detail="Cannot set custom fields while deleting spools")
+        if action not in ("", "custom_fields", "set_custom_fields", "update", "archive", "activate"):
+            raise HTTPException(status_code=400, detail=f"Unknown action: {action}")
+        defs_cache = {}
+        for spool in writable_spools:
+            if spool.org_id not in defs_cache:
+                defs_cache[spool.org_id] = definitions_for_org(db, "spool", spool.org_id)
+            merged_custom_by_id[spool.id] = validate_and_merge_custom_fields(
+                spool.custom_fields, body["custom_fields"], defs_cache[spool.org_id]
+            )
     count = 0
 
     if action == "archive":
@@ -290,10 +314,17 @@ async def bulk_update_spools(body: dict, current_user: dict = Depends(require_ac
                 break_seal(db, sid)
                 clear_spool_crossings(db, sid)
             count += result.rowcount
+    elif has_custom_fields and action in ("", "custom_fields", "set_custom_fields", "update"):
+        count = len(writable_spools)
     else:
         raise HTTPException(status_code=400, detail=f"Unknown action: {action}")
 
-    log_audit(db, f"bulk_{action}", "spools", details=f"{count} spools")
+    if has_custom_fields:
+        for spool in writable_spools:
+            assign_custom_fields(spool, merged_custom_by_id[spool.id])
+
+    audit_action = f"bulk_{action}" if action else "bulk_custom_fields"
+    log_audit(db, audit_action, "spools", details=f"{count} spools")
     db.commit()
     result = {"status": "ok", "affected": count}
     if skipped:

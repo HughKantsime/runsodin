@@ -55,7 +55,7 @@ def spool_seal_refusal(db, spool_id):
     return seal_refusal(*facts)
 
 
-def low_stock_rows(spools):
+def low_stock_rows(spools, custom_fields_for=None):
     result = []
     for s in spools:
         threshold = s.low_stock_threshold_g if s.low_stock_threshold_g is not None else 50
@@ -69,6 +69,7 @@ def low_stock_rows(spools):
                 "remaining_weight_g": remaining,
                 "low_stock_threshold_g": threshold,
                 "location_printer_id": s.location_printer_id,
+                "custom_fields": custom_fields_for(s) if custom_fields_for else {},
             })
     return result
 

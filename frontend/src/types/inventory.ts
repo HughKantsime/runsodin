@@ -4,6 +4,50 @@ import type { FilamentType } from './printer';
 
 export type SpoolStatus = 'active' | 'empty' | 'archived';
 
+export type CustomFieldEntity = 'spool' | 'filament';
+export type CustomFieldType =
+  | 'text'
+  | 'integer'
+  | 'integer_range'
+  | 'float'
+  | 'float_range'
+  | 'datetime'
+  | 'boolean'
+  | 'choice';
+export type CustomFieldValue = string | number | boolean | [number, number] | string[] | null;
+export type CustomFieldValues = Record<string, CustomFieldValue>;
+
+export interface CustomFieldDefinition {
+  id: number;
+  entity: CustomFieldEntity;
+  org_id: number | null;
+  key: string;
+  label: string;
+  field_type: CustomFieldType;
+  choices: string[] | null;
+  multi_choice: boolean;
+  sort_order: number;
+  created_at: string | null;
+  can_edit?: boolean;
+}
+
+export interface CustomFieldCreate {
+  entity: CustomFieldEntity;
+  key: string;
+  label: string;
+  field_type: CustomFieldType;
+  choices?: string[] | null;
+  multi_choice?: boolean;
+  sort_order?: number;
+}
+
+export interface CustomFieldUpdate {
+  label?: string;
+  choices?: string[];
+  sort_order?: number;
+  force?: boolean;
+}
+
 export interface PurchaseInput {
   currency: 'USD' | 'EUR' | 'GBP' | 'CAD' | 'AUD' | 'JPY' | 'CHF' | 'NZD';
   price: string;
@@ -63,6 +107,7 @@ export interface Spool {
   remaining_length_mm?: number | null;
   used_length_mm?: number | null;
   can_use_by_length?: boolean;
+  custom_fields?: CustomFieldValues;
 }
 
 export interface SpoolLookup {
@@ -77,6 +122,7 @@ export interface SpoolLookup {
   remaining_length_mm: number | null;
   used_length_mm: number | null;
   can_use_by_length: boolean;
+  custom_fields?: CustomFieldValues;
   location_printer_id: number | null;
   location_slot: number | null;
 }
@@ -103,6 +149,7 @@ export interface SpoolCreate {
   pa_profile?: string;
   low_stock_threshold_g?: number;
   spoolman_spool_id?: number;
+  custom_fields?: CustomFieldValues;
 }
 
 export interface SpoolUpdate {
@@ -118,6 +165,7 @@ export interface SpoolUpdate {
   low_stock_threshold_g?: number;
   rfid_tag?: string;
   color_hex?: string;
+  custom_fields?: CustomFieldValues;
 }
 
 export interface SpoolLoadRequest {
@@ -165,6 +213,7 @@ export interface SpoolListFilters {
   status?: string;
   printer_id?: number | string;
   org_id?: number;
+  custom?: Record<string, string | string[]>;
 }
 
 // ---- Filament Library ----
@@ -190,6 +239,7 @@ export interface FilamentRecordFields {
   glow?: boolean | null;
   multi_color_hexes?: string[] | null;
   multi_color_direction?: MultiColorDirection | null;
+  custom_fields?: CustomFieldValues;
 }
 
 export interface Filament extends FilamentRecordFields {
