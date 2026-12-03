@@ -8,11 +8,16 @@ import json
 from typing import Optional
 from fastapi import HTTPException
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 from core.api_token_policy import parse_token_scopes, token_scope_granted
 from core.display_names import filename_stem
+from core.errors import ErrorCode, OdinError
 from core.model_preview_access import accessible_preview_file
 from core.printer_identity import BAMBU_VARIANT_SUFFIXES
-from core.rbac import require_role
+from core.rbac import check_org_write
+
+
+ALLOWED_PRINT_FILE_EXTENSIONS = {".3mf", ".gcode", ".bgcode"}
 
 
 def _lock_upload_workflow(db):
@@ -24,7 +29,7 @@ def _lock_upload_workflow(db):
         db.execute(text("UPDATE groups SET id=id WHERE id=-1"))
 
 
-async def _fresh_upload_actor(db, principal):
+async def _fresh_upload_actor(db, principal, required_scope="write:models"):
     _lock_upload_workflow(db)
     row = db.execute(text("SELECT id,role,group_id,is_active FROM users WHERE id=:id"),
                      {"id": principal["id"]}).fetchone()
@@ -48,19 +53,19 @@ async def _fresh_upload_actor(db, principal):
             if expired:
                 raise HTTPException(status_code=403, detail="Upload authorization is no longer available")
         fresh["_token_scopes"] = parse_token_scopes(token.scopes) or []
-        if not token_scope_granted(fresh["_token_scopes"], "write:models"):
+        if not token_scope_granted(fresh["_token_scopes"], required_scope):
             raise HTTPException(status_code=403, detail="Upload authorization is no longer available")
     # Re-check the upload.upload permission against the fresh account row (the
     # role matrix is read again, so a change since the request began applies).
-    return await _recheck_upload_permission(db, fresh)
+    return await _recheck_upload_permission(db, fresh, required_scope)
 
 
-async def _recheck_upload_permission(db, fresh):
+async def _recheck_upload_permission(db, fresh, required_scope):
     from core.rbac import _check_token_scope, _is_platform_superadmin
     from core.rbac_policy import action_roles
     if not _is_platform_superadmin(fresh) and fresh.get("role") not in action_roles(db, "upload.upload"):
         raise HTTPException(status_code=403, detail="Insufficient permissions")
-    _check_token_scope(fresh, "write:models")
+    _check_token_scope(fresh, required_scope)
     return fresh
 
 
@@ -142,3 +147,36 @@ def _studio_print_notes(note: Optional[str], profile_metadata: Optional[dict]) -
         pieces.append("ODIN Studio profile_metadata: " + json.dumps(profile_metadata, sort_keys=True))
     return "\n\n".join(pieces) if pieces else None
 
+
+def _validate_studio_print_file_name(filename: str) -> str:
+    ext = os.path.splitext(filename or "")[1].lower()
+    if ext not in ALLOWED_PRINT_FILE_EXTENSIONS:
+        raise OdinError(
+            ErrorCode.validation_failed,
+            "Only .3mf, .gcode, and .bgcode files are supported",
+            status=400,
+            retriable=False,
+        )
+    return ext
+
+
+def _get_accessible_printer(db: Session, printer_id: int, current_user: dict, *, allow_shared=False):
+    printer = db.execute(
+        text("SELECT id, name, org_id, api_type, machine_type, is_active, shared, bed_x_mm, bed_y_mm FROM printers WHERE id = :id"),
+        {"id": printer_id},
+    ).fetchone()
+    if not printer:
+        raise OdinError(
+            ErrorCode.printer_not_found,
+            f"Printer {printer_id} not found",
+            status=404,
+            retriable=False,
+        )
+    if not (check_org_write(current_user, printer.org_id, operate=True) or (allow_shared and printer._mapping.get("shared"))):
+        raise OdinError(
+            ErrorCode.printer_not_found,
+            f"Printer {printer_id} not found",
+            status=404,
+            retriable=False,
+        )
+    return printer

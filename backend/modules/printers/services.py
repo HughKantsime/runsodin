@@ -570,3 +570,22 @@ def cc2_diagnostics(db, actor):
                       'firmware': live.get('firmware'), 'status': live.get('status', {}),
                       'last_refusal': get(db, f'cc2_refusal:{printer.id}').get('message')})
     return items
+
+
+def slicer_needs_mapping(db, printer, source_count):
+    """No physical tray selection travels with a slicer upload."""
+    from sqlalchemy import text
+    from modules.printers.dispatch_options import _requires_ams_mapping
+    from modules.printers.dispatch_support import is_kobra_s1
+    if printer is None:
+        return source_count > 1
+    if is_kobra_s1(printer):
+        return True
+    if printer.api_type != "bambu":
+        return False
+    slots = db.execute(text("SELECT slot_number FROM filament_slots WHERE printer_id=:id"),
+                       {"id": printer.id}).all()
+    return source_count > 1 or _requires_ams_mapping({
+        "api_type": printer.api_type, "model": printer.model, "machine_type": printer.machine_type,
+        "slot_count": printer.slot_count, "filament_slots": slots,
+    })

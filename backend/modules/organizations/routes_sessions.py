@@ -5,7 +5,8 @@ from core.rbac import require_scope, handler_enforces_token_scope, require_inter
 import json
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from typing import Annotated
 from modules.organizations.session_schemas import QuotaUpdateRequest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -158,8 +159,15 @@ from pydantic import BaseModel, ConfigDict, StrictBool
 
 @router.post("/tokens", tags=["API Tokens"], dependencies=[Depends(require_interactive_session())])
 @limiter.limit("10/minute")
-async def create_api_token(request: Request, body: dict, current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):
-    """Create a new scoped API token for the current user."""
+async def create_api_token(request: Request, body: Annotated[dict, Body(json_schema_extra={"properties": {
+    "name": {"type": "string"}, "scopes": {"type": "array", "items": {"type": "string", "enum": sorted(VALID_SCOPES)}},
+    "expires_days": {"type": "integer", "minimum": 1}, "arrival": {"enum": ["library", "queue", "education"]},
+    "printer_id": {"type": "integer", "minimum": 1}, "cost_center_id": {"type": "integer", "minimum": 1},
+}})], current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):
+    """Create a personal token. For a slicer, choose only `submit:slicer` in `scopes`.
+    Set `arrival` to `library` (default), `queue` with an optional `printer_id`, or
+    `education` with a required `cost_center_id`. The full key is shown once.
+    """
     import secrets
     raw_name = body.get("name", "")
     if not isinstance(raw_name, str):
@@ -209,6 +217,32 @@ async def create_api_token(request: Request, body: dict, current_user: dict = De
             raise HTTPException(status_code=422, detail=refusal)
         if expires_days is None:
             expires_days = CAMERA_TOKEN_DEFAULT_DAYS
+    from core.api_token_policy import SLICER_SCOPE, SLICER_TOKEN_SUFFIX
+    destination = {}
+    if SLICER_SCOPE in scopes:
+        if scopes != [SLICER_SCOPE] or current_user.get("_auth_kind") not in ("bearer_jwt", "session_jwt"):
+            raise HTTPException(403, "Sign in and create a key with only the slicer permission.")
+        arrival = body.get("arrival", "library")
+        printer_id, center_id = body.get("printer_id"), body.get("cost_center_id")
+        if arrival not in ("library", "queue", "education"):
+            raise HTTPException(422, "Choose the library, queue, or Education as the destination.")
+        if printer_id is not None:
+            if arrival != "queue" or type(printer_id) is not int or not 0 < printer_id <= 2147483647:
+                raise HTTPException(422, "Choose a printer for a queue key.")
+            from core.ams_mapping import accessible_printer
+            accessible_printer(db, printer_id, current_user)
+        if arrival == "education":
+            if type(center_id) is not int or not 0 < center_id <= 2147483647:
+                raise HTTPException(422, "Choose a cost center for this key.")
+            from modules.organizations.services import check_slicer_education
+            from core.slicer_tokens import check_action
+            check_action(db, current_user, "upload.upload")
+            check_slicer_education(db, current_user, center_id)
+        elif center_id is not None:
+            raise HTTPException(422, "Choose Education to set a cost center.")
+        destination = {"arrival": arrival, "printer_id": printer_id, "cost_center_id": center_id}
+    elif any(k in body for k in ("arrival", "printer_id", "cost_center_id")):
+        raise HTTPException(422, "Choose the slicer permission to set an arrival destination.")
     expires_at = None
     if expires_days is not None:
         if isinstance(expires_days, bool) or not isinstance(expires_days, int) or expires_days <= 0:
@@ -230,6 +264,8 @@ async def create_api_token(request: Request, body: dict, current_user: dict = De
         expires_at = min(expires_at, parent) if expires_at is not None else parent
 
     raw_token = f"odin_{secrets.token_urlsafe(32)}"
+    if destination:
+        raw_token += SLICER_TOKEN_SUFFIX
     token_prefix = raw_token[:10]
     token_hash_val = hash_password(raw_token)
 
@@ -238,13 +274,16 @@ async def create_api_token(request: Request, body: dict, current_user: dict = De
     params = {"user_id": current_user["id"], "name": name, "token_hash": token_hash_val,
               "prefix": token_prefix, "scopes": json.dumps(scopes), "expires_at": expires_at}
     token_id = execute_insert_returning_id(db, insert_sql, params)
+    if destination:
+        db.execute(text("UPDATE api_tokens SET arrival=:arrival,printer_id=:printer_id,cost_center_id=:cost_center_id "
+                        "WHERE id=:id"), {**destination, "id": token_id})
     db.flush()
     log_audit(db, "api_token_created", "api_token", token_id, f"Token '{name}' created")
     db.commit()
 
     return {
         "id": token_id, "name": name, "token": raw_token, "prefix": token_prefix,
-        "scopes": scopes, "expires_at": expires_at.isoformat() if expires_at else None,
+        **destination, "scopes": scopes, "expires_at": expires_at.isoformat() if expires_at else None,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -258,11 +297,12 @@ async def list_api_tokens(current_user: dict = Depends(require_role("viewer")), 
                           managed_square_setup: bool = False):
     """Optionally include revocable Square grants in a signed-in admin's list."""
     rows = db.execute(text(
-        "SELECT id, name, token_prefix, scopes, expires_at, last_used_at, created_at "
+        "SELECT id, name, token_prefix, scopes, expires_at, last_used_at, created_at, arrival, printer_id, cost_center_id "
         "FROM api_tokens WHERE user_id = :uid ORDER BY created_at DESC"),
         {"uid": current_user["id"]}).fetchall()
     tokens = [{
         "id": r.id, "name": r.name, "prefix": r.token_prefix,
+        **({"arrival": r.arrival, "printer_id": r.printer_id, "cost_center_id": r.cost_center_id} if r.arrival else {}),
         "scopes": parse_token_scopes(r.scopes) or [],
         "expires_at": r.expires_at, "last_used_at": r.last_used_at, "created_at": r.created_at,
     } for r in rows]
@@ -309,6 +349,8 @@ async def set_square_setup_grant(token_id: int, body: SquareSetupGrant,
             raise HTTPException(403, "You need the Manage Square permission to grant Square setup access.")
         check_grant_expiry(row.expires_at)
     scopes = parse_token_scopes(row.scopes)
+    if scopes and "submit:slicer" in scopes:
+        raise HTTPException(409, "A slicer key can only send files.")
     if not scopes or 'read:cameras' in scopes:
         raise HTTPException(409, "Create a valid token for Square setup; camera tokens cannot have other permissions")
     if (SQUARE_SETUP_SCOPE in scopes) != body.enabled:

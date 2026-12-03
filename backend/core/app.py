@@ -10,9 +10,10 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from core.license_lock import LicenseLockError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.routing import get_route_path
 from sqlalchemy import text
 
 log = logging.getLogger("odin.api")
@@ -163,8 +164,8 @@ def _register_http_middleware(app: FastAPI, *, response_middleware=()) -> None:
         # reconstructed from the attacker-controlled Host header. Affected
         # Starlette versions can otherwise produce a request.url.path that
         # disagrees with the path actually dispatched by the router.
-        path = request.scope.get("path") or request.url.path
-        reserved = ("/api", "/static", "/health", "/ws", "/openapi.json")
+        path = get_route_path(request.scope)
+        reserved = ("/slicer", "/api", "/static", "/health", "/ws", "/openapi.json")
         return not any(path == prefix or path.startswith(prefix + "/") for prefix in reserved)
 
     @app.middleware("http")
@@ -173,7 +174,15 @@ def _register_http_middleware(app: FastAPI, *, response_middleware=()) -> None:
         from core.db import SessionLocal
         from fastapi.responses import JSONResponse
 
-        path = request.scope["path"]
+        path = get_route_path(request.scope)
+        from core.api_token_policy import SLICER_TOKEN_SUFFIX
+        from core.auth_headers import scoped_token
+        from core.rbac_routes import SLICER_ROUTES
+        slicer_route = any(path == route_path for _, route_path in SLICER_ROUTES)
+        if (path == "/slicer" or path.startswith("/slicer/")) and not slicer_route:
+            return PlainTextResponse("Check the slicer address in ODIN.", status_code=404)
+        if not slicer_route and (scoped_token(request) or "").endswith(SLICER_TOKEN_SUFFIX):
+            return JSONResponse(status_code=403, content={"detail": "A slicer key can only send files."})
         _api_path = ""
         if path.startswith("/api/v1/"):
             _api_path = path[7:]
@@ -187,6 +196,7 @@ def _register_http_middleware(app: FastAPI, *, response_middleware=()) -> None:
             or path.endswith("/label")
             or path.endswith("/labels/batch")
             or _api_path.startswith("/auth")
+            or slicer_route  # Receiver verifies its own upload-only key.
             or _api_path.startswith("/overlay/")
             or _api_path.startswith("/setup")
             or _api_path == "/license"
@@ -297,6 +307,17 @@ def _register_http_middleware(app: FastAPI, *, response_middleware=()) -> None:
     async def security_headers(request: Request, call_next):
         """Attach CSP and other security headers to every response."""
         response = await call_next(request)
+        path = get_route_path(request.scope)
+        if (path.startswith("/slicer/") and response.status_code >= 400
+                and not response.headers.get("content-type", "").startswith("text/plain")):
+            # Middleware can refuse before the upload handler (IP policy, fleet lock or rate limit).
+            messages = {401: "Enter a valid slicer key from your ODIN account.",
+                        403: "Ask an administrator to check access from your account and network.",
+                        404: "Check the slicer address in ODIN.", 405: "Check the slicer address in ODIN.",
+                        429: "Wait a moment before sending the file again."}
+            headers = {k: v for k, v in response.headers.items() if k not in ("content-type", "content-length")}
+            response = PlainTextResponse(messages.get(response.status_code, "Try connecting to ODIN again later."),
+                                         status_code=response.status_code, headers=headers)
         if not any(request.url.path.startswith(p) for p in _CSP_SKIP_PREFIXES):
             response.headers["Content-Security-Policy"] = _CSP_DIRECTIVES
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -310,8 +331,7 @@ def _register_http_middleware(app: FastAPI, *, response_middleware=()) -> None:
         response.headers["Strict-Transport-Security"] = (
             "max-age=63072000; includeSubDomains; preload"
         )
-        path = request.scope.get("path") or request.url.path
-        if path == "/openapi.json" or path.startswith("/api/"):
+        if path == "/openapi.json" or path.startswith(("/api/", "/slicer/")):
             # API responses can contain student, user, job, report, or auth
             # state. Shared lab browsers and intermediary caches must not keep it.
             response.headers["Cache-Control"] = "no-store"
@@ -742,6 +762,7 @@ def create_app() -> FastAPI:
         async def _serve_frontend(path: str):
             if (
                 path.startswith("api/")
+                or path == "slicer" or path.startswith("slicer/")
                 or path.startswith("static/")
                 or path.startswith("health")
             ):

@@ -77,7 +77,7 @@ def test_fabricated_and_non_prefixed_tokens_are_refused(odin):
 # ---------------------------------------------------------------- F11-11.6-02 scope vocabulary + enforcement
 @pytest.mark.parametrize("scope", ["read:printers", "write:printers", "read:jobs", "write:jobs", "read:spools", "write:spools",
                                    "read:models", "write:models", "read:analytics", "read:education", "write:education",
-                                   "read", "write", "agent:read", "agent:write"])
+                                   "read", "write", "agent:read", "agent:write", "submit:slicer"])
 def test_advertised_scope_vocabulary_is_accepted(odin, scope):
     assert odin.mint(odin.operator["headers"], [scope])["scopes"] == [scope]
 

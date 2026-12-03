@@ -7,6 +7,10 @@ from fastapi import HTTPException
 _MAX_SLOT_TO_DISPLAY = 1_000_000
 
 
+class PlateSelectionError(HTTPException):
+    """The selected plate cannot be scheduled."""
+
+
 class MappingMaterialMismatch(HTTPException):
     """Keep the API detail stable while retaining the tray for dispatch diagnostics."""
 
@@ -52,12 +56,12 @@ def validate_plate(path: str, plate_index: int, api_type: str, *, plate_numbers=
         raise HTTPException(400, "Plate index must be a nonnegative integer")
     if api_type != "bambu":
         if plate_index != 0:
-            raise HTTPException(400, "Plate selection is supported only for Bambu printers")
+            raise PlateSelectionError(400, "Plate selection is supported only for Bambu printers")
         return 1
     numbers = bambu_plate_numbers(path) if plate_numbers is None else plate_numbers
     # UI index N maps to protocol member N+1, never select by ZIP order.
     if plate_index + 1 not in numbers:
-        raise HTTPException(400, "Selected print plate is not present in the stored file")
+        raise PlateSelectionError(400, "Selected print plate is not present in the stored file")
     return plate_index + 1
 
 

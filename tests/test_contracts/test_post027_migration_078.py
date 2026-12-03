@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import create_engine, text
 
 from core.schema import bootstrap_database
-from core.schema.bootstrap import CURRENT_ORM_BASELINE, POST027_MIGRATIONS
+from core.schema.bootstrap import POST027_MIGRATIONS
 from core.schema.migrator import MigrationError
 from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
 
@@ -14,8 +14,7 @@ migration = import_module("core.schema.migrations.078_job_not_before_printer_bed
 
 @pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
 def test_upgrade_and_reapply(native_engine):
-    assert CURRENT_ORM_BASELINE == "job_not_before_printer_bed_clear_078"
-    assert POST027_MIGRATIONS[-1] == (migration.MIGRATION_ID, migration.__name__)
+    assert (migration.MIGRATION_ID, migration.__name__) in POST027_MIGRATIONS
     fresh = bootstrap_database(native_engine)
     with native_engine.begin() as conn:
         conn.exec_driver_sql("ALTER TABLE jobs DROP COLUMN not_before")

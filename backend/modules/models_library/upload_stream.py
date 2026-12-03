@@ -47,6 +47,25 @@ def _check_disk_space(size, storage_root):
         raise HTTPException(status_code=507, detail="Not enough free disk space for this file")
 
 
+class MultipartBudget:
+    """Check declared and streamed bytes before the multipart parser spools them."""
+    def __init__(self, request, limit, storage_root):
+        self.limit = limit
+        self.storage_root = storage_root
+        self.declared = precheck_upload_request(request, max_upload_bytes=limit) or 0
+        self.received = 0
+        if storage_root is not None:
+            _check_disk_space(self.declared, storage_root)
+
+    def accept(self, chunk):
+        self.received += len(chunk)
+        if self.received > self.limit + MULTIPART_FRAMING_BYTES:
+            raise HTTPException(status_code=413, detail=size_refusal(self.received, self.limit))
+        if self.storage_root is not None and self.received > self.declared:
+            _check_disk_space(self.received, self.storage_root)
+        return max(self.declared, self.received)
+
+
 class UploadPrecheckRoute(APIRoute):
     """Run Content-Length precheck before FastAPI parses multipart form bodies."""
 
@@ -70,26 +89,18 @@ class UploadPrecheckRoute(APIRoute):
                 )
                 if solved.errors or not await _resolve_current_user(**solved.values):
                     raise HTTPException(status_code=401, detail="Not authenticated")
-            declared = precheck_upload_request(request)
-            root = print_file_storage_root()
-            _check_disk_space(declared, root)
-            received = 0
+            budget = MultipartBudget(request, MAX_UPLOAD_BYTES, print_file_storage_root())
             refusal = None
 
             async def bounded_receive():
-                nonlocal received, refusal
+                nonlocal refusal
                 message = await request.receive()
-                received += len(message.get("body", b""))
                 try:
-                    if received > MAX_UPLOAD_BYTES + MULTIPART_FRAMING_BYTES:
-                        raise HTTPException(status_code=413, detail=size_refusal(received, MAX_UPLOAD_BYTES))
-                    if received > (declared or 0):
-                        _check_disk_space(received, root)
+                    request.state.disk_checked_bytes = budget.accept(message.get("body", b""))
                 except HTTPException as exc:
                     # Starlette closes partially spooled files on multipart parse errors.
                     refusal = exc
                     raise MultiPartException(exc.detail) from None
-                request.state.disk_checked_bytes = max(declared or 0, received)
                 return message
 
             try:

@@ -1,0 +1,65 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Bambu Studio connection file 1`] = `
+{
+  "content": "{
+  "type": "machine",
+  "name": "ODIN 9",
+  "from": "User",
+  "inherits": "My \\"0.4\\"; profile",
+  "printer_settings_id": "ODIN 9",
+  "host_type": "octoprint",
+  "print_host": "https://example.test/odin/slicer",
+  "printhost_apikey": "example"
+}
+",
+  "filename": "ODIN-9.json",
+  "type": "application/json",
+}
+`;
+
+exports[`OrcaSlicer connection file 1`] = `
+{
+  "content": "{
+  "type": "machine",
+  "name": "ODIN 9",
+  "from": "User",
+  "inherits": "My \\"0.4\\"; profile",
+  "printer_settings_id": "ODIN 9",
+  "host_type": "octoprint",
+  "print_host": "https://example.test/odin/slicer",
+  "printhost_apikey": "example",
+  "bbl_use_printhost": "1",
+  "use_3mf": "1"
+}
+",
+  "filename": "ODIN-9.json",
+  "type": "application/json",
+}
+`;
+
+exports[`PrusaSlicer connection file 1`] = `
+{
+  "content": "[physical_printer:ODIN 9]
+preset_names = "My \\"0.4\\"; profile"
+host_type = octoprint
+print_host = https://example.test/odin/slicer
+printhost_apikey = example
+",
+  "filename": "ODIN-9.ini",
+  "type": "text/plain",
+}
+`;
+
+exports[`SuperSlicer connection file 1`] = `
+{
+  "content": "[physical_printer:ODIN 9]
+preset_names = "My \\"0.4\\"; profile"
+host_type = octoprint
+print_host = https://example.test/odin/slicer
+printhost_apikey = example
+",
+  "filename": "ODIN-9.ini",
+  "type": "text/plain",
+}
+`;

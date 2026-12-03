@@ -1,3 +1,5 @@
+import { Link, useSearchParams } from 'react-router-dom'
+import ConnectSlicer from './ConnectSlicer'
 import { UserRound } from 'lucide-react'
 import { useState } from 'react'
 import { Card, PageHeader } from '../../components/ui'
@@ -11,13 +13,20 @@ import type { User } from '../../types'
 export default function Account() {
   const { data: user } = useQuery<User>({ queryKey: ['auth', 'me'], enabled: false })
   const [sessionVersion, setSessionVersion] = useState(0)
+  const [params] = useSearchParams()
+  if (params.get('tab') === 'slicer') {
+    return <ConnectSlicer key={user?.id} user={user} />
+  }
   return <div className="p-4 md:p-6" key={user?.id}>
     <PageHeader icon={UserRound} title="Account" subtitle={user?.username} />
     <div className="max-w-3xl space-y-4">
       {user?.has_local_password !== undefined && <PasswordCard hasLocalPassword={user.has_local_password}
         onChanged={() => setSessionVersion(version => version + 1)} />}
       <Card><MFASetup principalKey={user?.id} /></Card>
-      <Card><APITokenManager /></Card>
+      <Card>
+        <Link to="?tab=slicer" className="font-medium text-[var(--brand-text-primary)] underline">Connect a slicer</Link>
+      </Card>
+      <Card><APITokenManager user={user} /></Card>
       <Card><SessionManager key={sessionVersion} /></Card>
     </div>
   </div>

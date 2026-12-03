@@ -676,6 +676,12 @@ class TestEveryCallSiteCommitsAfter:
                 # test proves persistence and rollback at BOTH entrypoints.
                 has_commit = True
             if not has_commit:
+                from tests.test_contracts.slicer_audit_atomicity import MODEL, SOURCES, TOKENS, slicer_audits_are_atomic
+                if (py.relative_to(BACKEND_DIR).as_posix(), fn_name) in {
+                    (MODEL, 'stage_model_schedule'), (TOKENS, 'audit'),
+                }:
+                    has_commit = slicer_audits_are_atomic({p: (BACKEND_DIR / p).read_text() for p in SOURCES})
+            if not has_commit:
                 missing.append(f"{py.relative_to(BACKEND_DIR.parent)}:{line_no} in {fn_name}()")
 
         assert not missing, (
@@ -906,3 +912,22 @@ def test_rfid_correction_audit_protocol_rejects_new_unwrapped_merge_caller(extra
 def test_rfid_correction_audit_protocol_rejects_merge_caller_in_another_module(other):
     source = RFID_ONBOARDING.read_text()
     assert not _rfid_correction_audit_is_atomic(source, [*_rfid_correction_others(), other])
+
+
+@pytest.mark.parametrize(("path", "before", "after"), [
+    ("modules/models_library/routes/models_crud.py",
+     "stage_model_schedule(db, model_id, printer_id, options, current_user)\n    db.commit()",
+     "stage_model_schedule(db, model_id, printer_id, options, current_user)"),
+    ("modules/models_library/routes/print_files.py",
+     "stage_job(file_id, model_id, file_hash)\n            commit_started = True\n            db.commit()",
+     "stage_job(file_id, model_id, file_hash)"),
+    ("modules/models_library/routes/slicer.py", "with db.begin_nested():", "if True:"),
+    ("modules/organizations/education_submission_service.py",
+     "db.commit()\n            return result", "return result"),
+])
+def test_slicer_audit_requires_caller_transaction(path, before, after):
+    from tests.test_contracts.slicer_audit_atomicity import SOURCES, slicer_audits_are_atomic
+    sources = {p: (BACKEND_DIR / p).read_text() for p in SOURCES}
+    assert before in sources[path]
+    sources[path] = sources[path].replace(before, after, 1)
+    assert not slicer_audits_are_atomic(sources)

@@ -1,9 +1,12 @@
 import PageState from '../ui/PageState'
 import { useState, useEffect } from 'react'
 import { Key, Plus, Trash2, Copy, CheckCircle, AlertTriangle, Clock, Loader2 } from 'lucide-react'
-import { apiTokens, getEducationMode } from '../../api'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { apiTokens, getEducationMode, printers } from '../../api'
 import { parseServerDate } from '../../utils/shared'
 import { getCurrentUser } from '../../permissions'
+import type { ApiToken, ManagedSquareGrant, Printer, User } from '../../types'
+import { slicerCentersQuery } from '../../pages/auth/slicerConnection'
 import { useLicense } from '../../LicenseContext'
 
 const AVAILABLE_SCOPES = [
@@ -24,7 +27,38 @@ const AVAILABLE_SCOPES = [
   { value: 'admin', label: 'Full Admin' },
 ]
 
-export default function APITokenManager() {
+function SlicerDestination({ token, user }: { token: ApiToken; user?: User }) {
+  if (user?.id != null) return <NamedSlicerDestination token={token} user={user} />
+  if (token.arrival === 'education') return 'Teacher review'
+  return token.printer_id == null ? 'Print queue · Any printer' : 'Print queue · a printer'
+}
+
+function NamedSlicerDestination({ token, user }: { token: ApiToken; user: User }) {
+  const client = useQueryClient()
+  const audience = [user.id, user.role, user.group_id]
+  const fleet = client.getQueryData<Printer[]>(['slicer-printers', ...audience])
+  const printer = useQuery({
+    queryKey: ['slicer-printer', token.printer_id, ...audience],
+    queryFn: () => printers.get(token.printer_id!),
+    initialData: fleet?.find(item => item.id === token.printer_id),
+    staleTime: 30_000,
+    retry: false,
+    enabled: token.arrival === 'queue' && token.printer_id != null,
+  })
+  const centers = useQuery({ ...slicerCentersQuery(user), staleTime: 30_000,
+    enabled: token.arrival === 'education' && token.cost_center_id != null })
+  if (token.arrival === 'education') {
+    const center = centers.data?.find(item => item.id === token.cost_center_id)
+    if (center) return 'Teacher review · ' + center.name
+    return centers.isLoading ? 'Teacher review' : 'Teacher review · Cost center unavailable'
+  }
+  if (token.printer_id == null) return 'Print queue · Any printer'
+  if (printer.data) return 'Print queue · ' + printer.data.name
+  if (printer.error && 'status' in printer.error && printer.error.status === 404) return 'Print queue · a printer that was removed'
+  return printer.isError ? 'Print queue · Printer unavailable' : 'Print queue'
+}
+
+export default function APITokenManager({ user }: { user?: User }) {
   const license = useLicense()
   const role = getCurrentUser()?.role
   const isAdmin = role === 'admin'
@@ -33,7 +67,7 @@ export default function APITokenManager() {
     && (scope.value !== 'write:production' || isAdmin || role === 'operator')
     && (scope.value !== 'write:tag_scan' || isAdmin || role === 'operator'))
   const [educationMode, setEducationMode] = useState(true)
-  const [tokens, setTokens] = useState([])
+  const [tokens, setTokens] = useState<(ApiToken | ManagedSquareGrant)[]>([])
   const [now, setNow] = useState(Date.now)
   const [loading, setLoading] = useState(true)
   const [showCreate, setShowCreate] = useState(false)
@@ -60,6 +94,7 @@ export default function APITokenManager() {
 
   useEffect(() => {
     const nextExpiry = tokens.reduce((next, token) => {
+      if (!('expires_at' in token)) return next
       const expiry = parseServerDate(token.expires_at).getTime()
       return expiry > now ? Math.min(next, expiry) : next
     }, Infinity)
@@ -74,7 +109,7 @@ export default function APITokenManager() {
     setError('')
     try {
       const updated = await apiTokens.squareSetup(id, enabled)
-      setTokens(previous => previous.filter(token => !(token.id === id && token.owner_username && !enabled))
+      setTokens(previous => previous.filter(token => !(token.id === id && 'owner_username' in token && !enabled))
         .map(token => token.id === id ? { ...token, scopes: updated.scopes } : token))
     } catch (error) {
       setError(error instanceof Error && 'detail' in error && typeof error.detail === 'string'
@@ -255,10 +290,14 @@ export default function APITokenManager() {
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 mb-1">
                   <span className="font-medium text-sm">{t.name}</span>
-                  {t.owner_username
+                  {'owner_username' in t
                     ? <span className="text-xs text-[var(--brand-text-muted)]">Owned by {t.owner_username}</span>
                     : <code className="text-xs text-[var(--brand-text-muted)] font-mono">{t.prefix}...</code>}
                 </div>
+                {'arrival' in t && t.arrival && <p className="mb-1 text-sm">
+                  {t.arrival === 'library' && 'Save to library'}
+                  {(t.arrival === 'queue' || t.arrival === 'education') && <SlicerDestination token={t} user={user} />}
+                </p>}
                 <div className="flex flex-wrap gap-1">
                   {(t.scopes || []).map(s => (
                     <span key={s} className="text-xs px-1.5 py-0.5 rounded bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)]">{s}</span>
@@ -268,18 +307,18 @@ export default function APITokenManager() {
                   )}
                 </div>
                 <div className="flex gap-3 mt-1 text-xs text-[var(--brand-text-muted)]">
-                  {t.expires_at && (
+                  {'expires_at' in t && t.expires_at && (
                     <span className="flex items-center gap-1">
                       <Clock size={10} /> Expires {parseServerDate(t.expires_at).toLocaleDateString()}
                     </span>
                   )}
-                  {t.last_used_at && (
+                  {'last_used_at' in t && t.last_used_at && (
                     <span>Last used {parseServerDate(t.last_used_at).toLocaleDateString()}</span>
                   )}
                 </div>
               </div>
-              {isAdmin && t.scopes?.length > 0 && !t.scopes.includes('read:cameras') && (
-                t.scopes.includes('write:square_setup') || (!t.owner_username && license.hasFeature('products') && !educationMode &&
+              {isAdmin && t.scopes?.length > 0 && !t.scopes.includes('read:cameras') && !t.scopes.includes('submit:slicer') && (
+                t.scopes.includes('write:square_setup') || (!('owner_username' in t) && license.hasFeature('products') && !educationMode &&
                   (!t.expires_at || parseServerDate(t.expires_at).getTime() > now))
               ) && <button
                 type="button"
@@ -290,7 +329,7 @@ export default function APITokenManager() {
               >
                 {t.scopes.includes('write:square_setup') ? 'Revoke Square setup' : 'Grant Square setup'}
               </button>}
-              {!t.owner_username && <button
+              {!('owner_username' in t) && <button
                 aria-label={`Revoke token ${t.name}`}
                 onClick={() => handleRevoke(t.id)}
                 className="p-2 rounded hover:bg-red-900/30 text-[var(--brand-text-muted)] hover:text-red-400"

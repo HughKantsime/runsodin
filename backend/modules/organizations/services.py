@@ -275,3 +275,26 @@ def create_user_record(db, **fields):
     """Sanctioned cross-module entry point for capacity-checked user creation."""
     from modules.organizations.user_creation import create_user_record as create
     return create(db, **fields)
+
+
+def check_slicer_education(db, principal, center_id):
+    from license_manager import get_license
+    from modules.organizations.education_access import capabilities_for, require_education_license
+    from modules.organizations.education_training_policy import require_submission_training
+    from core.slicer_tokens import SlicerRefusal
+    require_education_license()
+    if get_license().tier != "education":
+        raise SlicerRefusal(403, "Sending to a teacher requires an Education license.")
+    if center_id not in capabilities_for(db, principal)["student_cost_center_ids"]:
+        raise SlicerRefusal(403, "Choose a cost center where you can submit work.")
+    require_submission_training(db, principal=principal, cost_center_id=center_id)
+
+
+def submit_slicer_education(db, principal, upload):
+    from uuid import uuid4
+    from modules.organizations import education_submission_service as service
+    return service.process_sliced_3mf_submission(
+        db, source=upload.file, original_filename=upload.filename,
+        operation_id=str(uuid4()), principal=principal, cost_center_id=principal["_slicer"]["cost_center_id"],
+        storage_root=service.UPLOAD_ROOT,
+    )

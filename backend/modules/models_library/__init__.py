@@ -26,5 +26,7 @@ def register(app, registry) -> None:
     """Register the models_library module routes."""
     from modules.models_library import routes
 
+    from modules.models_library.routes.slicer import router as slicer_router
+    app.include_router(slicer_router, prefix="/slicer")
     app.include_router(routes.router, prefix="/api")
     app.include_router(routes.router, prefix="/api/v1")
