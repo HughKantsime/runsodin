@@ -528,8 +528,11 @@ def test_killed_child_create_finishes_before_cleanup(tmp_path, monkeypatch, capl
         assert caught.value is deadline_error
     if failed_drop:
         assert "ConnectionError" in caplog.text and "maintenance interrupted" not in caplog.text
-        warning, = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
-        assert child_urls[0][0].database in warning and child_name in warning
+        # Only this run's stage: other tests' cleanup warnings can reach caplog in a whole-suite run (D165).
+        own_stage = child_urls[0][0].database
+        warning, = [message for message in (record.getMessage() for record in caplog.records
+                                            if record.levelname == "WARNING") if own_stage in message]
+        assert child_name in warning
         assert "postgresql://" not in warning and preexisting not in warning
         pending = (databases - {preexisting}) | {child_name}
         assert len(pending) == (2 if failed_drop == "stage" else 1)
