@@ -84,6 +84,19 @@ def check_filament_compatibility(
 
     return {"filament_warnings": warnings, "printer_id": printer_id}
 
+
+def _apply_priced_due_hold(db, job, enabled):
+    """Price a due hold from the final start on the staged row."""
+    if not enabled:
+        return
+    apply_due_hold(db, job, enabled)
+    planned_start = job.scheduled_start or job.not_before
+    if job.model_id and planned_start is not None:
+        from modules.models_library.services import calculate_job_cost
+        job.estimated_cost, job.suggested_price, _ = calculate_job_cost(
+            db, model_id=job.model_id, planned_start=planned_start)
+
+
 @router.post("/bulk", response_model=List[JobResponse], status_code=status.HTTP_201_CREATED, tags=["Jobs"])
 def create_jobs_bulk(jobs: List[JobCreate], current_user: dict = Depends(require_action("jobs.create", scope="write:jobs")), db: Session = Depends(get_db)):
     """Create multiple jobs at once."""
@@ -107,10 +120,9 @@ def create_jobs_bulk(jobs: List[JobCreate], current_user: dict = Depends(require
     charge_job_quota(db, current_user, len(jobs))
     db_jobs = []
     for job, pinned_printer_id in zip(jobs, pinned):
-        start = requested_start(db, job, pinned_printer_id)
         estimated_cost, suggested_price, _ = (None, None, None)
         if job.model_id:
-            estimated_cost, suggested_price, _ = calculate_job_cost(db, model_id=job.model_id, planned_start=start)
+            estimated_cost, suggested_price, _ = calculate_job_cost(db, model_id=job.model_id, planned_start=job.not_before)
 
         effective_filament_type = job.filament_type
         effective_colors = job.colors_required
@@ -135,11 +147,12 @@ def create_jobs_bulk(jobs: List[JobCreate], current_user: dict = Depends(require
             charged_to_user_id=current_user.get("id") if current_user else None,
             charged_to_org_id=current_user.get("group_id") if current_user else None,
             due_date=job.due_date,
-            not_before=start,
+            not_before=job.not_before,
             required_tags=job.required_tags or [],
             **_target_columns(job, pinned_printer_id),
         )
         _stage_prospective_queue_job(db, db_job, current_user)
+        _apply_priced_due_hold(db, db_job, job.hold_start_until_due)
         db_jobs.append(db_job)
 
     db.flush()
@@ -374,7 +387,8 @@ def create_job(
 
     assert_generic_model_reference_allowed(db, job.model_id)
     pinned_printer_id = _target_printer_id(db, current_user, job.printer_id, job.target_type, job.target_filter)
-    start = requested_start(db, job, pinned_printer_id)
+    dry_run = is_dry_run(request)
+    start = requested_start(db, job, pinned_printer_id) if dry_run else job.not_before
     estimated_cost, suggested_price, _ = (None, None, None)
     if job.model_id:
         estimated_cost, suggested_price, _ = calculate_job_cost(db, model_id=job.model_id, planned_start=start)
@@ -411,7 +425,7 @@ def create_job(
     # Phase 2 dry-run gate. After all preconditions/defaults are resolved but
     # before any DB write or alert dispatch. Agent sees the exact shape the
     # real call would produce.
-    if is_dry_run(request):
+    if dry_run:
         return dry_run_preview(
             would_execute={
                 "action": "queue_job",
@@ -461,7 +475,7 @@ def create_job(
         suggested_price=suggested_price,
         submitted_by=submitted_by,
         due_date=job.due_date,
-        not_before=start,
+        not_before=job.not_before,
         charged_to_user_id=current_user["id"] if current_user else None,
         charged_to_org_id=current_user.get("group_id") if current_user else None,
         required_tags=job.required_tags or [],
@@ -472,6 +486,7 @@ def create_job(
 
     charge_job_quota(db, current_user)
     _stage_prospective_queue_job(db, db_job, current_user)
+    _apply_priced_due_hold(db, db_job, job.hold_start_until_due)
     db.flush()
     db.refresh(db_job)
     # Audit is atomic with the job it records; so is the alert it owes (one outbox row,

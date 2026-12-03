@@ -53,7 +53,7 @@ def save_settings(db, data):
         raise ValueError("Enter weekday and weekend prices or a grid carbon intensity.")
     updates = {}
     if "weekday" in data or "weekend" in data:
-        updates[TARIFF] = {day: _bands(data, day) for day in EMPTY}
+        updates[TARIFF] = {day: _bands(data, day) for day in EMPTY if day in data}
     if "g_co2e_per_kwh" in data:
         value = data["g_co2e_per_kwh"]
         if value is not None and not _bounded(value, 5000):
@@ -64,16 +64,24 @@ def save_settings(db, data):
     # the insert; PostgreSQL locks each existing row before reading its history.
     insert = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
     rows = {}
+    inserted = set()
     for key in updates:
-        db.execute(insert(SystemConfig).values(key=key, value={"versions": []}).on_conflict_do_nothing(index_elements=["key"]))
+        claim = insert(SystemConfig).values(key=key, value={"versions": []}).on_conflict_do_nothing(index_elements=["key"])
+        if db.execute(claim.returning(SystemConfig.key)).scalar_one_or_none() is not None:
+            inserted.add(key)
         rows[key] = db.scalars(select(SystemConfig).where(SystemConfig.key == key).with_for_update()
                                .execution_options(populate_existing=True)).one()
     stamp = datetime.now(timezone.utc).isoformat()
     for key, fields in updates.items():
         row = rows[key]
         versions = row.value["versions"]
-        if versions and all(versions[-1][field] == value for field, value in fields.items()):
+        defaults = EMPTY if key == TARIFF else {"g_co2e_per_kwh": None}
+        current = versions[-1] if versions else defaults
+        if all(current[field] == value for field, value in fields.items()):
+            if key in inserted:
+                db.delete(row)
             continue
         if len(versions) >= 500:
             raise HTTPException(409, "This setting already has 500 saved versions.")
-        row.value = {"versions": [*versions, {"effective_from": stamp, **fields}]}
+        saved = {field: fields.get(field, current[field]) for field in defaults}
+        row.value = {"versions": [*versions, {"effective_from": stamp, **saved}]}

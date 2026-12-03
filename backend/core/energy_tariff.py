@@ -4,6 +4,8 @@ from datetime import timedelta
 from core.attended_hours import local_wall_to_utc
 from core.db_compat import as_utc_datetime
 
+MAX_EXACT_DAYS = 62
+
 
 def _minutes(clock):
     hour, minute = map(int, clock.split(":"))
@@ -46,10 +48,20 @@ def _day_pieces(version, zone, start, end, flat):
 
 
 def price_pieces(versions, zone, start, end, flat):
-    """(real seconds, price, covered by band) for each disjoint piece of the run."""
+    """Yield (seconds, price, uses tariff). Over 62 days use the start version's weekly average."""
     try:
         start, end = as_utc_datetime(start), as_utc_datetime(end)
     except (ValueError, TypeError, OverflowError):
+        return
+    duration = end - start
+    if duration > timedelta(days=MAX_EXACT_DAYS):
+        for version in reversed(versions):
+            if as_utc_datetime(version["effective_from"]) <= start:
+                if version["weekday"] or version["weekend"]:
+                    yield duration.total_seconds(), weekly_average(version, flat), True
+                    return
+                break
+        yield duration.total_seconds(), flat, False
         return
     cursor = start
     version = None

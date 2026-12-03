@@ -92,19 +92,19 @@ function CostBody({ jobId, detail }: { jobId: number; detail: boolean }) {
   const sources = { measured: 'measured', nominal: 'from nominal wattage', mixed: 'measured and from nominal wattage' }
   const carbon = energy && energy.carbon_g != null && <p>Carbon (estimate): {energy.complete ? '' : 'at least '}
     {Math.round(energy.carbon_g)} g CO2e from {energy.kwh} kWh ({sources[energy.source]})</p>
-  if (!cost.configured) return carbon || null
+  if (!cost.configured && !carbon) return null
   const reasons = [...new Set((cost.unknown ?? []).map(item => UNKNOWN_TEXT[item.reason] ?? 'A cost was not recorded'))]
   const delta = difference(cost, money)
   return <section aria-label="Print cost" className={detail ? 'bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4 text-sm break-words' : 'text-sm break-words'}>
     {detail && <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">Cost</h4>}
-    <p>{costSummary(cost, money)}</p>
+    {cost.configured && <p>{costSummary(cost, money)}</p>}
     {carbon}
     {delta && <p className="text-xs text-[var(--brand-text-muted)]">{delta}</p>}
     {cost.state === 'partial' && <div className="text-xs text-[var(--brand-text-muted)]">
       <p>Not the full cost. Unknown:</p>
       <ul className="list-disc pl-4">{reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
     </div>}
-    {cost.state !== 'none' && <>
+    {cost.configured && cost.state !== 'none' && <>
       {detail && <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
         className="block min-h-[24px] text-xs underline text-[var(--brand-text-muted)]">{open ? 'Hide breakdown' : 'Show breakdown'}</button>}
       {open && <Breakdown cost={cost} />}

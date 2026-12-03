@@ -2,7 +2,7 @@
 import csv
 import io
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -242,7 +242,8 @@ def test_csv_and_print_list(settings_client, cost_db, tier_license):
     assert print_row["carbon_g"] == 336
 
 
-def test_queued_job_uses_earliest_start_and_keeps_estimate_when_moved(wire_client):
+@pytest.fixture
+def priced_queue(wire_client):
     client, actor, db = wire_client
     actor["role"] = "admin"
     from modules.models_library.services import DEFAULT_PRICING_CONFIG
@@ -253,6 +254,11 @@ def test_queued_job_uses_earliest_start_and_keeps_estimate_when_moved(wire_clien
     setting(db, "energy_tariff", {"versions": [VERSION]})
     db.execute(text("UPDATE models SET build_time_hours=6,color_requirements='{}' WHERE id=101"))
     db.commit()
+    return client, actor, db
+
+
+def test_queued_job_uses_earliest_start_and_keeps_estimate_when_moved(priced_queue):
+    client, _, _ = priced_queue
     payload = {"item_name": "Six-hour print", "model_id": 101, "printer_id": 9, "not_before": START}
     for route, body in (("/jobs", payload), ("/jobs/bulk", [payload])):
         response = client.post(route, json=body)
@@ -262,3 +268,117 @@ def test_queued_job_uses_earliest_start_and_keeps_estimate_when_moved(wire_clien
         moved = client.patch(f"/jobs/{job['id']}", json={"scheduled_start": "2026-01-12T13:00Z"})
         assert moved.status_code == 200
         assert moved.json()["estimated_cost"] == 1.08
+
+
+@pytest.mark.parametrize("body", [{"g_co2e_per_kwh": None}, {"weekday": [], "weekend": []}])
+def test_first_empty_save_leaves_storage_and_export_untouched(settings_client, cost_db, tier_license, body):
+    client, _ = settings_client
+    tier_license("pro")
+    before = client.get("/export/jobs")
+    assert before.status_code == 200
+    assert client.put("/settings/energy-tariff", json=body).status_code == 200
+    after = client.get("/export/jobs")
+    assert after.status_code == 200 and after.content == before.content
+    assert not cost_db.execute(text(
+        "SELECT key FROM system_config WHERE key IN ('energy_tariff', 'grid_carbon_intensity')"
+    )).all()
+
+
+@pytest.mark.parametrize("day,other", [("weekday", "weekend"), ("weekend", "weekday")])
+def test_single_day_edit_preserves_other_current_bands(settings_client, cost_db, day, other):
+    client, _ = settings_client
+    path = "/settings/energy-tariff"
+    assert client.put(path, json={day: [BAND], other: [BAND]}).status_code == 200
+    updated = client.put(path, json={day: []})
+    assert updated.status_code == 200
+    assert updated.json()[other] == [BAND] and updated.json()[day] == []
+    assert client.put(path, json={day: []}).json() == updated.json()
+    assert len(histories(cost_db)[0]) == 2
+
+
+def test_midnight_band_prices_inside_and_across_weekend():
+    version = dict(VERSION, weekday=[{"start": "18:00", "end": "24:00", "price": .30}])
+    assert average_price([version], NY, "2026-01-10T03:00Z", "2026-01-10T04:00Z", .12) == .30
+    assert average_price([version], NY, "2026-01-10T04:00Z", "2026-01-10T06:00Z", .12) == pytest.approx(.21)
+
+
+def test_save_orders_adjacent_bands_and_prices_the_shared_edge(settings_client):
+    client, _ = settings_client
+    early = dict(BAND, start="00:00", end="07:00", price=.10)
+    res = client.put("/settings/energy-tariff", json=dict(WEEK, weekday=[BAND, early]))
+    assert res.status_code == 200 and res.json()["weekday"] == [early, BAND]
+    version = dict(VERSION, weekday=res.json()["weekday"])
+    assert average_price([version], NY, "2026-01-12T11:30Z", "2026-01-12T12:30Z", .12) == pytest.approx(.20)
+
+
+def test_large_model_estimate_skips_daily_walk(priced_queue, monkeypatch):
+    from core import energy_tariff
+    from modules.models_library.services import calculate_job_cost
+    _, _, db = priced_queue
+    db.execute(text("UPDATE models SET build_time_hours=5e7 WHERE id=101"))
+    monkeypatch.setattr(energy_tariff, "_day_pieces", lambda *args: pytest.fail("walked days"))
+    assert calculate_job_cost(db, model_id=101, planned_start=START)[0] == round(5e7 * weekly_average(WEEK, .12), 2)
+
+
+def test_exactly_62_days_still_prices_tariff_changes():
+    start = as_utc_datetime("2026-01-01")
+    band = {"start": "00:00", "end": "24:00", "price": .5}
+    versions = [{"effective_from": start + timedelta(days=31), "weekday": [band], "weekend": [band]}]
+    end = start + timedelta(days=62)
+    assert average_price(versions, NY, start, end, .1) == pytest.approx(.3)
+    assert average_price(versions, NY, start, end + timedelta(seconds=1), .1) == .1
+
+
+@pytest.mark.parametrize("first,basis,price", [
+    ("1969-01-01", "time_of_day", weekly_average(WEEK, .20)), ("1971-01-01", "flat", .20)])
+def test_long_attempt_uses_only_version_at_start(cost_client, cost_db, monkeypatch, first, basis, price):
+    from core import energy_tariff
+    setting(cost_db, "energy_tariff", {"versions": [dict(VERSION, effective_from=first), dict(VERSION, weekday=[])]})
+    cost_db.execute(text("UPDATE print_jobs SET started_at='1970-01-01', print_duration_seconds=72000 WHERE id=9006"))
+    cost_db.commit()
+    monkeypatch.setattr(energy_tariff, "_day_pieces", lambda *args: pytest.fail("walked days"))
+    assert cost_client.get("/jobs/806/cost").json()["machine"]["electricity"] == {
+        "basis": basis, "amount": round(20 * .25 * price, 2)}
+
+
+def test_changelog_has_both_energy_feature_bullets():
+    from pathlib import Path
+    lines = (Path(__file__).resolve().parents[2] / "CHANGELOG.md").read_text().splitlines()
+    assert ("- Administrators can enter electricity prices by time of day for weekdays and weekends. "
+            "Job costs use the price at the time each print actually ran; your flat price still applies to any other time.") in lines
+    assert ("- Enter your grid's carbon intensity to see an estimated carbon footprint for each print, in the jobs export "
+            "and in the Analytics energy summary. Nothing is shown until you enter a value.") in lines
+
+
+def test_staged_estimate_prefers_scheduled_start_to_due_hold(priced_queue, monkeypatch):
+    from modules.jobs import not_before
+    from modules.jobs.models import Job
+    from modules.jobs.routes.jobs_crud import _apply_priced_due_hold
+
+    _, _, db = priced_queue
+    monkeypatch.setattr(not_before, "now_utc", lambda: datetime(2026, 1, 1))
+    job = Job(item_name="Planned print", model_id=101, quantity=1, due_date=datetime(2026, 1, 11, 18),
+              scheduled_start=datetime(2026, 1, 12, 13))
+    db.add(job)
+    _apply_priced_due_hold(db, job, enabled=True)
+    db.flush()
+    db.refresh(job)
+    assert job.not_before.date() < job.scheduled_start.date()
+    assert job.estimated_cost == 1.80
+
+
+@pytest.mark.parametrize("path", ["/jobs", "/jobs/bulk"])
+def test_due_hold_prices_from_staged_start(priced_queue, monkeypatch, path):
+    from modules.jobs import not_before
+    client, _, db = priced_queue
+    monkeypatch.setattr(not_before, "now_utc", lambda: datetime(2026, 1, 1))
+    db.execute(text("UPDATE printers SET bed_clear_minutes=0 WHERE id=9"))
+    db.commit()
+    body = {"item_name": "Held print", "model_id": 101, "printer_id": 9,
+            "due_date": "2026-01-12T19:00Z", "hold_start_until_due": True}
+    bulk = path.endswith("bulk")
+    response = client.post(path, json=[body] if bulk else body)
+    assert response.status_code == 201, response.text
+    job = response.json()[0] if bulk else response.json()
+    assert job["not_before"] == "2026-01-12T13:00:00"
+    assert job["estimated_cost"] == 1.80

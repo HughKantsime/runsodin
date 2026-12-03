@@ -69,6 +69,7 @@ def calculate_job_cost(
 ):
     """Calculate estimated cost and suggested price for a job.
 
+    Estimates over 62 days use the current tariff's weekly average.
     Returns tuple: (estimated_cost, suggested_price, margin_percent)
     """
     # Get pricing config
@@ -90,14 +91,14 @@ def calculate_job_cost(
     print_hours = 1.0 if print_hours is None else print_hours
 
     from core.energy_settings import histories
-    from core.energy_tariff import average_price, weekly_average
+    from core.energy_tariff import MAX_EXACT_DAYS, average_price, weekly_average
     from core.farm_time import farm_zone
     from core.db_compat import as_utc_datetime
     tariffs, _ = histories(db)
     if tariffs and (tariffs[-1]["weekday"] or tariffs[-1]["weekend"]):
         current = tariffs[-1]
         flat = config.get("electricity_rate", 0.0)
-        if planned_start is None:
+        if planned_start is None or print_hours > 24 * MAX_EXACT_DAYS:
             price = weekly_average(current, flat)
         else:
             start = as_utc_datetime(planned_start)
