@@ -27,11 +27,23 @@ def test_adapter_transport_through_monitor_persists_encrypted_source(discovery_s
     host = '192.168.50.20'
     calls = []
     if protocol == 'moonraker':
+        from io import BytesIO
+        from unittest.mock import Mock
+        from modules.printers.adapters import moonraker
+        from tests.test_contracts.test_camera_discovery_claim_acceptance import webcam_response
+
         monitor = moonraker_monitor.MoonrakerMonitor(199, 'Owned', host)
-        def get(path):
-            calls.append(path)
-            return {'result': {'webcams': [{'stream_url': '/webcam/?action=stream'}]}}
-        monkeypatch.setattr(monitor.printer, '_get', get)
+
+        def open_list(request, *, timeout):
+            assert request.full_url == monitor.printer.base_url + '/server/webcams/list'
+            calls.append(request.full_url)
+            response = BytesIO(b'{"result":{"webcams":[{"stream_url":"/webcam/?action=stream"}]}}')
+            response.fp = Mock()
+            response.fp.raw._sock.getpeername.return_value = (host, 80)
+            return response
+
+        monkeypatch.setattr(moonraker, 'urlopen', open_list)
+        webcam_response(monkeypatch)
         monitor.printer._discover_webcam()
         expected = monitor.printer.base_url + '/webcam/?action=stream'
     else:
