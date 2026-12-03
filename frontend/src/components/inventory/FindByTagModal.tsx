@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { spools as spoolsApi } from '../../api'
+import { spools as spoolsApi, spoolTags } from '../../api'
 import { canDo } from '../../permissions'
 import { materialLabel } from '../../utils/shared'
-import type { Spool, SpoolLookup } from '../../types/inventory'
+import type { OpenPrintTag, Spool, SpoolLookup, TagSource } from '../../types/inventory'
 import { Modal } from '../ui'
 import LastScanPicker from './LastScanPicker'
-import { isWebNfcAvailable, scanWebNfcUid } from './webNfc'
+import { isWebNfcAvailable, scanWebNfcTag } from './webNfc'
+import CreateFromTag from './CreateFromTag'
 
 interface FindByTagModalProps {
   isOpen: boolean
@@ -16,7 +17,11 @@ interface FindByTagModalProps {
   onOpenSpool?: (spool: Spool) => void
 }
 
-export default function FindByTagModal({
+export default function FindByTagModal(props: FindByTagModalProps) {
+  return props.isOpen ? <FindByTagContent key={props.orgId} {...props} /> : null
+}
+
+function FindByTagContent({
   isOpen,
   onClose,
   spoolsList,
@@ -30,6 +35,9 @@ export default function FindByTagModal({
   const [uid, setUid] = useState('')
   const [found, setFound] = useState<SpoolLookup | null>(null)
   const [unknownUid, setUnknownUid] = useState<string | null>(null)
+  const [preview, setPreview] = useState<{ tag: OpenPrintTag; source: TagSource } | null>(null)
+  const [creating, setCreating] = useState(false)
+  const lookupRequest = useRef(0)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -46,6 +54,7 @@ export default function FindByTagModal({
 
   useEffect(() => () => {
     nfcAbortRef.current?.abort()
+    lookupRequest.current++
   }, [])
 
   useEffect(() => {
@@ -54,26 +63,45 @@ export default function FindByTagModal({
     setLinkedNotice('')
   }, [isOpen, canEdit, orgId])
 
-  const lookupUid = async (rawUid: string) => {
-    cancelReaderRefresh.current?.()
+  const lookupUid = async (rawUid: string, source?: TagSource, readerTag?: OpenPrintTag) => {
     const trimmed = rawUid.trim()
     if (!trimmed) {
       setError('Enter or scan a tag UID.')
       return
     }
+    const request = ++lookupRequest.current
+    nfcAbortRef.current?.abort()
+    cancelReaderRefresh.current?.()
     setBusy(true)
+    setCreating(false)
+    setPreview(null)
     setError('')
     setFound(null)
     setUnknownUid(null)
     setShowLinkPicker(false)
     setLinkedNotice('')
     try {
+      if (canEdit && source && 'payload_b64' in source) {
+        const scan = await spoolTags.scan(source)
+        if (request !== lookupRequest.current) return
+        setFound(scan.spool)
+        if (!scan.known) {
+          setUnknownUid(scan.uid)
+          setLinkSpoolId(String(editableSpools[0]?.id ?? ''))
+          if (scan.tag) setPreview({ tag: scan.tag, source })
+        }
+        if (scan.tag_error) setError(scan.tag_error)
+        return
+      }
       const result = await spoolsApi.lookupByTag(trimmed)
+      if (request !== lookupRequest.current) return
       setFound(result)
     } catch (err: any) {
+      if (request !== lookupRequest.current) return
       const status = err?.status
-      if (status === 404) {
+      if (status === 404 && !(source && 'payload_b64' in source && canEdit)) {
         setUnknownUid(trimmed)
+        if (source && readerTag) setPreview({ source, tag: readerTag })
         if (editableSpools.length > 0) {
           setLinkSpoolId(String(editableSpools[0].id))
         }
@@ -81,7 +109,7 @@ export default function FindByTagModal({
         setError(err?.message || 'Could not look up that tag.')
       }
     } finally {
-      setBusy(false)
+      if (request === lookupRequest.current) setBusy(false)
     }
   }
 
@@ -91,21 +119,29 @@ export default function FindByTagModal({
       setScanningPhone(false)
       return
     }
+    cancelReaderRefresh.current?.()
+    setUnknownUid(null)
+    setPreview(null)
     const controller = new AbortController()
     nfcAbortRef.current = controller
     setScanningPhone(true)
     setError('')
     try {
-      const scannedUid = await scanWebNfcUid(controller.signal)
-      setUid(scannedUid)
-      await lookupUid(scannedUid)
+      const scan = await scanWebNfcTag(controller.signal)
+      if (controller.signal.aborted) return
+      setUid(scan.uid)
+      await lookupUid(scan.uid, scan.payload_b64 === undefined ? undefined : {
+        uid: scan.uid, payload_b64: scan.payload_b64, format: 'openprinttag-ndef',
+      })
     } catch (err: any) {
       if (err?.message && err.message !== 'Tag scan cancelled.') {
         setError(err.message)
       }
     } finally {
-      setScanningPhone(false)
-      nfcAbortRef.current = null
+      if (nfcAbortRef.current === controller) {
+        setScanningPhone(false)
+        nfcAbortRef.current = null
+      }
     }
   }
 
@@ -151,7 +187,7 @@ export default function FindByTagModal({
               type="text"
               value={uid}
               onChange={e => setUid(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); lookupUid(uid) } }}
+              onKeyDown={e => { if (!busy && e.key === 'Enter') { e.preventDefault(); lookupUid(uid) } }}
               placeholder="e.g. 04:A1:B2:C3:D4:E5:F6"
               className="flex-1 min-w-0 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm font-mono text-[var(--brand-text-primary)]"
             />
@@ -184,9 +220,9 @@ export default function FindByTagModal({
         </div>
 
         {canEdit && (
-          <LastScanPicker key={orgId} orgId={orgId} disabled={busy} cancelRefreshRef={cancelReaderRefresh} onUse={scanned => {
+          <LastScanPicker key={orgId} orgId={orgId} disabled={busy} cancelRefreshRef={cancelReaderRefresh} onUse={(scanned, entry) => {
             setUid(scanned)
-            void lookupUid(scanned)
+            void lookupUid(scanned, { reader_id: entry.reader_id, expected_scanned_at: entry.scanned_at }, entry.tag)
           }} />
         )}
 
@@ -256,7 +292,27 @@ export default function FindByTagModal({
             <p className="text-sm text-[var(--brand-text-secondary)]">
               No spool is linked to tag <span className="font-mono break-all">{unknownUid.toUpperCase()}</span>.
             </p>
-            {canEdit && !showLinkPicker && (
+            {canEdit && preview && !showLinkPicker && (creating ? (
+              <CreateFromTag tag={preview.tag} busy={busy}
+                onCancel={() => setCreating(false)}
+                onConfirm={async choices => {
+                  setBusy(true)
+                  setError('')
+                  try {
+                    const created = await spoolTags.createFromScan({ ...preview.source, org_id: orgId, ...choices })
+                    queryClient.invalidateQueries({ queryKey: ['spools'] })
+                    queryClient.invalidateQueries({ queryKey: ['filaments'] })
+                    setUnknownUid(null)
+                    setLinkedNotice(`Created spool #${created.spool_id} and linked tag ${created.uid}.`)
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Could not create this spool.')
+                  } finally {
+                    setBusy(false)
+                  }
+                }} />
+            ) : <button type="button" className="block text-sm text-[var(--brand-primary)] underline"
+              onClick={() => setCreating(true)}>Create a spool from this tag</button>)}
+            {canEdit && !showLinkPicker && !creating && (
               <button
                 type="button"
                 onClick={() => setShowLinkPicker(true)}

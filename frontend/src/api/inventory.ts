@@ -4,6 +4,8 @@ import type {
   SpoolTag,
   LastTagScanResponse,
   TagScanResult,
+  TagSource,
+  CreateFromTagChoices,
   PurchaseEvidence,
   SpoolCreate,
   SpoolLookup,
@@ -190,6 +192,8 @@ export const spools = {
 };
 
 export const spoolTags = {
+  createFromScan: (data: TagSource & CreateFromTagChoices & { org_id?: number | null }): Promise<{ spool_id: number; filament_id: number; uid: string }> =>
+    fetchAPI('/tags/create-from-scan', { method: 'POST', body: JSON.stringify(data) }),
   scan: (data: { uid: string; reader_id?: string | null; format?: string | null; payload_b64?: string | null }): Promise<TagScanResult> =>
     fetchAPI('/tags/scan', { method: 'POST', body: JSON.stringify(data) }),
   lastScan: (readerId?: string | null, orgId?: number | null): Promise<LastTagScanResponse | null> => {

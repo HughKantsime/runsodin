@@ -357,6 +357,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 - Filament library entries can record density, diameter, default net and empty-spool weights, nozzle/bed/chamber/drying temperatures, drying time, article number, finish, pattern, translucent/glow flags, and multi-colour layouts; new spools inherit a filament's default weights when not specified.
 - Manual spool usage can be recorded by filament length (converting to grams from the filament's density and diameter), and spools report remaining and used length alongside weight when those specs are set.
 - Administrators can define custom fields (text, numbers, ranges, dates, booleans, and single or multi-choice lists) on spools and filaments, set values in spool and filament forms, filter lists by them, and include them in spool CSV exports.
+- Scan an OpenPrintTag with a reader or compatible phone, review its filament details, and create a linked spool (Experimental).
 - Spools can be linked to up to 10 non-Bambu hardware tag UIDs (NFC/RFID/barcode) for lookup, filtering, phone Web NFC scanning, and inbound tag-reader scans using a dedicated `write:tag_scan` API token scope.
 
 ### 6.2 QR Label System

@@ -257,6 +257,7 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
         ("POST", "/api/spools/{spool_id}/tags"),
         ("DELETE", "/api/spools/{spool_id}/tags/{uid}"),
         ("POST", "/api/tags/scan"),
+        ("POST", "/api/tags/create-from-scan"),
         ("GET", "/api/tags/last-scan"),
     ],
     "spools.delete": [("DELETE", "/api/spools/{spool_id}")],

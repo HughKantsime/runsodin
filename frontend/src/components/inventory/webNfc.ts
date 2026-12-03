@@ -5,6 +5,7 @@
 
 interface WebNfcReadingEvent extends Event {
   serialNumber?: string
+  message?: { records: { recordType: string; mediaType?: string; data?: DataView }[] }
 }
 
 interface WebNfcReader {
@@ -25,6 +26,10 @@ export function isWebNfcAvailable(): boolean {
 }
 
 export async function scanWebNfcUid(signal?: AbortSignal): Promise<string> {
+  return (await scanWebNfcTag(signal)).uid
+}
+
+export async function scanWebNfcTag(signal?: AbortSignal): Promise<{ uid: string; payload_b64?: string }> {
   const Ctor = getNdefReaderCtor()
   if (!Ctor) {
     throw new Error('Phone NFC scanning is not available in this browser.')
@@ -37,7 +42,7 @@ export async function scanWebNfcUid(signal?: AbortSignal): Promise<string> {
     signal.addEventListener('abort', onExternalAbort, { once: true })
   }
 
-  return new Promise<string>((resolve, reject) => {
+  return new Promise<{ uid: string; payload_b64?: string }>((resolve, reject) => {
     const cleanup = () => {
       if (signal) signal.removeEventListener('abort', onExternalAbort)
     }
@@ -60,7 +65,14 @@ export async function scanWebNfcUid(signal?: AbortSignal): Promise<string> {
         finish(() => reject(new Error('This tag did not report a hardware UID.')))
         return
       }
-      finish(() => resolve(uid))
+      const record = event.message?.records.find(r => r.recordType === 'mime' && r.mediaType === 'application/vnd.openprinttag')
+      const data = record?.data
+      if (data && data.byteLength <= 8192) {
+        const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+        finish(() => resolve({ uid, payload_b64: btoa(String.fromCharCode(...bytes)) }))
+      } else {
+        finish(() => resolve({ uid }))
+      }
     }, { signal: localController.signal })
 
     reader.addEventListener('readingerror', () => {

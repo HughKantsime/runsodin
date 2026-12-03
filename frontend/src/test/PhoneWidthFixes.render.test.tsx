@@ -476,7 +476,13 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     document.documentElement.dataset.themeFamily = family
     vi.spyOn(apiModule.apiTokens, 'list').mockResolvedValue([])
     vi.spyOn(apiModule, 'getEducationMode').mockResolvedValue({ enabled: false } as any)
-    vi.spyOn(apiModule.spoolTags, 'lastScan').mockResolvedValue(null)
+    vi.spyOn(apiModule.spoolTags, 'lastScan').mockResolvedValue({
+      uid: 'E0040108662F6FBC', reader_id: 'bench', scanned_at: 'now', matched_spool_id: null,
+      tag: { brand: 'A'.repeat(31), name: 'B'.repeat(63), material: 'PLA', net_weight_g: 1000,
+        remaining_weight_g: null, diameter_assumed: true, ignored_values: 0 },
+    })
+    vi.spyOn(apiModule.spools, 'lookupByTag').mockRejectedValue(Object.assign(new Error('Unknown tag'), { status: 404 }))
+    vi.spyOn(apiModule.filaments, 'list').mockResolvedValue([])
     const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
     const taggedSpool = {
       id: 1, org_id: 1, filament_id: 1, qr_code: 'SPL-0001',
@@ -498,6 +504,12 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
 
       const findView = mount(<FindByTagModal isOpen onClose={noop} spoolsList={[taggedSpool]} />, client)
       await showCurrent()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      fireEvent.click(screen.getByRole('button', { name: 'Use the last scan from a reader' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Use last scan' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Create a spool from this tag' }))
+      await showCurrent()
+      expect(await page.getByRole('button', { name: 'Create spool' }).isVisible()).toBe(true)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
       findView.unmount()
 

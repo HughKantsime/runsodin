@@ -209,6 +209,7 @@ class LastScanStore:
             "reader_id": entry["reader_id"],
             "uid": entry["uid"],
             "scanned_at": entry["scanned_at"],
+            **({"tag": entry["tag"]} if "tag" in entry else {}),
         }
 
     def record(
@@ -217,6 +218,7 @@ class LastScanStore:
         reader_id: Optional[str],
         uid: str,
         *,
+        tag: Optional[dict] = None,
         now: Optional[float] = None,
     ) -> dict[str, Any]:
         ts = self._clock() if now is None else now
@@ -226,6 +228,7 @@ class LastScanStore:
             "uid": uid,
             "scanned_at": datetime.now(timezone.utc).isoformat(),
             "_monotonic": ts,
+            **({"tag": tag} if tag is not None else {}),
         }
         with self._lock:
             for bucket_id in list(self._by_org):

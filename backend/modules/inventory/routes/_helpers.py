@@ -10,10 +10,12 @@ from fastapi import HTTPException
 import qrcode
 from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field, field_validator, model_validator
+from sqlalchemy import null
 
 from core.spool_purchase_validation import PurchaseInput, MAX_REVISION
 from core.filament_ledger import MANUAL_NOTES_MAX
 from modules.inventory.filament_record import (
+    FILAMENT_RECORD_FIELDS,
     clean_multi_color_direction,
     clean_multi_color_hexes,
     clean_optional_text,
@@ -21,6 +23,7 @@ from modules.inventory.filament_record import (
     validate_multi_color_pair,
     validate_temp_pair,
 )
+from modules.inventory.models import FilamentLibrary
 
 import logging
 log = logging.getLogger("odin.api")
@@ -282,6 +285,19 @@ class FilamentCreateRequest(_FilamentRecordFields):
         validate_temp_pair(self.bed_temp_min_c, self.bed_temp_max_c, "bed")
         validate_multi_color_pair(self.multi_color_hexes, self.multi_color_direction)
         return self
+
+
+def custom_filament_row(data: FilamentCreateRequest, merged_custom_fields=None):
+    return FilamentLibrary(
+        brand=data.brand,
+        name=data.name,
+        material=data.material,
+        color_hex=data.color_hex,
+        cost_per_gram=data.cost_per_gram,
+        is_custom=True,
+        **{field: getattr(data, field) for field in FILAMENT_RECORD_FIELDS},
+        custom_fields=merged_custom_fields or null(),
+    )
 
 
 class FilamentUpdateRequest(_FilamentRecordFields):
