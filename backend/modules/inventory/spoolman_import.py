@@ -30,6 +30,19 @@ def _digest(value) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
+def _shape_extra_value(value, definition):
+    if definition.field_type == "choice":
+        if definition.multi_choice and isinstance(value, str):
+            return [value]
+        if not definition.multi_choice and isinstance(value, list) and len(value) == 1 and isinstance(value[0], str):
+            return value[0]
+    elif definition.field_type == "datetime" and isinstance(value, str):
+        raw = value.strip(" ")
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:[.,]\d+)?", raw):
+            return raw + "Z"
+    return value
+
+
 class _ImportCustomFields:
     def __init__(self, definitions):
         self.definitions = definitions
@@ -68,7 +81,7 @@ class _ImportCustomFields:
                 continue
             seen.add(key)
             try:
-                value = validate_custom_value(extra[name], definition)
+                value = validate_custom_value(_shape_extra_value(extra[name], definition), definition)
             except ValueError:
                 value = None
             if value is None:

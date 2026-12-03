@@ -49,6 +49,34 @@ def test_project_extra_shapes_and_bounds(project):
     assert result["ignored_values"] == 1
 
 
+@pytest.mark.parametrize("before,valid,after", [(25, 10, 0), (0, 35, 0), (0, 30, 8)])
+def test_only_nonempty_extras_use_the_limit(before, valid, after):
+    empty = [None, "", " null ", ' "" ']
+    extra = {f"before{i}": empty[i % len(empty)] for i in range(before)}
+    values = {f"field{i}": "1" for i in range(valid)}
+    extra.update(values)
+    extra.update({f"after{i}": empty[i % len(empty)] for i in range(after)})
+    result = project_spool({"extra": extra})
+    assert list(result["data"]["extra"]) == list(values)[:30]
+    assert result["ignored_values"] == max(0, valid - 30)
+
+
+def test_preview_drops_unsafe_extra_integers(import_api):
+    client, db, rows = import_api
+    limit = 2**53 - 1
+    db.add(field("bounds", "integer_range"))
+    db.commit()
+    rows.append(spool(1, {"bounds": [-limit, limit], "positive": limit + 1,
+                          "negative": [0, -limit - 1], "huge": 10**399,
+                          "huge_list": [10**399]}))
+    response = client.post("/api/spoolman/import/preview")
+    assert response.status_code == 200
+    preview = response.json()
+    assert preview["ignored_values"] == 4
+    assert [e["spoolman_key"] for e in preview["custom_fields"]["spool"]] == ["bounds"]
+    assert preview["new"][0]["custom_fields"] == {"bounds": [-limit, limit]}
+
+
 def test_project_nested_filament_skips_vendor_extras():
     source = {"extra": {"Grade": '"A"'}, "unknown": 99, "vendor": {"extra": 100, "unknown": 1}}
     result = project_spool({"filament": source})
@@ -71,7 +99,7 @@ def test_mapping_type_scope_collision_and_filament_counts(import_api):
             "ratio": 2, "span": [1, 2.5], "ready": False, "when": "2026-10-01T10:00:00+02:00",
             "grade": "A", "tags": ["A", "B"], "other": "foreign", "2nd": 2}
     bad = {"!Batch .. ID!": 1, "batch/id": "still loses", "count": True, "qty": [2, 1],
-           "ratio": "3", "span": [1], "ready": 0, "when": "2026-10-01", "grade": ["A"], "tags": "B"}
+           "ratio": "3", "span": [1], "ready": 0, "when": "2026-10-01", "grade": ["A", "B"], "tags": "C"}
     rows.extend([spool(1, good, {"Finish": " Matte "}), spool(2, bad, {"Finish": " Matte "}),
                  spool(3, {"archived_only": 1}, archived=True)])
     preview = client.post("/api/spoolman/import/preview").json()
@@ -96,6 +124,20 @@ def test_mapping_type_scope_collision_and_filament_counts(import_api):
     assert entries["!Batch .. ID!"]["odin_key"] == "batch_id"
     assert summary["filament"] == [dict(spoolman_key="Finish", odin_key="finish", label="Finish",
                                         rows=1, usable=1, not_usable=0, status="mapped")]
+
+
+def test_preview_reshapes_choice_and_offsetless_datetime(import_api):
+    client, db, rows = import_api
+    db.add_all([field("grade", "choice", choices=["A"]), field("tags", "choice", multi_choice=True,
+                choices=["B"]), field("when", "datetime")])
+    db.commit()
+    rows.extend([spool(1, {"grade": ["A"], "tags": "B", "when": "2026-10-01T10:00:00"}),
+                 spool(2, {"grade": ["missing"], "tags": "missing", "when": "not a date"})])
+    preview = client.post("/api/spoolman/import/preview").json()
+    assert [r["custom_fields"] for r in preview["new"]] == [
+        {"grade": "A", "tags": ["B"], "when": "2026-10-01T10:00:00Z"}, {}]
+    for entry in preview["custom_fields"]["spool"]:
+        assert (entry["usable"], entry["not_usable"]) == (1, 1)
 
 
 def test_per_entity_cap_preserves_totals_and_audit(import_api):

@@ -1,5 +1,4 @@
 """Validate upstream Spoolman rows before inventory classification."""
-from itertools import islice
 import json
 import math
 import re
@@ -10,6 +9,7 @@ from modules.inventory.filament_record import (
 )
 
 _HEX6_OR_8_RE = re.compile(r"^[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")
+_MAX_SAFE_INTEGER = 2**53 - 1
 
 
 class _RefusedRowText(ValueError):
@@ -20,7 +20,9 @@ def _extra_scalar(value) -> bool:
     if isinstance(value, str):
         # JSON escapes can encode lone surrogates, which cannot be sent as UTF-8.
         return not re.search(r"[\ud800-\udfff]", value)
-    return type(value) is int or (type(value) is float and math.isfinite(value))
+    if type(value) is int:
+        return -_MAX_SAFE_INTEGER <= value <= _MAX_SAFE_INTEGER
+    return type(value) is float and math.isfinite(value)
 
 
 def _project_extra(extra, ignored: list[int]) -> dict:
@@ -28,11 +30,14 @@ def _project_extra(extra, ignored: list[int]) -> dict:
         ignored[0] += 1
         return {}
     projected = {}
-    ignored[0] += max(0, len(extra) - 30)
-    for key, encoded in islice(extra.items(), 30):
+    nonempty = 0
+    for key, encoded in extra.items():
         if encoded is None or encoded == "":
             continue
-        if (not isinstance(key, str) or not 1 <= len(key) <= 64 or _has_control_character(key)
+        if isinstance(encoded, str) and encoded.strip(" \t\r\n") in ("null", '""'):
+            continue
+        nonempty += 1
+        if (nonempty > 30 or not isinstance(key, str) or not 1 <= len(key) <= 64 or _has_control_character(key)
                 or not _extra_scalar(key) or not isinstance(encoded, str) or len(encoded) > 2000):
             ignored[0] += 1
             continue
@@ -40,8 +45,6 @@ def _project_extra(extra, ignored: list[int]) -> dict:
             value = json.loads(encoded)
         except (ValueError, RecursionError):
             ignored[0] += 1
-            continue
-        if value is None or value == "":
             continue
         if (isinstance(value, bool) or _extra_scalar(value)
                 or (isinstance(value, list) and len(value) <= 50 and all(map(_extra_scalar, value)))):
