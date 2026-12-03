@@ -209,7 +209,7 @@ def test_streamed_multipart_cuts_short_untrusted_length(upload_client, monkeypat
     from core import multipart_bounds
 
     client, issue, _ = upload_client
-    monkeypatch.setitem(multipart_bounds.UPLOAD_LIMITS, "/print-files/upload", (256, True))
+    monkeypatch.setitem(multipart_bounds.UPLOAD_LIMITS, ("POST", "/print-files/upload"), (256, True, True))
     monkeypatch.setattr(multipart_bounds, "MULTIPART_FRAMING_BYTES", 128)
     monkeypatch.setattr(multipart_bounds, "DISK_CHECK_THRESHOLD", 100)
     monkeypatch.setattr(multipart_bounds.shutil, "disk_usage", lambda _: SimpleNamespace(free=0 if low_disk else 10**9))

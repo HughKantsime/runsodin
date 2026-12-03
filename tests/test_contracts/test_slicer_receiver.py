@@ -618,7 +618,8 @@ def test_multipart_limits(receiver, case):
 @pytest.mark.parametrize("note_headers", [
     {"X-Note": "a" * (9 * 1024)},
     {f"X-Note-{i}": "a" * (3 * 1024) for i in range(3)},
-], ids=["single-header", "combined-headers"])
+    {f"X-{i}": "v" for i in range(7)},  # Plus Content-Disposition and Content-Type.
+], ids=["single-header", "combined-headers", "header-count"])
 def test_oversized_file_headers_leave_no_upload(receiver, review_db, tmp_path, monkeypatch, note_headers):
     from starlette import formparsers
 

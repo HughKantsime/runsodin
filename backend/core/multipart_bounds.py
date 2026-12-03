@@ -22,18 +22,21 @@ from core.storage_space import existing_storage_directory, print_file_storage_ro
 
 # Declared form uploads. Slicer and Education parse their authenticated streams directly.
 REVISION_PATH = "/models/{model_id}/revisions"
+LOGIN_PATH = "/auth/login"
+# (method, path) -> (byte limit, check disk space, authenticate before parsing)
 UPLOAD_LIMITS = {
-    REVISION_PATH: (MAX_COMPRESSED_BYTES, True),
-    "/print-files/upload": (MAX_COMPRESSED_BYTES, True),
-    "/prints": (MAX_COMPRESSED_BYTES, True),
-    "/users/import": (MAX_USER_CSV_BYTES, False),
-    "/vision/models": (MAX_ONNX_BYTES, False),
-    "/projects/import": (MAX_PROJECT_ZIP_BYTES, False),
-    "/profiles/import": (MAX_PROFILE_BYTES, False),
-    "/branding/logo": (MAX_BRANDING_BYTES, False),
-    "/branding/favicon": (MAX_BRANDING_BYTES, False),
-    "/backups/restore": (MAX_BACKUP_BYTES, False),
-    "/license/upload": (MAX_LICENSE_BYTES, False),
+    ("POST", LOGIN_PATH): (64 * 1024, False, False),
+    ("POST", REVISION_PATH): (MAX_COMPRESSED_BYTES, True, True),
+    ("POST", "/print-files/upload"): (MAX_COMPRESSED_BYTES, True, True),
+    ("POST", "/prints"): (MAX_COMPRESSED_BYTES, True, True),
+    ("POST", "/users/import"): (MAX_USER_CSV_BYTES, False, True),
+    ("POST", "/vision/models"): (MAX_ONNX_BYTES, False, True),
+    ("POST", "/projects/import"): (MAX_PROJECT_ZIP_BYTES, False, True),
+    ("POST", "/profiles/import"): (MAX_PROFILE_BYTES, False, True),
+    ("POST", "/branding/logo"): (MAX_BRANDING_BYTES, False, True),
+    ("POST", "/branding/favicon"): (MAX_BRANDING_BYTES, False, True),
+    ("POST", "/backups/restore"): (MAX_BACKUP_BYTES, False, True),
+    ("POST", "/license/upload"): (MAX_LICENSE_BYTES, False, True),
 }
 
 
@@ -72,10 +75,8 @@ class BoundedMultiPartParser(MultiPartParser):
             # A streamed refusal or a disconnected client also abandons the form.
             for file in self._files_to_close_on_error:
                 file.close()
-            # python-multipart 0.0.31 can refuse a single long line before our
-            # callbacks run. It exposes no distinct exception type for this limit.
-            if isinstance(exc, MultipartParseError) and str(exc) == "Maximum header size exceeded":
-                raise MultipartHeadersTooLarge("Multipart headers too large") from exc
+            if isinstance(exc, MultipartParseError):
+                raise MultiPartException("The upload could not be read.") from exc
             raise
 
 
@@ -99,11 +100,11 @@ class BoundedFormRequest(Request):
         return self._form
 
 
-def precheck_upload_request(request, limit):
+def precheck_upload_request(request, limit, framing_bytes):
     """Refuse oversized multipart requests on Content-Length before reading the body."""
     try:
         return check_upload_content_length(
-            request.headers.get("content-length"), max_upload_bytes=limit
+            request.headers.get("content-length"), max_upload_bytes=limit, framing_bytes=framing_bytes
         )
     except InvalidContentLengthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
@@ -125,17 +126,19 @@ def check_disk_space(size, storage_root):
 
 class MultipartBudget:
     """Check declared and streamed bytes before the multipart parser spools them."""
-    def __init__(self, request, limit, storage_root):
+    def __init__(self, request, limit, storage_root, *, whole_body=False):
         self.limit = limit
         self.storage_root = storage_root
-        self.declared = precheck_upload_request(request, limit) or 0
+        framing = 0 if whole_body else MULTIPART_FRAMING_BYTES
+        self.body_limit = limit + framing
+        self.declared = precheck_upload_request(request, limit, framing) or 0
         self.received = 0
         if storage_root is not None:
             check_disk_space(self.declared, storage_root)
 
     def accept(self, chunk):
         self.received += len(chunk)
-        if self.received > self.limit + MULTIPART_FRAMING_BYTES:
+        if self.received > self.body_limit:
             raise HTTPException(status_code=413, detail=size_refusal(self.received, self.limit))
         if self.storage_root is not None and self.received > self.declared:
             check_disk_space(self.received, self.storage_root)
@@ -159,29 +162,31 @@ class BoundedUploadRoute(APIRoute):
             if path.startswith(prefix):
                 path = path[len(prefix) - 1:]
                 break
-        if path not in UPLOAD_LIMITS:
-            raise ValueError(f"Missing multipart upload limit for {self.path}")
+        for method in self.methods:
+            if (method, path) not in UPLOAD_LIMITS:
+                raise ValueError(f"Missing multipart upload limit for {method} {self.path}")
 
         from core.dependencies import _resolve_current_user
         credentials = get_dependant(path=self.path, call=_resolve_current_user)
 
         async def handler(request):
-            # Resolve the same header/cookie credentials as get_current_user.
-            # End the auth DB session before a potentially long multipart read.
-            async with AsyncExitStack() as stack:
-                auth_request = Request({**request.scope, "fastapi_inner_astack": stack,
-                                        "fastapi_function_astack": stack})
-                solved = await solve_dependencies(
-                    request=auth_request, dependant=credentials, async_exit_stack=stack,
-                    dependency_overrides_provider=request.app, embed_body_fields=False,
-                )
-                if solved.errors or not await _resolve_current_user(**solved.values):
-                    raise HTTPException(status_code=401, detail="Not authenticated")
-            limit, disk_check = UPLOAD_LIMITS[path]
+            limit, disk_check, authenticate = UPLOAD_LIMITS[request.method, path]
+            if authenticate:
+                # Resolve the same header/cookie credentials as get_current_user.
+                # End the auth DB session before a potentially long multipart read.
+                async with AsyncExitStack() as stack:
+                    auth_request = Request({**request.scope, "fastapi_inner_astack": stack,
+                                            "fastapi_function_astack": stack})
+                    solved = await solve_dependencies(
+                        request=auth_request, dependant=credentials, async_exit_stack=stack,
+                        dependency_overrides_provider=request.app, embed_body_fields=False,
+                    )
+                    if solved.errors or not await _resolve_current_user(**solved.values):
+                        raise HTTPException(status_code=401, detail="Not authenticated")
             storage = None
             if disk_check:
                 storage = revision_storage_root() if path == REVISION_PATH else print_file_storage_root()
-            budget = MultipartBudget(request, limit, storage)
+            budget = MultipartBudget(request, limit, storage, whole_body=path == LOGIN_PATH)
 
             async def bounded_receive():
                 message = await request.receive()
@@ -190,6 +195,11 @@ class BoundedUploadRoute(APIRoute):
                     request.state.disk_checked_bytes = checked
                 return message
 
-            return await original(BoundedFormRequest(request.scope, bounded_receive, request._send))
+            bounded = BoundedFormRequest(request.scope, bounded_receive, request._send)
+            if path == LOGIN_PATH:
+                # Check the entire small login body before any parser opens a file.
+                # Request.form() also ignores unsupported media types without reading.
+                await bounded.body()
+            return await original(bounded)
 
         return handler

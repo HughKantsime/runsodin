@@ -122,7 +122,7 @@ def test_upload_content_length_precheck_refuses_before_reading_body(monkeypatch,
     from core.print_upload_limits import MULTIPART_FRAMING_BYTES
     from core import multipart_bounds
 
-    monkeypatch.setitem(multipart_bounds.UPLOAD_LIMITS, "/print-files/upload", (1024, True))
+    monkeypatch.setitem(multipart_bounds.UPLOAD_LIMITS, ("POST", "/print-files/upload"), (1024, True, True))
     client, issue, _ = upload_client
     app = client.app
     auth = issue(["write:models"])

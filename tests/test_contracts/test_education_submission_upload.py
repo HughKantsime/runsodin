@@ -635,7 +635,7 @@ def test_uploaded_job_pins_exact_file_and_hash(submission_db,monkeypatch):
     assert row['payload_sha256']==hashlib.sha256(payload).hexdigest()
 
 
-@pytest.mark.parametrize("refusal", ["declared", "missing-length", "short-length", "part-header"])
+@pytest.mark.parametrize("refusal", ["declared", "missing-length", "short-length", "part-header", "header-count"])
 def test_multipart_refusal_releases_staged_bytes(submission_db, monkeypatch, refusal):
     from functools import partial
     from starlette.requests import Request
@@ -660,7 +660,9 @@ def test_multipart_refusal_releases_staged_bytes(submission_db, monkeypatch, ref
         headers.append((b"content-length", str(MULTIPART_FRAMING_BYTES + 129).encode()))
     if refusal == "short-length":
         headers.append((b"content-length", b"1"))
-    if refusal == "part-header":
+    if refusal == "header-count":
+        last = b"\r\n--b\r\n" + b"X: v\r\n" * 9 + b"\r\n"
+    elif refusal == "part-header":
         monkeypatch.setattr(multipart_bounds, "MULTIPART_FRAMING_BYTES", MULTIPART_FRAMING_BYTES)
         last = b'\r\n--b\r\nX-Note: ' + bytes(9 * 1024)
     else:
@@ -673,8 +675,8 @@ def test_multipart_refusal_releases_staged_bytes(submission_db, monkeypatch, ref
     request = Request({"type": "http", "headers": headers}, receive)
     with pytest.raises(OdinError) as error:
         asyncio.run(routes.create_education_submission(request, _principal(), db))
-    assert error.value.status == (400 if refusal == "part-header" else 413)
-    if refusal == "part-header":
+    assert error.value.status == (400 if refusal in ("part-header", "header-count") else 413)
+    if refusal in ("part-header", "header-count"):
         assert error.value.detail == "The upload could not be read."
     assert not any(p.is_file() for p in root.rglob("*"))
     assert db.execute(text("SELECT count(*) FROM education_submissions")).scalar_one() == 0

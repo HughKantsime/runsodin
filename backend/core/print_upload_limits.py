@@ -21,12 +21,14 @@ class UploadContentLengthExceeded(ValueError):
     """Declared Content-Length exceeds the upload limit plus multipart framing."""
 
 
-def check_upload_content_length(content_length, *, max_upload_bytes=MAX_UPLOAD_BYTES):
+def check_upload_content_length(
+    content_length, *, max_upload_bytes=MAX_UPLOAD_BYTES, framing_bytes=MULTIPART_FRAMING_BYTES,
+):
     """Validate Content-Length before reading a multipart body.
 
     Returns the parsed byte count, or None when no header was sent. Raises
     InvalidContentLengthError on malformed values and UploadContentLengthExceeded
-    when declared length exceeds ``max_upload_bytes + MULTIPART_FRAMING_BYTES``.
+    when declared length exceeds ``max_upload_bytes + framing_bytes``.
     """
     if content_length is None or content_length == "":
         return None
@@ -36,7 +38,7 @@ def check_upload_content_length(content_length, *, max_upload_bytes=MAX_UPLOAD_B
         raise InvalidContentLengthError("Invalid Content-Length") from exc
     if parsed < 0:
         raise InvalidContentLengthError("Invalid Content-Length")
-    limit = max_upload_bytes + MULTIPART_FRAMING_BYTES
+    limit = max_upload_bytes + framing_bytes
     if parsed > limit:
         raise UploadContentLengthExceeded(
             f"Multipart upload too large ({parsed} bytes; limit {limit} bytes including framing)"
@@ -45,4 +47,6 @@ def check_upload_content_length(content_length, *, max_upload_bytes=MAX_UPLOAD_B
 
 
 def size_refusal(size, limit=MAX_UPLOAD_BYTES):
+    if limit < MIB:
+        return f"File too large ({size} bytes received; limit {limit} bytes)"
     return f'File too large ({size} bytes received; limit {limit} bytes / {limit // MIB} MiB)'
