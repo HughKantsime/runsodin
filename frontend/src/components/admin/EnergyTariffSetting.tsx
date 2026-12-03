@@ -9,6 +9,13 @@ type BandInput = { start: string; end: string; price: string }
 const clockTimes = Array.from({ length: 49 }, (_, i) => String(Math.floor(i / 2)).padStart(2, '0') + (i % 2 ? ':30' : ':00'))
 const field = 'w-full min-w-0 rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-input-bg)] p-2'
 
+function hasEditorFields(data: EnergyTariff | undefined): data is EnergyTariff {
+  return typeof data?.zone === 'string'
+    && (data.g_co2e_per_kwh === null || Number.isFinite(data.g_co2e_per_kwh))
+    && (Object.keys(days) as Day[]).every(day => Array.isArray(data[day]) && data[day].every(band =>
+      typeof band?.start === 'string' && typeof band.end === 'string' && Number.isFinite(band.price)))
+}
+
 function BandTable({ day, rows, onChange }: { day: Day; rows: BandInput[]; onChange: (rows: BandInput[]) => void }) {
   const title = days[day]
   const change = (index: number, key: keyof BandInput, value: string) =>
@@ -78,8 +85,9 @@ export default function EnergyTariffSetting() {
   const query = useQuery(tariffQuery)
   return <section className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4 md:p-6 mb-4">
     <h2 className="text-lg font-display font-semibold">Electricity prices and carbon</h2>
-    {query.data ? <Editor key={JSON.stringify([query.data.weekday, query.data.weekend, query.data.g_co2e_per_kwh])} data={query.data} />
-      : query.isError ? <p role="alert">Electricity settings unavailable. <button onClick={() => query.refetch()}>Retry</button></p>
-      : <p role="status">Loading electricity settings…</p>}
+    {query.isPending ? <p role="status">Loading electricity settings…</p>
+      : query.isSuccess && hasEditorFields(query.data)
+        ? <Editor key={JSON.stringify([query.data.weekday, query.data.weekend, query.data.g_co2e_per_kwh])} data={query.data} />
+        : <p role="alert">Electricity prices could not be loaded. <button type="button" onClick={() => query.refetch()}>Retry</button></p>}
   </section>
 }

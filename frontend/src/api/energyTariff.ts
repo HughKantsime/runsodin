@@ -20,5 +20,6 @@ export function saveTariff(data: Partial<TariffInputs>) {
 }
 
 export function hasTimePrices(data?: EnergyTariff) {
-  return Boolean(data?.weekday.length || data?.weekend.length)
+  return (Array.isArray(data?.weekday) && data.weekday.length > 0)
+    || (Array.isArray(data?.weekend) && data.weekend.length > 0)
 }

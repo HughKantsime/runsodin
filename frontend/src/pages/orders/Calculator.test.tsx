@@ -15,11 +15,13 @@ const SAVED = { spool_cost: 25, spool_weight: 1000, hourly_rate: 15, electricity
   printer_lifespan: 5000, packaging_cost: 0.45, failure_rate: 7, monthly_rent: 0, parts_per_month: 100, post_processing_min: 5,
   packing_min: 5, support_min: 5, default_margin: 50, other_costs: 0, configured: true }
 
-async function show(saved: Record<string, unknown> = SAVED) {
+async function show(saved: Record<string, unknown> = SAVED, tariff?: unknown) {
   api.get.mockResolvedValue(saved)
   api.list.mockResolvedValue([])
   api.update.mockResolvedValue(saved)
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><CalculatorPage /></QueryClientProvider>)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  if (tariff !== undefined) client.setQueryData(['energy-tariff'], tariff)
+  render(<QueryClientProvider client={client}><CalculatorPage /></QueryClientProvider>)
   await screen.findByText('Final Pricing')
 }
 const price = () => screen.getByTestId('recommended-price').textContent
@@ -29,6 +31,12 @@ beforeEach(() => { vi.clearAllMocks() })
 afterEach(cleanup)
 
 describe('Pricing Calculator', () => {
+  it('shows the flat-price estimate when the tariff response omits the day arrays', async () => {
+    await show(SAVED, {})
+    expect(price()).toBe('EUR 8.98')
+    expect(screen.queryByText(/Job estimates use time-of-day/)).toBeNull()
+  })
+
   it('rounds computed cost per gram to three decimal places', async () => {
     await show({ ...SAVED, spool_cost: 20, spool_weight: 750 })
     expect(await screen.findByText('Cost per gram: EUR 0.027')).toBeInTheDocument()
