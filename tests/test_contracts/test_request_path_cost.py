@@ -280,7 +280,8 @@ def test_middleware_order_enforces_network_policy_before_principal_resolution():
     names = [m.kwargs['dispatch'].__name__ if 'dispatch' in m.kwargs else m.cls.__name__
              for m in app.user_middleware]
     assert names == [
-        'TrustedProxySchemeMiddleware', 'security_headers', 'CORSMiddleware', 'check_ip_allowlist',
+        'TrustedProxySchemeMiddleware', 'security_headers', 'CORSMiddleware',
+        'RequestBodyBudgetMiddleware', 'check_ip_allowlist',
         'AuditActorMiddleware', 'ControlledResponseMiddleware', 'LicensePrincipalMiddleware',
         'authenticate_request', 'idempotency_middleware', 'dry_run_middleware', 'TrustedHostMiddleware',
     ]
