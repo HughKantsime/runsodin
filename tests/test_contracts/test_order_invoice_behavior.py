@@ -3,6 +3,7 @@ import pytest
 from io import BytesIO
 from pypdf import PdfReader
 from sqlalchemy import text
+from tests.test_contracts.test_api_token_delegation_behavior import interactive_headers
 from tests.test_contracts.test_education_review_workflow import review_db
 from tests.test_contracts.test_product_bom_integrity import bom_client
 
@@ -172,7 +173,8 @@ def test_missing_price_is_unknown_in_every_item_response(bom_client,review_db,op
     assert response.json()['subtotal'] is None
 
 
-def test_real_branding_upload_reaches_customer_invoice(bom_client,tmp_path,monkeypatch):
+@pytest.mark.parametrize('prefix', ['', '/api/v1'], ids=['unprefixed', 'v1'])
+def test_real_branding_upload_reaches_customer_invoice(bom_client,tmp_path,monkeypatch,prefix):
     from PIL import Image
     from core.dependencies import get_current_user
     from modules.system import routes_settings
@@ -180,10 +182,11 @@ def test_real_branding_upload_reaches_customer_invoice(bom_client,tmp_path,monke
     root=tmp_path/'modules'
     monkeypatch.setattr(routes_settings,'__file__',str(root/'system'/'routes_settings.py'))
     monkeypatch.setattr(invoice_generator,'_BRANDING_DIR',root.parent/'static'/'branding')
-    bom_client.app.include_router(routes_settings.router)
+    bom_client.app.include_router(routes_settings.router, prefix=prefix)
     bom_client.app.dependency_overrides[get_current_user]=lambda:{'id':3,'role':'admin','group_id':None,'is_active':True}
     image=BytesIO();Image.new('RGB',(32,16),color=(22,180,90)).save(image,format='PNG')
-    uploaded=bom_client.post('/branding/logo',files={'file':('synthetic-logo.png',image.getvalue(),'image/png')})
+    uploaded = bom_client.post(f'{prefix}/branding/logo', headers=interactive_headers(),
+                               files={'file': ('synthetic-logo.png', image.getvalue(), 'image/png')})
     assert uploaded.status_code==200
     assert uploaded.json()['logo_url'].startswith('/static/branding/logo-') and uploaded.json()['logo_url'].endswith('.png')
     identifier=create_invoice_order(bom_client)
