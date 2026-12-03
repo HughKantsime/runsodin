@@ -49,6 +49,29 @@ def test_education_generic_mutation_denied_without_state_change(client, review_d
     assert review_db.execute(text('SELECT count(*) FROM jobs')).scalar_one() == 1
 
 
+@pytest.mark.parametrize('payload', [b'{"printer_id":"invalid"}', b'{"printer_id":'])
+def test_education_start_refusal_precedes_body_validation(client, payload):
+    response = client.post('/jobs/13/start', content=payload, headers={'Content-Type': 'application/json'})
+    assert response.status_code == 409
+    assert response.json() == {'detail': 'This job belongs to Education. Use the Education workflow; '
+                                         'an unresolved printer command must be reconciled before further action.'}
+
+
+def test_generic_start_still_validates_the_optional_body(client, review_db):
+    review_db.execute(text("INSERT INTO jobs(id,item_name,status,charged_to_org_id,quantity,hold) "
+                           "VALUES(20,'Generic','pending',1,1,0)"))
+    review_db.commit()
+    response = client.post('/jobs/20/start', json={'printer_id': 'invalid', 'extra': True})
+    assert response.status_code == 422
+    assert [(e['type'], e['loc']) for e in response.json()['detail']] == [
+        ('int_type', ['body', 'printer_id']), ('extra_forbidden', ['body', 'extra']),
+    ]
+    invalid = client.post('/jobs/20/start', content='{', headers={'Content-Type': 'application/json'})
+    assert invalid.status_code == 422
+    assert invalid.json()['detail'][0]['type'] == 'json_invalid'
+    assert review_db.execute(text('SELECT status FROM jobs WHERE id=20')).scalar_one() == 'pending'
+
+
 def test_generic_reset_retains_behavior(client, review_db):
     # Reset is a new attempt from a finished outcome (job state machine); a live
     # scheduled job is refused instead of silently unassigned.

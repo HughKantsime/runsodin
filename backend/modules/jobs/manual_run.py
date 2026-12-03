@@ -1,8 +1,9 @@
 """Match an operator's job to a single physical print in the caller's transaction."""
 import json
 
-from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import text
 
 from core.attempt_start_observation import _reserved_row
@@ -23,6 +24,32 @@ class ManualStart(BaseModel):
     model_config = ConfigDict(extra='forbid')
     printer_id: int = Field(strict=True, gt=0)
     print_id: int | None = Field(default=None, strict=True, gt=0)
+
+
+async def read_manual_start(request: Request) -> ManualStart | None:
+    """Decode the optional body only after the job's Education guard has run."""
+    try:
+        body = await request.body()
+        if not body:
+            return None
+        media = request.headers.get('content-type', '').partition(';')[0].strip().lower()
+        if media == 'application/json' or (media.startswith('application/') and media.endswith('+json')):
+            body = await request.json()
+    except json.JSONDecodeError as exc:
+        error = {'type': 'json_invalid', 'loc': ('body', exc.pos), 'msg': 'JSON decode error',
+                 'input': {}, 'ctx': {'error': exc.msg}}
+        raise RequestValidationError([error], body=exc.doc) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(400, 'There was an error parsing the body') from exc
+    if body is None:
+        return None
+    try:
+        return ManualStart.model_validate(body, from_attributes=True)
+    except ValidationError as exc:
+        raise RequestValidationError([dict(error, loc=('body', *error['loc']))
+                                      for error in exc.errors(include_url=False)], body=body) from exc
 
 
 def lock_printer(view, printer_id):

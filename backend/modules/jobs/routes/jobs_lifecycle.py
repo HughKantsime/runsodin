@@ -1,6 +1,7 @@
 """Job lifecycle, approval workflow, dispatch, and print-job tracking."""
 
 from core.spool_weight_changes import notify_after_spool_session_commit
+from anyio import from_thread
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 from sqlalchemy import text
@@ -17,7 +18,7 @@ from core.dependencies import get_current_user, log_audit
 from core.rbac import require_role, require_action, check_org_write
 from core.base import JobStatus, AlertType, AlertSeverity
 from modules.jobs.manual_run import (
-    ManualStart, assign_printer, bind_running_print, lock_printer, start_stamp, visible_running_candidate,
+    ManualStart, assign_printer, bind_running_print, lock_printer, read_manual_start, start_stamp, visible_running_candidate,
 )
 from modules.jobs.models import Job
 from modules.jobs.write_access import require_job_write
@@ -68,13 +69,16 @@ class MoveJobRequest(PydanticBaseModel):
 # _RejectJobRequest moved to jobs_agent.py alongside reject_job.
 
 
-@router.post("/{job_id}/start", response_model=JobResponse, tags=["Jobs"])
+@router.post("/{job_id}/start", response_model=JobResponse, tags=["Jobs"], openapi_extra={
+    "requestBody": {"content": {"application/json": {"schema": {"anyOf": [ManualStart.model_json_schema(), {"type": "null"}]}}}}
+})
 def start_job(job_id: int, current_user: dict = Depends(require_action("jobs.start", scope="write:jobs")),
-              db: Session = Depends(get_db), request: ManualStart | None = None):
+              db: Session = Depends(get_db), http_request: Request = None):
     """Mark a job as started (printing)."""
     job = db.query(Job).filter(Job.id == job_id).first()
     require_job_write(current_user, job)
     assert_generic_job_mutation_allowed(db, job_id)
+    request = from_thread.run(read_manual_start, http_request) if http_request is not None else None
     from modules.jobs import not_before
     from core import deploy_freeze
     if deploy_freeze.active() is not None:
