@@ -1,4 +1,7 @@
 """Validate upstream Spoolman rows before inventory classification."""
+from itertools import islice
+import json
+import math
 import re
 
 from core.spoolman_client import MAX_SPOOLMAN_ID
@@ -11,6 +14,41 @@ _HEX6_OR_8_RE = re.compile(r"^[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")
 
 class _RefusedRowText(ValueError):
     """A text field in a Spoolman row contained a control character."""
+
+
+def _extra_scalar(value) -> bool:
+    if isinstance(value, str):
+        # JSON escapes can encode lone surrogates, which cannot be sent as UTF-8.
+        return not re.search(r"[\ud800-\udfff]", value)
+    return type(value) is int or (type(value) is float and math.isfinite(value))
+
+
+def _project_extra(extra, ignored: list[int]) -> dict:
+    if not isinstance(extra, dict):
+        ignored[0] += 1
+        return {}
+    projected = {}
+    ignored[0] += max(0, len(extra) - 30)
+    for key, encoded in islice(extra.items(), 30):
+        if encoded is None or encoded == "":
+            continue
+        if (not isinstance(key, str) or not 1 <= len(key) <= 64 or _has_control_character(key)
+                or not _extra_scalar(key) or not isinstance(encoded, str) or len(encoded) > 2000):
+            ignored[0] += 1
+            continue
+        try:
+            value = json.loads(encoded)
+        except (ValueError, RecursionError):
+            ignored[0] += 1
+            continue
+        if value is None or value == "":
+            continue
+        if (isinstance(value, bool) or _extra_scalar(value)
+                or (isinstance(value, list) and len(value) <= 50 and all(map(_extra_scalar, value)))):
+            projected[key] = value
+        else:
+            ignored[0] += 1
+    return projected
 
 
 def _clean_positive_id(value, ignored: list[int]) -> int | None:
@@ -154,6 +192,7 @@ def _project_filament_dict(filament: dict, ignored: list[int]) -> dict:
     )
     return {
         "id": _clean_positive_id(filament.get("id"), ignored),
+        "extra": _project_extra(filament.get("extra", {}), ignored),
         "name": _clean_text(filament.get("name"), 200, ignored),
         "vendor": {
             "name": _clean_text(vendor_dict.get("name"), 100, ignored),
@@ -204,6 +243,7 @@ def project_spool(spool: dict) -> dict:
 
         projected = {
             "id": _clean_positive_id(raw_id, ignored),
+            "extra": _project_extra(spool.get("extra", {}), ignored),
             "filament": projected_filament,
             "initial_weight": _clean_float(spool.get("initial_weight"), 0.0, 100_000.0, ignored),
             "spool_weight": _clean_float(spool.get("spool_weight"), 0.0, 100_000.0, ignored),

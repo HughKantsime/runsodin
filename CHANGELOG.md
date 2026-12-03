@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- You can preview and import matching custom field values when adding new spools and filaments from Spoolman.
 - Design spool labels with text, QR codes and color swatches, then print individual labels or full sheets at their actual size.
 - Search and group spools, move rolls between storage locations, and export filtered spool or filament lists as CSV or JSON. Inventory views refresh when another operator makes a change.
 - Scan an OpenPrintTag with a reader or compatible phone, review its filament details, and create a linked spool (Experimental).

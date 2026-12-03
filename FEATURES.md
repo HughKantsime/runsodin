@@ -381,6 +381,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 - Includes ID, brand, name, material, color, initial/remaining weight, % remaining, status, vendor, price, storage location, notes and PA profile
 
 ### 6.6 Spoolman Integration
+- Preview and import matching custom field values on new spools and filaments from Spoolman.
 - `spoolman_spool_id` field for linking O.D.I.N. spools to external Spoolman instance
 - Import spools and filaments from a linked Spoolman instance with a preview step, selective import, snapshot verification, and automatic reporting of print usage without overwriting existing ODIN records
 - Browse external spools on demand. Both manual and printer-observed job completion report print usage via `PUT /api/v1/spool/{id}/use`

@@ -62,8 +62,10 @@ vi.mock('../../api', () => ({
 
 const samplePreview: SpoolmanImportPreview = {
   snapshot: 'snap-abc123',
+  custom_fields: { spool: [], filament: [], truncated: false },
   include_archived: false,
   totals: {
+    custom_values: 0,
     new: 2,
     linked: 1,
     linked_elsewhere: 1,
@@ -74,6 +76,7 @@ const samplePreview: SpoolmanImportPreview = {
   new: [
     {
       spoolman_spool_id: 10,
+      custom_fields: {},
       brand: 'Prusament',
       name: 'Jet Black',
       material: 'PLA',
@@ -94,6 +97,7 @@ const samplePreview: SpoolmanImportPreview = {
     },
     {
       spoolman_spool_id: 11,
+      custom_fields: {},
       brand: 'Overture',
       name: 'Clear',
       material: 'PETG',
@@ -138,6 +142,7 @@ const samplePreview: SpoolmanImportPreview = {
   filaments_to_create: [
     {
       key: 'id:101',
+      custom_fields: {},
       spoolman_filament_id: 101,
       brand: 'Prusament',
       name: 'Jet Black',
@@ -160,6 +165,7 @@ const samplePreview: SpoolmanImportPreview = {
 }
 
 const sampleResult: SpoolmanImportResult = {
+  custom_values: 0,
   created_spools: 3,
   created_filaments: 1,
   skipped: 4,
@@ -223,6 +229,7 @@ describe('SpoolmanImportModal flow', () => {
     render(<SpoolmanImportModal onClose={onClose} onImported={onImported} />)
 
     await screen.findByText(/#10 Prusament Jet Black/)
+    expect(screen.queryByRole('heading', { name: 'Custom fields' })).toBeNull()
     expect(screen.getByText(/SPL-LINKED01/)).toBeInTheDocument()
     expect(screen.getByText(/1 spool linked in another organization/)).toBeInTheDocument()
     expect(screen.getByText(/Archived in Spoolman\./)).toBeInTheDocument()
@@ -247,6 +254,30 @@ describe('SpoolmanImportModal flow', () => {
     for (const [label, count] of [['Spools created', 3], ['Filaments created', 1], ['Already linked', 5], ['Skipped', 4]] as const) {
       expect(screen.getByText(label).previousElementSibling).toHaveTextContent(new RegExp(`^${count}$`))
     }
+  })
+
+  it.each([true, false])('shows field matches and confirms the chosen setting (%s)', async enabled => {
+    mockState.previewImport.mockResolvedValueOnce({
+      ...samplePreview,
+      custom_fields: {
+        spool: [{ spoolman_key: 'Grade', odin_key: 'grade', label: 'Quality', status: 'mapped', rows: 4, usable: 2, not_usable: 2 }],
+        filament: [{ spoolman_key: 'Finish', odin_key: null, label: null, status: 'unmapped', rows: 1, usable: 0, not_usable: 0 }],
+        truncated: true,
+      },
+    })
+    render(<SpoolmanImportModal onClose={vi.fn()} onImported={vi.fn()} />)
+    const checkbox = await screen.findByRole('checkbox', { name: 'Import custom field values' })
+    expect(checkbox).toBeChecked()
+    expect(screen.getByText('Grade → Quality, 2 values')).toBeInTheDocument()
+    expect(screen.getByText("2 values do not fit the field's type and will be skipped.")).toBeInTheDocument()
+    expect(screen.getByText('Finish — No custom field with this key. Add one in Settings, Custom fields, then preview again.')).toBeInTheDocument()
+    expect(screen.getByText('Spools already linked are not changed.')).toBeInTheDocument()
+    expect(screen.getByText(/first 100 field names/)).toBeInTheDocument()
+    if (!enabled) fireEvent.click(checkbox)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue (2)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Import spools' }))
+    await screen.findByText('Spoolman import complete.')
+    expect(mockState.confirmImport).toHaveBeenCalledWith(expect.objectContaining({ custom_fields: enabled }))
   })
 
   it('offers Preview again when confirm returns 409 snapshot mismatch', async () => {
