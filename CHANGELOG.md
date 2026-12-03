@@ -10,6 +10,8 @@ All notable changes to O.D.I.N. are documented here.
 - When a print finishes, ODIN asks how it came out. Mark it Good with one click or Reject it with a reason; a rejected print no longer counts toward its order, and you can change the answer until the order ships or the job is printed again.
 - You can be alerted when a print finishes its first layer. It is off until you turn it on in Settings, which also lists the printers that report layers.
 - When a printer reports a fault, its card now shows the reason with Resume, Pause and Stop beside it.
+- Administrators can enter electricity prices by time of day for weekdays and weekends. Job costs use the price at the time each print actually ran; your flat price still applies to any other time.
+- Enter your grid's carbon intensity to see an estimated carbon footprint for each print, in the jobs export and in the Analytics energy summary. Nothing is shown until you enter a value.
 - Set an earliest start time for a job, or choose a finish time and let ODIN calculate when to start.
 - Set a bed-clear time for each printer or use the farm default.
 - You can preview and import matching custom field values when adding new spools and filaments from Spoolman.

@@ -25,6 +25,8 @@ export default function FarmTimeZoneSetting({ config }: { config?: Record<string
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['config'] })
       queryClient.invalidateQueries({ queryKey: ['stats'] })
+      queryClient.invalidateQueries({ queryKey: ['energy-tariff'] })
+      queryClient.invalidateQueries({ queryKey: ['job-cost'] })
       toast.success('Farm time zone saved')
     },
     onError: (err: any) => toast.error('Save failed: ' + (err?.message || 'Unknown error')),

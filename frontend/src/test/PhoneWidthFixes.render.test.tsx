@@ -1,3 +1,4 @@
+import EnergyTariffSetting from '../components/admin/EnergyTariffSetting'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -142,6 +143,21 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
         expect(await block.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       }
+  })
+
+  it('stacks each electricity band and keeps the inputs on a 390px screen', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+    client.setQueryData(['energy-tariff'], { weekday: [{ start: '07:00', end: '23:00', price: 0.3 }],
+      weekend: [], zone: 'America/New_York', g_co2e_per_kwh: null })
+    const view = mount(<EnergyTariffSetting />, client)
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${view.container.innerHTML}`)
+      const [start, end, price] = await Promise.all(['start', 'end', 'price per kWh'].map(label =>
+        page.getByLabel('Monday to Friday band 1 ' + label, { exact: true }).boundingBox()))
+      expect(end!.y).toBeGreaterThanOrEqual(start!.y + start!.height)
+      expect(price!.y).toBeGreaterThanOrEqual(end!.y + end!.height)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
     } finally { await page.close() }
   })
 

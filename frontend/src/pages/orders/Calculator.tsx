@@ -1,3 +1,4 @@
+import { hasTimePrices, tariffQuery } from '../../api/energyTariff'
 import { useMoney } from '../../contexts/DisplayCurrency'
 import { DisplayCurrency } from '../../contexts/DisplayCurrency'
 import PageState from '../../components/ui/PageState'
@@ -128,6 +129,7 @@ function PricingBreakdown({ priced, failureRate, quantity, unitsPerBed = 1 }: { 
 export default function CalculatorPage() {
   const currency = useContext(DisplayCurrency)
   const money = useMoney()
+  const { data: tariff } = useQuery(tariffQuery)
   const queryClient = useQueryClient()
   
   // Fetch models for dropdown
@@ -399,6 +401,7 @@ export default function CalculatorPage() {
 
           {/* Electricity Costs */}
           <CostSection title="Electricity" icon={Zap} cost={electricityCost}>
+            {hasTimePrices(tariff) && <p className="text-sm">Job estimates use time-of-day electricity prices.</p>}
             <div className="grid grid-cols-3 gap-2 md:gap-3">
               <InputField label="Rate" value={electricityRate} onChange={markChanged(setElectricityRate)} suffix={currency ? currency + "/kWh" : "per kWh"} />
               <InputField label="Printer Watts" value={printerWattage} onChange={markChanged(setPrinterWattage)} suffix="W" />

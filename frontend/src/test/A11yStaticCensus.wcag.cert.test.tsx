@@ -177,14 +177,15 @@ it('F12-12.7-06 census: scope="col" exists only on a minority of table headers',
   // The Analytics cost per print table adds 6 scoped headers.
   // The archive material column adds one scoped header.
   // Spoolman import adds four scoped column headers.
-  expect(summary.th_scope_col).toBe(29)
+  // Electricity bands share one mapped, scoped header element.
+  expect(summary.th_scope_col).toBe(30)
   // 2.0.13 adds one unscoped header (inventory reorder table).
   // Bulk receiving adds one mapped header element. Foundry adds one mapped column header and one row header.
   // 2.3.0: the readable audit log shows one "What happened" column where four raw columns were.
   // Maintenance combines its intervals in one column.
-  expect(summary.th_total).toBe(133)
+  expect(summary.th_total).toBe(134)
   expect(summary.th_scope_col * 2).toBeLessThan(summary.th_total)
-  expect(summary.th_scope_col_files).toEqual(['components/admin/ChargebackReport.tsx', 'components/foundry/PrinterRows.tsx', 'components/inventory/SpoolmanImportModal.tsx', 'components/jobs/JobTableHeader.tsx',
+  expect(summary.th_scope_col_files).toEqual(['components/admin/ChargebackReport.tsx', 'components/admin/EnergyTariffSetting.tsx', 'components/foundry/PrinterRows.tsx', 'components/inventory/SpoolmanImportModal.tsx', 'components/jobs/JobTableHeader.tsx',
     'pages/analytics/Analytics.tsx', 'pages/analytics/CostPerPrint.tsx', 'pages/archives/Archives.tsx'])
 })
 

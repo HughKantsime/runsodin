@@ -176,7 +176,26 @@ def job_actual_costs(db, jobs, config, user):
     the caller has already been allowed to see, with a fixed number of statements per 500 jobs."""
     from modules.jobs.cost_actual import cost_actual, load_attempts
     attempts = load_attempts(db, [job.id for job in jobs], user)
-    return {job.id: cost_actual(attempts[job.id], config, job.quantity_on_bed) for job in jobs}
+    from core.energy_settings import histories
+    from core.farm_time import farm_zone
+    tariffs, _ = histories(db)
+    zone = farm_zone(db) if tariffs else None
+    return {job.id: cost_actual(attempts[job.id], config, job.quantity_on_bed, tariffs=tariffs, zone=zone)
+            for job in jobs}
+
+
+def job_export_energy(db, jobs, user):
+    """None retains the original export format on farms without energy settings."""
+    from core.energy_settings import histories
+    from modules.jobs.cost_actual import attempt_energy, load_attempts
+    from modules.models_library.services import saved_pricing_config
+    tariffs, intensities = histories(db)
+    if not tariffs and not intensities:
+        return None
+    config, configured = saved_pricing_config(db)
+    wattage = config.get("printer_wattage") if configured else None
+    attempts = load_attempts(db, [job.id for job in jobs], user)
+    return {key: attempt_energy(rows, wattage, intensities) for key, rows in attempts.items()}
 
 
 def last_print_outcomes(db, printers, user):

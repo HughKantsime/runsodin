@@ -2,11 +2,13 @@ import { screen, fireEvent } from '@testing-library/react'
 import { renderWithCurrency as render } from '../../test/renderWithCurrency'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { tariffQuery } from '../../api/energyTariff'
 import JobCost, { PricingConfigured } from './JobCost'
 import { pricingConfig } from '../../api'
 import { jobCost, type JobCost as Cost } from '../../api/jobCost'
 
 vi.mock('../../api', () => ({ pricingConfig: { get: vi.fn() } }))
+vi.mock('../../api/energyTariff', () => ({ tariffQuery: { queryKey: ['energy-tariff'], queryFn: vi.fn() } }))
 vi.mock('../../api/jobCost', () => ({ jobCost: { get: vi.fn() } }))
 
 // The figures of tests/test_contracts/test_cost_actual.py job 801: failed 0.45 + success 2.70 + settings 8.50.
@@ -38,6 +40,7 @@ function mount(props: { status?: string; compact?: boolean; rowConfigured?: bool
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(tariffQuery.queryFn).mockResolvedValue({ has_carbon_history: false } as never)
   vi.mocked(pricingConfig.get).mockResolvedValue({ configured: true } as never)
   vi.mocked(jobCost.get).mockResolvedValue(complete)
 })
@@ -146,4 +149,36 @@ it('explains that sliced quantities do not enter the actual lower bound', async 
   fireEvent.click(screen.getByRole('button', { name: 'Show breakdown' }))
   expect(panel).toHaveTextContent('Spool (spool 71): 50 g, from the sliced fileunknown')
   expect(panel).not.toHaveTextContent('than the estimate')
+})
+
+it('shows measured carbon and how the machine time was priced', async () => {
+  vi.mocked(jobCost.get).mockResolvedValue({ ...complete,
+    energy: { kwh: 0.84, carbon_g: 336, source: 'measured', complete: true },
+    machine: { ...complete.machine!, electricity: { amount: 0.16, basis: 'time_of_day' } },
+  })
+  mount()
+  const panel = await screen.findByRole('region', { name: 'Print cost' })
+  expect(panel).toHaveTextContent('Carbon (estimate): 336 g CO2e from 0.84 kWh (measured)')
+  fireEvent.click(screen.getByRole('button', { name: 'Show breakdown' }))
+  expect(panel).toHaveTextContent('priced by time of day')
+})
+
+it('hides carbon when energy is known and the grid intensity is missing', async () => {
+  vi.mocked(jobCost.get).mockResolvedValue({ ...complete,
+    energy: { kwh: 0.9, carbon_g: null, source: 'nominal', complete: true } })
+  mount()
+  expect(await screen.findByRole('region', { name: 'Print cost' })).not.toHaveTextContent(/carbon/i)
+})
+
+it('shows measured carbon inside the cost card when pricing has never been saved', async () => {
+  vi.mocked(pricingConfig.get).mockResolvedValue({ configured: false } as never)
+  vi.mocked(tariffQuery.queryFn).mockResolvedValue({ has_carbon_history: true } as never)
+  vi.mocked(jobCost.get).mockResolvedValue({ job_id: 801, configured: false, finished: true,
+    energy: { kwh: 0.84, carbon_g: 336, source: 'measured', complete: true } })
+  mount()
+  const carbon = await screen.findByText(/336 g CO2e/)
+  const card = screen.getByRole('region', { name: 'Print cost' })
+  expect(card).toContainElement(carbon)
+  expect(card).not.toHaveTextContent('No estimate')
+  expect(screen.queryByRole('button', { name: 'Show breakdown' })).toBeNull()
 })

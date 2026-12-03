@@ -1,3 +1,4 @@
+import EnergyTariffSetting from './EnergyTariffSetting'
 import DisplayCurrencySetting from './DisplayCurrencySetting'
 import ThemeSettings from './ThemeSettings'
 import RemoteAccessStatus from './RemoteAccessStatus'
@@ -434,6 +435,7 @@ export default function GeneralTab() {
 
       {principal?.role === 'admin' && configData && <DisplayCurrencySetting key={`${configData.currency_basis}-${configData.currency}`} basis={configData.currency_basis ?? null} saved={configData.currency ?? null} global={principal.group_id == null} />}
       <FarmTimeZoneSetting config={configData} />
+      {principal?.role === 'admin' && <EnergyTariffSetting />}
 
       {/* Scheduler Settings */}
       <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4 md:p-6 mb-4 md:mb-6">

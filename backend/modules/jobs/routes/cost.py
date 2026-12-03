@@ -18,10 +18,10 @@ def get_job_cost(
 ):
     """Estimate and actual cost of one job. Visible exactly when GET /jobs/{job_id} is.
 
-    `configured` false (no saved pricing settings) or `finished` false: no amounts are returned.
+    Monetary amounts require a finished job and saved pricing settings.
     state 'none': the job has no recorded print attempts, so there is no actual cost.
     state 'partial': `total` is a lower bound ("at least"); `unknown` says what is missing.
-    Machine and from-settings lines use today's pricing settings, not the rates on the print day.
+    Electricity uses the tariff in force during each attempt and the current flat fallback.
     """
     job = db.query(Job).filter(Job.id == job_id).first()
     if not job or not check_org_access(current_user, job.charged_to_org_id):

@@ -5,7 +5,7 @@ Computed on read; nothing is stored. Three kinds of numbers, never mixed without
   material       recorded: grams each print attempt used from each spool x that spool's price
                  per gram as it was written down when the attempt started (failed and cancelled
                  attempts count)
-  machine        recorded print hours of every attempt x today's electricity and machine rates
+  machine        recorded hours at the applicable electricity price and current depreciation rate
   from settings  per-item labour, packaging, other costs and overhead x pieces;
                  plate handling counted once (models_library.pricing_rule)
 
@@ -38,7 +38,7 @@ def _money(value):
     return None if value is None else round(value, 2)
 
 
-def cost_actual(attempts, config, pieces=1):
+def cost_actual(attempts, config, pieces=1, *, tariffs=(), zone=None, energy_enabled=False):
     """Actual cost of one job from its attempts and the saved pricing settings. Pure.
 
     attempts: [{"id", "outcome" ('completed' | 'failed' | 'cancelled' | 'open'),
@@ -70,6 +70,8 @@ def cost_actual(attempts, config, pieces=1):
     spools, rows = {}, []
     material_total = machine_total = hours_total = failed_total = 0.0
     material_known = failed_known = True
+    electricity_total = 0.0
+    used_tariff = False
     machine_known = rate is not None
     for attempt in attempts:
         missing = []
@@ -112,6 +114,16 @@ def cost_actual(attempts, config, pieces=1):
                 missing.append({"part": "machine", "reason": "print_time_not_recorded"})
             elif rate is not None:
                 machine = hours * rate
+                electricity = hours * hour["electricity"]
+                if tariffs:
+                    from core.energy_tariff import interval_price
+                    price, covered = interval_price(tariffs, zone, attempt.get("started_at"), attempt.get("ended_at"),
+                                                    config.get("electricity_rate") or 0.0)
+                    if covered:
+                        used_tariff = True
+                        electricity = hours * (config.get("printer_wattage") or 0.0) / 1000 * price
+                        machine = electricity + hours * hour["depreciation"]
+                electricity_total += electricity
                 hours_total += hours
         material_total += material
         material_known = material_known and material_ok
@@ -132,6 +144,12 @@ def cost_actual(attempts, config, pieces=1):
     settings_total = sum(settings.values()) if settings else 0.0
     complete = not unknown
     total = material_total + machine_total + settings_total
+    machine_rate = machine_total / hours_total if used_tariff and hours_total else rate
+    machine_line = {"amount": _money(machine_total), "complete": machine_known, "hours": round(hours_total, 4),
+                    "rate_per_hour": None if machine_rate is None else round(machine_rate, 4), "basis": "current_rates"}
+    if energy_enabled or tariffs:
+        machine_line["electricity"] = {"amount": _money(electricity_total) if rate is not None else None,
+                                       "basis": "time_of_day" if used_tariff else "flat"}
     return {
         "state": "complete" if complete else "partial",
         "total": _money(total),
@@ -140,8 +158,7 @@ def cost_actual(attempts, config, pieces=1):
                      "spools": [{"spool_id": line["spool_id"], "grams": round(line["grams"], 2),
                                  "amount": _money(line["amount"]) if line["known"] else None,
                                  "provenance": line["provenance"]} for line in spools.values()]},
-        "machine": {"amount": _money(machine_total), "complete": machine_known, "hours": round(hours_total, 4),
-                    "rate_per_hour": None if rate is None else round(rate, 4), "basis": "current_rates"},
+        "machine": machine_line,
         "from_settings": {"amount": _money(settings_total) if settings else None, "complete": settings is not None,
                           "basis": "settings",
                           **{key: (_money(settings[key]) if settings else None)
@@ -233,18 +250,20 @@ def load_attempts(db, job_ids, user=None):
     attempts = _rows(db, "SELECT id,scheduled_job_id,status,started_at,ended_at,print_duration_seconds,spool_snapshot "
                          "FROM print_jobs WHERE scheduled_job_id IN :ids ORDER BY id", job_ids)
     attempt_ids = [row["id"] for row in attempts]
-    archived, ledger = {}, {}
+    archived, measured, ledger = {}, {}, {}
     hidden = set()
     if attempt_ids:
         from modules.archives.services import archive_visibility
         visibility, params = archive_visibility(user) if user is not None else ("1=1", {})
-        for row in _rows(db, "SELECT a.print_job_id,a.accounting_state,a.consumption_json,CASE WHEN "
+        for row in _rows(db, "SELECT a.print_job_id,a.energy_kwh,a.accounting_state,a.consumption_json,CASE WHEN "
                              + visibility + " THEN 1 ELSE 0 END AS visible FROM print_archives a "
                              "WHERE a.print_job_id IN :ids ORDER BY a.id", attempt_ids, params):
             if not row["visible"]:
                 hidden.add(row["print_job_id"])
             else:
                 archived.setdefault(row["print_job_id"], row)
+                if _amount(row["energy_kwh"]):
+                    measured.setdefault(row["print_job_id"], row["energy_kwh"])
         from core.filament_ledger import row_kind
         for row in _rows(db, "SELECT print_job_id,spool_id,weight_used_g,notes FROM spool_usage "
                              "WHERE print_job_id IN :ids ORDER BY id", attempt_ids):
@@ -279,8 +298,39 @@ def load_attempts(db, job_ids, user=None):
         result[row["scheduled_job_id"]].append({
             "id": row["id"], "outcome": row["status"] if row["status"] in ATTEMPT_OUTCOMES else "open",
             "hours": _hours(row["print_duration_seconds"], row["started_at"], row["ended_at"]),
-            "usage": usage})
+            "started_at": row["started_at"], "ended_at": row["ended_at"],
+            "energy_kwh": measured.get(row["id"]), "usage": usage})
     return result
+
+
+def attempt_energy(attempts, wattage, intensities):
+    from core.energy_tariff import carbon_grams
+    sources = set()
+    total = carbon = 0.0
+    complete = carbon_known = True
+    for attempt in attempts:
+        kwh = attempt.get("energy_kwh")
+        if attempt["outcome"] not in ATTEMPT_OUTCOMES:
+            complete = False
+            continue
+        if _amount(kwh):
+            sources.add("measured")
+        elif _amount(wattage) and _amount(attempt["hours"]):
+            kwh = wattage / 1000 * attempt["hours"]
+            sources.add("nominal")
+        else:
+            complete = False
+            continue
+        total += kwh
+        grams = carbon_grams(intensities, attempt["ended_at"], kwh)
+        if grams is None:
+            carbon_known = False
+        else:
+            carbon += grams
+    if not sources:
+        return None
+    return {"kwh": round(total, 8), "source": next(iter(sources)) if len(sources) == 1 else "mixed",
+            "carbon_g": round(carbon, 6) if carbon_known else None, "complete": complete}
 
 
 def public(result):
@@ -294,9 +344,20 @@ def job_cost(db, job, user):
     config, configured = saved_pricing_config(db)
     status = getattr(job.status, "value", job.status)
     body = {"job_id": job.id, "configured": configured, "finished": status in FINISHED_JOB_STATUSES}
-    if not configured or not body["finished"]:
+    if not body["finished"]:
         return body
-    result = public(cost_actual(load_attempts(db, [job.id], user)[job.id], config, job.quantity_on_bed))
+    from core.energy_settings import histories
+    from core.farm_time import farm_zone
+    tariffs, intensities = histories(db)
+    if not configured and not (tariffs or intensities):
+        return body
+    attempts = load_attempts(db, [job.id], user)[job.id]
+    if tariffs or intensities:
+        body["energy"] = attempt_energy(attempts, config.get("printer_wattage") if configured else None, intensities)
+    if not configured:
+        return body
+    result = public(cost_actual(attempts, config, job.quantity_on_bed, tariffs=tariffs,
+                                zone=farm_zone(db) if tariffs else None, energy_enabled=bool(intensities)))
     estimate = job.estimated_cost if _amount(job.estimated_cost) else None
     body.update(result, estimate=_money(estimate), pieces=job.quantity_on_bed if _pieces(job.quantity_on_bed) else None)
     body["difference"] = (round(result["total"] - round(estimate, 2), 2)

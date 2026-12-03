@@ -655,12 +655,11 @@ def record_energy_for_print(printer_id: int, print_job_id: int) -> Optional[floa
             rate = None
     except Exception:
         rate = None
-    cost = round(consumed * rate, 4) if rate is not None else None
-    _apply_energy(printer_id, print_job_id, consumed, cost, _ENERGY_APPLY_ATTEMPTS)
+    _apply_energy(printer_id, print_job_id, consumed, rate, _ENERGY_APPLY_ATTEMPTS)
     return consumed
 
 
-def _apply_energy(printer_id, print_job_id, consumed, cost, attempts):
+def _apply_energy(printer_id, print_job_id, consumed, rate, attempts):
     """Write once to the print's archive; retry while the archive row does not exist yet."""
     try:
         with engine.begin() as conn:
@@ -669,6 +668,19 @@ def _apply_energy(printer_id, print_job_id, consumed, cost, attempts):
             if exists is None:
                 applied = None
             else:
+                from sqlalchemy.orm import Session
+                from core.energy_settings import histories
+                from core.energy_tariff import average_price
+                from core.farm_time import farm_zone
+                price = rate
+                with Session(bind=conn) as db:
+                    tariffs, _ = histories(db)
+                    if tariffs and rate is not None:
+                        span = db.execute(text("SELECT started_at, ended_at FROM print_jobs WHERE id=:id"),
+                                          {"id": print_job_id}).first()
+                        if span:
+                            price = average_price(tariffs, farm_zone(db), *span, rate)
+                cost = round(consumed * price, 4) if price is not None else None
                 applied = conn.execute(text(
                     "UPDATE print_archives SET energy_kwh = :kwh, energy_cost = :cost "
                     "WHERE print_job_id = :pj AND energy_kwh IS NULL"),
@@ -683,7 +695,7 @@ def _apply_energy(printer_id, print_job_id, consumed, cost, attempts):
         log.warning("Plug energy measured but no print archive appeared to store it")
     if applied is None and attempts > 1:
         timer = threading.Timer(_ENERGY_APPLY_INTERVAL, _apply_energy,
-                                (printer_id, print_job_id, consumed, cost, attempts - 1))
+                                (printer_id, print_job_id, consumed, rate, attempts - 1))
         timer.daemon = True
         timer.start()
 

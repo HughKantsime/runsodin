@@ -109,3 +109,16 @@ test('displays the stored fractional rate alongside the rounded charge', async (
   expect(await screen.findByRole('button', {name: 'EUR 0.145/kWh'})).toBeVisible()
   expect(screen.getByText('EUR 0.29')).toBeVisible()
 })
+
+test('shows the measured carbon total and the active time-of-day prices', async () => {
+  render(<EnergyWidget timePrices jobs={[{ ...jobs[0], carbon_g: 336 }, { ...jobs[0], carbon_g: 4 }, jobs[0]]} />)
+  await screen.findByRole('button', { name: /EUR 0\.12\/kWh/ })
+  expect(screen.getByText(/Carbon \(estimate\)/)).toHaveTextContent('340 g CO2e from 2 measured prints')
+  expect(screen.getByText('Time-of-day electricity prices are on.')).toBeInTheDocument()
+})
+
+test('hides the carbon total when every print has unknown carbon', async () => {
+  render(<EnergyWidget jobs={[{ ...jobs[0], carbon_g: null }]} />)
+  await screen.findByRole('button', { name: /EUR 0\.12\/kWh/ })
+  expect(screen.queryByText(/carbon/i)).not.toBeInTheDocument()
+})
