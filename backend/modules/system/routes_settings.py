@@ -10,6 +10,8 @@ from pydantic import BaseModel as PydanticBaseModel, model_validator
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from core.multipart_bounds import BoundedUploadRoute
+from core.print_upload_limits import MAX_BRANDING_BYTES
 from core.db import get_db
 from core.db_compat import sql
 from core.dependencies import log_audit
@@ -18,11 +20,9 @@ from modules.organizations.branding import get_or_create_branding, branding_to_d
 from license_manager import feature_gate
 
 log = logging.getLogger("odin.api")
-router = APIRouter()
+router = APIRouter(route_class=BoundedUploadRoute)
 
 # ============== Upload Validation Helpers ==============
-
-_MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
 
 _IMAGE_TYPE_EXT = {
     "png": "png",
@@ -141,11 +141,11 @@ async def update_branding(data: BrandingUpdateRequest, current_user: dict = Depe
 async def upload_logo(file: UploadFile = File(...), current_user: dict = Depends(require_superadmin(scope="write")), db: Session = Depends(get_db)):
     """Upload brand logo. Admin only."""
     import shutil
-    content = await file.read(_MAX_UPLOAD_BYTES + 1)
+    content = await file.read(MAX_BRANDING_BYTES + 1)
     detected_type = _detect_image_type(content)
     if detected_type is None:
         raise HTTPException(status_code=400, detail="File type not allowed. Upload PNG, JPEG, SVG, or WebP.")
-    if len(content) > _MAX_UPLOAD_BYTES:
+    if len(content) > MAX_BRANDING_BYTES:
         raise HTTPException(status_code=400, detail="File too large. Maximum size is 5 MB.")
     ext = _IMAGE_TYPE_EXT[detected_type]
     from .branding_assets import store_asset
@@ -164,11 +164,11 @@ async def upload_logo(file: UploadFile = File(...), current_user: dict = Depends
 @router.post("/branding/favicon", tags=["Branding"], dependencies=[Depends(feature_gate("branding"))])
 async def upload_favicon(file: UploadFile = File(...), current_user: dict = Depends(require_superadmin(scope="write")), db: Session = Depends(get_db)):
     """Upload favicon. Admin only."""
-    content = await file.read(_MAX_UPLOAD_BYTES + 1)
+    content = await file.read(MAX_BRANDING_BYTES + 1)
     detected_type = _detect_image_type(content)
     if detected_type is None:
         raise HTTPException(status_code=400, detail="File type not allowed. Upload PNG, JPEG, SVG, or WebP.")
-    if len(content) > _MAX_UPLOAD_BYTES:
+    if len(content) > MAX_BRANDING_BYTES:
         raise HTTPException(status_code=400, detail="File too large. Maximum size is 5 MB.")
     ext = _IMAGE_TYPE_EXT[detected_type]
     from .branding_assets import store_asset

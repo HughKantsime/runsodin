@@ -618,7 +618,8 @@ def test_multipart_limits(receiver, case):
 @pytest.mark.parametrize("note_headers", [
     {"X-Note": "a" * (9 * 1024)},
     {f"X-Note-{i}": "a" * (3 * 1024) for i in range(3)},
-], ids=["single-header", "combined-headers"])
+    {f"X-{i}": "v" for i in range(7)},  # Plus Content-Disposition and Content-Type.
+], ids=["single-header", "combined-headers", "header-count"])
 def test_oversized_file_headers_leave_no_upload(receiver, review_db, tmp_path, monkeypatch, note_headers):
     from starlette import formparsers
 
@@ -893,3 +894,36 @@ def test_viewer_without_approval_uses_current_scheduling_permissions(receiver, r
         assert tuple(job) == ("pending", True)
     else:
         assert result.text.startswith("The file is in your library.") and job is None
+
+
+@pytest.mark.parametrize("length", [None, "1"])
+def test_slicer_stream_counts_framing_before_storage(receiver, review_db, monkeypatch, length):
+    import httpx
+    from core import multipart_bounds
+    from modules.models_library.routes import slicer
+    monkeypatch.setattr(slicer, "MAX_UPLOAD_BYTES", 64)
+    monkeypatch.setattr(multipart_bounds, "MULTIPART_FRAMING_BYTES", 64)
+    headers = {**mint(receiver), "content-type": "multipart/form-data; boundary=b"}
+    if length:
+        headers["content-length"] = length
+
+    async def chunks():
+        yield b'--b\r\nContent-Disposition: form-data; name="file"; filename="sample.gcode"\r\n\r\nx'
+        yield b'\r\n--b\r\nContent-Disposition: form-data; name="note"\r\n\r\nx\r\n--b--\r\n'
+
+    async def send():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=receiver.app),
+                                     base_url="http://testserver") as http:
+            return await http.post(UPLOAD, headers=headers, content=chunks())
+    before = review_db.execute(text("SELECT count(*) FROM print_files")).scalar_one()
+    assert asyncio.run(send()).status_code == 413
+    assert review_db.execute(text("SELECT count(*) FROM print_files")).scalar_one() == before
+
+
+def test_slicer_request_header_budget(receiver, review_db):
+    fields = [("file", ("sample.gcode", b"G28"))]
+    fields.extend(("note", (None, "", None, {"X-Note": "a" * 3500})) for _ in range(20))
+    before = review_db.execute(text("SELECT count(*) FROM print_files")).scalar_one()
+    response = receiver.post(UPLOAD, files=fields, headers=mint(receiver))
+    assert response.status_code == 400 and response.text == "Send one file using your slicer's upload button."
+    assert review_db.execute(text("SELECT count(*) FROM print_files")).scalar_one() == before

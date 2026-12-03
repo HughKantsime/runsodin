@@ -12,12 +12,14 @@ from modules.vision.runtime_status import read_status, reported_readiness, regis
 import json
 from pathlib import Path
 
+from core.multipart_bounds import BoundedUploadRoute
+from core.print_upload_limits import MAX_ONNX_BYTES
 from core.db import get_db
 from core.rbac import require_superadmin
 from modules.vision.models import VisionModel
 
 log = logging.getLogger("odin.api")
-router = APIRouter()
+router = APIRouter(route_class=BoundedUploadRoute)
 VISION_MODELS_DIR = "/data/vision_models"
 
 
@@ -37,7 +39,7 @@ async def list_vision_models(
                 total = 0
                 for chunk in iter(lambda: source.read(1024 * 1024), b''):
                     total += len(chunk)
-                    if total > 500 * 1024 * 1024:
+                    if total > MAX_ONNX_BYTES:
                         return {'state':'unknown','reported_at':None}
                     digest.update(chunk)
             fingerprint = registry_fingerprint(model.id,model.filename,model.input_size,
@@ -92,7 +94,6 @@ async def upload_vision_model(
 
     # Every registry upload owns a unique immutable file. Client names must
     # not replace bytes used by an existing row or in-flight session.
-    MAX_ONNX_BYTES = 500 * 1024 * 1024  # 500 MB — ONNX models can be large
     content = await file.read(MAX_ONNX_BYTES + 1)
     if len(content) > MAX_ONNX_BYTES:
         raise HTTPException(status_code=413, detail="Model file exceeds 500 MB limit")

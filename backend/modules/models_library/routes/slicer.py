@@ -9,7 +9,7 @@ from fastapi.security import APIKeyHeader, HTTPBearer
 from python_multipart.exceptions import FormParserError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
-from starlette.formparsers import MultiPartException, MultiPartParser
+from starlette.formparsers import MultiPartException
 from starlette.responses import JSONResponse, PlainTextResponse
 
 from core.ams_mapping import accessible_printer
@@ -20,6 +20,7 @@ from core.db import get_db
 from core.dependencies import resolve_user_api_token
 from core.errors import ErrorCode, OdinError
 from core.license_lock import LicenseLockError
+from core.multipart_bounds import BoundedMultiPartParser, BoundedUploadRoute, MultipartBudget
 from core.print_payload import PlateSelectionError
 from core.print_file_limits import EDUCATION_UPLOAD_BYTES, MAX_COMPRESSED_BYTES, MIB
 from core.print_upload_limits import MAX_UPLOAD_BYTES
@@ -30,10 +31,9 @@ from modules.models_library.routes.models_crud import stage_model_schedule
 from modules.models_library.routes.print_files import ALLOWED_PRINT_FILE_EXTENSIONS, store_print_file
 from modules.models_library.schemas import ModelScheduleOptions
 from modules.models_library.upload_storage import print_file_storage_root
-from modules.models_library.upload_stream import MultipartBudget
 from modules.organizations.services import check_slicer_education, submit_slicer_education
 
-router = APIRouter(tags=["Slicer"], dependencies=[
+router = APIRouter(tags=["Slicer"], route_class=BoundedUploadRoute, dependencies=[
     Depends(handler_enforces_token_scope(SLICER_SCOPE)),
     Security(APIKeyHeader(name="X-Api-Key", scheme_name="SlicerKey", auto_error=False)),
     Security(HTTPBearer(scheme_name="SlicerBearer", auto_error=False)),
@@ -44,7 +44,7 @@ class FileTooLarge(MultiPartException):
     pass
 
 
-class SlicerForm(MultiPartParser):
+class SlicerForm(BoundedMultiPartParser):
     """Bound part headers in memory and file data in the multipart spool."""
     active_part = False
     complete = False
@@ -53,25 +53,6 @@ class SlicerForm(MultiPartParser):
         super().__init__(*args, **kwargs)
         self.limit = EDUCATION_UPLOAD_BYTES if education else MAX_UPLOAD_BYTES
         self.size_message = size_message(education)
-        self.total_header_bytes = 0
-
-    def on_part_begin(self):
-        super().on_part_begin()
-        self.part_header_bytes = 0
-
-    def _count_header_bytes(self, size):
-        if self.part_header_bytes + size > 8 * 1024 or self.total_header_bytes + size > 64 * 1024:
-            raise MultiPartException("Multipart headers too large")
-        self.part_header_bytes += size
-        self.total_header_bytes += size
-
-    def on_header_field(self, data, start, end):
-        self._count_header_bytes(end - start)
-        super().on_header_field(data, start, end)
-
-    def on_header_value(self, data, start, end):
-        self._count_header_bytes(end - start)
-        super().on_header_value(data, start, end)
 
     def on_headers_finished(self):
         super().on_headers_finished()
@@ -216,12 +197,7 @@ async def receive(request, db, *, upload):
         budget = MultipartBudget(request, EDUCATION_UPLOAD_BYTES if education else MAX_UPLOAD_BYTES,
                                  None if education else print_file_storage_root())
 
-        async def bounded_stream():
-            async for chunk in request.stream():
-                budget.accept(chunk)
-                yield chunk
-
-        parser = SlicerForm(request.headers, bounded_stream(), education=education,
+        parser = SlicerForm(request.headers, budget.stream(request), education=education,
                             max_files=1, max_fields=32, max_part_size=4096)
         form = await parser.parse()
         file = form.get("file")

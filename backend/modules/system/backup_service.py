@@ -22,7 +22,7 @@ from pathlib import Path
 from core.db_integrity import DAMAGED as INTEGRITY_DAMAGED, OK as INTEGRITY_OK, IntegrityReport, check_database
 from modules.system.backup_failure_alerts import report_backup_failure
 
-MAX_BACKUP_BYTES = 1024 * 1024 * 1024
+from core.print_upload_limits import MAX_BACKUP_BYTES
 MIN_BACKUP_FREE_BYTES = 16 * 1024 * 1024
 REQUIRED_TABLES = frozenset(
     {

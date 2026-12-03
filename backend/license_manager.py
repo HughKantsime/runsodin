@@ -40,6 +40,7 @@ MCowBQYDK2VwAyEA7PGXt2pCPkWUtPXbjwIjRTGoRwsYdmEzsSsS2AGAy28=
 """
 
 from core.license_tiers import TIERS
+from core.print_upload_limits import MAX_LICENSE_BYTES
 
 # Pro trial (spec .claude/specs/pro-trial.md): the portal signs "trial": true
 # into a 14-day Pro license. Admins get a one-time notice this many days out.
@@ -237,7 +238,7 @@ def _read_existing_installation_id() -> str:
 def normalize_license_upload(content: bytes) -> str:
     """Normalize bounded compact/JSON imports without changing installed state."""
     from fastapi import HTTPException
-    if len(content) > 1024 * 1024:
+    if len(content) > MAX_LICENSE_BYTES:
         raise HTTPException(status_code=400, detail="License file is too large")
     try:
         license_text = content.decode("utf-8").strip()

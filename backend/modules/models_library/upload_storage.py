@@ -1,6 +1,5 @@
 """Authorization, namespace serialization and owned payload paths for generic uploads."""
 from datetime import datetime, timezone
-from pathlib import Path
 import os
 import re
 import uuid
@@ -9,6 +8,7 @@ from typing import Optional
 from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from core.storage_space import print_file_storage_root
 from core.api_token_policy import parse_token_scopes, token_scope_granted
 from core.display_names import filename_stem
 from core.errors import ErrorCode, OdinError
@@ -108,10 +108,6 @@ def _own_upload_model(db, normalized_name, raw_name, org_id):
         if len(matches) == 1:
             return matches[0]
     return None
-
-
-def print_file_storage_root():
-    return Path(os.environ.get("PRINT_FILE_STORAGE_ROOT") or "/data/print_files")
 
 
 def _new_upload_path(file_id, filename):

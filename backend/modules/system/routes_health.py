@@ -19,6 +19,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from datetime import datetime, timezone
 
+from core.multipart_bounds import BoundedUploadRoute
+from core.print_upload_limits import MAX_LICENSE_BYTES
 from core.spoolman_settings import get_spoolman_url
 from core.outbound_http import pinned_async_request
 from core import deploy_freeze
@@ -39,7 +41,7 @@ from license_manager import (
 )
 
 log = logging.getLogger("odin.api")
-router = APIRouter()
+router = APIRouter(route_class=BoundedUploadRoute)
 
 from modules.system.health_version import backend_version
 
@@ -239,7 +241,7 @@ async def upload_license(
     license_mutation_allowed: None = Depends(require_license_mutation_enabled),
 ):
     """Upload a license file. Admin only."""
-    content = await file.read(1024 * 1024 + 1)
+    content = await file.read(MAX_LICENSE_BYTES + 1)
     license_text = normalize_license_upload(content)
 
     license_info = verify_license_text(license_text)
