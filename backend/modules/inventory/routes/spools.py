@@ -31,6 +31,7 @@ from core.rbac import (
 )
 from core.responses import build_next_actions, next_action
 from core.base import SpoolStatus
+from modules.inventory.filament_record import resolve_spool_use, resolve_spool_weights, spool_length_fields
 from modules.inventory.stock import break_seal, low_stock_rows, read_spool_seal, spool_color_hex, spools_with_seals
 from modules.inventory.models import Spool
 from modules.inventory.services import OTHER_ORG_SPOOL, spoolman_link_conflicts, visible_spoolman_link_conflicts  # noqa: F401
@@ -120,6 +121,7 @@ def list_spools(
             "low_stock_threshold_g": s.low_stock_threshold_g,
             "spoolman_spool_id": s.spoolman_spool_id,
             "is_low_stock": (s.remaining_weight_g or 0) < (s.low_stock_threshold_g if s.low_stock_threshold_g is not None else 50),
+            **spool_length_fields(s),
         }
         spool_dict.update(bound_reading(observation, s, s.location_printer_id, s.location_slot))
         result.append(spool_dict)
@@ -196,15 +198,16 @@ def _create_spool_record(spool, current_user, db, *, commit=True):
     # Generate QR code
     import uuid
     qr_code = f"SPL-{uuid.uuid4().hex[:8].upper()}"
+    initial_weight_g, spool_weight_g = resolve_spool_weights(spool, filament)
 
     values = dict(
         filament_id=spool.filament_id,
         color_name=spool.color_name,
         color_hex=spool.color_hex,
         qr_code=qr_code,
-        initial_weight_g=spool.initial_weight_g,
-        remaining_weight_g=spool.initial_weight_g,
-        spool_weight_g=spool.spool_weight_g,
+        initial_weight_g=initial_weight_g,
+        remaining_weight_g=initial_weight_g,
+        spool_weight_g=spool_weight_g,
         price=spool.price,
         purchase_date=spool.purchase_date,
         vendor=spool.vendor,
@@ -304,7 +307,7 @@ def get_spool(spool_id: int, current_user: dict = Depends(require_role("viewer",
         "low_stock_threshold_g": spool.low_stock_threshold_g,
         "spoolman_spool_id": spool.spoolman_spool_id,
         "is_low_stock": (spool.remaining_weight_g or 0) < (spool.low_stock_threshold_g if spool.low_stock_threshold_g is not None else 50),
-        "spoolman_spool_id": spool.spoolman_spool_id,
+        **spool_length_fields(spool),
         "created_at": spool.created_at,
         "updated_at": spool.updated_at,
         "filament_brand": spool.filament.brand if spool.filament else None,
@@ -515,23 +518,9 @@ def use_spool(
         )
 
     try:
-        grams = body.resolved_grams
+        grams, length_meta = resolve_spool_use(body, spool.filament)
     except ValueError as e:
-        raise OdinError(
-            ErrorCode.validation_failed,
-            str(e),
-            status=400,
-            retriable=False,
-        )
-
-    import math
-    if not math.isfinite(grams) or grams <= 0:
-        raise OdinError(
-            ErrorCode.validation_failed,
-            "Filament usage must be a positive number of grams",
-            status=400,
-            retriable=False,
-        )
+        raise OdinError(ErrorCode.validation_failed, str(e), status=400, retriable=False)
 
     current_remaining = spool.remaining_weight_g
     new_remaining = max(0, current_remaining - grams)
@@ -548,6 +537,7 @@ def use_spool(
                 "would_deplete_to_empty": will_deplete,
                 "would_insert_usage_row": True,
                 "job_id": body.job_id,
+                **(length_meta or {}),
             },
             next_actions=[
                 next_action("list_spools", {}, "verify remaining weights"),
@@ -563,7 +553,7 @@ def use_spool(
     db.refresh(spool)
     if will_deplete:
         spool.status = SpoolStatus.EMPTY
-    log_audit(db, "use", "spool", spool_id, {"weight_used_g": grams, "remaining": spool.remaining_weight_g})
+    log_audit(db, "use", "spool", spool_id, {"weight_used_g": grams, "remaining": spool.remaining_weight_g, **(length_meta or {})})
     db.commit()
     return {
         "success": True,

@@ -96,7 +96,12 @@ def receive_row(db, user, body, create_spool):
             db.add(filament)
             db.flush()
         filament_id = filament.id
-    values = body.model_dump(exclude={'filament_id', 'brand', 'product_line', 'material', 'quantity', 'sealed', 'note'})
+    exclude = {'filament_id', 'brand', 'product_line', 'material', 'quantity', 'sealed', 'note'}
+    if 'initial_weight_g' not in body.model_fields_set:
+        exclude.add('initial_weight_g')
+    if 'spool_weight_g' not in body.model_fields_set:
+        exclude.add('spool_weight_g')
+    values = body.model_dump(exclude=exclude)
     results = []
     for _ in range(body.quantity):
         row = create_spool(SpoolCreate(filament_id=filament_id, notes=body.note, **values), user, db, commit=False)

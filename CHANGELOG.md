@@ -17,6 +17,8 @@ All notable changes to O.D.I.N. are documented here.
 - Spools and filament slots now show how many grams the printer reports and when it last reported them.
 - Maintenance tasks can now come due after a number of completed prints or grams of filament used.
 - ODIN alerts you when a printer stops reporting. Administrators can set how long it waits.
+- Filament library entries can now store density, diameter, net and empty-spool weights, printing and drying temperatures, drying time, article number, finish, pattern, translucent/glow flags, and multi-colour layouts; new spools and received rolls inherit the filament's net and empty-spool weights when not entered.
+- Spool usage can now be recorded by filament length when the filament has density and diameter set, and spools display remaining and used filament length alongside weight.
 
 ### Changed
 

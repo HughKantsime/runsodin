@@ -4,6 +4,7 @@ import type {
   PurchaseEvidence,
   SpoolCreate,
   SpoolListFilters,
+  SpoolUseRequest,
   SpoolDryingRecord,
   Filament,
   FilamentCreate,
@@ -46,8 +47,9 @@ export const spools = {
     method: 'POST', body: JSON.stringify({ printer_id, slot_number }),
   }),
   unload: ({ id, storage_location }: { id: number; storage_location?: string }): Promise<Spool> => fetchAPI(`/spools/${id}/unload?storage_location=${storage_location || ''}`, { method: 'POST' }),
-  use: ({ id, weight_used_g, notes }: { id: number; weight_used_g: number; notes?: string }): Promise<Spool> => fetchAPI(`/spools/${id}/use`, {
-    method: 'POST', body: JSON.stringify({ weight_used_g, notes }),
+  use: ({ id, weight_used_g, length_mm, notes }: SpoolUseRequest): Promise<Spool> => fetchAPI(`/spools/${id}/use`, {
+    method: 'POST',
+    body: JSON.stringify(length_mm !== undefined ? { length_mm, notes } : { weight_used_g, notes }),
   }),
   archive: (id: number): Promise<void> => fetchAPI(`/spools/${id}`, { method: 'DELETE' }),
   lookup: (qrCode: string): Promise<Spool> => fetchAPI(`/spools/lookup/${qrCode}`),

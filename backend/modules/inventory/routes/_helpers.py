@@ -13,6 +13,14 @@ from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field, field_va
 
 from core.spool_purchase_validation import PurchaseInput, MAX_REVISION
 from core.filament_ledger import MANUAL_NOTES_MAX
+from modules.inventory.filament_record import (
+    clean_multi_color_direction,
+    clean_multi_color_hexes,
+    clean_optional_text,
+    reject_bool_number,
+    validate_multi_color_pair,
+    validate_temp_pair,
+)
 
 import logging
 log = logging.getLogger("odin.api")
@@ -168,10 +176,11 @@ class SpoolLoadRequest(PydanticBaseModel):
 class SpoolUseRequest(PydanticBaseModel):
     # Backward-compatible body shape. Either `weight_used_g` (legacy
     # frontend/portal field) or `grams` (MCP consume_spool field name)
-    # may be sent; if both are present, `weight_used_g` wins. The
-    # handler resolves to a single value before use.
+    # may be sent; if both are present, `weight_used_g` wins. Alternatively,
+    # `length_mm` converts to grams via the filament's density and diameter.
     weight_used_g: Optional[float] = None
     grams: Optional[float] = None
+    length_mm: Optional[float] = None
     job_id: Optional[int] = None
     # Stored after the ledger's "manual: " prefix in spool_usage.notes (VARCHAR(255)).
     notes: Optional[str] = Field(default=None, max_length=MANUAL_NOTES_MAX)
@@ -183,7 +192,7 @@ class SpoolUseRequest(PydanticBaseModel):
             return float(self.weight_used_g)
         if self.grams is not None:
             return float(self.grams)
-        raise ValueError("Must provide either weight_used_g or grams")
+        raise ValueError("Must provide either weight_used_g, grams, or length_mm")
 
 
 class SpoolWeighRequest(PydanticBaseModel):
@@ -193,7 +202,63 @@ class SpoolWeighRequest(PydanticBaseModel):
 MAX_COST_PER_GRAM = 100.0  # $/g; far above any real filament, rejects typos and overflow
 
 
-class FilamentCreateRequest(PydanticBaseModel):
+class _FilamentRecordFields(PydanticBaseModel):
+    density_g_cm3: Optional[float] = Field(default=None, ge=0.1, le=25, allow_inf_nan=False)
+    diameter_mm: Optional[float] = Field(default=None, ge=0.5, le=5, allow_inf_nan=False)
+    net_weight_g: Optional[float] = Field(default=None, ge=0, le=100000, allow_inf_nan=False)
+    empty_spool_weight_g: Optional[float] = Field(default=None, ge=0, le=100000, allow_inf_nan=False)
+    nozzle_temp_min_c: Optional[int] = Field(default=None, ge=0, le=600)
+    nozzle_temp_max_c: Optional[int] = Field(default=None, ge=0, le=600)
+    bed_temp_min_c: Optional[int] = Field(default=None, ge=0, le=600)
+    bed_temp_max_c: Optional[int] = Field(default=None, ge=0, le=600)
+    chamber_temp_c: Optional[int] = Field(default=None, ge=0, le=600)
+    drying_temp_c: Optional[int] = Field(default=None, ge=0, le=600)
+    drying_hours: Optional[float] = Field(default=None, ge=0, le=240, allow_inf_nan=False)
+    article_number: Optional[str] = None
+    finish: Optional[str] = None
+    pattern: Optional[str] = None
+    translucent: Optional[bool] = None
+    glow: Optional[bool] = None
+    multi_color_hexes: Optional[list[str]] = None
+    multi_color_direction: Optional[str] = None
+
+    @field_validator(
+        "density_g_cm3", "diameter_mm", "net_weight_g", "empty_spool_weight_g",
+        "nozzle_temp_min_c", "nozzle_temp_max_c", "bed_temp_min_c", "bed_temp_max_c",
+        "chamber_temp_c", "drying_temp_c", "drying_hours",
+        mode="before",
+    )
+    @classmethod
+    def _reject_bool_numbers(cls, value, info):
+        return reject_bool_number(value, info.field_name)
+
+    @field_validator("article_number", mode="before")
+    @classmethod
+    def _clean_article_number(cls, value):
+        return clean_optional_text(value, 64, "Article number")
+
+    @field_validator("finish", mode="before")
+    @classmethod
+    def _clean_finish(cls, value):
+        return clean_optional_text(value, 32, "Finish")
+
+    @field_validator("pattern", mode="before")
+    @classmethod
+    def _clean_pattern(cls, value):
+        return clean_optional_text(value, 32, "Pattern")
+
+    @field_validator("multi_color_hexes", mode="before")
+    @classmethod
+    def _clean_multi_color_hexes(cls, value):
+        return clean_multi_color_hexes(value)
+
+    @field_validator("multi_color_direction", mode="before")
+    @classmethod
+    def _clean_multi_color_direction(cls, value):
+        return clean_multi_color_direction(value)
+
+
+class FilamentCreateRequest(_FilamentRecordFields):
     brand: str
     name: str
     material: str = "PLA"
@@ -201,13 +266,26 @@ class FilamentCreateRequest(PydanticBaseModel):
     # Per-material rate ($/g); null = global default. Global across orgs: superadmin-only write.
     cost_per_gram: Optional[float] = Field(default=None, ge=0, le=MAX_COST_PER_GRAM, allow_inf_nan=False)
 
+    @model_validator(mode="after")
+    def _validate_pairs(self):
+        validate_temp_pair(self.nozzle_temp_min_c, self.nozzle_temp_max_c, "nozzle")
+        validate_temp_pair(self.bed_temp_min_c, self.bed_temp_max_c, "bed")
+        validate_multi_color_pair(self.multi_color_hexes, self.multi_color_direction)
+        return self
 
-class FilamentUpdateRequest(PydanticBaseModel):
+
+class FilamentUpdateRequest(_FilamentRecordFields):
     brand: Optional[str] = None
     name: Optional[str] = None
     material: Optional[str] = None
     color_hex: Optional[str] = None
     cost_per_gram: Optional[float] = Field(default=None, ge=0, le=MAX_COST_PER_GRAM, allow_inf_nan=False)  # null clears
+
+    @model_validator(mode="after")
+    def _validate_temp_pairs(self):
+        validate_temp_pair(self.nozzle_temp_min_c, self.nozzle_temp_max_c, "nozzle")
+        validate_temp_pair(self.bed_temp_min_c, self.bed_temp_max_c, "bed")
+        return self
 
 
 class ScanAssignRequest(PydanticBaseModel):
