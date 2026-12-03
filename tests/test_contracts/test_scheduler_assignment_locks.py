@@ -85,6 +85,9 @@ def test_schedule_edit_conflict_and_skipped_job_edit_during_plan(farm, monkeypat
 
     engine = farm.get_bind()
     monkeypatch.setattr(core_db, "engine", engine)
+    from core.registry import registry
+    from modules.organizations.services import EducationPolicyService
+    monkeypatch.setitem(registry._providers, "EducationPolicyProvider", EducationPolicyService())
     app = FastAPI()
     app.include_router(jobs_crud.router)
 
@@ -113,8 +116,8 @@ def test_schedule_edit_conflict_and_skipped_job_edit_during_plan(farm, monkeypat
         started = monotonic()
         response = client.patch("/jobs/903", json=later)
         assert monotonic() - started < 1
-        assert response.status_code == 409 and response.json()["detail"] == (
-            "The schedule is being updated. Try again in a moment.")
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "The schedule is being updated. Try again in a moment."
         assert farm.execute(booking).one() == before
         # The planner visited 901 and refused it before assigning 902.
         response = client.patch("/jobs/901", json={"not_before": later["not_before"]})
