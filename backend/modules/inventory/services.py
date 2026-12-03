@@ -117,7 +117,7 @@ def spoolman_link_conflicts(db) -> list:
     return [{"spoolman_spool_id": key, "spools": value} for key, value in conflicts.items()]
 
 
-OTHER_ORG_SPOOL = "a spool in another organization"
+from modules.inventory.constants import OTHER_ORG_SPOOL
 
 
 def visible_spoolman_link_conflicts(db, current_user: dict) -> list:
@@ -177,3 +177,4 @@ from modules.inventory.catalogue_slots import enrich_catalogue_slots
 
 from modules.inventory.bootstrap.services import backfill_catalogue_materials
 from modules.inventory.custom_fields import remove_org_custom_fields, spool_csv_custom_columns
+from modules.inventory.spool_tags import clear_org_on_spool_tags

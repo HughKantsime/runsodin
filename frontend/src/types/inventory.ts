@@ -62,6 +62,29 @@ export type PurchaseEvidence =
 
 // ---- Spool ----
 
+export interface SpoolTag {
+  uid: string;
+  label: string | null;
+}
+
+export interface TagScanEntry {
+  reader_id: string;
+  uid: string;
+  scanned_at: string;
+  matched_spool_id: number | null;
+}
+
+export interface LastTagScanResponse extends TagScanEntry {
+  readers?: TagScanEntry[];
+}
+
+export interface TagScanResult {
+  uid: string;
+  matched_spool_id: number | null;
+  spool: SpoolLookup | null;
+  known: boolean;
+}
+
 export interface PrinterTrayReading {
   grams: number
   nominal_g: number | null
@@ -109,6 +132,7 @@ export interface Spool {
   used_length_mm?: number | null;
   can_use_by_length?: boolean;
   custom_fields?: CustomFieldValues;
+  tags?: SpoolTag[];
 }
 
 export interface SpoolLookup {
@@ -126,6 +150,7 @@ export interface SpoolLookup {
   custom_fields?: CustomFieldValues;
   location_printer_id: number | null;
   location_slot: number | null;
+  tags?: SpoolTag[];
 }
 
 export interface SpoolCreate {
@@ -214,6 +239,7 @@ export interface SpoolListFilters {
   status?: string;
   printer_id?: number | string;
   org_id?: number;
+  tag?: string;
   custom?: Record<string, string | string[]>;
 }
 

@@ -1,6 +1,9 @@
 import { fetchAPI } from './client'
 import type {
   Spool,
+  SpoolTag,
+  LastTagScanResponse,
+  TagScanResult,
   PurchaseEvidence,
   SpoolCreate,
   SpoolLookup,
@@ -139,6 +142,7 @@ export const spools = {
     if (filters.status) params.append('status', filters.status)
     if (filters.printer_id) params.append('printer_id', String(filters.printer_id))
     if (filters.org_id != null) params.append('org_id', String(filters.org_id))
+    if (filters.tag) params.append('tag', filters.tag)
     if (filters.custom) {
       for (const [key, value] of Object.entries(filters.custom)) {
         if (Array.isArray(value)) {
@@ -166,6 +170,12 @@ export const spools = {
   }),
   archive: (id: number): Promise<void> => fetchAPI(`/spools/${id}`, { method: 'DELETE' }),
   lookup: (qrCode: string): Promise<SpoolLookup> => fetchAPI(`/spools/lookup/${qrCode}`),
+  lookupByTag: (uid: string): Promise<SpoolLookup> => fetchAPI(`/spools/lookup-tag/${encodeURIComponent(uid)}`),
+  listTags: (id: number): Promise<SpoolTag[]> => fetchAPI(`/spools/${id}/tags`),
+  linkTag: (id: number, data: { uid: string; label?: string | null }): Promise<SpoolTag> =>
+    fetchAPI(`/spools/${id}/tags`, { method: 'POST', body: JSON.stringify(data) }),
+  unlinkTag: (id: number, uid: string): Promise<{ success: boolean; uid: string }> =>
+    fetchAPI(`/spools/${id}/tags/${encodeURIComponent(uid)}`, { method: 'DELETE' }),
   scanAssign: (qrCode: string, printerId: number, slot: number): Promise<unknown> => fetchAPI('/spools/scan-assign', {
     method: 'POST',
     body: JSON.stringify({ qr_code: qrCode, printer_id: printerId, slot: slot }),
@@ -178,6 +188,17 @@ export const spools = {
   },
   dryingHistory: (spoolId: number): Promise<SpoolDryingRecord[]> => fetchAPI(`/spools/${spoolId}/drying-history`),
 };
+
+export const spoolTags = {
+  scan: (data: { uid: string; reader_id?: string | null; format?: string | null; payload_b64?: string | null }): Promise<TagScanResult> =>
+    fetchAPI('/tags/scan', { method: 'POST', body: JSON.stringify(data) }),
+  lastScan: (readerId?: string | null, orgId?: number | null): Promise<LastTagScanResponse | null> => {
+    const params = new URLSearchParams()
+    if (readerId) params.set('reader_id', readerId)
+    if (orgId != null) params.set('org_id', String(orgId))
+    return fetchAPI(`/tags/last-scan?${params}`)
+  },
+}
 
 type CombinedFilament = Pick<Filament, 'brand' | 'name' | 'material' | 'color_hex' | 'catalogue_type'> & {
   id: string

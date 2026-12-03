@@ -134,6 +134,22 @@ export default function SpoolCard({ spool, onLoad, onUnload, onUse, onArchive, o
         {spool.qr_code}
       </div>
 
+      {spool.tags && spool.tags.length > 0 && (
+        <div className="mb-3">
+          <div className="text-xs text-[var(--brand-text-muted)] mb-1">Tags</div>
+          <ul className="flex flex-wrap gap-1">
+            {spool.tags.map(tag => (
+              <li
+                key={tag.uid}
+                className="px-2 py-0.5 rounded bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] text-xs font-mono text-[var(--brand-text-secondary)] break-all"
+              >
+                {tag.uid}{tag.label ? ` (${tag.label})` : ''}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {spool.pa_profile && (
         <div className="text-xs text-[var(--brand-text-muted)] mb-3">
           PA profile: <span className="font-mono">{spool.pa_profile}</span>

@@ -13,6 +13,7 @@ const AVAILABLE_SCOPES = [
   { value: 'write:jobs', label: 'Write Jobs' },
   { value: 'read:spools', label: 'Read Spools' },
   { value: 'write:spools', label: 'Write Spools' },
+  { value: 'write:tag_scan', label: 'Tag reader scans — Lets a tag reader report scans. Nothing else.' },
   { value: 'read:models', label: 'Read Models' },
   { value: 'write:models', label: 'Write Models' },
   { value: 'write:production', label: 'Record production inspections and send accepted stock to Square' },
@@ -28,7 +29,9 @@ export default function APITokenManager() {
   const role = getCurrentUser()?.role
   const isAdmin = role === 'admin'
   const availableScopes = AVAILABLE_SCOPES.filter(scope =>
-    (scope.value !== 'admin' || isAdmin) && (scope.value !== 'write:production' || isAdmin || role === 'operator'))
+    (scope.value !== 'admin' || isAdmin)
+    && (scope.value !== 'write:production' || isAdmin || role === 'operator')
+    && (scope.value !== 'write:tag_scan' || isAdmin || role === 'operator'))
   const [educationMode, setEducationMode] = useState(true)
   const [tokens, setTokens] = useState([])
   const [now, setNow] = useState(Date.now)

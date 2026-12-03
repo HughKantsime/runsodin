@@ -13,7 +13,7 @@ from typing import Optional
 from fastapi import Depends, HTTPException, Request
 
 from core.auth import has_permission
-from core.api_token_policy import token_scope_granted
+from core.api_token_policy import TAG_SCAN_SCOPE, is_tag_scan_only, token_scope_granted
 
 
 # ---------------------------------------------------------------------------
@@ -132,6 +132,13 @@ def enforce_route_token_scope(request: Optional[Request], current_user: Optional
         # Not dispatched by the router (a programmatic get_current_user call):
         # the calling code applies its own scope dependency. Every HTTP
         # request that reaches a route has scope["route"] set by FastAPI.
+        return
+    if is_tag_scan_only(current_user.get("_token_scopes")):
+        if TAG_SCAN_SCOPE not in _route_scope_marks(route):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Insufficient token scope — '{TAG_SCAN_SCOPE}' scope grants only tag scans",
+            )
         return
     if route_declares_token_scope(route):
         return

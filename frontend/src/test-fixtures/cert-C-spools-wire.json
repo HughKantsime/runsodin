@@ -47,6 +47,7 @@
       "spoolman_spool_id": null,
       "status": "active",
       "storage_location": null,
+      "tags": [],
       "used_length_mm": null,
       "vendor": null
     },
@@ -84,6 +85,7 @@
       "spoolman_spool_id": null,
       "status": "active",
       "storage_location": null,
+      "tags": [],
       "used_length_mm": null,
       "vendor": null
     },
@@ -121,6 +123,7 @@
       "spoolman_spool_id": null,
       "status": "archived",
       "storage_location": null,
+      "tags": [],
       "used_length_mm": null,
       "vendor": null
     }

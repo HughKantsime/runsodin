@@ -57,7 +57,7 @@ with engine.begin() as c:
         'python:065-mfa-last-totp-step', 'python:066-maintenance-task-targets', 'python:067-printer-offline-alert',
         'python:068-maintenance-intervals', 'python:069-alert-send-claims', 'python:070-printer-delete-history',
         'python:071-spool-weight-readings',
-        'python:072-filament-record', 'python:073-spoolman-filament-id', 'python:074-open-catalogue', 'python:075-custom-fields']
+        'python:072-filament-record', 'python:073-spoolman-filament-id', 'python:074-open-catalogue', 'python:075-custom-fields', 'python:076-spool-tags']
     second = bootstrap_database(engine)
     assert second['applied'] == [] and second['schema_fingerprint'] == first['schema_fingerprint']
     with engine.connect() as c:

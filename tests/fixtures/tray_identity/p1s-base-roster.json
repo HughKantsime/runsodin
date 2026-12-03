@@ -1,6 +1,6 @@
 {
   "report_hashes": [
-    "e8020fd4d42a593de744447b0c96531323ba96a1924eed47479fc9ba81c434ce"
+    "baaa8afde85f87e229ab8097b8ce7e58df76089740db5220014ad079f0370199"
   ],
   "final": {
     "observations": [
@@ -72,6 +72,7 @@
         "remaining_length_mm": null,
         "used_length_mm": null,
         "custom_fields": {},
+        "tags": [],
         "org_id": 1
       }
     ],
@@ -106,6 +107,7 @@
         "remaining_length_mm": null,
         "used_length_mm": null,
         "custom_fields": {},
+        "tags": [],
         "created_at": "2026-11-21T12:00:00",
         "updated_at": "2026-11-21T12:00:00",
         "filament_brand": "Bambu Lab",
