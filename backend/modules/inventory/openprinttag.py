@@ -135,7 +135,7 @@ def _read_map(data, size_error):
         value = reader.item()
     except TagError as exc:
         if exc.truncated and len(data) > 512:
-            raise TagError(size_error) from None
+            raise TagError(size_error, truncated=True) from None
         raise
     if not isinstance(value, dict):
         raise TagError('A section on the tag is not a map.')
@@ -153,31 +153,39 @@ def decode_payload(payload: bytes, uid: str) -> dict:
     if len(payload) > 8192:
         raise TagError('The tag data exceeds 8 KB.')
     meta, meta_end = _read_map(payload, "The tag's section table is too large.")
-    if any(type(meta[k]) is not int or meta[k] < 0 for k in (0, 1, 2, 3) if k in meta):
+    if any(type(meta[k]) is not int or meta[k] < 0 for k in (0, 1) if k in meta):
         raise TagError('The tag has an invalid section location.')
     main_at = meta.get(0, meta_end)
     aux_at = meta.get(2)
-    starts = [main_at] if aux_at is None else [main_at, aux_at]
-    if (len(set(starts)) != len(starts) or (3 in meta and aux_at is None)
-            or any(pos < meta_end or pos >= len(payload) for pos in starts)):
+    if not meta_end <= main_at < len(payload) or (3 in meta and 2 not in meta):
         raise TagError('A section location is outside the available tag data.')
 
-    def region(start, size_key):
-        limit = min((pos for pos in starts if pos > start), default=len(payload))
+    def region(start, size_key, limit):
         size = meta.get(size_key, limit - start)
+        if type(size) is not int or size < 0:
+            raise TagError('The tag has an invalid section location.')
         if size_key in meta and size > 512:
             raise TagError('A tag section exceeds 512 bytes.')
         if not size or start + size > limit:
             raise TagError('A tag section is incomplete or overlaps another section.')
         return payload[start:start + size]
 
-    main = _section(region(main_at, 1))
     aux = {}
     ignored = 0
+    # A misplaced declared aux region cannot establish a boundary for the main map.
+    if 2 in meta and (type(aux_at) is not int or not meta_end <= aux_at < len(payload)
+                      or main_at <= aux_at < main_at + meta.get(1, 1)):
+        if 3 not in meta:
+            raise TagError('A section location is outside the available tag data.')
+        aux_at = None
+        ignored = 1
+
+    main_limit = aux_at if aux_at is not None and aux_at > main_at else len(payload)
+    main = _section(region(main_at, 1, main_limit))
     if aux_at is not None:
-        data = region(aux_at, 3)
         try:
-            aux = _section(data)
+            limit = main_at if aux_at < main_at else len(payload)
+            aux = _section(region(aux_at, 3, limit))
         except TagError as exc:
             # E2-2 tolerates unreadable user-writable aux contents. E2-1 still refuses
             # a cut-off transfer when an undeclared region ends in the middle of an item.

@@ -18,7 +18,9 @@ export default function CreateFromTag({ tag, busy, onConfirm, onCancel }: {
   const [material, setMaterial] = useState('')
   const [full, setFull] = useState(String(tag.net_weight_g ?? ''))
   const [remaining, setRemaining] = useState(String(tag.remaining_weight_g ?? ''))
-  const [tare, setTare] = useState(String(tag.empty_spool_weight_g ?? ''))
+  const [editedTare, setEditedTare] = useState<string | null>(null)
+  const selectedFilament = libraryRows.find(f => String(f.id) === selected)
+  const tare = editedTare ?? String(tag.empty_spool_weight_g ?? selectedFilament?.empty_spool_weight_g ?? '')
   const temps = [
     ['Minimum nozzle', tag.nozzle_temp_min_c], ['Maximum nozzle', tag.nozzle_temp_max_c],
     ['Minimum bed', tag.bed_temp_min_c], ['Maximum bed', tag.bed_temp_max_c],
@@ -67,7 +69,7 @@ export default function CreateFromTag({ tag, busy, onConfirm, onCancel }: {
       <input className={inputClass} type="number" min="0" max={full || undefined} step="any" value={remaining} onChange={e => setRemaining(e.target.value)} />
     </label>
     <label className="block">Empty spool weight (g, optional)
-      <input className={inputClass} type="number" min="0" max="100000" step="any" value={tare} onChange={e => setTare(e.target.value)} />
+      <input className={inputClass} type="number" min="0" max="100000" step="any" value={tare} onChange={e => setEditedTare(e.target.value)} />
     </label>
     <div className="flex flex-wrap gap-3">
       <button disabled={busy} className="rounded bg-[var(--brand-primary)] px-3 py-2 text-white" type="submit">Create spool</button>

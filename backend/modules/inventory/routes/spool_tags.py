@@ -369,7 +369,7 @@ class CreateFromScanRequest(BaseModel):
             return None
         material = canonical_reported_material(value)
         if material is None:
-            raise HTTPException(422, "Choose a listed material.")
+            raise ValueError("Choose a listed material.")
         return material
 
     @model_validator(mode="after")

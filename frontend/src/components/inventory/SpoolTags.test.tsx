@@ -382,7 +382,35 @@ describe('creating a spool from OpenPrintTag', () => {
     diameter_assumed: true, diameter_mm: 1.75, ignored_values: 0,
   }
   const entry = { reader_id: 'Bench', uid: 'E0040108662F6FBC', scanned_at: '2026-12-03T12:00:00Z', matched_spool_id: null, tag }
-  const libraryRow = { id: 'lib_12', name: 'PLA Galaxy Black', brand: 'prusament', material: 'PLA' }
+  const libraryRow = { id: 'lib_12', name: 'PLA Galaxy Black', brand: 'prusament', material: 'PLA', empty_spool_weight_g: 250 }
+
+  it('shows and submits the library tare when the tag has none', async () => {
+    vi.mocked(filaments.list).mockResolvedValue([libraryRow] as any)
+    const confirm = vi.fn()
+    mount(<CreateFromTag tag={{ ...tag, empty_spool_weight_g: null }} busy={false} onConfirm={confirm} onCancel={() => {}} />, true)
+    await waitFor(() => expect(screen.getByLabelText('Filament')).toHaveValue('lib_12'))
+    expect(screen.getByLabelText('Empty spool weight (g, optional)')).toHaveValue(250)
+    fireEvent.click(screen.getByRole('button', { name: 'Create spool' }))
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ filament_id: 12, spool_weight_g: 250 }))
+  })
+
+  it('refills an untouched tare on selection and preserves an explicit clear', async () => {
+    vi.mocked(filaments.list).mockResolvedValue([
+      libraryRow, { ...libraryRow, id: 'lib_13', name: 'Blue', empty_spool_weight_g: 150 },
+    ] as any)
+    const confirm = vi.fn()
+    mount(<CreateFromTag tag={{ ...tag, empty_spool_weight_g: null }} busy={false} onConfirm={confirm} onCancel={() => {}} />, true)
+    const filament = screen.getByLabelText('Filament')
+    const tare = screen.getByLabelText('Empty spool weight (g, optional)')
+    await waitFor(() => expect(filament).toHaveValue('lib_12'))
+    fireEvent.change(filament, { target: { value: 'lib_13' } })
+    expect(tare).toHaveValue(150)
+    fireEvent.change(tare, { target: { value: '' } })
+    fireEvent.change(filament, { target: { value: 'lib_12' } })
+    expect(tare).toHaveValue(null)
+    fireEvent.click(screen.getByRole('button', { name: 'Create spool' }))
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ filament_id: 12, spool_weight_g: null }))
+  })
 
   it('sends null for every cleared weight and follows the confirmed full weight limit', async () => {
     vi.mocked(filaments.list).mockResolvedValue([libraryRow] as any)

@@ -102,13 +102,18 @@ def test_malformed_main(main):
         decode_payload(cbor({}) + main, UID)
 
 
-@pytest.mark.parametrize('meta', [{0: 200}, {0: 0}, {2: 200}, {1: 513}, {0: 10, 2: 13, 3: 513},
+@pytest.mark.parametrize('meta', [{0: 200}, {0: 0}, {2: 200},
                                   {0: 10, 1: 5, 2: 11}, {0: False}, {3: 1}, {1: 0}])
 def test_invalid_regions(meta):
-    # Supply the entire aux region so its size limit is tested independently of truncation.
-    aux = cbor({}).ljust(meta.get(3, 1), b'\0')
     with pytest.raises(TagError):
-        decode_payload(cbor(meta).ljust(10, b'\0') + cbor({8: 0}) + aux, UID)
+        decode_payload(cbor(meta).ljust(10, b'\0') + cbor({8: 0}) + cbor({}), UID)
+
+
+def test_declared_main_size_limit_includes_padding():
+    main = cbor({8: 0})
+    assert decode_payload(cbor({1: 512}) + main.ljust(512, b'\0'), UID)['material_class'] == 0
+    with pytest.raises(TagError, match='exceeds 512 bytes'):
+        decode_payload(cbor({1: 513}) + main.ljust(513, b'\0'), UID)
 
 
 @pytest.mark.parametrize('data', [
@@ -140,15 +145,22 @@ def test_undeclared_section_with_long_padding():
         decode_payload(cbor({}) + main + bytes(599) + b'x', UID)
 
 
-def test_every_truncation_is_a_refusal():
+def test_every_truncation_obeys_region_bounds():
     main = cbor(SAMPLE)
-    implicit_aux = cbor({0: 20, 2: 20 + len(main)}).ljust(20, b'\0') + main + b'\xbf\x00\x18\x64\xff'
-    for p in (payload(), payload(aux=b'\xbf\x00\x18\x64\xff'), implicit_aux):
+    aux = b'\xbf\x00\x18\x64\xff'
+    declared = payload(aux=aux)
+    main_end = len(declared) - len(aux)
+    main_only = dict(decode_payload(payload(), UID), ignored_values=1)
+    implicit_aux = cbor({0: 20, 2: 20 + len(main)}).ljust(20, b'\0') + main + aux
+    for p in (payload(), declared, implicit_aux):
         m = memory(record(p))
         for decoder, vector in ((decode_payload, p), (decode, m)):
             for end in range(len(vector)):
-                with pytest.raises(TagError):
-                    decoder(vector[:end], UID)
+                if decoder is decode_payload and p == declared and end >= main_end:
+                    assert decoder(vector[:end], UID) == main_only
+                else:
+                    with pytest.raises(TagError):
+                        decoder(vector[:end], UID)
 
 
 @pytest.mark.parametrize('flag,direction', [(29, 'coaxial'), (28, 'longitudinal'), (99, None)])
@@ -206,6 +218,22 @@ def test_unusable_aux_preserves_main(aux):
     assert result['ignored_values'] == 1
 
 
+@pytest.mark.parametrize('data', [
+    bytes.fromhex('a202080304 a10800 a10018'),  # four bytes declared, three present
+    cbor({2: 100, 3: 4}) + cbor({8: 0}),  # aux starts beyond the payload
+    cbor({1: 3, 2: 9, 3: 1}) + cbor({8: 0}),  # aux points inside the declared main region
+], ids=['short-region', 'offset-outside-payload', 'overlapping-main'])
+def test_invalid_declared_aux_preserves_main(data):
+    assert decode_payload(data, UID) == dict(decode_payload(payload({8: 0}), UID), ignored_values=1)
+
+
+@pytest.mark.parametrize('available', [508, 512])
+def test_undeclared_aux_map_must_finish_within_read_limit(available):
+    data = cbor({2: 6}) + cbor({8: 0}) + bytes.fromhex('a100590200') + bytes(available)
+    with pytest.raises(TagError, match='exceeds 512 bytes'):
+        decode_payload(data, UID)
+
+
 def test_binary_uuid_and_resin_reason():
     # RFC 4122 version 5 over the namespace bytes and the 8 UID bytes; checked independently by Dev.
     expected = 'bf63e92d-9ca5-53d7-9fab-ffdd0240c585'
@@ -231,7 +259,11 @@ def scan_body(uid=UID, main=SAMPLE, aux=cbor({0: 312}), phone=False):
 def test_unknown_typed_material_refused(tag_env, material):
     response = tag_env['client'].post('/api/tags/create-from-scan', headers=tag_env['session']('op1', 'operator'),
                                       json={**scan_body(main={8: 0}), 'create_filament': True, 'material': material})
-    assert response.status_code == 422 and response.json()['detail'] == 'Choose a listed material.'
+    assert response.status_code == 422
+    error, = response.json()['detail']
+    assert error['loc'] == ['body', 'material']
+    assert error['type'] == 'value_error'
+    assert error['msg'] == 'Value error, Choose a listed material.'
 
 
 def test_reader_filament_uses_add_filament_validation(tag_env):
@@ -417,8 +449,8 @@ def test_declared_region_bounds_and_padding():
     assert decode_payload(data, UID)['remaining_weight_g'] == 495
     with pytest.raises(TagError, match='unexpected data'):
         decode_payload(data[:69] + b'X' + data[70:], UID)
-    with pytest.raises(TagError, match='512'):
-        decode_payload(payload({8: 0}, aux.ljust(513, b'\0')), UID)
+    result = decode_payload(payload({8: 0, 16: 500}, aux.ljust(513, b'\0')), UID)
+    assert result == dict(decode_payload(payload({8: 0, 16: 500}), UID), ignored_values=1)
 
 
 def test_last_scan_replacement_discards_decoded_fields(tag_env):
