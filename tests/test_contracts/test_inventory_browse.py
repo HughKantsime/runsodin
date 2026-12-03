@@ -214,6 +214,9 @@ def test_export_formats_and_audit(stock, review_db, pro_license, monkeypatch, en
 @pytest.mark.parametrize('path', ['spools/export', 'export/spools'])
 def test_spool_csv_text_cells(stock, review_db, pro_license, path):
     spool = review_db.get(Spool, 501)
+    spool.filament.brand, spool.filament.name, spool.filament.material = '+brand', '=1+1', '@mat'
+    spool.qr_code, spool.rfid_tag, spool.color_hex = '=qr', '-tag', '@color'
+    spool.price = -2.5
     spool.vendor, spool.notes = '=vendor', '+notes'
     spool.storage_location, spool.pa_profile = '-shelf', '@profile'
     review_db.commit()
@@ -223,8 +226,13 @@ def test_spool_csv_text_cells(stock, review_db, pro_license, path):
         return next(r for r in csv.DictReader(io.StringIO(response.text, newline='')) if r['ID'] == '501')
     row = exported()
     assert (row['Vendor'], row['Storage Location']) == ("'=vendor", "'-shelf")
+    assert (row['Status'], row['Price']) == ('active', '-2.5')
     if path == 'spools/export':
+        assert (row['Brand'], row['Name'], row['Material'], row['Color']) == ("'+brand", "'=1+1", "'@mat", "'@color")
         assert (row['Notes'], row['PA Profile']) == ("'+notes", "'@profile")
+    else:
+        assert (row['QR Code'], row['RFID Tag'], row['Color Hex']) == ("'=qr", "'-tag", "'@color")
+        assert row['Created At'] == spool.created_at.isoformat()
     spool.vendor, spool.storage_location = '\tvendor', '\rshelf'
     review_db.commit()
     row = exported()

@@ -126,18 +126,18 @@ def export_spools_csv(current_user: dict = Depends(require_role("operator", scop
         writer.writerow([
             spool.id,
             spool.filament_id,
-            spool.qr_code,
-            spool.rfid_tag,
-            spool.color_hex,
+            csv_text(spool.qr_code),
+            csv_text(spool.rfid_tag),
+            csv_text(spool.color_hex),
             spool.initial_weight_g,
             spool.remaining_weight_g,
-            spool.status.value if spool.status else "",
+            csv_text(spool.status.value if spool.status else None),
             spool.location_printer_id,
             spool.location_slot,
             csv_text(spool.storage_location),
             csv_text(spool.vendor),
             spool.price,
-            spool.created_at.isoformat() if spool.created_at else "",
+            csv_text(spool.created_at.isoformat() if spool.created_at else None),
             *cf_row_values(spool),
         ])
 

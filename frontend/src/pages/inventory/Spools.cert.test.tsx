@@ -221,8 +221,10 @@ it.each(['local', 'remote'])('selects exact locations and replaces shared materi
   }
   expect(screen.queryByLabelText('Lot number')).toBeNull()
   expect(screen.queryByRole('button', { name: /Clear Material/ })).toBeNull()
-  expect(screen.getByLabelText('Material')).toHaveDisplayValue('PETG')
+  const materialSelect = screen.getByLabelText('Material')
+  expect(materialSelect).toHaveDisplayValue('Several (2)')
   await waitFor(() => expect(screen.queryByText('Third spool')).toBeNull())
+  expect(screen.getByText(rows[0].qr_code)).toBeVisible()
   expect(screen.getByText(rows[1].qr_code)).toBeVisible()
   const calls = api.list.mock.calls.length
   chooseOption('Location', 'Cabinet, top')
@@ -233,6 +235,11 @@ it.each(['local', 'remote'])('selects exact locations and replaces shared materi
   expect(screen.queryByText(rows[0].qr_code)).toBeNull()
   chooseOption('Location', 'All')
   expect(await screen.findByText(rows[0].qr_code)).toBeVisible()
+  chooseOption('Material', 'PETG')
+  expect(materialSelect).toHaveDisplayValue('PETG')
+  expect(within(materialSelect).queryByRole('option', { name: 'Several (2)' })).toBeNull()
+  expect(await screen.findByText(rows[0].qr_code)).toBeVisible()
+  await waitFor(() => expect(screen.queryByText(rows[1].qr_code)).toBeNull())
   chooseOption('Material', 'PLA')
   expect(await screen.findByText(rows[1].qr_code)).toBeVisible()
   await waitFor(() => expect(screen.queryByText(rows[0].qr_code)).toBeNull())

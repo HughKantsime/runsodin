@@ -64,9 +64,9 @@ def export_spools_csv(
 
         def values(row, spool):
             filament = spool.filament
-            return [spool.id, row["filament_brand"], row["filament_name"], row["filament_material"],
-                    spool.color_hex or (filament.color_hex if filament else ""), spool.initial_weight_g,
-                    spool.remaining_weight_g, spool.percent_remaining, row["status"], csv_value(spool.vendor),
+            return [spool.id, csv_value(row["filament_brand"]), csv_value(row["filament_name"]), csv_value(row["filament_material"]),
+                    csv_value(spool.color_hex or (filament.color_hex if filament else "")), spool.initial_weight_g,
+                    spool.remaining_weight_g, spool.percent_remaining, csv_value(row["status"]), csv_value(spool.vendor),
                     spool.price or "", csv_value(spool.storage_location), csv_value(spool.notes), csv_value(spool.pa_profile),
                     *custom_values(spool), row["remaining_length_mm"],
                     *(csv_value(v) for v in filament_record_fields(filament).values())]

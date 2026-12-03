@@ -63,15 +63,17 @@ export default function SpoolFilters({ spools, params, set }: {
 }) {
   return <div className="flex flex-wrap gap-3 mb-4">
     {dropdownKeys.map(key => {
-      const selected = params.get(key)
+      const selected = params.getAll(key)
+      const several = selected.length > 1
       const names = new Set(spools.map(s => s[column[key]]).filter(Boolean))
-      if (selected) names.add(selected)
+      for (const value of selected) if (value) names.add(value)
       // Prefix exact values so All and the empty filter remain distinct for any real name.
       return <label key={key} className="flex flex-col min-w-0 max-w-full text-sm">{label[key]}
-        <select value={selected === null ? '' : '=' + selected} className="max-w-48 truncate"
+        <select value={several ? 'several' : selected.length ? '=' + selected[0] : ''} className="max-w-48 truncate"
           onChange={e => set(key, e.target.value === '' ? [] : [e.target.value.slice(1)])}>
           <option value="">All</option>
           <option value="=">Not set</option>
+          {several && <option value="several" disabled>Several ({selected.length})</option>}
           {[...names].sort().map(value => <option key={value} value={'=' + value}>
             {key === 'material' ? materialLabel(value) : value}
           </option>)}
