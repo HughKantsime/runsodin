@@ -135,7 +135,7 @@ class MoonrakerMonitor(MoonrakerJobTracking):
             urls = self.printer.get_webcam_urls()
             stream_url = urls.get("stream_url", "")
             if stream_url:
-                printer_events.discover_camera(self.printer_id, stream_url)
+                printer_events.discover_camera(self.printer_id, stream_url, replaces=self.printer.webcam.replaces)
                 log.info("Camera discovery completed for printer %s", self.printer_id)
         except Exception as e:
             log.warning("Camera discovery failed for printer %s", self.printer_id)
@@ -569,17 +569,13 @@ class MoonrakerMonitor(MoonrakerJobTracking):
 # Main — standalone daemon mode (supervisor entrypoint)
 # ------------------------------------------------------------------
 def _endpoint(api_host):
-    api_host = (api_host or "").strip()
-    host, port = api_host, 80
-    if ":" in api_host:
-        h, prt = api_host.rsplit(":", 1)
-        host = h.strip() or host
-        try:
-            port = int(prt)
-        except Exception as e:
-            log.debug(f"Failed to parse port '{prt}': {e}")
-            port = 80
-    return host, port
+    from core.webhook_utils import DeviceDestinationBlocked
+    from modules.printers.moonraker_webcam import moonraker_endpoint
+    try:
+        return moonraker_endpoint(api_host)
+    except DeviceDestinationBlocked:
+        # Leave a malformed legacy authority to the device client's policy.
+        return api_host or "", 80
 
 
 def _api_key(api_key_raw):

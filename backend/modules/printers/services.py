@@ -589,3 +589,13 @@ def slicer_needs_mapping(db, printer, source_count):
         "api_type": printer.api_type, "model": printer.model, "machine_type": printer.machine_type,
         "slot_count": printer.slot_count, "filament_slots": slots,
     })
+
+
+def validated_discovery_url(url, configured_host, *, allow_alias):
+    from modules.printers.camera_urls import validated_discovery_url as validate
+    return validate(url, configured_host, allow_alias=allow_alias)
+
+
+def sync_discovered_cameras():
+    from modules.printers.route_utils import sync_go2rtc_config_raw
+    sync_go2rtc_config_raw()

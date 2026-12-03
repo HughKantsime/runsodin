@@ -434,7 +434,11 @@ export default function Printers() {
         </DensityCards>
         </>
       )}
-      <PrinterModal defaultBedClear={farm?.attended_hours?.bed_clear_minutes} isOpen={showModal} onClose={handleCloseModal} onSubmit={handleSubmit} printer={editingPrinter} />
+      <PrinterModal defaultBedClear={farm?.attended_hours?.bed_clear_minutes} isOpen={showModal} onClose={handleCloseModal} onSubmit={handleSubmit} printer={editingPrinter}
+        onCameraFound={() => {
+          queryClient.invalidateQueries({ queryKey: ['printers'] })
+          queryClient.invalidateQueries({ queryKey: ['cameras'] })
+        }} />
       {cameraTarget && <CameraModal printer={cameraTarget} onClose={() => setCameraTarget(null)} />}
       {showScanner && (
         <QRScannerModal

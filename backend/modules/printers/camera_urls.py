@@ -1,4 +1,5 @@
 """Camera URL validation, derivation, and credential masking."""
+import ipaddress
 import logging
 import re
 from urllib.parse import quote as urlquote, urlsplit
@@ -17,9 +18,13 @@ _CAMERA_SHELL_METACHAR_RE = re.compile(r'[;|$`\\]')
 _CAMERA_DIRECTIVE_RE = re.compile(r'[;&|$`\\]')
 
 
+def valid_discovery_characters(url: str) -> bool:
+    return (isinstance(url, str) and "#" not in url and not _CAMERA_DIRECTIVE_RE.search(url)
+            and not any(c.isspace() or ord(c) < 32 or 127 <= ord(c) <= 159 for c in url))
+
+
 def _check_http_camera_characters(url: str) -> None:
-    if (_CAMERA_DIRECTIVE_RE.search(url) or "#" in url
-            or any(c.isspace() or ord(c) < 32 or 127 <= ord(c) <= 159 for c in url)):
+    if not valid_discovery_characters(url):
         raise HTTPException(status_code=400, detail=(
             "Remove spaces, control characters and special characters from the HTTP camera address."))
 
@@ -79,6 +84,47 @@ def _validate_camera_url(url: str, *, allow_http: bool = False, resolve: bool = 
         raise HTTPException(status_code=400, detail="Camera URL points to a blocked host")
 
     return sanitized
+
+
+class DifferentCameraHost(ValueError):
+    pass
+
+
+def validated_discovery_url(url, configured_host, *, allow_alias):
+    """Return a safe stream URL for both discovery and subsequent relay connections."""
+    from core.webhook_utils import device_destination_ips, split_device_host
+    from modules.printers.route_utils import _validate_camera_url
+
+    if not valid_discovery_characters(url):
+        raise ValueError("Invalid camera address")
+    parsed = urlsplit(url)
+    if (parsed.scheme not in {"http", "https", "rtsp", "rtsps"} or not parsed.hostname
+            or parsed.username is not None):
+        raise ValueError("Invalid camera address")
+    host, _ = split_device_host(configured_host)
+    same_name = parsed.hostname.rstrip(".").lower() == host.rstrip(".").lower()
+    if not same_name and not allow_alias:
+        raise DifferentCameraHost
+    _validate_camera_url(url, allow_http=True)
+    if same_name:
+        return url
+    port = parsed.port or _DEFAULT_PORTS[parsed.scheme]
+    configured_ips = set(device_destination_ips(configured_host))
+    listed_ips = device_destination_ips(parsed.hostname, port)
+    shared_ip = next((ip for ip in listed_ips if ip in configured_ips), None)
+    if not shared_ip:
+        raise DifferentCameraHost
+    try:
+        ipaddress.ip_address(parsed.hostname)
+    except ValueError:
+        # The relay resolves its stored source independently on every connection.
+        # A second DNS name could later point elsewhere. Probe and save the same
+        # shared literal so both connections are confined to the printer.
+        authority = f"[{shared_ip}]" if ":" in shared_ip else shared_ip
+        if parsed.port is not None:
+            authority += f":{parsed.port}"
+        return parsed._replace(netloc=authority).geturl()
+    return url
 
 
 def camera_url_for_storage(url: str, api_type: str | None) -> str:

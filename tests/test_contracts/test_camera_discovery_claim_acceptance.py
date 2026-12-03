@@ -1,4 +1,5 @@
 """Owned camera discovery/registration assertions, no hardware or playable-video claim."""
+from contextlib import nullcontext
 from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
@@ -6,8 +7,18 @@ from cryptography.fernet import Fernet
 from tests.test_contracts.test_printer_offline_behavior import offline_store, review_db, v2_offline_monitor
 
 
+def webcam_response(monkeypatch):
+    """The owned camera responds to a GET without opening a printer connection."""
+    from modules.printers.adapters import moonraker
+    def open_stream(request, *, timeout):
+        assert request.get_method() == "GET" and timeout == 3 and not request.header_items()
+        return nullcontext(SimpleNamespace(status=200, headers={"Content-Type": "multipart/x-mixed-replace"}))
+    monkeypatch.setattr(moonraker, "urlopen", open_stream)
+
+
 @pytest.fixture
 def captured_config(offline_store, monkeypatch):
+    webcam_response(monkeypatch)
     from core import db_utils
     from modules.printers import route_utils
     monkeypatch.setenv('ENCRYPTION_KEY', Fernet.generate_key().decode())
@@ -38,16 +49,18 @@ def test_bambu_actual_mqtt_camera_presence_generates_config_from_encrypted_crede
     assert len(captured_config)==1
 
 
-def test_moonraker_camera_list_resolves_relative_stream_and_snapshot(monkeypatch):
+@pytest.mark.parametrize("port", [80, 7125])
+def test_moonraker_camera_list_resolves_relative_stream_and_snapshot(monkeypatch, port):
+    webcam_response(monkeypatch)
     from modules.printers.adapters.moonraker import MoonrakerPrinter
-    printer=MoonrakerPrinter('127.0.0.1');calls=[]
+    printer=MoonrakerPrinter('192.0.2.10', port);calls=[]
     def get(path):
         calls.append(path)
         return {'result':{'webcams':[{'stream_url':'/webcam/?action=stream','snapshot_url':'/webcam/?action=snapshot'}]}}
     monkeypatch.setattr(printer,'_get',get)
     printer._discover_webcam()
     assert calls==['/server/webcams/list']
-    assert printer.get_webcam_urls()=={'stream_url':printer.base_url+'/webcam/?action=stream','snapshot_url':printer.base_url+'/webcam/?action=snapshot'}
+    assert printer.get_webcam_urls()=={'stream_url':'http://192.0.2.10/webcam/?action=stream','snapshot_url':'http://192.0.2.10/webcam/?action=snapshot'}
 
 
 @pytest.mark.parametrize('modern,status',[(True,200),(False,200),(False,404)])

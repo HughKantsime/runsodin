@@ -111,6 +111,11 @@ class MoonrakerHTTP:
             body = {"result": {"objects": MOONRAKER_OBJECTS}}
         elif path == "/printer/objects/query?configfile":
             body = {"result": {"eventtime": 1.0, "status": {"configfile": {"settings": {"extruder": {"nozzle_diameter": 0.4}}}}}}
+        elif path == "/webcam/?action=stream":
+            response = _Response(b"")
+            response.status = 200
+            response.headers = {"Content-Type": "multipart/x-mixed-replace"}
+            return response
         elif path == "/server/webcams/list":
             body = {"result": {"webcams": [{"name": "Camera", "location": "printer", "service": "mjpegstreamer",
                                             "enabled": True, "stream_url": "/webcam/?action=stream",

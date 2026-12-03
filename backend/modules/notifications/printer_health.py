@@ -108,7 +108,7 @@ def mark_offline(printer_id: int):
         log.error(f"Failed to mark printer {printer_id} offline: {e}")
 
 
-def discover_camera(printer_id: int, rtsp_url: str):
+def discover_camera(printer_id: int, rtsp_url: str, *, replaces: str | None = None):
     """Register an approved local discovery source, then use existing config sync.
 
     Bambu reports are presence signals only. Other protocols may discover an
@@ -119,12 +119,7 @@ def discover_camera(printer_id: int, rtsp_url: str):
     """
     try:
         from core import crypto
-        from modules.printers.route_utils import (
-            _CAMERA_DIRECTIVE_RE as _CAMERA_SHELL_METACHAR_RE,
-            _validate_camera_url,
-            sync_go2rtc_config_raw,
-        )
-        from urllib.parse import urlsplit
+        from modules.printers.services import validated_discovery_url, sync_discovered_cameras
 
         with get_db() as conn:
             cur = conn.cursor()
@@ -137,36 +132,25 @@ def discover_camera(printer_id: int, rtsp_url: str):
                 return
             protocol, configured_host, existing_source = row
             if protocol != "bambu":
-                if existing_source:
+                if existing_source and not (
+                        protocol == "moonraker" and replaces and replaces != rtsp_url
+                        and crypto.decrypt(existing_source) == replaces):
                     return
                 if protocol not in {"moonraker", "prusalink", "octoprint", "elegoo", "anycubic_lan", "ultimaker", "elegoo_cc2"}:
                     return
-                if not isinstance(rtsp_url, str) or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in rtsp_url):
-                    return
-                if _CAMERA_SHELL_METACHAR_RE.search(rtsp_url):
-                    return
-                source = urlsplit(rtsp_url)
-                host = source.hostname
-                configured = urlsplit("//" + (configured_host or ""))
-                configured_port = configured.port
-                if (source.scheme not in {"http", "https", "rtsp", "rtsps"} or not host
-                        or source.username is not None or source.password is not None
-                        or source.fragment or "#" in rtsp_url
-                        or host.lower().rstrip(".") != (configured.hostname or "").lower().rstrip(".")):
-                    return
-                _validate_camera_url(rtsp_url, allow_http=True)
+                rtsp_url = validated_discovery_url(rtsp_url, configured_host, allow_alias=protocol == "moonraker")
                 encrypted = crypto.encrypt(rtsp_url)
                 cur.execute(
                     "UPDATE printers SET camera_url = ? WHERE id = ? "
                     "AND api_type = ? AND api_host = ? "
                     "AND is_active IS TRUE AND camera_enabled IS TRUE "
-                    "AND (camera_url IS NULL OR camera_url = '')",
-                    (encrypted, printer_id, protocol, configured_host),
+                    "AND COALESCE(camera_url, '') = ?",
+                    (encrypted, printer_id, protocol, configured_host, existing_source or ""),
                 )
                 if cur.rowcount != 1:
                     return
                 conn.commit()
-        sync_go2rtc_config_raw()
+        sync_discovered_cameras()
         log.info("go2rtc config synced after camera discovery for printer %s", printer_id)
     except Exception:
         # Transport/config exceptions can contain credential-bearing URLs.

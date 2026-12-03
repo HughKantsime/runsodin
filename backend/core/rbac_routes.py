@@ -171,6 +171,7 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
     "printers.edit": [
         ("PATCH", "/api/printers/{printer_id}"),
         ("POST", "/api/printers/test-connection"),
+        ("POST", "/api/printers/{printer_id}/camera/rediscover"),
         ("POST", "/api/bambu/test-connection"),
         ("PATCH", "/api/cameras/{printer_id}/toggle"),
         ("POST", "/api/printers/{printer_id}/clear-errors"),

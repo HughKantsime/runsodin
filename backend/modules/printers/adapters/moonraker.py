@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from enum import Enum
+from http.client import HTTPException as HTTPTransportError
 from urllib.request import Request
 # Every Moonraker request is a device request: policy-validated, pinned,
 # no redirects, no environment proxies.
@@ -44,6 +45,11 @@ from core.webhook_utils import device_urlopen as urlopen
 from urllib.error import URLError, HTTPError
 from urllib.parse import urlencode
 
+from fastapi import HTTPException
+from core.webhook_utils import DeviceDestinationBlocked, DeviceHostUnresolved
+from modules.printers.camera_relay import _allowed_content_type
+from modules.printers.camera_urls import DifferentCameraHost, validated_discovery_url
+from modules.printers.moonraker_webcam import WebcamResult, choose_webcam, webcam_candidates
 from modules.printers.parsing.moonraker import parse_status as parse_moonraker_status
 
 log = logging.getLogger("moonraker_adapter")
@@ -193,11 +199,12 @@ class MoonrakerPrinter:
         self.host = host
         self.port = port
         self.api_key = api_key
-        self.base_url = f"http://{host}:{port}" if port != 80 else f"http://{host}"
+        authority = host if ":" not in host or host.startswith("[") else f"[{host}]"
+        self.authority = f"{authority}:{port}" if port != 80 else authority
+        self.base_url = f"http://{self.authority}"
         self._connected = False
         self._device_type = ""
-        self._webcam_stream = ""
-        self._webcam_snapshot = ""
+        self.webcam = WebcamResult()
         self._nozzle_diameter: Optional[float] = None
         # Discovered optional objects (populated on connect)
         self._temperature_sensors: List[str] = []   # e.g. ["temperature_sensor chamber"]
@@ -309,8 +316,8 @@ class MoonrakerPrinter:
         """Get complete printer status in one call."""
         status = MoonrakerStatus()
         status.device_type = self._device_type
-        status.webcam_stream_url = self._webcam_stream
-        status.webcam_snapshot_url = self._webcam_snapshot
+        status.webcam_stream_url = self.webcam.stream
+        status.webcam_snapshot_url = self.webcam.snapshot
         objects = [
             "heater_bed",
             "extruder",
@@ -569,33 +576,67 @@ class MoonrakerPrinter:
     # ==================== Webcam ====================
     
     def _discover_webcam(self):
-        """Discover webcam URLs from Moonraker."""
+        self.webcam = self.discover_webcam()
+        return self.webcam
+
+    def discover_webcam(self):
+        """Read the webcam list and prove the HTTP stream before offering it."""
+        from core.itar import ItarOutboundBlocked, enforce_request_destination
+
         try:
             data = self._get("/server/webcams/list")
-            if data and "result" in data:
-                webcams = data["result"].get("webcams", [])
-                if webcams:
-                    cam = webcams[0]  # Use first webcam
-                    stream = cam.get("stream_url", "")
-                    snapshot = cam.get("snapshot_url", "")
-                    
-                    # Make relative URLs absolute
-                    if stream and stream.startswith("/"):
-                        stream = f"{self.base_url}{stream}"
-                    if snapshot and snapshot.startswith("/"):
-                        snapshot = f"{self.base_url}{snapshot}"
-                    
-                    self._webcam_stream = stream
-                    self._webcam_snapshot = snapshot
-                    log.info("Webcam discovered")
-        except Exception as e:
-            log.warning("Webcam discovery failed")
-    
+            cams = data["result"]["webcams"]
+            if not isinstance(cams, list):
+                raise ValueError
+        except DeviceHostUnresolved:
+            return WebcamResult(reason="printer_unreachable")
+        except (DeviceDestinationBlocked, ItarOutboundBlocked):
+            return WebcamResult(reason="blocked_by_policy")
+        except (OSError, ValueError, KeyError, TypeError):
+            return WebcamResult(reason="printer_unreachable")
+        cam = choose_webcam(cams)
+        if cam is None:
+            return WebcamResult(reason="no_mjpeg_webcam" if cams else "no_webcam_listed")
+        listed = cam.get("stream_url")
+        try:
+            candidates = webcam_candidates(listed, self.host, self.port)
+        except ValueError:
+            return WebcamResult(reason="blocked_by_policy")
+        try:
+            snapshots = webcam_candidates(cam.get("snapshot_url"), self.host, self.port)
+        except ValueError:
+            snapshots = []
+        legacy = None
+        if self.port != 80 and isinstance(listed, str) and listed.startswith("/") and not listed.startswith("//"):
+            legacy = self.base_url + listed
+        reason = "no_answer"
+        for index, url in enumerate(candidates):
+            try:
+                url = validated_discovery_url(url, self.authority, allow_alias=True)
+                if url.lower().startswith(("http://", "https://")):
+                    enforce_request_destination(url)
+                    with urlopen(Request(url), timeout=3) as response:
+                        if response.status != 200 or not _allowed_content_type(response.headers.get("Content-Type")):
+                            continue
+                snapshot = snapshots[min(index, len(snapshots) - 1)] if snapshots else ""
+                return WebcamResult(url, snapshot, legacy if legacy != url else None)
+            except DifferentCameraHost:
+                return WebcamResult(reason="not_same_host")
+            except DeviceHostUnresolved:
+                continue
+            except (ItarOutboundBlocked, DeviceDestinationBlocked, HTTPException, ValueError):
+                reason = "blocked_by_policy"
+            except HTTPError as exc:
+                exc.close()
+            except (OSError, HTTPTransportError):
+                continue
+        return WebcamResult(snapshot=snapshots[0] if snapshots else "", reason=reason)
+
     def get_webcam_urls(self) -> Dict[str, str]:
         """Return cached webcam URLs."""
         return {
-            "stream_url": self._webcam_stream,
-            "snapshot_url": self._webcam_snapshot,
+            "stream_url": self.webcam.stream,
+            "snapshot_url": self.webcam.snapshot,
         }
     
     # ==================== G-code ====================
@@ -625,37 +666,32 @@ class MoonrakerPrinter:
     # ==================== HTTP Helpers ====================
     
     def _get(self, path: str, timeout: int = 5) -> Optional[Dict]:
-        """GET request to Moonraker API."""
-        url = f"{self.base_url}{path}"
-        # v1.8.9 (codex pass 20): ITAR guard. Moonraker is usually
-        # LAN-local but an admin can configure any host; block public
-        # destinations + catch DNS drift under ITAR.
+        from core.itar import ItarOutboundBlocked
         try:
-            from core.itar import enforce_request_destination, ItarOutboundBlocked
-            enforce_request_destination(url)
-        except ItarOutboundBlocked as exc:
-            log.warning("moonraker: ITAR blocked %s: %s", url, exc)
-            return None
-        try:
-            req = Request(url)
-            if self.api_key:
-                req.add_header("X-Api-Key", self.api_key)
-            # urlopen is core.webhook_utils.device_urlopen: policy-validated,
-            # pinned (no DNS rebinding), no redirects, no environment proxies.
-            with urlopen(req, timeout=timeout) as resp:  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- verified safe — destination policy checked and pinned per request
-                payload = resp.read(2 * 1024 * 1024 + 1)
-                if len(payload) > 2 * 1024 * 1024:
-                    raise ValueError("Moonraker response exceeds 2 MiB")
-                return json.loads(payload.decode())
-        except HTTPError as e:
-            log.warning(f"HTTP {e.code} from {url}")
-            return None
-        except URLError as e:
-            log.warning(f"Connection failed to {url}: {e.reason}")
-            return None
-        except Exception as e:
-            log.warning(f"Request failed: {url} - {e}")
-            return None
+            return self._read_json(path, timeout)
+        except (DeviceDestinationBlocked, ItarOutboundBlocked):
+            # Discovery distinguishes a policy refusal from an offline printer.
+            if path == "/server/webcams/list":
+                raise
+        except HTTPError as exc:
+            exc.close()
+        except Exception:
+            pass
+        log.warning("Moonraker request failed")
+        return None
+
+    def _read_json(self, path, timeout):
+        from core.itar import enforce_request_destination
+        url = self.base_url + path
+        enforce_request_destination(url)
+        req = Request(url)
+        if self.api_key:
+            req.add_header("X-Api-Key", self.api_key)
+        with urlopen(req, timeout=timeout) as resp:
+            payload = resp.read(2 * 1024 * 1024 + 1)
+            if len(payload) > 2 * 1024 * 1024:
+                raise ValueError("Moonraker response exceeds 2 MiB")
+            return json.loads(payload.decode())
 
     def _post(self, path: str, data: Dict = None, timeout: int = 10) -> Optional[Dict]:
         """POST request to Moonraker API."""

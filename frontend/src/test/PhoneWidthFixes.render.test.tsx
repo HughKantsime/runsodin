@@ -108,6 +108,24 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     }
   })
 
+  it('fits Find camera again at 375px', async () => {
+    vi.spyOn(apiModule, 'getPlugConfig').mockResolvedValue({ configured: false, type: null })
+    mount(<PrinterModal isOpen onClose={noop} onSubmit={noop}
+      printer={{ id: 7, name: 'Klipper', slot_count: 1, api_type: 'moonraker', api_host: 'printer.test' }} />)
+    const page = await browser.newPage({ viewport: { width: 375, height: 667 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${document.body.innerHTML}`)
+      const button = page.getByRole('button', { name: 'Find camera again' })
+      await button.scrollIntoViewIfNeeded()
+      expect(await button.isVisible()).toBe(true)
+      const box = (await button.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(0)
+      expect(box.x + box.width).toBeLessThanOrEqual(375)
+      expect(box.height).toBeGreaterThanOrEqual(44)
+    } finally { await page.close() }
+  })
+
   it.each(['classic', 'foundry'])('%s: job timing and printer bed-clear fields fit at 390px', async family => {
     const client = new QueryClient()
     client.setQueryData(['config'], { farm_timezone_effective: { zone: 'America/New_York' } })
