@@ -63,8 +63,10 @@ export default function SpoolGrid({ spools, printers, sortBy, groupByPrinter, gr
     return (
       <div className="relative min-w-0" draggable={Boolean(movable(spool))}
         onDragStart={e => { if (movable(spool)) e.dataTransfer.setData('application/x-odin-spool', String(spool.id)) }}>
-        <CheckTarget className="absolute top-3 left-3 z-10"><input type="checkbox" aria-label={`Select ${spool.filament_name || spool.qr_code || `spool ${spool.id}`}`} checked={selectedSpools.has(spool.id)} onChange={() => onToggleSelect(spool.id)} className="absolute top-3 left-3 z-10 rounded border-[var(--brand-card-border)]" /></CheckTarget>
-        <div className="pl-7">
+        {canDo('spools.edit') && (
+          <CheckTarget className="absolute top-3 left-3 z-10"><input type="checkbox" aria-label={`Select ${spool.filament_name || spool.qr_code || `spool ${spool.id}`}`} checked={selectedSpools.has(spool.id)} onChange={() => onToggleSelect(spool.id)} className="absolute top-3 left-3 z-10 rounded border-[var(--brand-card-border)]" /></CheckTarget>
+        )}
+        <div className={canDo('spools.edit') ? 'pl-7' : ''}>
           <SpoolCard spool={spool} onLoad={onLoad} onUnload={onUnload} onUse={onUse} onArchive={onArchive} onEdit={onEdit} onDry={onDry} onSetSealed={onSetSealed} printers={printers} customFieldDefs={customFieldDefs} />
           {movable(spool) && <label className="block text-sm mt-1">Move to…
             <select aria-label={`Move ${spool.qr_code || spool.id} to`} className="block max-w-full" value={spool.storage_location || ''}

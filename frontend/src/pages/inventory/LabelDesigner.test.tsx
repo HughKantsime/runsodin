@@ -74,6 +74,13 @@ it('creates a layout in millimetres, previews unsaved changes, updates and delet
   await waitFor(() => expect(remove).toHaveBeenCalledWith('7'))
 })
 
+it.each([true, false])('offers shared ownership according to can_share=%s', async canShare => {
+  catalogue.can_share = canShare
+  show(<LabelDesigner audience="one" orgId={1} spools={[]} />)
+  await screen.findByRole('option', { name: 'Small (built-in)' })
+  expect(!!screen.queryByRole('checkbox', { name: 'Share with all organizations' })).toBe(canShare)
+})
+
 it('shows a built-in preview and keeps its layout read-only', async () => {
   show(<LabelDesigner audience="one" spools={[{ id: 2 }]} />)
   await screen.findByRole('option', { name: 'Small (built-in)' })

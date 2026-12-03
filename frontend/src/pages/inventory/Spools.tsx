@@ -378,19 +378,17 @@ export default function Spools() {
             </div>
           </div>
 
-          {selectedSpools.size > 0 && (
+          {selectedSpools.size > 0 && canDo('spools.edit') && (
             <div className="flex flex-wrap items-center gap-3 mb-4 p-3 bg-[var(--brand-primary)]/10 border border-[var(--brand-primary)]/30 rounded-md">
               <span className="text-sm text-[var(--brand-text-secondary)]">{selectedSpools.size} selected</span>
               <Button variant="secondary" size="sm" onClick={() => setLabelSpools([...selectedSpools].sort((a, b) => a - b))}>Print labels</Button>
-              {canDo('spools.edit') && <>
-                <Button variant="warning" size="sm" disabled={bulkSpoolAction.isPending} onClick={() => bulkSpoolAction.mutate({ action: 'archive' })}>Archive</Button>
-                <Button variant="success" size="sm" disabled={bulkSpoolAction.isPending} onClick={() => bulkSpoolAction.mutate({ action: 'activate' })}>Activate</Button>
-                <Button variant="danger" size="sm" disabled={bulkSpoolAction.isPending} onClick={() => setConfirmAction({ title: 'Delete Spools', message: `Delete ${selectedSpools.size} selected spool(s)? This cannot be undone.`, onConfirm: () => { bulkSpoolAction.mutate({ action: 'delete' }); setConfirmAction(null) } })}>Delete</Button>
-              </>}
+              <Button variant="warning" size="sm" disabled={bulkSpoolAction.isPending} onClick={() => bulkSpoolAction.mutate({ action: 'archive' })}>Archive</Button>
+              <Button variant="success" size="sm" disabled={bulkSpoolAction.isPending} onClick={() => bulkSpoolAction.mutate({ action: 'activate' })}>Activate</Button>
+              <Button variant="danger" size="sm" disabled={bulkSpoolAction.isPending} onClick={() => setConfirmAction({ title: 'Delete Spools', message: `Delete ${selectedSpools.size} selected spool(s)? This cannot be undone.`, onConfirm: () => { bulkSpoolAction.mutate({ action: 'delete' }); setConfirmAction(null) } })}>Delete</Button>
               <Button variant="secondary" size="sm" onClick={() => setSelectedSpools(new Set())}>Clear</Button>
             </div>
           )}
-          {spools?.length > 0 && (
+          {canDo('spools.edit') && spools?.length > 0 && (
             <div className="flex items-center gap-2 mb-3">
               <label className="flex items-center gap-1.5 text-xs text-[var(--brand-text-muted)] cursor-pointer">
                 <input type="checkbox" checked={selectedSpools.size === spools.length && spools.length > 0} onChange={() => toggleSelectAllSpools(spools.map(s => s.id))} className="rounded border-[var(--brand-card-border)]" />

@@ -7,9 +7,9 @@ from sqlalchemy.orm import Session, joinedload
 
 from core.db import get_db
 from core.dependencies import log_audit
-from core.rbac import _get_org_filter, _is_platform_superadmin, require_action, require_org_write, require_role, should_filter_org
+from core.rbac import _get_org_filter, _is_platform_superadmin, check_org_write, require_action, require_org_write, require_role, should_filter_org
 from core.rbac_policy import action_roles
-from modules.inventory.custom_fields import can_write_definition, definitions_for_org, load_spool_definitions_index
+from modules.inventory.custom_fields import definitions_for_org, load_spool_definitions_index
 from modules.inventory.label_layout import BUILTIN, DesignInput, Layout, NewDesign, builtin_layout, field_names
 from modules.inventory.label_render import label_image, max_labels_per_request, png, render_pages
 from modules.inventory.models import LabelDesign, Spool
@@ -30,13 +30,7 @@ def _visible(db, model, user, org):
 
 def _describe(row, user):
     return {"id": str(row.id), "name": row.name, "org_id": row.org_id, "spec": row.spec,
-            "builtin": False, "editable": row.org_id is not None or can_write_definition(user, "spool", None)}
-
-
-def _require_write(user, org):
-    if org is None and user.get("role") != "admin":
-        raise HTTPException(403, "Only administrators can change shared label designs.")
-    require_org_write(user, org, "label design")
+            "builtin": False, "editable": check_org_write(user, row.org_id)}
 
 
 def _design(db, user, design_id, org, write=False):
@@ -52,7 +46,7 @@ def _design(db, user, design_id, org, write=False):
     if row is None:
         raise HTTPException(404, "Label design not found.")
     if write:
-        _require_write(user, row.org_id)
+        require_org_write(user, row.org_id, "label design")
     return row if write else _describe(row, user)
 
 
@@ -106,14 +100,14 @@ def designs(user: Reader, db: Database, org_id: int | None = None):
     return {
         "designs": catalogue,
         "fields": _fields(db, org), "shared_fields": _fields(db, None),
-        "can_share": can_edit and can_write_definition(user, "spool", None), "org_id": org,
+        "can_share": can_edit and check_org_write(user, None), "org_id": org,
     }
 
 
 @router.post("/designs", status_code=201)
 def create_design(data: NewDesign, user: Editor, db: Database):
     try:
-        _require_write(user, data.org_id)
+        require_org_write(user, data.org_id, "label design")
     except HTTPException as exc:
         # Creation checks a requested owner, not the existence of a saved design.
         if exc.status_code == 404:

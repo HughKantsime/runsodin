@@ -100,6 +100,7 @@ def test_org_isolation_and_permissions(inventory_client, review_db):
     assert api.put(path, json=update).json()["name"] == "Renamed"
     assert create(api, name="Renamed").status_code == 409
     assert create(api, org_id=None).status_code == 403
+    assert api.get(DESIGNS).json()["can_share"] is False
     assert create(api, org_id=2).status_code == 403
     assert review_db.execute(text("SELECT count(*) FROM label_designs")).scalar() == 1
     for role, org in (("operator", 2), ("admin", 2)):
@@ -111,6 +112,7 @@ def test_org_isolation_and_permissions(inventory_client, review_db):
     user(api, 2)
     assert create(api, name="Renamed", org_id=2).status_code == 201
     user(api, None, "admin")
+    assert api.get(DESIGNS).json()["can_share"] is True
     shared = create(api, org_id=None).json()["id"]
     assert create(api, org_id=None).status_code == 409
     for size in ("small", "medium", "large"):
@@ -118,13 +120,16 @@ def test_org_isolation_and_permissions(inventory_client, review_db):
         assert api.delete(f"{DESIGNS}/{size}").status_code == 403
         assert render(api, size).status_code == 200
     user(api, 2)
-    assert shared in {d["id"] for d in api.get(DESIGNS).json()["designs"]}
+    catalogue = api.get(DESIGNS).json()["designs"]
+    assert next(d for d in catalogue if d["id"] == shared)["editable"] is False
     for fmt in ("png", "pdf"):
         assert render(api, shared, "502", format=fmt).status_code == 200
         assert render(api, shared, "502,501", format=fmt, page=1).status_code == 404
     assert api.post(BASE + "/preview?spool_id=501", json=layout()).status_code == 404
-    assert api.put(f"{DESIGNS}/{shared}", json=update).status_code == 403
-    assert api.delete(f"{DESIGNS}/{shared}").status_code == 403
+    for org in (1, 2):
+        user(api, org)
+        assert api.put(f"{DESIGNS}/{shared}", json=update).status_code == 403
+        assert api.delete(f"{DESIGNS}/{shared}").status_code == 403
     user(api, 1, "viewer")
     catalogue = api.get(DESIGNS).json()["designs"]
     assert did in {d["id"] for d in catalogue} and not any(d["editable"] for d in catalogue)
@@ -138,6 +143,32 @@ def test_org_isolation_and_permissions(inventory_client, review_db):
     assert api.delete(f"{DESIGNS}/{shared}").status_code == 204
     assert api.delete(path).status_code == 204
     assert render(api, did).status_code == 404
+
+
+def test_shared_design_lifecycle_without_organizations(inventory_client, review_db):
+    api = inventory_client
+    review_db.execute(text("UPDATE groups SET is_org=FALSE"))
+    review_db.commit()
+    user(api, None)
+    saved = create(api, org_id=None)
+    assert saved.status_code == 201
+    design = saved.json()
+    assert design["org_id"] is None and design["editable"]
+    path = f"{DESIGNS}/{design['id']}"
+    catalogue = api.get(DESIGNS).json()
+    assert catalogue["can_share"] is True
+    assert next(d for d in catalogue["designs"] if d["id"] == design["id"])["editable"]
+    update = {"name": "New name", "spec": layout()}
+    user(api, None, "viewer")
+    catalogue = api.get(DESIGNS).json()
+    assert catalogue["can_share"] is False and not any(d["editable"] for d in catalogue["designs"])
+    assert create(api, org_id=None).status_code == 403
+    assert api.put(path, json=update).status_code == 403
+    assert api.delete(path).status_code == 403
+    user(api, None)
+    changed = api.put(path, json=update)
+    assert changed.status_code == 200 and changed.json()["name"] == "New name"
+    assert api.delete(path).status_code == 204
 
 
 def test_custom_fields_are_scoped_and_render_as_literals(inventory_client, review_db):

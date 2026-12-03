@@ -29,9 +29,6 @@ async function showInventory(role: string, sealed: boolean, orgWriteAllowed?: bo
       spool.sealed = options?.method === 'POST'
       return Response.json({ sealed: spool.sealed })
     }
-    if (url.startsWith('/api/spools/labels/designs')) return Response.json({
-      designs: [{ id: 'medium', name: 'Medium', builtin: true }], org_id: null,
-    })
     if (url.startsWith('/api/spools?')) return Response.json([spool])
     return Response.json([])
   })
@@ -108,13 +105,10 @@ it('offers the same sealed match on the spool card and in its details', async ()
   }))
 })
 
-it('a viewer can choose a design from Print labels', async () => {
+it('a viewer sees no spool selection controls or batch print action', async () => {
   await showInventory('viewer', false, false)
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Select Test PETG' }))
-  expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Print labels' }))
-  const dialog = within(await screen.findByRole('dialog', { name: 'Print Spool Labels' }))
-  expect(await dialog.findByRole('option', { name: 'Medium (built-in)' })).toBeInTheDocument()
-  expect(dialog.queryByRole('alert')).toBeNull()
+  expect(screen.queryByRole('checkbox', { name: 'Select Test PETG' })).toBeNull()
+  expect(screen.queryByRole('checkbox', { name: 'Select all' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Print labels' })).toBeNull()
   expect(screen.queryByRole('link', { name: 'Label designer' })).toBeNull()
 })
