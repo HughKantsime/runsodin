@@ -276,12 +276,14 @@ ALL_EVENT_CONSTANTS = {
 # Events published by the codebase (source -> event_type):
 #   notifications/job_events.py: JOB_STARTED, JOB_COMPLETED, JOB_FAILED, JOB_CANCELLED
 #   notifications/alert_dispatch.py: "notifications.alert_dispatched" (not in events.py — ad-hoc)
+#   core/inventory_events.py publish_changes: the six INVENTORY_CHANGES (F27 slice F1)
 PUBLISHED_EVENTS = {
     ev.JOB_STARTED,
     ev.JOB_COMPLETED,
     ev.JOB_FAILED,
     ev.JOB_CANCELLED,
     "notifications.alert_dispatched",
+    *ev.INVENTORY_CHANGES,
 }
 
 # Events subscribed to (from all register_subscribers calls):
@@ -290,7 +292,9 @@ PUBLISHED_EVENTS = {
 #   mqtt_republish: PRINTER_STATE_CHANGED, PRINTER_CONNECTED, PRINTER_DISCONNECTED,
 #                   JOB_STARTED, JOB_COMPLETED, JOB_FAILED, "notifications.alert_dispatched"
 #   archive: JOB_COMPLETED, JOB_FAILED, JOB_CANCELLED
+#   ws_hub subscribe_inventory: the six INVENTORY_CHANGES (web clients only; not MQTT, not webhooks)
 SUBSCRIBED_EVENTS = {
+    *ev.INVENTORY_CHANGES,
     ev.JOB_STARTED,
     ev.JOB_COMPLETED,
     ev.JOB_FAILED,
