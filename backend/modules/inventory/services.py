@@ -223,3 +223,8 @@ def spool_metric_lines(db, user, label):
             value = remaining if metric == "remaining" else initial
             lines.append(f'{family}{{{labels}}} {value if value is not None else "NaN"}')
     return lines
+
+
+def delete_org_label_designs(db, org_id: int):
+    from modules.inventory.models import LabelDesign
+    db.query(LabelDesign).filter(LabelDesign.org_id == org_id).delete(synchronize_session=False)

@@ -7,6 +7,8 @@ import { MemoryRouter } from 'react-router-dom'
 import { chromium, type Browser } from '@playwright/test'
 import postcss from 'postcss'
 import tailwind from '@tailwindcss/postcss'
+import LabelDesigner from '../pages/inventory/LabelDesigner'
+import { labelDesigns } from '../api/labelDesigns'
 import CataloguePicker from '../components/inventory/CataloguePicker'
 import FilamentCatalogueSettings from '../components/admin/FilamentCatalogueSettings'
 import CustomFieldsSettings from '../components/admin/CustomFieldsSettings'
@@ -57,6 +59,31 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it('fits the label designer, preview and exact inputs at phone width with drag handles hidden', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+    client.setQueryData(['label-designs', 'phone'], { designs: [], fields: [], shared_fields: [], org_id: 1, can_share: false })
+    vi.spyOn(labelDesigns, 'preview').mockResolvedValue(new Blob())
+    const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+    vi.stubGlobal('URL', class extends URL { static createObjectURL() { return pixel }; static revokeObjectURL() {} })
+    const view = mount(<LabelDesigner audience="phone" spools={[{ id: 5, qr_code: 'SPL-5' }]} />, client)
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Add text' }))
+      await screen.findByAltText('Printed label preview')
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${view.container.innerHTML}`)
+      for (const label of ['Design', 'Element', 'Left (mm)', 'Height (mm)']) {
+        expect(await page.getByLabel(label, { exact: true }).isVisible()).toBe(true)
+      }
+      expect(await page.getByAltText('Printed label preview').isVisible()).toBe(true)
+      expect(await page.getByRole('button', { name: 'Move element 1', includeHidden: true }).isVisible()).toBe(false)
+      expect(await page.getByRole('button', { name: 'Resize element 1', includeHidden: true }).isVisible()).toBe(false)
+      await page.getByLabel('Left (mm)').fill('2.5')
+      expect(await page.getByLabel('Left (mm)').inputValue()).toBe('2.5')
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    } finally { view.unmount(); vi.unstubAllGlobals(); await page.close() }
+  })
 
   it('keeps the spool filters, location columns and move menu within a 390px phone screen', async () => {
     const location = 'Long storage location '.repeat(4).trim()

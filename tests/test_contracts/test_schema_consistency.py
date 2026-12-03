@@ -230,7 +230,7 @@ class TestORMTablesRegistered:
         # jobs
         "jobs", "scheduler_runs", "print_presets",
         # inventory
-        "filament_library", "spools", "spool_usage", "drying_logs", "custom_field_definitions", "spool_tags",
+        "filament_library", "spools", "spool_usage", "drying_logs", "custom_field_definitions", "spool_tags", "label_designs",
         "consumables", "product_consumables", "consumable_usage",
         # models_library
         "models",

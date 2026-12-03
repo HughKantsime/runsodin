@@ -363,7 +363,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 
 ### 6.2 QR Label System
 - Unique QR code per spool
-- Print individual labels or batch labels
+- Print individual labels or batch labels using built-in sizes or saved designs with text, QR codes, color swatches and lines.
 - Scan via camera (HTTPS required), USB barcode scanner, or manual entry
 - Scanning opens dialog to associate spool with printer + AMS slot
 

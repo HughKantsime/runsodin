@@ -1,7 +1,9 @@
+import LabelDesigner from './LabelDesigner'
+import PrintLabelSheets from '../../components/inventory/PrintLabelSheets'
 import PageState from '../../components/ui/PageState'
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { useNewItemShortcut } from '../../hooks/useNewItemShortcut'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, Package, Beaker, AlertTriangle, Download, Tag } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -54,7 +56,8 @@ export default function Spools() {
   const [usingSpool, setUsingSpool] = useState(null)
   const [editingSpool, setEditingSpool] = useState(null)
   const [dryingSpool, setDryingSpool] = useState(null)
-  const filter = searchParams.get('status') || 'active'
+  const highlighted = searchParams.get('highlight')
+  const filter = searchParams.get('status') || (highlighted ? 'all' : 'active')
   const sortBy = searchParams.get('sort') || 'printer'
   const group = searchParams.get('group') || (sortBy === 'printer' ? 'printer' : 'none')
   const board = searchParams.get('view') === 'locations'
@@ -122,7 +125,8 @@ export default function Spools() {
     queryFn: filamentApi.list
   })
 
-  const spools = remote ? listed : listed && matchingSpools(listed, filters, filaments || [])
+  const matches = remote ? listed : listed && matchingSpools(listed, filters, filaments || [])
+  const spools = highlighted ? matches?.filter(s => String(s.id) === highlighted) : matches
 
   const { data: printers } = useQuery({
     queryKey: ['printers'],
@@ -251,24 +255,22 @@ export default function Spools() {
   const lowSpools = activeSpools.filter(s => s.is_low_stock === true || s.percent_remaining < 20)
   const loadedSpools = activeSpools.filter(s => s.location_printer_id)
 
+  if (searchParams.get('view') === 'label-designer' && canDo('spools.edit')) {
+    return <LabelDesigner key={createOwner} audience={createOwner} spools={allSpools || []} />
+  }
+
   return (
     <RfidMatches orgId={org.orgId}><div className="p-4 md:p-6">
       {createPrincipal?.role === 'admin' && <InventoryConflicts key={createOwner} audience={createOwner} />}
       {labelSpools.length > 0 && (
         <Modal isOpen onClose={() => setLabelSpools([])} title="Print Spool Labels" size="md">
-          <p className="text-sm mb-4">Open each label sheet, then use your browser’s Print command. All {labelSpools.length} selected spools are included.</p>
-          <div className="flex flex-col gap-3">
-            {Array.from({ length: Math.ceil(labelSpools.length / 40) }, (_, index) => (
-              <a key={index} href={`/api/spools/labels/batch?spool_ids=${labelSpools.slice(index * 40, (index + 1) * 40).join(',')}&size=small`}
-                target="_blank" rel="noopener noreferrer" className="text-[var(--brand-primary)] underline">
-                Open label sheet {index + 1} ({Math.min(40, labelSpools.length - index * 40)} labels)
-              </a>
-            ))}
-          </div>
+          <PrintLabelSheets key={createOwner} ids={labelSpools} audience={createOwner} />
         </Modal>
       )}
       {/* Header */}
       <PageHeader icon={Package} title="Spools" subtitle="Track your filament inventory">
+        {canDo('spools.edit') && <Link className="underline" to="/spools?view=label-designer">Label designer</Link>}
+        {highlighted && <Link className="underline" to="/spools">Show all spools</Link>}
         <TabBar
           variant="segment"
           tabs={[

@@ -274,3 +274,20 @@ def _sync_spool_tags_org(mapper, connection, target):
             .where(SpoolTag.__table__.c.spool_id == target.id)
             .values(org_id=target.org_id)
         )
+
+
+class LabelDesign(Base):
+    __tablename__ = "label_designs"
+
+    id = Column(Integer, primary_key=True)
+    org_id = Column(Integer, nullable=True)
+    name = Column(String(60), nullable=False)
+    spec = Column(JSON, nullable=False)
+    created_at = Column(DateTime, nullable=False, server_default=func.now())
+    updated_at = Column(DateTime, nullable=False, server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        Index("uq_label_design_org_name", "org_id", "name", unique=True),
+        Index("uq_label_design_shared_name", "name", unique=True,
+              sqlite_where=text("org_id IS NULL"), postgresql_where=text("org_id IS NULL")),
+    )

@@ -289,3 +289,13 @@ it('uses a flat list for a non-printer sort until printer grouping is explicitly
   fireEvent.change(screen.getByLabelText('Group by'), { target: { value: 'printer' } })
   expect(groups()).toBeVisible()
 })
+
+it('opens the exact archived spool from its printed page code', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/spools?highlight=3']}>
+    <Spools />
+  </MemoryRouter></QueryClientProvider>)
+  expect(await screen.findByText('SPL-CERT0003')).toBeVisible()
+  expect(screen.queryByText('SPL-CERT0001')).toBeNull()
+  expect(screen.getByRole('link', { name: 'Show all spools' })).toHaveAttribute('href', '/spools')
+})

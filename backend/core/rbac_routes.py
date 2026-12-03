@@ -252,6 +252,11 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
         ("POST", "/api/spoolman/sync"),
         ("POST", "/api/spoolman/import/preview"),
         ("POST", "/api/spoolman/import"),
+        ("GET", "/api/spools/labels/designs"),
+        ("POST", "/api/spools/labels/designs"),
+        ("PUT", "/api/spools/labels/designs/{design_id}"),
+        ("DELETE", "/api/spools/labels/designs/{design_id}"),
+        ("POST", "/api/spools/labels/preview"),
         ("POST", "/api/custom-fields"),
         ("PUT", "/api/custom-fields/order"),
         ("PATCH", "/api/custom-fields/{field_id}"),
@@ -325,6 +330,7 @@ ACTION_FALLBACKS: dict[tuple[str, str], str] = {
 
 # Fixed-role reads with side effects, deliberately not delegable via the matrix.
 ROLE_ROUTES: dict[tuple[str, str], str] = {
+    ("GET", "/api/spools/labels/render"): "viewer",
     ("GET", "/api/spools/groups"): "viewer",
     ("GET", "/api/spools/locations"): "viewer",
     ("GET", "/api/inventory/search"): "viewer",
