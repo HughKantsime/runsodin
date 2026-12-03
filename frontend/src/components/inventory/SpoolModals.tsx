@@ -17,6 +17,8 @@ const HYGROSCOPIC_TYPES = new Set([
   'PETG', 'PETG_CF', 'PC', 'PC_ABS', 'PC_CF', 'TPU', 'PVA',
 ])
 
+const defaultWeights = { initial_weight_g: 1000, spool_weight_g: 250 }
+
 type CreateSpoolProps = { filaments: any[]; onClose: () => void; onCreate: (data: any, audience: string) => void; pending?: boolean }
 export function CreateSpoolModal(props: CreateSpoolProps) {
   const { data: principal } = useQuery<PurchasePrincipal | null>({ queryKey: ['auth', 'me'], enabled: false })
@@ -27,8 +29,7 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
   const queryClient = useQueryClient()
   const [form, setForm] = useState({
     filament_id: '',
-    initial_weight_g: 1000,
-    spool_weight_g: 250,
+    ...defaultWeights,
     vendor: '',
     price: '',
     storage_location: ''
@@ -61,8 +62,8 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
         <OpenCatalogueSearch onSelect={entry => {
           setAdded(entry)
           setForm(previous => ({ ...previous, filament_id: String(entry.id),
-            initial_weight_g: entry.net_weight_g ?? previous.initial_weight_g,
-            spool_weight_g: entry.empty_spool_weight_g ?? previous.spool_weight_g }))
+            initial_weight_g: entry.net_weight_g ?? defaultWeights.initial_weight_g,
+            spool_weight_g: entry.empty_spool_weight_g ?? defaultWeights.spool_weight_g }))
         }} />
         <CataloguePicker filaments={added && !hasAdded ? [...choices, added] : choices} value={form.filament_id} onChange={filament_id => setForm({ ...form, filament_id })} />
 

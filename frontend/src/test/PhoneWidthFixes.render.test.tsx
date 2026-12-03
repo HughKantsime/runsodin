@@ -103,7 +103,7 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     document.documentElement.dataset.themeFamily = family
     const client = new QueryClient({ defaultOptions: { queries: { enabled: false, staleTime: Infinity } } })
     client.setQueryData(['open-catalogue'], { loaded: true, entry_count: 4321, source: 'upload',
-      loaded_at: '2026-12-02T12:00:00Z', downloadAllowed: true })
+      loaded_at: '2026-12-02T12:00:00Z', download_allowed: true })
     vi.spyOn(openCatalogue, 'search').mockResolvedValue({ loaded: true, entries: [{ id: 'long',
       manufacturer: 'M'.repeat(100), name: 'N'.repeat(200), material: 'PLA', net_weight_g: 750, diameter_mm: 1.75 }] })
     vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 639px)' }))

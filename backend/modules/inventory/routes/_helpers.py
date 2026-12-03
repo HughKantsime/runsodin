@@ -210,17 +210,19 @@ MAX_COST_PER_GRAM = 100.0  # $/g; far above any real filament, rejects typos and
 
 
 class _FilamentRecordFields(PydanticBaseModel):
-    density_g_cm3: Optional[float] = Field(default=None, strict=True, ge=0.1, le=25, allow_inf_nan=False)
-    diameter_mm: Optional[float] = Field(default=None, strict=True, ge=0.5, le=5, allow_inf_nan=False)
-    net_weight_g: Optional[float] = Field(default=None, strict=True, ge=0, le=100000, allow_inf_nan=False)
-    empty_spool_weight_g: Optional[float] = Field(default=None, strict=True, ge=0, le=100000, allow_inf_nan=False)
-    nozzle_temp_min_c: Optional[int] = Field(default=None, strict=True, ge=0, le=600)
-    nozzle_temp_max_c: Optional[int] = Field(default=None, strict=True, ge=0, le=600)
-    bed_temp_min_c: Optional[int] = Field(default=None, strict=True, ge=0, le=600)
-    bed_temp_max_c: Optional[int] = Field(default=None, strict=True, ge=0, le=600)
-    chamber_temp_c: Optional[int] = Field(default=None, strict=True, ge=0, le=600)
-    drying_temp_c: Optional[int] = Field(default=None, strict=True, ge=0, le=600)
-    drying_hours: Optional[float] = Field(default=None, strict=True, ge=0, le=240, allow_inf_nan=False)
+    # Per-material rate ($/g); null = global default. Global across orgs: superadmin-only write.
+    cost_per_gram: Optional[float] = Field(default=None, ge=0, le=MAX_COST_PER_GRAM, allow_inf_nan=False)
+    density_g_cm3: Optional[float] = Field(default=None, ge=0.1, le=25, allow_inf_nan=False)
+    diameter_mm: Optional[float] = Field(default=None, ge=0.5, le=5, allow_inf_nan=False)
+    net_weight_g: Optional[float] = Field(default=None, ge=0, le=100000, allow_inf_nan=False)
+    empty_spool_weight_g: Optional[float] = Field(default=None, ge=0, le=100000, allow_inf_nan=False)
+    nozzle_temp_min_c: Optional[int] = Field(default=None, ge=0, le=600)
+    nozzle_temp_max_c: Optional[int] = Field(default=None, ge=0, le=600)
+    bed_temp_min_c: Optional[int] = Field(default=None, ge=0, le=600)
+    bed_temp_max_c: Optional[int] = Field(default=None, ge=0, le=600)
+    chamber_temp_c: Optional[int] = Field(default=None, ge=0, le=600)
+    drying_temp_c: Optional[int] = Field(default=None, ge=0, le=600)
+    drying_hours: Optional[float] = Field(default=None, ge=0, le=240, allow_inf_nan=False)
     article_number: Optional[str] = None
     finish: Optional[str] = None
     pattern: Optional[str] = None
@@ -232,7 +234,7 @@ class _FilamentRecordFields(PydanticBaseModel):
     @field_validator(
         "density_g_cm3", "diameter_mm", "net_weight_g", "empty_spool_weight_g",
         "nozzle_temp_min_c", "nozzle_temp_max_c", "bed_temp_min_c", "bed_temp_max_c",
-        "chamber_temp_c", "drying_temp_c", "drying_hours",
+        "chamber_temp_c", "drying_temp_c", "drying_hours", "cost_per_gram",
         mode="before",
     )
     @classmethod
@@ -270,8 +272,6 @@ class FilamentCreateRequest(_FilamentRecordFields):
     name: str
     material: str = "PLA"
     color_hex: Optional[str] = None
-    # Per-material rate ($/g); null = global default. Global across orgs: superadmin-only write.
-    cost_per_gram: Optional[float] = Field(default=None, strict=True, ge=0, le=MAX_COST_PER_GRAM, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def _validate_pairs(self):
@@ -286,7 +286,6 @@ class FilamentUpdateRequest(_FilamentRecordFields):
     name: Optional[str] = None
     material: Optional[str] = None
     color_hex: Optional[str] = None
-    cost_per_gram: Optional[float] = Field(default=None, strict=True, ge=0, le=MAX_COST_PER_GRAM, allow_inf_nan=False)  # null clears
 
     @model_validator(mode="after")
     def _validate_temp_pairs(self):

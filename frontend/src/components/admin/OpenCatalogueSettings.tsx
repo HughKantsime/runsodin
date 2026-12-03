@@ -9,7 +9,7 @@ export default function OpenCatalogueSettings() {
     mutationFn: (action: File | 'download' | 'remove') => {
       if (action === 'download') return openCatalogue.download()
       if (action === 'remove') return openCatalogue.remove()
-      if (action.size > 32 * 1024 * 1024) throw new Error('Choose a catalogue file of 32 MB or less.')
+      if (action.size > 16 * 1024 * 1024) throw new Error('Choose a catalogue file of 16 MB or less.')
       return openCatalogue.upload(action)
     },
     onSuccess: () => client.invalidateQueries({ queryKey: ['open-catalogue'] }),
@@ -18,9 +18,9 @@ export default function OpenCatalogueSettings() {
   return <section className="min-w-0 space-y-3 border-t border-[var(--brand-card-border)] pt-4">
     <h2 className="text-lg font-semibold">Open filament catalogue</h2>
     <p>SpoolmanDB, MIT licence</p>
-    {header && <p aria-live="polite">{header.loaded
+    {header && <p aria-live="polite">{header.loaded === true
       ? `${header.entry_count} ${header.entry_count === 1 ? 'entry' : 'entries'} · ${header.source === 'upload' ? 'Uploaded' : 'Downloaded'} ${new Date(header.loaded_at).toLocaleString()}`
-      : 'No catalogue loaded.'}</p>}
+      : header.corrupt ? 'The stored catalogue could not be read. Load it again.' : 'No catalogue loaded.'}</p>}
     <label className="block">Upload filaments.json
       <input type="file" accept=".json,application/json" disabled={change.isPending}
         className="block min-h-11 w-full min-w-0 file:min-h-11"
@@ -30,7 +30,7 @@ export default function OpenCatalogueSettings() {
           if (file) change.mutate(file)
         }} />
     </label>
-    {header?.downloadAllowed && <div>
+    {header?.download_allowed && <div>
       <Button className="min-h-11" disabled={change.isPending} onClick={() => change.mutate('download')}>Download from SpoolmanDB</Button>
       <p>Contacts donkie.github.io once. Nothing about your farm is sent.</p>
     </div>}

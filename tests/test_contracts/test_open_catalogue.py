@@ -70,11 +70,33 @@ def test_refused_files(raw):
 
 def test_parser_limits(monkeypatch):
     monkeypatch.setattr(cat, 'MAX_ENTRIES', 1)
-    with pytest.raises(ValueError, match='list'):
+    with pytest.raises(cat.TooLarge, match='16 MB'):
         cat.parse(encoded(BLUE, DUAL))
+    with pytest.raises(ValueError, match='list'):
+        cat.parse(b'[null,null]')
     monkeypatch.setattr(cat, 'MAX_BYTES', 10)
     with pytest.raises(cat.TooLarge):
         cat.parse(encoded(BLUE))
+
+
+@pytest.mark.parametrize('raw', [b'[{},{}]', b'[[[[[[]]]]]]'])
+def test_structural_caps_precede_json_decode(raw, monkeypatch):
+    monkeypatch.setattr(cat, 'MAX_ENTRIES', 1)
+    monkeypatch.setattr(json, 'loads', lambda *a, **kw: pytest.fail('decoded before checking cap'))
+    with pytest.raises(cat.TooLarge, match='16 MB'):
+        cat.parse(raw)
+
+
+def test_catalogue_byte_limit():
+    assert cat.MAX_BYTES == 16 * 1024 * 1024
+
+
+def test_multicolor_without_direction_retains_first_color():
+    entries, counts = cat.parse(encoded(dict(DUAL, multi_color_direction=None)))
+    assert entries[0]['color_hex'] == '00FF00'
+    assert entries[0]['multi_color_hexes'] is None
+    assert entries[0]['multi_color_direction'] is None
+    assert counts['invalid_value_count'] == 1
 
 
 def test_invalid_optional_fields_leave_other_values_available():
@@ -103,7 +125,7 @@ def test_load_permissions(inventory_client, role, org, monkeypatch):
     assert upload(inventory_client, encoded(BLUE)).status_code == 403
     assert inventory_client.post(ROOT + '/fetch').status_code == 403
     assert inventory_client.delete(ROOT).status_code == 403
-    assert inventory_client.get(ROOT).json() == {'loaded': False}
+    assert inventory_client.get(ROOT).json() == {'loaded': False, 'download_allowed': True}
     if role == 'viewer':
         assert inventory_client.get(ROOT + '/search').status_code == 403
         assert inventory_client.post(ROOT + '/add', json={'id': BLUE['id']}).status_code == 403
@@ -115,12 +137,12 @@ def test_status_search_reload_remove(inventory_client, monkeypatch):
     assert client.get(ROOT + '/search').json() == {'loaded': False, 'entries': []}
     raw = encoded(BLUE, OTHER, DUAL, dict(DUAL, diameter=2.85, id='wide'), dict(DUAL, diameter=1.75, id='thin'))
     header = upload(client, raw).json()
-    assert header == client.get(ROOT).json()
+    assert client.get(ROOT).json() == {**header, 'download_allowed': True}
     assert header['sha256'] == hashlib.sha256(raw).hexdigest() and header['source'] == 'upload'
     path = cat._path()
     assert path.stat().st_mode & 0o777 == 0o600
     assert upload(client, b'[]').status_code == 400
-    assert client.get(ROOT).json() == header
+    assert client.get(ROOT).json() == {**header, 'download_allowed': True}
     client.app.dependency_overrides[get_current_user] = lambda: dict(ADMIN, role='operator')
     # A second worker's first search opens the file once.
     monkeypatch.setattr(cat, '_cache_key', None)
@@ -149,6 +171,7 @@ def test_status_search_reload_remove(inventory_client, monkeypatch):
 def test_failed_publication_keeps_previous(review_db, monkeypatch):
     header = cat.load(review_db, encoded(BLUE), 'upload')
     def failed_commit():
+        assert cat.status() == header
         raise RuntimeError('unavailable')
     monkeypatch.setattr(review_db, 'commit', failed_commit)
     with pytest.raises(RuntimeError):
@@ -156,6 +179,92 @@ def test_failed_publication_keeps_previous(review_db, monkeypatch):
     review_db.rollback()
     assert cat.status() == header
     assert len(list(cat._path().parent.glob('open-filament-catalogue*'))) == 1
+
+
+def audit_actions(db):
+    return db.execute(text("SELECT action FROM audit_logs WHERE action LIKE 'filament.open_catalogue_%' ORDER BY id")).scalars().all()
+
+
+def test_replace_failure_records_both_audits_and_keeps_file(review_db, monkeypatch):
+    header = cat.load(review_db, encoded(BLUE), 'upload')
+    committed = []
+    event.listen(review_db, 'after_commit', lambda _: committed.append(True))
+
+    def fail_replace(*_):
+        assert committed == [True]
+        raise OSError('replace failed')
+
+    monkeypatch.setattr(cat.os, 'replace', fail_replace)
+    with pytest.raises(OSError, match='replace failed'):
+        cat.load(review_db, encoded(OTHER), 'fetch')
+    assert committed == [True, True]
+    assert audit_actions(review_db)[-2:] == ['filament.open_catalogue_loaded', 'filament.open_catalogue_load_failed']
+    assert cat.status() == header
+
+
+def test_remove_audits_before_unlink(inventory_client, review_db, monkeypatch):
+    as_admin(inventory_client)
+    upload(inventory_client, encoded(BLUE))
+    path = cat._path()
+    visible_at_commit = []
+    event.listen(review_db, 'after_commit', lambda _: visible_at_commit.append(path.exists()))
+    unlink = Path.unlink
+
+    def fail_unlink(target, **kwargs):
+        if target == path:
+            raise OSError('unlink failed')
+        return unlink(target, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, 'unlink', fail_unlink)
+        with pytest.raises(OSError, match='unlink failed'):
+            inventory_client.delete(ROOT)
+    assert path.exists() and visible_at_commit == [True, True]
+    assert audit_actions(review_db)[-2:] == ['filament.open_catalogue_removed', 'filament.open_catalogue_remove_failed']
+    assert inventory_client.delete(ROOT).status_code == 200
+    assert visible_at_commit == [True, True, True] and not path.exists()
+
+
+@pytest.mark.parametrize('damage', ['json', 'entries', 'header', 'header_type', 'row_key', 'row_type', 'extra_field'])
+def test_corrupt_file_is_unavailable_until_replaced(inventory_client, caplog, damage):
+    client = inventory_client
+    as_admin(client)
+    upload(client, encoded(BLUE))
+    path = cat._path()
+    stored = json.loads(path.read_bytes())
+    if damage == 'entries':
+        del stored['entries']
+    elif damage == 'header':
+        del stored['header']['source']
+    elif damage == 'header_type':
+        stored['header']['loaded'] = 1
+    elif damage == 'row_key':
+        del stored['entries'][0]['color_hex']
+    elif damage == 'row_type':
+        stored['entries'][0]['density_g_cm3'] = {'bad': 'private-catalogue-content'}
+    elif damage == 'extra_field':
+        stored['entries'][0]['is_custom'] = False
+    path.write_text('private-catalogue-content' if damage == 'json' else json.dumps(stored))
+    with caplog.at_level('WARNING', logger=cat.__name__):
+        assert client.get(ROOT).json() == {'loaded': False, 'corrupt': True, 'download_allowed': True}
+        assert client.get(ROOT + '/search').json() == {'loaded': False, 'entries': []}
+        assert client.post(ROOT + '/add', json={'id': BLUE['id']}).status_code == 404
+    warnings = [r for r in caplog.records if r.name == cat.__name__]
+    assert len(warnings) == 1 and 'private-catalogue-content' not in caplog.text
+    assert upload(client, encoded(OTHER)).status_code == 200
+    assert client.get(ROOT).json()['loaded'] is True
+    assert client.get(ROOT + '/search').json()['entries'][0]['id'] == OTHER['id']
+
+
+def test_static_routes_through_inventory_router(inventory_client):
+    client = inventory_client
+    as_admin(client)
+    assert upload(client, encoded(BLUE)).status_code == 200
+    assert client.get(ROOT).json()['entry_count'] == 1
+    assert client.get(ROOT + '/search').json()['entries'][0]['id'] == BLUE['id']
+    response = client.delete(ROOT)
+    assert response.status_code == 200 and response.json() == {'loaded': False}
+    assert client.get(ROOT).json()['loaded'] is False
 
 
 def test_add_preserves_edits(inventory_client, review_db):
@@ -185,7 +294,7 @@ def test_add_preserves_edits(inventory_client, review_db):
     assert add('missing').status_code == 404
     for invalid in (True, 1, 'x'*201):
         assert add(invalid).status_code == 422
-    for invalid in (True, '0.5'):
+    for invalid in (True, 'not a number'):
         assert client.patch('/api/filaments/' + str(row.id), json={'density_g_cm3': invalid}).status_code == 422
 
 
@@ -208,7 +317,9 @@ def test_itar_before_resolution(inventory_client, monkeypatch):
     refusal = inventory_client.post(ROOT + '/fetch')
     assert refusal.status_code == 403
     assert refusal.json()['detail'] == 'Not available in ITAR mode. Upload the file instead.'
-    assert inventory_client.get(ROOT).headers['X-Catalogue-Download-Allowed'] == 'false'
+    status = inventory_client.get(ROOT)
+    assert status.json() == {'loaded': False, 'download_allowed': False}
+    assert 'X-Catalogue-Download-Allowed' not in status.headers
     assert upload(inventory_client, encoded(BLUE)).status_code == 200
 
 
@@ -248,6 +359,39 @@ def test_fetch_and_upload_audit_counts(inventory_client, review_db, local_server
     details = review_db.execute(text("SELECT details FROM audit_logs WHERE action='filament.open_catalogue_loaded'")).scalars()
     assert [json.loads(d) if isinstance(d, str) else d for d in details] == [
         dict(entry_count=2, dropped_count=1, invalid_value_count=1)] * 2
+
+
+def test_download_total_deadline(local_server, monkeypatch):
+    _, replies = local_server
+    clock = 0
+    monkeypatch.setattr(cat, 'monotonic', lambda: clock, raising=False)
+
+    def drip():
+        nonlocal clock
+        for _ in range(13):
+            clock += 10
+            yield b' '
+        pytest.fail('kept reading beyond 120 seconds')
+
+    replies.append(('200 OK', [], drip()))
+    with pytest.raises(cat.DownloadError, match=r'^The download took too long\. Try again or upload the file\.$'):
+        cat.fetch()
+
+
+def test_download_deadline_includes_final_read(local_server, monkeypatch):
+    _, replies = local_server
+    clock = 0
+    monkeypatch.setattr(cat, 'monotonic', lambda: clock)
+
+    def delayed_end():
+        nonlocal clock
+        clock = 119
+        yield b'[]'
+        clock = 121
+
+    replies.append(('200 OK', [], delayed_end()))
+    with pytest.raises(cat.DownloadError, match='The download took too long'):
+        cat.fetch()
 
 
 def test_fetch_failures_do_not_publish(inventory_client, local_server, monkeypatch):

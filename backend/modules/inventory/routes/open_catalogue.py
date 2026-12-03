@@ -1,5 +1,5 @@
 """Administrator catalogue loads and local filament selection."""
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -57,14 +57,13 @@ def fetch(db: Session = Depends(get_db)):
 
 
 @router.get('', dependencies=[Depends(require_role('viewer', scope='read:spools'))])
-def status(response: Response):
-    response.headers['X-Catalogue-Download-Allowed'] = 'false' if is_itar_mode() else 'true'
-    return catalogue.status()
+def status():
+    return {**catalogue.status(), 'download_allowed': not is_itar_mode()}
 
 
 @router.delete('', dependencies=admin)
-def remove():
-    catalogue.remove()
+def remove(db: Session = Depends(get_db)):
+    catalogue.remove(db)
     return {'loaded': False}
 
 

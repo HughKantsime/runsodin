@@ -171,7 +171,7 @@ type CombinedFilament = Pick<Filament, 'brand' | 'name' | 'material' | 'color_he
   remaining_weight?: number
 }
 
-export type OpenCatalogueHeader = { loaded: false } | {
+export type OpenCatalogueHeader = { loaded: false; corrupt?: boolean } | {
   loaded: true; entry_count: number; dropped_count: number; invalid_value_count: number;
   loaded_at: string; source: 'upload' | 'fetch'; sha256: string
 }
@@ -182,13 +182,7 @@ export type OpenCatalogueEntry = {
 export type AddedCatalogueFilament = Pick<Filament, 'id' | 'name' | 'brand' | 'material' | 'net_weight_g' | 'empty_spool_weight_g'> & { existing: boolean }
 
 export const openCatalogue = {
-  status: async () => {
-    let downloadAllowed = false
-    const header = await fetchAPI<OpenCatalogueHeader>('/filaments/open-catalogue', {
-      onResponse: response => { downloadAllowed = response.headers.get('X-Catalogue-Download-Allowed') === 'true' },
-    })
-    return { ...header, downloadAllowed }
-  },
+  status: (): Promise<OpenCatalogueHeader & { download_allowed: boolean }> => fetchAPI('/filaments/open-catalogue'),
   search: (q: string): Promise<{ loaded: boolean; entries: OpenCatalogueEntry[] }> =>
     fetchAPI(`/filaments/open-catalogue/search?q=${encodeURIComponent(q)}`),
   add: (id: string): Promise<AddedCatalogueFilament> =>

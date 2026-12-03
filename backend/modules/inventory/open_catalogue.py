@@ -2,6 +2,7 @@
 import fcntl
 import hashlib
 import json
+import logging
 import os
 import re
 from contextlib import contextmanager
@@ -11,9 +12,13 @@ from itertools import islice
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Lock
+from time import monotonic
+from typing import Annotated, Literal
 
 import httpx
+from pydantic import ConfigDict, Field, TypeAdapter
 from sqlalchemy.exc import IntegrityError
+from typing_extensions import TypedDict
 
 from core.audit import log_audit
 from core.itar import is_itar_mode
@@ -25,9 +30,9 @@ from modules.inventory.filament_record import (
 from modules.inventory.models import FilamentLibrary
 
 URL = 'https://donkie.github.io/SpoolmanDB/filaments.json'
-MAX_BYTES = 32 * 1024 * 1024
+MAX_BYTES = 16 * 1024 * 1024
 MAX_ENTRIES = 200_000
-SIZE_MESSAGE = 'Choose a catalogue file of 32 MB or less.'
+SIZE_MESSAGE = 'Choose a catalogue file of 16 MB or less.'
 
 
 class TooLarge(ValueError):
@@ -121,10 +126,13 @@ def _reduce(row):
         entry[key] = optional(key, _boolean)
     colors = optional('color_hexes', _colors)
     direction = optional('multi_color_direction', clean_multi_color_direction)
+    color = optional('color_hex', _color)
+    if colors and (direction is None or color is None):
+        color = colors[0]
     if bool(colors) != bool(direction):
         ignored += 1
         colors = direction = None
-    entry.update(color_hex=optional('color_hex', _color) or (colors[0] if colors else None),
+    entry.update(color_hex=color,
                  multi_color_hexes=colors, multi_color_direction=direction)
     return entry, ignored
 
@@ -134,7 +142,7 @@ def _invalid_constant(_):
 
 
 def parse(raw):
-    if len(raw) > MAX_BYTES:
+    if len(raw) > MAX_BYTES or raw.count(b'{') > MAX_ENTRIES or raw.count(b'[') > 1 + 4 * MAX_ENTRIES:
         raise TooLarge(SIZE_MESSAGE)
     try:
         rows = json.loads(raw, object_pairs_hook=_unique_keys, parse_constant=_invalid_constant)
@@ -161,6 +169,12 @@ def parse(raw):
 def fetch():
     if is_itar_mode():
         raise PermissionError('Not available in ITAR mode. Upload the file instead.')
+    deadline = monotonic() + 120
+
+    def check_deadline():
+        if monotonic() >= deadline:
+            raise DownloadError('The download took too long. Try again or upload the file.')
+
     try:
         ips, port, host, scheme = _resolve_and_pin(URL)
         if scheme != 'https':
@@ -174,11 +188,14 @@ def fetch():
                 raise DownloadError('The download must be an uncompressed JSON file.')
             raw = bytearray()
             for chunk in response.iter_raw():
+                check_deadline()
                 if len(raw) + len(chunk) > MAX_BYTES:
                     raise TooLarge(SIZE_MESSAGE)
                 raw.extend(chunk)
+            check_deadline()
             return raw
     except httpx.TimeoutException:
+        check_deadline()
         raise DownloadError('The download timed out. Try again or upload the file.') from None
     except (httpx.HTTPError, WebhookSSRFError):
         raise DownloadError('Could not download the catalogue from its public address. Upload the file instead.') from None
@@ -209,22 +226,57 @@ def load(db, raw, source):
             json.dump({'header': header, 'entries': entries}, f, separators=(',', ':'), ensure_ascii=False)
             f.flush()
             os.fsync(f.fileno())
-        pending = Path(f.name)
-        previous = Path(staging) / 'previous'
-        if path.exists():
-            os.link(path, previous)
         log_audit(db, 'filament.open_catalogue_loaded', 'filament_library', None, counts)
-        db.flush()
-        os.replace(pending, path)
+        db.commit()
         try:
+            os.replace(f.name, path)
+        except OSError:
+            log_audit(db, 'filament.open_catalogue_load_failed', 'filament_library', None, counts)
             db.commit()
-        except Exception:
-            if previous.exists():
-                os.replace(previous, path)
-            else:
-                path.unlink()
             raise
     return header
+
+
+class _StoredHeader(TypedDict):
+    loaded: bool
+    loaded_at: str
+    source: Literal['upload', 'fetch']
+    sha256: Annotated[str, Field(pattern=r'^[a-f0-9]{64}$')]
+    entry_count: Annotated[int, Field(ge=1, le=MAX_ENTRIES)]
+    dropped_count: Annotated[int, Field(ge=0)]
+    invalid_value_count: Annotated[int, Field(ge=0)]
+
+
+class _StoredEntry(TypedDict):
+    id: str
+    manufacturer: str
+    name: str
+    material: str
+    density_g_cm3: float | None
+    diameter_mm: float | None
+    net_weight_g: float | None
+    empty_spool_weight_g: float | None
+    nozzle_temp_min_c: int | None
+    nozzle_temp_max_c: int | None
+    bed_temp_min_c: int | None
+    bed_temp_max_c: int | None
+    finish: str | None
+    pattern: str | None
+    glow: bool | None
+    translucent: bool | None
+    color_hex: str | None
+    multi_color_hexes: list[str] | None
+    multi_color_direction: Literal['coaxial', 'longitudinal'] | None
+
+
+class _StoredCatalogue(TypedDict):
+    __pydantic_config__ = ConfigDict(extra='forbid', allow_inf_nan=False)
+    header: _StoredHeader
+    entries: list[_StoredEntry]
+
+
+_stored_catalogue = TypeAdapter(_StoredCatalogue)
+_logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -249,14 +301,24 @@ def _index():
     with _cache_lock:
         try:
             if key(path.stat()) != _cache_key:
-                with path.open(encoding='utf-8') as f:
+                with path.open('rb') as f:
                     stamp = key(os.fstat(f.fileno()))
-                    data = json.load(f)
-                rows = sorted(data['entries'], key=lambda e: (
+                    try:
+                        data = _stored_catalogue.validate_json(f.read(), strict=True)
+                        rows = data['entries']
+                        by_id = {e['id']: e for e in rows}
+                        header = data['header']
+                        if not header['loaded'] or len(rows) != header['entry_count'] or len(by_id) != len(rows):
+                            raise ValueError('Invalid catalogue header')
+                    except ValueError:
+                        _logger.warning('The stored catalogue could not be read.')
+                        _cache_key, _cache = stamp, Index({'loaded': False, 'corrupt': True}, {}, [])
+                        return _cache
+                rows.sort(key=lambda e: (
                     e['manufacturer'].casefold(), e['name'].casefold(),
                     e['net_weight_g'] if e['net_weight_g'] is not None else float('inf'),
                     e['diameter_mm'] if e['diameter_mm'] is not None else float('inf'), e['id']))
-                _cache = Index(data['header'], {e['id']: e for e in rows}, [
+                _cache = Index(header, by_id, [
                     (' '.join(e[k] for k in ('manufacturer', 'name', 'material')).casefold(), e)
                     for e in rows])
                 _cache_key = stamp
@@ -269,10 +331,17 @@ def status():
     return _index().header
 
 
-def remove():
+def remove(db):
     path = _path()
     with _writer(path.parent):
-        path.unlink(missing_ok=True)
+        log_audit(db, 'filament.open_catalogue_removed', 'filament_library')
+        db.commit()
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            log_audit(db, 'filament.open_catalogue_remove_failed', 'filament_library')
+            db.commit()
+            raise
 
 
 def search(q, material, limit):
