@@ -2,6 +2,7 @@
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from tests.test_contracts.test_api_token_delegation_behavior import interactive_headers
 from sqlalchemy.orm import Session
 from tests.test_contracts.test_education_review_workflow import review_db
 
@@ -18,7 +19,7 @@ def branding_client(review_db):
         with Session(review_db.get_bind()) as session:yield session
     app.dependency_overrides[get_db]=db
     app.dependency_overrides[get_current_user]=lambda:{'id':3,'role':'admin','is_active':True,'group_id':None}
-    return TestClient(app)
+    return TestClient(app, headers=interactive_headers())
 
 
 def test_branding_public_defaults_and_admin_partial_update_persist(branding_client):

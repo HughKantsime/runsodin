@@ -5,6 +5,8 @@ Klipper profiles can be applied live; slicer profiles are stored and exported.
 """
 
 from modules.system import profile_history
+from core.multipart_bounds import BoundedUploadRoute
+from core.print_upload_limits import MAX_PROFILE_BYTES
 from core.rbac import should_filter_org
 
 # Domain: system
@@ -34,7 +36,8 @@ from core.dependencies import get_current_user, log_audit
 from core.rbac import require_action, require_role, get_org_scope, check_org_access, require_org_write
 
 log = logging.getLogger("odin.api")
-router = APIRouter()
+
+router = APIRouter(route_class=BoundedUploadRoute)
 
 VALID_SLICERS = {"klipper", "orca", "bambu_studio", "prusa", "generic"}
 VALID_CATEGORIES_SLICER = {"printer", "filament", "process"}
@@ -299,9 +302,8 @@ async def import_profile(
     current_user: dict = Depends(require_role("operator", scope="write:models")),
 ):
     """Import profile from file upload (.json, .ini, .cfg, .3mf)."""
-    MAX_SIZE = 50 * 1024 * 1024  # 50 MB
-    content_bytes = await file.read(MAX_SIZE + 1)
-    if len(content_bytes) > MAX_SIZE:
+    content_bytes = await file.read(MAX_PROFILE_BYTES + 1)
+    if len(content_bytes) > MAX_PROFILE_BYTES:
         raise HTTPException(status_code=413, detail="File exceeds 50 MB limit")
 
     filename = file.filename or ""
@@ -311,7 +313,7 @@ async def import_profile(
         if filename.lower().endswith(".3mf"):
             with zipfile.ZipFile(io.BytesIO(content_bytes)) as archive:
                 members = archive.infolist()
-                if len(members) > 128 or sum(member.file_size for member in members) > MAX_SIZE:
+                if len(members) > 128 or sum(member.file_size for member in members) > MAX_PROFILE_BYTES:
                     raise HTTPException(status_code=413, detail="Profile archive exceeds extraction limits")
                 for member in members:
                     extension = os.path.splitext(member.filename)[1].lower()

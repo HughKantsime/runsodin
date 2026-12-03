@@ -101,3 +101,13 @@ def test_grouped_admin_cannot_assign_or_mutate_foreign_accounts(reset_client,rev
     assert response.status_code==403
     unchanged=account_state(review_db)==before
     assert unchanged
+
+
+def test_import_rejects_csv_larger_than_file_limit_inside_framing_allowance(reset_client, review_db):
+    from core.print_upload_limits import MAX_USER_CSV_BYTES
+    client, _, _ = reset_client
+    before = account_state(review_db)
+    response = client.post('/users/import', headers=admin_headers(),
+                           files={'file': ('sample.csv', bytes(MAX_USER_CSV_BYTES + 1), 'text/csv')})
+    assert response.status_code == 413 and response.json()['detail'] == 'CSV file exceeds the 5 MiB limit.'
+    assert account_state(review_db) == before

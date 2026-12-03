@@ -1,5 +1,6 @@
 """O.D.I.N. — Models CRUD, Revisions, and Variants."""
 
+from core.multipart_bounds import BoundedUploadRoute
 from core.quota import charge_job_quota
 
 from core.rbac import should_filter_org, require_action
@@ -35,7 +36,7 @@ from ._models_helpers import (  # noqa: F401
 
 log = logging.getLogger("odin.api")
 
-router = APIRouter(prefix="/models", tags=["Models"])
+router = APIRouter(route_class=BoundedUploadRoute, prefix="/models", tags=["Models"])
 
 
 # ──────────────────────────────────────────────

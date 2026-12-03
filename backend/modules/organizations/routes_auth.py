@@ -35,12 +35,13 @@ from modules.organizations.mfa_recovery import (
     MFA_ENCRYPTION_UNAVAILABLE, code_status, delete_codes, issue_codes, recovery_key,
 )
 from core.config import settings as _settings
+from core.multipart_bounds import BoundedUploadRoute
 from core.rate_limit import limiter
 from modules.organizations.education_access import capability_snapshot_id
 from modules.organizations.account_password import change_password
 
 log = logging.getLogger("odin.api")
-router = APIRouter()
+router = APIRouter(route_class=BoundedUploadRoute)
 
 
 # ============== Session helpers ==============

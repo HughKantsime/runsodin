@@ -5,12 +5,13 @@ import io
 import os
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
-from starlette.formparsers import MultiPartException, MultiPartParser
+from starlette.formparsers import MultiPartException
 
+from core.multipart_bounds import BoundedMultiPartParser, BoundedUploadRoute, MultipartBudget, MultipartHeadersTooLarge
 from core.print_upload_limits import size_refusal
 from core.db import get_db
 from core.errors import ErrorCode, OdinError
@@ -28,7 +29,7 @@ from modules.organizations.education_submission_service import (
 )
 
 
-router = APIRouter(prefix="/education/submissions", tags=["Education"])
+router = APIRouter(prefix="/education/submissions", tags=["Education"], route_class=BoundedUploadRoute)
 
 
 class _ReservedUploadFile(UploadFile):
@@ -66,7 +67,7 @@ class _ReservedUploadFile(UploadFile):
             os.fsync(self.file.fileno())
 
 
-class _DurableMultipartParser(MultiPartParser):
+class _DurableMultipartParser(BoundedMultiPartParser):
     """Admit before file bytes, then stream directly into reserved ODIN storage."""
 
     def __init__(self, *args, db, principal, storage_root=UPLOAD_ROOT, **kwargs):
@@ -145,22 +146,14 @@ async def create_education_submission(
     db: Session = Depends(get_db),
 ):
     """Stream one sliced 3MF into a durable, reviewable Education submission."""
-    from core.print_upload_limits import (
-        InvalidContentLengthError,
-        UploadContentLengthExceeded,
-        check_upload_content_length,
-    )
     try:
-        check_upload_content_length(
-            request.headers.get("content-length"), max_upload_bytes=MAX_UPLOAD_BYTES
-        )
-    except UploadContentLengthExceeded as exc:
-        raise OdinError(ErrorCode.quota_exceeded, str(exc), status=413) from None
-    except InvalidContentLengthError as exc:
-        raise OdinError(ErrorCode.validation_failed, str(exc), status=400) from None
+        budget = MultipartBudget(request, MAX_UPLOAD_BYTES, None)
+    except HTTPException as exc:
+        code = ErrorCode.quota_exceeded if exc.status_code == 413 else ErrorCode.validation_failed
+        raise OdinError(code, exc.detail, status=exc.status_code) from None
     parser = _DurableMultipartParser(
         request.headers,
-        request.stream(),
+        budget.stream(request),
         db=db,
         principal=principal,
         max_files=1,
@@ -170,6 +163,12 @@ async def create_education_submission(
     try:
         try:
             await parser.parse()
+        except MultipartHeadersTooLarge:
+            raise OdinError(ErrorCode.validation_failed, "The upload could not be read.", status=400) from None
+        except HTTPException as exc:
+            if exc.status_code == 413:
+                raise OdinError(ErrorCode.quota_exceeded, exc.detail, status=413) from None
+            raise
         except MultiPartException as exc:
             raise OdinError(ErrorCode.validation_failed, str(exc), status=400) from exc
         upload = parser.upload
@@ -193,7 +192,6 @@ async def create_education_submission(
         # Validation and the isolated 3MF analysis block for up to the analysis deadline:
         # admit on the loop (429 at once when the install is busy), then run the whole
         # finalize on the dedicated 3MF executor, never on the event loop.
-        from fastapi import HTTPException
         from modules.models_library.threemf_parser import ThreeMFBusy, reserve_3mf_analysis, run_on_3mf_executor
         try:
             ticket = reserve_3mf_analysis()

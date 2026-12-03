@@ -5,21 +5,20 @@ Kept apart so models_crud.py stays under the route-file size limit. The revision
 transaction and audit helpers stay in models_crud.py (test_audit_atomicity inspects them there).
 """
 
-import os
 import re
 import uuid
-from pathlib import Path
 
 from fastapi import HTTPException
 from sqlalchemy import text
 
 from core.models import SystemConfig
 from core.rbac import require_org_write
+from core.storage_space import revision_storage_root
 from modules.models_library.models import Model
 
 
 def _revision_directory(model_id):
-    root = Path(os.environ.get("MODEL_REVISION_STORAGE_ROOT") or "/data/model_revisions")
+    root = revision_storage_root()
     if not root.is_absolute():
         raise HTTPException(status_code=400, detail="Revision storage root must be an absolute path")
     root = root.resolve()

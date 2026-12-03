@@ -5,6 +5,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+from core.multipart_bounds import BoundedUploadRoute
 from core.controlled_csrf import require_controlled_ack
 from core.rbac import require_action
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status, Request
@@ -34,7 +35,7 @@ from modules.system.postgres_backup_service import (
     stage_postgres_restore,
 )
 
-router = APIRouter()
+router = APIRouter(route_class=BoundedUploadRoute)
 
 
 def _sqlite_paths():

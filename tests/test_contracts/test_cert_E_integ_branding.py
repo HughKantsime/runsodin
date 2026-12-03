@@ -42,7 +42,9 @@ def brand_app(api_client, tmp_path, monkeypatch):  # noqa: F811
     from core.dependencies import get_current_user
     from modules.orders import invoice_generator
     from modules.system import routes_settings
+    from tests.test_contracts.test_api_token_delegation_behavior import interactive_headers
     client, identity = api_client
+    client.headers.update(interactive_headers())
     store = tmp_path / "branding"
     store.mkdir()
     monkeypatch.setenv("ODIN_BRANDING_DIRECTORY", str(store))

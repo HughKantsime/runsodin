@@ -20,6 +20,7 @@ import numpy as np
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from tests.test_contracts.test_api_token_delegation_behavior import interactive_headers
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -356,7 +357,7 @@ def test_http_upload_list_activate_real_onnx_model(review_db, tmp_path, monkeypa
         with Session(review_db.get_bind()) as session:
             yield session
     app.dependency_overrides[get_db] = db
-    client = TestClient(app)
+    client = TestClient(app, headers=interactive_headers())
     with model.open('rb') as handle:
         uploaded = client.post('/api/vision/models', params={'name': 'Cert detachment', 'detection_type': 'detachment', 'version': 'c1', 'input_size': 416},
                                files={'file': ('cert.onnx', handle, 'application/octet-stream')})

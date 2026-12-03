@@ -633,3 +633,54 @@ def test_uploaded_job_pins_exact_file_and_hash(submission_db,monkeypatch):
         'JOIN print_files pf ON pf.id=s.print_file_id WHERE j.id=:job'),{'job':result['job_id']}).mappings().one()
     assert row['print_file_id']==row['actual_file_id']
     assert row['payload_sha256']==hashlib.sha256(payload).hexdigest()
+
+
+@pytest.mark.parametrize("refusal", ["declared", "missing-length", "short-length", "part-header", "header-count"])
+def test_multipart_refusal_releases_staged_bytes(submission_db, monkeypatch, refusal):
+    from functools import partial
+    from starlette.requests import Request
+    from core import multipart_bounds
+    from core.errors import OdinError
+    from core.print_upload_limits import MULTIPART_FRAMING_BYTES
+    from modules.organizations import routes_education_submissions as routes
+
+    db, root = submission_db
+    _ample_disk(monkeypatch)
+    monkeypatch.setattr(routes, "_DurableMultipartParser", partial(routes._DurableMultipartParser, storage_root=root))
+    monkeypatch.setattr(routes, "MAX_UPLOAD_BYTES", 128)
+    monkeypatch.setattr(multipart_bounds, "MULTIPART_FRAMING_BYTES", 512)
+    token = str(uuid.uuid4())
+    prefix = (
+        f'--b\r\nContent-Disposition: form-data; name="cost_center_id"\r\n\r\n7\r\n'
+        f'--b\r\nContent-Disposition: form-data; name="submission_token"\r\n\r\n{token}\r\n'
+        '--b\r\nContent-Disposition: form-data; name="file"; filename="class.3mf"\r\n\r\nx'
+    ).encode()
+    headers = [(b"content-type", b"multipart/form-data; boundary=b")]
+    if refusal == "declared":
+        headers.append((b"content-length", str(MULTIPART_FRAMING_BYTES + 129).encode()))
+    if refusal == "short-length":
+        headers.append((b"content-length", b"1"))
+    if refusal == "header-count":
+        last = b"\r\n--b\r\n" + b"X: v\r\n" * 9 + b"\r\n"
+    elif refusal == "part-header":
+        monkeypatch.setattr(multipart_bounds, "MULTIPART_FRAMING_BYTES", MULTIPART_FRAMING_BYTES)
+        last = b'\r\n--b\r\nX-Note: ' + bytes(9 * 1024)
+    else:
+        last = bytes(640)
+    chunks = iter([prefix, last])
+    async def receive():
+        assert refusal != "declared", "Read body despite oversized Content-Length"
+        return {"type": "http.request", "body": next(chunks), "more_body": True}
+
+    request = Request({"type": "http", "headers": headers}, receive)
+    with pytest.raises(OdinError) as error:
+        asyncio.run(routes.create_education_submission(request, _principal(), db))
+    assert error.value.status == (400 if refusal in ("part-header", "header-count") else 413)
+    if refusal in ("part-header", "header-count"):
+        assert error.value.detail == "The upload could not be read."
+    assert not any(p.is_file() for p in root.rglob("*"))
+    assert db.execute(text("SELECT count(*) FROM education_submissions")).scalar_one() == 0
+    state = db.execute(text("SELECT state FROM education_upload_operations WHERE operation_id=:id"),
+                       {"id": token}).scalar_one_or_none()
+    assert state == (None if refusal == "declared" else "aborted")
+    assert db.execute(text("SELECT COALESCE(SUM(reserved_bytes),0) FROM education_storage_accounts")).scalar_one() == 0
