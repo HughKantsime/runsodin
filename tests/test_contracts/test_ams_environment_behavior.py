@@ -124,7 +124,7 @@ def test_missing_spool_rejected_before_ams_command(ams_client, review_db):
 @pytest.fixture
 def own_ams_operator(ams_client, review_db):
     client, issue, calls = ams_client
-    review_db.execute(text('UPDATE printers SET org_id=1 WHERE id=199'))
+    review_db.execute(text("UPDATE printers SET org_id=1, gcode_state='IDLE', last_seen=CURRENT_TIMESTAMP WHERE id=199"))
     review_db.execute(text("UPDATE users SET role='operator' WHERE id=3"))
     review_db.execute(text("INSERT INTO filament_library(id,brand,name,material) VALUES(199,'Synthetic','AMS acceptance','PLA')"))
     review_db.execute(text("INSERT INTO spools(id,filament_id,status,org_id,remaining_weight_g) VALUES(199,199,'active',1,500)"))
@@ -178,11 +178,38 @@ def test_ams_humidity_units_are_explicit_not_guessed_from_numbers(ams_client, re
     assert response.json()['units']['0'][0]['humidity'] == 3
 
 
-def test_owned_rfid_refresh_reports_only_confirmed_command_result(own_ams_operator):
+def test_owned_rfid_refresh_reports_only_confirmed_command_result(own_ams_operator, review_db):
     client, headers, calls = own_ams_operator
     response = client.post('/printers/199/ams/refresh', headers=headers)
     assert response.status_code == 200 and response.json()['success'] is True
     assert calls == [('refresh_ams_rfid',)]
+    import json
+    details = review_db.execute(text("SELECT details FROM audit_logs WHERE action='printer.ams_reread_requested' AND entity_id=199")).scalar_one()
+    assert json.loads(details)['actor_token_id'] == review_db.execute(text("SELECT id FROM api_tokens WHERE user_id=3")).scalar_one()
+
+
+def test_printing_education_job_refuses_refresh_without_job_details(own_ams_operator, review_db):
+    client, headers, calls = own_ams_operator
+    review_db.execute(text(
+        "UPDATE jobs SET printer_id=199, status='printing' "
+        "WHERE id=(SELECT job_id FROM education_submissions WHERE id=14)"
+    ))
+    review_db.commit()
+
+    response = client.post('/printers/199/ams/refresh', headers=headers)
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Wait until the print has finished."}
+    assert calls == []
+
+
+def test_read_only_token_cannot_request_or_audit_refresh(ams_client, review_db):
+    client, issue, calls = ams_client
+    review_db.execute(text("UPDATE users SET role='operator' WHERE id=3"))
+    review_db.execute(text("UPDATE printers SET org_id=1 WHERE id=199"))
+    review_db.commit()
+    response = client.post('/printers/199/ams/refresh', headers=issue(['read:printers']))
+    assert response.status_code == 403 and calls == []
+    assert review_db.execute(text("SELECT count(*) FROM audit_logs WHERE action LIKE 'printer.ams_reread%'")).scalar_one() == 0
 
 
 def test_failed_rfid_refresh_is_service_unavailable(own_ams_operator, monkeypatch):

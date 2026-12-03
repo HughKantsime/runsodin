@@ -41,11 +41,16 @@ CONTROL_CASES = [
 
 @pytest.mark.parametrize("role", ["operator", "admin"])
 @pytest.mark.parametrize("endpoint,body,wire", CONTROL_CASES)
-def test_operator_and_admin_controls_reach_bambu_mqtt_wire(cert_app, broker_socket, role, endpoint, body, wire):
+def test_operator_and_admin_controls_reach_bambu_mqtt_wire(cert_app, broker_socket, review_db, role, endpoint, body, wire):
+    if endpoint == "ams/refresh":
+        review_db.execute(text("UPDATE printers SET gcode_state='IDLE', last_seen=CURRENT_TIMESTAMP WHERE id=301"))
+        review_db.commit()
     response = cert_app.post(f"/printers/301/{endpoint}", headers=cert_app.roles[role], json=body)
     assert response.status_code == 200, response.text
     assert response.json()["success"] is True
     assert commands() == [(REQUEST_TOPIC, wire)]
+    if endpoint == "ams/refresh":
+        assert refresh_audit(review_db) == [("printer.ams_reread_requested", {"actor_token_id": None})]
     sock = broker_socket.instances[0]
     # Connection contract: printer LAN broker, MQTT over TLS 8883, MQTT v3.1.1,
     # username bblp + access code decrypted from the Fernet-encrypted credential.
@@ -76,11 +81,65 @@ def test_pause_resume_stop_persist_state_after_wire_ack(cert_app, broker_socket,
 
 @pytest.mark.parametrize("endpoint,body", [(c[0], c[1]) for c in CONTROL_CASES])
 def test_broker_refusal_returns_503_without_state_change(cert_app, broker_socket, review_db, endpoint, body):
+    initial_state = "IDLE" if endpoint == "ams/refresh" else "RUNNING"
+    review_db.execute(text("UPDATE printers SET gcode_state=:state, last_seen=CURRENT_TIMESTAMP WHERE id=301"), {"state": initial_state})
+    review_db.commit()
     broker_socket.refuse = True
     response = cert_app.post(f"/printers/301/{endpoint}", headers=cert_app.roles["operator"], json=body)
     assert response.status_code == 503
     assert commands() == []
-    assert gcode_state(review_db) == "RUNNING"
+    assert gcode_state(review_db) == initial_state
+    if endpoint == "ams/refresh":
+        assert refresh_audit(review_db) == [("printer.ams_reread_failed", {"actor_token_id": None})]
+
+
+def refresh_audit(db):
+    rows = db.execute(text("SELECT action, details FROM audit_logs WHERE entity_type='printer' "
+                           "AND entity_id=301 AND action LIKE 'printer.ams_reread_%'"))
+    return [(action, json.loads(details)) for action, details in rows]
+
+
+PRINT_ACTIVE = "Wait until the print has finished."
+IDLE_UNKNOWN = "ODIN cannot confirm this printer is idle. Try again when it is connected."
+
+
+@pytest.mark.parametrize("state,heartbeat,job_status,reason", [
+    *[(state, "fresh", None, PRINT_ACTIVE) for state in ("RUNNING", "PRINTING", "PAUSE", "PAUSED")],
+    *[(state, "fresh", None, IDLE_UNKNOWN) for state in ("PREPARE", "SLICING", "UNKNOWN", "", None)],
+    ("IDLE", "stale", None, IDLE_UNKNOWN),
+    ("IDLE", "missing", None, IDLE_UNKNOWN),
+    ("IDLE", "future", None, IDLE_UNKNOWN),
+    ("IDLE", "fresh", "printing", PRINT_ACTIVE),
+    ("IDLE", "fresh", "paused", PRINT_ACTIVE),
+])
+def test_ams_refresh_requires_confirmed_idle(cert_app, broker_socket, review_db, state, heartbeat, job_status, reason):
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    seen = {"fresh": now, "stale": now - timedelta(seconds=90), "future": now + timedelta(minutes=5), "missing": None}
+    review_db.execute(text("UPDATE printers SET gcode_state=:state, last_seen=:seen WHERE id=301"),
+                      {"state": state, "seen": seen[heartbeat]})
+    if job_status:
+        review_db.execute(text("INSERT INTO jobs(item_name, printer_id, status) VALUES ('AMS guard', 301, :status)"),
+                          {"status": job_status})
+    review_db.commit()
+    response = cert_app.post("/printers/301/ams/refresh", headers=cert_app.roles["operator"])
+    assert response.status_code == 409
+    assert response.json()["detail"] == reason
+    assert broker_socket.instances == []
+    assert refresh_audit(review_db) == [("printer.ams_reread_refused", {"actor_token_id": None, "reason": reason})]
+
+
+@pytest.mark.parametrize("state", ["IDLE", "FINISH", "FINISHED", "STANDBY", "COMPLETE"])
+def test_ams_refresh_accepts_fresh_idle_states(cert_app, broker_socket, review_db, state):
+    review_db.execute(text("UPDATE printers SET gcode_state=:state, last_seen=CURRENT_TIMESTAMP WHERE id=301"),
+                      {"state": state})
+    review_db.execute(text("INSERT INTO jobs(item_name, printer_id, status) VALUES "
+                           "('Finished here', 301, 'completed'), ('Printing elsewhere', 302, 'printing')"))
+    review_db.commit()
+    response = cert_app.post("/printers/301/ams/refresh", headers=cert_app.roles["operator"])
+    assert response.status_code == 200
+    assert len(commands()) == 1
+    assert refresh_audit(review_db) == [("printer.ams_reread_requested", {"actor_token_id": None})]
 
 
 @pytest.mark.parametrize("endpoint,body", [

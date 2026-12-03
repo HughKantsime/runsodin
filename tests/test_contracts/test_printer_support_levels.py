@@ -55,6 +55,21 @@ def test_h3c_public_claim_matches_support_and_controls():
         assert support_levels.control_proof(printer, action) == 'not_working'
 
 
+@pytest.mark.parametrize("api_type,model,rack,unproven,unavailable", [
+    ("bambu", "P1S", False, [], []),
+    ("moonraker", "Kobra S1", False, ["pause", "stop"], []),
+    ("bambu", "H3C", True, [], ["pause", "resume", "stop"]),
+    ("anycubic_lan", "Kobra S1", False, [], ["pause", "resume", "stop"]),
+    ("ultimaker", "S5", False, [], ["pause", "resume", "stop"]),
+])
+def test_print_control_capabilities_in_response(api_type, model, rack, unproven, unavailable):
+    from modules.printers.schemas import PrinterResponse
+    payload = PrinterResponse(id=9, name="Printer", created_at=None, updated_at="2026-01-01T00:00:00",
+                              api_type=api_type, model=model, unidentified_rack=rack).model_dump()
+    assert payload["unproven_controls"] == unproven
+    assert payload["unavailable_controls"] == unavailable
+
+
 def test_unknown_manual_and_case_handling():
     assert support_levels.support_level(None) is None and support_levels.support_level('  ') is None
     assert support_levels.support_level('Bambu') == 'supported'

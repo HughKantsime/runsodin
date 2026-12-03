@@ -5,7 +5,7 @@ import { printers, printJobs, alerts } from '../../api'
 import { fetchAPI } from '../../api/client'
 import { canAccessPage, getCurrentUser } from '../../permissions'
 export { needsYou, state, fleetCounts }
-import type { Printer, PrintJob, Job } from '../../types'
+import type { Printer, PrintJob, Job, Alert } from '../../types'
 
 export const number = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 export function utc(value: unknown): number {
@@ -20,6 +20,14 @@ export function useNow() {
 // needsYou, state and fleetCounts live in utils/fleetCounts (shared with the sidebar summary).
 export function activePrint(printer: Printer, prints: PrintJob[]) {
   return prints.filter(job => job.printer_id === printer.id && job.status === 'running').sort((a, b) => b.id - a.id)[0]
+}
+export function currentFaultAlert(alerts: Alert[], printerId: number, job?: PrintJob) {
+  // The printer payload has no timestamp for entering its current state.
+  const started = utc(job?.started_at)
+  if (!Number.isFinite(started)) return undefined
+  return alerts.filter(a => a.printer_id === printerId && !a.is_dismissed && ['print_paused', 'printer_error'].includes(a.alert_type)
+    && utc(a.created_at) >= started)
+    .sort((a, b) => utc(b.created_at) - utc(a.created_at) || b.id - a.id)[0]
 }
 export function nextJob(printer: Printer, queue: Job[]) {
   return queue.filter(job => (job.printer_id ?? job.pinned_printer_id) === printer.id && ['scheduled', 'pending'].includes(job.status))

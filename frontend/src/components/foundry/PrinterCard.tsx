@@ -1,8 +1,9 @@
+import FaultActions, { faultActionsOnline } from '../printers/FaultActions'
 import ActiveHms from '../printers/ActiveHms'
 import InstalledNozzles from '../printers/InstalledNozzles'
 import LivePrintValues, { showPrinterReadings } from '../printers/LivePrintValues'
 import { controlActivity } from '../../utils/printControl'
-import { PrintControls } from '../printers/PrintControls'
+import { PrintControls, usePrintControls } from '../printers/PrintControls'
 import PlateCleared from '../printers/PlateCleared'
 import { useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -15,7 +16,7 @@ import { PrinterStatusBadge } from '../ui/StatusBadge'
 import SlotTile, { slotLabel } from './SlotTile'
 import { displayName } from '../../utils/displayName'
 import { isActivePrintState, isDualNozzle, isH3C, isPrintingState } from '../../utils/shared'
-import { number, utc } from './data'
+import { needsYou, number, utc } from './data'
 
 export function PrintTelemetry({ job, now = Date.now(), printing = false }: { job?: PrintJob; now?: number; printing?: boolean }) {
   if (!job) return null
@@ -49,18 +50,22 @@ function feed(printer: Printer) {
   }
   return printer.api_type === 'anycubic_lan' && slots.length ? 'ACE' : ''
 }
-export default function PrinterCard({ printer, job, next, now, children, selection, statusDetail, slots, rackSlotsVisible = true, slotVariant = 'compact' }: { printer: Printer; job?: PrintJob; next?: Job; now?: number; children?: ReactNode; selection?: ReactNode; statusDetail?: ReactNode; slots?: ReactNode; rackSlotsVisible?: boolean; slotVariant?: 'full' | 'compact' }) {
+export default function PrinterCard({ printer, alertMessage, job, next, now, children, selection, statusDetail, slots, rackSlotsVisible = true, slotVariant = 'compact' }: { printer: Printer; alertMessage?: string | null; job?: PrintJob; next?: Job; now?: number; children?: ReactNode; selection?: ReactNode; statusDetail?: ReactNode; slots?: ReactNode; rackSlotsVisible?: boolean; slotVariant?: 'full' | 'compact' }) {
   const [filamentsOpen, setFilamentsOpen] = useState(false)
   const rack = isH3C(printer)
+  const hasFault = needsYou(printer)
+  const controls = usePrintControls()
   return <article className="f-card" aria-label={printer.nickname || printer.name}>
     <div className="f-row"><div className="f-printer-heading">{selection}<div><h2><Link to={`/printers/${printer.id}`}>{printer.nickname || printer.name}</Link></h2><p className="f-secondary">{[printer.model, feed(printer)].filter(Boolean).join(' · ')}</p></div></div><PrinterStatusBadge printer={printer} /></div>
     {statusDetail}
-    <ActiveHms printer={printer} noticesOnly={slotVariant === 'compact'} />
+    <ActiveHms printer={printer} noticesOnly={slotVariant === 'compact'} faultsShownWithActions={hasFault && faultActionsOnline(printer, controls?.printers)} />
     {job && <p className="f-job">{displayName(job)}</p>}
     {isActivePrintState(printer) && !job?.awaiting_confirmation && showPrinterReadings(printer, job)
       ? <LivePrintValues printer={printer} foundry />
       : <PrintTelemetry job={job} now={now} printing={isPrintingState(printer)} />}
-    {controlActivity(printer) && <PrintControls printerId={printer.id} inline />}
+    {hasFault
+      ? <FaultActions printer={printer} alertMessage={alertMessage} />
+      : controlActivity(printer) && <PrintControls printerId={printer.id} inline />}
     {job?.recording_note && <p>{job.recording_note}</p>}
     {next && <div className="f-next"><p>Next: {displayName(next)}</p>
       {next.hold && <p>Waiting on you · job held</p>}

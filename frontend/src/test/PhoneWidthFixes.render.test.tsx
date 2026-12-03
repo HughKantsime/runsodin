@@ -25,11 +25,14 @@ import { EditFilamentModal, EditSpoolModal } from '../components/inventory/Spool
 import FindByTagModal from '../components/inventory/FindByTagModal'
 import APITokenManager from '../components/auth/APITokenManager'
 import * as apiModule from '../api'
+import * as permissions from '../permissions'
 import { SpoolCustomFieldFilters, useSpoolCustomFilters } from '../components/inventory/CustomFieldsInputs'
 import { UseSpoolModal } from '../components/inventory/SpoolModals'
 import SpoolCard from '../components/inventory/SpoolCard'
 import SlotTile from '../components/foundry/SlotTile'
 import PrinterCard from '../components/foundry/PrinterCard'
+import ClassicPrinterCard from '../components/printers/PrinterCard'
+import { PrintControlsProvider } from '../components/printers/PrintControls'
 import PrintFailureControl from '../components/jobs/PrintFailureControl'
 import PrintLog from '../pages/analytics/PrintLog'
 import NotificationsTab from '../components/admin/NotificationsTab'
@@ -106,6 +109,40 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       vi.unstubAllGlobals()
       await page.close()
     }
+  })
+
+  it.each(['classic', 'fjord', 'foundry'])('%s: fault reason and print actions fit on phones', async family => {
+    document.documentElement.dataset.themeFamily = family
+    vi.spyOn(permissions, 'getCurrentUser').mockReturnValue({ role: 'operator', username: 'Operator' })
+    const printer = { id: 3, name: 'Printer', api_type: 'bambu', gcode_state: 'PAUSE', last_seen: new Date().toISOString(),
+      hms_errors: [{ code: '03003100_00010001', message: 'Check the nozzle fan. ' + 'A'.repeat(80) }],
+      filament_slots: [], tags: [] }
+    vi.spyOn(apiModule, 'fetchAPI').mockResolvedValue([printer])
+    const card = family === 'foundry' ? <PrinterCard printer={printer as any} />
+      : <ClassicPrinterCard printer={printer as any} allFilaments={[]} spools={[]} onDelete={noop}
+          onToggleActive={noop} onUpdateSlot={noop} onEdit={noop} onSyncAms={async () => {}} />
+    const view = mount(<PrintControlsProvider>{card}</PrintControlsProvider>)
+    await screen.findByRole('button', { name: 'Resume' })
+    const page = await browser.newPage()
+    try {
+      for (const [width, height] of [[320, 640], [375, 812], [390, 844], [667, 375]]) {
+        await page.setViewportSize({ width, height })
+        await page.setContent(`<!doctype html><html data-theme-family="${family}"><head><meta name="viewport" content="width=device-width"><style>${css}</style></head><body>${view.container.innerHTML}</body></html>`)
+        const block = page.getByRole('region', { name: 'Printer fault and actions' })
+        const reason = await block.getByText(printer.hms_errors[0].message).boundingBox()
+        expect(reason).not.toBeNull()
+        for (const name of ['Resume', 'Stop']) {
+          const button = await block.getByRole('button', { name, exact: true }).boundingBox()
+          expect(button).not.toBeNull()
+          expect(button!.y).toBeGreaterThanOrEqual(reason!.y + reason!.height - 1)
+          expect(button!.x).toBeGreaterThanOrEqual(0)
+          expect(button!.x + button!.width).toBeLessThanOrEqual(width)
+          expect(button!.height).toBeGreaterThanOrEqual(44)
+        }
+        expect(await block.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      }
+    } finally { await page.close() }
   })
 
   it.each(['classic', 'foundry'])('%s: job timing and printer bed-clear fields fit at 390px', async family => {

@@ -60,6 +60,14 @@ def test_policy_inventory_gate_fails_for_new_unclassified_surface(
         validate_policy_inventory(discovered)
 
 
+def test_ams_refresh_job_read_is_classified_and_has_a_focused_test() -> None:
+    from modules.organizations.education_policy_inventory import POLICY_INVENTORY
+
+    entry = next(item for item in POLICY_INVENTORY if item["surface"] == "printers.routes_ams_env")
+    assert entry["disposition"] == "guarded"
+    assert entry["focused_test"] == "test_ams_environment_behavior.py"
+
+
 def test_delegated_slicer_queue_is_a_registered_education_surface(tmp_path: Path) -> None:
     from modules.organizations.education_policy_inventory import discover_execution_surfaces, POLICY_INVENTORY
 

@@ -9,6 +9,7 @@ All notable changes to O.D.I.N. are documented here.
 - Connect your slicer from Account to send sliced files to your library, print queue, or teacher for review. If you cancel while ODIN checks a file for teacher review, it discards the upload. If you choose a plate that isn’t in the file, you can send it again with the correct plate. ODIN reuses a matching library copy in the same format, or stores the resend if that copy is missing.
 - When a print finishes, ODIN asks how it came out. Mark it Good with one click or Reject it with a reason; a rejected print no longer counts toward its order, and you can change the answer until the order ships or the job is printed again.
 - You can be alerted when a print finishes its first layer. It is off until you turn it on in Settings, which also lists the printers that report layers.
+- When a printer reports a fault, its card now shows the reason with Resume, Pause and Stop beside it.
 - Set an earliest start time for a job, or choose a finish time and let ODIN calculate when to start.
 - Set a bed-clear time for each printer or use the farm default.
 - You can preview and import matching custom field values when adding new spools and filaments from Spoolman.
@@ -35,6 +36,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- A printer command that fails now shows the reason the server gave.
 - ODIN now logs why a classroom AMS check was refused.
 - Quick Print assigns a printer straight away when one fits and tells you why the job is waiting when none does.
 - PostgreSQL backups made with ODIN 2.9.0 can be restored after a later update changes the database schema.
