@@ -35,6 +35,8 @@ SKIP_MESSAGES = {
     "compatibility_denied": "The approved printer no longer meets the submission requirements. Review compatibility and approval.",
     "revision_changed": "The approval changed during scheduling. Review its current state before scheduling again.",
     "current_state_changed": "The job changed during scheduling. Review its current state before scheduling again.",
+    "job_busy": "The job is being edited. It will be checked on the next scheduling run.",
+    "slot_taken": "Another booking took this printer slot. The job will be checked on the next scheduling run.",
     "pinned_printer_inactive": "The printer this job is pinned to is inactive. Re-activate it or change the job's printer; the job remains queued.",
     "pinned_printer_missing": "The printer this job is pinned to no longer exists. Choose another printer; the job remains queued.",
     "pinned_printer_deleted": "The printer this job was pinned to was deleted. Choose another printer; the job remains queued.",
@@ -459,6 +461,8 @@ class Scheduler(SchedulerPlanning):
             for job_id, reason in skipped
         }
         for job_id, reason in sorted(skipped, key=lambda item: item[0]):
+            if reason == "job_busy":
+                continue  # Never wait for the editor's job lock to stage a queue alert.
             if not lock_queue_alert(db, job_id, AlertType.QUEUE_SKIPPED):
                 continue
             row = db.execute(text("SELECT item_name,charged_to_user_id,submitted_by FROM jobs "
@@ -494,6 +498,7 @@ class Scheduler(SchedulerPlanning):
         required_printer_id: Optional[int] = None,
         material_plan=None,
         attended_mask: Optional[List[bool]] = None,
+        search_start: int = 0,
     ) -> Optional[Dict]:
         """
         Find the best printer and time slot for a job.
@@ -512,6 +517,8 @@ class Scheduler(SchedulerPlanning):
         required_colors = job.colors_list or []
         required_tags = job.required_tags or []
         duration_slots = max(1, int(job.effective_duration * (60 / self.slot_minutes)))
+        if job.not_before:
+            search_start = max(search_start, self._time_to_slot_ceil(job.not_before, start_date))
 
         from core.dispatch_identity import ownership_refusal
         from modules.printers.services import automatic_dispatch_unsupported_reason as dispatch_unsupported_reason
@@ -574,7 +581,7 @@ class Scheduler(SchedulerPlanning):
                 usage_map=usage_map,
                 start_date=start_date,
                 total_slots=total_slots,
-                search_start=max(0, self._time_to_slot_ceil(job.not_before, start_date)) if job.not_before else 0,
+                search_start=search_start,
                 bed_clear_minutes=state.printer.bed_clear_minutes,
                 setup_slots=setup_slots,
                 must_start_attended=self._attended_enabled() and needs_person_between_jobs(state.printer),

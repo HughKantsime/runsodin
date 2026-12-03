@@ -1,7 +1,7 @@
 """Capacity planning and guarded assignment for the scheduler."""
 from datetime import datetime, timezone
 from typing import Optional, Dict, Tuple
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 from core.base import JobStatus
 from core.registry import registry
@@ -11,12 +11,8 @@ from modules.jobs.models import Job
 
 
 def _sqlite_outer_transaction(db):
-    """Open the run's outer transaction just before an Education savepoint.
-
-    pysqlite issues no BEGIN for SAVEPOINT, so a savepoint opened outside a
-    transaction commits when released and a discarded run could not undo it.
-    Taken at the first assignment write, where a generic assignment would take
-    the writer lock anyway; read-only planning before it keeps no writer lock."""
+    """Keep the final capacity read and assignment (including Education savepoints)
+    in the same SQLite write transaction. pysqlite doesn't begin one for SELECT."""
     if db.get_bind().dialect.name == 'sqlite':
         raw = db.connection().connection.driver_connection
         if not raw.in_transaction:
@@ -183,7 +179,15 @@ class SchedulerPlanning:
         skipped = []
         # Schedule each job
         education_policy = registry.get_provider("EducationPolicyProvider")
+        postgres = db.get_bind().dialect.name == 'postgresql'
         for job in pending_jobs:
+            # Order shared with schedule edits: job first, then the selected printer.
+            # Earlier assignments keep their printer locks until this run commits.
+            if postgres and not db.query(Job.id).filter_by(id=job.id).with_for_update(skip_locked=True).first():
+                result.skipped_count += 1
+                skipped.append((job.id, "job_busy"))
+                result.errors.append(f"Could not schedule job {job.id}: job is being edited")
+                continue
             assigned = db.get(Printer, job.printer_id) if job.printer_id is not None else None
             unsupported = scheduling_refusal(assigned) if assigned is not None else None
             if unsupported:
@@ -310,9 +314,17 @@ class SchedulerPlanning:
             )
             
             if best_fit:
+                printer = printer_states[best_fit["printer_id"]].printer
+                if postgres:
+                    db.query(Printer.id).filter_by(id=printer.id).with_for_update().first()
+                else:
+                    _sqlite_outer_transaction(db)
+                if self._slot_conflict_end(db, job.id, printer, best_fit, start_date, total_slots) is not None:
+                    result.skipped_count += 1
+                    skipped.append((job.id, "slot_taken"))
+                    result.errors.append(f"Could not schedule job {job.id}: the printer slot is already booked")
+                    continue
                 if education_context is not None:
-                    if license_lock.enabled():
-                        _sqlite_outer_transaction(db)
                     advanced = education_policy.advance_schedule(
                         db,
                         submission_id=int(education_context["id"]),
@@ -419,16 +431,64 @@ class SchedulerPlanning:
         from core.printer_maintenance import hold_reason
         from modules.jobs.scheduler import PrinterState
 
+        # lock_mapping_edit holds the job (NOWAIT on PostgreSQL). Both writers
+        # take the printer second and hold it through the occupancy check and commit.
         printer = db.query(Printer).filter_by(id=job.printer_id, is_active=True).with_for_update().first()
         if printer is None or hold_reason(db, printer.id):
             return None
-        states = {printer.id: PrinterState(printer)}
         start = self._round_up_to_next_slot(now)
         if start < now:
             start = self._slot_to_time(1, start)
         total = self.config.horizon_days * 24 * (60 // self.slot_minutes)
-        occupied = self._booked_capacity(db, states, now, start, total, [], exclude_job=job.id)
-        return self._find_best_fit(job, states, occupied, start, total)
+        search_start = 0
+        for _ in range(2):
+            states = {printer.id: PrinterState(printer)}
+            occupied = self._booked_capacity(db, states, now, start, total, [], exclude_job=job.id)
+            fit = self._find_best_fit(job, states, occupied, start, total, search_start=search_start)
+            if fit is None:
+                return None
+            conflict_end = self._slot_conflict_end(db, job.id, printer, fit, start, total, refit=True)
+            if conflict_end is None:
+                return fit
+            search_start = conflict_end
+        return None
+
+    def _slot_conflict_end(self, db, job_id, printer, fit, start, total, *, refit=False):
+        """Re-read stored bookings and return the first grid slot after their conflict."""
+        from modules.jobs.not_before import utc
+        from modules.jobs.scheduler import needs_person_between_jobs
+
+        attended = self._attended_enabled() and needs_person_between_jobs(printer)
+        first = fit["start_slot"]  # Includes setup, when required.
+        last = (min(total, self._printer_ready_slot(fit["end_time"], start, total, printer.bed_clear_minutes))
+                if attended else fit["end_slot"])
+        until = utc(self._slot_to_time(last, start))
+        bookings = db.query(Job.scheduled_start, Job.scheduled_end).filter(
+            Job.printer_id == printer.id, Job.id != job_id,
+            Job.status.in_([JobStatus.SCHEDULED, JobStatus.PRINTING]), Job.scheduled_end.isnot(None))
+        # SQLite has both ORM and offset-bearing text timestamps. julianday
+        # normalizes both but rounds fractions, so include ties and check exact
+        # half-open boundaries below. Project columns to bypass cached ORM jobs.
+        def before(left, right):
+            if db.get_bind().dialect.name == "sqlite":
+                return func.julianday(left) <= func.julianday(right)
+            return left < right
+
+        bookings = bookings.filter(before(Job.scheduled_start, until))
+        if not attended or not refit:
+            since = start if attended else self._slot_to_time(first, start)
+            bookings = bookings.filter(before(utc(since), Job.scheduled_end))
+
+        conflict_end = None
+        for booked_start, booked_end in bookings:
+            if utc(booked_start) >= until:
+                continue
+            ready = self._time_to_slot_ceil(booked_end, start)
+            if attended and (refit or utc(booked_end) > utc(start)):
+                ready = self._printer_ready_slot(booked_end, start, total, printer.bed_clear_minutes)
+            if ready > first:
+                conflict_end = max(ready, conflict_end or 0)
+        return conflict_end
 
     def _booked_capacity(self, db, printer_states, planning_now, start_date, total_slots, errors, *, exclude_job=None):
         from modules.jobs.scheduler import needs_person_between_jobs
@@ -473,7 +533,7 @@ class SchedulerPlanning:
             duration_slots = max(1, int(job.effective_duration * (60 / self.slot_minutes)))
             end_slot = start_slot + duration_slots
             occupied_until = end_slot
-            if exclude_job is not None and job.scheduled_end is not None:
+            if job.scheduled_end is not None and (exclude_job is not None or job.status != JobStatus.COMPLETED):
                 # A manually booked slot can end between grid lines or exceed its estimate.
                 occupied_until = max(end_slot, self._time_to_slot_ceil(job.scheduled_end, start_date))
 

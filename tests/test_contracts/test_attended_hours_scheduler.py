@@ -161,6 +161,18 @@ def test_scheduler_preserves_pinned_plan(review_db, monkeypatch, enabled, auto_d
         review_db, start_date=BASELINE_START
     )
     assert _plan_snapshot(review_db, result, [901, 902, 903, 904]) == PINNED_BASELINE_PLAN
+    from modules.jobs.scheduler import SlotAssignment
+    assert result.assignments == [
+        SlotAssignment(pid, name, jid, first, last,
+                       BASELINE_START + timedelta(minutes=15 * print_start),
+                       BASELINE_START + timedelta(minutes=15 * last), match_score=score)
+        for pid, name, jid, first, print_start, last, score in [
+            (9, "P1S-09", 901, 0, 0, 8, 100),
+            (10, "P1S-10", 902, 4, 4, 16, 100),
+            (9, "P1S-09", 903, 8, 9, 15, 0),
+            (9, "P1S-09", 904, 15, 16, 20, 0),
+        ]
+    ]
 
 
 # ---------------- Attended-hours scheduler planning ----------------
