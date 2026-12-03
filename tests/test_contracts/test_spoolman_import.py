@@ -899,7 +899,8 @@ def test_qr_allocation_retries_collisions(import_api, monkeypatch, manual):
     candidates = ["aaaaaaaa", "bbbbbbbb"] if manual else ["aaaaaaaa", "bbbbbbbb", "bbbbbbbb", "cccccccc"]
     generator = Mock()
     generator.uuid4.side_effect = [uuid.UUID(hex=c + "0" * 24) for c in candidates]
-    monkeypatch.setattr(spools_routes, "uuid", generator)
+    from modules.inventory import spool_insert
+    monkeypatch.setattr(spool_insert, "uuid", generator)
     if manual:
         result = client.post("/api/spools", json={"filament_id": filament_id})
         expected = ["SPL-AAAAAAAA", "SPL-BBBBBBBB"]

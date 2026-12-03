@@ -12,7 +12,8 @@ from core.base import SpoolStatus
 from core.dependencies import log_audit
 from core.rbac import check_org_access
 from modules.inventory.models import FilamentLibrary, Spool
-from modules.inventory.routes.spools import _insert_spool_record, _serialize_spoolman_link
+from modules.inventory.routes.spools import _serialize_spoolman_link
+from modules.inventory.spool_insert import _insert_spool_record
 
 DEFAULT_SPOOL_TARE_G = 250.0
 AUDIT_ID_CAP = 50

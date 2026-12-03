@@ -7,19 +7,15 @@ from core.rbac import should_filter_org, require_action
 
 from typing import Optional
 import logging
-import uuid
 
 from core.spool_weight_changes import clear_spool_crossings, notify_after_spool_session_commit
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.db import get_db
 from core.enum_filters import enum_filter
 from core.dependencies import get_current_user, log_audit
-from core.models import SystemConfig
-from core.spool_seals import seal_key
 from core.errors import ErrorCode, OdinError
 from core.middleware.dry_run import dry_run_preview, is_dry_run
 from core.rbac import (
@@ -36,8 +32,9 @@ from core.rbac import (
 from core.responses import build_next_actions, next_action
 from core.base import SpoolStatus
 from modules.inventory.filament_record import resolve_spool_use, resolve_spool_weights, spool_length_fields
-from modules.inventory.stock import break_seal, low_stock_rows, read_spool_seal, spool_color_hex, spools_with_seals
+from modules.inventory.stock import low_stock_rows, read_spool_seal, spool_color_hex, spools_with_seals
 from modules.inventory.models import Spool
+from modules.inventory.spool_insert import _insert_spool_record  # noqa: F401
 from modules.inventory.services import (  # noqa: F401
     OTHER_ORG_SPOOL, spoolman_link_conflicts, visible_spoolman_link_conflicts,
 )
@@ -193,40 +190,6 @@ def get_spoolman_link_conflicts(current_user: dict = Depends(require_role("admin
 def create_spool(spool: SpoolCreate, current_user: dict = Depends(require_action("spools.edit", scope="write:spools")), db: Session = Depends(get_db)):
     """Create a new spool."""
     return _create_spool_record(spool, current_user, db)
-
-
-def _insert_spool_record(db, current_user, values):
-    # Preserve mapped bind semantics (notably SQLite datetime formatting) while
-    # the reviewed factory owns the fresh INSERT and immutable birth evidence.
-    dialect = db.get_bind().dialect
-    for name, value in list(values.items()):
-        processor = Spool.__table__.c[name].type.dialect_impl(dialect).bind_processor(dialect)
-        if processor is not None:
-            values[name] = processor(value)
-    from core.economic_source_creation import _create_spool
-    owner = values["org_id"]
-    actor_org = current_user.get("group_id")
-    global_authority = current_user.get("role") == "admin" and actor_org is None
-    attestation = {}
-    if type(owner) is int and owner > 0 and (
-        (type(actor_org) is int and actor_org == owner) or global_authority
-    ):
-        attestation = {"owner_org_id": owner}
-    elif owner is None and global_authority:
-        attestation = {"owner_org_id": None, "global_authority": True}
-    while True:
-        values["qr_code"] = f"SPL-{uuid.uuid4().hex[:8].upper()}"
-        try:
-            created = _create_spool(db, values, **attestation)
-            break
-        except IntegrityError:
-            # The factory rolled back its savepoint. Retry only an occupied QR code.
-            if db.query(Spool.id).filter_by(qr_code=values["qr_code"]).first() is None:
-                raise
-    # A recycled SQLite id may still have a seal from an older deletion.
-    if db.get(SystemConfig, seal_key(created.id)) is not None:
-        break_seal(db, created.id)
-    return created
 
 
 def _create_spool_record(spool, current_user, db, *, commit=True):
