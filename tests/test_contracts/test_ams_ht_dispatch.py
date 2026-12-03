@@ -472,16 +472,17 @@ def test_ht_dispatch_entry_points(review_db, tmp_path, monkeypatch, captured_ams
 
 
 @pytest.mark.parametrize('count', [None, 0])
-def test_load_keeps_original_slot_count_errors(graph, count):
+def test_load_uses_the_four_slot_fallback(graph, count):
+    # B191: load used to raise TypeError for NULL and refuse every slot for 0 ("1-0").
+    # It now shares scan-assign's rule: no usable slot count means four slots.
     from fastapi import HTTPException
     from modules.inventory.routes._helpers import SpoolLoadRequest
     from modules.inventory.routes.spools import load_spool
     graph.execute(text('UPDATE printers SET slot_count=:count WHERE id=9'), {'count': count})
     graph.commit()
-    with pytest.raises(TypeError if count is None else HTTPException) as error:
-        load_spool(199, SpoolLoadRequest(printer_id=9, slot_number=1), USER, graph)
-    if count == 0:
-        assert error.value.status_code == 400 and error.value.detail == 'Invalid slot number (1-0)'
+    with pytest.raises(HTTPException) as error:
+        load_spool(199, SpoolLoadRequest(printer_id=9, slot_number=5), USER, graph)
+    assert error.value.status_code == 400 and error.value.detail == 'Invalid slot number (1-4)'
 
 
 @pytest.mark.parametrize('count', [None, 0])

@@ -36,6 +36,10 @@ log = logging.getLogger("odin.api")
 MAX_SPOOLMAN_ID = 2_147_483_647  # spools.spoolman_spool_id is a 32-bit INTEGER
 
 
+def spool_slot_limit(printer) -> int:
+    return printer.slot_count or 4
+
+
 def spool_slot_error(db, printer, slot, limit, invalid_message):
     if printer.api_type == 'bambu' and 17 <= slot <= 24:
         from core.printer_display_facts import reported_ht_slots

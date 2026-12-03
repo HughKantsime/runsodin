@@ -34,7 +34,7 @@ from modules.inventory.stock import break_seal
 from modules.inventory.models import Spool
 from modules.printers.models import FilamentSlot, Printer
 from core.interfaces.filament_ownership import ensure_local_filament_management
-from ._helpers import ScanAssignRequest, ScanAssignResponse, generate_single_label, spool_slot_error
+from ._helpers import ScanAssignRequest, ScanAssignResponse, generate_single_label, spool_slot_error, spool_slot_limit
 
 log = logging.getLogger("odin.api")
 router = APIRouter(prefix="/spools", tags=["Spools"])
@@ -189,7 +189,7 @@ def scan_assign_spool(
     ensure_local_filament_management(data.printer_id)
 
     # Validate slot number
-    limit = printer.slot_count or 4
+    limit = spool_slot_limit(printer)
     error = spool_slot_error(db, printer, data.slot, limit,
                            f"Invalid slot {data.slot} for {printer.name} (has {limit} slots)")
     if error:
