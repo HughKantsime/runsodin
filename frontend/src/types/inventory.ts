@@ -266,6 +266,15 @@ export interface SpoolDryingRecord {
 }
 
 export interface SpoolListFilters {
+  q?: string;
+  sort?: string;
+  material?: string;
+  brand?: string;
+  storage_location?: string;
+  sealed?: string;
+  low_stock?: string;
+  color?: string;
+  color_distance?: string;
   status?: string;
   printer_id?: number | string;
   org_id?: number;

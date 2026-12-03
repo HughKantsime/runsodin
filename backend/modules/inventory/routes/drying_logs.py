@@ -1,5 +1,9 @@
 """Filament library CRUD endpoints."""
 
+from typing import Annotated
+from fastapi import Response
+from modules.inventory.listing import LibraryFilters, select_rows
+from modules.inventory.list_records import filament_records
 import logging
 from typing import Optional
 
@@ -14,9 +18,7 @@ from core.rbac import require_role, require_action
 from modules.inventory.catalogue import catalogue_fields
 from modules.inventory.custom_fields import (
     assign_custom_fields,
-    filter_filaments_by_custom_fields,
     load_filament_definitions_map,
-    parse_custom_query_filters,
     project_custom_fields,
     validate_and_merge_custom_fields,
 )
@@ -42,38 +44,16 @@ def _require_global_rate_writer(current_user: dict) -> None:
 
 @router.get("", tags=["Filaments"])
 def list_filaments(
-    brand: Optional[str] = None,
-    material: Optional[str] = None,
+    filters: Annotated[LibraryFilters, Depends()] = None,
+    response: Response = None,
     request: Request = None,
     current_user: dict = Depends(require_role("viewer", scope="read:spools")),
     db: Session = Depends(get_db)
 ):
     """Get filaments from library."""
-    raw_custom_filters = parse_custom_query_filters(request)
-    query = db.query(FilamentLibrary)
-    if brand:
-        query = query.filter(FilamentLibrary.brand == brand)
-    if material:
-        query = query.filter(FilamentLibrary.material == material)
+    records = filament_records(db, request)
+    return [row for row, _ in select_rows(records, filters or LibraryFilters(), response=response)]
 
-    defs_by_key = load_filament_definitions_map(db)
-    library_filaments = filter_filaments_by_custom_fields(query.all(), raw_custom_filters, defs_by_key)
-    result = []
-    for f in library_filaments:
-        result.append({
-            "id": f"lib_{f.id}",
-            "source": "library",
-            **catalogue_fields(f),
-            **filament_record_fields(f),
-            "custom_fields": project_custom_fields(f.custom_fields, defs_by_key),
-            "brand": f.brand,
-            "name": f.name,
-            "material": f.material,
-            "color_hex": f.color_hex,
-            "cost_per_gram": f.cost_per_gram,
-            "display_name": f"{f.brand} {f.name} ({f.material})",
-        })
-    return result
 
 
 @router.post("", tags=["Filaments"])

@@ -1,5 +1,6 @@
 """Caller-owned, organization-bound AMS inventory updates for raw daemon DBs."""
 import json
+from core.inventory_events import raw_change
 from core.filament_ledger import record_ams_measurement
 from core.print_attempts import qmark_runner
 import uuid
@@ -28,8 +29,11 @@ def remaining_percent(value):
 
 
 _SPOOL_COLUMNS = 'id,org_id,location_printer_id,initial_weight_g,remaining_weight_g,location_slot'
+_CHANGE_COLUMNS = ('id,org_id,location_printer_id,location_slot,status,storage_location,'
+                   'remaining_weight_g,rfid_tag,tray_uuid,color_hex,remaining_measured_g,'
+                   'remaining_measured_at,remaining_measured_printer_id')
 # Closed set of table -> column lists that _rows may select.
-_ROW_SELECTIONS = {'spools': frozenset({_SPOOL_COLUMNS}), 'printers': frozenset({'id', 'id,org_id'}),
+_ROW_SELECTIONS = {'spools': frozenset({_SPOOL_COLUMNS, _CHANGE_COLUMNS}), 'printers': frozenset({'id', 'id,org_id'}),
                    'filament_slots': frozenset({'id'})}
 
 
@@ -41,6 +45,19 @@ def _rows(conn, table, ids, columns, lock=False):
     placeholders = ','.join('?' for _ in ids)
     suffix = ' FOR UPDATE NOWAIT' if lock and getattr(conn, '_postgres', False) else ''
     return conn.execute(f'SELECT {columns} FROM {table} WHERE id IN ({placeholders}) ORDER BY id{suffix}', tuple(sorted(ids))).fetchall()  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- table/columns checked against the _ROW_SELECTIONS allowlist; placeholders are generated ?; values are bound
+
+
+def _change_snapshot(conn, ids):
+    return {r[0]: tuple(r) for r in _rows(conn, 'spools', ids, _CHANGE_COLUMNS)}
+
+
+def _collect_changes(conn, before, ids):
+    columns = _CHANGE_COLUMNS.split(',')
+    for sid, row in _change_snapshot(conn, ids).items():
+        previous = before.get(sid)
+        fields = [name for i, name in enumerate(columns) if previous is None or previous[i] != row[i]]
+        if fields:
+            raw_change('spool', sid, row[1], 'updated' if previous else 'created', fields)
 
 
 def _graph(conn, printer_id, tags, uuids=(), trays=()):
@@ -132,7 +149,10 @@ def sync_ams_inventory(conn, printer_id, units, *, h3c=False):
             conn.execute('UPDATE printers SET name=name WHERE id=?', (printer_id,))
         else:
             _rows(conn, 'printers', {printer_id}, 'id', lock=True)
+        ids = {r[0] for r in conn.execute('SELECT id FROM spools WHERE location_printer_id=? AND location_slot>=17', (printer_id,)).fetchall()}
+        original = _change_snapshot(conn, ids)
         _clear_unplugged_ht(conn, printer_id, set())
+        _collect_changes(conn, original, ids)
         return 0
     reported_tags = [tray.get('tag_uid') for tray in trays if tray.get('tag_uid') and tray.get('tray_type')]
     if len(reported_tags) != len(set(reported_tags)):
@@ -165,6 +185,7 @@ def sync_ams_inventory(conn, printer_id, units, *, h3c=False):
             raise AMSInventoryError('unavailable', printer_id, slots=before[0], spools=before[1])
         if row[2] is not None and printers[row[2]] is not None and printers[row[2]] != org:
             raise AMSInventoryError('unavailable', printer_id, slots=before[0], spools=before[1])
+    original = _change_snapshot(conn, spools)
     for spool_id, location in before[3].items():
         conn.execute('INSERT INTO inventory_repairs(event_id,spool_id,action,before_json,after_json) VALUES(?,?,?,?,?)',
                      (str(uuid.uuid4()), spool_id, 'stale-location.clear', json.dumps(location), json.dumps([None, None])))
@@ -264,6 +285,7 @@ def sync_ams_inventory(conn, printer_id, units, *, h3c=False):
         observe(qmark_runner(conn), identifier, state, assigned)
     if not material_incomplete and not h3c:
         _clear_unplugged_ht(conn, printer_id, reported_slots)
+    _collect_changes(conn, original, spools)
     return len(trays)
 
 

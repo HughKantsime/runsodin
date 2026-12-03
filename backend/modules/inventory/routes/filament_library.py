@@ -10,10 +10,9 @@ produces — same FilamentLibrary query, same dict structure — so agents
 and portal get consistent data.
 """
 
-import logging
-from typing import Optional
-
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request, Response
+from modules.inventory.list_records import filament_records
+from modules.inventory.listing import LibraryFilters, select_rows
 from sqlalchemy.orm import Session
 
 from core.db import get_db
@@ -23,19 +22,12 @@ from core.rbac import (
     require_any_scope,
     require_role,
 )
-from modules.inventory.catalogue import catalogue_fields
-from modules.inventory.custom_fields import load_filament_definitions_map, project_custom_fields
-from modules.inventory.filament_record import filament_record_fields
-from modules.inventory.models import FilamentLibrary
-
-log = logging.getLogger("odin.api")
 router = APIRouter(prefix="/filament-library", tags=["Filaments"])
 
 
 @router.get("", tags=["Filaments"])
 def list_filament_library(
-    brand: Optional[str] = None,
-    material: Optional[str] = None,
+    request: Request, response: Response, filters: LibraryFilters = Depends(),
     # Stacked auth (Phase 2 canonical read shape).
     current_user: dict = Depends(require_role("viewer")),
     _agent_scope: dict = Depends(
@@ -48,25 +40,9 @@ def list_filament_library(
     Agent-surface alias for the existing GET /api/v1/filaments route.
     Same response shape — mechanical alias for MCP list_filaments tool.
     """
-    query = db.query(FilamentLibrary)
-    if brand:
-        query = query.filter(FilamentLibrary.brand == brand)
-    if material:
-        query = query.filter(FilamentLibrary.material == material)
-
-    defs_by_key = load_filament_definitions_map(db)
-    return [
-        {
-            "id": f"lib_{f.id}",
-            "source": "library",
-            **catalogue_fields(f),
-            **filament_record_fields(f),
-            "custom_fields": project_custom_fields(f.custom_fields, defs_by_key),
-            "brand": f.brand,
-            "name": f.name,
-            "material": f.material,
-            "color_hex": f.color_hex,
-            "display_name": f"{f.brand} {f.name} ({f.material})",
-        }
-        for f in query.all()
-    ]
+    records = filament_records(db, request)
+    rows = []
+    for row, _ in select_rows(records, filters, response=response):
+        row.pop("cost_per_gram")
+        rows.append(row)
+    return rows

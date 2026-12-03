@@ -17,6 +17,12 @@ TABLES = [
 ]
 
 PUBLISHES = [
+    "inventory.spool_created",
+    "inventory.spool_updated",
+    "inventory.spool_deleted",
+    "inventory.filament_created",
+    "inventory.filament_updated",
+    "inventory.filament_deleted",
     "inventory.spool_low",
     "inventory.spool_empty",
     "inventory.consumable_low",

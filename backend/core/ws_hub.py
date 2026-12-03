@@ -173,6 +173,17 @@ def _handle_alert_dispatched(event) -> None:
     )
 
 
+def _handle_inventory_change(event):
+    org = event.data["org_id"]
+    push_event(event.event_type, event.data, audience={"org_id": org} if org is not None else None)
+
+
+def subscribe_inventory(bus):
+    from core.events import INVENTORY_CHANGES
+    for name in INVENTORY_CHANGES:
+        bus.subscribe(name, _handle_inventory_change)
+
+
 def _handle_other_events(event) -> None:
     """
     Catch-all handler for events that do not need name translation.
@@ -200,8 +211,11 @@ def subscribe_to_bus(bus) -> None:
     # Alert events — translate to legacy ws event name
     bus.subscribe("notifications.alert_dispatched", _handle_alert_dispatched)
 
+    subscribe_inventory(bus)
+
     # Record which events have dedicated translators so the wildcard skips them
     _TRANSLATED_EVENTS = frozenset({
+        *ev.INVENTORY_CHANGES,
         ev.JOB_STARTED,
         ev.JOB_COMPLETED,
         ev.JOB_FAILED,

@@ -1365,3 +1365,21 @@ def test_undo_with_opened_match_keeps_operator_notes(inventory, sync):
     assert result['possible_opened_spool_ids'] == [57]
     assert rows(inventory, 'SELECT notes FROM spools WHERE tray_uuid IS NOT NULL') == [(None,)]
     assert rows(inventory, 'SELECT notes FROM spools WHERE id=57') == [('Operator note',)]
+
+
+def test_ams_change_publishes_new_spool_once_at_commit(inventory, sync, monkeypatch):
+    from core import inventory_events, ws_hub
+    from core.event_bus import InMemoryEventBus
+    bus = InMemoryEventBus()
+    emitted = []
+    bus.subscribe('*', emitted.append)
+    monkeypatch.setattr(inventory_events, 'get_event_bus', lambda: bus)
+    monkeypatch.setattr(ws_hub, 'push_event', lambda *args, **kwargs: None)
+    with inventory_events.monitor_inventory_commit():
+        sync()
+    events = [e for e in emitted if e.event_type.startswith('inventory.spool_')]
+    assert len(events) == 1
+    created, = events
+    assert created.event_type == 'inventory.spool_created'
+    assert created.data['org_id'] == 1 and 'location_slot' in created.data['changed']
+    assert rows(inventory, 'SELECT id FROM spools') == [(created.data['id'],)]

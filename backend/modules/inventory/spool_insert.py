@@ -40,4 +40,6 @@ def _insert_spool_record(db, current_user, values):
     # A recycled SQLite id may still have a seal from an older deletion.
     if db.get(SystemConfig, seal_key(created.id)) is not None:
         break_seal(db, created.id)
+    from modules.inventory.change_events import stage
+    stage(db, "spool", created.id, owner, "created", values)
     return created

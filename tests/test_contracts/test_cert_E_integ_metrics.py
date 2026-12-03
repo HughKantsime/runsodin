@@ -106,6 +106,7 @@ EXPECTED_FAMILIES = {
     "odin_printers_error", "odin_printer_nozzle_temp_celsius", "odin_printer_bed_temp_celsius",
     "odin_printer_progress", "odin_printer_print_hours", "odin_printer_print_count",
     "odin_jobs_by_status", "odin_queue_depth", "odin_spools_total", "odin_spools_low",
+    "odin_spools_low_stock", "odin_spool_remaining_grams", "odin_spool_initial_grams",
     "odin_orders_by_status", "odin_alerts_unread",
     "odin_database_up", "odin_build_info", "odin_process_uptime_seconds",
 }

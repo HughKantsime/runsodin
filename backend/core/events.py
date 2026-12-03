@@ -20,6 +20,13 @@ DETECTION_TRIGGERED = "vision.detection"              # {printer_id, detection_t
 DETECTION_AUTO_PAUSE = "vision.auto_pause"            # {printer_id, detection_type}
 
 # Inventory events
+SPOOL_CREATED = "inventory.spool_created"
+SPOOL_UPDATED = "inventory.spool_updated"
+SPOOL_DELETED = "inventory.spool_deleted"
+FILAMENT_CREATED = "inventory.filament_created"
+FILAMENT_UPDATED = "inventory.filament_updated"
+FILAMENT_DELETED = "inventory.filament_deleted"
+INVENTORY_CHANGES = frozenset((SPOOL_CREATED, SPOOL_UPDATED, SPOOL_DELETED, FILAMENT_CREATED, FILAMENT_UPDATED, FILAMENT_DELETED))
 SPOOL_LOW = "inventory.spool_low"                     # {spool_id, remaining_grams, threshold}
 SPOOL_EMPTY = "inventory.spool_empty"                 # {spool_id}
 CONSUMABLE_LOW = "inventory.consumable_low"           # {consumable_id, current_stock, min_stock}

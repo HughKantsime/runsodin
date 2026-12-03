@@ -231,6 +231,8 @@ def create_raw_spool(conn, org, tray):
     library = conn.execute("SELECT id FROM filament_library WHERE brand='Bambu Lab' AND name=? AND material=? ORDER BY id LIMIT 1", (line, material)).fetchone()
     if library is None:
         library = conn.execute("INSERT INTO filament_library(brand,name,material,color_hex) VALUES('Bambu Lab',?,?,?) RETURNING id", (line, material, reported_color(tray))).fetchone()
+        from core.inventory_events import raw_change
+        raw_change("filament", library[0], None, "created", ["brand", "name", "material", "color_hex"])
     return create_rfid_spool(qmark_runner(conn), filament_id=library[0],
         qr_code='SPL-' + uuid.uuid4().hex[:8].upper(), tag=identity(tray.get('tag_uid')),
         tray_uuid=identity(tray.get('tray_uuid')), color_hex=reported_color(tray),
@@ -270,10 +272,20 @@ def measured_weight(model, machine_type, percent, initial):
     return None
 
 
+def create_session_spool(db, **values):
+    from modules.inventory.change_events import stage
+    spool_id = create_rfid_spool(sqlalchemy_runner(db), **values)
+    fields = ["rfid_tag" if key == "tag" else key for key in values]
+    stage(db, "spool", spool_id, values["org_id"], "created", fields)
+    return spool_id
+
+
 def accept_measurement(db, spool, printer, percent):
     weight = measured_weight(printer.model, printer.machine_type, percent, spool.initial_weight_g)
     if weight is not None:
         db.flush()
         record_ams_measurement(sqlalchemy_runner(db), spool.id, weight, printer.id)
-        db.expire(spool, ['remaining_weight_g', 'remaining_measured_g',
-                          'remaining_measured_at', 'remaining_measured_printer_id'])
+        from modules.inventory.change_events import stage
+        fields = ['remaining_weight_g', 'remaining_measured_g', 'remaining_measured_at', 'remaining_measured_printer_id']
+        stage(db, "spool", spool.id, spool.org_id, "updated", fields)
+        db.expire(spool, fields)

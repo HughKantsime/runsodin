@@ -52,3 +52,19 @@ describe('CertEInteg WebSocket live push', () => {
     expect(client.getQueryData(['printer', '9001'])).toMatchObject({ mc_percent: wire.frames[0].data.progress })
   })
 })
+
+it('refetches active spool and library lists once after a burst of inventory events', async () => {
+  const { sockets, client } = mount()
+  await waitFor(() => expect(sockets[0]?.onmessage).toBeTypeOf('function'))
+  const invalidate = vi.spyOn(client, 'invalidateQueries')
+  vi.useFakeTimers()
+  try {
+    for (const type of ['inventory.spool_updated', 'inventory.filament_created']) {
+      act(() => sockets[0].onmessage({ data: JSON.stringify({ type, data: { id: 1, org_id: null, changed: ['name'] } }) }))
+      act(() => vi.advanceTimersByTime(300))
+    }
+    expect(invalidate).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(200))
+    expect(invalidate.mock.calls.map(([arg]) => arg.queryKey)).toEqual([['spools'], ['filaments']])
+  } finally { vi.useRealTimers() }
+})

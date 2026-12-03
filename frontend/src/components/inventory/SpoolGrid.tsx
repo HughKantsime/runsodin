@@ -1,5 +1,6 @@
 import CheckTarget from '../ui/CheckTarget'
 import { canDo } from '../../permissions'
+import { materialLabel } from '../../utils/shared'
 import SpoolCard from './SpoolCard'
 
 import type { Spool, Printer, CustomFieldDefinition } from '../../types'
@@ -10,6 +11,11 @@ interface SpoolGridProps {
   spools: Spool[]
   printers?: Printer[]
   sortBy: string
+  group?: string
+  board?: boolean
+  summary?: { key: string | null; count: number }[]
+  locations?: string[]
+  onMove?: (id: number, name: string | null) => void
   groupByPrinter: boolean
   searchQuery: string
   selectedSpools: Set<number>
@@ -23,7 +29,7 @@ interface SpoolGridProps {
   onDry: (spool: Spool) => void
   customFieldDefs?: CustomFieldDefinition[]
 }
-export default function SpoolGrid({ spools, printers, sortBy, groupByPrinter, searchQuery, selectedSpools, onToggleSelect, onLoad, onUnload, onUse, onArchive, onEdit, onSetSealed, onDry, customFieldDefs }: SpoolGridProps) {
+export default function SpoolGrid({ spools, printers, sortBy, groupByPrinter, group, board, summary, locations = [], onMove, searchQuery, selectedSpools, onToggleSelect, onLoad, onUnload, onUse, onArchive, onEdit, onSetSealed, onDry, customFieldDefs }: SpoolGridProps) {
   if (!spools || spools.length === 0) return null
 
   let sorted = [...spools]
@@ -51,21 +57,75 @@ export default function SpoolGrid({ spools, printers, sortBy, groupByPrinter, se
     sorted.sort((a, b) => (a.filament_material || '').localeCompare(b.filament_material || ''))
   }
 
+  const movable = (spool: Spool) => board && !spool.location_printer_id && spool.org_write_allowed !== false && canDo('spools.edit')
+  const shelves = Array.from(new Set([...locations, ...sorted.map(s => s.storage_location).filter(Boolean)]))
   function SpoolItem({ spool }) {
     return (
-      <div className="relative">
+      <div className="relative min-w-0" draggable={Boolean(movable(spool))}
+        onDragStart={e => { if (movable(spool)) e.dataTransfer.setData('application/x-odin-spool', String(spool.id)) }}>
         {canDo('spools.edit') && (
           <CheckTarget className="absolute top-3 left-3 z-10"><input type="checkbox" aria-label={`Select ${spool.filament_name || spool.qr_code || `spool ${spool.id}`}`} checked={selectedSpools.has(spool.id)} onChange={() => onToggleSelect(spool.id)} className="absolute top-3 left-3 z-10 rounded border-[var(--brand-card-border)]" /></CheckTarget>
         )}
         <div className={canDo('spools.edit') ? 'pl-7' : ''}>
           <SpoolCard spool={spool} onLoad={onLoad} onUnload={onUnload} onUse={onUse} onArchive={onArchive} onEdit={onEdit} onDry={onDry} onSetSealed={onSetSealed} printers={printers} customFieldDefs={customFieldDefs} />
+          {movable(spool) && <label className="block text-sm mt-1">Move to…
+            <select aria-label={`Move ${spool.qr_code || spool.id} to`} className="block max-w-full" value={spool.storage_location || ''}
+              onChange={e => onMove?.(spool.id, e.target.value || null)}>
+              <option value="">No location</option>
+              {shelves.map(name => <option key={name} value={name}>{name}</option>)}
+            </select></label>}
         </div>
       </div>
     )
   }
 
-  if (groupByPrinter && sortBy === 'printer') {
-    const groups: Record<string, Spool[]> = {}
+  if (board) {
+    const loaded = new Map<number, Spool[]>()
+    const stored = new Map<string | null, Spool[]>([...shelves.map(s => [s, []] as [string, Spool[]]), [null, []]])
+    for (const spool of sorted) {
+      if (spool.location_printer_id) {
+        const rows = loaded.get(spool.location_printer_id) || []
+        rows.push(spool)
+        loaded.set(spool.location_printer_id, rows)
+      } else stored.get(spool.storage_location || null).push(spool)
+    }
+    return <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,328px),1fr))] items-start gap-4">
+      {Array.from(stored, ([name, rows]) => <section key={JSON.stringify(name)} className="min-w-0 min-h-24 p-2 rounded border"
+        onDragOver={e => { if (e.dataTransfer.types.includes('application/x-odin-spool')) e.preventDefault() }}
+        onDrop={e => {
+          e.preventDefault()
+          const id = Number(e.dataTransfer.getData('application/x-odin-spool'))
+          const spool = sorted.find(s => s.id === id)
+          if (spool && movable(spool) && spool.storage_location !== name) onMove?.(id, name)
+        }}>
+        <h3 className="break-words">{name || 'No location'} ({rows.length})</h3>
+        {rows.map(spool => <SpoolItem key={spool.id} spool={spool} />)}
+      </section>)}
+      {Array.from(loaded, ([id, rows]) => <section key={`printer-${id}`} className="min-w-0">
+        <h3 className="break-words">{printers?.find(p => p.id === id)?.name || `Printer ${id}`} ({rows.length})</h3>
+        {rows.map(spool => <SpoolItem key={spool.id} spool={spool} />)}
+      </section>)}
+    </div>
+  }
+
+  if (group && ['material', 'brand', 'storage_location'].includes(group)) {
+    const buckets = new Map<string | null, Spool[]>()
+    for (const spool of sorted) {
+      const key = group === 'material' ? spool.filament_material : group === 'brand' ? spool.filament_brand : spool.storage_location
+      const rows = buckets.get(key) || []
+      rows.push(spool)
+      buckets.set(key, rows)
+    }
+    const counts = new Map(summary?.map(({ key, count }) => [key, count]))
+    return <>{Array.from(buckets, ([key, rows]) => <section key={JSON.stringify(key)} className="mb-4">
+      <h3 className="break-words">{group === 'material' && key ? materialLabel(key) : key || 'Unspecified'} ({counts.get(key) ?? rows.length})</h3>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,328px),1fr))] gap-4">
+        {rows.map(spool => <SpoolItem key={spool.id} spool={spool} />)}
+      </div></section>)}</>
+  }
+
+  if (groupByPrinter && (group === 'printer' || sortBy === 'printer')) {
+    const groups: Record<string, Spool[]> = Object.create(null)
     sorted.forEach(s => {
       const key = s.location_printer_id
         ? (printers?.find(p => p.id === s.location_printer_id)?.nickname || printers?.find(p => p.id === s.location_printer_id)?.name || `Printer ${s.location_printer_id}`)
@@ -78,7 +138,7 @@ export default function SpoolGrid({ spools, printers, sortBy, groupByPrinter, se
       <>
         {Object.entries(groups).map(([group, groupSpools]) => (
           <div key={group} className="mb-4 md:mb-6">
-            <h3 className="text-base md:text-lg font-semibold text-[var(--brand-text-secondary)] mb-3">{group}</h3>
+            <h3 className="text-base md:text-lg font-semibold text-[var(--brand-text-secondary)] mb-3">{group} ({groupSpools.length})</h3>
             <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,328px),1fr))] gap-4">
               {groupSpools.map(spool => <SpoolItem key={spool.id} spool={spool} />)}
             </div>

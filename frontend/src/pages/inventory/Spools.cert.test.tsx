@@ -12,8 +12,8 @@ import { bulkNames, testBulkUpdatePage } from '../../test/bulkUpdateCases'
 
 const notices = vi.hoisted(() => ({ partial: vi.fn(), success: vi.fn(), error: vi.fn() }))
 vi.mock('react-hot-toast', () => ({ default: Object.assign(notices.partial, notices) }))
-const api = vi.hoisted(() => ({ list: vi.fn(), bulk: vi.fn() }))
-vi.mock('../../api', () => ({ config: { get: vi.fn().mockResolvedValue({ spoolman_url: null }) }, spools: { list: api.list }, printers: { list: vi.fn().mockResolvedValue([]) }, filaments: { list: vi.fn().mockResolvedValue([]) }, bulkOps: { spools: api.bulk } }))
+const api = vi.hoisted(() => ({ list: vi.fn(), bulk: vi.fn(), groups: vi.fn(), locations: vi.fn(), update: vi.fn() }))
+vi.mock('../../api', () => ({ config: { get: vi.fn().mockResolvedValue({ spoolman_url: null }) }, spools: { list: api.list, groups: api.groups, locations: api.locations, update: api.update }, printers: { list: vi.fn().mockResolvedValue([]) }, filaments: { list: vi.fn().mockResolvedValue([]) }, bulkOps: { spools: api.bulk } }))
 vi.mock('../../permissions', () => ({ canDo: () => true }))
 vi.mock('../../contexts/OrgContext', () => ({ useOrg: () => ({ orgId: 1 }) }))
 
@@ -114,4 +114,63 @@ it('uses the Classic unfiltered query and keeps the newest text-filter response'
   } finally {
     definitions.mockRestore()
   }
+})
+
+it('filters a small list locally and uses the group counts for the selection', async () => {
+  api.groups.mockResolvedValue([{ key: rows[0].filament_material, count: 1 }])
+  await mount()
+  const calls = api.list.mock.calls.length
+  fireEvent.change(screen.getByLabelText('Low stock'), { target: { value: 'true' } })
+  expect(screen.getByText('SPL-CERT0001')).toBeVisible()
+  expect(screen.queryByText('SPL-CERT0002')).toBeNull()
+  expect(api.list).toHaveBeenCalledTimes(calls)
+  fireEvent.change(screen.getByLabelText('Group by'), { target: { value: 'material' } })
+  await waitFor(() => expect(api.groups).toHaveBeenCalledWith('material', expect.objectContaining({ low_stock: 'true', org_id: 1 })))
+  expect(screen.getByRole('heading', { name: 'PETG (1)' })).toBeVisible()
+})
+
+it('uses the list API for filters, search and sort above 500 visible spools', async () => {
+  const large = Array.from({ length: 501 }, (_, i) => ({ ...rows[0], id: i + 1 }))
+  api.list.mockImplementation(async filters => filters.status ? [rows[0]] : large)
+  await mount()
+  fireEvent.change(screen.getByLabelText('Brand'), { target: { value: rows[0].filament_brand } })
+  fireEvent.change(screen.getByPlaceholderText('Search by brand, name, or material...'), { target: { value: 'red spool' } })
+  fireEvent.change(screen.getByLabelText('Sort spools'), { target: { value: 'remaining' } })
+  await waitFor(() => expect(api.list).toHaveBeenCalledWith(expect.objectContaining({
+    brand: rows[0].filament_brand, q: 'red spool', sort: 'percent_remaining:asc', org_id: 1,
+  })))
+})
+
+it('shows saved shelf order and moves a writable spool by menu or drop', async () => {
+  const data = [{ ...rows[0], storage_location: 'A' }, { ...rows[1], location_printer_id: 9, storage_location: 'B' }]
+  api.list.mockResolvedValue(data)
+  api.locations.mockResolvedValue([{ name: 'B', count: 1 }, { name: 'A', count: 1 }])
+  api.update.mockResolvedValue({})
+  await mount()
+  fireEvent.click(screen.getByRole('button', { name: 'By location' }))
+  await screen.findByRole('heading', { name: 'B (0)' })
+  const names = screen.getAllByRole('heading', { level: 3 }).map(h => h.textContent)
+  expect(names.indexOf('B (0)')).toBeLessThan(names.indexOf('A (1)'))
+  expect(names).toContain('Printer 9 (1)')
+  expect(screen.queryByRole('combobox', { name: 'Move SPL-CERT0002 to' })).toBeNull()
+  fireEvent.change(screen.getByRole('combobox', { name: 'Move SPL-CERT0001 to' }), { target: { value: 'B' } })
+  expect(api.update).toHaveBeenCalledWith({ id: 1, storage_location: 'B', if_unloaded: true })
+  const target = screen.getByRole('heading', { name: 'B (0)' }).closest('section')!
+  fireEvent.drop(target, { dataTransfer: { getData: () => '2' } })
+  expect(api.update).toHaveBeenCalledTimes(1)
+  fireEvent.drop(target, { dataTransfer: { getData: () => '1' } })
+  expect(api.update).toHaveBeenCalledTimes(2)
+})
+
+it('applies colour distance in the browser below the server threshold', async () => {
+  api.list.mockResolvedValue([{ ...rows[0], color_hex: 'FF0000' }, { ...rows[1], color_hex: 'F80000' }])
+  await mount()
+  const calls = api.list.mock.calls.length
+  fireEvent.click(screen.getByLabelText('Filter by colour'))
+  fireEvent.change(screen.getByLabelText('Choose colour'), { target: { value: '#ff0000' } })
+  expect(screen.getByText('SPL-CERT0001')).toBeVisible()
+  expect(screen.queryByText('SPL-CERT0002')).toBeNull()
+  fireEvent.change(screen.getByLabelText('Colour distance'), { target: { value: '10' } })
+  expect(screen.getByText('SPL-CERT0002')).toBeVisible()
+  expect(api.list).toHaveBeenCalledTimes(calls)
 })

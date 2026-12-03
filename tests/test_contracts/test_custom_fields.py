@@ -663,10 +663,10 @@ def test_csv_shadowed_definitions_and_formula_cells(client, monkeypatch):
     _as(client, SUPERADMIN)
     for route in ('/api/spools/export', '/api/export/spools'):
         reader = csv.DictReader(io.StringIO(client.get(route).text))
-        assert reader.fieldnames[-5:] == ['Size', 'Grade', 'Notes field', 'Tags', 'Size (school)']
+        assert reader.fieldnames[14:19] == ['Size', 'Grade', 'Notes field', 'Tags', 'Size (school)']
         rows = {int(r['ID']): r for r in reader}
-        assert [rows[shared['id']][k] for k in reader.fieldnames[-5:]] == ['M', "'=1+1", "'=1+1", "'=1+1, B", '']
-        assert [rows[owned['id']][k] for k in reader.fieldnames[-5:]] == ['', '', '', '', '1 - 2']
+        assert [rows[shared['id']][k] for k in reader.fieldnames[14:19]] == ['M', "'=1+1", "'=1+1", "'=1+1, B", '']
+        assert [rows[owned['id']][k] for k in reader.fieldnames[14:19]] == ['', '', '', '', '1 - 2']
 
 
 @pytest.mark.parametrize('route', ['/api/spools/export', '/api/export/spools'])

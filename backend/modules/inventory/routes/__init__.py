@@ -1,6 +1,7 @@
 """Inventory routes package — assembles all sub-routers."""
 
 from fastapi import APIRouter
+from modules.inventory import change_events  # register transaction listeners
 from .spool_ops import router as spool_ops_router
 from .spools import router as spools_router
 from .filament_slots import router as filament_slots_router
@@ -8,7 +9,10 @@ from .drying_logs import router as drying_logs_router
 from .filament_library import router as filament_library_router
 from .spoolman import router as spoolman_router
 
+from .browse import router as browse_router
+
 router = APIRouter()
+router.include_router(browse_router)
 # spool_ops first: static paths (/spools/export, /spools/labels/batch, etc.)
 # must register before parameterized /spools/{spool_id} in spools_router
 from .stock import router as stock_router

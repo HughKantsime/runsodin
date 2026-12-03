@@ -1,31 +1,35 @@
 """Spool label/QR generation, CSV export, lookup, scan-assign, and bulk operations."""
-from license_manager import require_feature
+from modules.inventory.change_events import stage
 from core.spool_weight_changes import clear_spool_crossings
 from core.base import slot_filament_value
 
 from modules.inventory.slot_assignments import assign_slot, lock_slot_graph
 from io import BytesIO
-from typing import Optional
+from typing import Annotated, Literal, Optional
 import logging
 
 import qrcode
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.base import FilamentType
-from core.audit import audit_download
+from core.audit import audit_download, export_filters
 from core.db import get_db
+from license_manager import require_feature
 from core.dependencies import log_audit
-from core.rbac import (check_org_access, check_org_write, get_org_scope, require_action, require_role,
-                       should_filter_org, unscoped_write_detail)
+from core.rbac import (check_org_access, check_org_write, require_action, require_role,
+                       unscoped_write_detail)
 from modules.inventory.custom_fields import (
     assign_custom_fields, definitions_for_org, load_spool_definitions_index,
     spool_csv_custom_columns, validate_and_merge_custom_fields,
 )
-from modules.inventory.filament_record import spool_length_fields
+from modules.inventory.filament_record import FILAMENT_RECORD_FIELDS, filament_record_fields, spool_length_fields
+from modules.inventory.list_exports import csv_download, csv_value
+from modules.inventory.list_records import spool_records
+from modules.inventory.listing import LibraryFilters, SpoolFields, select_rows
 from modules.inventory.stock import break_seal
 from modules.inventory.models import Spool
 from modules.printers.models import FilamentSlot, Printer
@@ -36,55 +40,38 @@ log = logging.getLogger("odin.api")
 router = APIRouter(prefix="/spools", tags=["Spools"])
 
 
-@router.get("/export", tags=["Spools"])
+@router.get("/export")
 def export_spools_csv(
-    current_user: dict = Depends(require_role("viewer", scope="read:spools")),
-    db: Session = Depends(get_db),
+    request: Request, response: Response, filters: Annotated[LibraryFilters, Depends()],
+    fields: Annotated[SpoolFields, Depends()], format: Literal["csv", "json"] = "csv",
+    current_user: dict = Depends(require_role("viewer", scope="read:spools")), db: Session = Depends(get_db),
 ):
-    """Export all spools as CSV."""
     require_feature("csv_export")
-    import csv as csv_mod
-    import io as io_mod
+    records = select_rows(spool_records(db, current_user, request, fields), filters, fields, response)
+    if format == "json":
+        result = [row for row, _ in records]
+    else:
+        columns = ["ID", "Brand", "Name", "Material", "Color", "Initial Weight (g)", "Remaining Weight (g)",
+                   "% Remaining", "Status", "Vendor", "Price", "Storage Location", "Notes", "PA Profile"]
+        custom, custom_values = spool_csv_custom_columns(db, current_user, columns, fields.org_id)
+        extra = []
+        taken = set(columns + custom)
+        for name in ("Remaining Length (mm)", *FILAMENT_RECORD_FIELDS):
+            while name in taken:
+                name += " (inventory)"
+            extra.append(name)
+            taken.add(name)
 
-    query = db.query(Spool)
-    org = get_org_scope(current_user)
-    if should_filter_org(current_user, org):
-        query = query.filter((Spool.org_id == org) | Spool.org_id.is_(None))
-    spools = query.all()
-    builtin_headers = [
-        "ID", "Brand", "Name", "Material", "Color", "Initial Weight (g)",
-        "Remaining Weight (g)", "% Remaining", "Status", "Vendor", "Price",
-        "Storage Location", "Notes", "PA Profile",
-    ]
-    cf_headers, cf_row_values = spool_csv_custom_columns(db, current_user, builtin_headers)
-    output = io_mod.StringIO()
-    writer = csv_mod.writer(output)
-    writer.writerow(builtin_headers + cf_headers)
-    for s in spools:
-        writer.writerow([
-            s.id,
-            s.filament.brand if s.filament else "",
-            s.filament.name if s.filament else "",
-            s.filament.material if s.filament else "",
-            s.color_hex or (s.filament.color_hex if s.filament else ""),
-            s.initial_weight_g,
-            s.remaining_weight_g,
-            s.percent_remaining,
-            s.status.value if s.status else "",
-            s.vendor or "",
-            s.price or "",
-            s.storage_location or "",
-            s.notes or "",
-            s.pa_profile or "",
-            *cf_row_values(s),
-        ])
-    audit_download(db, "export.downloaded", details={"export": "spools", "filters": {}})
-    output.seek(0)
-    return StreamingResponse(
-        iter([output.getvalue()]),
-        media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=spools_export.csv"},
-    )
+        def values(row, spool):
+            filament = spool.filament
+            return [spool.id, row["filament_brand"], row["filament_name"], row["filament_material"],
+                    spool.color_hex or (filament.color_hex if filament else ""), spool.initial_weight_g,
+                    spool.remaining_weight_g, spool.percent_remaining, row["status"], spool.vendor,
+                    spool.price or "", spool.storage_location, spool.notes, spool.pa_profile, *custom_values(spool), row["remaining_length_mm"],
+                    *(csv_value(v) for v in filament_record_fields(filament).values())]
+        result = csv_download("spools", columns + custom + extra, (values(row, spool) for row, spool in records), response)
+    audit_download(db, "export.downloaded", details={"export": "spools", "filters": export_filters(**dict(request.query_params))})
+    return result
 
 
 @router.get("/labels/batch", tags=["Spools"])
@@ -294,17 +281,22 @@ async def bulk_update_spools(body: dict, current_user: dict = Depends(require_ac
             )
     count = 0
 
+    owners = {spool.id: spool.org_id for spool in writable_spools}
     if action == "archive":
         for sid in writable_ids:
             result = db.execute(text("UPDATE spools SET status = 'archived' WHERE id = :id AND status != 'archived'"),
                        {"id": sid})
             if result.rowcount:
                 clear_spool_crossings(db, sid)
+                stage(db, "spool", sid, owners[sid], "updated", ["status"])
             count += result.rowcount
     elif action == "activate":
+        inactive_ids = {spool.id for spool in writable_spools if spool.status != "active"}
         for sid in writable_ids:
             result = db.execute(text("UPDATE spools SET status = 'active' WHERE id = :id"),
                        {"id": sid})
+            if result.rowcount and sid in inactive_ids:
+                stage(db, "spool", sid, owners[sid], "updated", ["status"])
             count += result.rowcount
     elif action == "delete":
         for sid in writable_ids:
@@ -313,6 +305,7 @@ async def bulk_update_spools(body: dict, current_user: dict = Depends(require_ac
             if result.rowcount:
                 break_seal(db, sid)
                 clear_spool_crossings(db, sid)
+                stage(db, "spool", sid, owners[sid], "deleted", [])
             count += result.rowcount
     elif "custom_fields" in body and action in ("", "custom_fields", "set_custom_fields", "update"):
         count = len(writable_spools) if has_custom_fields else 0

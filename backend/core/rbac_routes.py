@@ -220,6 +220,8 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
     ],
     "archives.settle_filament": [("POST", "/api/archives/{archive_id}/settle-filament")],
     "spools.edit": [
+        ("PUT", "/api/spools/locations/order"),
+        ("POST", "/api/spools/locations/rename"),
         ("POST", "/api/spools/rfid-onboarding/{spool_id}/merge"),
         ("POST", "/api/spools/rfid-onboarding/{spool_id}/undo-binding"),
         ("POST", "/api/spools/receive"),
@@ -323,6 +325,10 @@ ACTION_FALLBACKS: dict[tuple[str, str], str] = {
 
 # Fixed-role reads with side effects, deliberately not delegable via the matrix.
 ROLE_ROUTES: dict[tuple[str, str], str] = {
+    ("GET", "/api/spools/groups"): "viewer",
+    ("GET", "/api/spools/locations"): "viewer",
+    ("GET", "/api/inventory/search"): "viewer",
+    ("GET", "/api/filaments/export"): "viewer",
     ("GET", "/api/system/license-server-status"): "admin",
 }
 

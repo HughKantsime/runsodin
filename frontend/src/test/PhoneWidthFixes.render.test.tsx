@@ -57,6 +57,24 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
 
+  it('keeps the location columns and move menu within a 390px phone screen', async () => {
+    const location = 'Long storage location '.repeat(4).trim()
+    const spool = { id: 1, qr_code: 'SPL-1', status: 'active', storage_location: location, filament_name: name }
+    const view = mount(<SpoolGrid spools={[spool as any]} sortBy="printer" groupByPrinter={false}
+      searchQuery="" board locations={['Shelf', location]} onMove={noop} selectedSpools={new Set()}
+      onToggleSelect={noop} onLoad={noop} onUnload={noop} onUse={noop} onArchive={noop} onEdit={noop} onDry={noop} />)
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style><main class="p-4">${view.container.innerHTML}</main>`)
+      const move = page.getByRole('combobox', { name: 'Move SPL-1 to' })
+      await move.focus()
+      await move.selectOption('Shelf')
+      expect(await move.inputValue()).toBe('Shelf')
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    } finally { await page.close() }
+  })
+
   it('fits 30 Spoolman rows, confirmation and results at 390px', async () => {
     const rows = Array.from({ length: 30 }, (_, i) => ({
       spoolman_spool_id: i + 1, brand: 'Fixture', name: name.repeat(4), material: 'PLA',
