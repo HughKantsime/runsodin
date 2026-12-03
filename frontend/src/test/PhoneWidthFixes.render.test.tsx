@@ -62,6 +62,52 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
 
+  it.each([[320, 568], [375, 667], [390, 844], [667, 375]])('fits the print outcome actions and Reject dialog at %dx%d', async (width, height) => {
+    const page = await browser.newPage({ viewport: { width, height } })
+    try {
+      await page.route('**/*', route => route.abort())
+      const phone = await page.evaluate(() => matchMedia('(max-width: 639px)').matches)
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: phone && query === '(max-width: 639px)' }))
+      mount(<PrintFailureControl printId={1} status="completed" outcomeAllowed endedAt={correction.at}
+        outcomeAnswer={{ answer: 'good', by: 'Operator', at: correction.at }} />)
+      const showCurrent = async () => {
+        await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${document.body.innerHTML}`)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      }
+      const checkAction = async (name: string) => {
+        const button = page.getByRole('button', { name, exact: true })
+        expect(await button.isVisible()).toBe(true)
+        const box = (await button.boundingBox())!
+        expect(box.height).toBeGreaterThanOrEqual(44)
+        expect(box.x).toBeGreaterThanOrEqual(0)
+        expect(box.x + box.width).toBeLessThanOrEqual(width)
+      }
+      await showCurrent()
+      expect(await page.getByText(/Marked good by Operator/).isVisible()).toBe(true)
+      await checkAction('Change')
+      fireEvent.click(screen.getByRole('button', { name: 'Change' }))
+      await showCurrent()
+      for (const name of ['Good', 'Reject', 'Clear answer']) await checkAction(name)
+      fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+      await showCurrent()
+      const dialog = page.getByRole('dialog', { name: 'Reject print' })
+      const panel = dialog.locator(':scope > div')
+      const box = (await panel.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(0)
+      expect(box.y).toBeGreaterThanOrEqual(0)
+      expect(box.x + box.width).toBeLessThanOrEqual(width)
+      expect(box.y + box.height).toBeLessThanOrEqual(height)
+      expect(await dialog.locator('form').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      for (const name of ['Reject print', 'Cancel']) {
+        await dialog.getByRole('button', { name, exact: true }).scrollIntoViewIfNeeded()
+        await checkAction(name)
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      await page.close()
+    }
+  })
+
   it.each(['classic', 'foundry'])('%s: job timing and printer bed-clear fields fit at 390px', async family => {
     const client = new QueryClient()
     client.setQueryData(['config'], { farm_timezone_effective: { zone: 'America/New_York' } })

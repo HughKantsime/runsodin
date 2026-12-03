@@ -282,7 +282,7 @@ function JobCard({ job, onAction, isSelected, onToggleSelect, isDispatching, dis
         {job.hold === true && !['completed', 'failed', 'cancelled', 'rejected'].includes(job.status) && (
           <span className="job-held px-2 py-0.5 rounded-md text-xs font-medium bg-amber-900/50 text-amber-400" title="Held: the scheduler skips this job until it is released">Held</span>
         )}
-        <OutcomeCorrection key={`${job.id}:${job.status}`} jobId={job.id} status={job.status} />
+        <OutcomeCorrection key={`${job.id}:${job.status}`} jobId={job.id} status={job.status} blocked={job.outcome_correction_blocked} />
       </div>
       <div className="mt-2 text-sm">
         <span className="text-xs text-[var(--brand-text-muted)] mr-1">Printer</span>
@@ -375,7 +375,7 @@ export default function JobRow({ job, onAction, dragProps, isSelected, onToggleS
           {job.hold === true && !['completed', 'failed', 'cancelled', 'rejected'].includes(job.status) && (
             <span className="job-held px-2 py-0.5 rounded-md text-xs font-medium bg-amber-900/50 text-amber-400" title="Held: the scheduler skips this job until it is released">Held</span>
           )}
-          <OutcomeCorrection key={`${job.id}:${job.status}`} jobId={job.id} status={job.status} />
+          <OutcomeCorrection key={`${job.id}:${job.status}`} jobId={job.id} status={job.status} blocked={job.outcome_correction_blocked} />
         </div>
       </td>
       <td className="px-3 md:px-4 py-3">

@@ -146,6 +146,7 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
         ("POST", "/api/jobs/{job_id}/link-print"),
         ("POST", "/api/jobs/{job_id}/reset"),
         ("POST", "/api/jobs/{job_id}/outcome"),
+        ("POST", "/api/print-jobs/{print_id}/outcome"),
         ("POST", "/api/print-jobs/{print_id}/mark-failed"),
         ("POST", "/api/print-jobs/{print_id}/undo-failure"),
     ],

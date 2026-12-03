@@ -266,6 +266,15 @@ class PlateClearJob(BaseModel):
     name: str
 
 
+class LastPrintOutcome(BaseModel):
+    print_id: int
+    answer: Optional[Literal['good', 'reject']]
+    by: Optional[str]
+    at: Optional[str]
+    allowed: bool
+    reason_label: Optional[str] = None
+
+
 class PlateClearState(BaseModel):
     needed: bool
     has_waiting_job: bool
@@ -327,6 +336,7 @@ class PrinterResponse(PrinterBase):
     feeding_slot: Optional[int] = None
     chamber_temp: Optional[float] = None
     plate_clear_confirmed_at: Optional[datetime] = None
+    last_print_outcome: Optional[LastPrintOutcome] = None
     plate_clear: Optional[PlateClearState] = None
     @field_serializer('print_stage')
     def _pause_stage_text(self, value):

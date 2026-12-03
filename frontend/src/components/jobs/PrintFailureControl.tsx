@@ -1,44 +1,32 @@
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { fetchAPI } from '../../api/client'
-import { canDo, getCurrentUser } from '../../permissions'
+import PrintFailureForm, { canCorrectPrint } from './PrintFailureForm'
+import PrintOutcomePrompt from './PrintOutcomePrompt'
 import Modal from '../ui/Modal'
-import { Button, Select, Textarea } from '../ui'
+import { Button } from '../ui'
 import ExpandableNote from '../ui/ExpandableNote'
 import { formatDate } from '../../utils/shared'
 
-import type { FailureCorrection } from '../../types/job'
+import type { FailureCorrection, OutcomeAnswer } from '../../types/job'
 
 type Props = {
+  outcomeAnswer?: OutcomeAnswer | null; outcomeAllowed?: boolean
   printId: number; status: string; endedAt?: string | null
   correction?: FailureCorrection | null; onCorrected?: () => void; inline?: boolean
   canCorrect?: boolean; compactNote?: boolean
 }
-const reasons = [
-  ['no_filament', 'No filament fed / printed air'],
-  ['filament_supply', 'Filament ran out or tangled'],
-  ['first_layer', 'First layer did not stick'],
-  ['came_loose', 'Print came loose or spaghetti'],
-  ['under_extrusion', 'Nozzle clog or under-extrusion'],
-  ['printer_fault', 'Printer fault or error code'],
-  ['power_connection', 'Power or connection loss'],
-  ['other', 'Other'],
-]
-
-function canCorrectPrint() {
-  const user = getCurrentUser()
-  return !!user && (user.role === 'admin' && !user.group_id ||
-    ['operator', 'admin'].includes(user.role) && canDo('jobs.edit'))
-}
-
 export default function PrintFailureControl(props: Props) {
+  if (props.printId && (props.outcomeAnswer || props.status === 'completed' && props.endedAt && props.outcomeAllowed !== undefined)) {
+    return <PrintOutcomePrompt hideUnansweredWhenLocked printId={props.printId} answer={props.outcomeAnswer} allowed={props.outcomeAllowed}
+      reason={props.correction?.reason_label} note={props.correction?.note} inline={props.inline} />
+  }
   if (!props.printId || (!props.correction && (props.status !== 'cancelled' || !props.endedAt))) return null
   return <Control {...props} />
 }
 
 function Control({ printId, correction, onCorrected, inline = false, canCorrect = false, compactNote = false }: Props) {
   const client = useQueryClient()
-  const id = useId()
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [note, setNote] = useState('')
@@ -80,19 +68,9 @@ function Control({ printId, correction, onCorrected, inline = false, canCorrect 
       </div>
     </div>
   ) : (
-    <form className="space-y-4" onSubmit={event => { event.preventDefault(); void save(false) }}>
-        <Select id={`${id}-reason`} label="Reason" required value={reason} onChange={event => setReason(event.target.value)} className="min-h-11">
-          <option value="">Choose a reason</option>
-          {reasons.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </Select>
-        <Textarea id={`${id}-note`} label="Note (optional)" maxLength={1000} value={note} onChange={event => setNote(event.target.value)} className="min-h-11" />
-        <p>This changes the outcome only. Recorded filament and cost stay as they are.</p>
-        {error && <p role="alert">{error}</p>}
-        <div data-modal-footer className="flex flex-wrap gap-3">
-          <Button type="submit" disabled={pending || !reason} className="min-h-11">{pending ? 'Saving…' : 'Save failure correction'}</Button>
-          <Button type="button" variant="secondary" disabled={pending} onClick={() => setOpen(false)} className="min-h-11">Cancel</Button>
-        </div>
-    </form>
+    <PrintFailureForm reason={reason} setReason={setReason} note={note} setNote={setNote}
+      pending={pending} error={error} submitLabel="Save failure correction" onSave={() => void save(false)}
+      onCancel={() => setOpen(false)} />
   )
   return <div className="text-sm font-normal break-words" onClick={event => event.stopPropagation()}>
     {correction && <div>

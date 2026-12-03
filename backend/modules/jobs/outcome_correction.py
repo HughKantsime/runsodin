@@ -47,10 +47,12 @@ def reclassify_outcome(job_id: int, body: OutcomeCorrection,
             or (body.print_id is not None and body.print_id != attempt.id)):
         db.rollback()
         raise HTTPException(409, 'The latest print must have the same terminal outcome as its job')
-    from modules.jobs.print_failure import record
+    from modules.jobs.print_failure import CHANGE_PRINT_ANSWER, record, rejected_from_completed
     saved = record(db, attempt.id)
     if saved and saved.get('active'):
         db.rollback()
+        if rejected_from_completed(saved):
+            raise HTTPException(409, CHANGE_PRINT_ANSWER)
         raise HTTPException(409, 'Use Back to cancelled on the print to undo its failure correction.')
     # Historical archive ownership can differ from a job's current owner.
     # Reuse the archive's own audience guard before changing any history.

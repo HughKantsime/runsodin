@@ -272,8 +272,11 @@ def enrich_printer_facts(db, printers, actor):
     facts = read_facts(db, printers)
     cleared = plate_clear_times(db, [p.id for p in printers], actor)
     from modules.printers.plate_clear import plate_clear_states
+    from modules.jobs.services import last_print_outcomes
+    outcomes = last_print_outcomes(db, printers, actor)
     plate_states = plate_clear_states(db, printers, actor)
     for printer in printers:
+        printer.last_print_outcome = outcomes.get(printer.id)
         printer.plate_clear = plate_states[printer.id]
         observed = facts.get(printer.id, {})
         printer.feeding_slot = observed.get('feeding_slot')

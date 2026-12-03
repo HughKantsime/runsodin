@@ -11,6 +11,7 @@ import type {
   TimelineResponse,
   PrintJob,
   PrintJobStats,
+  OutcomeAnswer,
   PrintFile,
   Preset,
   PresetCreate,
@@ -92,6 +93,9 @@ export const jobActions = {
 
 // Print Jobs (MQTT tracked)
 export const printJobs = {
+  answerOutcome: (id: number, body: { answer: 'good' | 'none' } | { answer: 'reject'; reason: string; note: string }) =>
+    fetchAPI<{ id: number; status: string; outcome_answer: OutcomeAnswer | null; warnings: string[] }>(
+      `/print-jobs/${id}/outcome`, { method: 'POST', quiet: true, body: JSON.stringify(body) }),
   list: (params: Record<string, string | number> = {}): Promise<PrintJob[]> => {
     const query = new URLSearchParams(params as Record<string, string>).toString()
     return fetchAPI('/print-jobs' + (query ? '?' + query : ''))

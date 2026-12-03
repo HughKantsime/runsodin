@@ -179,6 +179,11 @@ def job_actual_costs(db, jobs, config, user):
     return {job.id: cost_actual(attempts[job.id], config, job.quantity_on_bed) for job in jobs}
 
 
+def last_print_outcomes(db, printers, user):
+    from .print_failure import last_print_outcomes as read_outcomes
+    return read_outcomes(db, printers, user)
+
+
 def annotate_print_failures(db, rows, *, archive=False, user=None):
     from .print_failure import annotate
     return annotate(db, rows, archive=archive, user=user)

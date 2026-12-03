@@ -1,4 +1,5 @@
 import { useEffect, useRef, useCallback } from 'react'
+import { isActivePrintState } from '../utils/shared'
 import { mergePrinter } from '../utils/printerLiveValues'
 import type { Printer } from '../types/printer'
 import { useQueryClient } from '@tanstack/react-query'
@@ -158,6 +159,8 @@ export default function useWebSocket() {
                   nozzle_temp: d.nozzle_temp ?? p.nozzle_temp,
                   nozzle_target_temp: d.nozzle_target ?? p.nozzle_target_temp,
                   gcode_state: d.state ?? p.gcode_state,
+                  ...(p.last_print_outcome && isActivePrintState({ api_type: p.api_type, gcode_state: d.state, display_state: d.display_state })
+                    && { last_print_outcome: null }),
                   ...(d.state != null && {
                     state_needs_attention: d.state_needs_attention,
                     display_state: d.display_state,

@@ -61,6 +61,7 @@ export interface Job {
   pinned_printer_id: number | null;
   pinned_printer_issue: 'pinned_printer_missing' | 'pinned_printer_inactive' | 'pinned_printer_deleted'
     | 'pinned_printer_inaccessible' | 'pinned_target_invalid' | null;
+  outcome_correction_blocked?: boolean;
   no_start_state?: 'needs_check' | 'recorded';
   printer_has_dispatch_claim?: boolean;
   /** Why a queued job is not printing; computed by the server on GET /jobs and GET /jobs/{id}. */
@@ -200,9 +201,13 @@ export interface TimelineResponse {
 
 // ---- Print Jobs (MQTT tracked) ----
 
+export type OutcomeAnswer = { answer: 'good' | 'reject'; by: string; at: string }
+
 export interface PrintJob {
   remaining_minutes?: number | null;
   scheduled_job_id?: number | null;
+  outcome_answer?: OutcomeAnswer | null;
+  outcome_answer_allowed?: boolean;
   failure_correction_allowed?: boolean;
   failure_correction?: FailureCorrection | null;
   awaiting_confirmation?: boolean;

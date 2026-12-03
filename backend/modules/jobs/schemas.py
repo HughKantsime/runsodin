@@ -158,6 +158,7 @@ class WaitingReason(BaseModel):
 
 
 class JobResponse(JobBase):
+    outcome_correction_blocked: bool = False
     no_start_state: Optional[Literal["needs_check", "recorded"]] = None
     printer_has_dispatch_claim: bool = False
 
@@ -165,6 +166,8 @@ class JobResponse(JobBase):
     def serialize_recovery_hint(self, handler):
         # An absent hint conveys no evidence about claims outside the caller's scope.
         result = handler(self)
+        if not self.outcome_correction_blocked:
+            result.pop('outcome_correction_blocked', None)
         if self.no_start_state is None:
             result.pop('no_start_state', None)
         if not self.printer_has_dispatch_claim:

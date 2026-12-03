@@ -3,10 +3,10 @@ import { useQueryClient } from '@tanstack/react-query'
 import { fetchAPI } from '../../api/client'
 import { canDo } from '../../permissions'
 
-type Props = { jobId: number; printId?: number; status: string; onCorrected?: () => void }
+type Props = { jobId: number; printId?: number; status: string; blocked?: boolean; onCorrected?: () => void }
 
 export default function OutcomeCorrection(props: Props) {
-  if (!props.jobId || props.status !== 'failed' || !canDo('jobs.edit')) return null
+  if (props.blocked || !props.jobId || props.status !== 'failed' || !canDo('jobs.edit')) return null
   return <CorrectionControl {...props} />
 }
 
