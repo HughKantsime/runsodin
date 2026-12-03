@@ -2,8 +2,8 @@ import { materialLabel, spoolSlotNumbers } from '../../utils/shared'
 import CataloguePicker from './CataloguePicker'
 import { useFoundry } from '../../hooks/themePreferences'
 import SlotTile from '../foundry/SlotTile'
-import { useState, useEffect, useContext } from 'react'
-import { useQuery, useQueryClient, QueryClientContext } from '@tanstack/react-query'
+import { useState, useEffect } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { spools as spoolsApi } from '../../api'
 import { Modal } from '../ui'
 import { PurchaseFields, PURCHASE_CURRENCIES, validPurchaseDecimal, purchaseAudience, type PurchasePrincipal } from './PurchaseEvidenceModal'
@@ -230,16 +230,8 @@ export function LoadSpoolModal({ spool, printers, onClose, onLoad }: { spool: an
   )
 }
 
-export function UseSpoolModal({ spool, filament, onClose, onUse }: { spool: any; filament?: any; onClose: () => void; onUse: (data: any) => void }) {
-  const queryClient = useContext(QueryClientContext)
-  const cachedFilaments = queryClient?.getQueryData<any[]>(['filaments'])
-  const matchedFilament = filament ?? cachedFilaments?.find(
-    f => String(f.id).replace(/^lib_/, '') === String(spool.filament_id)
-  )
-  const hasLengthSpecs = matchedFilament
-    ? (matchedFilament.density_g_cm3 != null && matchedFilament.diameter_mm != null)
-    : (spool.remaining_length_mm != null || spool.used_length_mm != null)
-
+export function UseSpoolModal({ spool, onClose, onUse }: { spool: any; onClose: () => void; onUse: (data: any) => void }) {
+  const hasLengthSpecs = spool.can_use_by_length
   const [mode, setMode] = useState<'weight' | 'length'>('weight')
   const [form, setForm] = useState({
     weight_used_g: '',

@@ -3,6 +3,7 @@ import type {
   Spool,
   PurchaseEvidence,
   SpoolCreate,
+  SpoolLookup,
   SpoolListFilters,
   SpoolUseRequest,
   SpoolDryingRecord,
@@ -52,7 +53,7 @@ export const spools = {
     body: JSON.stringify(length_mm !== undefined ? { length_mm, notes } : { weight_used_g, notes }),
   }),
   archive: (id: number): Promise<void> => fetchAPI(`/spools/${id}`, { method: 'DELETE' }),
-  lookup: (qrCode: string): Promise<Spool> => fetchAPI(`/spools/lookup/${qrCode}`),
+  lookup: (qrCode: string): Promise<SpoolLookup> => fetchAPI(`/spools/lookup/${qrCode}`),
   scanAssign: (qrCode: string, printerId: number, slot: number): Promise<unknown> => fetchAPI('/spools/scan-assign', {
     method: 'POST',
     body: JSON.stringify({ qr_code: qrCode, printer_id: printerId, slot: slot }),

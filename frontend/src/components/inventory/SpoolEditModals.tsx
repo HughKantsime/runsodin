@@ -252,6 +252,12 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
     Array.isArray(filament?.multi_color_hexes) ? [...filament.multi_color_hexes] : []
   )
 
+  const hasColourPair = (colors: string[]) => colors.filter(color => color.trim()).length >= 2
+  const updateColors = (colors: string[]) => {
+    setMultiColors(colors)
+    if (!hasColourPair(colors)) setForm(prev => ({ ...prev, multi_color_direction: '' }))
+  }
+
   const handleSubmit = (e) => {
     e.preventDefault()
     setFormError('')
@@ -301,10 +307,6 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
         .filter(c => c.length > 0)
       const direction = form.multi_color_direction || null
       if (cleanedColors.length === 0) {
-        if (direction !== null) {
-          setFormError('Add at least 2 colours or clear the multi-colour direction.')
-          return
-        }
         payload.multi_color_hexes = null
         payload.multi_color_direction = null
       } else {
@@ -566,7 +568,7 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
                             onChange={e => {
                               const next = [...multiColors]
                               next[index] = e.target.value.replace('#', '')
-                              setMultiColors(next)
+                              updateColors(next)
                             }}
                             className="flex-1 min-w-0 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-1.5 text-sm text-[var(--brand-text-primary)] font-mono"
                           />
@@ -579,13 +581,7 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
                           <button
                             type="button"
                             aria-label={`Remove colour ${index + 1}`}
-                            onClick={() => {
-                              const next = multiColors.filter((_, i) => i !== index)
-                              setMultiColors(next)
-                              if (next.length === 0) {
-                                setForm(prev => ({ ...prev, multi_color_direction: '' }))
-                              }
-                            }}
+                            onClick={() => updateColors(multiColors.filter((_, i) => i !== index))}
                             className="px-2 py-1.5 min-h-[44px] sm:min-h-0 text-xs bg-[var(--brand-input-bg)] hover:bg-[var(--brand-card-border)] rounded-md text-[var(--brand-text-secondary)] shrink-0"
                           >
                             Remove
@@ -595,31 +591,33 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
                     </div>
                   )}
 
-                  <fieldset className="space-y-1.5">
-                    <legend className="text-xs text-[var(--brand-text-muted)]">Multi-colour arrangement</legend>
-                    <div className="flex flex-wrap gap-3">
-                      <label className="flex items-center gap-2 text-xs text-[var(--brand-text-secondary)] min-h-[44px] sm:min-h-0">
-                        <input
-                          type="radio"
-                          name="multi-color-direction"
-                          value="longitudinal"
-                          checked={form.multi_color_direction === 'longitudinal'}
-                          onChange={() => setForm({ ...form, multi_color_direction: 'longitudinal' })}
-                        />
-                        <span>Side by side along the length</span>
-                      </label>
-                      <label className="flex items-center gap-2 text-xs text-[var(--brand-text-secondary)] min-h-[44px] sm:min-h-0">
-                        <input
-                          type="radio"
-                          name="multi-color-direction"
-                          value="coaxial"
-                          checked={form.multi_color_direction === 'coaxial'}
-                          onChange={() => setForm({ ...form, multi_color_direction: 'coaxial' })}
-                        />
-                        <span>One inside the other</span>
-                      </label>
-                    </div>
-                  </fieldset>
+                  {hasColourPair(multiColors) && (
+                    <fieldset className="space-y-1.5">
+                      <legend className="text-xs text-[var(--brand-text-muted)]">Multi-colour arrangement</legend>
+                      <div className="flex flex-wrap gap-3">
+                        <label className="flex items-center gap-2 text-xs text-[var(--brand-text-secondary)] min-h-[44px] sm:min-h-0">
+                          <input
+                            type="radio"
+                            name="multi-color-direction"
+                            value="longitudinal"
+                            checked={form.multi_color_direction === 'longitudinal'}
+                            onChange={() => setForm({ ...form, multi_color_direction: 'longitudinal' })}
+                          />
+                          <span>Side by side along the length</span>
+                        </label>
+                        <label className="flex items-center gap-2 text-xs text-[var(--brand-text-secondary)] min-h-[44px] sm:min-h-0">
+                          <input
+                            type="radio"
+                            name="multi-color-direction"
+                            value="coaxial"
+                            checked={form.multi_color_direction === 'coaxial'}
+                            onChange={() => setForm({ ...form, multi_color_direction: 'coaxial' })}
+                          />
+                          <span>One inside the other</span>
+                        </label>
+                      </div>
+                    </fieldset>
+                  )}
                 </div>
               )}
             </div>

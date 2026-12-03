@@ -62,6 +62,23 @@ export interface Spool {
   filament_color_hex: string | null;
   remaining_length_mm?: number | null;
   used_length_mm?: number | null;
+  can_use_by_length?: boolean;
+}
+
+export interface SpoolLookup {
+  id: number;
+  qr_code: string;
+  brand: string | null;
+  name: string | null;
+  material: string | null;
+  color_hex: string | null;
+  remaining_weight: number | null;
+  initial_weight: number | null;
+  remaining_length_mm: number | null;
+  used_length_mm: number | null;
+  can_use_by_length: boolean;
+  location_printer_id: number | null;
+  location_slot: number | null;
 }
 
 export interface SpoolCreate {

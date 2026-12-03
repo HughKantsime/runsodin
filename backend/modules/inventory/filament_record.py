@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from typing import Any, Optional
 
 FILAMENT_RECORD_FIELDS = (
@@ -42,12 +43,16 @@ def reject_bool_number(value: Any, label: str) -> Any:
     return value
 
 
+def _has_control_character(value: str) -> bool:
+    return any(unicodedata.category(ch) == "Cc" for ch in value)
+
+
 def clean_optional_text(value: Any, max_length: int, label: str) -> Optional[str]:
     if value is None:
         return None
     if not isinstance(value, str):
         raise ValueError(f"{label} must be text")
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+    if _has_control_character(value):
         raise ValueError(f"{label} must not contain control characters")
     stripped = value.strip()
     if not stripped:
@@ -66,7 +71,7 @@ def clean_multi_color_hexes(value: Any) -> Optional[list[str]]:
         raise ValueError("Multi-colour requires between 2 and 8 colours")
     cleaned: list[str] = []
     for item in value:
-        if not isinstance(item, str) or any(ord(ch) < 32 or ord(ch) == 127 for ch in item):
+        if not isinstance(item, str) or _has_control_character(item):
             raise ValueError("Each multi-colour value must be six hexadecimal digits")
         raw = item.strip()
         if raw.startswith("#"):
@@ -82,7 +87,7 @@ def clean_multi_color_direction(value: Any) -> Optional[str]:
         return None
     if not isinstance(value, str):
         raise ValueError("Multi-colour direction must be 'coaxial' or 'longitudinal'")
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+    if _has_control_character(value):
         raise ValueError("Multi-colour direction must not contain control characters")
     stripped = value.strip()
     if not stripped:
@@ -147,7 +152,7 @@ def grams_to_length(grams: float, density_g_cm3: float, diameter_mm: float) -> f
     return grams / grams_per_mm
 
 
-def spool_length_fields(spool: Any) -> dict[str, Optional[int]]:
+def spool_length_fields(spool: Any) -> dict[str, int | bool | None]:
     """Derive remaining_length_mm and used_length_mm (rounded to 1 mm) on read."""
     filament = spool.filament
     density = filament.density_g_cm3 if filament is not None else None
@@ -159,7 +164,7 @@ def spool_length_fields(spool: Any) -> dict[str, Optional[int]]:
         or density <= 0
         or diameter <= 0
     ):
-        return {"remaining_length_mm": None, "used_length_mm": None}
+        return {"can_use_by_length": False, "remaining_length_mm": None, "used_length_mm": None}
 
     remaining_length_mm: Optional[int] = None
     if spool.remaining_weight_g is not None and math.isfinite(spool.remaining_weight_g):
@@ -177,7 +182,7 @@ def spool_length_fields(spool: Any) -> dict[str, Optional[int]]:
         used_g = max(0.0, float(spool.initial_weight_g) - float(spool.remaining_weight_g))
         used_length_mm = round(grams_to_length(used_g, float(density), float(diameter)))
 
-    return {"remaining_length_mm": remaining_length_mm, "used_length_mm": used_length_mm}
+    return {"can_use_by_length": True, "remaining_length_mm": remaining_length_mm, "used_length_mm": used_length_mm}
 
 
 def resolve_spool_use(body: Any, filament: Any) -> tuple[float, Optional[dict[str, float]]]:
@@ -189,12 +194,7 @@ def resolve_spool_use(body: Any, filament: Any) -> tuple[float, Optional[dict[st
 
     if has_length:
         raw_length = body.length_mm
-        if (
-            isinstance(raw_length, bool)
-            or not math.isfinite(raw_length)
-            or raw_length <= 0
-            or raw_length > MAX_USE_LENGTH_MM
-        ):
+        if not math.isfinite(raw_length) or not 0 < raw_length <= MAX_USE_LENGTH_MM:
             raise ValueError("Filament usage length must be a finite number greater than 0 and at most 2,000,000 mm")
         density = filament.density_g_cm3 if filament is not None else None
         diameter = filament.diameter_mm if filament is not None else None
@@ -217,8 +217,6 @@ def resolve_spool_use(body: Any, filament: Any) -> tuple[float, Optional[dict[st
             "diameter_mm": float(diameter),
         }
 
-    if isinstance(body.weight_used_g, bool) or isinstance(body.grams, bool):
-        raise ValueError("Filament usage must be a positive number of grams")
     grams = body.resolved_grams
     if not math.isfinite(grams) or grams <= 0:
         raise ValueError("Filament usage must be a positive number of grams")

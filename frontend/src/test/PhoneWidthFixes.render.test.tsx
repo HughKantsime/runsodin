@@ -12,6 +12,8 @@ import FilamentCatalogueSettings from '../components/admin/FilamentCatalogueSett
 import FilamentLibraryView from '../components/inventory/FilamentLibraryView'
 import SpoolGrid from '../components/inventory/SpoolGrid'
 import ExpandableNote from '../components/ui/ExpandableNote'
+import { EditFilamentModal } from '../components/inventory/SpoolEditModals'
+import { UseSpoolModal } from '../components/inventory/SpoolModals'
 import SpoolCard from '../components/inventory/SpoolCard'
 import SlotTile from '../components/foundry/SlotTile'
 import PrinterCard from '../components/foundry/PrinterCard'
@@ -46,6 +48,37 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(['classic', 'foundry'])('%s: material details and both spool usage modes fit at 390px', async family => {
+    document.documentElement.dataset.themeFamily = family
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    const checkWidth = async (label: string) => {
+      await page.setContent(`<!doctype html><html data-theme-family="${family}"><head><style>${css}</style></head><body>${document.body.innerHTML}</body></html>`)
+      expect(await page.getByRole('dialog').getByLabel(label).isVisible()).toBe(true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      const form = page.getByRole('dialog').locator('form')
+      expect(await form.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    }
+    try {
+      await page.route('**/*', route => route.abort())
+      // Modal selects its phone sheet via matchMedia before the DOM is copied into Chromium.
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 639px)' }))
+      const view = mount(<EditFilamentModal filament={{ brand: 'Fixture', name: 'Multi', material: 'PLA',
+        multi_color_hexes: Array(8).fill('ABCDEF'), multi_color_direction: 'coaxial' }} onClose={noop} onSave={noop} />)
+      fireEvent.click(screen.getByRole('button', { name: /Material details/i }))
+      await checkWidth('Colour 8 hex')
+      view.unmount()
+
+      mount(<UseSpoolModal spool={{ id: 1, remaining_weight_g: 500, remaining_length_mm: 167642, can_use_by_length: true }}
+        onClose={noop} onUse={noop} />)
+      await checkWidth('Weight Used (g)')
+      fireEvent.click(screen.getByLabelText('By length (m)'))
+      await checkWidth('Length Used (m)')
+    } finally {
+      vi.unstubAllGlobals()
+      await page.close()
+    }
+  })
 
   it.each(['classic', 'foundry'])('%s: 390px catalogue and failure form targets', async family => {
     document.documentElement.dataset.themeFamily = family

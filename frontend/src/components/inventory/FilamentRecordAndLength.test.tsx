@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EditFilamentModal, EditSpoolModal } from './SpoolEditModals'
 import { UseSpoolModal } from './SpoolModals'
@@ -123,26 +124,43 @@ describe('EditFilamentModal material details and multi-colour', () => {
     expect(sent).not.toHaveProperty('multi_color_direction')
   })
 
-  it('caps multi-colour swatches at 8 and supports phone-width wrapping without overflow', () => {
-    vi.stubGlobal('innerWidth', 390)
-    render(
-      <div style={{ width: 390 }}>
-        <EditFilamentModal filament={null} onClose={() => {}} onSave={vi.fn()} />
-      </div>,
-    )
+  it('clears the arrangement when fewer than two colours remain', () => {
+    const onSave = vi.fn()
+    render(<EditFilamentModal filament={{ brand: 'Fixture', name: 'Dual', material: 'PLA',
+      multi_color_hexes: ['123456', 'ABCDEF'], multi_color_direction: 'coaxial' }} onClose={() => {}} onSave={onSave} />)
+    fireEvent.click(screen.getByRole('button', { name: /Material details/i }))
+    const arrangement = () => screen.queryByLabelText('One inside the other')
+    expect(arrangement()).toBeChecked()
+    fireEvent.change(screen.getByLabelText('Colour 2 hex'), { target: { value: '' } })
+    expect(arrangement()).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Colour 2 hex'), { target: { value: '112233' } })
+    expect(arrangement()).not.toBeChecked()
+    fireEvent.click(arrangement()!)
+    fireEvent.click(screen.getByLabelText('Remove colour 2'))
+    expect(arrangement()).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Add colour' }))
+    fireEvent.change(screen.getByLabelText('Colour 2 hex'), { target: { value: '445566' } })
+    expect(arrangement()).not.toBeChecked()
+    fireEvent.click(screen.getByLabelText('Remove colour 2'))
+    fireEvent.click(screen.getByLabelText('Remove colour 1'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ multi_color_hexes: null, multi_color_direction: null }))
+  })
+
+  it('caps multi-colour swatches at 8', () => {
+    render(<EditFilamentModal filament={null} onClose={() => {}} onSave={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: /Material details/i }))
     const addBtn = screen.getByRole('button', { name: 'Add colour' })
     for (let i = 0; i < 8; i++) {
       fireEvent.click(addBtn)
+      fireEvent.change(screen.getByLabelText(`Colour ${i + 1} hex`), { target: { value: '112233' } })
     }
     expect(addBtn).toBeDisabled()
     expect(screen.getByLabelText('One inside the other')).toBeInTheDocument()
 
-    const dialog = screen.getByRole('dialog')
     const details = document.getElementById('filament-material-details')!
     const grid = details.querySelector('.grid')!
     expect(grid).toHaveClass('grid-cols-1', 'sm:grid-cols-2')
-    expect(dialog.scrollWidth).toBeLessThanOrEqual(390)
   })
 })
 
@@ -155,6 +173,7 @@ describe('UseSpoolModal and spools.use API client', () => {
     remaining_weight_g: 500,
     remaining_length_mm: 167642,
     used_length_mm: 167642,
+    can_use_by_length: true,
   }
 
   it('defaults to weight and sends the old weight body, and sends length_mm for metres', () => {
@@ -179,10 +198,20 @@ describe('UseSpoolModal and spools.use API client', () => {
   })
 
   it('disables length choice and shows guidance when density or diameter is missing', () => {
-    const noSpecsSpool = { ...baseSpool, remaining_length_mm: null, used_length_mm: null }
+    const noSpecsSpool = { ...baseSpool, can_use_by_length: false, remaining_length_mm: null, used_length_mm: null }
     render(<UseSpoolModal spool={noSpecsSpool} onClose={() => {}} onUse={vi.fn()} />)
     expect(screen.getByLabelText('By length (m)')).toBeDisabled()
     expect(screen.getByText('Set density and diameter on this filament to enter a length.')).toBeInTheDocument()
+  })
+
+  it.each([false, true])('enables length for an unmeasured spool with stale cache = %s', stale => {
+    const client = new QueryClient()
+    if (stale) client.setQueryData(['filaments'], [{ id: 'lib_5', density_g_cm3: null, diameter_mm: null }])
+    render(<QueryClientProvider client={client}>
+      <UseSpoolModal spool={{ ...baseSpool, remaining_weight_g: null, remaining_length_mm: null, used_length_mm: null }}
+        onClose={() => {}} onUse={vi.fn()} />
+    </QueryClientProvider>)
+    expect(screen.getByLabelText('By length (m)')).toBeEnabled()
   })
 
   it('spools.use API sends weight_used_g for weight and length_mm for length', async () => {

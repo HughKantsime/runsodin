@@ -48,7 +48,7 @@ class FilamentLibrary(Base):
     pattern = Column(String(32), nullable=True)
     translucent = Column(Boolean, nullable=True)
     glow = Column(Boolean, nullable=True)
-    multi_color_hexes = Column(JSON, nullable=True)
+    multi_color_hexes = Column(JSON(none_as_null=True), nullable=True)
     multi_color_direction = Column(Text, nullable=True)
     __table_args__ = (Index('uq_filament_catalogue_code', 'brand', 'catalogue_code', unique=True,
                            sqlite_where=text('catalogue_code IS NOT NULL'),

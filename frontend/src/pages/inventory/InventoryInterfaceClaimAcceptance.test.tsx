@@ -13,6 +13,7 @@ vi.mock('../../contexts/OrgContext', () => ({ useOrg: () => ({ orgId: 17 }) }))
 // Decoder/image capture are external boundaries: frame→lookup flow, not actual QR decoding.
 vi.mock('jsqr', () => ({ default: api.decoder }))
 const spool = { id: 1, qr_code: 'SPL-ACCEPTANCE', status: 'active', filament_brand: 'Fixture', filament_name: 'Low spool', filament_material: 'PLA', filament_color_hex: 'FF0000', initial_weight_g: 1000, remaining_weight_g: 100, percent_remaining: 10, location_printer_id: null, pa_profile: 'K0.042', is_low_stock: false }
+const lookup = { id: 1, qr_code: spool.qr_code, brand: 'Fixture', name: 'Low spool', material: 'PLA', color_hex: 'FF0000', initial_weight: 1000, remaining_weight: 100, remaining_length_mm: 33528 }
 const data = [spool, { ...spool, id: 2, qr_code: 'SPL-SECOND', filament_name: 'Loaded spool', remaining_weight_g: 600, percent_remaining: 60, location_printer_id: 5, location_slot: 2 }, { ...spool, id: 3, qr_code: 'SPL-ARCHIVED', filament_name: 'Archived spool', remaining_weight_g: 200, percent_remaining: 20, status: 'archived' }]
 const printer = { id: 5, name: 'Acceptance AMS', is_active: true, slot_count: 4, filament_slots: [] }
 const clients: QueryClient[] = []
@@ -28,7 +29,7 @@ async function manualCode(code = ' acceptance ', onAssigned = vi.fn()) {
 function selectSlot(slot = '3') { fireEvent.change(screen.getByRole('combobox'), { target: { value: '5' } }); fireEvent.click(screen.getByRole('button', { name: slot, exact: true })) }
 beforeEach(() => {
   vi.clearAllMocks(); api.list.mockImplementation(async ({ status }) => status ? data.filter(s => s.status === status) : data)
-  api.lookup.mockResolvedValue(spool); api.printers.mockResolvedValue([printer, { ...printer, id: 6, name: 'Inactive printer', is_active: false }]); api.assign.mockResolvedValue({ success: true, message: 'Assigned acceptance spool' })
+  api.lookup.mockResolvedValue(lookup); api.printers.mockResolvedValue([printer, { ...printer, id: 6, name: 'Inactive printer', is_active: false }]); api.assign.mockResolvedValue({ success: true, message: 'Assigned acceptance spool' })
   api.camera.mockResolvedValue({ getTracks: () => [{ stop: api.stop }] }); api.decoder.mockReturnValue(null)
   vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { mediaDevices: { getUserMedia: api.camera } }))
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
@@ -76,7 +77,11 @@ it('F06-6.2-04 assignment rejection remains visible and does not signal completi
   expect(await screen.findByText('Failed to assign spool')).toBeInTheDocument(); expect(screen.queryByText('Assigned acceptance spool')).not.toBeInTheDocument()
 })
 it('F06-6.2-04 CLAIM GAP: assignment dialog preserves measured zero remaining weight', async () => {
-  api.lookup.mockResolvedValue({ ...spool, remaining_weight_g: 0 }); await manualCode(); expect(screen.getByRole('dialog')).toHaveTextContent('Fixture PLA • 0g')
+  api.lookup.mockResolvedValue({ ...lookup, remaining_weight: 0, remaining_length_mm: 0 }); await manualCode(); expect(screen.getByRole('dialog')).toHaveTextContent('Fixture PLA • 0g · 0.0 m')
+})
+it('shows the scanned spool’s remaining length beside its measured grams', async () => {
+  await manualCode()
+  expect(screen.getByRole('dialog')).toHaveTextContent('Fixture PLA • 100g · 33.5 m')
 })
 it('F06-6.3-02 CLAIM GAP: spool list displays stored PA profile', async () => {
   await inventory(); expect(screen.getAllByText('K0.042').length).toBeGreaterThan(0)

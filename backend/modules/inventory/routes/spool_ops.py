@@ -21,6 +21,7 @@ from core.db import get_db
 from core.dependencies import log_audit
 from core.rbac import (check_org_access, check_org_write, get_org_scope, require_action, require_role,
                        should_filter_org, unscoped_write_detail)
+from modules.inventory.filament_record import spool_length_fields
 from modules.inventory.stock import break_seal
 from modules.inventory.models import Spool
 from modules.printers.models import FilamentSlot, Printer
@@ -153,6 +154,7 @@ def lookup_spool_by_qr(qr_code: str, current_user: dict = Depends(require_role("
         "material": spool.filament.material if spool.filament else None,
         "color_hex": spool.filament.color_hex if spool.filament else None,
         "remaining_weight": spool.remaining_weight_g,
+        **spool_length_fields(spool),
         "initial_weight": spool.initial_weight_g,
         "location_printer_id": spool.location_printer_id,
         "location_slot": spool.location_slot,

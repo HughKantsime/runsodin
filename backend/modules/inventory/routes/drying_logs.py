@@ -4,6 +4,7 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import null
 from sqlalchemy.orm import Session
 from anyio.from_thread import run
 
@@ -212,6 +213,9 @@ def update_filament(filament_id: str, updates: FilamentUpdateRequest, request: R
             and filament.cost_per_gram is not None):
         _require_global_rate_writer(current_user)
     for field, value in update_data.items():
+        # Force an explicit clear even when a legacy JSON null loaded as Python None.
+        if field == 'multi_color_hexes' and value is None:
+            value = null()
         setattr(filament, field, value)
 
     db.commit()

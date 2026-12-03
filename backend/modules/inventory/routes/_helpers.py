@@ -185,6 +185,13 @@ class SpoolUseRequest(PydanticBaseModel):
     # Stored after the ledger's "manual: " prefix in spool_usage.notes (VARCHAR(255)).
     notes: Optional[str] = Field(default=None, max_length=MANUAL_NOTES_MAX)
 
+    @field_validator("length_mm", "weight_used_g", "grams", mode="before")
+    @classmethod
+    def _require_json_number(cls, value, info):
+        if isinstance(value, str):
+            raise ValueError(f"{info.field_name} must be a number")
+        return reject_bool_number(value, info.field_name)
+
     @property
     def resolved_grams(self) -> float:
         """Return whichever of weight_used_g / grams is set. Raises ValueError if neither."""

@@ -18,7 +18,8 @@ from modules.inventory.filament_record import (
 )
 from modules.inventory.models import FilamentLibrary, Spool
 from modules.inventory.routes import router as inventory_router
-from tests.test_contracts.test_education_review_workflow import review_db  # noqa: F401
+from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine  # noqa: F401
+from tests.test_contracts.test_education_review_workflow import review_session, review_db  # noqa: F401
 
 ADMIN = {'id': 3, 'role': 'admin', 'group_id': None}
 OPERATOR = {'id': 4, 'role': 'operator', 'group_id': 1}
@@ -46,15 +47,19 @@ FULL_RECORD = {
 }
 
 
-@pytest.fixture
-def client(review_db):
+def _client_for(db):
     app = FastAPI()
     register_error_handlers(app)
     app.middleware('http')(dry_run_middleware)
     app.include_router(inventory_router, prefix='/api')
     app.dependency_overrides[get_current_user] = lambda: OPERATOR
-    app.dependency_overrides[get_db] = lambda: review_db
-    with TestClient(app) as c:
+    app.dependency_overrides[get_db] = lambda: db
+    return TestClient(app)
+
+
+@pytest.fixture
+def client(review_db):
+    with _client_for(review_db) as c:
         yield c
 
 
@@ -67,6 +72,24 @@ def _create_filament(client, **extra):
     resp = client.post('/api/filaments', json=body)
     assert resp.status_code == 200, resp.text
     return resp.json()
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+def test_unset_and_cleared_colours_are_sql_null(native_engine):
+    with review_session(native_engine) as db, _client_for(db) as api:
+        bare = _create_filament(api)
+        coloured = _create_filament(api, name='Dual', multi_color_hexes=['123456', 'ABCDEF'], multi_color_direction='coaxial')
+        clear = api.patch(f"/api/filaments/{coloured['id']}", json={'multi_color_hexes': None, 'multi_color_direction': None})
+        assert clear.status_code == 200, clear.text
+        # Older ORM writes stored JSON null, which also deserializes to Python None.
+        legacy = _create_filament(api, name='Legacy')
+        db.execute(text("UPDATE filament_library SET multi_color_hexes='null' WHERE id=:id"), {'id': legacy['id']})
+        db.commit()
+        assert api.patch(f"/api/filaments/{legacy['id']}", json={'multi_color_hexes': None}).status_code == 200
+        rows = db.execute(text(
+            'SELECT id FROM filament_library WHERE id IN (:bare, :cleared, :legacy) AND multi_color_hexes IS NULL'
+        ), {'bare': bare['id'], 'cleared': coloured['id'], 'legacy': legacy['id']}).scalars()
+        assert set(rows) == {bare['id'], coloured['id'], legacy['id']}
 
 
 def test_pure_length_weight_conversion_round_trip():
@@ -186,6 +209,7 @@ def test_create_round_trips_all_read_routes_and_clears_with_null(client):
         ('finish', 'F' * 33),
         ('finish', 'bad\x7fchar'),
         ('pattern', 'P' * 33),
+        ('finish', 'Matte\u0085'),
         ('pattern', 'tab\there'),
     ],
 )
@@ -239,6 +263,8 @@ def test_temperature_min_above_max_refused_on_create_and_against_stored_end(clie
         {'multi_color_hexes': ['112233'] * 9, 'multi_color_direction': 'coaxial'},  # 9 colours
         {'multi_color_hexes': ['1234567', '445566'], 'multi_color_direction': 'coaxial'},  # 7-digit hex
         {'multi_color_hexes': ['112233', '445566'], 'multi_color_direction': 'spiral'},  # bad direction
+        {'multi_color_hexes': ['112233\u0085', '445566'], 'multi_color_direction': 'coaxial'},
+        {'multi_color_hexes': ['112233', '445566'], 'multi_color_direction': '\u0085coaxial'},
     ],
 )
 def test_multi_color_invalid_combinations_refused(client, payload):
@@ -366,6 +392,16 @@ def test_use_by_length_records_grams_ledger_and_audit(client, review_db, method)
     assert audit['diameter_mm'] == 1.75
 
 
+@pytest.mark.parametrize('field', ['weight_used_g', 'grams', 'length_mm'])
+@pytest.mark.parametrize('invalid', [True, '1.25'])
+def test_spool_use_rejects_non_numeric_json(client, review_db, field, invalid):
+    filament = _create_filament(client, density_g_cm3=1.24, diameter_mm=1.75)
+    sid = client.post('/api/spools', json={'filament_id': filament['id']}).json()['id']
+    response = client.post(f'/api/spools/{sid}/use', json={field: invalid})
+    assert response.status_code == 422
+    assert review_db.execute(text('SELECT count(*) FROM spool_usage WHERE spool_id=:id'), {'id': sid}).scalar_one() == 0
+
+
 def test_use_by_length_refusals_and_no_side_effects(client, review_db):
     f_ok = _create_filament(client, name='HasSpecs', density_g_cm3=1.24, diameter_mm=1.75)
     f_no_density = _create_filament(client, name='NoDensity', diameter_mm=1.75)
@@ -443,6 +479,30 @@ def test_use_by_length_exceeding_remaining_empties_spool(client, review_db):
     assert body['status'] == 'empty'
 
 
+def test_length_capability_independent_of_measured_weight(client, review_db):
+    for specs, capable in [({'density_g_cm3': 1.24, 'diameter_mm': 1.75}, True),
+                           ({'density_g_cm3': 1.24}, False), ({'diameter_mm': 1.75}, False)]:
+        filament = _create_filament(client, name=str(specs), **specs)
+        sid = client.post('/api/spools', json={'filament_id': filament['id']}).json()['id']
+        review_db.get(Spool, sid).remaining_weight_g = None
+        review_db.commit()
+        detail = client.get(f'/api/spools/{sid}').json()
+        listed = next(row for row in client.get('/api/spools').json() if row['id'] == sid)
+        for row in (listed, detail):
+            assert row['remaining_length_mm'] is None
+            assert row['used_length_mm'] is None
+            assert row['can_use_by_length'] is capable
+
+
+def test_qr_lookup_includes_remaining_length(client):
+    for name, specs in [('Measured', {'density_g_cm3': 1.24, 'diameter_mm': 1.75}), ('Unknown', {})]:
+        filament = _create_filament(client, name=name, **specs)
+        spool = client.post('/api/spools', json={'filament_id': filament['id'], 'initial_weight_g': 500}).json()
+        lookup = client.get(f"/api/spools/lookup/{spool['qr_code']}").json()
+        assert lookup['remaining_weight'] == 500
+        assert lookup['remaining_length_mm'] == (round(grams_to_length(500, 1.24, 1.75)) if specs else None)
+
+
 def test_list_and_detail_lengths_and_constant_query_count(client, review_db):
     f_specs = _create_filament(client, name='WithLength', density_g_cm3=1.24, diameter_mm=1.75)
     f_plain = _create_filament(client, name='NoLength')
@@ -471,6 +531,7 @@ def test_list_and_detail_lengths_and_constant_query_count(client, review_db):
 
     event.listen(engine, 'before_cursor_execute', _count_query)
     try:
+        review_db.expunge_all()
         queries.clear()
         list_small = client.get('/api/spools').json()
         count_small = len(queries)
@@ -482,9 +543,12 @@ def test_list_and_detail_lengths_and_constant_query_count(client, review_db):
         assert row_plain['used_length_mm'] is None
 
         # Create 10 more spools and verify query count does not grow
-        for _ in range(10):
-            client.post('/api/spools', json={'filament_id': f_specs['id'], 'initial_weight_g': 1000.0})
+        for i in range(10):
+            filament = _create_filament(client, name=f'Extra-{i}', density_g_cm3=1.24, diameter_mm=1.75)
+            response = client.post('/api/spools', json={'filament_id': filament['id']})
+            assert response.status_code == 200
 
+        review_db.expunge_all()
         queries.clear()
         list_large = client.get('/api/spools').json()
         count_large = len(queries)
