@@ -2,7 +2,6 @@ import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { printJobs } from '../../api/jobs'
-import { useMediaQuery } from '../../hooks/useMediaQuery'
 import type { OutcomeAnswer } from '../../types/job'
 import { formatDate } from '../../utils/shared'
 import { Button } from '../ui'
@@ -20,8 +19,7 @@ export default function PrintOutcomePrompt(props: Props) {
 
 function Prompt({ printId, allowed, answer, reason, note, inline }: Props) {
   const client = useQueryClient()
-  const phone = useMediaQuery('(max-width: 639px)')
-  const editable = allowed && !phone && canCorrectPrint()
+  const editable = allowed && canCorrectPrint()
   const [saved, setSaved] = useState(answer)
   const [savedReason, setSavedReason] = useState(reason)
   const [savedNote, setSavedNote] = useState(note)
@@ -63,11 +61,11 @@ function Prompt({ printId, allowed, answer, reason, note, inline }: Props) {
       : editable ? 'How did the print come out?' : 'No print outcome recorded.'}</p>
     {saved?.answer === 'reject' && <><p>{saved.by}, {formatDate(saved.at)}</p>
       {savedNote && <p className="whitespace-pre-wrap">{savedNote}</p>}</>}
-    {editable && (saved && !changing ? <Button variant="secondary" onClick={() => setChanging(true)}>Change</Button>
+    {editable && (saved && !changing ? <Button variant="secondary" className="min-h-11" onClick={() => setChanging(true)}>Change</Button>
       : <div className="flex flex-wrap gap-2">
-        <Button disabled={pending} onClick={() => void save('good')}>Good</Button>
-        <Button variant="secondary" disabled={pending} onClick={() => { setChoice(''); setComment(''); setError(''); setOpen(true) }}>Reject</Button>
-        {saved && <Button variant="secondary" disabled={pending} onClick={() => void save('none')}>Clear answer</Button>}
+        <Button className="min-h-11" disabled={pending} onClick={() => void save('good')}>Good</Button>
+        <Button variant="secondary" className="min-h-11" disabled={pending} onClick={() => { setChoice(''); setComment(''); setError(''); setOpen(true) }}>Reject</Button>
+        {saved && <Button variant="secondary" className="min-h-11" disabled={pending} onClick={() => void save('none')}>Clear answer</Button>}
       </div>)}
     {error && !open && <p role="alert">{error}</p>}
     {warnings?.map(warning => <p key={warning} role="status">{warning}</p>)}

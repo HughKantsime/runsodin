@@ -8,6 +8,7 @@ import { needsYou } from '../../utils/fleetCounts'
 import PlateCleared from '../printers/PlateCleared'
 import PrintFailureControl from './PrintFailureControl'
 import PrintOutcomePrompt from './PrintOutcomePrompt'
+import promptSource from './PrintOutcomePrompt.tsx?raw'
 
 vi.mock('../../api/client', () => ({ fetchAPI: vi.fn() }))
 vi.mock('../../permissions', () => ({ canDo: vi.fn(() => true), getCurrentUser: () => ({ role: 'operator', group_id: 1 }) }))
@@ -78,11 +79,17 @@ it('omits the printer prompt when the server has no visible finished print', () 
   expect(screen.getByRole('button', { name: 'Plate cleared' })).toBeVisible()
 })
 
-it('shows a phone reader the recorded answer while desktop editing is allowed', () => {
+it('lets a permitted phone-width web user change a recorded answer', () => {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 639px)' }))
   try {
     show(<PrintOutcomePrompt printId={902} allowed answer={good} />)
     expect(screen.getByText(/Marked good by Alex/)).toBeVisible()
-    expect(screen.queryByRole('button')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }))
+    expect(screen.getByRole('button', { name: 'Good' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeVisible()
   } finally { vi.unstubAllGlobals() }
+})
+
+it('keeps viewport gates out of the web prompt', () => {
+  expect(promptSource).not.toMatch(/hidden|sm:|md:|useMediaQuery/)
 })
