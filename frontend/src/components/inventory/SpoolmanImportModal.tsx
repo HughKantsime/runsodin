@@ -5,6 +5,7 @@ import {
   type SpoolmanImportResult,
 } from '../../api'
 import { Button, Modal } from '../ui'
+import { materialLabel } from '../../utils/shared'
 
 interface SpoolmanImportModalProps {
   onClose: () => void
@@ -234,7 +235,7 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
                               </span>
                             </div>
                             <div className="text-xs text-[var(--brand-text-muted)] break-words">
-                              {row.material}
+                              {materialLabel(row.material)}
                               {row.storage_location ? ` · ${row.storage_location}` : ''}
                               {row.archived ? ' · Archived' : ''}
                             </div>
@@ -269,7 +270,7 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
                         />
                       )}
                       <span>
-                        {fil.brand} {fil.name} ({fil.material})
+                        {fil.brand} {fil.name} ({materialLabel(fil.material)})
                       </span>
                     </li>
                   ))}
