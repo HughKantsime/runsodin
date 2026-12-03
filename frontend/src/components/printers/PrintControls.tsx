@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { StopCircle, Pause, Play } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { fetchAPI } from '../../api'
+import { errorDetailMessage } from '../../api/client'
 import { canDo, getCurrentUser } from '../../permissions'
 import type { Printer, PrintControlAction } from '../../types/printer'
 import { isOnline } from '../../utils/shared'
@@ -10,6 +11,13 @@ import { activeControl, controlActivity, useControlDeadlines, controlLabel, pend
 export function mayControlPrint() {
   const user = getCurrentUser()
   return !!user && ['operator', 'admin'].includes(user.role) && canDo('printers.edit')
+}
+
+function controlUnavailable(printer: Printer, action: PrintControlAction, emergency: boolean) {
+  // Monitor-only capability labels apply to cards. The emergency panel keeps its
+  // existing request path, where the server decides whether a command can run.
+  if (emergency && ['anycubic_lan', 'ultimaker'].includes(printer.api_type?.trim().toLowerCase() || '')) return false
+  return printer.unavailable_controls?.includes(action)
 }
 
 function useControlState() {
@@ -54,13 +62,13 @@ function useControlState() {
 
   useControlDeadlines(printers)
 
-  const sendCommand = async (printerId: number, action: PrintControlAction) => {
+  const sendCommand = async (printerId: number, action: PrintControlAction, emergency: boolean) => {
     const target = printers.find(p => p.id === printerId)
     const key = target?.api_type === 'moonraker' ? printerId + action : String(printerId)
     const principal = getCurrentUser()
     if (!target || !mayControlPrint() || !isOnline(target) || !controlActivity(target) ||
         (target.api_type === 'elegoo_cc2' && !target.experimental_actions_enabled) ||
-        target.unavailable_controls?.includes(action) || listError || busy.current.has(key)) return
+        controlUnavailable(target, action, emergency) || listError || busy.current.has(key)) return
     const request = Symbol()
     busy.current.set(key, request)
     latest.current.set(printerId, request)
@@ -92,7 +100,9 @@ function useControlState() {
       setOutcome({ printerId, text: message })
     } catch (error) {
       if (!stillCurrent() || latest.current.get(printerId) !== request) return
-      setOutcome({ printerId, text: error instanceof Error && error.message.trim() ? error.message : 'Command not confirmed' })
+      const detail = error instanceof Error && 'status' in error && typeof error.status === 'number' && 'detail' in error
+        ? errorDetailMessage(error.detail)?.trim() : null
+      setOutcome({ printerId, text: detail || 'Command not confirmed' })
       toast.error('Printer command failed')
     } finally {
       clearTimeout(timer)
@@ -113,7 +123,7 @@ export function PrintControlsProvider({ children }: { children: ReactNode }) {
   return <ControlContext.Provider value={state}>{children}</ControlContext.Provider>
 }
 
-export function PrintControls({ printerId, inline = false }: { printerId: number; inline?: boolean }) {
+export function PrintControls({ printerId, inline = false, emergency = false, messagesOnly = false }: { printerId: number; inline?: boolean; emergency?: boolean; messagesOnly?: boolean }) {
   const controls = usePrintControls()
   const printer = controls?.printers.find(p => p.id === printerId)
   if (!controls || !printer || !mayControlPrint()) return null
@@ -130,16 +140,16 @@ export function PrintControls({ printerId, inline = false }: { printerId: number
     : null
   const disabled = (action: PrintControlAction) => (action !== 'stop' && pending?.action === action) ||
     (printer.api_type === 'moonraker' ? isLoading(action) : busy.current.has(String(printer.id)))
-  const unavailable = (action: PrintControlAction) => printer.unavailable_controls?.includes(action)
+  const unavailable = (action: PrintControlAction) => controlUnavailable(printer, action, emergency)
   const toggle = isPaused ? 'resume' : 'pause'
 
   return <>
     {pending && <p>{pendingMessage(printer)}</p>}
-    {isOnline(printer) && controlActivity(printer) && <>
+    {!messagesOnly && isOnline(printer) && controlActivity(printer) && <>
     <div className="flex gap-2">
       {unavailable(toggle) ? <p>{unavailableMessage(toggle)}</p> : isPaused ? (
         <button
-          onClick={() => sendCommand(printer.id, 'resume')}
+          onClick={() => sendCommand(printer.id, 'resume', emergency)}
           disabled={disabled('resume')}
           className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 bg-green-700 text-white hover:bg-green-800 rounded-md text-sm transition-colors disabled:opacity-50"
         >
@@ -148,7 +158,7 @@ export function PrintControls({ printerId, inline = false }: { printerId: number
         </button>
       ) : (
         <button
-          onClick={() => sendCommand(printer.id, 'pause')}
+          onClick={() => sendCommand(printer.id, 'pause', emergency)}
           disabled={disabled('pause')}
           className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 bg-amber-700 text-white hover:bg-amber-800 rounded-md text-sm transition-colors disabled:opacity-50"
         >
@@ -159,7 +169,7 @@ export function PrintControls({ printerId, inline = false }: { printerId: number
 
       {unavailable('stop') ? <p>{unavailableMessage('stop')}</p> : confirmStop === printer.id ? (
         <button
-          onClick={() => sendCommand(printer.id, 'stop')}
+          onClick={() => sendCommand(printer.id, 'stop', emergency)}
           disabled={disabled('stop')}
           className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 bg-red-700 text-white hover:bg-red-800 rounded-md text-sm transition-colors disabled:opacity-50"
         >

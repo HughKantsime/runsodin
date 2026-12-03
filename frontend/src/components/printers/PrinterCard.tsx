@@ -149,7 +149,7 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
   const foundry = useFoundry()
   const rack = isH3C(printer)
   const inlineControls = !foundry && (needsYou(printer)
-    ? isOnline(printer) && <FaultActions printer={printer} />
+    ? <FaultActions printer={printer} />
     : controlActivity(printer) && <PrintControls printerId={printer.id} inline />)
   const externallyManagedFilament = printer.filament_source === 'filament-ledger'
 

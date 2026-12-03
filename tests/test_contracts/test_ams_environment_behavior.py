@@ -124,7 +124,7 @@ def test_missing_spool_rejected_before_ams_command(ams_client, review_db):
 @pytest.fixture
 def own_ams_operator(ams_client, review_db):
     client, issue, calls = ams_client
-    review_db.execute(text('UPDATE printers SET org_id=1 WHERE id=199'))
+    review_db.execute(text("UPDATE printers SET org_id=1, gcode_state='IDLE', last_seen=CURRENT_TIMESTAMP WHERE id=199"))
     review_db.execute(text("UPDATE users SET role='operator' WHERE id=3"))
     review_db.execute(text("INSERT INTO filament_library(id,brand,name,material) VALUES(199,'Synthetic','AMS acceptance','PLA')"))
     review_db.execute(text("INSERT INTO spools(id,filament_id,status,org_id,remaining_weight_g) VALUES(199,199,'active',1,500)"))

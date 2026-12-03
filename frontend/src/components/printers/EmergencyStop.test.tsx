@@ -114,7 +114,7 @@ it.each([false, true])('reports a failed Stop with the available server reason (
  const detail = 'Printer unreachable or command failed'
  state.fetch.mockImplementation(async (path: string) => {
    if (path === '/printers') return [{ id: 199, name: 'Printer', api_type: 'bambu', gcode_state: 'RUNNING', last_seen: new Date().toISOString() }]
-   if (hasDetail) throw new Error(detail)
+   if (hasDetail) throw Object.assign(new Error(detail), { status: 503, detail })
    return undefined
  })
  render(<EmergencyStop />)
@@ -184,4 +184,18 @@ it.each([1000, 3000])('allows a confirmed repeat Stop after %i ms', async delay 
  if (delay === 3000) await act(async () => { replies[0](receipt) })
  expect(screen.getByRole('button', { name: 'Sending...' })).toBeDisabled()
  await act(async () => { replies[1](receipt) })
+})
+
+it.each(['anycubic_lan', 'ultimaker'])('keeps the existing emergency confirmation and request for %s', async api_type => {
+ const target = { id: 199, name: 'Printer', api_type, gcode_state: 'RUNNING', last_seen: new Date().toISOString(),
+   unavailable_controls: ['pause', 'resume', 'stop'] }
+ state.fetch.mockImplementation(async path => path === '/printers' ? [target] : { success: false })
+ render(<EmergencyStop />)
+ fireEvent.click(await screen.findByRole('button', { name: 'Emergency controls, 1 active prints' }))
+ expect(screen.getByRole('button', { name: 'Pause' })).toBeVisible()
+ fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+ expect(state.fetch).toHaveBeenCalledTimes(1)
+ fireEvent.click(screen.getByRole('button', { name: 'Confirm Stop' }))
+ expect(state.fetch).toHaveBeenCalledWith('/printers/199/stop', { method: 'POST' })
+ expect(await screen.findByRole('status')).toHaveTextContent('Command not confirmed')
 })

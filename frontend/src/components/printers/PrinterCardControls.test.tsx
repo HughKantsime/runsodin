@@ -6,6 +6,7 @@ import EmergencyStop from './EmergencyStop'
 import PrinterCard from './PrinterCard'
 import { MemoryRouter } from 'react-router-dom'
 import FoundryPrinterCard from '../foundry/PrinterCard'
+import NeedsYouBanner from '../foundry/NeedsYouBanner'
 import { Fleet } from '../foundry/PrinterRows'
 import faultSource from './FaultActions.tsx?raw'
 
@@ -251,16 +252,17 @@ const fault = { code: '03003100_00010001', message: 'Check the nozzle fan.', sev
 const notice = { code: '00000000_00040001', message: 'A printer notice.', severity: 'info' }
 const faultRegion = () => screen.queryByRole('region', { name: 'Printer fault and actions' })
 
-it.each(['Classic', 'Foundry'])('%s places active faults with their actions and leaves notices in place', async card => {
+it.each(['Classic', 'Foundry', 'Foundry full'])('%s places active faults with their actions and leaves notices in place', async card => {
  const target = { ...printer, last_seen: new Date().toISOString(), gcode_state: 'PAUSE', hms_errors: [fault, { code: '03003100_00020002' }, notice] }
  state.fetch.mockResolvedValue([target])
  const renderCard = (p: typeof target) => <PrintControlsProvider>{card === 'Classic' ? <PrinterCard printer={p} {...props} />
-   : <MemoryRouter><FoundryPrinterCard printer={p as any} alertMessage="Older alert" /></MemoryRouter>}</PrintControlsProvider>
+   : <MemoryRouter><FoundryPrinterCard printer={p as any} slotVariant={card === 'Foundry full' ? 'full' : 'compact'} alertMessage="Older alert" /></MemoryRouter>}</PrintControlsProvider>
  const view = render(renderCard(target))
  const block = within(faultRegion()!)
  expect(await block.findByRole('button', { name: 'Resume' })).toBeVisible()
  expect(block.getByRole('button', { name: 'Stop' })).toBeVisible()
  expect(block.getByText(fault.message)).toBeVisible()
+ expect(screen.getAllByText(fault.message)).toHaveLength(1)
  expect(block.getByText('03003100_00020002')).toBeVisible()
  expect(block.getByRole('link', { name: 'Bambu troubleshooting' })).toHaveAttribute('href', fault.wiki_url)
  expect(screen.getByText(notice.message)).toBeVisible()
@@ -276,18 +278,32 @@ it.each(['Classic', 'Foundry'])('%s places active faults with their actions and 
  expect(faultRegion()).toBeNull()
 })
 
+it('shows a supplied alert beside the controls on a full Foundry card without HMS faults', async () => {
+ const target = { ...printer, api_type: 'prusalink', gcode_state: 'PAUSED', last_seen: new Date().toISOString() }
+ state.fetch.mockResolvedValue([target])
+ render(<PrintControlsProvider><MemoryRouter>
+   <FoundryPrinterCard printer={target as any} slotVariant="full" alertMessage="Check the spool." />
+ </MemoryRouter></PrintControlsProvider>)
+ const block = within(faultRegion()!)
+ expect(block.getByText('Check the spool.')).toBeVisible()
+ expect(await block.findByRole('button', { name: 'Resume' })).toBeVisible()
+})
+
 const adapters = ['bambu', 'moonraker', 'prusalink', 'octoprint', 'elegoo', 'elegoo_cc2', 'anycubic_lan', 'ultimaker']
-it.each(adapters.flatMap(api_type => ['PAUSED', 'PRINTING', 'IDLE', 'OFFLINE'].map(gcode_state => ({ api_type, gcode_state }))))(
- 'at 375px $api_type $gcode_state offers only its available actions', async ({ api_type, gcode_state }) => {
+it.each(['Classic', 'Foundry'].flatMap(card => adapters.flatMap(api_type =>
+ ['PAUSED', 'PRINTING', 'IDLE', 'OFFLINE'].map(gcode_state => ({ card, api_type, gcode_state })))))(
+ 'at 375px $card $api_type $gcode_state offers only its available actions', async ({ card, api_type, gcode_state }) => {
  vi.stubGlobal('innerWidth', 375)
  const monitorOnly = ['anycubic_lan', 'ultimaker'].includes(api_type)
  const target = { ...printer, api_type, gcode_state, hms_errors: [fault], last_seen: new Date().toISOString(),
    experimental_actions_enabled: true, unavailable_controls: monitorOnly ? ['pause', 'resume', 'stop'] : [] }
  state.fetch.mockResolvedValue([target])
- render(<PrintControlsProvider><MemoryRouter><FoundryPrinterCard printer={target as any} /></MemoryRouter></PrintControlsProvider>)
+ render(<PrintControlsProvider><MemoryRouter>{card === 'Classic' ? <PrinterCard printer={target} {...props} />
+   : <FoundryPrinterCard printer={target as any} />}</MemoryRouter></PrintControlsProvider>)
  await act(async () => {})
  const active = ['PRINTING', 'PAUSED'].includes(gcode_state)
- expect(screen.queryAllByRole('button').map(b => b.textContent)).toEqual(active && !monitorOnly ? [gcode_state === 'PAUSED' ? 'Resume' : 'Pause', 'Stop'] : [])
+ const buttons = card === 'Classic' ? screen.queryAllByRole('button', { name: /^(Pause|Resume|Stop)$/ }) : screen.queryAllByRole('button')
+ expect(buttons.map(b => b.textContent)).toEqual(active && !monitorOnly ? [gcode_state === 'PAUSED' ? 'Resume' : 'Pause', 'Stop'] : [])
  if (gcode_state === 'OFFLINE') expect(faultRegion()).toBeNull()
  else {
    expect(faultRegion()).toHaveTextContent(fault.message)
@@ -327,19 +343,24 @@ it('shows the newest current undismissed alert for that printer on the Floor car
  const alert = { id: 1, printer_id: target.id, alert_type: 'print_paused', created_at: '2026-12-01T12:00:00', message: 'Check the spool.' }
  const later = { ...alert, id: 2, alert_type: 'printer_error', created_at: '2026-12-01T13:00:00', message: 'Check the nozzle.' }
  const other = { ...later, created_at: '2026-12-01T14:00:00', message: 'Irrelevant alert.' }
- render(<MemoryRouter><Fleet printers={[target as any]} alerts={[later, alert, { ...other, printer_id: 42 },
+ render(<MemoryRouter><Fleet printers={[target as any]} prints={[{ id: 42, printer_id: target.id, status: 'running', started_at: alert.created_at } as any]} alerts={[later, alert, { ...other, printer_id: 42 },
    { ...other, is_dismissed: true }, { ...other, alert_type: 'print_complete' }] as any} /></MemoryRouter>)
  expect(faultRegion()).toHaveTextContent(later.message)
  expect(faultRegion()).not.toHaveTextContent(alert.message)
  expect(faultRegion()).not.toHaveTextContent(other.message)
 })
 
-it.each([['Printer unreachable or command failed', 'Printer unreachable or command failed'], ['', 'Command not confirmed']])(
+it.each([
+ [Object.assign(new Error('Request failed'), { status: 503, detail: 'Printer unreachable or command failed' }), 'Printer unreachable or command failed'],
+ [Object.assign(new Error('Request failed'), { status: 503 }), 'Command not confirmed'],
+ [new TypeError('Failed to fetch'), 'Command not confirmed'],
+ [new Error(''), 'Command not confirmed'],
+])(
  'a failed Bambu Stop displays the available reason (%s)', async (error, expected) => {
  const target = { ...printer, hms_errors: [fault], last_seen: new Date().toISOString() }
  state.fetch.mockReset().mockImplementation(async path => {
    if (path === '/printers') return [target]
-   throw new Error(error)
+   throw error
  })
  render(<PrintControlsProvider><PrinterCard printer={target} {...props} /></PrintControlsProvider>)
  const block = within(faultRegion()!)
@@ -351,4 +372,40 @@ it.each([['Printer unreachable or command failed', 'Printer unreachable or comma
 
 it('keeps fault actions independent of screen width', () => {
  expect(faultSource).not.toMatch(/hidden|sm:|md:|useMediaQuery/)
+})
+
+it.each([undefined, '2026-12-02T12:00:00Z'])('omits an alert without a matching job start (%s)', started_at => {
+ const target = { ...printer, gcode_state: 'PAUSED', last_seen: new Date().toISOString() }
+ const alert = { printer_id: target.id, alert_type: 'print_paused', created_at: '2026-12-01T12:00:00Z', message: 'Earlier print' }
+ const prints = started_at ? [{ id: 42, printer_id: target.id, status: 'running', started_at }] : []
+ render(<MemoryRouter><Fleet printers={[target as any]} alerts={[alert as any]} prints={prints as any} /></MemoryRouter>)
+ expect(screen.queryByText(alert.message)).toBeNull()
+})
+
+it('keeps the original banner selection for dismissed alerts and ties without a job', () => {
+ const target = { ...printer, gcode_state: 'PAUSED', last_seen: new Date().toISOString() }
+ const alert = { id: 1, printer_id: target.id, alert_type: 'print_paused', created_at: '2026-12-01T12:00:00Z', is_dismissed: true, message: 'First report' }
+ render(<MemoryRouter><NeedsYouBanner printers={[target as any]} alerts={[alert, { ...alert, id: 2, is_dismissed: false, message: 'Second report' }] as any} /></MemoryRouter>)
+ expect(screen.getByRole('heading', { name: /First report/ })).toBeVisible()
+})
+
+it.each(['idle', 'viewer', 'no control target'])('omits the empty fault landmark for %s', async scenario => {
+ const target = { ...printer, gcode_state: scenario === 'idle' ? 'ERROR' : 'PAUSED', last_seen: new Date().toISOString() }
+ if (scenario === 'viewer') state.user.role = 'viewer'
+ state.fetch.mockResolvedValue(scenario === 'no control target' ? [] : [target])
+ render(<PrintControlsProvider><PrinterCard printer={target} {...props} /></PrintControlsProvider>)
+ await act(async () => {})
+ expect(faultRegion()).toBeNull()
+})
+
+it.each(['Classic', 'Foundry'].flatMap(card => [false, true].map(freshPoll => ({ card, freshPoll }))))(
+ '$card keeps the pending message on a stale paused card (fresh poll: $freshPoll)', async ({ card, freshPoll }) => {
+ const target = { ...printer, gcode_state: 'PAUSED', last_seen: '2020-01-01T00:00:00Z',
+   pending_control: { action: 'stop', sent_at: new Date().toISOString(), deadline_at: new Date(Date.now() + 30000).toISOString() } }
+ state.fetch.mockResolvedValue([{ ...target, last_seen: freshPoll ? new Date().toISOString() : target.last_seen }])
+ render(<PrintControlsProvider><MemoryRouter>{card === 'Classic' ? <PrinterCard printer={target} {...props} />
+   : <FoundryPrinterCard printer={target as any} />}</MemoryRouter></PrintControlsProvider>)
+ expect(await screen.findByText('Stop sent, waiting for the printer')).toBeVisible()
+ expect(screen.queryByRole('button', {name: /^(Stop|Resume)$/})).toBeNull()
+ expect(faultRegion()).toBeNull()
 })

@@ -22,8 +22,11 @@ export function activePrint(printer: Printer, prints: PrintJob[]) {
   return prints.filter(job => job.printer_id === printer.id && job.status === 'running').sort((a, b) => b.id - a.id)[0]
 }
 export function currentFaultAlert(alerts: Alert[], printerId: number, job?: PrintJob) {
+  // The printer payload has no timestamp for entering its current state.
+  const started = utc(job?.started_at)
+  if (!Number.isFinite(started)) return undefined
   return alerts.filter(a => a.printer_id === printerId && !a.is_dismissed && ['print_paused', 'printer_error'].includes(a.alert_type)
-    && (!job?.started_at || utc(a.created_at) >= utc(job.started_at)))
+    && utc(a.created_at) >= started)
     .sort((a, b) => utc(b.created_at) - utc(a.created_at) || b.id - a.id)[0]
 }
 export function nextJob(printer: Printer, queue: Job[]) {

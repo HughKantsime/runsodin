@@ -60,7 +60,7 @@ export default function EmergencyStop() {
                     </span>
                   </div>
 
-                  <PrintControls printerId={printer.id} />
+                  <PrintControls printerId={printer.id} emergency />
                 </div>
               )
             })}

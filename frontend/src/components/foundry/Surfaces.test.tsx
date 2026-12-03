@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -6,12 +6,12 @@ import Floor, { FleetSummary } from './Floor'
 import { LoadSpoolModal } from '../inventory/SpoolModals'
 import { applyTheme } from '../../hooks/themePreferences'
 
-const data = vi.hoisted(() => ({ printers: [] as any[], maySchedule: true }))
-vi.mock('../../permissions', () => ({ canAccessPage: (page: string) => page === 'dashboard' || page === 'jobs' && data.maySchedule, canDo: () => false, getCurrentUser: () => null }))
-vi.mock('./data', async importOriginal => ({ ...await importOriginal<typeof import('./data')>(), useNow: () => Date.now(), useFleet: () => ({ data: data.printers }), useFloorData: () => ({ fleet: { data: data.printers }, prints: { data: [] }, queue: { data: [] }, notices: { data: [] } }) }))
+const data = vi.hoisted(() => ({ printers: [] as any[], maySchedule: true, maySeeAlerts: false, prints: [] as any[], notices: [] as any[] }))
+vi.mock('../../permissions', () => ({ canAccessPage: (page: string) => page === 'dashboard' || page === 'alerts' && data.maySeeAlerts || page === 'jobs' && data.maySchedule, canDo: () => false, getCurrentUser: () => null }))
+vi.mock('./data', async importOriginal => ({ ...await importOriginal<typeof import('./data')>(), useNow: () => Date.now(), useFleet: () => ({ data: data.printers }), useFloorData: () => ({ fleet: { data: data.printers }, prints: { data: data.prints }, queue: { data: [] }, notices: { data: data.notices } }) }))
 vi.mock('../../hooks/useCameraList', () => ({ default: () => ({ data: [], ready: true }) }))
 vi.mock('../admin/SystemNoticesBanner', () => ({ default: () => null }))
-beforeEach(() => { applyTheme('dark', 'foundry'); localStorage.clear(); data.maySchedule = true; data.printers = [] })
+beforeEach(() => { applyTheme('dark', 'foundry'); localStorage.clear(); data.maySchedule = true; data.printers = []; data.prints = []; data.notices = []; data.maySeeAlerts = false })
 afterEach(() => { cleanup(); applyTheme('dark', 'classic') })
 function mount(ui) { return render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>{ui}</MemoryRouter></QueryClientProvider>) }
 it('Floor names its live purpose, density and real scheduling destination', () => {
@@ -45,4 +45,14 @@ it('spool slot picker uses actual slots including HT and preserves the load payl
   fireEvent.click(screen.getByRole('radio', { name: /HT/ }))
   fireEvent.submit(view.baseElement.querySelector('form')!)
   expect(onLoad).toHaveBeenCalledWith({ id: 5, printer_id: 3, slot_number: 17 })
+})
+
+it.each([false, true])('gates a cached alert on the Floor card by alerts page access (%s)', allowed => {
+ data.maySeeAlerts = allowed
+ data.printers = [{ id: 1, name: 'Printer', is_active: true, gcode_state: 'PAUSED', last_seen: new Date().toISOString() }]
+ data.prints = [{ id: 1, printer_id: 1, status: 'running', started_at: '2026-12-01T12:00:00Z' }]
+ data.notices = [{ printer_id: 1, alert_type: 'print_paused', created_at: data.prints[0].started_at, message: 'Spool is empty' }]
+ mount(<Floor />)
+ const card = within(screen.getByRole('article', { name: 'Printer' }))
+ expect(!!card.queryByText('Spool is empty')).toBe(allowed)
 })
