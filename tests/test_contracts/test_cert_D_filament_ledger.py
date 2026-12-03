@@ -497,6 +497,7 @@ def _spool_edit_fields(sites, node=None):
             and references == ["update_data.pop('purchase_evidence', None)",
                                "update_data.pop('expected_purchase_revision', None)",
                                "update_data.pop('price')", "update_data.pop('filament_id', None)",
+                               "update_data.pop('custom_fields', None)",
                                'update_data.items()']
             and not any(isinstance(n, ast.Subscript) and isinstance(n.ctx, ast.Store)
                         and ast.unparse(n.value) == 'update_data'

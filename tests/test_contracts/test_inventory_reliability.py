@@ -26,6 +26,7 @@ def test_low_stock_rows_preserve_missing_values_and_threshold_boundaries():
         "remaining_weight_g": 0,
         "low_stock_threshold_g": 50,
         "location_printer_id": 9,
+        "custom_fields": {},
     }]
 
 
