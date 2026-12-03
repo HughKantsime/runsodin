@@ -381,6 +381,16 @@ def test_schedule_edit_audits_editing_user(booked_jobs, wire_client, earliest, a
         }
 
 
+def test_schedule_and_mapping_edit_keep_audit_order(booked_jobs):
+    client, db = booked_jobs
+    db.execute(text("UPDATE jobs SET ams_mapping='[0]' WHERE id=201"))
+    db.commit()
+    response = client.patch("/jobs/201", json={"not_before": "2026-12-01T12:01:00", "ams_mapping": None})
+    assert response.status_code == 200, response.text
+    actions = db.scalars(text("SELECT action FROM audit_logs WHERE entity_type='job' AND entity_id=201 ORDER BY id"))
+    assert actions.all() == ["job.schedule_moved", "job.ams_mapping_changed"]
+
+
 @pytest.mark.parametrize("earliest", ["2026-12-01T12:01:00", "2026-12-09T12:00:00"])
 def test_failed_schedule_audit_rolls_back_booking(booked_jobs, earliest):
     from core.models import AuditLog
@@ -668,3 +678,56 @@ def test_suggestion_offers_next_eligible_job(dispatch_case, now):
                                    at=at.replace(tzinfo=timezone.utc))["job_id"]
         assert suggested(now) == 54
         assert suggested(now + timedelta(minutes=1)) == 53
+
+
+@pytest.mark.parametrize("path", ["/jobs", "/jobs/bulk"])
+@pytest.mark.parametrize("seconds_until_start", [1, 60])
+def test_due_hold_creation_matches_base_row(wire_client, monkeypatch, now, path, seconds_until_start):
+    from core import economic_identity
+    from modules.jobs.routes import jobs_crud
+    from sqlalchemy import event
+    from uuid import UUID
+
+    client, identity, db = wire_client
+    identity["role"] = "admin"
+    db.execute(text("UPDATE models SET build_time_hours=1.5, color_requirements='{}' WHERE id=101"))
+    db.execute(text("UPDATE printers SET bed_clear_minutes=20 WHERE id=9"))
+    db.commit()
+    # Reproduce the base row with deterministic generated values. Allow two seconds
+    # for staging, so one case crosses the earliest-start instant before admission.
+    clock = now
+    monkeypatch.setattr(not_before, "now_utc", lambda: clock)
+    monkeypatch.setattr(economic_identity, "uuid4", lambda: UUID(int=1))
+    @event.listens_for(db.get_bind(), "checkout")
+    def freeze_sql_clock(raw, *_):
+        raw.create_function("current_timestamp", 0, lambda: clock.isoformat(sep=" "))
+
+    stage = jobs_crud._stage_prospective_queue_job
+    def stage_then_tick(*args):
+        nonlocal clock
+        result = stage(*args)
+        clock = now + timedelta(seconds=2)
+        return result
+    monkeypatch.setattr(jobs_crud, "_stage_prospective_queue_job", stage_then_tick)
+    earliest = now + timedelta(seconds=seconds_until_start)
+    due = earliest + timedelta(hours=3, minutes=20)
+    body = {"item_name": "Held print", "model_id": 101, "quantity": 2, "printer_id": 9,
+            "due_date": due.isoformat(), "hold_start_until_due": True}
+    bulk = path.endswith("bulk")
+    response = client.post(path, json=[body] if bulk else body)
+    assert response.status_code == 201, response.text
+    job = response.json()[0] if bulk else response.json()
+    actual = db.execute(text("SELECT * FROM jobs WHERE id=:id"), {"id": job["id"]}).mappings().one()
+    # Non-null columns captured from the single and bulk routes at f4e2c135.
+    # SELECT * ensures unexpected values in any other stored field fail too.
+    expected = {
+        "id": 218, "item_name": "Held print", "model_id": 101, "quantity": 2, "priority": 3,
+        "status": "pending", "target_type": "specific", "target_filter": "9", "required_tags": "[]",
+        "hold": 0, "is_locked": 0, "is_favorite": 0, "quantity_on_bed": 1,
+        "charged_to_user_id": 3, "charged_to_org_id": 1, "economic_uid": str(UUID(int=1)),
+        "estimated_cost": 4.61, "suggested_price": 6.91, "due_date": due.isoformat(sep=" ", timespec="microseconds"),
+        "created_at": "2026-12-01 12:00:00", "updated_at": "2026-12-01 12:00:00",
+    }
+    if seconds_until_start == 60:
+        expected.update(not_before="2026-12-01 12:01:00.000000", updated_at="2026-12-01 12:00:02")
+    assert {key: value for key, value in actual.items() if value is not None} == expected

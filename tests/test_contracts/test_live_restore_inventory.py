@@ -137,6 +137,7 @@ POST027_RAW_TABLES = {
     "python:077-label-designs": {},  # Adds label_designs (ORM).
     "python:078-job-not-before-printer-bed-clear": {},  # ORM columns.
     "python:079-slicer-arrival": {},  # Destination columns on api_tokens.
+    "python:080-first-layer-done-alert": {},  # Enum label only.
     "python:070-printer-delete-history": {},  # Columns on existing raw tables.
     "python:069-alert-send-claims": {},  # The claims table belongs to the shared ORM inventory.
     "python:068-maintenance-intervals": {},  # Adds columns and odometer triggers on existing tables.

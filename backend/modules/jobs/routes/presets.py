@@ -155,21 +155,25 @@ def _print_jobs(db, current_user, *, printer_id=None, status=None, limit=50,
                 job_id=None, org_id=None, dates=None, offset=0):
     """Shared list/detail read with ordinary Python defaults."""
     org = _get_org_filter(current_user, org_id)
+    from core.energy_settings import histories
+    from core.energy_tariff import carbon_grams
+    from modules.archives.services import archive_visibility
+    tariffs, intensities = histories(db)
+    archive_filter, params = archive_visibility(current_user) if tariffs or intensities else ("1=1", {})
     # Build query dynamically
     sql = f"""
         SELECT {PRINT_JOB_PUBLIC_COLUMNS}, {PRINTER_NAME} as printer_name,
                rp.value as restart_record, rq.value as restart_question,
-               (SELECT pa.energy_kwh FROM print_archives pa WHERE pa.print_job_id = pj.id
-                AND pa.energy_kwh IS NOT NULL ORDER BY pa.id LIMIT 1) AS energy_kwh,
-               (SELECT pa.energy_cost FROM print_archives pa WHERE pa.print_job_id = pj.id
-                AND pa.energy_kwh IS NOT NULL ORDER BY pa.id LIMIT 1) AS energy_cost
+               (SELECT a.energy_kwh FROM print_archives a WHERE a.print_job_id = pj.id
+                AND a.energy_kwh IS NOT NULL AND ({archive_filter}) ORDER BY a.id LIMIT 1) AS energy_kwh,
+               (SELECT a.energy_cost FROM print_archives a WHERE a.print_job_id = pj.id
+                AND a.energy_kwh IS NOT NULL AND ({archive_filter}) ORDER BY a.id LIMIT 1) AS energy_cost
         FROM print_jobs pj
         LEFT JOIN printers p ON p.id = pj.printer_id
         LEFT JOIN system_config rp ON rp.key = 'restart_print:' || CAST(pj.id AS TEXT)
         LEFT JOIN system_config rq ON rq.key = 'restart_question:' || CAST(p.id AS TEXT)
         WHERE 1=1
     """
-    params = {}
 
     if should_filter_org(current_user, org):
         sql += " AND " + PRINTER_VISIBLE
@@ -221,6 +225,8 @@ def _print_jobs(db, current_user, *, printer_id=None, status=None, limit=50,
     jobs = []
     for row in result:
         job = dict(row._mapping)
+        if tariffs or intensities:
+            job["carbon_g"] = carbon_grams(intensities, job["ended_at"], job["energy_kwh"])
         if job.get('ended_at') and job.get('started_at'):
             try:
                 # Rows may mix a zoned start (older Moonraker writes) with a naive end; both are UTC.
@@ -437,7 +443,8 @@ def schedule_from_preset(
         if model:
             if not job.duration_hours and model.build_time_hours:
                 job.duration_hours = model.build_time_hours
-            estimated_cost, suggested_price, _ = calculate_job_cost(db, model_id=model.id)
+            estimated_cost, suggested_price, _ = calculate_job_cost(
+                db, model_id=model.id, planned_start=job.scheduled_start or job.not_before)
             job.estimated_cost = estimated_cost
             job.suggested_price = suggested_price
 

@@ -11,6 +11,7 @@ Spec: .claude/specs/octoprint-adapter.md, Part 1.
 * Command checks fail closed on an unreadable opt-in store.
 """
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -82,7 +83,8 @@ def require_control_capable_model(printer):
 
 def control_proof(printer, action):
     from modules.printers.dispatch_support import is_kobra_s1
-    if rack_printer_refusal(printer):
+    api_type = normalize(printer.get("api_type") if isinstance(printer, Mapping) else getattr(printer, "api_type", None))
+    if rack_printer_refusal(printer) or api_type == "anycubic_lan" or api_type in MONITOR_ONLY:
         return "not_working"
     if identified_h3c(printer) and action not in ("pause", "resume", "stop"):
         return "unproven"

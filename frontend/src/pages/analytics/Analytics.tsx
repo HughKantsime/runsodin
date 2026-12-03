@@ -1,3 +1,4 @@
+import { hasTimePrices, tariffQuery } from '../../api/energyTariff'
 import { useMoney } from '../../contexts/DisplayCurrency'
 import PageState from '../../components/ui/PageState'
 import Table from '../../components/ui/Table'
@@ -442,6 +443,7 @@ const DATE_RANGES = [
 ]
 
 export default function Analytics() {
+  const { data: tariff } = useQuery(tariffQuery)
   const money = useMoney()
   const [days, setDays] = useState(30)
 
@@ -616,7 +618,7 @@ export default function Analytics() {
         ) : (
           <TimeAccuracyChart data={timeAccuracy} />
         )}
-        <EnergyWidget jobs={energyJobs || []} />
+        <EnergyWidget jobs={energyJobs || []} timePrices={hasTimePrices(tariff)} />
       </div>
     </div>
   )

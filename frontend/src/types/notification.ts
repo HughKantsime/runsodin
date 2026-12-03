@@ -15,6 +15,7 @@ export const alertTypeLabels = {
   spaghetti_detected: 'Spaghetti detected',
   first_layer_issue: 'First layer issue',
   detachment_detected: 'Print detached',
+  first_layer_done: 'First layer done',
   bed_cooled: 'Bed cooled',
   queue_added: 'Job queued',
   queue_skipped: 'Job skipped',

@@ -64,15 +64,22 @@ def export_jobs_csv(
     output = io.StringIO()
     writer = csv.writer(output)
 
+    from modules.jobs.services import job_export_energy
+    energy = job_export_energy(db, jobs, current_user)
+    energy_headers = ["Energy (kWh, estimate)", "Carbon (g CO2e, estimate)"] if energy is not None else []
     # Header
     writer.writerow([
         "ID", "Item Name", "Model ID", "Quantity", "Status", "Priority",
         "Printer ID", "Duration (hrs)", "Estimated Cost", "Suggested Price",
-        "Scheduled Start", "Actual Start", "Actual End", "Created At"
+        "Scheduled Start", "Actual Start", "Actual End", "Created At", *energy_headers
     ])
 
     # Data
     for job in jobs:
+        cells = []
+        if energy is not None:
+            figures = energy[job.id]
+            cells = [figures["kwh"], figures["carbon_g"]] if figures and figures["complete"] else ["", ""]
         writer.writerow([
             job.id,
             job.item_name,
@@ -87,7 +94,7 @@ def export_jobs_csv(
             job.scheduled_start.isoformat() if job.scheduled_start else "",
             job.actual_start.isoformat() if job.actual_start else "",
             job.actual_end.isoformat() if job.actual_end else "",
-            job.created_at.isoformat() if job.created_at else ""
+            job.created_at.isoformat() if job.created_at else "", *cells
         ])
 
     audit_download(db, "export.downloaded", details={"export": "jobs", "filters": export_filters(status=status)})

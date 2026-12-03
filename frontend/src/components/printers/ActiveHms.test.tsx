@@ -47,6 +47,11 @@ describe('active Bambu notices', () => {
   expect(screen.getByText(message)).toBeVisible()
   expect(screen.queryByRole('link')).toBeNull()
  })
+ it('names an empty code without a message and preserves numeric zero', () => {
+  render(<ActiveHms printer={{api_type:'bambu', hms_errors:[{code:''}, {code:0}]}} />)
+  expect(screen.getByText('Unrecognized printer code')).toBeVisible()
+  expect(screen.getByText('0')).toBeVisible()
+ })
  it('clears active notices without turning historical codes into faults', () => {
   const {rerender}=render(<ActiveHms printer={{api_type:'bambu',hms_errors:[notice]}} />)
   rerender(<ActiveHms printer={{api_type:'bambu',hms_errors:'[]',last_error_code:notice.code}} />)

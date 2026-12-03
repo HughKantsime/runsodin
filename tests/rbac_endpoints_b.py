@@ -73,6 +73,8 @@ ENDPOINTS = [
     ("PUT", "/api/settings/language", _admin_only(), {}, "Set language"),
     ("GET", "/api/settings/energy-rate", _api_read(), None, "Get energy rate"),
     ("PUT", "/api/settings/energy-rate", _admin_only(), {}, "Set energy rate"),
+    ("GET", "/api/settings/energy-tariff", _api_read(), None, "Get electricity prices and carbon intensity"),
+    ("PUT", "/api/settings/energy-tariff", _admin_only(), {"weekday": [], "weekend": []}, "Save electricity prices"),
 
     # =========================================================================
     # 33. Search & Misc

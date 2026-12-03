@@ -42,7 +42,8 @@ export interface JobCost {
   total?: number
   unknown?: CostUnknown[]
   material?: { amount: number; complete: boolean; spools: CostSpoolLine[] }
-  machine?: { amount: number; complete: boolean; hours: number; rate_per_hour: number | null; basis: 'current_rates' }
+  machine?: { amount: number; complete: boolean; hours: number; rate_per_hour: number | null; basis: 'current_rates'; electricity?: { amount: number | null; basis: 'time_of_day' | 'flat' } }
+  energy?: { kwh: number; source: 'nominal' | 'measured' | 'mixed'; carbon_g: number | null; complete: boolean } | null
   from_settings?: { amount: number | null; complete: boolean; basis: 'settings'; labor: number | null; packaging: number | null; other: number | null; overhead: number | null }
   failed_attempts?: { amount: number; complete: boolean; count: number }
   attempts?: CostAttempt[]

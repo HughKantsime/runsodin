@@ -207,6 +207,10 @@ export interface TimelineResponse {
 export type OutcomeAnswer = { answer: 'good' | 'reject'; by: string; at: string }
 
 export interface PrintJob {
+  ended_at?: string | null;
+  energy_kwh?: number | null;
+  energy_cost?: number | null;
+  carbon_g?: number | null;
   remaining_minutes?: number | null;
   scheduled_job_id?: number | null;
   outcome_answer?: OutcomeAnswer | null;

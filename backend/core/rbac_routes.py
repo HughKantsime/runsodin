@@ -119,6 +119,7 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
         ("PUT", "/api/config/require-job-approval"),
         ("PUT", "/api/config/require-mfa"),
         ("PUT", "/api/settings/energy-rate"),
+        ("PUT", "/api/settings/energy-tariff"),
         ("PUT", "/api/pricing-config"),
         ("PUT", "/api/orders/finance-settings"),
         ("POST", "/api/setup/network"),
@@ -337,7 +338,9 @@ ROLE_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/spools/labels/render"): "viewer",
     ("GET", "/api/spools/groups"): "viewer",
     ("GET", "/api/spools/locations"): "viewer",
+    ("GET", "/api/alert-preferences/first-layer-support"): "viewer",
     ("GET", "/api/inventory/search"): "viewer",
+    ("GET", "/api/settings/energy-tariff"): "viewer",
     ("GET", "/api/filaments/export"): "viewer",
     ("GET", "/api/system/license-server-status"): "admin",
 }

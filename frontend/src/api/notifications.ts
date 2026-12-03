@@ -36,7 +36,14 @@ export const alerts = {
   dismiss: (id: number): Promise<void> => fetchAPI(`/alerts/${id}/dismiss`, { method: 'PATCH' }),
 };
 
+export interface FirstLayerPrinter {
+  id: number
+  name: string
+  support: 'yes' | 'slicer' | 'no'
+}
+
 export const alertPreferences = {
+  firstLayerSupport: (): Promise<FirstLayerPrinter[]> => fetchAPI('/alert-preferences/first-layer-support'),
   get: (): Promise<AlertPreferenceResponse[]> => fetchAPI('/alert-preferences'),
   update: (preferences: AlertPreference[]): Promise<void> => fetchAPI('/alert-preferences', {
     method: 'PUT',

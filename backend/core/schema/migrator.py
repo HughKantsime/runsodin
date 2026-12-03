@@ -140,6 +140,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.077_label_designs",
         "core.schema.migrations.078_job_not_before_printer_bed_clear",
         "core.schema.migrations.079_slicer_arrival",
+        "core.schema.migrations.080_first_layer_done_alert",
         "core.schema.migrations.036_ctec_pilot",
     }
 )
@@ -535,10 +536,21 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
     )
     if prior and prior != (checksum, dialect) and not superseded_055:
         raise MigrationError(f"Migration history mismatch: {migration_id}")
+    offline_successor = None
+    if migration_id == 'python:067-printer-offline-alert' and dialect == 'postgresql':
+        offline_successor = importlib.import_module('core.schema.migrations.080_first_layer_done_alert')
+        if prior and _recorded(connection, offline_successor.MIGRATION_ID):
+            # 080 owns the live enum and validates it later in this bootstrap.
+            return False
     context_token = _ACTIVE_PYTHON_MIGRATION.set(migration_id)
 
     def validate():
-        if migration_id == 'python:012-dispatch-receipts':
+        if offline_successor:
+            # 080 only appends a label. Reflect once to validate either exact state,
+            # including restores where the enum advanced before the ledger.
+            if module.shape(connection) not in (module.CURRENT, offline_successor.CURRENT):
+                raise MigrationError('Alert enum labels differ')
+        elif migration_id == 'python:012-dispatch-receipts':
             source = source_path.parents[2] / 'dispatch_receipt_schema.py'
             if _checksum(source) != module.SCHEMA_SOURCE_SHA256:
                 raise MigrationError('Dispatch receipt source contract changed')
@@ -548,8 +560,12 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
             # 047 owns the legacy enum checks and the surviving audit objects.
             # nosemgrep: python.lang.security.audit.non-literal-import.non-literal-import -- AUDIT_MIGRATION_MODULE is derived solely from the literal MIGRATION_ID in core.schema.audit_integrity_version
             audit = module if migration_id == AUDIT_MIGRATION_ID else importlib.import_module(AUDIT_MIGRATION_MODULE)
-            if dialect == 'postgresql' and 'printer_offline' in audit.alert_labels(connection):
-                importlib.import_module('core.schema.migrations.067_printer_offline_alert').validate(connection)
+            labels = audit.alert_labels(connection) if dialect == 'postgresql' else ()
+            if 'printer_offline' in labels:
+                if 'first_layer_done' in labels:
+                    importlib.import_module('core.schema.migrations.080_first_layer_done_alert').validate(connection)
+                else:
+                    importlib.import_module('core.schema.migrations.067_printer_offline_alert').validate(connection)
                 if migration_id == AUDIT_MIGRATION_ID:
                     from core.schema.audit_after_offline import validate_audit_objects
                     validate_audit_objects(audit, connection)
@@ -588,6 +604,8 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
             # as the schema objects checked by validate() before adopting 047.
             from core.schema.audit_after_offline import validate_audit_backfill
             validate_audit_backfill(module, connection)
+        elif offline_successor and module.shape(connection) == offline_successor.CURRENT:
+            pass  # Adopt the pre-applied enum after validation below.
         elif migration_id == 'python:024-audit-actor' and inspect(connection).has_table('audit_chain_state'):
             validate()
         elif migration_id == 'python:012-dispatch-receipts' and inspect(connection).has_table('dispatch_attempt_receipts'):

@@ -252,10 +252,11 @@ def _deliver_webhook_digests(session, org_id, org_name, config, window_end, entr
     time: its owning org's settings webhook, or the global webhooks for unscoped
     alerts. One claimed digest per destination per window; rows marked once."""
     from modules.notifications.channels import mark_deferred, selects_event
+    from modules.notifications.services import allows_webhook_scope
     by_owner = {}
     private_rows = []
     for entry in entries:
-        if not selects_event(None, entry.get("alert_type")):
+        if not allows_webhook_scope(entry.get("alert_type"), entry.get("org_id")):
             if from_rows:
                 private_rows.append(entry["id"])
             continue
@@ -267,11 +268,12 @@ def _deliver_webhook_digests(session, org_id, org_name, config, window_end, entr
         if owner is None:
             outcome = _deliver_global_webhook_digests(session, items, window_end)
             # A system-level target that carries its own digest webhook URL also gets them.
-            if org_id is None and config.get("webhook_url") and _claim_org_webhook_send(session, None, window_end):
+            wildcard_items = [item for item in items if selects_event(None, item.get("alert_type"))]
+            if wildcard_items and org_id is None and config.get("webhook_url") and _claim_org_webhook_send(session, None, window_end):
                 ok = _deliver_digest_webhook(config["webhook_url"], config.get("webhook_type", "generic"),
-                                             _external_digest_rows(session, items), org_name, window_end)
+                                             _external_digest_rows(session, wildcard_items), org_name, window_end)
                 _update_org_digest_status(session, None, window_end, "sent" if ok else "failed:webhook")
-                for item in items:
+                for item in wildcard_items:
                     previous = outcome.get(id(item))
                     if previous != "claimed_elsewhere":
                         outcome[id(item)] = ok if previous is None else (previous and ok)

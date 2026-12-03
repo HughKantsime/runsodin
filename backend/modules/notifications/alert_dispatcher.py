@@ -75,6 +75,7 @@ DEFAULT_PREFERENCES = [
     {"alert_type": AlertType.QUEUE_SKIPPED, "in_app": True, "browser_push": False, "email": False, "threshold_value": None},
     {"alert_type": AlertType.QUEUE_FAILED_START, "in_app": True, "browser_push": True, "email": False, "threshold_value": None},
     {"alert_type": AlertType.PRINTER_OFFLINE, "in_app": True, "browser_push": True, "email": False, "threshold_value": None},
+    {"alert_type": AlertType.FIRST_LAYER_DONE, "in_app": False, "browser_push": False, "email": False, "threshold_value": None},
 ]
 
 
@@ -474,7 +475,7 @@ def stage_alert(
     preferences = preferences_for(db, alert_type)
 
     # Auto-seed preferences without committing the caller transaction.
-    if not preferences:
+    if not preferences and alert_type not in alert_policy.OPT_IN_TYPES:
         users = db.execute(text("SELECT id FROM users WHERE is_active IS TRUE")).fetchall()
         for user_row in users:
             seed_alert_preferences(db, user_row.id, commit=False)

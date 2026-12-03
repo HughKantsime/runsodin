@@ -1,3 +1,4 @@
+import { tariffQuery } from '../../api/energyTariff'
 import { useMoney } from '../../contexts/DisplayCurrency'
 import { formatMoney } from '../../utils/formatMoney'
 import { createContext, useContext, useState } from 'react'
@@ -53,7 +54,7 @@ function Breakdown({ cost }: { cost: Cost }) {
       </ul>
     </div>
     {cost.machine && <div>
-      <div className="font-medium">Machine time (recorded hours, at current rates)</div>
+      <div className="font-medium">Machine time (recorded hours, {cost.machine.electricity?.basis === 'time_of_day' ? 'priced by time of day' : 'at current rates'})</div>
       <ul><Line label={`${hours(cost.machine.hours)}${cost.machine.rate_per_hour != null ? ` at ${money(cost.machine.rate_per_hour, 'Unknown', 'rate')} per hour` : ''}`}
         value={cost.machine.complete ? money(cost.machine.amount) : cost.machine.amount > 0 ? `at least ${money(cost.machine.amount)}` : 'unknown'} /></ul>
     </div>}
@@ -86,18 +87,24 @@ function CostBody({ jobId, detail }: { jobId: number; detail: boolean }) {
   if (query.isLoading) return detail ? null : <p role="status" className="text-xs">Loading cost...</p>
   if (query.isError) return detail ? null : <p role="status" className="text-xs">Cost unavailable.</p>
   const cost = query.data
-  if (!cost || !cost.configured || !cost.finished) return null
+  if (!cost || !cost.finished) return null
+  const energy = cost.energy
+  const sources = { measured: 'measured', nominal: 'from nominal wattage', mixed: 'measured and from nominal wattage' }
+  const carbon = energy && energy.carbon_g != null && <p>Carbon (estimate): {energy.complete ? '' : 'at least '}
+    {Math.round(energy.carbon_g)} g CO2e from {energy.kwh} kWh ({sources[energy.source]})</p>
+  if (!cost.configured && !carbon) return null
   const reasons = [...new Set((cost.unknown ?? []).map(item => UNKNOWN_TEXT[item.reason] ?? 'A cost was not recorded'))]
   const delta = difference(cost, money)
   return <section aria-label="Print cost" className={detail ? 'bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4 text-sm break-words' : 'text-sm break-words'}>
     {detail && <h4 className="text-[var(--brand-text-secondary)] text-xs uppercase tracking-wide mb-2">Cost</h4>}
-    <p>{costSummary(cost, money)}</p>
+    {cost.configured && <p>{costSummary(cost, money)}</p>}
+    {carbon}
     {delta && <p className="text-xs text-[var(--brand-text-muted)]">{delta}</p>}
     {cost.state === 'partial' && <div className="text-xs text-[var(--brand-text-muted)]">
       <p>Not the full cost. Unknown:</p>
       <ul className="list-disc pl-4">{reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
     </div>}
-    {cost.state !== 'none' && <>
+    {cost.configured && cost.state !== 'none' && <>
       {detail && <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
         className="block min-h-[24px] text-xs underline text-[var(--brand-text-muted)]">{open ? 'Hide breakdown' : 'Show breakdown'}</button>}
       {open && <Breakdown cost={cost} />}
@@ -119,7 +126,9 @@ export default function JobCost({ jobId, status, compact = false }: { jobId: num
 
 function DetailCost({ jobId }: { jobId: number }) {
   const { data: settings } = useQuery({ queryKey: ['pricing-config'], queryFn: () => pricingConfig.get(), staleTime: 60000 })
-  if ((settings as { configured?: boolean } | undefined)?.configured !== true) return null
+  const configured = (settings as { configured?: boolean } | undefined)?.configured
+  const { data: tariff } = useQuery({ ...tariffQuery, enabled: configured === false })
+  if (!configured && !(configured === false && tariff?.has_carbon_history)) return null
   return <CostBody jobId={jobId} detail />
 }
 

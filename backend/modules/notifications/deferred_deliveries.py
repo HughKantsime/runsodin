@@ -20,7 +20,7 @@ from sqlalchemy import inspect, text
 
 from core import crypto
 from core.quiet_hours_deferral_schema import CHANNELS, TABLE
-from modules.notifications.event_selection import selects_event
+from modules.notifications.event_selection import allows_webhook_scope, selects_event
 
 log = logging.getLogger("odin.notifications")
 
@@ -47,7 +47,7 @@ def org_webhook_key(url):
 
 def webhook_destinations(executor, org_id, alert_type):
     """Opaque identities of the org webhook or selecting global webhooks."""
-    if not selects_event(None, alert_type):
+    if not allows_webhook_scope(alert_type, org_id):
         return []
     if org_id is not None:
         raw = executor.execute(text("SELECT settings_json FROM groups WHERE id=:id"), {"id": org_id}).scalar()
@@ -103,7 +103,7 @@ def record_suppressed(executor, *, org_id, scope, recipients, alert_type, severi
     for user_id, channels in sorted((recipients or {}).items()):
         for channel in sorted(set(channels) & {"email", "push"}):
             rows.append({**base, "id": uuid.uuid4().hex, "user_id": int(user_id), "channel": channel})
-    if webhook and selects_event(None, alert_type):
+    if webhook and allows_webhook_scope(alert_type, org_id):
         rows.append({**base, "id": uuid.uuid4().hex, "user_id": None, "channel": "webhook"})
     for row in rows:
         executor.execute(text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table is the TABLE module constant; values are bound

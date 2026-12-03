@@ -7,6 +7,9 @@ from sqlalchemy import text
 from core.db_compat import sql
 
 
+OPT_IN_TYPES = frozenset({"first_layer_done"})
+
+
 def is_print_event(alert_type):
     """Print lifecycle alerts bypass per-recipient repeat suppression."""
     return getattr(alert_type, 'value', alert_type).startswith('print_')

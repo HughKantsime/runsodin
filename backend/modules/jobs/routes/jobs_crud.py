@@ -3,6 +3,7 @@
 from core.rbac import should_filter_org, require_action
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from typing import Annotated, List, Literal, Optional
@@ -12,6 +13,7 @@ import logging
 
 from modules.jobs.education_guard import assert_generic_job_mutation_allowed, assert_generic_model_reference_allowed
 from core.order_production import prepare_job_write, reconcile_job_write
+from core.datetime_wire import to_wire
 from core.db import get_db
 from core.ws_hub import push_event
 from core.dependencies import get_current_user, log_audit
@@ -36,17 +38,14 @@ from modules.jobs.write_access import bulk_job_writable, require_job_write
 from modules.jobs.services import deleting_job_links, JobLinkConflict, rollback_on_integrity_error, viewer_approval_required
 from modules.printers.models import Printer
 from modules.models_library.models import Model
-from modules.jobs.schemas import (
-    JobCreate, JobUpdate, JobResponse, JobDetailResponse, JobSummary,
-)
+from modules.jobs.schemas import JobCreate, JobUpdate, JobResponse, JobDetailResponse, JobSummary
 
 logger = log = logging.getLogger("odin.api")
 
 router = APIRouter(prefix="/jobs", tags=["Jobs"])
 
 from modules.jobs.queue_creation import _stage_prospective_queue_job, _stage_prospective_queue_values, _stage_queue_entries, _deliver_queue_entries, JobBatchRequest, JobReorderRequest
-
-from modules.jobs.not_before import adjust_scheduled_start, apply_due_hold, preview_start
+from modules.jobs.not_before import adjust_scheduled_start, apply_due_hold, apply_priced_due_hold, requested_start
 from modules.jobs.pinning import _pin_checked_changes, _target_columns, _target_printer_id, require_active_pin_printer  # noqa: E402,F401  (validated pin helpers)
 
 
@@ -83,6 +82,7 @@ def check_filament_compatibility(
 
     return {"filament_warnings": warnings, "printer_id": printer_id}
 
+
 @router.post("/bulk", response_model=List[JobResponse], status_code=status.HTTP_201_CREATED, tags=["Jobs"])
 def create_jobs_bulk(jobs: List[JobCreate], current_user: dict = Depends(require_action("jobs.create", scope="write:jobs")), db: Session = Depends(get_db)):
     """Create multiple jobs at once."""
@@ -106,10 +106,9 @@ def create_jobs_bulk(jobs: List[JobCreate], current_user: dict = Depends(require
     charge_job_quota(db, current_user, len(jobs))
     db_jobs = []
     for job, pinned_printer_id in zip(jobs, pinned):
-        # Calculate cost if model is linked
         estimated_cost, suggested_price, _ = (None, None, None)
         if job.model_id:
-            estimated_cost, suggested_price, _ = calculate_job_cost(db, model_id=job.model_id)
+            estimated_cost, suggested_price, _ = calculate_job_cost(db, model_id=job.model_id, planned_start=job.not_before)
 
         effective_filament_type = job.filament_type
         effective_colors = job.colors_required
@@ -139,7 +138,7 @@ def create_jobs_bulk(jobs: List[JobCreate], current_user: dict = Depends(require
             **_target_columns(job, pinned_printer_id),
         )
         _stage_prospective_queue_job(db, db_job, current_user)
-        apply_due_hold(db, db_job, job.hold_start_until_due)
+        apply_priced_due_hold(db, db_job, job.hold_start_until_due)
         db_jobs.append(db_job)
 
     db.flush()
@@ -371,9 +370,11 @@ def create_job(
 
     assert_generic_model_reference_allowed(db, job.model_id)
     pinned_printer_id = _target_printer_id(db, current_user, job.printer_id, job.target_type, job.target_filter)
+    dry_run = is_dry_run(request)
+    start = requested_start(db, job, pinned_printer_id) if dry_run else job.not_before
     estimated_cost, suggested_price, _ = (None, None, None)
     if job.model_id:
-        estimated_cost, suggested_price, _ = calculate_job_cost(db, model_id=job.model_id)
+        estimated_cost, suggested_price, _ = calculate_job_cost(db, model_id=job.model_id, planned_start=start)
 
     initial_status = JobStatus.PENDING
     submitted_by = None
@@ -406,7 +407,7 @@ def create_job(
     # Phase 2 dry-run gate. After all preconditions/defaults are resolved but
     # before any DB write or alert dispatch. Agent sees the exact shape the
     # real call would produce.
-    if is_dry_run(request):
+    if dry_run:
         return dry_run_preview(
             would_execute={
                 "action": "queue_job",
@@ -424,7 +425,7 @@ def create_job(
                 "suggested_price": suggested_price,
                 "target_type": job.target_type or "specific",
                 "due_date": job.due_date.isoformat() if job.due_date else None,
-                **preview_start(db, job, pinned_printer_id),
+                **({"not_before": to_wire(start)} if start is not None or job.hold_start_until_due else {}),
             },
             next_actions=[
                 next_action(
@@ -467,7 +468,7 @@ def create_job(
 
     charge_job_quota(db, current_user)
     _stage_prospective_queue_job(db, db_job, current_user)
-    apply_due_hold(db, db_job, job.hold_start_until_due)
+    apply_priced_due_hold(db, db_job, job.hold_start_until_due)
     db.flush()
     db.refresh(db_job)
     # Audit is atomic with the job it records; so is the alert it owes (one outbox row,
@@ -599,20 +600,22 @@ async def update_job(job_id: int, updates: JobUpdate, request: Request, current_
             and updates.model_id != job.model_id):
         raise HTTPException(409, "Archived payload jobs cannot change their source model")
     assert_generic_model_reference_allowed(db, updates.model_id)
-    from fastapi.concurrency import run_in_threadpool
     changes = await run_in_threadpool(checked_changes, db, current_user, job, _pin_checked_changes(db, current_user, job, updates))
     previous_mapping, previous_start = job.ams_mapping, job.not_before
     old_booking = job.scheduled_start, job.printer_id
     for field, value in changes.items():
         setattr(job, field, value)
     apply_due_hold(db, job, updates.hold_start_until_due)
-    audience = adjust_scheduled_start(db, job, previous_start, old_booking)
+    adjustment = adjust_scheduled_start(db, job, previous_start, old_booking)
+    reconcile_job_write(db, production_orders)
+    if adjustment:
+        action, details, audience = adjustment
+        log_audit(db, action, "job", job.id, details)
     if "ams_mapping" in changes:
         log_audit(db, 'job.ams_mapping_changed', 'job', job.id, mapping_audit_details(job, previous_mapping))
-    reconcile_job_write(db, production_orders)
     db.commit()
     db.refresh(job)
-    if audience:
+    if adjustment:
         push_event("job_schedule_changed", {"job_id": job_id}, audience=audience)
     return job
 
@@ -678,9 +681,7 @@ async def repeat_job(job_id: int, current_user: dict = Depends(require_action("j
         if not payload or payload.model_id != original.model_id:
             raise HTTPException(400, "Original print file not available for repeat")
         from modules.jobs.repeat import verify_repeat_file
-        from fastapi.concurrency import run_in_threadpool
         await run_in_threadpool(verify_repeat_file, original.payload_sha256, payload)
-    from fastapi.concurrency import run_in_threadpool
     from modules.jobs.ams_mapping import checked_repeat_mapping, mapping_audit_details
     from modules.jobs.repeat import build_repeated_job, repeat_response, resolve_repeat_target
     target = resolve_repeat_target(db, current_user, original)

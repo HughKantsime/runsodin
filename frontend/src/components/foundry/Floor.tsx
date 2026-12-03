@@ -43,7 +43,7 @@ export default function Floor() {
       <NeedsYouBanner printers={printers} prints={prints.data} alerts={notices.data} cameraIds={cameras.isError ? [] : (cameras.data || []).map(c => c.id)} now={now} />
       <UnaccountedFilament />
       {(prints.isError || queue.isError || notices.isError) && <p role="status">Some job or alert information could not be loaded. Available printer data is shown.</p>}
-      <Fleet printers={printers} prints={prints.data} queue={queue.data} now={now} />
+      <Fleet printers={printers} alerts={canAccessPage('alerts') ? notices.data : undefined} prints={prints.data} queue={queue.data} now={now} />
       {!printers.length && <p>No printers configured.</p>}
       <div className="f-floor-lower">{canAccessPage('cameras') && <section><h2>Cameras</h2>{cameras.isError ? <p role="alert">Could not load cameras. <button onClick={() => cameras.refetch()}>Retry</button></p> : <CameraView cameras={cameras.data || []} printers={printers} prints={prints.data} />}</section>}
         {canAccessPage('timeline') && <Schedule printers={printers} prints={prints.data} queue={queue.data} now={now} />}
