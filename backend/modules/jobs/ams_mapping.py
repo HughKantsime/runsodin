@@ -16,7 +16,7 @@ def lock_mapping_edit(db, job_id, updates):
     # Target edits also serialize: a retained mapping may never drift to another printer.
     from modules.jobs.not_before import blocks
     timing = blocks(updates.not_before) or updates.hold_start_until_due
-    if not timing and not updates.model_fields_set.intersection({'ams_mapping', 'printer_id', 'pinned_printer_id', 'model_id', 'hold'}):
+    if not timing and not updates.model_fields_set.intersection({'not_before', 'ams_mapping', 'printer_id', 'pinned_printer_id', 'model_id', 'hold'}):
         return
     statement = ('SELECT id FROM jobs WHERE id=:id FOR UPDATE NOWAIT'
                  if db.get_bind().dialect.name == 'postgresql' else

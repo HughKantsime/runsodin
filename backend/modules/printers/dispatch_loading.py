@@ -175,6 +175,7 @@ def _is_quiet_hours_now(now=None, *, printer_id=None) -> bool:
 
 def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, deferred: bool = False, now=None) -> Optional[dict]:
     """Find the next scheduled job for this printer with a recorded file path."""
+    from modules.printers.dispatch_start_gates import person_start_refusal
     from modules.jobs.services import not_before
     from core.base import DEFAULT_JOB_PRIORITY
     from core.db import engine
@@ -192,7 +193,7 @@ def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, defe
             rows = conn.execute(
                 text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragment: the SELECTED_PRINT_FILE_JOIN_SQL module constant; values are bound
                     f"""
-                SELECT j.not_before, j.id, j.item_name, j.printer_id, j.priority, j.queue_position, j.created_at,
+                SELECT j.hold, j.not_before, j.id, j.item_name, j.printer_id, j.priority, j.queue_position, j.created_at,
                        s.id AS education_submission_id, pf.stored_path, pf.original_filename
                 FROM jobs j
                 LEFT JOIN education_submissions s ON s.job_id=j.id
@@ -200,8 +201,9 @@ def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, defe
                 JOIN print_files pf ON {SELECTED_PRINT_FILE_JOIN_SQL}
                 WHERE j.printer_id = :pid
                   AND j.status = 'scheduled'
+                  AND j.hold IS NOT TRUE
                   AND ((NOT :deferred AND (j.not_before IS NULL OR j.not_before <= :now))
-                       OR (:deferred AND j.not_before > :now AND j.hold IS NOT TRUE
+                       OR (:deferred AND j.not_before > :now
                            AND EXISTS (SELECT 1 FROM printers p WHERE p.id=j.printer_id AND p.is_active IS TRUE)
                            AND NOT EXISTS (SELECT 1 FROM printer_dispatch_claims c WHERE c.printer_id=j.printer_id)
                            AND NOT EXISTS (SELECT 1 FROM jobs busy WHERE busy.printer_id=j.printer_id
@@ -215,9 +217,10 @@ def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, defe
             ).fetchall()
             from modules.jobs.services import education_order, ordered_waiting
             from core.controlled_parts import dispatch_refusal
+            expected_refusal = "not_before" if deferred else None
             candidates = [
                 dict(row._mapping) for row in rows
-                if not_before.blocks(row.not_before, now) == deferred
+                if person_start_refusal(row._mapping, now) == expected_refusal
                 and not dispatch_refusal(conn, row.id, printer_id)
             ]
             candidates = education_order(candidates,

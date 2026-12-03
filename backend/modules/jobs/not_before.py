@@ -64,6 +64,40 @@ def apply_due_hold(db, job, enabled):
         job.not_before = start_for_due(db, job)
 
 
+def adjust_scheduled_start(db, job, previous, old_booking):
+    """Refit and audit a displaced booking, returning its post-commit event audience."""
+    from core.audit import log_audit
+    from core.base import JobStatus
+
+    if (job.status != JobStatus.SCHEDULED or job.scheduled_start is None
+            or not blocks(job.not_before, job.scheduled_start)
+            or (previous is not None and not blocks(job.not_before, previous))):
+        return None
+
+    from modules.jobs.scheduler import Scheduler, SchedulerConfig
+    planner = Scheduler(SchedulerConfig.from_saved_settings(db))
+    fit = planner.find_replacement_slot(db, job, now_utc())
+    if fit:
+        job.scheduled_start = fit["start_time"]
+        job.scheduled_end = fit["end_time"]
+    else:
+        from modules.jobs.state_machine import transition_job
+        db.flush()
+        if not transition_job(db, job.id, JobStatus.PENDING, "scheduler", from_states=(JobStatus.SCHEDULED,),
+                              extra_fields={"printer_id": None, "scheduled_start": None,
+                                            "scheduled_end": None, "match_score": None}):
+            raise HTTPException(409, "The job changed. Reload it and try again.")
+        db.expire(job)
+    old_start, old_printer_id = old_booking
+    log_audit(db, "job.schedule_moved" if fit else "job.returned_to_queue", "job", job.id, {
+        "old_start": old_start.isoformat() if old_start else None,
+        "old_printer_id": old_printer_id,
+        "new_start": job.scheduled_start.isoformat() if job.scheduled_start else None,
+        "new_printer_id": job.printer_id,
+    })
+    return {"org_id": job.charged_to_org_id, "printer_id": job.printer_id or old_printer_id}
+
+
 def start_for_due(db, job):
     from core.attended_hours import bed_clear_minutes_for, get_attended_hours
     from modules.jobs.pinning import job_pin

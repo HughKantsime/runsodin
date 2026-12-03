@@ -39,6 +39,8 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- A held job no longer stops the next ready job from starting on the same printer.
+- Moving a job’s earliest start past its Timeline slot now finds a later slot on the same printer or returns the job to the queue.
 - Loading a spool on a printer with no slot count set no longer fails.
 - Queue and maintenance alerts no longer repeat in the quiet-hours digest or on a webhook every time the scheduler runs.
 - An Elegoo Centauri Carbon 2 print started outside ODIN now shows its file name instead of 'Unknown' once the printer reports it.

@@ -131,6 +131,29 @@ class ConnectionManager:
             principal.get("role") == "admin" and principal.get("group_id") is None
         ) or principal.get("group_id") == org_id
 
+    @classmethod
+    def _timeline_connections(cls, connections, printer_id, job_org_id):
+        """A Timeline slot also requires access to its active printer and page."""
+        from core.db import SessionLocal
+        from core.rbac import _is_platform_superadmin
+        from core.rbac_policy import page_roles
+
+        try:
+            with SessionLocal() as db:
+                printer = db.execute(text(
+                    "SELECT org_id, shared = :enabled AS shared FROM printers WHERE id=:id AND is_active = :enabled"
+                ), {"id": printer_id, "enabled": True}).first()
+                if printer is None:
+                    # A returned job can outlive its active printer. broadcast
+                    # still checks the job's own audience on every connection.
+                    return connections if job_org_id is not None else []
+                roles = page_roles(db, "timeline")
+        except Exception:
+            log.exception("Unable to resolve Timeline audience")
+            return []
+        return [(ws, p) for ws, p in connections if _is_platform_superadmin(p)
+                or (p.get("role") in roles and cls._can_receive(p, None, printer.org_id, printer.shared))]
+
     @staticmethod
     def _printer_scope(message: dict) -> tuple[int | None, bool]:
         printer_id = message.get("data", {}).get("printer_id")
@@ -181,6 +204,8 @@ class ConnectionManager:
     async def broadcast(self, message: dict) -> int:
         """Deliver an event only to its explicit user or tenant audience."""
         audience = message.get("_audience", {})
+        if not isinstance(audience, dict):
+            return 0
         raw_user_ids = audience.get("user_ids")
         user_ids = set(raw_user_ids) if raw_user_ids is not None else None
         org_id = audience.get("org_id")
@@ -190,12 +215,14 @@ class ConnectionManager:
         public_message = {key: value for key, value in message.items() if key != "_audience"}
         dead = []
         delivered = 0
-        audience = list(self.active)
+        connections = list(self.active)
+        if message.get("type") == "job_schedule_changed" and audience.get("printer_id") is not None:
+            connections = await asyncio.to_thread(self._timeline_connections, connections, audience["printer_id"], org_id)
         from core.controlled_events import audience_messages
         from core.license_lock import enabled
         license_enabled = enabled()  # env read once per broadcast; never cache it longer, the rollout flag can change
-        messages = await asyncio.to_thread(audience_messages, [p for _, p in audience], public_message)
-        for (ws, principal), controlled_message in zip(audience, messages):
+        messages = await asyncio.to_thread(audience_messages, [p for _, p in connections], public_message)
+        for (ws, principal), controlled_message in zip(connections, messages):
             # Admission is fresh; ongoing delivery uses the shared heartbeat's
             # individual decisions, never a database session per socket/event.
             allowed = principal.get('_license_allowed')

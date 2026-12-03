@@ -197,6 +197,11 @@ export default function useWebSocket() {
               }
               break
 
+            case 'job_schedule_changed':
+              queryClient.invalidateQueries({ queryKey: ['timeline'] })
+              queryClient.invalidateQueries({ queryKey: ['jobs'] })
+              break
+
             case 'job_started':
             case 'job_completed':
               // Refetch jobs and printers — state changed significantly

@@ -1,7 +1,7 @@
 // Cert-E integ F14 14.3: the real useWebSocket hook consumes the producer wire fixture
 // captured from the real create_app() /ws endpoint (tests/test_contracts/test_cert_E_integ_ws.py).
 import { cleanup, renderHook, waitFor, act } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import useWebSocket from './useWebSocket'
 import wire from '../test-fixtures/cert-E-integ-ws-telemetry.json'
@@ -67,4 +67,18 @@ it('refetches active spool and library lists once after a burst of inventory eve
     act(() => vi.advanceTimersByTime(200))
     expect(invalidate.mock.calls.map(([arg]) => arg.queryKey)).toEqual([['spools'], ['filaments']])
   } finally { vi.useRealTimers() }
+})
+
+it('refetches the open Timeline when another operator moves a scheduled job', async () => {
+  const { sockets, client } = mount()
+  const key = ['timeline', 'foundry', '2026-12-01', 24]
+  const read = vi.fn().mockResolvedValueOnce([{ start: '12:00' }]).mockResolvedValueOnce([{ start: '16:30' }])
+  const observer = new QueryObserver(client, { queryKey: key, queryFn: read })
+  const unsubscribe = observer.subscribe(() => {})
+  try {
+    await waitFor(() => expect(client.getQueryData(key)).toEqual([{ start: '12:00' }]))
+    await waitFor(() => expect(sockets[0]?.onmessage).toBeTypeOf('function'))
+    act(() => sockets[0].onmessage({ data: JSON.stringify({ type: 'job_schedule_changed', data: { job_id: 201 } }) }))
+    await waitFor(() => expect(client.getQueryData(key)).toEqual([{ start: '16:30' }]))
+  } finally { unsubscribe() }
 })
