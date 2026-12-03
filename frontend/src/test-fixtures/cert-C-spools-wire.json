@@ -31,7 +31,10 @@
       "is_low_stock": true,
       "catalogue_code": null,
       "sealed": false,
-      "org_write_allowed": true
+      "org_write_allowed": true,
+      "can_use_by_length": false,
+      "remaining_length_mm": null,
+      "used_length_mm": null
     },
     {
       "id": 2,
@@ -63,7 +66,10 @@
       "is_low_stock": false,
       "catalogue_code": null,
       "sealed": false,
-      "org_write_allowed": true
+      "org_write_allowed": true,
+      "can_use_by_length": false,
+      "remaining_length_mm": null,
+      "used_length_mm": null
     },
     {
       "id": 3,
@@ -95,7 +101,10 @@
       "is_low_stock": false,
       "catalogue_code": null,
       "sealed": false,
-      "org_write_allowed": true
+      "org_write_allowed": true,
+      "can_use_by_length": false,
+      "remaining_length_mm": null,
+      "used_length_mm": null
     }
   ],
   "low_stock": [

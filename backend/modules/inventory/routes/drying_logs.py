@@ -4,6 +4,7 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import null
 from sqlalchemy.orm import Session
 from anyio.from_thread import run
 
@@ -11,6 +12,12 @@ from core.spoolman_settings import get_spoolman_url
 from core.db import get_db
 from core.rbac import require_role, require_action
 from modules.inventory.catalogue import catalogue_fields
+from modules.inventory.filament_record import (
+    FILAMENT_RECORD_FIELDS,
+    filament_record_fields,
+    validate_multi_color_pair,
+    validate_temp_pair,
+)
 from modules.inventory.models import FilamentLibrary, Spool
 from ._helpers import FilamentCreateRequest, FilamentUpdateRequest
 
@@ -47,6 +54,7 @@ def list_filaments(
             "id": f"lib_{f.id}",
             "source": "library",
             **catalogue_fields(f),
+            **filament_record_fields(f),
             "brand": f.brand,
             "name": f.name,
             "material": f.material,
@@ -69,11 +77,18 @@ def add_custom_filament(data: FilamentCreateRequest, current_user: dict = Depend
         color_hex=data.color_hex,
         cost_per_gram=data.cost_per_gram,
         is_custom=True,
+        **{field: getattr(data, field) for field in FILAMENT_RECORD_FIELDS},
     )
     db.add(filament)
     db.commit()
-    return {"id": filament.id, "brand": filament.brand, "name": filament.name,
-            "cost_per_gram": filament.cost_per_gram, "message": "Filament added"}
+    return {
+        "id": filament.id,
+        "brand": filament.brand,
+        "name": filament.name,
+        "cost_per_gram": filament.cost_per_gram,
+        **filament_record_fields(filament),
+        "message": "Filament added",
+    }
 
 
 @router.get("/combined", tags=["Filaments"])
@@ -110,6 +125,7 @@ async def get_combined_filaments(current_user: dict = Depends(require_role("view
             "id": f"lib_{f.id}",
             "source": "library",
             **catalogue_fields(f),
+            **filament_record_fields(f),
             "brand": f.brand,
             "name": f.name,
             "material": f.material,
@@ -137,6 +153,7 @@ def get_filament(filament_id: str, current_user: dict = Depends(require_role("vi
         "id": f"lib_{filament.id}",
         "source": "library",
         **catalogue_fields(filament),
+        **filament_record_fields(filament),
         "brand": filament.brand,
         "name": filament.name,
         "material": filament.material,
@@ -168,6 +185,26 @@ def update_filament(filament_id: str, updates: FilamentUpdateRequest, request: R
             field in update_data and update_data[field] != getattr(filament, field)
             for field in ('brand', 'material')):
         raise HTTPException(409, 'Imported filament brand and material cannot be changed. Add a custom filament instead.')
+    if filament.catalogue_code is not None and any(
+            field in update_data for field in ('multi_color_hexes', 'multi_color_direction')):
+        raise HTTPException(409, 'Imported filament colours belong to the catalogue and cannot be changed here.')
+    try:
+        validate_temp_pair(
+            update_data['nozzle_temp_min_c'] if 'nozzle_temp_min_c' in update_data else filament.nozzle_temp_min_c,
+            update_data['nozzle_temp_max_c'] if 'nozzle_temp_max_c' in update_data else filament.nozzle_temp_max_c,
+            'nozzle',
+        )
+        validate_temp_pair(
+            update_data['bed_temp_min_c'] if 'bed_temp_min_c' in update_data else filament.bed_temp_min_c,
+            update_data['bed_temp_max_c'] if 'bed_temp_max_c' in update_data else filament.bed_temp_max_c,
+            'bed',
+        )
+        validate_multi_color_pair(
+            update_data['multi_color_hexes'] if 'multi_color_hexes' in update_data else filament.multi_color_hexes,
+            update_data['multi_color_direction'] if 'multi_color_direction' in update_data else filament.multi_color_direction,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     # material_cost_per_gram selects by (material, cost_per_gram, id); id is immutable, so
     # changing the rate, or moving a rated row to another material, needs a superadmin.
     if "cost_per_gram" in update_data and update_data["cost_per_gram"] != filament.cost_per_gram:
@@ -176,11 +213,15 @@ def update_filament(filament_id: str, updates: FilamentUpdateRequest, request: R
             and filament.cost_per_gram is not None):
         _require_global_rate_writer(current_user)
     for field, value in update_data.items():
+        # Force an explicit clear even when a legacy JSON null loaded as Python None.
+        if field == 'multi_color_hexes' and value is None:
+            value = null()
         setattr(filament, field, value)
 
     db.commit()
     return {
         "id": f"lib_{filament.id}",
+        **filament_record_fields(filament),
         "brand": filament.brand,
         "name": filament.name,
         "material": filament.material,

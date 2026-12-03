@@ -5,6 +5,7 @@ import jsQR from 'jsqr';
 import { useState, useEffect, useRef } from 'react';
 import { QrCode, Camera, X, Check, Package, Printer } from 'lucide-react';
 import { spools, printers } from '../../api';
+import type { SpoolLookup } from '../../types/inventory';
 import { getColorName } from '../../utils/colorNames';
 import { Modal } from '../ui';
 
@@ -30,7 +31,7 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
   const foundry = useFoundry()
   const [scanning, setScanning] = useState(false);
   const [scannedCode, setScannedCode] = useState(null);
-  const [spoolData, setSpoolData] = useState(null);
+  const [spoolData, setSpoolData] = useState<SpoolLookup | null>(null);
   const [printerList, setPrinterList] = useState([]);
   const [selectedPrinter, setSelectedPrinter] = useState(preselectedPrinter);
   const [selectedSlot, setSelectedSlot] = useState(preselectedSlot);
@@ -284,12 +285,13 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
               <div className="flex items-center gap-3">
                 <div
                   className="w-10 h-10 rounded-md border border-[var(--brand-card-border)]"
-                  style={{ backgroundColor: spoolData.filament_color_hex || '#666' }}
+                  style={{ backgroundColor: spoolData.color_hex || '#666' }}
                 />
                 <div>
-                  <div className="font-medium">{spoolData.filament_name}{spoolData.filament_color_hex && <span className="text-[var(--brand-text-muted)] ml-2">({getColorName(spoolData.filament_color_hex)})</span>}</div>
+                  <div className="font-medium">{spoolData.name}{spoolData.color_hex && <span className="text-[var(--brand-text-muted)] ml-2">({getColorName(spoolData.color_hex)})</span>}</div>
                   <div className="text-sm text-[var(--brand-text-muted)]">
-                    {spoolData.filament_brand} {spoolData.filament_material && materialLabel(spoolData.filament_material)} • {spoolData.remaining_weight_g ?? spoolData.initial_weight_g}g
+                    {spoolData.brand} {spoolData.material && materialLabel(spoolData.material)} • {spoolData.remaining_weight ?? spoolData.initial_weight}g
+                    {spoolData.remaining_length_mm != null && ` · ${(spoolData.remaining_length_mm / 1000).toFixed(1)} m`}
                   </div>
                 </div>
               </div>

@@ -231,13 +231,25 @@ export function LoadSpoolModal({ spool, printers, onClose, onLoad }: { spool: an
 }
 
 export function UseSpoolModal({ spool, onClose, onUse }: { spool: any; onClose: () => void; onUse: (data: any) => void }) {
+  const hasLengthSpecs = spool.can_use_by_length
+  const [mode, setMode] = useState<'weight' | 'length'>('weight')
   const [form, setForm] = useState({
     weight_used_g: '',
+    length_m: '',
     notes: ''
   })
 
   const handleSubmit = (e) => {
     e.preventDefault()
+    if (mode === 'length' && hasLengthSpecs) {
+      const lengthMm = Number((parseFloat(form.length_m) * 1000).toPrecision(12))
+      onUse({
+        id: spool.id,
+        length_mm: lengthMm,
+        notes: form.notes
+      })
+      return
+    }
     onUse({
       id: spool.id,
       weight_used_g: parseFloat(form.weight_used_g),
@@ -260,32 +272,84 @@ export function UseSpoolModal({ spool, onClose, onUse }: { spool: any; onClose: 
           </span>
         </div>
         <div className="text-sm text-[var(--brand-text-muted)]">
-          Current: {spool.remaining_weight_g?.toFixed(0)}g remaining
+          Current: {spool.remaining_weight_g?.toFixed(0)}g{spool.remaining_length_mm != null ? ` · ${(spool.remaining_length_mm / 1000).toFixed(1)} m` : ''} remaining
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
-          <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Weight Used (g)</label>
-          <input
-            type="number"
-            step="0.1"
-            value={form.weight_used_g}
-            onChange={(e) => setForm({ ...form, weight_used_g: e.target.value })}
-            required
-            placeholder="50"
-            className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]"
-          />
-        </div>
+      <form onSubmit={handleSubmit} className="space-y-4 min-w-0">
+        <fieldset className="space-y-1.5">
+          <legend className="block text-sm text-[var(--brand-text-muted)] mb-1">Amount</legend>
+          <div className="flex flex-wrap gap-3">
+            <label className="flex items-center gap-2 text-sm text-[var(--brand-text-secondary)] min-h-[44px] sm:min-h-0">
+              <input
+                type="radio"
+                name="spool-use-mode"
+                value="weight"
+                checked={mode === 'weight'}
+                onChange={() => setMode('weight')}
+              />
+              <span>By weight (g)</span>
+            </label>
+            <label className={`flex items-center gap-2 text-sm min-h-[44px] sm:min-h-0 ${hasLengthSpecs ? 'text-[var(--brand-text-secondary)]' : 'text-[var(--brand-text-muted)] opacity-60'}`}>
+              <input
+                type="radio"
+                name="spool-use-mode"
+                value="length"
+                disabled={!hasLengthSpecs}
+                checked={mode === 'length'}
+                onChange={() => setMode('length')}
+              />
+              <span>By length (m)</span>
+            </label>
+          </div>
+          {!hasLengthSpecs && (
+            <p className="text-xs text-[var(--brand-text-muted)]">
+              Set density and diameter on this filament to enter a length.
+            </p>
+          )}
+        </fieldset>
+
+        {mode === 'length' && hasLengthSpecs ? (
+          <div>
+            <label htmlFor="use-length-m" className="block text-sm text-[var(--brand-text-muted)] mb-1">Length Used (m)</label>
+            <input
+              id="use-length-m"
+              type="number"
+              step="any"
+              min="0.001"
+              max="2000"
+              value={form.length_m}
+              onChange={(e) => setForm({ ...form, length_m: e.target.value })}
+              required
+              placeholder="10"
+              className="w-full min-w-0 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]"
+            />
+          </div>
+        ) : (
+          <div>
+            <label htmlFor="use-weight-g" className="block text-sm text-[var(--brand-text-muted)] mb-1">Weight Used (g)</label>
+            <input
+              id="use-weight-g"
+              type="number"
+              step="0.1"
+              value={form.weight_used_g}
+              onChange={(e) => setForm({ ...form, weight_used_g: e.target.value })}
+              required
+              placeholder="50"
+              className="w-full min-w-0 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]"
+            />
+          </div>
+        )}
 
         <div>
-          <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Notes (optional)</label>
+          <label htmlFor="use-notes" className="block text-sm text-[var(--brand-text-muted)] mb-1">Notes (optional)</label>
           <input
+            id="use-notes"
             type="text"
             value={form.notes}
             onChange={(e) => setForm({ ...form, notes: e.target.value })}
             placeholder="Print job, waste..."
-            className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]"
+            className="w-full min-w-0 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]"
           />
         </div>
 

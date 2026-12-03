@@ -60,6 +60,25 @@ export interface Spool {
   filament_material: string | null;
   filament_brand: string | null;
   filament_color_hex: string | null;
+  remaining_length_mm?: number | null;
+  used_length_mm?: number | null;
+  can_use_by_length?: boolean;
+}
+
+export interface SpoolLookup {
+  id: number;
+  qr_code: string;
+  brand: string | null;
+  name: string | null;
+  material: string | null;
+  color_hex: string | null;
+  remaining_weight: number | null;
+  initial_weight: number | null;
+  remaining_length_mm: number | null;
+  used_length_mm: number | null;
+  can_use_by_length: boolean;
+  location_printer_id: number | null;
+  location_slot: number | null;
 }
 
 export interface SpoolCreate {
@@ -114,7 +133,8 @@ export interface SpoolUnloadRequest {
 
 export interface SpoolUseRequest {
   id: number;
-  weight_used_g: number;
+  weight_used_g?: number;
+  length_mm?: number;
   notes?: string;
 }
 
@@ -149,7 +169,30 @@ export interface SpoolListFilters {
 
 // ---- Filament Library ----
 
-export interface Filament {
+export type MultiColorDirection = 'coaxial' | 'longitudinal';
+
+export interface FilamentRecordFields {
+  density_g_cm3?: number | null;
+  diameter_mm?: number | null;
+  net_weight_g?: number | null;
+  empty_spool_weight_g?: number | null;
+  nozzle_temp_min_c?: number | null;
+  nozzle_temp_max_c?: number | null;
+  bed_temp_min_c?: number | null;
+  bed_temp_max_c?: number | null;
+  chamber_temp_c?: number | null;
+  drying_temp_c?: number | null;
+  drying_hours?: number | null;
+  article_number?: string | null;
+  finish?: string | null;
+  pattern?: string | null;
+  translucent?: boolean | null;
+  glow?: boolean | null;
+  multi_color_hexes?: string[] | null;
+  multi_color_direction?: MultiColorDirection | null;
+}
+
+export interface Filament extends FilamentRecordFields {
   catalogue_type?: string | null;
   catalogue_code?: string | null;
   catalogue_colors?: string[] | null;
@@ -163,22 +206,22 @@ export interface Filament {
   created_at: string;
 }
 
-export interface FilamentCreate {
+export interface FilamentCreate extends FilamentRecordFields {
   brand: string;
   name: string;
   material?: string;
   color_hex?: string;
-  cost_per_gram?: number;
+  cost_per_gram?: number | null;
   is_custom?: boolean;
 }
 
-export interface FilamentUpdate {
+export interface FilamentUpdate extends FilamentRecordFields {
   id: number;
   brand?: string;
   name?: string;
   material?: string;
   color_hex?: string;
-  cost_per_gram?: number;
+  cost_per_gram?: number | null;
 }
 
 // ---- Consumables ----
