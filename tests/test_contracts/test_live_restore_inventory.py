@@ -125,6 +125,12 @@ POST027_RAW_TABLES = {
     "python:071-spool-weight-readings": {
         "spool_weight_readings": frozenset("id spool_id kind printer_id grams recorded_at".split()),
     },
+    # 072 adds filament_library columns: density_g_cm3, diameter_mm, net_weight_g,
+    # empty_spool_weight_g, nozzle_temp_min_c, nozzle_temp_max_c, bed_temp_min_c,
+    # bed_temp_max_c, chamber_temp_c, drying_temp_c, drying_hours, article_number,
+    # finish, pattern, translucent, glow, multi_color_hexes, multi_color_direction.
+    "python:072-filament-record": {},
+    "python:073-spoolman-filament-id": {},  # Adds filament_library.spoolman_filament_id.
     "python:070-printer-delete-history": {},  # Columns on existing raw tables.
     "python:069-alert-send-claims": {},  # The claims table belongs to the shared ORM inventory.
     "python:068-maintenance-intervals": {},  # Adds columns and odometer triggers on existing tables.

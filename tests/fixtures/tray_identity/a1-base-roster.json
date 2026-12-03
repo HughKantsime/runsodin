@@ -1,8 +1,8 @@
 {
   "report_hashes": [
-    "4555b04375fe86e4b4affa7c6100b33afa8e13d4df4ba99dcd07a8023f03df02",
-    "cb6b450fde94a9e4467104b421d1c0718879675a62b97a3ede79aa8e01e48b70",
-    "f3578ef9c21f27b7e932d63b420256c588ea7079878b9212f69979c6ae293c05"
+    "c2dc83a2a10286ce66ffd9453d8df5fbe9008cb364e8fd70c7a17b77ca9872b1",
+    "1eefad9bf4b8468255a49bb2f9d9286dc34ce35bb0df294fed44038b784503bf",
+    "59b6ff2da475081085f31cf4099c2019ada139fc31986e80c17c8575822ff49e"
   ],
   "final": {
     "observations": [
@@ -156,7 +156,10 @@
         "pa_profile": null,
         "low_stock_threshold_g": 50,
         "spoolman_spool_id": null,
-        "is_low_stock": true
+        "is_low_stock": true,
+        "can_use_by_length": false,
+        "remaining_length_mm": null,
+        "used_length_mm": null
       },
       {
         "sealed": false,
@@ -188,7 +191,10 @@
         "pa_profile": null,
         "low_stock_threshold_g": 50,
         "spoolman_spool_id": null,
-        "is_low_stock": true
+        "is_low_stock": true,
+        "can_use_by_length": false,
+        "remaining_length_mm": null,
+        "used_length_mm": null
       }
     ],
     "spools": [
@@ -218,6 +224,9 @@
         "low_stock_threshold_g": 50,
         "spoolman_spool_id": null,
         "is_low_stock": true,
+        "can_use_by_length": false,
+        "remaining_length_mm": null,
+        "used_length_mm": null,
         "created_at": "2026-11-21T12:00:00",
         "updated_at": "2026-11-21T12:00:00",
         "filament_brand": "Bambu Lab",
@@ -252,6 +261,9 @@
         "low_stock_threshold_g": 50,
         "spoolman_spool_id": null,
         "is_low_stock": true,
+        "can_use_by_length": false,
+        "remaining_length_mm": null,
+        "used_length_mm": null,
         "created_at": "2026-11-21T12:00:00",
         "updated_at": "2026-11-21T12:00:00",
         "filament_brand": "Bambu Lab",
