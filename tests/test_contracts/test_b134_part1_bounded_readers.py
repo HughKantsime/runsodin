@@ -120,9 +120,9 @@ def test_unused_max_uncompressed_bytes_removed_from_education_service():
 
 def test_upload_content_length_precheck_refuses_before_reading_body(monkeypatch, upload_client):
     from core.print_upload_limits import MULTIPART_FRAMING_BYTES
-    from modules.models_library import upload_stream
+    from core import multipart_bounds
 
-    monkeypatch.setattr(upload_stream, "MAX_UPLOAD_BYTES", 1024)
+    monkeypatch.setitem(multipart_bounds.UPLOAD_LIMITS, "/print-files/upload", (1024, True))
     client, issue, _ = upload_client
     app = client.app
     auth = issue(["write:models"])
@@ -614,10 +614,10 @@ def test_complete_export_validates_with_280_manifest(project_client):
 @pytest.mark.parametrize("path", ["/print-files/upload", "/prints"])
 @pytest.mark.parametrize("size", [16, 700 * 1024**2])
 def test_upload_requires_credentials_before_body_and_prechecks(upload_client, monkeypatch, path, size):
-    from modules.models_library import upload_stream
+    from core import multipart_bounds
 
     client, _, _ = upload_client
-    monkeypatch.setattr(upload_stream, "_check_disk_space", lambda *_: pytest.fail("anonymous disk check"))
+    monkeypatch.setattr(multipart_bounds, "check_disk_space", lambda *_: pytest.fail("anonymous disk check"))
     reads = []
     async def counted(scope, receive, send):
         async def count():

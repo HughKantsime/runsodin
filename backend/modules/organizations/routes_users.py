@@ -14,6 +14,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from core.multipart_bounds import BoundedUploadRoute
+from core.print_upload_limits import MAX_USER_CSV_BYTES
 from core.db import get_db
 from core.db_compat import execute_insert_returning_id, sql
 from core.dependencies import log_audit
@@ -31,7 +33,7 @@ from modules.organizations.square_setup_grants import revoke_owner_grants
 from modules.organizations.user_creation import create_user_record
 
 log = logging.getLogger("odin.api")
-router = APIRouter()
+router = APIRouter(route_class=BoundedUploadRoute)
 
 
 def _is_superadmin(current_user: dict) -> bool:
@@ -458,7 +460,9 @@ async def import_users_csv(
     if not file.filename.endswith(".csv"):
         raise HTTPException(status_code=400, detail="Only .csv files are accepted")
 
-    content = await file.read()
+    content = await file.read(MAX_USER_CSV_BYTES + 1)
+    if len(content) > MAX_USER_CSV_BYTES:
+        raise HTTPException(413, "CSV file exceeds the 5 MiB limit.")
     try:
         text_content = content.decode("utf-8-sig")
     except UnicodeDecodeError:

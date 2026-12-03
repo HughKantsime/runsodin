@@ -21,8 +21,8 @@ from tests.test_contracts.test_print_file_upload_ownership_behavior import uploa
 @pytest.mark.slow
 def test_large_sliced_plate_upload_and_dispatch_inspection(upload_client, tmp_path, monkeypatch):
     from types import SimpleNamespace
-    from modules.models_library import upload_stream
-    monkeypatch.setattr(upload_stream.shutil, "disk_usage", lambda _: SimpleNamespace(free=8 * limits.GIB))
+    from core import multipart_bounds
+    monkeypatch.setattr(multipart_bounds.shutil, "disk_usage", lambda _: SimpleNamespace(free=8 * limits.GIB))
     client, issue, storage = upload_client
     plate = tmp_path / "large.3mf"
     make_plate(plate, 290)
@@ -114,7 +114,7 @@ def test_large_upload_disk_reserve_before_body(tmp_path, monkeypatch, low_volume
     from pathlib import Path
     from fastapi.testclient import TestClient
     from types import SimpleNamespace
-    from modules.models_library import upload_stream
+    from core import multipart_bounds
 
     storage = tmp_path / "storage"
     storage.mkdir()
@@ -122,8 +122,8 @@ def test_large_upload_disk_reserve_before_body(tmp_path, monkeypatch, low_volume
     temporary.mkdir()
     size = limits.DISK_CHECK_THRESHOLD + 1
     monkeypatch.setenv("PRINT_FILE_STORAGE_ROOT", str(storage))
-    monkeypatch.setattr(upload_stream.tempfile, "gettempdir", lambda: str(temporary))
-    monkeypatch.setattr(upload_stream.shutil, "disk_usage", lambda path: SimpleNamespace(
+    monkeypatch.setattr(multipart_bounds.tempfile, "gettempdir", lambda: str(temporary))
+    monkeypatch.setattr(multipart_bounds.shutil, "disk_usage", lambda path: SimpleNamespace(
         free=4 * size - int(Path(path).name == low_volume)))
     client, issue, _ = upload_client
     app = client.app
@@ -206,13 +206,13 @@ def test_snapshot_at_compressed_boundary_and_one_over(tmp_path, monkeypatch):
 def test_streamed_multipart_cuts_short_untrusted_length(upload_client, monkeypatch, declared, low_disk):
     import json
     from types import SimpleNamespace
-    from modules.models_library import upload_stream
+    from core import multipart_bounds
 
     client, issue, _ = upload_client
-    monkeypatch.setattr(upload_stream, "MAX_UPLOAD_BYTES", 256)
-    monkeypatch.setattr(upload_stream, "MULTIPART_FRAMING_BYTES", 128)
-    monkeypatch.setattr(upload_stream, "DISK_CHECK_THRESHOLD", 100)
-    monkeypatch.setattr(upload_stream.shutil, "disk_usage", lambda _: SimpleNamespace(free=0 if low_disk else 10**9))
+    monkeypatch.setitem(multipart_bounds.UPLOAD_LIMITS, "/print-files/upload", (256, True))
+    monkeypatch.setattr(multipart_bounds, "MULTIPART_FRAMING_BYTES", 128)
+    monkeypatch.setattr(multipart_bounds, "DISK_CHECK_THRESHOLD", 100)
+    monkeypatch.setattr(multipart_bounds.shutil, "disk_usage", lambda _: SimpleNamespace(free=0 if low_disk else 10**9))
     headers = dict(issue(["write:models"]))
     headers["Content-Type"] = "multipart/form-data; boundary=abc"
     if declared is not None:

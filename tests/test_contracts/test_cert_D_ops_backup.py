@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from tests.test_contracts.test_api_token_delegation_behavior import interactive_headers
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -48,7 +49,7 @@ def backup_client(review_db, monkeypatch):
             yield db
     app.dependency_overrides[get_db] = request_db
     app.dependency_overrides[get_current_user] = lambda: user
-    return TestClient(app), user, live, routes_backup
+    return TestClient(app, headers=interactive_headers()), user, live, routes_backup
 
 
 def test_admin_creates_lists_downloads_and_deletes_point_in_time_snapshot(backup_client, review_db, tmp_path):

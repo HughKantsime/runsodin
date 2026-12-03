@@ -1,5 +1,13 @@
-"""Fixed print-file limits shared by upload entry points."""
+"""Shared byte limits for uploaded files and multipart framing."""
 from core.print_file_limits import MAX_COMPRESSED_BYTES as MAX_UPLOAD_BYTES, MIB
+
+MAX_USER_CSV_BYTES = 5 * MIB
+MAX_ONNX_BYTES = 500 * MIB
+MAX_PROJECT_ZIP_BYTES = 256 * MIB
+MAX_PROFILE_BYTES = 50 * MIB
+MAX_BRANDING_BYTES = 5 * MIB
+MAX_BACKUP_BYTES = 1024 * MIB
+MAX_LICENSE_BYTES = MIB
 
 CHUNK_BYTES = 1024 * 1024
 MULTIPART_FRAMING_BYTES = 1024 * 1024

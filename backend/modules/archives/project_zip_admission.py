@@ -1,11 +1,11 @@
 """Bounded immutable ZIP validation only; no DB/filesystem/printing effects."""
 import hashlib,io,re,stat,struct,time,zipfile,zlib
 from dataclasses import dataclass
+from core.print_upload_limits import MAX_PROJECT_ZIP_BYTES as MAX_COMPRESSED_BYTES
 from modules.archives.project_zip_manifest import (
     parse_project_manifest,MAX_METADATA_BYTES,MAX_TOTAL_BYTES,MAX_FILE_BYTES,MAX_ARCHIVES,
 )
 
-MAX_COMPRESSED_BYTES=256*1024*1024
 CHUNK_BYTES=64*1024
 VALIDATION_SECONDS=60
 

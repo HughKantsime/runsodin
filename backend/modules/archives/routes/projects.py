@@ -4,6 +4,7 @@ Group related print archives into named projects.
 CRUD, bulk archive assignment, ZIP export/import.
 """
 
+from core.multipart_bounds import BoundedUploadRoute
 from core.rbac import should_filter_org
 
 # Domain: archives
@@ -40,7 +41,7 @@ from modules.archives.project_zip_io import (
 )
 
 log = logging.getLogger("odin.api")
-router = APIRouter()
+router = APIRouter(route_class=BoundedUploadRoute)
 
 
 # ──────────────────────────────────────────────
