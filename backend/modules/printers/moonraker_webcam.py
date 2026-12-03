@@ -24,7 +24,10 @@ def moonraker_endpoint(configured_host):
         # Legacy monitor rows split the final port with int(), defaulting to 80.
         raw = (configured_host or "").strip()
         prefix, separator, suffix = raw.rpartition(":")
-        if not separator or any(ch in raw for ch in "/?#@\\") or (":" in prefix and not prefix.endswith("]")):
+        # A single trailing slash made the legacy port nonnumeric (e.g. :7125/ -> 80).
+        authority = raw.removesuffix("/")
+        if (not separator or any(ch in authority for ch in "/?#@\\")
+                or (":" in prefix and not prefix.endswith("]"))):
             raise
         host, _ = split_device_host(prefix.strip())
         try:

@@ -1,4 +1,5 @@
 """Camera URL validation, derivation, and credential masking."""
+import ipaddress
 import logging
 import re
 from urllib.parse import quote as urlquote, urlsplit
@@ -89,6 +90,13 @@ class DifferentCameraHost(ValueError):
     pass
 
 
+def _peer_address(value):
+    address = ipaddress.ip_address(value.partition("%")[0])
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        return address.ipv4_mapped
+    return address
+
+
 def validated_discovery_url(url, configured_host, *, answering_ip=None):
     """Return a safe stream URL for both discovery and subsequent relay connections."""
     from core.webhook_utils import device_destination_ips, split_device_host
@@ -109,8 +117,10 @@ def validated_discovery_url(url, configured_host, *, answering_ip=None):
         port = parsed.port or _DEFAULT_PORTS[parsed.scheme]
         # The list peer may be on an allowed API port but a blocked camera port.
         device_destination_ips(answering_ip, port)
-        if not same_name and answering_ip not in device_destination_ips(parsed.hostname, port):
-            raise DifferentCameraHost
+        if not same_name:
+            peer = _peer_address(answering_ip)
+            if all(_peer_address(ip) != peer for ip in device_destination_ips(parsed.hostname, port)):
+                raise DifferentCameraHost
     return cleaned
 
 

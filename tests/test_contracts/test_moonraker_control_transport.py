@@ -17,6 +17,12 @@ def peer(monkeypatch):
     requests, release = [], threading.Event()
     server = SimpleNamespace(code=200)
     class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            assert self.path == "/server/webcams/list"
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"result":{"webcams":[]}}')
+
         def do_POST(self):
             requests.append((self.path, self.headers.get("Content-Length"), self.headers.get("Content-Type")))
             if server.code in ("close", "reset"):
@@ -48,6 +54,10 @@ def peer(monkeypatch):
         # five-second socket read timeout, using a connected local socket pair.
         httpd = None
         class LocalSocket(socket.socket):
+            def getpeername(self):
+                # A Unix socket pair has no IP address. Model only the TCP peer tuple.
+                return ("127.0.0.1", 80)
+
             def recv_into(self, *args):
                 size = super().recv_into(*args)
                 if not size and server.code == "reset":
@@ -83,6 +93,11 @@ def peer(monkeypatch):
         httpd.server_close()
     for thread in threads:
         thread.join(10)
+
+
+def test_pinned_webcam_list_exposes_peer_before_body_close(peer):
+    adapter, _, _ = peer
+    assert adapter._get("/server/webcams/list", include_peer=True) == ({"result": {"webcams": []}}, "127.0.0.1")
 
 
 @pytest.mark.parametrize("code,outcome", [(200, "accepted"), (409, "rejected"), (503, "rejected"), (None, "no_reply")])

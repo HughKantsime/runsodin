@@ -269,7 +269,8 @@ def test_loopback_authority_uses_the_printer(listed):
 
 
 @pytest.mark.parametrize("authority, expected", [(" h:legacy ", ("h", 80)), ("h:0", ("h", 0)),
-                                                ("h: 7125", ("h", 7125))])
+                                                ("h: 7125", ("h", 7125)),
+                                                ("printer.local:7125/", ("printer.local", 80))])
 def test_legacy_monitor_endpoint(authority, expected):
     from modules.printers.monitors.moonraker_monitor import _endpoint
     assert _endpoint(authority) == expected
@@ -319,6 +320,21 @@ def test_only_the_printer_that_answered_can_be_probed(transport, resolver, peer,
     result = moonraker.MoonrakerPrinter("klipper.test").discover_webcam()
     assert result.reason == "not_same_host" and not result.stream
     assert transport["connections"] == []
+
+
+@pytest.mark.parametrize("peer, resolved", [
+    ("::ffff:192.0.2.20", "192.0.2.20"),
+    ("192.0.2.20", "::ffff:c000:214"),
+    ("fd12::20%en0", "fd12:0:0:0:0:0:0:20"),
+    ("fd12::20", "fd12::20%en0"),
+])
+def test_equivalent_peer_addresses_probe_the_original_peer(transport, resolver, peer, resolved):
+    resolver["camera.test"] = [resolved]
+    url = "http://camera.test/live"
+    transport.update(peer=peer, webcams=[{"stream_url": url}], answers=[OK])
+    result = moonraker.MoonrakerPrinter("192.0.2.7").discover_webcam()
+    assert result.stream == url
+    assert transport["connections"] == [(peer, 80)]
 
 
 def test_slow_headers_close_at_total_deadline(transport):

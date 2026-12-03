@@ -580,7 +580,6 @@ def _endpoint(api_host):
         return api_host or "", 80
 
 
-
 def _api_key(api_key_raw):
     if not api_key_raw:
         return ""
