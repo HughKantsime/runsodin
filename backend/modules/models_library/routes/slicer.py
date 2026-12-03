@@ -45,7 +45,7 @@ class FileTooLarge(MultiPartException):
 
 
 class SlicerForm(MultiPartParser):
-    """Limit the incoming file before the multipart spool can grow past the cap."""
+    """Bound part headers in memory and file data in the multipart spool."""
     active_part = False
     complete = False
 
@@ -53,6 +53,25 @@ class SlicerForm(MultiPartParser):
         super().__init__(*args, **kwargs)
         self.limit = EDUCATION_UPLOAD_BYTES if education else MAX_UPLOAD_BYTES
         self.size_message = size_message(education)
+        self.total_header_bytes = 0
+
+    def on_part_begin(self):
+        super().on_part_begin()
+        self.part_header_bytes = 0
+
+    def _count_header_bytes(self, size):
+        if self.part_header_bytes + size > 8 * 1024 or self.total_header_bytes + size > 64 * 1024:
+            raise MultiPartException("Multipart headers too large")
+        self.part_header_bytes += size
+        self.total_header_bytes += size
+
+    def on_header_field(self, data, start, end):
+        self._count_header_bytes(end - start)
+        super().on_header_field(data, start, end)
+
+    def on_header_value(self, data, start, end):
+        self._count_header_bytes(end - start)
+        super().on_header_value(data, start, end)
 
     def on_headers_finished(self):
         super().on_headers_finished()

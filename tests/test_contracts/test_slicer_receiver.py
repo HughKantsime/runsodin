@@ -615,6 +615,52 @@ def test_multipart_limits(receiver, case):
     assert response.headers["content-type"].startswith("text/plain")
 
 
+@pytest.mark.parametrize("note_headers", [
+    {"X-Note": "a" * (9 * 1024)},
+    {f"X-Note-{i}": "a" * (3 * 1024) for i in range(3)},
+], ids=["single-header", "combined-headers"])
+def test_oversized_file_headers_leave_no_upload(receiver, review_db, tmp_path, monkeypatch, note_headers):
+    from starlette import formparsers
+
+    def unexpected_spool(*args, **kwargs):
+        pytest.fail("Opened a file spool before validating its headers")
+
+    monkeypatch.setattr(formparsers, "SpooledTemporaryFile", unexpected_spool)
+    key = mint(receiver, arrival="queue")
+    part = ("header-check.gcode", b"G28", "text/plain", note_headers)
+    response = receiver.post(UPLOAD, headers=key, files={"file": part})
+    assert (response.status_code, response.text) == (400, "Send one file using your slicer's upload button.")
+    assert response.headers["content-type"].startswith("text/plain")
+    assert not list((tmp_path / "library").glob("*"))
+    assert not review_db.execute(text("SELECT 1 FROM print_files WHERE filename='header-check.gcode'")).first()
+    assert not review_db.execute(text("SELECT 1 FROM idempotency_keys WHERE path=:path"), {"path": UPLOAD}).first()
+
+
+@pytest.mark.parametrize("finished_parts", [0, 8], ids=["part", "request"])
+@pytest.mark.parametrize("callback", ["on_header_field", "on_header_value"])
+def test_header_limit_checked_before_buffering(finished_parts, callback):
+    from starlette.datastructures import Headers
+    from starlette.formparsers import MultiPartException
+    from modules.models_library.routes.slicer import SlicerForm
+
+    parser = SlicerForm(Headers(), None)
+    # Each part has two headers whose names and values total exactly 8 KiB.
+    value = b"a" * 4095
+    for _ in range(finished_parts or 1):
+        parser.on_part_begin()
+        for _ in range(2):
+            parser.on_header_field(b"x", 0, 1)
+            parser.on_header_value(value, 0, len(value))
+            parser.on_header_end()
+    if finished_parts:
+        parser.on_part_begin()
+    with pytest.raises(MultiPartException):
+        getattr(parser, callback)(b"x", 0, 1)
+    buffered = sum(len(k) + len(v) for k, v in parser._current_part.item_headers)
+    buffered += len(parser._current_partial_header_name) + len(parser._current_partial_header_value)
+    assert buffered == (0 if finished_parts else 8 * 1024)
+
+
 @pytest.mark.parametrize("review_db", DATABASES, indirect=True)
 def test_duplicate_window_is_independent_of_audit_retention(receiver, review_db, monkeypatch):
     from datetime import datetime, timedelta, timezone
