@@ -6,7 +6,7 @@ import { canAccessPage, canDo, getCurrentUser } from '../../permissions'
 import { isOnline, isPausedState } from '../../utils/shared'
 import { displayName } from '../../utils/displayName'
 import type { Printer, PrintJob, Alert } from '../../types'
-import { activePrint, needsYou, number, utc } from './data'
+import { activePrint, currentFaultAlert, needsYou, number, utc } from './data'
 import { formatMinutesAgo } from '../../utils/relativeTime'
 
 import { activeControl, controlActivity, useControlDeadlines, controlLabel, pendingMessage, unavailableMessage, type ControlReceipt } from '../../utils/printControl'
@@ -47,9 +47,7 @@ export default function NeedsYouBanner({ printers, prints = [], alerts = [], cam
   return <section id="needs-you" className="f-needs" aria-label="Needs you">
     {attention.map(printer => {
       const job = activePrint(printer, prints)
-      const alert = alerts.filter(a => a.printer_id === printer.id && ['print_paused', 'printer_error'].includes(a.alert_type)
-        && (!job?.started_at || utc(a.created_at) >= utc(job.started_at)))
-        .sort((a, b) => utc(b.created_at) - utc(a.created_at))[0]
+      const alert = currentFaultAlert(alerts, printer.id, job)
       const age = alert ? Math.floor((now - utc(alert.created_at)) / 60000) : null
       const name = printer.nickname || printer.name
       const status = isPausedState(printer) ? 'Paused' : 'Needs you'

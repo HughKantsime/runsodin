@@ -1,10 +1,11 @@
+import FaultActions from './FaultActions'
 import ActiveHms from './ActiveHms'
 import PlateCleared from './PlateCleared'
 import { materialLabel } from '../../utils/shared'
 import PrinterNumber from '../ui/PrinterNumber'
 import { useFoundry } from '../../hooks/themePreferences'
 import { controlActivity } from '../../utils/printControl'
-import { displayState, stateNeedsAttention } from '../../utils/fleetCounts'
+import { displayState, needsYou, stateNeedsAttention } from '../../utils/fleetCounts'
 import { hmsFaults } from '../../utils/hms'
 import SlotTile from '../foundry/SlotTile'
 import { PrinterStatusBadge } from '../ui/StatusBadge'
@@ -147,7 +148,9 @@ async function copyOverlayUrl(printer: { id: number; name: string; nickname?: st
 export default function PrinterCard({ printer, allFilaments, spools, onDelete, onToggleActive, onUpdateSlot, onEdit, onSyncAms, isDragging, onDragStart, onDragOver, onDragEnd, hasCamera, onCameraClick, onScanSpool, onPlugToggle, plugStates, plugPending, plugOutcome, showPlatePicture }: PrinterCardProps) {
   const foundry = useFoundry()
   const rack = isH3C(printer)
-  const inlineControls = !foundry && controlActivity(printer) && <PrintControls printerId={printer.id} inline />
+  const inlineControls = !foundry && (needsYou(printer)
+    ? isOnline(printer) && <FaultActions printer={printer} />
+    : controlActivity(printer) && <PrintControls printerId={printer.id} inline />)
   const externallyManagedFilament = printer.filament_source === 'filament-ledger'
 
   const [syncing, setSyncing] = useState(false)

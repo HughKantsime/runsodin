@@ -12,6 +12,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from modules.printers.ams_humidity import humidity_scale, reported_percent, zone_labels
+from core.audit import log_audit
+from core.printer_utils import PAUSED_STATES, PRINTING_STATES
 from core.db import get_db
 from core.db_compat import sql
 from core.rbac import require_role, check_org_access, check_org_write, require_action, require_org_write
@@ -138,7 +140,13 @@ async def refresh_ams_rfid(
     printer = _ams_printer(printer_id, db, current_user, write=True)
     if printer.api_type != "bambu":
         raise HTTPException(status_code=400, detail="AMS refresh is only supported on Bambu printers")
-    if _bambu_command_direct(printer, "refresh_ams_rfid"):
+    if (printer.gcode_state or "").strip().upper() in PRINTING_STATES + PAUSED_STATES:
+        raise HTTPException(status_code=409, detail="Wait until the print has finished.")
+    sent = _bambu_command_direct(printer, "refresh_ams_rfid")
+    action = "printer.ams_reread_requested" if sent else "printer.ams_reread_failed"
+    log_audit(db, action, "printer", printer_id, {"actor_token_id": current_user.get("_token_id")})
+    db.commit()
+    if sent:
         return {"success": True, "message": "AMS RFID re-read triggered"}
     raise HTTPException(status_code=503, detail="Printer unreachable or command failed")
 

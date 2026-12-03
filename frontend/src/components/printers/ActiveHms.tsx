@@ -1,11 +1,11 @@
 import { hmsEvents, isHmsNotice, type HmsEvent } from '../../utils/hms'
 
-function HmsGroup({ entries, title }: { entries: HmsEvent[]; title: string }) {
+export function HmsGroup({ entries, title }: { entries: HmsEvent[]; title: string }) {
   if (!entries.length) return null
   return <div>
     <h2 className="font-semibold">{title}</h2>
     <ul>{entries.map((e, i) => <li key={i}>
-      {e?.message || e?.code || 'Unrecognized printer code'} {e?.wiki_url && <a className="underline" href={e.wiki_url} target="_blank" rel="noreferrer">Bambu troubleshooting</a>}
+      {e?.message || (e?.code ?? 'Unrecognized printer code')} {e?.wiki_url && <a className="underline" href={e.wiki_url} target="_blank" rel="noreferrer">Bambu troubleshooting</a>}
     </li>)}</ul>
   </div>
 }

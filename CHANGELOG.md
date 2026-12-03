@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- When a printer reports a fault, its card now shows the reason with Resume, Pause and Stop beside it.
 - Connect your slicer from Account to send sliced files to your library, print queue, or teacher for review.
 - Set an earliest start time for a job, or choose a finish time and let ODIN calculate when to start.
 - Set a bed-clear time for each printer or use the farm default.
@@ -33,6 +34,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- A printer command that fails now shows the reason the server gave.
 - ODIN now logs why a classroom AMS check was refused.
 - Quick Print assigns a printer straight away when one fits and tells you why the job is waiting when none does.
 - PostgreSQL backups made with ODIN 2.9.0 can be restored after a later update changes the database schema.

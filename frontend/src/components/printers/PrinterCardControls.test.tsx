@@ -4,6 +4,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PrintControls, PrintControlsProvider } from './PrintControls'
 import EmergencyStop from './EmergencyStop'
 import PrinterCard from './PrinterCard'
+import { MemoryRouter } from 'react-router-dom'
+import FoundryPrinterCard from '../foundry/PrinterCard'
+import { Fleet } from '../foundry/PrinterRows'
+import faultSource from './FaultActions.tsx?raw'
 
 const state = vi.hoisted(() => ({ user: { id: 3, username: 'synthetic', role: 'operator', group_id: 1 } as any, allowed: true, fetch: vi.fn(), lights: vi.fn(), speed: vi.fn() }))
 vi.mock('../../permissions', () => ({ canDo: () => state.allowed, getCurrentUser: () => state.user }))
@@ -20,7 +24,7 @@ beforeEach(() => {
  state.user = { id: 3, username: 'synthetic', role: 'operator', group_id: 1 }; state.allowed = true
  state.lights.mockReset().mockResolvedValue({ lights_on: true }); state.speed.mockReset().mockResolvedValue({ success: true })
 })
-afterEach(() => { cleanup(); vi.useRealTimers() })
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
 function selectSpeed(level = 3) {
  fireEvent.change(screen.getByRole('slider', { name: 'Print speed mode' }), { target: { value: String(level) } })
  fireEvent.click(screen.getByRole('button', { name: 'Apply speed' }))
@@ -241,4 +245,110 @@ it.each([true, false])('card and floating controls share permission, Stop confir
  expect(state.fetch).not.toHaveBeenCalledWith('/printers/199/stop', expect.anything())
  fireEvent.click(card.getByRole('button', { name: 'Confirm Stop' }))
  expect(state.fetch).toHaveBeenCalledWith('/printers/199/stop', { method: 'POST' })
+})
+
+const fault = { code: '03003100_00010001', message: 'Check the nozzle fan.', severity: 'error', wiki_url: 'https://wiki.bambulab.com/en/hms' }
+const notice = { code: '00000000_00040001', message: 'A printer notice.', severity: 'info' }
+const faultRegion = () => screen.queryByRole('region', { name: 'Printer fault and actions' })
+
+it.each(['Classic', 'Foundry'])('%s places active faults with their actions and leaves notices in place', async card => {
+ const target = { ...printer, last_seen: new Date().toISOString(), gcode_state: 'PAUSE', hms_errors: [fault, { code: '03003100_00020002' }, notice] }
+ state.fetch.mockResolvedValue([target])
+ const renderCard = (p: typeof target) => <PrintControlsProvider>{card === 'Classic' ? <PrinterCard printer={p} {...props} />
+   : <MemoryRouter><FoundryPrinterCard printer={p as any} alertMessage="Older alert" /></MemoryRouter>}</PrintControlsProvider>
+ const view = render(renderCard(target))
+ const block = within(faultRegion()!)
+ expect(await block.findByRole('button', { name: 'Resume' })).toBeVisible()
+ expect(block.getByRole('button', { name: 'Stop' })).toBeVisible()
+ expect(block.getByText(fault.message)).toBeVisible()
+ expect(block.getByText('03003100_00020002')).toBeVisible()
+ expect(block.getByRole('link', { name: 'Bambu troubleshooting' })).toHaveAttribute('href', fault.wiki_url)
+ expect(screen.getByText(notice.message)).toBeVisible()
+ expect(block.queryByText(notice.message)).toBeNull()
+ expect(screen.queryByText('Older alert')).toBeNull()
+ // A normal printing card keeps its original controls without the fault section.
+ const healthy = { ...target, gcode_state: 'RUNNING', hms_errors: [notice] }
+ state.fetch.mockResolvedValue([healthy])
+ view.unmount()
+ render(renderCard(healthy))
+ expect(await screen.findByRole('button', { name: 'Pause' })).toBeVisible()
+ expect(screen.getByRole('button', { name: 'Stop' })).toBeVisible()
+ expect(faultRegion()).toBeNull()
+})
+
+const adapters = ['bambu', 'moonraker', 'prusalink', 'octoprint', 'elegoo', 'elegoo_cc2', 'anycubic_lan', 'ultimaker']
+it.each(adapters.flatMap(api_type => ['PAUSED', 'PRINTING', 'IDLE', 'OFFLINE'].map(gcode_state => ({ api_type, gcode_state }))))(
+ 'at 375px $api_type $gcode_state offers only its available actions', async ({ api_type, gcode_state }) => {
+ vi.stubGlobal('innerWidth', 375)
+ const monitorOnly = ['anycubic_lan', 'ultimaker'].includes(api_type)
+ const target = { ...printer, api_type, gcode_state, hms_errors: [fault], last_seen: new Date().toISOString(),
+   experimental_actions_enabled: true, unavailable_controls: monitorOnly ? ['pause', 'resume', 'stop'] : [] }
+ state.fetch.mockResolvedValue([target])
+ render(<PrintControlsProvider><MemoryRouter><FoundryPrinterCard printer={target as any} /></MemoryRouter></PrintControlsProvider>)
+ await act(async () => {})
+ const active = ['PRINTING', 'PAUSED'].includes(gcode_state)
+ expect(screen.queryAllByRole('button').map(b => b.textContent)).toEqual(active && !monitorOnly ? [gcode_state === 'PAUSED' ? 'Resume' : 'Pause', 'Stop'] : [])
+ if (gcode_state === 'OFFLINE') expect(faultRegion()).toBeNull()
+ else {
+   expect(faultRegion()).toHaveTextContent(fault.message)
+   if (active && monitorOnly) expect(faultRegion()).toHaveTextContent("Use the printer's touchscreen.")
+ }
+})
+
+it.each(['viewer', 'operator without edit'])('%s can read the fault without print actions', async role => {
+ state.user.role = role === 'viewer' ? 'viewer' : 'operator'
+ state.allowed = role === 'viewer'
+ const target = { ...printer, hms_errors: [fault], last_seen: new Date().toISOString() }
+ state.fetch.mockResolvedValue([target])
+ render(<PrintControlsProvider><PrinterCard printer={target} {...props} /></PrintControlsProvider>)
+ await act(async () => {})
+ expect(faultRegion()).toHaveTextContent(fault.message)
+ expect(within(faultRegion()!).queryByRole('button')).toBeNull()
+})
+
+it.each(['elegoo_cc2', 'moonraker'])('%s keeps its model-specific guidance with the fault', async api_type => {
+ const target = { ...printer, api_type, hms_errors: [fault], experimental_actions_enabled: false,
+   model: api_type === 'moonraker' ? 'Kobra S1' : 'CC2', last_seen: new Date().toISOString(), unproven_controls: ['pause', 'stop'] }
+ state.fetch.mockResolvedValue([target])
+ render(<PrintControlsProvider><PrinterCard printer={target} {...props} /></PrintControlsProvider>)
+ const block = within(faultRegion()!)
+ if (api_type === 'elegoo_cc2') {
+   expect(await block.findByText(/A platform administrator can enable/)).toBeVisible()
+   expect(block.queryByRole('button')).toBeNull()
+ } else {
+   expect(await block.findByRole('button', { name: 'Pause (unproven)' })).toBeVisible()
+   expect(block.getByRole('button', { name: 'Stop (unproven)' })).toBeVisible()
+   expect(block.getByText(/use its touchscreen/)).toBeVisible()
+ }
+})
+
+it('shows the newest current undismissed alert for that printer on the Floor card', () => {
+ const target = { ...printer, api_type: 'prusalink', gcode_state: 'PAUSED', last_seen: new Date().toISOString() }
+ const alert = { id: 1, printer_id: target.id, alert_type: 'print_paused', created_at: '2026-12-01T12:00:00', message: 'Check the spool.' }
+ const later = { ...alert, id: 2, alert_type: 'printer_error', created_at: '2026-12-01T13:00:00', message: 'Check the nozzle.' }
+ const other = { ...later, created_at: '2026-12-01T14:00:00', message: 'Irrelevant alert.' }
+ render(<MemoryRouter><Fleet printers={[target as any]} alerts={[later, alert, { ...other, printer_id: 42 },
+   { ...other, is_dismissed: true }, { ...other, alert_type: 'print_complete' }] as any} /></MemoryRouter>)
+ expect(faultRegion()).toHaveTextContent(later.message)
+ expect(faultRegion()).not.toHaveTextContent(alert.message)
+ expect(faultRegion()).not.toHaveTextContent(other.message)
+})
+
+it.each([['Printer unreachable or command failed', 'Printer unreachable or command failed'], ['', 'Command not confirmed']])(
+ 'a failed Bambu Stop displays the available reason (%s)', async (error, expected) => {
+ const target = { ...printer, hms_errors: [fault], last_seen: new Date().toISOString() }
+ state.fetch.mockReset().mockImplementation(async path => {
+   if (path === '/printers') return [target]
+   throw new Error(error)
+ })
+ render(<PrintControlsProvider><PrinterCard printer={target} {...props} /></PrintControlsProvider>)
+ const block = within(faultRegion()!)
+ fireEvent.click(await block.findByRole('button', { name: 'Stop' }))
+ expect(state.fetch).not.toHaveBeenCalledWith('/printers/199/stop', expect.anything())
+ fireEvent.click(block.getByRole('button', { name: 'Confirm Stop' }))
+ expect(await block.findByRole('status')).toHaveTextContent(expected)
+})
+
+it('keeps fault actions independent of screen width', () => {
+ expect(faultSource).not.toMatch(/hidden|sm:|md:|useMediaQuery/)
 })

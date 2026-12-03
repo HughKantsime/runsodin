@@ -1,3 +1,4 @@
+import FaultActions from '../printers/FaultActions'
 import ActiveHms from '../printers/ActiveHms'
 import InstalledNozzles from '../printers/InstalledNozzles'
 import LivePrintValues, { showPrinterReadings } from '../printers/LivePrintValues'
@@ -14,8 +15,8 @@ import type { Printer, PrintJob, Job } from '../../types'
 import { PrinterStatusBadge } from '../ui/StatusBadge'
 import SlotTile, { slotLabel } from './SlotTile'
 import { displayName } from '../../utils/displayName'
-import { isActivePrintState, isDualNozzle, isH3C, isPrintingState } from '../../utils/shared'
-import { number, utc } from './data'
+import { isActivePrintState, isDualNozzle, isH3C, isOnline, isPrintingState } from '../../utils/shared'
+import { needsYou, number, utc } from './data'
 
 export function PrintTelemetry({ job, now = Date.now(), printing = false }: { job?: PrintJob; now?: number; printing?: boolean }) {
   if (!job) return null
@@ -49,7 +50,7 @@ function feed(printer: Printer) {
   }
   return printer.api_type === 'anycubic_lan' && slots.length ? 'ACE' : ''
 }
-export default function PrinterCard({ printer, job, next, now, children, selection, statusDetail, slots, rackSlotsVisible = true, slotVariant = 'compact' }: { printer: Printer; job?: PrintJob; next?: Job; now?: number; children?: ReactNode; selection?: ReactNode; statusDetail?: ReactNode; slots?: ReactNode; rackSlotsVisible?: boolean; slotVariant?: 'full' | 'compact' }) {
+export default function PrinterCard({ printer, alertMessage, job, next, now, children, selection, statusDetail, slots, rackSlotsVisible = true, slotVariant = 'compact' }: { printer: Printer; alertMessage?: string | null; job?: PrintJob; next?: Job; now?: number; children?: ReactNode; selection?: ReactNode; statusDetail?: ReactNode; slots?: ReactNode; rackSlotsVisible?: boolean; slotVariant?: 'full' | 'compact' }) {
   const [filamentsOpen, setFilamentsOpen] = useState(false)
   const rack = isH3C(printer)
   return <article className="f-card" aria-label={printer.nickname || printer.name}>
@@ -60,7 +61,9 @@ export default function PrinterCard({ printer, job, next, now, children, selecti
     {isActivePrintState(printer) && !job?.awaiting_confirmation && showPrinterReadings(printer, job)
       ? <LivePrintValues printer={printer} foundry />
       : <PrintTelemetry job={job} now={now} printing={isPrintingState(printer)} />}
-    {controlActivity(printer) && <PrintControls printerId={printer.id} inline />}
+    {slotVariant === 'compact' && needsYou(printer)
+      ? isOnline(printer) && <FaultActions printer={printer} alertMessage={alertMessage} />
+      : controlActivity(printer) && <PrintControls printerId={printer.id} inline />}
     {job?.recording_note && <p>{job.recording_note}</p>}
     {next && <div className="f-next"><p>Next: {displayName(next)}</p>
       {next.hold && <p>Waiting on you · job held</p>}

@@ -4,7 +4,7 @@ import toast from 'react-hot-toast'
 import { fetchAPI } from '../../api'
 import { canDo, getCurrentUser } from '../../permissions'
 import type { Printer, PrintControlAction } from '../../types/printer'
-import { isH3C, isOnline } from '../../utils/shared'
+import { isOnline } from '../../utils/shared'
 import { activeControl, controlActivity, useControlDeadlines, controlLabel, pendingMessage, unavailableMessage, unprovenHelp, type ControlReceipt } from '../../utils/printControl'
 
 export function mayControlPrint() {
@@ -92,7 +92,7 @@ function useControlState() {
       setOutcome({ printerId, text: message })
     } catch (error) {
       if (!stillCurrent() || latest.current.get(printerId) !== request) return
-      setOutcome({ printerId, text: (target?.api_type === 'moonraker' || target?.api_type === 'elegoo_cc2' || isH3C(target)) && error instanceof Error ? error.message : 'Command not confirmed' })
+      setOutcome({ printerId, text: error instanceof Error && error.message.trim() ? error.message : 'Command not confirmed' })
       toast.error('Printer command failed')
     } finally {
       clearTimeout(timer)

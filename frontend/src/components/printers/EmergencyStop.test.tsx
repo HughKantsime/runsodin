@@ -110,13 +110,18 @@ it('reports an unavailable printer list rather than silently hiding controls', a
  render(<EmergencyStop />)
  expect(await screen.findByRole('alert')).toHaveTextContent('Printer status unavailable')
 })
-it('does not accept an empty command response as confirmed', async () => {
- state.fetch.mockImplementation(async (path: string) => path === '/printers' ? [{ id: 199, name: 'Synthetic active printer', gcode_state: 'RUNNING', last_seen: new Date().toISOString() }] : undefined)
+it.each([false, true])('reports a failed Stop with the available server reason (has detail=%s)', async hasDetail => {
+ const detail = 'Printer unreachable or command failed'
+ state.fetch.mockImplementation(async (path: string) => {
+   if (path === '/printers') return [{ id: 199, name: 'Printer', api_type: 'bambu', gcode_state: 'RUNNING', last_seen: new Date().toISOString() }]
+   if (hasDetail) throw new Error(detail)
+   return undefined
+ })
  render(<EmergencyStop />)
  fireEvent.click(await screen.findByRole('button', { name: 'Emergency controls, 1 active prints' }))
  fireEvent.click(screen.getByRole('button', { name: 'Stop', exact: true }))
  fireEvent.click(screen.getByRole('button', { name: 'Confirm Stop', exact: true }))
- expect(await screen.findByRole('status')).toHaveTextContent('Command not confirmed')
+ expect(await screen.findByRole('status')).toHaveTextContent(hasDetail ? detail : 'Command not confirmed')
 })
 
 it('shows the Moonraker receipt and keeps Stop available while Pause awaits confirmation', async () => {

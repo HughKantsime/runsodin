@@ -1,10 +1,10 @@
 import Table from '../ui/Table'
 import PlateCleared from '../printers/PlateCleared'
 import { Link } from 'react-router-dom'
-import type { Printer, PrintJob, Job } from '../../types'
+import type { Printer, PrintJob, Job, Alert } from '../../types'
 import { PrinterStatusBadge } from '../ui/StatusBadge'
 import PrinterCard, { PrintTelemetry, Temperatures } from './PrinterCard'
-import { activePrint, needsYou, nextJob } from './data'
+import { activePrint, currentFaultAlert, needsYou, nextJob } from './data'
 import { displayName } from '../../utils/displayName'
 import { isPrintingState } from '../../utils/shared'
 import { useDensity } from './DensityToggle'
@@ -16,7 +16,11 @@ export default function PrinterRows({ printers, prints = [], queue = [], now }: 
     })}
   </tbody></Table></div>
 }
-export function Fleet({ printers, prints = [], queue = [], now }: { printers: Printer[]; prints?: PrintJob[]; queue?: Job[]; now?: number }) {
+export function Fleet({ printers, prints = [], queue = [], alerts = [], now }: { printers: Printer[]; alerts?: Alert[]; prints?: PrintJob[]; queue?: Job[]; now?: number }) {
   const [density] = useDensity()
-  return <div data-density={density} className="f-fleet"><div className="f-comfortable f-card-grid">{printers.map(printer => <PrinterCard key={printer.id} printer={printer} job={activePrint(printer, prints)} next={nextJob(printer, queue)} now={now} />)}</div><div className="f-compact"><PrinterRows printers={printers} prints={prints} queue={queue} now={now} /></div></div>
+  return <div data-density={density} className="f-fleet"><div className="f-comfortable f-card-grid">{printers.map(printer => {
+    const job = activePrint(printer, prints)
+    return <PrinterCard key={printer.id} printer={printer} job={job} next={nextJob(printer, queue)} now={now}
+      alertMessage={currentFaultAlert(alerts, printer.id, job)?.message} />
+  })}</div><div className="f-compact"><PrinterRows printers={printers} prints={prints} queue={queue} now={now} /></div></div>
 }
