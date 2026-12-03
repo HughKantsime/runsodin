@@ -1,7 +1,8 @@
-import { useState, useEffect, useId, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useState, useEffect, useRef, useId, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Lock, CheckCircle, XCircle } from 'lucide-react'
 import clsx from 'clsx'
 import { printers, getPlugConfig } from '../../api'
+import type { CameraSearchReason } from '../../api/printers'
 import type { PlugConfig } from '../../types'
 import { canDo } from '../../permissions'
 import { PRINTER_TYPE_OPTIONS, printerTypeLabel, supportLevelOfType, experimentalWarning } from '../../utils/supportLevels'
@@ -45,6 +46,7 @@ interface PrinterModalProps {
   onSubmit: (data: any, printerId?: number) => void
   printer?: PrinterLike | null
   onSyncAms?: (printerId: number) => void
+  onCameraFound?: () => void
 }
 
 interface FormData {
@@ -69,6 +71,15 @@ interface FormData {
   bed_y_mm?: string
   api_key_field?: string
   [key: string]: any
+}
+
+const cameraMessages: Record<CameraSearchReason, string> = {
+  printer_unreachable: 'ODIN could not read the webcam list from this printer.',
+  no_webcam_listed: 'The printer has no webcams listed.',
+  no_mjpeg_webcam: 'The printer has no enabled MJPEG webcam.',
+  not_same_host: 'The camera is on another device, so enter its address in the camera field.',
+  no_answer: 'The camera did not return a usable stream.',
+  blocked_by_policy: 'ODIN’s network policy blocks this camera address.',
 }
 
 type TestStatus = 'testing' | 'success' | 'error' | null
@@ -151,7 +162,7 @@ export function plugConfigToSave(form: FormData, baseline: PlugFields): PlugConf
   return config
 }
 
-export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyncAms, defaultBedClear }: PrinterModalProps) {
+export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyncAms, onCameraFound, defaultBedClear }: PrinterModalProps) {
   const bedClearHintId = useId()
   const [formData, setFormData] = useState<FormData>({
     name: '',
@@ -162,6 +173,41 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
     serial: '',
     access_code: '',
   })
+  const cameraRequest = useRef(0)
+  const [findingCamera, setFindingCamera] = useState(false)
+  const [cameraMessage, setCameraMessage] = useState('')
+  const [foundCamera, setFoundCamera] = useState<string | null>(null)
+
+  useEffect(() => {
+    setCameraMessage('')
+    setFindingCamera(false)
+    setFoundCamera(null)
+    return () => { cameraRequest.current += 1 }
+  }, [printer, isOpen])
+
+  async function findCamera() {
+    if (!printer || findingCamera) return
+    const request = ++cameraRequest.current
+    setFindingCamera(true)
+    setCameraMessage('')
+    try {
+      const result = await printers.rediscoverCamera(printer.id)
+      if (result.found) onCameraFound?.()
+      if (request !== cameraRequest.current) return
+      if (result.found) {
+        setFormData(prev => ({ ...prev, camera_url: result.camera_url }))
+        setFoundCamera(result.camera_url)
+        setCameraMessage('Camera address updated.')
+      } else {
+        setCameraMessage(cameraMessages[result.reason])
+      }
+    } catch {
+      if (request === cameraRequest.current) setCameraMessage('The camera search could not finish. Try again.')
+    } finally {
+      if (request === cameraRequest.current) setFindingCamera(false)
+    }
+  }
+
   const [plugBaseline, setPlugBaseline] = useState<PlugFields>(EMPTY_PLUG)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [testStatus, setTestStatus] = useState<TestStatus>(null)
@@ -312,10 +358,12 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
     e.preventDefault()
     setSubmitError(null)
     const cameraUrl = formData.camera_url || ''
-    const unchangedMaskedCamera = cameraUrl.includes('***@') && cameraUrl === printer?.camera_url
-    const unchangedAutoCamera = printer?.camera_source === 'auto' && !cameraUrl
-    const unchangedEmptyCamera = printer && !printer.camera_url && !cameraUrl
-    if (cameraUrl.includes('***@') && !unchangedMaskedCamera) {
+    const savedCamera = foundCamera ?? (printer?.camera_source === 'auto' ? '' : printer?.camera_url || '')
+    const cameraChanged = cameraUrl !== savedCamera
+    const maskedCamera = cameraUrl.includes('***@')
+      || /[?&](?:user|username|usr|login|password|pass|passwd|pwd|token|auth|key|secret|api_key|apikey|access_code|sig)=\*\*\*(?:[&#]|$)/i.test(cameraUrl.trim())
+      || /^rtsps?:\/\/[^/?#]+:(?:7441|7447)\/\*\*\*(?:[?#]|$)/i.test(cameraUrl.trim())
+    if (cameraChanged && maskedCamera) {
       setSubmitError('Enter a complete replacement camera URL or clear the field.')
       return
     }
@@ -335,7 +383,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
       const value = bed[axis] === '' ? null : Number(bed[axis])
       if (value !== (printer?.[axis] ?? null)) submitData[axis] = value
     }
-    if (!unchangedMaskedCamera && !unchangedAutoCamera && !unchangedEmptyCamera) submitData.camera_url = cameraUrl || null
+    if (cameraChanged) submitData.camera_url = cameraUrl || null
     // Saved separately through PUT/DELETE /printers/{id}/plug by the caller.
     const plug = plugConfigToSave(formData, plugBaseline)
     if (plug !== undefined) submitData.plug = plug
@@ -629,6 +677,14 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
         <div className="border-t border-[var(--brand-card-border)] pt-4 mt-4">
           <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Camera URL (optional)</label>
           <input type="text" value={formData.camera_url} onChange={(e) => setFormData(prev => ({ ...prev, camera_url: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g. rtsp://192.168.1.50/live" />
+          {printer?.api_type === 'moonraker' && formData.api_type === 'moonraker' && canDo('printers.edit') && (
+            <div className="mt-1">
+              <button type="button" className="min-h-11 underline" onClick={findCamera} disabled={findingCamera}>
+                {findingCamera ? 'Finding camera…' : 'Find camera again'}
+              </button>
+              <p role="status" className="text-xs text-[var(--brand-text-secondary)]">{cameraMessage}</p>
+            </div>
+          )}
           {cameraHint === 'chamber' ? (
             <p className="text-xs text-[var(--brand-text-muted)] mt-1">Leave blank to auto-detect the built-in camera on P1P, P1S, A1 and A1 Mini. These cameras run at about 1 frame every 2 seconds. ODIN uses one of the printer's two camera connections. For a separate camera, enter its rtsp:// or rtsps:// address.</p>
           ) : cameraHint === 'automatic' ? (

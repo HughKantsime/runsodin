@@ -196,3 +196,10 @@ def test_custom_field_order_is_in_live_matrix_and_uses_definition_write_authorit
     assert (roles['viewer'], roles['operator'], roles['admin']) == (403, 403, 204)
     for prefix in ('/api', '/api/v1'):
         assert table['PUT', prefix + '/custom-fields/order'] == table['PATCH', prefix + '/custom-fields/{field_id}']
+
+
+def test_camera_rediscovery_action_and_scope(table):
+    for prefix in ('/api', '/api/v1'):
+        marks = table[('POST', prefix + '/printers/{printer_id}/camera/rediscover')]
+        assert ['__odin_rbac_action__', ['printers.edit', None]] in marks
+        assert ['__odin_token_scope__', 'write:printers'] in marks

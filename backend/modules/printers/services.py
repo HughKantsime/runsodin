@@ -594,3 +594,19 @@ def slicer_needs_mapping(db, printer, source_count):
 def first_layer_support(db, actor):
     from modules.printers.layer_support import visible_support
     return visible_support(db, actor)
+
+
+def discovered_camera_for_storage(url, configured_host, *, answering_ip=None, list_authority=None):
+    from modules.printers.camera_urls import DifferentCameraHost, encode_validated_camera_url, validated_discovery_url
+    from modules.printers.moonraker_webcam import moonraker_endpoint
+    if list_authority is not None:
+        if moonraker_endpoint(configured_host) != moonraker_endpoint(list_authority):
+            raise DifferentCameraHost
+        configured_host = list_authority
+    cleaned = validated_discovery_url(url, configured_host, answering_ip=answering_ip)
+    return encode_validated_camera_url(cleaned, encrypt_all=True)
+
+
+def sync_discovered_cameras():
+    from modules.printers.route_utils import sync_go2rtc_config_raw
+    sync_go2rtc_config_raw()

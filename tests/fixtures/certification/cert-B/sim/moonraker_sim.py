@@ -7,7 +7,7 @@ Moonraker docs: {"result": {...}}; objects/query returns
 {"result": {"eventtime": t, "status": {<object>: {...}}}}.
 
 The test controls the simulated print through POST /_sim/state (JSON merge).
-Usage: python3 moonraker_sim.py <port> <webcam_stream_url>
+Usage: python3 moonraker_sim.py <port> [webcam_stream_url]
 """
 import json
 import sys
@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 PORT = int(sys.argv[1])
-WEBCAM = sys.argv[2]
+WEBCAM = sys.argv[2] if len(sys.argv) > 2 else "/webcam/?action=stream"
 LOCK = threading.Lock()
 STATE = {
     "state": "standby",          # print_stats.state: standby|printing|paused|complete|cancelled|error
@@ -66,6 +66,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlparse(self.path)
+        if url.path == "/webcam/":
+            from mjpeg_sim import Handler as WebcamHandler
+            return WebcamHandler.do_GET(self)
         with LOCK:
             REQUESTS.append(url.path)
             if url.path == "/server/info":

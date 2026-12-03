@@ -158,6 +158,23 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       expect(end!.y).toBeGreaterThanOrEqual(start!.y + start!.height)
       expect(price!.y).toBeGreaterThanOrEqual(end!.y + end!.height)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  })
+
+  it('fits Find camera again at 375px', async () => {
+    vi.spyOn(apiModule, 'getPlugConfig').mockResolvedValue({ configured: false, type: null })
+    mount(<PrinterModal isOpen onClose={noop} onSubmit={noop}
+      printer={{ id: 7, name: 'Klipper', slot_count: 1, api_type: 'moonraker', api_host: 'printer.test' }} />)
+    const page = await browser.newPage({ viewport: { width: 375, height: 667 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${document.body.innerHTML}`)
+      const button = page.getByRole('button', { name: 'Find camera again' })
+      await button.scrollIntoViewIfNeeded()
+      expect(await button.isVisible()).toBe(true)
+      const box = (await button.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(0)
+      expect(box.x + box.width).toBeLessThanOrEqual(375)
+      expect(box.height).toBeGreaterThanOrEqual(44)
     } finally { await page.close() }
   })
 

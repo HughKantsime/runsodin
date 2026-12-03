@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Find camera again on a Klipper printer’s edit form re-reads the printer’s webcam list and says why when no camera can be used.
 - Connect your slicer from Account to send sliced files to your library, print queue, or teacher for review. If you cancel while ODIN checks a file for teacher review, it discards the upload. If you choose a plate that isn’t in the file, you can send it again with the correct plate. ODIN reuses a matching library copy in the same format, or stores the resend if that copy is missing.
 - When a print finishes, ODIN asks how it came out. Mark it Good with one click or Reject it with a reason; a rejected print no longer counts toward its order, and you can change the answer until the order ships or the job is printed again.
 - You can be alerted when a print finishes its first layer. It is off until you turn it on in Settings, which also lists the printers that report layers.
@@ -45,6 +46,8 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Klipper (Moonraker) printers added with the Moonraker port (for example :7125) now get their camera picked up. ODIN looks for the camera on the printer’s web interface address instead of the Moonraker port.
+- A camera address ODIN picked up wrongly for such a printer is corrected the next time the printer connects.
 - A held job no longer stops the next ready job from starting on the same printer.
 - Moving a job’s earliest start past its Timeline slot now finds a later slot on the same printer or returns the job to the queue.
 - Loading a spool on a printer with no slot count set no longer fails.
