@@ -31,6 +31,7 @@ class AlertTypeEnum(str, Enum):
     QUEUE_FAILED_START = "queue_failed_start"
     AUDIT_INTEGRITY = "audit_integrity"
     PRINTER_OFFLINE = "printer_offline"
+    FIRST_LAYER_DONE = "first_layer_done"
 
 
 class AlertSeverityEnum(str, Enum):

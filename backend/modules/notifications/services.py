@@ -3,6 +3,8 @@
 Thin, lazy wrappers: the logic stays in the files named in each function.
 """
 
+from modules.notifications.event_selection import allows_webhook_scope
+
 
 def read_temperature_alert_settings(db):
     from modules.notifications.temperature_alerts import read_settings
@@ -76,6 +78,11 @@ def monitor_events():
     """Shared camera registration and print observation handlers for printer monitors."""
     from modules.notifications import event_dispatcher
     return event_dispatcher
+
+
+def observe_first_layer(printer_id, current_layer):
+    from modules.notifications.first_layer import observe
+    observe(printer_id, current_layer)
 
 
 def check_low_spool(spool_id, before, remaining):

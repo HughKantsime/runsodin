@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- You can be alerted when a print finishes its first layer. It is off until you turn it on in Settings, which also lists the printers that report layers.
 - Connect your slicer from Account to send sliced files to your library, print queue, or teacher for review.
 - Set an earliest start time for a job, or choose a finish time and let ODIN calculate when to start.
 - Set a bed-clear time for each printer or use the farm default.

@@ -460,7 +460,8 @@ def _on_job_event(event) -> None:
 
 def _on_alert_dispatched(event) -> None:
     """Republish alert notifications."""
-    if event.data.get("_skip_mqtt") or _get_config() is None:
+    from modules.notifications.alert_policy import OPT_IN_TYPES
+    if event.data.get("alert_type") in OPT_IN_TYPES or event.data.get("_skip_mqtt") or _get_config() is None:
         return  # republish disabled: no alert-scope or quiet-hours reads
     data = event.data
     # Alert MQTT is external delivery; in-app events remain live during quiet hours.

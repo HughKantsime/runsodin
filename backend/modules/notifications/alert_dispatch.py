@@ -107,7 +107,7 @@ def dispatch_alert(
                         eligible_users = set()  # Only the shared destination crossed this time.
             # Get all users with preferences for this alert type
             pref_rows = preferences_for(conn, alert_type)
-            default_in_app = not pref_rows or target_users is not None
+            default_in_app = alert_type not in alert_policy.OPT_IN_TYPES and (not pref_rows or target_users is not None)
             pref_rows = [r for r in pref_rows if r.user_id in eligible_users]
             configured = {r.user_id for r in pref_rows}
             candidates = eligible_users if default_in_app else configured

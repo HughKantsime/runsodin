@@ -15,6 +15,10 @@ beforeEach(() => {
       { alert_type: 'PRINT_FAILED', in_app: true, browser_push: false, email: false },
       { alert_type: 'spool_low', in_app: false, browser_push: true, email: true, threshold_value: 100 },
     ]
+    else if (url === '/api/alert-preferences/first-layer-support') body = [
+      { id: 1, name: 'North', support: 'yes' }, { id: 2, name: 'East', support: 'slicer' },
+      { id: 3, name: 'West', support: 'no' }, { id: 4, name: 'South', support: 'yes' },
+    ]
     else if (url === '/api/config/printer-offline') body = { grace_minutes: 5 }
     else if (url === '/api/config/pause-reminders') body = { enabled: true, first_hours: 2, repeat_hours: 12 }
     else if (url === '/api/smtp-config') body = { enabled: false }
@@ -64,6 +68,23 @@ it('shows the printer error defaults and saves all three channel choices', async
   })
 })
 
+it('leaves first-layer alerts off and lists the visible printers by layer support', async () => {
+  render(<NotificationsTab />)
+  expect(await screen.findByText('Works on: North, South.')).toBeVisible()
+  expect(screen.getByText('Needs layer information from the slicer: East.')).toBeVisible()
+  expect(screen.getByText('Not available (the printer does not report layers): West.')).toBeVisible()
+  for (const channel of ['In-app', 'Push', 'Email']) {
+    expect(screen.getByRole('switch', { name: `${channel} alerts for First layer done` })).toHaveAttribute('aria-checked', 'false')
+  }
+  fireEvent.click(screen.getByRole('switch', { name: 'In-app alerts for First layer done' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save Preferences' }))
+  await screen.findByText('Preferences saved!')
+  const saved = vi.mocked(fetch).mock.calls.find(([url, init]) => url === '/api/alert-preferences' && init?.method === 'PUT')
+  expect(JSON.parse(String(saved?.[1]?.body)).preferences).toContainEqual({
+    alert_type: 'first_layer_done', in_app: true, browser_push: false, email: false, threshold_value: null,
+  })
+})
+
 it('names the SMTP master switch and retains its toggle behavior', async () => {
   render(<NotificationsTab />)
   const smtp = await screen.findByRole('switch', { name: 'Email notifications (SMTP)' })
@@ -76,6 +97,6 @@ it('gives every rendered switch an accessible name, including temperature alerts
   render(<NotificationsTab />)
   await screen.findByRole('switch', { name: 'In-app alerts for Print Failed' })
   await screen.findByRole('switch', { name: 'Temperature anomaly alerts' })
-  await waitFor(() => expect(screen.getAllByRole('switch')).toHaveLength(39))
+  await waitFor(() => expect(screen.getAllByRole('switch')).toHaveLength(42))
   for (const control of screen.getAllByRole('switch')) expect(control).toHaveAccessibleName()
 })

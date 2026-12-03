@@ -103,7 +103,7 @@ test('CertENotif: Add Webhook creates a Discord webhook via POST /webhooks', asy
 })
 
 // Fixed (was: uppercase event ids that the case-sensitive backend selection never matched).
-test.each([['Print Failed', 'print_failed'], ['Printer offline', 'printer_offline']])(
+test.each([['Print Failed', 'print_failed'], ['Printer offline', 'printer_offline'], ['First layer done', 'first_layer_done']])(
   'CertENotif: selecting %s submits the canonical dispatched event id', async (label, event) => {
   webhookWire()
   render(<WebhookSettings />)

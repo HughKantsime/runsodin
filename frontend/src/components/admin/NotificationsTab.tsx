@@ -12,6 +12,30 @@ import { FarmAlertQuietHours } from './AlertQuietHoursZone'
 import OfflineAlertDelay from './OfflineAlertDelay'
 import PauseRemindersCard from './PauseRemindersCard'
 
+const supportLabels = {
+  yes: 'Works on',
+  slicer: 'Needs layer information from the slicer',
+  no: 'Not available (the printer does not report layers)',
+} as const
+
+function FirstLayerSupport() {
+  const [lines, setLines] = useState<string[]>([])
+  useEffect(() => {
+    let active = true
+    alertPreferences.firstLayerSupport().then(printers => {
+      const groups = Object.entries(supportLabels).flatMap(([support, label]) => {
+        const names = printers.filter(printer => printer.support === support).map(printer => printer.name)
+        return names.length ? [`${label}: ${names.join(', ')}.`] : []
+      })
+      if (active) setLines(groups)
+    }).catch(() => {
+      if (active) setLines(['Printer layer information could not be loaded.'])
+    })
+    return () => { active = false }
+  }, [])
+  return lines.map(line => <p key={line} className="mt-1 ml-6 text-xs text-[var(--brand-text-secondary)]">{line}</p>)
+}
+
 export default function NotificationsTab() {
   const descriptionId = useId()
   const lic = useLicense()
@@ -30,10 +54,10 @@ export default function NotificationsTab() {
       try {
         const data = await alertPreferences.get()
         // Backfill newly supported alert types when older servers omit them.
-        const types = ['print_complete', 'print_failed', 'print_paused', 'print_cancelled', 'printer_error', 'printer_offline', 'spool_low', 'maintenance_overdue', 'bed_cooled', 'queue_added', 'queue_skipped', 'queue_failed_start']
+        const types = ['print_complete', 'print_failed', 'print_paused', 'print_cancelled', 'printer_error', 'printer_offline', 'spool_low', 'maintenance_overdue', 'bed_cooled', 'first_layer_done', 'queue_added', 'queue_skipped', 'queue_failed_start']
         const prefs = types.map(type => {
           const existing = data.find(p => p.alert_type.toLowerCase() === type)
-          return existing ? { ...existing, alert_type: type } : { alert_type: type, in_app: true, browser_push: ['print_paused', 'print_cancelled', 'printer_error', 'printer_offline'].includes(type), email: false, threshold_value: type === 'spool_low' ? 100 : null }
+          return existing ? { ...existing, alert_type: type } : { alert_type: type, in_app: type !== 'first_layer_done', browser_push: ['print_paused', 'print_cancelled', 'printer_error', 'printer_offline'].includes(type), email: false, threshold_value: type === 'spool_low' ? 100 : null }
         })
         setAlertPrefs(prefs)
       } catch (err) {
@@ -48,6 +72,7 @@ export default function NotificationsTab() {
           { alert_type: 'printer_offline', in_app: true, browser_push: true, email: false, threshold_value: null },
           { alert_type: 'spool_low', in_app: true, browser_push: false, email: false, threshold_value: 100 },
           { alert_type: 'maintenance_overdue', in_app: true, browser_push: false, email: false, threshold_value: null },
+          { alert_type: 'first_layer_done', in_app: false, browser_push: false, email: false, threshold_value: null },
           { alert_type: 'bed_cooled', in_app: true, browser_push: false, email: false, threshold_value: 40 },
           { alert_type: 'queue_added', in_app: false, browser_push: false, email: false, threshold_value: null },
           { alert_type: 'queue_skipped', in_app: true, browser_push: false, email: false, threshold_value: null },
@@ -100,6 +125,7 @@ export default function NotificationsTab() {
     'job_submitted':       { label: 'Job Submitted',        desc: 'When a user submits a job for approval',          icon: FileText,       color: 'var(--brand-text-muted)' },
     'job_approved':        { label: 'Job Approved',         desc: 'When a submitted job is approved',                icon: CheckCircle,    color: 'var(--status-printing)' },
     'job_rejected':        { label: 'Job Rejected',         desc: 'When a submitted job is rejected',                icon: XOctagon,       color: 'var(--status-failed)' },
+    'first_layer_done': { label: 'First layer done', desc: 'When a print starts its second layer', icon: CheckCircle, color: 'var(--status-printing)' },
     'bed_cooled':          { label: 'Bed Cooled',           desc: 'When bed temp drops below threshold after print',  icon: Thermometer,    color: 'var(--status-printing)' },
     'queue_added':         { label: 'Job Queued',           desc: 'When a job enters the print queue',               icon: ListPlus,       color: 'var(--brand-text-muted)' },
     'queue_skipped':       { label: 'Job Skipped',          desc: 'When a job is skipped (filament/printer mismatch)', icon: SkipForward,   color: 'var(--brand-text-muted)' },
@@ -352,6 +378,7 @@ export default function NotificationsTab() {
                       </div>
                     </div>
 
+                    {typeKey === 'first_layer_done' && <FirstLayerSupport />}
                     {typeKey === 'printer_offline' && isAdmin && <OfflineAlertDelay editable={isSuperadmin} />}
                     {typeKey === 'print_paused' && <PauseRemindersCard editable={isAdmin} />}
 

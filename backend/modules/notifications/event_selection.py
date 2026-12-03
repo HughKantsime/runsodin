@@ -2,6 +2,7 @@
 import json
 
 from core.base import AlertType
+from modules.notifications.alert_policy import OPT_IN_TYPES
 
 PRIVATE_EVENTS = {AlertType.AUDIT_INTEGRITY.value}
 
@@ -59,14 +60,22 @@ def selects_event(value, event):
         selection = parse_event_selection(value)
     except ValueError:
         return False
-    if isinstance(event, str) and canonical_event(event) in PRIVATE_EVENTS:
+    kind = canonical_event(event) if isinstance(event, str) else None
+    if kind in PRIVATE_EVENTS:
         return False
     if selection is None:
-        return True
+        return kind not in OPT_IN_TYPES
     # Event ids are matched in canonical form: dispatched types are lowercase
     # AlertType values; older Settings UI builds stored uppercase/legacy ids.
     wanted = {canonical_event(item) for item in selection}
-    return "all" in wanted or (isinstance(event, str) and canonical_event(event) in wanted)
+    return kind in wanted or ("all" in wanted and kind not in OPT_IN_TYPES)
+
+
+def allows_webhook_scope(event, org_id):
+    """An org has only a wildcard destination. Global destinations can opt in individually."""
+    if org_id is not None:
+        return selects_event(None, event)
+    return not isinstance(event, str) or canonical_event(event) not in PRIVATE_EVENTS
 
 
 def serialize_event_selection(value):
