@@ -526,6 +526,11 @@ def running_job_ends(db, printing_jobs, now=None) -> dict[int, object]:
     return result
 
 
+def printer_bed_clear_minutes(db, printer_id):
+    from modules.printers.models import Printer
+    return db.query(Printer.bed_clear_minutes).filter_by(id=printer_id).scalar()
+
+
 def uncleared_printers(db, printers):
     from modules.printers.plate_clear import plate_clear_states
     states = plate_clear_states(db, printers, {"role": "admin", "group_id": None})

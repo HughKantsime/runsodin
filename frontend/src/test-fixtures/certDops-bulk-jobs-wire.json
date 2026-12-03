@@ -36,7 +36,7 @@
       "charged_to_org_id": 1,
       "colors_list": [],
       "colors_required": null,
-      "created_at": "2026-11-29T00:04:03",
+      "created_at": "2026-12-03T13:28:11",
       "deadline_state": null,
       "display_name": "Owned ordinary batch",
       "due_date": null,
@@ -56,6 +56,7 @@
       "model": null,
       "model_id": null,
       "model_revision_id": null,
+      "not_before": null,
       "notes": null,
       "order_item_id": null,
       "pinned_printer_id": null,
@@ -76,7 +77,7 @@
       "suggested_price": null,
       "target_filter": null,
       "target_type": null,
-      "updated_at": "2026-11-29T00:04:03",
+      "updated_at": "2026-12-03T13:28:11",
       "waiting_reason": null
     },
     {
@@ -89,7 +90,7 @@
       "charged_to_org_id": 1,
       "colors_list": [],
       "colors_required": null,
-      "created_at": "2026-11-29T00:04:03",
+      "created_at": "2026-12-03T13:28:11",
       "deadline_state": null,
       "display_name": "Owned ordinary batch",
       "due_date": null,
@@ -109,6 +110,7 @@
       "model": null,
       "model_id": null,
       "model_revision_id": null,
+      "not_before": null,
       "notes": null,
       "order_item_id": null,
       "pinned_printer_id": null,
@@ -129,7 +131,7 @@
       "suggested_price": null,
       "target_filter": null,
       "target_type": null,
-      "updated_at": "2026-11-29T00:04:03",
+      "updated_at": "2026-12-03T13:28:11",
       "waiting_reason": null
     }
   ],

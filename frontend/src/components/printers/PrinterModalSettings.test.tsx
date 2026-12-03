@@ -101,3 +101,15 @@ it('allows an external camera to override the automatic chamber camera', () => {
  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
  expect(submit.mock.calls[0][0].camera_url).toBe('rtsp://192.0.2.2/live')
 })
+
+it.each([['', null], ['0', 0], ['120', 120]])('saves the bed-clear setting %s', (value, expected) => {
+  const submit = vi.fn()
+  render(<PrinterModal isOpen defaultBedClear={17} onClose={vi.fn()} onSubmit={submit}
+    printer={{ ...printer, bed_clear_minutes: 20 }} />)
+  const input = screen.getByRole('spinbutton', { name: 'Bed-clear time (minutes)' })
+  expect(input).toHaveValue(20)
+  expect(input).toHaveAttribute('placeholder', '17')
+  fireEvent.change(input, { target: { value } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({ bed_clear_minutes: expected }), 199)
+})

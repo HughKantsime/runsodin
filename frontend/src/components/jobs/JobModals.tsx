@@ -1,3 +1,4 @@
+import { JobStartFields, jobTimeValues } from './JobStartFields'
 import { JobAmsMappingPanel } from './JobAmsMapping'
 import { useState, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -64,7 +65,7 @@ export function CreateJobModal({ isOpen, onClose, onSubmit, onSavePreset, models
       model_revision_id: formData.model_revision_id ? Number(formData.model_revision_id) : null,
       duration_hours: formData.duration_hours ? Number(formData.duration_hours) : null,
       quantity: formData.quantity ? Number(formData.quantity) : 1,
-      due_date: formData.due_date || null,
+      ...jobTimeValues(e.currentTarget),
       required_tags: tags,
       printer_id: formData.printer_id ? Number(formData.printer_id) : null,
       target_type: formData.target_type || 'specific',
@@ -181,10 +182,8 @@ export function CreateJobModal({ isOpen, onClose, onSubmit, onSavePreset, models
           <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Colors Required</label>
           <input type="text" value={formData.colors_required} onChange={(e) => setFormData(prev => ({ ...prev, colors_required: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g., black, white, green matte" />
         </div>
-        <div>
-          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Due Date (optional)</label>
-          <input type="date" value={formData.due_date} onChange={(e) => setFormData(prev => ({ ...prev, due_date: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" />
-        </div>
+        <JobStartFields dueLabel="Due Date (optional)" date={formData.due_date}
+          setDate={due_date => setFormData(prev => ({ ...prev, due_date }))} />
         <div>
           <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Printer Tags (optional)</label>
           <input type="text" value={formData.required_tags} onChange={(e) => setFormData(prev => ({ ...prev, required_tags: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g., Room A, Production" />
@@ -340,7 +339,7 @@ export function EditJobModal({ isOpen, onClose, onSubmit, job, printersData, mod
       colors_required: formData.colors_required || null,
       filament_type: formData.filament_type || null,
       notes: formData.notes || null,
-      due_date: formData.due_date || null,
+      ...jobTimeValues(e.currentTarget, job.due_date),
       // Send a pin only when the user changed it: a printer id, or null for any printer.
       // An untouched field (including a deleted/invalid pin) is never sent, so model and
       // protocol targets and unresolved pins survive every other edit.
@@ -403,10 +402,8 @@ export function EditJobModal({ isOpen, onClose, onSubmit, job, printersData, mod
           <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Colors Required</label>
           <input type="text" value={formData.colors_required} onChange={(e) => setFormData(prev => ({ ...prev, colors_required: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g., black, white, green matte" />
         </div>
-        <div>
-          <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Due Date</label>
-          <input type="date" value={formData.due_date} onChange={(e) => setFormData(prev => ({ ...prev, due_date: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" />
-        </div>
+        <JobStartFields key={job.id} notBefore={job.not_before} due={job.due_date} dueLabel="Due Date" date={formData.due_date}
+          setDate={due_date => setFormData(prev => ({ ...prev, due_date }))} />
         <div>
           <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Notes</label>
           <textarea value={formData.notes} onChange={(e) => setFormData(prev => ({ ...prev, notes: e.target.value }))} className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" rows={2} />

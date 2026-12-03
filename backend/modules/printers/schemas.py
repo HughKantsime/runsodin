@@ -162,6 +162,7 @@ class FilamentSlotResponse(FilamentSlotBase):
 # ============== Printer Schemas ==============
 
 class PrinterBase(BaseModel):
+    bed_clear_minutes: Optional[int] = Field(default=None, strict=True, ge=0, le=120)
     name: str = Field(..., min_length=1, max_length=100)
     model: Optional[str] = None
     slot_count: int = Field(default=4, ge=1, le=16)
@@ -224,6 +225,7 @@ class PrinterCreate(PrinterBase):
 
 
 class PrinterUpdate(BaseModel):
+    bed_clear_minutes: Optional[int] = Field(default=None, strict=True, ge=0, le=120)
     _require_value = field_validator(
         'name', 'slot_count', 'is_active', 'tags', 'timelapse_enabled', 'shared'
     )(reject_explicit_null)

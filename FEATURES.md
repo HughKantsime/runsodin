@@ -237,6 +237,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 - Rejected jobs can be resubmitted by the original submitter
 
 ### 4.2 Scheduling
+- Set the earliest start or a finish time for a job, and choose how long each printer needs for bed clearing.
 - Smart scheduler with color-match scoring to minimize filament swaps
 - **Target type filtering** — jobs can target a specific printer, any printer matching a machine model, or any printer using a protocol (specific/model/protocol)
 - Time-window job matching strategy — evaluates printer availability windows, not single-point checks (v1.3.13)

@@ -135,6 +135,7 @@ POST027_RAW_TABLES = {
     "python:075-custom-fields": {},  # Adds custom_field_definitions (ORM) and custom_fields on spools & filament_library.
     "python:076-spool-tags": {},  # Adds spool_tags (ORM).
     "python:077-label-designs": {},  # Adds label_designs (ORM).
+    "python:078-job-not-before-printer-bed-clear": {},  # ORM columns.
     "python:070-printer-delete-history": {},  # Columns on existing raw tables.
     "python:069-alert-send-claims": {},  # The claims table belongs to the shared ORM inventory.
     "python:068-maintenance-intervals": {},  # Adds columns and odometer triggers on existing tables.

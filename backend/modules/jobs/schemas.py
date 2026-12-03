@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, ConfigDict, StrictInt, field_serializer, 
 
 from core.base import JobStatus, FilamentType
 from core.datetime_wire import to_wire
+from modules.jobs.not_before import utc, validate_start
 
 
 # ============== Job Schemas ==============
@@ -17,6 +18,23 @@ PRIORITY_LEVELS = {
     'urgent': 1, 'highest': 1, 'high': 2, 'normal': 3, 'medium': 3,
     'low': 4, 'lowest': 5,
 }
+
+class _StartRequest(BaseModel):
+    hold_start_until_due: bool = Field(default=False, exclude=True)
+
+    @model_validator(mode='after')
+    def validate_start_request(self):
+        if self.hold_start_until_due and (self.due_date is None or 'not_before' in self.model_fields_set):
+            raise ValueError("To hold the start, enter a finish time and leave the start time empty.")
+        return self
+
+    _start = field_validator('not_before', check_fields=False)(validate_start)
+
+    @field_validator('due_date', check_fields=False)
+    @classmethod
+    def normalize_due(cls, value):
+        return utc(value) if value is not None else None
+
 
 class JobBase(BaseModel):
     item_name: str = Field(..., min_length=1, max_length=200)
@@ -32,6 +50,7 @@ class JobBase(BaseModel):
     notes: Optional[str] = None
     hold: bool = False
     due_date: Optional[datetime] = None
+    not_before: Optional[datetime] = None
     required_tags: Optional[List[str]] = []
     target_type: Optional[str] = "specific"  # specific, model, protocol
     target_filter: Optional[str] = None  # machine_type or protocol name when target_type != specific
@@ -66,14 +85,14 @@ class JobBase(BaseModel):
         return v
 
 
-class JobCreate(JobBase):
+class JobCreate(JobBase, _StartRequest):
     model_revision_id: Optional[int] = None
     # Specific-printer target: with target_type='specific' the scheduler only
     # places this job on the chosen printer. None = any compatible printer.
     printer_id: Optional[int] = Field(default=None, ge=1)
 
 
-class JobUpdate(BaseModel):
+class JobUpdate(_StartRequest):
     ams_file_revision: Optional[str] = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     # Entries ({source_slot, target_slot}) or the stored vector GET serves; never coerced.
     ams_mapping: Optional[Union[list[dict[str, Any]], list[StrictInt]]] = None
@@ -96,6 +115,7 @@ class JobUpdate(BaseModel):
     hold: Optional[bool] = None
     is_locked: Optional[bool] = None
     due_date: Optional[datetime] = None
+    not_before: Optional[datetime] = None
     # Explicit specific-printer pin: a printer id pins (replacing a model or
     # protocol target), None clears a specific pin (model/protocol targets are
     # kept). Only this field changes a pin; printer_id never does.
@@ -129,7 +149,8 @@ class AMSSlotNozzle(BaseModel):
 
 class WaitingReason(BaseModel):
     """Why a queued job is not printing (modules.jobs.waiting_reason). Computed on read."""
-    code: str
+    code: Literal["awaiting_approval", "on_hold", "scheduled_later", "needs_filament_mapping",
+                  "printer_offline", "printer_busy", "dispatch_refused", "quiet_hours", "no_printer_can_run_it"]
     detail: Optional[str] = None
     until: Optional[datetime] = None
     # The printer to open, only when the caller may read it.
@@ -247,7 +268,7 @@ class JobResponse(JobBase):
     model: Optional["_ModelSummary"] = None
 
     @field_serializer('scheduled_start', 'scheduled_end', 'actual_start', 'actual_end',
-                      'due_date', 'approved_at', 'created_at', 'updated_at', 'ready_at', 'expected_end', when_used='json')
+                      'due_date', 'not_before', 'approved_at', 'created_at', 'updated_at', 'ready_at', 'expected_end', when_used='json')
     def _wire_datetime(self, value):
         """The apps decode one form only: naive UTC "YYYY-MM-DDTHH:MM:SS".
 

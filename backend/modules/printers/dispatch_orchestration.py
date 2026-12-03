@@ -8,7 +8,7 @@ from core.dispatch_identity import build_identity,ownership_refusal
 from core.dispatch_target_lock import acquire_target_lock
 from core.dispatch_target_guard import unresolved_target
 from modules.printers.dispatch_payload_snapshot import stage_payload,hash_regular_payload,PayloadUnavailable
-from modules.printers.dispatch_admission import admit, deploy_window_refusal
+from modules.printers.dispatch_admission import admit, deploy_window_refusal, not_before_refusal
 
 ADMISSION_SECONDS=30.0
 
@@ -113,6 +113,9 @@ def dispatch_prepared(job,creds,source_path,remote_filename,payload_sha256,educa
 def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,education_decision,target_handle):
     if deploy_window_refusal(job):
         return False, 'deploy_window: ' + deploy_freeze.MESSAGE
+    delayed = not_before_refusal(job)
+    if delayed:
+        return False, delayed.reason
     from modules.printers.dispatch_support import S1_BED_CLEAR_REQUIRED, is_kobra_s1
     if is_kobra_s1(creds):
         from modules.printers.dispatch_support import dispatch_unsupported_reason

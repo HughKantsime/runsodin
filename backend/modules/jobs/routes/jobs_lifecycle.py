@@ -66,6 +66,7 @@ def start_job(job_id: int, current_user: dict = Depends(require_action("jobs.sta
     job = db.query(Job).filter(Job.id == job_id).first()
     require_job_write(current_user, job)
     assert_generic_job_mutation_allowed(db, job_id)
+    from modules.jobs import not_before
     from core import deploy_freeze
     if deploy_freeze.active() is not None:
         raise HTTPException(status_code=409, detail='deploy_window: ' + deploy_freeze.MESSAGE)
@@ -73,9 +74,16 @@ def start_job(job_id: int, current_user: dict = Depends(require_action("jobs.sta
     job = db.query(Job).filter(Job.id == job_id).populate_existing().first()
     require_job_write(current_user, job)
 
-    if not transition_job(db, job_id, JobStatus.PRINTING, "operator", where="hold IS NOT TRUE",
+    now = not_before.now_utc()
+    if not_before.blocks(job.not_before, now):
+        raise HTTPException(409, 'not_before: ' + not_before.message(job.not_before, db))
+    if not transition_job(db, job_id, JobStatus.PRINTING, "operator",
+                          where="hold IS NOT TRUE AND (not_before IS NULL OR not_before <= :now)",
+                          params={"now": not_before.sql_cutoff(now, db.get_bind().dialect.name)},
                           extra_fields={"actual_start": datetime.now(timezone.utc), "is_locked": True}):
         db.rollback()
+        if not_before.blocks(job.not_before, now):
+            raise HTTPException(409, "not_before: " + not_before.message(job.not_before, db))
         if job.hold:
             raise HTTPException(status_code=409, detail="Job is held; release the hold before starting it")
         raise HTTPException(status_code=400, detail=f"Cannot start job in {_status_value(job.status)} status")
@@ -571,6 +579,11 @@ def move_job(
     if refusal is not None:
         raise HTTPException(status_code=409, detail=refusal)
 
+    from modules.jobs import not_before
+    cutoff = max(not_before.now_utc(), not_before.utc(request.scheduled_start))
+    if not_before.blocks(job.not_before, cutoff):
+        raise HTTPException(422, not_before.message(job.not_before, db))
+
     # Calculate end time based on job duration
     duration_hours = job.effective_duration
     if duration_hours is None:
@@ -604,8 +617,12 @@ def move_job(
     pin, pin_problem = parse_target(job.target_type, job.target_filter)
     if pin is not None or pin_problem == ISSUE_DELETED:
         moved.update(pin_columns(request.printer_id))
-    if not transition_job(db, job_id, JobStatus.SCHEDULED, "operator", extra_fields=moved, retarget=True):
+    if not transition_job(db, job_id, JobStatus.SCHEDULED, "operator", extra_fields=moved, retarget=True,
+                          where="not_before IS NULL OR not_before <= :cutoff",
+                          params={"cutoff": not_before.sql_cutoff(cutoff, db.get_bind().dialect.name)}):
         db.rollback()
+        if not_before.blocks(job.not_before, cutoff):
+            raise HTTPException(422, not_before.message(job.not_before, db))
         raise HTTPException(409, 'Only pending or scheduled jobs can be moved; reset terminal work explicitly')
     db.expire(job)
 

@@ -141,7 +141,10 @@ def material_facts(db, job, printer, finished, at, config):
     return ('change_needed' if changes else 'no_change'), changes, facts
 
 
-def eligible(db, job, printer):
+def eligible(db, job, printer, now=None):
+    from modules.jobs.not_before import blocks
+    if blocks(job.not_before, now):
+        return False
     from modules.printers.services import dispatch_unsupported_reason, matches_protocol_target
     if dispatch_unsupported_reason(printer):
         return False
@@ -229,7 +232,7 @@ def next_suggestion(db, printer, *, visible=None, at=None, actor=None, include_p
             continue
         if actor is not None and not can_write_job(actor, job):
             continue
-        if not eligible(db, job, printer):
+        if not eligible(db, job, printer, at):
             continue
         owner = job.charged_to_org_id or 0
         payload = {k: getattr(job, k) for k in ('model_id', 'print_file_id', 'payload_sha256', 'plate_index')}

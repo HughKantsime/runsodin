@@ -45,7 +45,7 @@ def replay(record, user, printer_id):
 
 def admission_facts(db, job_id, printer_id):
     from core.interfaces.completion import configuration_key, finished_attempt
-    row = db.execute(text('SELECT id,updated_at,printer_id,payload_sha256,plate_index,model_id,print_file_id,filament_type,colors_required,ams_mapping FROM jobs WHERE id=:id'), {'id': job_id}).mappings().first()
+    row = db.execute(text('SELECT id,updated_at,printer_id,not_before,payload_sha256,plate_index,model_id,print_file_id,filament_type,colors_required,ams_mapping FROM jobs WHERE id=:id'), {'id': job_id}).mappings().first()
     finished = finished_attempt(db, printer_id)
     return {'job': {k:str(v) if v is not None else None for k,v in row.items()} if row else None,
             'configuration_key': configuration_key(db, printer_id),
@@ -86,6 +86,12 @@ def start(db, printer, user, data, *, background=False):
     requested = db.get(Job, data.suggested_job_id)
     if requested is not None and visible(requested):
         require_job_write(user, requested)
+        from core.controlled_parts import allowed
+        from modules.jobs.services import not_before
+        if not_before.blocks(requested.not_before) and allowed(db, 'job', requested.id, user):
+            return {'success': False, 'state': 'refused', 'job_id': requested.id,
+                    'request_id': str(data.request_id), 'code': 'not_before',
+                    'message': not_before.message(requested.not_before, db)}
     suggestion = next_suggestion(db, printer, visible=visible, actor=user)
     if suggestion['job_id'] != data.suggested_job_id or suggestion['fingerprint'] != data.suggestion_fingerprint:
         raise HTTPException(409, {'message': 'Suggestion changed. Review the new suggestion.', 'suggestion': suggestion})

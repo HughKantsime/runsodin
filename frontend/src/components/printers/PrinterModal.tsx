@@ -39,6 +39,7 @@ interface PrinterLike {
 }
 
 interface PrinterModalProps {
+  defaultBedClear?: number
   isOpen: boolean
   onClose: () => void
   onSubmit: (data: any, printerId?: number) => void
@@ -150,7 +151,7 @@ export function plugConfigToSave(form: FormData, baseline: PlugFields): PlugConf
   return config
 }
 
-export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyncAms }: PrinterModalProps) {
+export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyncAms, defaultBedClear }: PrinterModalProps) {
   const [formData, setFormData] = useState<FormData>({
     name: '',
     model: '',
@@ -199,6 +200,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
         tags: printer.tags || [],
         timelapse_enabled: printer.timelapse_enabled || false,
         shared: printer.shared || false,
+        bed_clear_minutes: printer.bed_clear_minutes ?? '',
         bed_x_mm: printer.bed_x_mm != null ? String(printer.bed_x_mm) : '',
         bed_y_mm: printer.bed_y_mm != null ? String(printer.bed_y_mm) : '',
       })
@@ -319,6 +321,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
 
     const submitData: any = {
       name: formData.name,
+      bed_clear_minutes: formData.bed_clear_minutes == null || formData.bed_clear_minutes === '' ? null : Number(formData.bed_clear_minutes),
       nickname: formData.nickname || null,
       ...(!printer || modelOverride || formData.model !== (printer.model || '') ? { model: formData.model } : {}),
       ...(!printer || slotCount !== printer.slot_count ? { slot_count: slotCount } : {}),
@@ -379,7 +382,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
           <div>
             <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Model</label>
             <div className="flex items-center gap-2">
-              <span className="flex-1 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm text-[var(--brand-text-primary)]">{formData.model}</span>
+              <span className="min-w-0 flex-1 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm text-[var(--brand-text-primary)]">{formData.model}</span>
               <span className="text-xs text-green-400 flex items-center gap-1 whitespace-nowrap"><Lock size={11} /> Auto-detected</span>
             </div>
             {!modelOverride ? (
@@ -409,7 +412,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
           <div>
             <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Filament Slots</label>
             <div className="flex items-center gap-2">
-              <span className="flex-1 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm text-[var(--brand-text-primary)]">{formData.slot_count} slots</span>
+              <span className="min-w-0 flex-1 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm text-[var(--brand-text-primary)]">{formData.slot_count} slots</span>
               <span className="text-xs text-green-400 flex items-center gap-1 whitespace-nowrap"><Lock size={11} /> Auto-detected</span>
             </div>
             {!slotOverride ? (
@@ -475,6 +478,12 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
           <p className="text-xs text-[var(--brand-text-muted)] mt-1">Used to verify file compatibility before dispatch</p>
         </div>
 
+        <label className="block text-sm">Bed-clear time (minutes)
+          <input type="number" min="0" max="120" step="1" value={formData.bed_clear_minutes ?? ''}
+            placeholder={defaultBedClear == null ? 'Farm default' : String(defaultBedClear)}
+            onChange={e => setFormData(prev => ({ ...prev, bed_clear_minutes: e.target.value }))}
+            className="block min-h-[44px] w-full min-w-0 rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-card-bg)] px-3 py-2" />
+        </label>
         <div className="border-t border-[var(--brand-card-border)] pt-4 mt-4">
           <label className="block text-sm text-[var(--brand-text-secondary)] mb-2">Printer Connection (Optional)</label>
           <select value={formData.api_type} onChange={(e) => {

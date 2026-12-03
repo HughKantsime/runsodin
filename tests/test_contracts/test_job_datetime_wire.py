@@ -17,7 +17,7 @@ from tests.test_contracts.test_product_bom_integrity import bom_client
 WIRE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$")
 STORED = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d{1,6})?$")  # naive UTC, no zone; fractions kept
 JOB_DATETIMES = ('scheduled_start', 'scheduled_end', 'actual_start', 'actual_end',
-                 'due_date', 'approved_at', 'created_at', 'updated_at')
+                 'due_date', 'not_before', 'approved_at', 'created_at', 'updated_at')
 
 INSTANT = '2026-11-08T04:41:45'
 STORED_VARIANTS = {
