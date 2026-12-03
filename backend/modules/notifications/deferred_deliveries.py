@@ -10,12 +10,15 @@ caller's transaction. When the table is absent (a database not yet upgraded by
 migration 032) recording is a no-op and reads return nothing, i.e. exactly the
 pre-032 behaviour.
 """
+import hmac
+import json
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import inspect, text
 
+from core import crypto
 from core.quiet_hours_deferral_schema import CHANNELS, TABLE
 from modules.notifications.event_selection import selects_event
 
@@ -37,21 +40,50 @@ def available(executor) -> bool:
         return False
 
 
-def webhook_destination_exists(executor, org_id, alert_type) -> bool:
-    """Whether a suppressed alert would have reached any webhook in real time:
-    its org's settings webhook (org-owned) or a selecting global webhook (unscoped)."""
-    import json
+def org_webhook_key(url):
+    from core.auth import SECRET_KEY
+    return 'org:' + hmac.digest(SECRET_KEY.encode(), b'org-webhook\0' + url.encode(), 'sha256').hex()
+
+
+def webhook_destinations(executor, org_id, alert_type):
+    """Opaque identities of the org webhook or selecting global webhooks."""
     if not selects_event(None, alert_type):
-        return False
+        return []
     if org_id is not None:
         raw = executor.execute(text("SELECT settings_json FROM groups WHERE id=:id"), {"id": org_id}).scalar()
         try:
             settings = json.loads(raw) if isinstance(raw, str) else (raw or {})
         except ValueError:
-            return False
-        return bool(isinstance(settings, dict) and settings.get("webhook_url"))
-    hooks = executor.execute(text("SELECT alert_types FROM webhooks WHERE is_enabled IS TRUE")).scalars().all()
-    return any(selects_event(selection, alert_type) for selection in hooks)
+            return []
+        url = settings.get("webhook_url") if isinstance(settings, dict) else None
+        if not url:
+            return []
+        if crypto.is_encrypted(url):
+            try:
+                url = crypto.decrypt(url)
+            except Exception:
+                url = None
+        if not isinstance(url, str) or not url or crypto.is_encrypted(url):
+            log.warning("Skipping unreadable webhook destination for org %s", org_id)
+            return []
+        return [org_webhook_key(url)]
+    hooks = executor.execute(text("SELECT id, alert_types FROM webhooks WHERE is_enabled IS TRUE ORDER BY id"))
+    return [f"webhook:{hook_id}" for hook_id, selection in hooks if selects_event(selection, alert_type)]
+
+
+def webhook_destination_exists(executor, org_id, alert_type) -> bool:
+    return bool(webhook_destinations(executor, org_id, alert_type))
+
+
+def digest_recipients(in_app_users, email_users, push_users, claims):
+    """Group daily claim winners, or all external-only channels for other alert types."""
+    channels = claims if claims is not None else (
+        (uid, channel) for channel, users in (('email', email_users), ('push', push_users))
+        for uid in users if uid not in in_app_users)
+    recipients = {}
+    for uid, channel in channels:
+        recipients.setdefault(uid, set()).add(channel)
+    return recipients
 
 
 def record_suppressed(executor, *, org_id, scope, recipients, alert_type, severity, title, message=None,

@@ -22,6 +22,15 @@ def uses_external_send_claim(alert_type, crossing_key=None):
     return not (is_print_event(alert_type) or has_own_identity(alert_type, crossing_key))
 
 
+def uses_daily_destination_claim(alert_type, *, printer_id=None, job_id=None, metadata=None):
+    """Queue and per-printer maintenance alerts repeat at most once per 24 h per destination."""
+    kind = getattr(alert_type, 'value', alert_type).lower()
+    meta = metadata if isinstance(metadata, dict) else {}
+    if kind in ('queue_skipped', 'queue_failed_start') and job_id:
+        return True
+    return kind == 'maintenance_overdue' and bool(printer_id) and meta.get('kind') != 'maintenance_task'
+
+
 def external_claim_spec(alert_type, *, org_id, printer_id, job_id, spool_id, title, message, metadata=None):
     """Return (identity, window_offset) for per-recipient external send claims."""
     kind = getattr(alert_type, 'value', alert_type).lower()

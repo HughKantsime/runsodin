@@ -277,7 +277,7 @@ def _download_support_bundle(user=Depends(require_superadmin()), db: Session = D
         sensitive = ("password", "key", "token", "secret", "code", "credential")
         # Internal bookkeeping rows (one-time markers, per-print quota claims) are
         # not configuration and never belong in a shared diagnostics bundle.
-        internal_prefixes = ("cc2_wire:", "cc2_live:", "cc2_command:", "cc2_refusal:", "dispatch_recovery_keys:", "restart_question:", "restart_print:", "outside_print_binding:", "outside_print_previous_job:", "quota_attempt:", "quota_charged:", "setup_admin_claimed",
+        internal_prefixes = ("alert_webhook_claim:", "cc2_wire:", "cc2_live:", "cc2_command:", "cc2_refusal:", "dispatch_recovery_keys:", "restart_question:", "restart_print:", "outside_print_binding:", "outside_print_previous_job:", "quota_attempt:", "quota_charged:", "setup_admin_claimed",
                              "biometric_revoked", "square_readonly:", "show_fulfillment:", "production_finishing:", "production_supplement:", "production_operations:", "material_purchases:", "material_identity:", "material_mutex:",
                              "inventory.rfid_binding.", "inventory.sealed.", "printers.retired_id_high_water")
         for k, v in ([] if controlled else config_rows):

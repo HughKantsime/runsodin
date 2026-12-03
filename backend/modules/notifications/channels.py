@@ -7,6 +7,7 @@ Called by alert_dispatch and job_events when alerts are created.
 
 import json
 from html import escape
+from functools import partial
 import logging
 import smtplib
 import threading
@@ -18,8 +19,9 @@ import core.crypto as crypto
 # Resolved at call time: never a stale get_db bound at import.
 from core.db_live import live_get_db as get_db
 from modules.notifications.event_selection import selects_event
+from modules.notifications.send_claims import handoff_webhook
 from core.webhook_utils import safe_post, trusted_post, WebhookSSRFError
-from modules.notifications.webhook_payloads import post_typed_webhook  # noqa: F401 -- sanctioned delivery surface
+from modules.notifications.webhook_payloads import post_typed_webhook, webhook_accepted  # noqa: F401 -- sanctioned delivery surface
 from modules.notifications.deferred_deliveries import (  # noqa: F401 -- digest delivery surface
     available as deferred_available, mark as mark_deferred, pending_for_window, purge as purge_deferred)
 from modules.notifications.quiet_hours import governed_by, governing_scope  # noqa: F401 -- digest scope surface
@@ -154,7 +156,7 @@ def _decrypt_webhook_url(url: str) -> str:
 
 
 def send_webhook(alert_type: str, title: str, message: str, severity: str = "info",
-                 printer_id: int = None, job_id: int = None):
+                 printer_id: int = None, job_id: int = None, *, pending_claims=None, claim_engine=None):
     """Send alert to all matching enabled webhooks.
 
     Supports discord, slack, ntfy, telegram, pushover, whatsapp, and generic.
@@ -163,7 +165,7 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
     """
     from core.license_manager import get_license
     if not get_license().has_feature("webhooks"):
-        return
+        return False
     try:
         with get_db() as conn:
             cur = conn.cursor()
@@ -171,13 +173,14 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
             webhooks = cur.fetchall()
     except Exception as e:
         log.error(f"Failed to read webhooks: {e}")
-        return
+        return False
 
     from core.controlled_events import external_copy
     title, message = external_copy(title, message, printer_id=printer_id, job_id=job_id)
     severity_colors = {"critical": 0xef4444, "error": 0xe74c3c, "warning": 0xf59e0b, "info": 0x3b82f6}
     severity_emoji = {"critical": "\U0001f534", "error": "\U0001f534", "warning": "\U0001f7e1", "info": "\U0001f535"}
 
+    sent = False
     for webhook_id, raw_url, wtype, alert_types_json in webhooks:
         if not selects_event(alert_types_json, alert_type):
             continue
@@ -186,12 +189,11 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
         emoji = severity_emoji.get(severity, "\U0001f535")
         color = severity_colors.get(severity, 0x3b82f6)
 
-        def _send(wtype=wtype, url=url, emoji=emoji, color=color):
+        def _send(wtype=wtype, url=url, emoji=emoji, color=color, on_failure=None):
+            response = None
             try:
-                import httpx
-
                 if wtype == "discord":
-                    safe_post(url, json={
+                    response = safe_post(url, json={
                         "embeds": [{
                             "title": f"{emoji} {title}",
                             "description": message or "",
@@ -201,7 +203,7 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
                     }, timeout=10)
 
                 elif wtype == "slack":
-                    safe_post(url, json={
+                    response = safe_post(url, json={
                         "blocks": [
                             {"type": "header", "text": {"type": "plain_text", "text": f"{emoji} {title}"}},
                             {"type": "section", "text": {"type": "mrkdwn", "text": message or ""}}
@@ -210,7 +212,7 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
 
                 elif wtype == "ntfy":
                     priority_map = {"critical": "urgent", "error": "high", "warning": "high", "info": "default"}
-                    safe_post(url, content=message or title, headers={
+                    response = safe_post(url, content=message or title, headers={
                         "Title": title,
                         "Priority": priority_map.get(severity, "default"),
                         "Tags": "printer",
@@ -227,7 +229,7 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
                         api_url = f"https://api.telegram.org/bot{url.strip()}/sendMessage"
                         chat_id = ""
                     if chat_id:
-                        trusted_post(api_url, json={
+                        response = trusted_post(api_url, json={
                             "chat_id": chat_id.strip(),
                             "text": f"{emoji} *{title}*\n{message or ''}",
                             "parse_mode": "Markdown"
@@ -238,7 +240,7 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
                     # HTTP_PROXY egress.
                     if "|" in url:
                         user_key, api_token = url.split("|", 1)
-                        trusted_post("https://api.pushover.net/1/messages.json", data={
+                        response = trusted_post("https://api.pushover.net/1/messages.json", data={
                             "token": api_token.strip(),
                             "user": user_key.strip(),
                             "title": title,
@@ -252,7 +254,7 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
                     parts = url.split("|")
                     if len(parts) >= 3:
                         phone_id, recipient, token = parts[0].strip(), parts[1].strip(), parts[2].strip()
-                        trusted_post(
+                        response = trusted_post(
                             f"https://graph.facebook.com/v18.0/{phone_id}/messages",
                             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
                             json={
@@ -265,20 +267,31 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
                         )
 
                 else:  # generic
-                    safe_post(url, json={
+                    response = safe_post(url, json={
                         "event": alert_type,
                         "title": title,
                         "message": message or "",
                         "severity": severity
                     }, timeout=10)
 
-                log.debug(f"Webhook sent to {wtype}")
+                if response is None:
+                    log.warning("Skipped %s webhook with incomplete configuration", wtype)
+                else:
+                    log.debug(f"Webhook sent to {wtype}")
 
             except Exception as e:
                 from core.redaction import redact_urls
                 log.error(f"Webhook dispatch failed ({wtype}): {redact_urls(e)}")
+            finally:
+                if on_failure and not webhook_accepted(response):
+                    on_failure()
 
-        threading.Thread(target=_send, daemon=True).start()
+        def start(on_failure=None):
+            threading.Thread(target=partial(_send, on_failure=on_failure), daemon=True).start()
+
+        if handoff_webhook(pending_claims, f"webhook:{webhook_id}", claim_engine, start):
+            sent = True
+    return sent
 
 
 def send_email(user_id: int, alert_type: str, title: str, message: str,

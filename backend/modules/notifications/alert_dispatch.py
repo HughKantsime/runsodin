@@ -16,8 +16,9 @@ from typing import Optional
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from core.alert_preferences import preferences_for
+from modules.notifications.deferred_deliveries import org_webhook_key
 from modules.notifications import alert_policy
-from modules.notifications.send_claims import claim_recipients
+from modules.notifications.send_claims import claim_recipients, claim_webhooks, handoff_webhook
 from modules.notifications.models import AlertPreference, stored_classification_matches
 
 # Resolved at use time: never a stale engine bound at import.
@@ -64,6 +65,7 @@ def dispatch_alert(
     _email_users = []  # user_ids with email enabled
 
     pending_claims = {}
+    pending_hooks = None
     try:
         dispatch_engine = concrete_engine(engine)
         with dispatch_engine.begin() as conn:
@@ -123,6 +125,8 @@ def dispatch_alert(
             _push_users = [r.user_id for r in pref_rows if r.browser_push]
             _email_users = [r.user_id for r in pref_rows if r.email]
 
+            daily_claim = alert_policy.uses_daily_destination_claim(
+                alert_type, printer_id=printer_id, job_id=job_id, metadata=metadata)
             use_claims = not suppress and alert_policy.uses_external_send_claim(alert_type, crossing_key)
             if alert_policy.daemon_window_duplicate(conn, alert_type, printer_id, job_id, spool_id, title, message):
                 # The global in-app lookup also gates shared channels. Another user's
@@ -143,6 +147,13 @@ def dispatch_alert(
                                           alert_type=alert_type, org_id=resource_org_id, printer_id=printer_id,
                                           job_id=job_id, spool_id=spool_id, title=title, message=message,
                                           metadata=metadata)
+            webhook_claims = None
+            if not suppress and webhook and daily_claim:
+                webhook_claims = claim_webhooks(
+                    conn, alert_type=alert_type, org_id=resource_org_id, printer_id=printer_id,
+                    job_id=job_id, spool_id=spool_id, title=title, message=message, metadata=metadata)
+                if not webhook_claims:
+                    webhook = False
             if shared_duplicate and not (_email_users or _push_users):
                 return
 
@@ -161,6 +172,7 @@ def dispatch_alert(
                        "sid": spool_id, "meta": metadata_json})
 
         pending_claims = claims
+        pending_hooks = webhook_claims
         log.debug(f"Dispatched alert '{title}' to {len(in_app_users)} users")
 
         # Publish alert event so WebSocket hub and mqtt_republish subscribers can react
@@ -188,22 +200,31 @@ def dispatch_alert(
             # Quiet hours: record what was suppressed so the digest of the scope
             # that caused it delivers it once: external channels of recipients
             # without an in-app row, and one webhook row per alert.
-            deferred = {}
-            for uid in _email_users:
-                if uid not in in_app_users:
-                    deferred.setdefault(uid, set()).add("email")
-            for uid in _push_users:
-                if uid not in in_app_users:
-                    deferred.setdefault(uid, set()).add("push")
             try:
-                from modules.notifications.deferred_deliveries import record_suppressed, webhook_destination_exists
+                from modules.notifications.deferred_deliveries import (
+                    available as deferred_available, digest_recipients, record_suppressed, webhook_destination_exists,
+                )
                 from modules.notifications.quiet_hours import governing_scope
                 with dispatch_engine.begin() as conn:
-                    record_suppressed(conn, org_id=resource_org_id, scope=governing_scope(resource_org_id, conn),
-                                      recipients=deferred,
-                                      webhook=webhook and webhook_destination_exists(conn, resource_org_id, alert_type),
-                                      alert_type=alert_type, severity=severity, title=title, message=message,
-                                      printer_id=printer_id, job_id=job_id, spool_id=spool_id)
+                    if deferred_available(conn):
+                        digest_claims = None
+                        if daily_claim and bool((set(_push_users) | set(_email_users)) - set(in_app_users)):
+                            digest_claims = claim_recipients(
+                                conn, in_app_users, _email_users, _push_users, alert_type=alert_type,
+                                org_id=resource_org_id, printer_id=printer_id, job_id=job_id,
+                                spool_id=spool_id, title=title, message=message, metadata=metadata)
+                        deferred = digest_recipients(in_app_users, _email_users, _push_users, digest_claims)
+                        if webhook and daily_claim:
+                            defer_webhook = bool(claim_webhooks(
+                                conn, digest=True, alert_type=alert_type, org_id=resource_org_id, printer_id=printer_id,
+                                job_id=job_id, spool_id=spool_id, title=title, message=message,
+                                metadata=metadata))
+                        else:
+                            defer_webhook = webhook and webhook_destination_exists(conn, resource_org_id, alert_type)
+                        record_suppressed(conn, org_id=resource_org_id, scope=governing_scope(resource_org_id, conn),
+                                          recipients=deferred, webhook=defer_webhook,
+                                          alert_type=alert_type, severity=severity, title=title, message=message,
+                                          printer_id=printer_id, job_id=job_id, spool_id=spool_id)
             except Exception as e:
                 log.error(f"Failed to defer quiet-hours deliveries: {type(e).__name__}")
 
@@ -224,7 +245,8 @@ def dispatch_alert(
                 from modules.notifications.channels import send_webhook
                 if webhook and resource_org_id is None:
                     send_webhook(alert_type, title, message, severity,
-                                 printer_id=printer_id, job_id=job_id)
+                                 printer_id=printer_id, job_id=job_id,
+                                 pending_claims=pending_hooks, claim_engine=dispatch_engine)
                 elif webhook:
                     from core.registry import registry
                     from modules.notifications.alert_dispatcher import _send_org_webhook
@@ -235,7 +257,8 @@ def dispatch_alert(
                         if org_settings.get("webhook_url"):
                             from core.controlled_events import external_copy
                             external_title, external_message = external_copy(title, message, printer_id=printer_id, job_id=job_id)
-                            _send_org_webhook(org_settings["webhook_url"],
+                            handoff_webhook(pending_hooks, org_webhook_key(org_settings["webhook_url"]), dispatch_engine,
+                                _send_org_webhook, org_settings["webhook_url"],
                                 org_settings.get("webhook_type", "generic"),
                                 alert_type, external_title, external_message, severity)
             except Exception as e:
@@ -267,6 +290,8 @@ def dispatch_alert(
         log.error(f"Failed to dispatch alert: {e}")
     finally:
         for claim in pending_claims.values():
+            claim.release(dispatch_engine)
+        for claim in (pending_hooks or {}).values():
             claim.release(dispatch_engine)
 
 
