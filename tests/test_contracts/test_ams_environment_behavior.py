@@ -188,6 +188,20 @@ def test_owned_rfid_refresh_reports_only_confirmed_command_result(own_ams_operat
     assert json.loads(details)['actor_token_id'] == review_db.execute(text("SELECT id FROM api_tokens WHERE user_id=3")).scalar_one()
 
 
+def test_printing_education_job_refuses_refresh_without_job_details(own_ams_operator, review_db):
+    client, headers, calls = own_ams_operator
+    review_db.execute(text(
+        "UPDATE jobs SET printer_id=199, status='printing' "
+        "WHERE id=(SELECT job_id FROM education_submissions WHERE id=14)"
+    ))
+    review_db.commit()
+
+    response = client.post('/printers/199/ams/refresh', headers=headers)
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Wait until the print has finished."}
+    assert calls == []
+
+
 def test_read_only_token_cannot_request_or_audit_refresh(ams_client, review_db):
     client, issue, calls = ams_client
     review_db.execute(text("UPDATE users SET role='operator' WHERE id=3"))
