@@ -278,6 +278,20 @@ it.each(['Classic', 'Foundry', 'Foundry full'])('%s places active faults with th
  expect(faultRegion()).toBeNull()
 })
 
+it.each([['PAUSED', 'Resume'], ['PRINTING', 'Pause']])(
+ 'uses the control poll heartbeat for a full %s detail card missing last_seen', async (gcode_state, action) => {
+  const detail = { ...printer, gcode_state, last_seen: undefined, hms_errors: [fault] }
+  state.fetch.mockResolvedValue([{ ...detail, last_seen: new Date().toISOString() }])
+  render(<PrintControlsProvider><MemoryRouter>
+    <FoundryPrinterCard printer={detail as any} slotVariant="full" />
+  </MemoryRouter></PrintControlsProvider>)
+  const block = within(await screen.findByRole('region', { name: 'Printer fault and actions' }))
+  expect(block.getByRole('button', { name: action })).toBeVisible()
+  expect(block.getByRole('button', { name: 'Stop' })).toBeVisible()
+  expect(block.getByText(fault.message)).toBeVisible()
+  expect(screen.getAllByText(fault.message)).toHaveLength(1)
+ })
+
 it('shows a supplied alert beside the controls on a full Foundry card without HMS faults', async () => {
  const target = { ...printer, api_type: 'prusalink', gcode_state: 'PAUSED', last_seen: new Date().toISOString() }
  state.fetch.mockResolvedValue([target])
