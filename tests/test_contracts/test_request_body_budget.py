@@ -1,5 +1,6 @@
 """B198: a request body is budgeted before the application reads it."""
 import asyncio
+import json
 
 import pytest
 
@@ -47,9 +48,13 @@ def drive(app, method, path, total, *, declare_length=True, headers=()):
 def test_anonymous_oversized_json_body_is_not_read(production_client, monkeypatch, path, api_key, declare_length):
     from core.config import settings
     monkeypatch.setattr(settings, "api_key", api_key)
-    status, pulled = drive(production_client.app, "POST", path, OVERSIZED, declare_length=declare_length)
+    headers = () if declare_length else [(b"transfer-encoding", b"chunked")]
+    status, pulled = drive(production_client.app, "POST", path, OVERSIZED,
+                           declare_length=declare_length, headers=headers)
     assert pulled <= 1024 * 1024 + CHUNK, (status, pulled)
-    assert status == 413
+    assert status == 413 or (status == 401 and pulled == 0)
+    if path == "/api/jobs" and api_key and not declare_length:
+        assert (status, pulled) == (401, 0)
 
 
 def observe(app, method, path, total, *, declared=True, headers=()):
@@ -106,14 +111,19 @@ def test_default_boundary(declared, headers):
 
 
 @pytest.mark.parametrize("method,path,limit", [
+    ("POST", "/consumables/purchases/email/preview", 4 * 1024**2),
+    ("POST", "/consumables/purchases/preview", 2 * 1024**2),
+    ("POST", "/education/cost-centers/1/trainings", 2 * 1024**2),
     ("POST", "/education/roster/school/import", 4 * 1024**2),
     ("POST", "/education/roster/school/preview", 4 * 1024**2),
+    ("POST", "/filaments/import-bambu", 1024**2 + 65536),
     ("POST", "/filaments/open-catalogue/upload", 16 * 1024**2 + 65536),
     ("POST", "/profiles", 4 * 1024**2),
     ("PUT", "/profiles/42", 4 * 1024**2),
     ("POST", "/profiles/42/apply", 4 * 1024**2),
     ("POST", "/profiles/42/revisions", 4 * 1024**2),
-    ("POST", "/spools/receive/bulk", 8 * 1024**2),
+    ("POST", "/spools/receive/bulk", 6 * 1024**2),
+    ("PUT", "/education/trainings/00000000-0000-4000-8000-000000000001", 2 * 1024**2),
 ])
 def test_exception_boundaries(method, path, limit):
     from core.request_body_budget import RequestBodyBudgetMiddleware
@@ -123,7 +133,9 @@ def test_exception_boundaries(method, path, limit):
         assert drive(app, method, path_at_mount, limit, declare_length=declared) == (200, limit)
         status, pulled, messages = observe(app, method, path_at_mount, limit + 1, declared=declared)
         assert (status, pulled) == (413, 0 if declared else limit + 1)
-        assert f"{limit / 1024**2:g} MiB".encode() in messages[-1]["body"]
+        assert json.loads(messages[-1]["body"]) == {
+            "detail": f"Request body is too large. The limit for this request is {limit // 1024**2} MiB."
+        }
 
 
 @pytest.mark.parametrize("values", [(b"-1",), (b"+1",), (b"2.0",), (b"",), (b" 1",),
@@ -164,20 +176,37 @@ def test_stream_crossing_after_response_start_aborts():
     assert [message["type"] for message in messages] == ["http.response.start"]
 
 
-def test_auth_challenge_does_not_pull_chunked_upload():
+@pytest.mark.parametrize("total,headers", [
+    (0, ()), (1024**2 + 1, [(b"transfer-encoding", b"chunked")]),
+])
+def test_auth_challenge_does_not_pull_body(total, headers):
     from starlette.responses import Response
     from core.request_body_budget import RequestBodyBudgetMiddleware
 
     app = RequestBodyBudgetMiddleware(Response(status_code=401))
-    assert drive(app, "POST", "/api/jobs", 1024**2 + 1, declare_length=False,
-                 headers=[(b"transfer-encoding", b"chunked")]) == (401, 0)
+    async def unread(scope, receive, send):
+        async def forbidden_receive():
+            pytest.fail("A 401 must not call receive")
+        await app(scope, forbidden_receive, send)
+
+    assert drive(unread, "POST", "/api/jobs", total, declare_length=False, headers=headers) == (401, 0)
 
 
-def test_early_refusals_keep_headers(production_client):
+@pytest.mark.parametrize("ip_denial,expected", [(None, 401), (403, 403), (503, 503)])
+def test_security_headers_cover_perimeter_refusals(production_client, monkeypatch, ip_denial, expected):
+    monkeypatch.setattr("core.config.settings.api_key", "perimeter-key")
+    monkeypatch.setattr("core.app._ip_allowlist_denial", lambda db, ip: ip_denial)
+    response = production_client.get("/api/jobs")
+    assert response.status_code == expected
+    assert "max-age=" in response.headers["strict-transport-security"]
+    assert "default-src" in response.headers["content-security-policy"]
+
+
+def test_early_refusals_keep_headers(production_client, monkeypatch):
     from starlette.middleware.cors import CORSMiddleware
     cors = next(m for m in production_client.app.user_middleware if m.cls is CORSMiddleware)
     origin = "https://customer.example"
-    cors.kwargs["allow_origins"] = [origin]
+    monkeypatch.setitem(cors.kwargs, "allow_origins", [origin])
     for value, expected in [("bad", 400), (str(1024**2 + 1), 413)]:
         response = production_client.post("/api/jobs", headers={"Origin": origin, "Content-Length": value})
         assert response.status_code == expected
@@ -193,6 +222,62 @@ def test_idempotency_refusals(production_client):
         response = production_client.post("/api/profiles", headers=headers, content=iter([b"{}"]))
         assert response.status_code == expected
         assert response.json()["error"]["code"] == "idempotency_unsupported"
+
+
+def test_default_budget_precedes_idempotency(production_client):
+    response = production_client.post("/api/jobs", headers={
+        "Idempotency-Key": "budget-test", "Content-Length": str(1024**2 + 1),
+    })
+    assert response.status_code == 413
+    assert response.json() == {"detail": "Request body is too large. The limit for this request is 1 MiB."}
+
+
+@pytest.mark.parametrize("serve_spa,expected_status", [(False, 307), (True, 405)])
+def test_trailing_slash_keeps_route_budget(production_client, monkeypatch, serve_spa, expected_status):
+    from tests.test_contracts.test_api_token_delegation_behavior import interactive_headers
+    if not serve_spa:
+        # The factory only registers this GET catch-all when frontend/dist exists.
+        router = production_client.app.router
+        monkeypatch.setattr(router, "routes", [r for r in router.routes if r.path != "/{path:path}"])
+    headers = {**interactive_headers(), "Content-Length": str(20 * 1024**2)}
+    upload = production_client.post("/api/print-files/upload/", headers=headers, follow_redirects=False)
+    assert upload.status_code == expected_status
+    if expected_status == 307:
+        assert upload.headers["location"].endswith("/api/print-files/upload")
+    default = production_client.post("/api/jobs/", headers=headers, follow_redirects=False)
+    assert default.status_code == 413
+
+
+def test_bambu_catalogue_keeps_own_size_detail(production_client, review_db):
+    from modules.inventory.catalogue import MAX_BYTES
+    from sqlalchemy import text
+    from tests.test_contracts.test_api_token_delegation_behavior import interactive_headers
+
+    review_db.execute(text("UPDATE users SET group_id=NULL WHERE id=3"))
+    review_db.commit()
+    response = production_client.post("/api/filaments/import-bambu", content=b" " * (MAX_BYTES + 1),
+                                      headers={**interactive_headers(), "Content-Type": "application/json"})
+    assert response.status_code == 413
+    assert response.json()["detail"] == "Choose a catalogue file smaller than 1 MB."
+
+
+def test_exception_after_limit_logs_only_type(caplog):
+    from core.request_body_budget import RequestBodyBudgetMiddleware
+    from starlette.requests import ClientDisconnect
+
+    async def downstream(scope, receive, send):
+        try:
+            await consume(scope, receive, send)
+        except ClientDisconnect:
+            raise RuntimeError("downstream message with private content")
+
+    status, _, _ = observe(RequestBodyBudgetMiddleware(downstream), "POST", "/api/jobs",
+                           1024**2 + 1, declared=False)
+    assert status == 413
+    assert len(caplog.records) == 1
+    record = caplog.records[0]
+    assert record.levelname == "WARNING" and "RuntimeError" in record.getMessage()
+    assert record.exc_info is None and "private content" not in record.getMessage()
 
 
 def test_print_upload_keeps_own_budget(production_client, review_db):
@@ -236,16 +321,18 @@ def test_roster_confirmation_at_account_limit(production_client, education_licen
 
 
 def test_bulk_receive_at_row_and_note_limits(production_client):
-    import json
     from tests.test_contracts.test_api_token_delegation_behavior import interactive_headers
-    row = {"brand": "Example", "product_line": "Sample", "material": "PLA", "color_name": "Red",
-           "quantity": 1, "storage_location": "Shelf", "note": "🧵" * 2000}
-    payload = json.dumps({"import_id": "sample-receipt", "rows": [row] * 200}, ensure_ascii=True).encode()
-    assert len(payload) > 4 * 1024**2
+    label = "🧵" * 100
+    row = {"brand": label, "product_line": label, "material": "PLA-MATTE", "color_name": label,
+           "color_hex": "#FFFFFF", "quantity": 5, "initial_weight_g": 99999.99999999999,
+           "spool_weight_g": 9999.999999999998, "storage_location": label, "sealed": False,
+           "vendor": label, "note": "🧵" * 2000}
+    payload = json.dumps({"import_id": "r" * 100, "rows": [row] * 200}, ensure_ascii=True).encode()
+    assert 5 * 1024**2 < len(payload) <= 6 * 1024**2
     response = production_client.post("/api/spools/receive/bulk", content=payload,
                                       headers={**interactive_headers(), "Content-Type": "application/json"})
     assert response.status_code == 200, response.text[:300]
-    assert len(response.json()["spools"]) == 200
+    assert len(response.json()["spools"]) == 1000
 
 
 def test_model_create_with_large_thumbnail(production_client):
@@ -269,6 +356,45 @@ def test_model_create_with_large_thumbnail(production_client):
                                       json={"name": "Sample part", "thumbnail_b64": thumbnail})
     assert response.status_code == 201, response.text[:300]
     assert response.json()["thumbnail_b64"] == thumbnail
+
+
+@pytest.mark.parametrize("suffix,field,characters", [
+    ("email/preview", "email_text", 300000), ("preview", "csv_text", 100000),
+])
+def test_purchase_preview_admits_schema_maximum(production_client, education_license, monkeypatch,
+                                                suffix, field, characters):
+    from modules.orders import material_email, material_purchases
+    from tests.test_contracts.test_api_token_delegation_behavior import interactive_headers
+
+    # Measure admission separately from the parsers' requirements on the decoded text.
+    monkeypatch.setattr(material_email, "preview", lambda text: len(text))
+    monkeypatch.setattr(material_purchases, "preview_csv", lambda db, user, data: len(data.csv_text))
+    payload = json.dumps({field: "🧵" * characters}, ensure_ascii=True)
+    response = production_client.post("/api/consumables/purchases/" + suffix, content=payload,
+                                      headers={**interactive_headers(), "Content-Type": "application/json"})
+    assert response.status_code == 200 and response.json() == characters
+
+
+@pytest.mark.parametrize("method,path", [
+    ("POST", "/api/education/cost-centers/1/trainings"),
+    ("PUT", "/api/education/trainings/00000000-0000-4000-8000-000000000001"),
+])
+def test_training_admits_full_quiz(production_client, education_license, monkeypatch, method, path):
+    from modules.organizations import education_training_service
+    from tests.test_contracts.test_api_token_delegation_behavior import interactive_headers
+
+    question = {"prompt": "🧵" * 500, "choices": [chr(0x10000 + i) * 300 for i in range(8)], "correct": 7}
+    body = {"command_id": "00000000-0000-4000-8000-000000000002", "name": "🧵" * 160,
+            "description": "🧵" * 4000, "scope_kind": "model", "scope_value": "🧵" * 160,
+            "quiz": [question] * 30}
+    if method == "PUT":
+        body.update(revision=1, edit_version=1)
+    monkeypatch.setattr(education_training_service, "save_training", lambda db, principal, body, **kw: len(body.quiz))
+    payload = json.dumps(body, ensure_ascii=True)
+    assert len(payload) > 1024**2
+    response = production_client.request(method, path, content=payload,
+                                         headers={**interactive_headers(), "Content-Type": "application/json"})
+    assert response.status_code == 200 and response.json() == 30
 
 
 def test_email_preview_at_maximum_size(production_client, education_license):

@@ -1,28 +1,43 @@
 """Bound HTTP request bodies before application middleware or parsers can buffer them."""
+import logging
+
 from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 from starlette.routing import compile_path, get_route_path
 
 from core.multipart_bounds import UPLOAD_LIMITS
-from core.print_upload_limits import DEFAULT_REQUEST_BODY_BYTES, MAX_OPEN_CATALOGUE_BYTES, MIB
+from core.print_upload_limits import (
+    DEFAULT_REQUEST_BODY_BYTES, MAX_BAMBU_CATALOGUE_BYTES, MAX_OPEN_CATALOGUE_BYTES, MIB,
+)
+
+log = logging.getLogger(__name__)
+CATALOGUE_HEADROOM = 64 * 1024
 
 
 # (method, API route template, maximum wire bytes), sorted by method and path.
 EXCEPTIONS = (
+    # 300,000 email characters or 100,000 CSV characters, up to 12 JSON bytes each.
+    ("POST", "/consumables/purchases/email/preview", 4 * MIB),
+    ("POST", "/consumables/purchases/preview", 2 * MIB),
+    # Training definitions allow 30 questions with a 500-character prompt and eight 300-character choices.
+    ("POST", "/education/cost-centers/{center_id}/trainings", 2 * MIB),
     # Roster imports can confirm 10,000 accounts in one request.
     ("POST", "/education/roster/{connection_id}/import", 4 * MIB),
     # The paired roster preview uses the same import workflow budget.
     ("POST", "/education/roster/{connection_id}/preview", 4 * MIB),
     # Leave headroom for the catalogue reader to return its own size refusal.
-    ("POST", "/filaments/open-catalogue/upload", MAX_OPEN_CATALOGUE_BYTES + 64 * 1024),
+    ("POST", "/filaments/import-bambu", MAX_BAMBU_CATALOGUE_BYTES + CATALOGUE_HEADROOM),
+    ("POST", "/filaments/open-catalogue/upload", MAX_OPEN_CATALOGUE_BYTES + CATALOGUE_HEADROOM),
     # Slicer profiles carry raw configuration text.
     ("POST", "/profiles", 4 * MIB),
     # Apply uses the profile workflow budget.
     ("POST", "/profiles/{profile_id}/apply", 4 * MIB),
     # Revisions carry the full replacement text.
     ("POST", "/profiles/{profile_id}/revisions", 4 * MIB),
-    # 200 rows of 2,000-character notes and labels, including JSON Unicode escapes.
-    ("POST", "/spools/receive/bulk", 8 * MIB),
+    # 200 × (2,000 note + five 100-character labels) × 12 escaped bytes, plus JSON and scalar fields.
+    ("POST", "/spools/receive/bulk", 6 * MIB),
+    # Updates accept the same full quiz as creation.
+    ("PUT", "/education/trainings/{training_id}", 2 * MIB),
     # Profile edits can replace the entire configuration.
     ("PUT", "/profiles/{profile_id}", 4 * MIB),
 )
@@ -34,6 +49,7 @@ _API_RULES = [
 
 
 def request_limit(method, path):
+    path = path.removesuffix("/")
     if (method, path) == ("POST", "/slicer/api/files/local"):
         return None
     for prefix in ("/api/v1/", "/api/"):
@@ -47,7 +63,8 @@ def request_limit(method, path):
 
 
 def size_refusal(limit):
-    size = f"{limit / MIB:g} MiB" if limit >= MIB else f"{limit / 1024:g} KiB"
+    # Catalogue budgets include sub-MiB headroom above the user-facing file cap.
+    size = f"{limit // MIB} MiB" if limit >= MIB else f"{limit / 1024:g} KiB"
     return JSONResponse({"detail": f"Request body is too large. The limit for this request is {size}."},
                         status_code=413)
 
@@ -75,14 +92,12 @@ class RequestBodyBudgetMiddleware:
                 return await size_refusal(limit)(scope, receive, send)
 
         received = 0
-        ended = False
         started = False
 
         async def bounded_receive():
-            nonlocal received, ended
+            nonlocal received
             if received <= limit:
                 message = await receive()
-                ended = not message.get("more_body", False)
                 received += len(message.get("body", b""))
                 if received <= limit:
                     return message
@@ -90,25 +105,17 @@ class RequestBodyBudgetMiddleware:
 
         async def checked_send(message):
             nonlocal started
-            if message["type"] == "http.response.start":
-                # For an unframed HTTP/1 request the server normally supplies an
-                # immediate empty body. Account for any ASGI bytes supplied even
-                # if the perimeter refused before reading. Never wait for a
-                # chunked upload before returning an authentication challenge.
-                if (message["status"] == 401 and not lengths and scope.get("http_version", "1.1") in ("1.0", "1.1")
-                        and not any(k.lower() == b"transfer-encoding" for k, _ in scope["headers"])):
-                    while not ended and received <= limit:
-                        await bounded_receive()
-                if received <= limit:
-                    started = True
             if received <= limit:
+                if message["type"] == "http.response.start":
+                    started = True
                 await send(message)
 
         try:
             await self.app(scope, bounded_receive, checked_send)
-        except Exception:
+        except Exception as exc:
             if received <= limit or started:
                 raise
+            log.warning("Suppressed %s after request body exceeded its limit", type(exc).__name__)
         if received > limit:
             if started:
                 # ASGI servers close incomplete responses when the app raises.

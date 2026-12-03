@@ -302,7 +302,9 @@ def _register_http_middleware(app: FastAPI, *, response_middleware=()) -> None:
     app.add_middleware(RequestBodyBudgetMiddleware)
     _register_cors(app)
 
-    # Security headers also cover early refusals.
+    # ODIN-136: security_headers must stay outermost inside the trusted proxy.
+    # Auth and IP checks can return 401/403/503 without calling the next layer.
+    # When security_headers was inside them, those responses lost HSTS and CSP.
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
         """Attach CSP and other security headers to every response."""

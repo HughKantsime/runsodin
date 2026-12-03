@@ -24,12 +24,16 @@ def test_policy_matches_real_routes(production_client):
     for prefix in ("/api", "/api/v1"):
         for method, path, limit in EXCEPTIONS:
             assert (method, prefix + path) in routes
-            assert request_limit(method, prefix + re.sub(r"{\w+}", "1", path)) == limit
+            concrete = prefix + re.sub(r"{\w+}", "1", path)
+            assert request_limit(method, concrete) == request_limit(method, concrete + "/") == limit
         for method, path in (*UPLOAD_LIMITS, ("POST", "/education/submissions")):
             assert (method, prefix + path) in routes
-            assert request_limit(method, prefix + re.sub(r"{\w+}", "1", path)) is None
+            concrete = prefix + re.sub(r"{\w+}", "1", path)
+            assert request_limit(method, concrete) is None
+            assert request_limit(method, concrete + "/") is None
     slicer = ("POST", "/slicer/api/files/local")
     assert slicer in routes and request_limit(*slicer) is None
+    assert request_limit(slicer[0], slicer[1] + "/") is None
 
 
 def test_exception_patterns_are_sorted_unique_and_reachable():
@@ -44,6 +48,7 @@ def test_exception_patterns_are_sorted_unique_and_reachable():
 
 def test_only_real_mounts_methods_and_single_segments_get_larger_limits():
     for method, path in [
+        ("POST", "/api/print-files/upload//"), ("POST", "/api/profiles//"),
         ("GET", "/api/print-files/upload"), ("POST", "/print-files/upload"),
         ("POST", "/api/slicer/api/files/local"), ("POST", "/api/v1/slicer/api/files/local"),
         ("POST", "/apix/education/submissions"), ("POST", "/api/models//revisions"),
