@@ -38,7 +38,7 @@ def _post_spoolman_usage(base: str, spool_id: int, grams: float):
         raise ValueError("Invalid Spoolman spool ID")
     return spoolman_request("PUT", f"/api/v1/spool/{spool_id}/use", url=base, json={"use_weight": grams}, timeout=5)
 
-def push_consumption_to_spoolman(deductions: list) -> list:
+def push_consumption_to_spoolman(deductions: list, *, base_url: str | None = None) -> list:
     """PUT usage records to the configured Spoolman instance.
 
     Ships bidirectional sync (v1.8.5): ODIN already owns the authoritative
@@ -69,7 +69,7 @@ def push_consumption_to_spoolman(deductions: list) -> list:
     """
     errors: list = []
 
-    base = get_spoolman_url().rstrip("/")
+    base = (base_url if base_url is not None else get_spoolman_url()).rstrip("/")
     if not base:
         return errors  # integration disabled; not an error
 
@@ -101,6 +101,28 @@ def push_consumption_to_spoolman(deductions: list) -> list:
             )
 
     return errors
+
+
+def push_manual_usage_to_spoolman(spoolman_spool_id: int | None, grams: float, *, url: str | None = None) -> None:
+    """Push manual spool usage to Spoolman on a daemon thread after local commit."""
+    if not spoolman_spool_id or grams <= 0:
+        return
+    base = (url if url is not None else get_spoolman_url()).rstrip("/")
+    if not base:
+        return
+    import threading
+
+    def _push() -> None:
+        try:
+            for err in push_consumption_to_spoolman(
+                [{"spoolman_spool_id": spoolman_spool_id, "grams": float(grams), "job_id": None}],
+                base_url=base,
+            ):
+                log.error("Spoolman manual usage push error: %s", err)
+        except Exception as exc:
+            log.error("Spoolman manual usage push failed: %s", type(exc).__name__)
+
+    threading.Thread(target=_push, daemon=True).start()
 
 
 # Spoolman link conflicts: shared by the inventory route and system diagnostics.

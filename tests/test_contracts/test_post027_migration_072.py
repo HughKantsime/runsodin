@@ -15,10 +15,10 @@ MIGRATION = importlib.import_module('core.schema.migrations.072_filament_record'
 def test_upgrade_retains_existing_filament_and_converges_with_fresh_database(native_engine):
     def shape(connection):
         schema = 'public' if connection.dialect.name == 'postgresql' else None
-        return [
+        return sorted(
             (c['name'], str(c['type']).upper(), c['nullable'], c['default'])
             for c in inspect(connection).get_columns('filament_library', schema=schema)
-        ]
+        )
 
     fresh_result = bootstrap_database(native_engine)
     assert MIGRATION.MIGRATION_ID in fresh_result['applied']

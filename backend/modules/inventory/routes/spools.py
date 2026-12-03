@@ -34,7 +34,10 @@ from core.base import SpoolStatus
 from modules.inventory.filament_record import resolve_spool_use, resolve_spool_weights, spool_length_fields
 from modules.inventory.stock import break_seal, low_stock_rows, read_spool_seal, spool_color_hex, spools_with_seals
 from modules.inventory.models import Spool
-from modules.inventory.services import OTHER_ORG_SPOOL, spoolman_link_conflicts, visible_spoolman_link_conflicts  # noqa: F401
+from modules.inventory.services import (  # noqa: F401
+    OTHER_ORG_SPOOL, push_manual_usage_to_spoolman, spoolman_link_conflicts, visible_spoolman_link_conflicts,
+)
+from core.spoolman_settings import get_spoolman_url
 from modules.printers.models import FilamentSlot, Printer
 from core.interfaces.filament_ownership import ensure_local_filament_management
 from ._helpers import (
@@ -523,6 +526,8 @@ def use_spool(
         raise OdinError(ErrorCode.validation_failed, str(e), status=400, retriable=False)
 
     current_remaining = spool.remaining_weight_g
+    if current_remaining is None:
+        raise OdinError(ErrorCode.resource_conflict, "This spool has no known remaining weight. Weigh it first.", status=409, retriable=False)
     new_remaining = max(0, current_remaining - grams)
     will_deplete = new_remaining <= 0
 
@@ -554,7 +559,11 @@ def use_spool(
     if will_deplete:
         spool.status = SpoolStatus.EMPTY
     log_audit(db, "use", "spool", spool_id, {"weight_used_g": grams, "remaining": spool.remaining_weight_g, **(length_meta or {})})
+    spoolman_id = spool.spoolman_spool_id
+    spoolman_url = get_spoolman_url(db) if spoolman_id else ""
     db.commit()
+    if spoolman_id and spoolman_url:
+        push_manual_usage_to_spoolman(spoolman_id, grams, url=spoolman_url)
     return {
         "success": True,
         "remaining_weight_g": spool.remaining_weight_g,

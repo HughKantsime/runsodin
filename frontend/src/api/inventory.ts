@@ -18,6 +18,103 @@ import type {
 // QR code spool scanning + full CRUD
 export interface SpoolmanLinkConflict { spoolman_spool_id: number; spools: { id: number | null; qr_code: string | null; org_id: number | null; label: string }[] }
 
+export interface SpoolmanImportFilament {
+  key: string
+  spoolman_filament_id: number | null
+  brand: string
+  name: string
+  material: string
+  color_hex: string | null
+  density_g_cm3: number | null
+  diameter_mm: number | null
+  net_weight_g: number | null
+  empty_spool_weight_g: number | null
+  nozzle_temp_min_c: number | null
+  nozzle_temp_max_c: number | null
+  bed_temp_min_c: number | null
+  bed_temp_max_c: number | null
+  article_number: string | null
+  multi_color_hexes: string[] | null
+  multi_color_direction: string | null
+}
+
+export interface SpoolmanImportNewRow {
+  spoolman_spool_id: number
+  brand: string
+  name: string
+  material: string
+  color_hex: string | null
+  initial_weight_g: number
+  remaining_weight_g: number
+  spool_weight_g: number
+  archived: boolean
+  storage_location: string | null
+  lot_number: string | null
+  price: number | null
+  notes: string | null
+  filament_action: 'existing' | 'create'
+  existing_filament_id: number | null
+  filament_label: string
+  filament_create_key: string | null
+  ignored_values: number
+}
+
+export interface SpoolmanImportLinkedRow {
+  spoolman_spool_id: number
+  odin_spool_id: number
+  odin_qr_code: string | null
+  brand: string | null
+  name: string | null
+  material: string | null
+  color_hex: string | null
+  remaining_weight_g: number | null
+}
+
+export interface SpoolmanImportSkippedRow {
+  spoolman_spool_id: number | null
+  brand: string | null
+  name: string | null
+  material: string | null
+  reason_code: string
+  reason: string
+}
+
+export interface SpoolmanImportPreview {
+  snapshot: string
+  include_archived: boolean
+  totals: {
+    new: number
+    linked: number
+    linked_elsewhere: number
+    skipped: number
+    filaments_to_create: number
+    ignored_values: number
+  }
+  new: SpoolmanImportNewRow[]
+  linked: SpoolmanImportLinkedRow[]
+  skipped: SpoolmanImportSkippedRow[]
+  filaments_to_create: SpoolmanImportFilament[]
+  ignored_values: number
+}
+
+export interface SpoolmanImportResult {
+  created_spools: number
+  created_filaments: number
+  skipped: number
+  linked: number
+  linked_elsewhere: number
+  ignored_values: number
+  spool_ids: number[]
+  filament_ids: number[]
+}
+
+export const spoolman = {
+  previewImport: (options: { include_archived?: boolean } = {}): Promise<SpoolmanImportPreview> =>
+    fetchAPI('/spoolman/import/preview', { method: 'POST', body: JSON.stringify(options) }),
+  confirmImport: (data: { snapshot: string; spool_ids?: number[]; include_archived?: boolean }): Promise<SpoolmanImportResult> =>
+    fetchAPI('/spoolman/import', { method: 'POST', body: JSON.stringify(data) }),
+}
+
 export interface ReorderRow { material: string; color: string; color_name?: string; sealed_rolls: number; sealed_g: number; open_g: number; total_g: number; threshold_g: number; reorder: boolean; shortfall_g: number }
 export interface ReceiveRolls { filament_id?: number; brand?: string; product_line?: string; material?: string; color_name?: string; color_hex?: string; quantity: number; initial_weight_g: number; spool_weight_g?: number; storage_location: string; sealed: boolean; vendor?: string; note?: string }
 export interface RfidRoll { spool_id: number; tray_uuid: string | null; color_name: string | null; filament_name: string; outcome: 'bound' | 'created' | 'identified' | 'merged'; printer_id: number | null; slot: number | null; found_at: string; possible_duplicate: boolean; possible_duplicate_spool_ids?: number[]; possible_opened_spool_ids?: number[]; bound_event_id?: number | null; org_write_allowed?: boolean; checked: boolean }

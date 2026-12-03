@@ -377,6 +377,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 
 ### 6.6 Spoolman Integration
 - `spoolman_spool_id` field for linking O.D.I.N. spools to external Spoolman instance
+- Import spools and filaments from a linked Spoolman instance with a preview step, selective import, snapshot verification, and automatic usage push-back without overwriting existing ODIN records
 - Spoolman integration: browse spools from an external Spoolman instance (read-through, not imported into O.D.I.N.); push consumption back on job completion (manual and printer-observed) via `PUT /api/v1/spool/{id}/use`
 - **Auto-deduction** — filament consumption auto-deducted from the assigned spool on print completion; consumption_json stored in the archive; pushed back to Spoolman when the spool is linked (failures are logged; manual-completion failures are appended to job notes, while printer-observed delivery outcomes are retained in the filament-delivery outbox)
 - **Filament usage tracking** — Bambu: AMS remain % delta × initial_weight_g; Moonraker: print_stats.filament_used (mm→g). A measured total is deducted from the spool only for single-spool prints; multi-filament prints deduct each assigned spool's sliced per-slot estimate, and a single measured total is never split across spools.

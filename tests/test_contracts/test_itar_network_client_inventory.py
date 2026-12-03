@@ -273,8 +273,6 @@ LOCAL_FILES = {
         "loopback: the demo broker on 127.0.0.1 (its only callers, demo.py and live_shadow.py, pass that broker; "
         "paho, as demo.py)",
     "modules/inventory/routes/drying_logs.py": "no connection: httpx is imported and not used",
-    "modules/inventory/routes/spoolman.py":
-        "no connection of its own: httpx is imported and not used; Spoolman goes through core.spoolman_client",
     "modules/printers/routes_ams.py":
         "no connection of its own: httpx is imported and not used; printers go through the adapters",
     "modules/printers/routes_bambu.py": "no connection: httpx is imported and not used",
