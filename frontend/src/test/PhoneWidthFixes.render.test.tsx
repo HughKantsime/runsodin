@@ -71,9 +71,11 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     try {
       await page.route('**/*', route => route.abort())
       await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style><main class="p-4">${view.container.innerHTML}</main>`)
-      await page.getByLabel('Location', { exact: true }).selectOption({ label: location })
+      // A select inside its label takes the chosen option into its accessible name, so find it by the label's own text.
+      const filter = (name: string) => page.locator('label', { hasText: new RegExp('^' + name) }).locator('select')
+      await filter('Location').selectOption({ label: location })
       for (const name of ['Material', 'Brand', 'Location']) {
-        const box = await page.getByRole('combobox', { name, exact: true }).boundingBox()
+        const box = await filter(name).boundingBox()
         expect(box).toBeTruthy()
         expect(box!.x).toBeGreaterThanOrEqual(0)
         expect(box!.x + box!.width).toBeLessThanOrEqual(390)
