@@ -13,6 +13,7 @@ import logging
 from modules.jobs.education_guard import assert_generic_job_mutation_allowed, assert_generic_model_reference_allowed
 from core.order_production import prepare_job_write, reconcile_job_write
 from core.db import get_db
+from core.ws_hub import push_event
 from core.dependencies import get_current_user, log_audit
 from core.errors import ErrorCode, OdinError
 from core.middleware.dry_run import dry_run_preview, is_dry_run
@@ -39,14 +40,13 @@ from modules.jobs.schemas import (
     JobCreate, JobUpdate, JobResponse, JobDetailResponse, JobSummary,
 )
 
-log = logging.getLogger("odin.api")
-logger = log
+logger = log = logging.getLogger("odin.api")
 
 router = APIRouter(prefix="/jobs", tags=["Jobs"])
 
 from modules.jobs.queue_creation import _stage_prospective_queue_job, _stage_prospective_queue_values, _stage_queue_entries, _deliver_queue_entries, JobBatchRequest, JobReorderRequest
 
-from modules.jobs.not_before import apply_due_hold, preview_start
+from modules.jobs.not_before import adjust_scheduled_start, apply_due_hold, preview_start
 from modules.jobs.pinning import _pin_checked_changes, _target_columns, _target_printer_id, require_active_pin_printer  # noqa: E402,F401  (validated pin helpers)
 
 
@@ -598,17 +598,18 @@ async def update_job(job_id: int, updates: JobUpdate, request: Request, current_
     assert_generic_model_reference_allowed(db, updates.model_id)
     from fastapi.concurrency import run_in_threadpool
     changes = await run_in_threadpool(checked_changes, db, current_user, job, _pin_checked_changes(db, current_user, job, updates))
-    previous_mapping = job.ams_mapping
+    previous_mapping, previous_start = job.ams_mapping, job.not_before
     for field, value in changes.items():
         setattr(job, field, value)
-
     apply_due_hold(db, job, updates.hold_start_until_due)
-
+    moved = adjust_scheduled_start(db, job, previous_start)
     if "ams_mapping" in changes:
         log_audit(db, 'job.ams_mapping_changed', 'job', job.id, mapping_audit_details(job, previous_mapping))
     reconcile_job_write(db, production_orders)
     db.commit()
     db.refresh(job)
+    if moved:
+        push_event("job_schedule_changed", {"job_id": job.id}, audience={"org_id": job.charged_to_org_id})
     return job
 
 

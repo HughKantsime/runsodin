@@ -89,6 +89,20 @@ class SchedulerConfig:
     attended_timezone: str = "UTC"  # Farm time zone for weekly attended-hours windows
     
     @classmethod
+    def from_saved_settings(cls, db):
+        from core.scheduler_settings import get_blackout, get_blackout_timezone
+        from core.attended_hours import get_attended_hours
+        from core.farm_time import farm_zone_source
+        start, end = get_blackout(db)
+        return cls.from_time_strings(
+            blackout_start=start,
+            blackout_end=end,
+            blackout_timezone=get_blackout_timezone(db),
+            attended_hours=get_attended_hours(db),
+            attended_timezone=farm_zone_source(db)[0],
+        )
+
+    @classmethod
     def from_time_strings(cls, blackout_start: str = "22:30", blackout_end: str = "05:30", **kwargs):
         """Create config from HH:MM time strings."""
         start_h, start_m = map(int, blackout_start.split(":"))
@@ -664,17 +678,4 @@ class Scheduler(SchedulerPlanning):
 
 def run_scheduler(db: Session, config: Optional[SchedulerConfig] = None) -> SchedulerResult:
     """Run the scheduler; without an explicit config it uses the saved blackout and attended hours."""
-    if config is None:
-        from core.scheduler_settings import get_blackout, get_blackout_timezone
-        from core.attended_hours import get_attended_hours
-        from core.farm_time import farm_zone_source
-        start, end = get_blackout(db)
-        config = SchedulerConfig.from_time_strings(
-            blackout_start=start,
-            blackout_end=end,
-            blackout_timezone=get_blackout_timezone(db),
-            attended_hours=get_attended_hours(db),
-            attended_timezone=farm_zone_source(db)[0],
-        )
-    scheduler = Scheduler(config)
-    return scheduler.run(db)
+    return Scheduler(config or SchedulerConfig.from_saved_settings(db)).run(db)

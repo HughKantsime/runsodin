@@ -1,4 +1,5 @@
 """Job start times through the real API, planner, and simulated dispatch boundary."""
+import json
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -129,6 +130,34 @@ def test_idle_retry_respects_start(dispatch_case, monkeypatch, delta):
     assert calls == [True] and not marked()
 
 
+@pytest.mark.parametrize("gate", ["hold", "not_before"])
+def test_auto_dispatch_skips_blocked_head_then_starts_it(dispatch_case, now, monkeypatch, gate):
+    from modules.printers import dispatch
+
+    engine, _ = dispatch_case
+    later = now + timedelta(minutes=30)
+    monkeypatch.setenv("AUTO_DISPATCH", "true")
+    monkeypatch.setattr(dispatch, "_dispatch_moonraker", lambda *args: (True, "Accepted"))
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE jobs SET status='scheduled', priority=id-52 WHERE id IN (53,54)"))
+        conn.execute(text("UPDATE jobs SET hold=:held, not_before=:start WHERE id=53"),
+                     {"held": gate == "hold", "start": later if gate == "not_before" else None})
+        snapshot = text("SELECT * FROM jobs WHERE id=53")
+        before = conn.execute(snapshot).one()
+
+    dispatch.attempt_dispatch(59)
+    with engine.begin() as conn:
+        assert conn.execute(text("SELECT status FROM jobs WHERE id=54")).scalar_one() == "printing"
+        assert conn.execute(snapshot).one() == before
+        conn.execute(text("UPDATE jobs SET status='completed' WHERE id=54"))
+        conn.execute(text("DELETE FROM printer_dispatch_claims WHERE job_id=54"))
+        conn.execute(text("UPDATE jobs SET hold=FALSE WHERE id=53"))
+    monkeypatch.setattr(not_before, "now_utc", lambda: later)
+    dispatch.attempt_dispatch(59)
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT status FROM jobs WHERE id=53")).scalar_one() == "printing"
+
+
 def test_refused_dispatch_with_a_future_job_is_not_retried(dispatch_case, now, monkeypatch):
     from modules.printers import dispatch, quiet_dispatch
 
@@ -150,6 +179,124 @@ def test_refused_dispatch_with_a_future_job_is_not_retried(dispatch_case, now, m
     quiet_dispatch.retry_quiet_dispatches()
     assert attempts == [(59, 54)]
     assert marker is None
+
+
+@pytest.mark.parametrize("reason", ["Printer is busy", "Insufficient filament"])
+def test_auto_dispatch_keeps_head_on_transient_refusal(dispatch_case, monkeypatch, reason):
+    from modules.printers import dispatch
+
+    engine, _ = dispatch_case
+    monkeypatch.setenv("AUTO_DISPATCH", "true")
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE jobs SET status='scheduled', priority=id-52 WHERE id IN (53,54)"))
+    attempts = []
+    def refuse(pid, jid):
+        attempts.append(jid)
+        return False, reason
+    monkeypatch.setattr(dispatch, "dispatch_job", refuse)
+    dispatch.attempt_dispatch(59)
+    dispatch.attempt_dispatch(59)
+    assert attempts == [53, 53]
+
+
+@pytest.fixture
+def booked_jobs(wire_client, now, monkeypatch):
+    from core.scheduler_settings import disable_blackout
+
+    client, _, db = wire_client
+    monkeypatch.delenv("AUTO_DISPATCH", raising=False)
+    disable_blackout(db)
+    set_farm_timezone(db, "UTC")
+    # An ad hoc job followed by a fixed booking on the same printer.
+    for jid, hour in [(201, 12), (202, 15)]:
+        db.execute(text("UPDATE jobs SET status='scheduled', printer_id=9, duration_hours=1, "
+                        "scheduled_start=:start, scheduled_end=:end, not_before=:start WHERE id=:id"),
+                   {"id": jid, "start": now.replace(hour=hour), "end": now.replace(hour=hour+1)})
+    db.commit()
+    return client, db
+
+
+@pytest.mark.parametrize("attended, earliest, expected", [
+    (False, "2026-12-01T12:01:00", "2026-12-01T12:15:00"),
+    (True, "2026-12-01T13:01:00", "2026-12-01T16:30:00"),
+    (False, "2026-12-09T12:00:00", None),
+])
+def test_later_start_refits_only_the_edited_booking(booked_jobs, now, attended, earliest, expected):
+    from core.attended_hours import set_attended_hours
+
+    client, db = booked_jobs
+    if attended:
+        # At 13:15 nobody is present. At 14:00 there is room to print,
+        # but no time to clear the bed before the fixed 15:00 booking.
+        set_attended_hours(db, {"enabled": True, "weekly": {"tue": [["14:00", "18:00"]]},
+                                "bed_clear_minutes": 5}, now=now)
+        db.execute(text("UPDATE printers SET bed_clear_minutes=30 WHERE id=9"))
+        db.commit()
+    other = text("SELECT * FROM jobs WHERE id=202")
+    before = db.execute(other).one()
+    db.execute(text("UPDATE jobs SET not_before=NULL WHERE id=201"))
+    db.commit()
+    response = client.patch("/jobs/201", json={"not_before": earliest})
+    assert response.status_code == 200, response.text
+    job = response.json()
+    assert job["not_before"] == earliest
+    assert job["status"] == ("scheduled" if expected else "pending")
+    assert job["printer_id"] == (9 if expected else None)
+    assert job["scheduled_start"] == expected
+    end = (datetime.fromisoformat(expected) + timedelta(hours=1)).isoformat() if expected else None
+    assert job["scheduled_end"] == end
+    timeline = client.get("/timeline", params={"start_date": now.isoformat(), "days": 1})
+    assert timeline.status_code == 200, timeline.text
+    slots = {s["job_id"]: s for s in timeline.json()["slots"]}
+    if expected:
+        assert (slots[201]["start"], slots[201]["end"]) == (expected, end)
+    else:
+        assert 201 not in slots
+    assert db.execute(other).one() == before
+    event = db.execute(text("SELECT data FROM ws_events WHERE event_type='job_schedule_changed'")).scalar_one()
+    assert json.loads(event) == {"type": "job_schedule_changed", "data": {"job_id": 201}, "_audience": {"org_id": 1}}
+
+
+def test_clear_time_starts_at_the_exact_end_of_an_existing_booking(booked_jobs, now):
+    from core.attended_hours import set_attended_hours
+
+    client, db = booked_jobs
+    set_attended_hours(db, {"enabled": True, "weekly": {"tue": [["12:00", "18:00"]]},
+                            "bed_clear_minutes": 5}, now=now)
+    db.execute(text("UPDATE jobs SET scheduled_start=:start, scheduled_end=:end WHERE id=202"),
+               {"start": now.replace(hour=15, minute=7), "end": now.replace(hour=16, minute=7)})
+    db.commit()
+    response = client.patch("/jobs/201", json={"not_before": "2026-12-01T15:15:00"})
+    assert response.status_code == 200, response.text
+    assert response.json()["scheduled_start"] == "2026-12-01T16:15:00"
+
+
+def test_full_printer_returns_job_to_queue_with_its_pin(booked_jobs, now):
+    client, db = booked_jobs
+    db.execute(text("UPDATE jobs SET target_type='specific', target_filter='9' WHERE id=201"))
+    db.execute(text("UPDATE jobs SET duration_hours=192, scheduled_end=:end WHERE id=202"),
+               {"end": now + timedelta(days=8, hours=3)})
+    db.commit()
+    response = client.patch("/jobs/201", json={"due_date": "2026-12-01T17:05:00", "hold_start_until_due": True})
+    assert response.status_code == 200, response.text
+    job = response.json()
+    assert job["not_before"] == "2026-12-01T16:00:00"
+    assert (job["status"], job["printer_id"], job["pinned_printer_id"]) == ("pending", None, 9)
+    assert job["scheduled_start"] is None and job["scheduled_end"] is None
+
+
+@pytest.mark.parametrize("earliest", [None, "2026-12-01T11:00:00", "2026-12-01T13:00:00"])
+def test_earlier_or_cleared_start_keeps_booking(booked_jobs, earliest):
+    client, db = booked_jobs
+    # Include an old booking left behind by a later start set before this fix.
+    db.execute(text("UPDATE jobs SET not_before='2026-12-01 14:00:00' WHERE id=201"))
+    db.commit()
+    response = client.patch("/jobs/201", json={"not_before": earliest})
+    assert response.status_code == 200, response.text
+    job = response.json()
+    assert (job["not_before"], job["printer_id"], job["scheduled_start"], job["scheduled_end"]) == (
+        earliest, 9, "2026-12-01T12:00:00", "2026-12-01T13:00:00")
+    assert db.execute(text("SELECT count(*) FROM ws_events WHERE event_type='job_schedule_changed'")).scalar_one() == 0
 
 
 def test_deferred_and_due_lookups_accept_the_same_stored_path(dispatch_case, now, tmp_path):

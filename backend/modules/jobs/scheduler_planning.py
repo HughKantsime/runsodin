@@ -144,76 +144,7 @@ class SchedulerPlanning:
         from modules.jobs.scheduler_materials import MaterialPlan
         material_plan = MaterialPlan.load(db, printer_states)
 
-        # Track slot usage: {(printer_id, slot_index): job_id or "SETUP"}
-        usage_map: Dict[Tuple[int, int], str] = {}
-        
-        if attended_mask is not None:
-            from modules.printers.services import uncleared_printers
-            manual = [p for p in printers if needs_person_between_jobs(p)]
-            for pid in uncleared_printers(db, manual):
-                ready = self._printer_ready_slot(planning_now, start_date, total_slots, printer_states[pid].printer.bed_clear_minutes)
-                for slot in range(min(ready, total_slots)):
-                    usage_map[(pid, slot)] = "CLEAR"
-
-        # Load locked jobs first (Completed, Printing, AND Scheduled)
-        # This prevents double-booking!
-        locked_jobs = db.query(Job).filter(
-            Job.status.in_([JobStatus.COMPLETED, JobStatus.PRINTING, JobStatus.SCHEDULED]),
-            Job.printer_id.isnot(None),
-            Job.scheduled_start.isnot(None)
-        ).all()
-        
-        for job in locked_jobs:
-            if job.printer_id not in printer_states:
-                continue
-                
-            state = printer_states[job.printer_id]
-            start_slot = self._time_to_slot(job.scheduled_start, start_date)
-            if job.effective_duration is None:
-                if job.status == JobStatus.COMPLETED:
-                    # Completed history cannot occupy future capacity solely
-                    # because its original production count is unknown.
-                    continue
-                # A scheduled/printing job of unknown duration cannot free any
-                # projected capacity safely. Keep this printer unavailable.
-                for slot in range(total_slots):
-                    usage_map[(job.printer_id, slot)] = str(job.id)
-                result.errors.append(f'Printer {job.printer_id} has job {job.id} with unknown quantity; capacity cannot be established')
-                continue
-            duration_slots = max(1, int(job.effective_duration * (60 / self.slot_minutes)))
-            end_slot = start_slot + duration_slots
-            
-            # Mark slots as used
-            for s in range(max(0, start_slot), min(total_slots, end_slot)):
-                usage_map[(job.printer_id, s)] = str(job.id)
-            
-            # Update printer state
-            if job.colors_list:
-                state.colors = [c.lower() for c in job.colors_list]
-            state.job_count += 1
-            state.last_item = job.item_name
-            state.last_end_slot = max(state.last_end_slot, end_slot)
-
-            if (
-                attended_enabled
-                and job.status in (JobStatus.PRINTING, JobStatus.SCHEDULED)
-                and needs_person_between_jobs(state.printer)
-            ):
-                computed_end = self._slot_to_time(end_slot, start_date)
-                if computed_end.tzinfo is None:
-                    computed_end = computed_end.replace(tzinfo=timezone.utc)
-                exact_end = job.scheduled_end
-                if exact_end is not None:
-                    if exact_end.tzinfo is None:
-                        exact_end = exact_end.replace(tzinfo=timezone.utc)
-                    effective_end = max(computed_end, exact_end)
-                else:
-                    effective_end = computed_end
-                if effective_end > (start_date.replace(tzinfo=timezone.utc) if start_date.tzinfo is None else start_date):
-                    ready_slot = self._printer_ready_slot(effective_end, start_date, total_slots, state.printer.bed_clear_minutes)
-                    for s in range(max(0, end_slot), min(total_slots, ready_slot)):
-                        usage_map.setdefault((job.printer_id, s), "CLEAR")
-                    state.last_end_slot = max(state.last_end_slot, ready_slot)
+        usage_map = self._booked_capacity(db, printer_states, planning_now, start_date, total_slots, result.errors)
 
         # Get pending jobs to schedule
         pending_jobs = db.query(Job).filter(
@@ -483,3 +414,99 @@ class SchedulerPlanning:
         return self._finish_run(db, result, len(pending_jobs), skipped,
                                 before_commit=license_recheck if result.assignments and license_lock.enabled() else None)
 
+    def find_replacement_slot(self, db, job, now):
+        """Search the assigned printer without releasing or rewriting any other booking."""
+        from core.printer_maintenance import hold_reason
+        from modules.jobs.scheduler import PrinterState
+
+        printer = db.query(Printer).filter_by(id=job.printer_id, is_active=True).with_for_update().first()
+        if printer is None or hold_reason(db, printer.id):
+            return None
+        states = {printer.id: PrinterState(printer)}
+        start = self._round_up_to_next_slot(now)
+        if start < now:
+            start = self._slot_to_time(1, start)
+        total = self.config.horizon_days * 24 * (60 // self.slot_minutes)
+        occupied = self._booked_capacity(db, states, now, start, total, [], exclude_job=job.id)
+        return self._find_best_fit(job, states, occupied, start, total)
+
+    def _booked_capacity(self, db, printer_states, planning_now, start_date, total_slots, errors, *, exclude_job=None):
+        from modules.jobs.scheduler import needs_person_between_jobs
+        attended_enabled = self._attended_enabled()
+        # Track slot usage: {(printer_id, slot_index): job_id or "SETUP"}
+        usage_map: Dict[Tuple[int, int], str] = {}
+
+        if attended_enabled:
+            from modules.printers.services import uncleared_printers
+            manual = [state.printer for state in printer_states.values() if needs_person_between_jobs(state.printer)]
+            for pid in uncleared_printers(db, manual):
+                ready = self._printer_ready_slot(planning_now, start_date, total_slots, printer_states[pid].printer.bed_clear_minutes)
+                for slot in range(min(ready, total_slots)):
+                    usage_map[(pid, slot)] = "CLEAR"
+
+        # Load locked jobs first (Completed, Printing, AND Scheduled)
+        # This prevents double-booking!
+        locked_jobs = db.query(Job).filter(
+            Job.status.in_([JobStatus.COMPLETED, JobStatus.PRINTING, JobStatus.SCHEDULED]),
+            Job.printer_id.isnot(None),
+            Job.scheduled_start.isnot(None)
+        )
+        if exclude_job is not None:
+            locked_jobs = locked_jobs.filter(Job.id != exclude_job, Job.printer_id.in_(printer_states))
+
+        for job in locked_jobs:
+            if job.printer_id not in printer_states:
+                continue
+            state = printer_states[job.printer_id]
+            start_slot = self._time_to_slot(job.scheduled_start, start_date)
+            if job.effective_duration is None:
+                if job.status == JobStatus.COMPLETED:
+                    # Completed history cannot occupy future capacity solely
+                    # because its original production count is unknown.
+                    continue
+                # A scheduled/printing job of unknown duration cannot free any
+                # projected capacity safely. Keep this printer unavailable.
+                for slot in range(total_slots):
+                    usage_map[(job.printer_id, slot)] = str(job.id)
+                errors.append(f'Printer {job.printer_id} has job {job.id} with unknown quantity; capacity cannot be established')
+                continue
+            duration_slots = max(1, int(job.effective_duration * (60 / self.slot_minutes)))
+            end_slot = start_slot + duration_slots
+            occupied_until = end_slot
+            if exclude_job is not None and job.scheduled_end is not None:
+                # A manually booked slot can end between grid lines or exceed its estimate.
+                occupied_until = max(end_slot, self._time_to_slot_ceil(job.scheduled_end, start_date))
+
+            # Mark slots as used
+            for s in range(max(0, start_slot), min(total_slots, occupied_until)):
+                usage_map[(job.printer_id, s)] = str(job.id)
+
+            # Update printer state
+            if job.colors_list:
+                state.colors = [c.lower() for c in job.colors_list]
+            state.job_count += 1
+            state.last_item = job.item_name
+            state.last_end_slot = max(state.last_end_slot, end_slot)
+
+            if (
+                attended_enabled
+                and job.status in (JobStatus.PRINTING, JobStatus.SCHEDULED)
+                and needs_person_between_jobs(state.printer)
+            ):
+                computed_end = self._slot_to_time(end_slot, start_date)
+                if computed_end.tzinfo is None:
+                    computed_end = computed_end.replace(tzinfo=timezone.utc)
+                exact_end = job.scheduled_end
+                if exact_end is not None:
+                    if exact_end.tzinfo is None:
+                        exact_end = exact_end.replace(tzinfo=timezone.utc)
+                    effective_end = max(computed_end, exact_end)
+                else:
+                    effective_end = computed_end
+                horizon_start = start_date.replace(tzinfo=timezone.utc) if start_date.tzinfo is None else start_date
+                if exclude_job is not None or effective_end > horizon_start:
+                    ready_slot = self._printer_ready_slot(effective_end, start_date, total_slots, state.printer.bed_clear_minutes)
+                    for s in range(max(0, end_slot), min(total_slots, ready_slot)):
+                        usage_map.setdefault((job.printer_id, s), "CLEAR")
+                    state.last_end_slot = max(state.last_end_slot, ready_slot)
+        return usage_map

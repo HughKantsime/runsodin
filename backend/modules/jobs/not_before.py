@@ -64,6 +64,32 @@ def apply_due_hold(db, job, enabled):
         job.not_before = start_for_due(db, job)
 
 
+def adjust_scheduled_start(db, job, previous):
+    """Refit only a scheduled job whose earliest start has moved past its booking."""
+    from core.base import JobStatus
+
+    if (job.status != JobStatus.SCHEDULED or job.scheduled_start is None
+            or not blocks(job.not_before, job.scheduled_start)
+            or (previous is not None and not blocks(job.not_before, previous))):
+        return False
+
+    from modules.jobs.scheduler import Scheduler, SchedulerConfig
+    planner = Scheduler(SchedulerConfig.from_saved_settings(db))
+    fit = planner.find_replacement_slot(db, job, now_utc())
+    if fit:
+        job.scheduled_start = fit["start_time"]
+        job.scheduled_end = fit["end_time"]
+    else:
+        from modules.jobs.state_machine import transition_job
+        db.flush()
+        if not transition_job(db, job.id, JobStatus.PENDING, "scheduler", from_states=(JobStatus.SCHEDULED,),
+                              extra_fields={"printer_id": None, "scheduled_start": None,
+                                            "scheduled_end": None, "match_score": None}):
+            raise HTTPException(409, "The job changed. Reload it and try again.")
+        db.expire(job)
+    return True
+
+
 def start_for_due(db, job):
     from core.attended_hours import bed_clear_minutes_for, get_attended_hours
     from modules.jobs.pinning import job_pin

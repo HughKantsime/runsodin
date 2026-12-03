@@ -200,8 +200,9 @@ def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, defe
                 JOIN print_files pf ON {SELECTED_PRINT_FILE_JOIN_SQL}
                 WHERE j.printer_id = :pid
                   AND j.status = 'scheduled'
+                  AND j.hold IS NOT TRUE
                   AND ((NOT :deferred AND (j.not_before IS NULL OR j.not_before <= :now))
-                       OR (:deferred AND j.not_before > :now AND j.hold IS NOT TRUE
+                       OR (:deferred AND j.not_before > :now
                            AND EXISTS (SELECT 1 FROM printers p WHERE p.id=j.printer_id AND p.is_active IS TRUE)
                            AND NOT EXISTS (SELECT 1 FROM printer_dispatch_claims c WHERE c.printer_id=j.printer_id)
                            AND NOT EXISTS (SELECT 1 FROM jobs busy WHERE busy.printer_id=j.printer_id
