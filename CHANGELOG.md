@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- When a print finishes, ODIN asks how it came out. Mark it Good with one click or Reject it with a reason; a rejected print no longer counts toward its order, and you can change the answer until the order ships or the job is printed again.
 - Connect your slicer from Account to send sliced files to your library, print queue, or teacher for review.
 - Set an earliest start time for a job, or choose a finish time and let ODIN calculate when to start.
 - Set a bed-clear time for each printer or use the farm default.

@@ -13,6 +13,8 @@ export interface Archive {
   accounting_settled?: { by: string | null; at: string } | null;
   consumption?: { spool_id: number | null; grams_used: number | null; slot_number?: number; reason?: string; remaining_unknown?: boolean; deducted_now_g?: number }[];
   print_job_id?: number;
+  outcome_answer?: import('./job').OutcomeAnswer | null;
+  outcome_answer_allowed?: boolean;
   failure_correction_allowed?: boolean;
   failure_correction?: import('./job').FailureCorrection | null;
   display_name?: string | null;

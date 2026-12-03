@@ -62,6 +62,24 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
 
+  it('shows the recorded print outcome without answer controls at phone width', async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      const phone = await page.evaluate(() => matchMedia('(max-width: 639px)').matches)
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: phone && query === '(max-width: 639px)' }))
+      mount(<PrintFailureControl printId={1} status="completed" outcomeAllowed endedAt={correction.at}
+        outcomeAnswer={{ answer: 'good', by: 'Operator', at: correction.at }} />)
+      await page.setContent(`<!doctype html><head><style>${css}</style></head><body>${document.body.innerHTML}</body>`)
+      expect(await page.getByText(/Marked good by Operator/).isVisible()).toBe(true)
+      expect(await page.getByRole('button').count()).toBe(0)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    } finally {
+      vi.unstubAllGlobals()
+      await page.close()
+    }
+  })
+
   it.each(['classic', 'foundry'])('%s: job timing and printer bed-clear fields fit at 390px', async family => {
     const client = new QueryClient()
     client.setQueryData(['config'], { farm_timezone_effective: { zone: 'America/New_York' } })

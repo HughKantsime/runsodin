@@ -35,12 +35,13 @@ it('updates list and detail attention with the state and falls back for older fr
  vi.stubGlobal('WebSocket', Socket)
  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ token: 'synthetic-local-token' }) })))
  const client = new QueryClient()
- const printer = { id: 199, gcode_state: 'FAILED', state_needs_attention: true }
+ const printer = { id: 199, gcode_state: 'FAILED', state_needs_attention: true, last_print_outcome: { print_id: 902 } }
  client.setQueryData(['printers'], [printer])
  client.setQueryData(['printer', 199], printer)
  const wrapper = ({ children }: any) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
  renderHook(() => useWebSocket(), { wrapper })
  await waitFor(() => expect(socket?.onmessage).toBeTypeOf('function'))
+ let nextPrintStarted = false
  for (const [patch, expected] of [
    [{ state: 'FAILED', state_needs_attention: false, display_state: 'ready' }, false], [{ bed_temp: 30 }, false],
    [{ state: 'FAILED' }, undefined], [{ state: 'FAILED', state_needs_attention: true }, true],
@@ -50,7 +51,9 @@ it('updates list and detail attention with the state and falls back for older fr
    act(() => socket.onmessage({ data: JSON.stringify({ type: 'printer_telemetry', data: { printer_id: 199, ...patch } }) }))
    const listed = (client.getQueryData(['printers']) as any)[0]
    const detail = client.getQueryData(['printer', 199]) as any
+   if ('state' in patch && patch.state === 'RUNNING') nextPrintStarted = true
    for (const cached of [listed, detail]) {
+     expect(cached.last_print_outcome).toEqual(nextPrintStarted ? null : printer.last_print_outcome)
      const display = 'display_state' in patch || 'bed_temp' in patch ? 'ready' : undefined
      expect(cached.display_state).toBe(display)
      expect(cached.state_needs_attention).toBe(expected)

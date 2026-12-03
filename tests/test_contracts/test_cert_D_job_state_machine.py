@@ -671,3 +671,9 @@ def test_job_events_education_physical_end_archives_directly(admitted_monitor, m
     assert monitor_db.execute(text("SELECT status FROM jobs WHERE id=:j"), {"j": uploaded["job_id"]}).scalar_one() == "cancelled"
     assert monitor_db.execute(text("SELECT status FROM print_archives WHERE print_job_id=:p"),
                               {"p": print_job_id}).scalar_one() == end
+
+
+def test_completed_print_inspection_is_reversible():
+    from modules.jobs.state_machine import TRANSITIONS
+    assert TRANSITIONS['outcome_correction'] == {
+        'failed': {'completed', 'cancelled'}, 'completed': {'failed'}, 'cancelled': {'failed'}}

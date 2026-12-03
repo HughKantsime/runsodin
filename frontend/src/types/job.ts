@@ -200,9 +200,13 @@ export interface TimelineResponse {
 
 // ---- Print Jobs (MQTT tracked) ----
 
+export type OutcomeAnswer = { answer: 'good' | 'reject'; by: string; at: string }
+
 export interface PrintJob {
   remaining_minutes?: number | null;
   scheduled_job_id?: number | null;
+  outcome_answer?: OutcomeAnswer | null;
+  outcome_answer_allowed?: boolean;
   failure_correction_allowed?: boolean;
   failure_correction?: FailureCorrection | null;
   awaiting_confirmation?: boolean;

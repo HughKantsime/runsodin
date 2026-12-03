@@ -25,9 +25,18 @@ class MarkPrintFailed(BaseModel):
         return value.strip()
 
 
-def _apply(db, print_id, user, body=None):
+class ReviewPrint(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    answer: Literal['good', 'none']
+
+
+class RejectPrint(MarkPrintFailed):
+    answer: Literal['reject']
+
+
+def _apply(db, print_id, user, body=None, *, outcome=False):
     try:
-        result = change(db, print_id, user, body)
+        result = change(db, print_id, user, body, outcome=outcome)
         db.commit()
         return result
     except OperationalError:
@@ -58,3 +67,10 @@ def undo_print_failure(print_id: int, db: Session = Depends(get_db),
     warnings. The original, corrected and undo details remain in the audit log.
     """
     return _apply(db, print_id, user)
+
+
+@router.post('/print-jobs/{print_id}/outcome')
+def answer_print(print_id: int, body: ReviewPrint | RejectPrint, db: Session = Depends(get_db),
+                 user: dict = Depends(require_action('jobs.edit', scope='write:jobs'))):
+    """Record how a completed print came out, change the answer, or clear it."""
+    return _apply(db, print_id, user, body, outcome=True)

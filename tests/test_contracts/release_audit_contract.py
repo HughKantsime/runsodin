@@ -27,12 +27,7 @@ PROTOCOLS = {
     ('modules/printers/moonraker_controls.py', '_finish'): {
         'modules/printers/moonraker_controls.py': ('_finish', {'_begin', 'observe_control'}),
     },
-    ('modules/jobs/print_failure.py', 'change'): {
-        'modules/jobs/routes/print_failure.py': ('change', {'_apply'}),
-    },
-    # _undo returns through change with the same session; the closed forwarding
-    # edge is checked below before checking _apply's transaction boundary.
-    ('modules/jobs/print_failure.py', '_undo'): {
+    ('modules/jobs/print_failure.py', '_audit'): {
         'modules/jobs/routes/print_failure.py': ('change', {'_apply'}),
     },
     (ORG + 'education_term_retention.py', 'audit'): {
@@ -99,16 +94,29 @@ def caller_owned_audit_is_atomic(key, sources):
                 or not forwards[0].args or ast.unparse(forwards[0].args[0]) != 'db'
                 or _calls(revoke, 'db.commit') or _calls(revoke, 'db.rollback')):
             return False
-    if key == ('modules/jobs/print_failure.py', '_undo'):
+    if key == ('modules/jobs/print_failure.py', '_audit'):
         tree = ast.parse(sources[key[0]])
-        change = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'change')
-        parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
-        calls = _calls(tree, '_undo')
-        if (len(calls) != 1 or calls[0] not in list(ast.walk(change))
-                or not isinstance(parents[calls[0]], ast.Return)
-                or not calls[0].args or ast.unparse(calls[0].args[0]) != 'db'
-                or _calls(change, 'db.commit') or _calls(change, 'db.rollback')):
-            return False
+        # Every correction and answer path must stage on the session _apply commits.
+        edges = {
+            '_audit': {'_reject', '_undo', '_change_answer'},
+            '_undo': {'change', '_change_answer'},
+            '_reject': {'change', '_change_answer'},
+            '_change_answer': {'change'},
+        }
+        for callee, expected in edges.items():
+            calls = _calls(tree, callee)
+            owners = set()
+            for fn in tree.body:
+                if not isinstance(fn, ast.FunctionDef) or not _calls(fn, callee):
+                    continue
+                owners.add(fn.name)
+                if any(call.func.attr in {'commit', 'rollback'} for call in ast.walk(fn)
+                       if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)):
+                    return False
+            if owners != expected or not all(call.args and ast.unparse(call.args[0]) == 'db' for call in calls):
+                return False
+            if len(calls) != sum(len(_calls(fn, callee)) for fn in tree.body if isinstance(fn, ast.FunctionDef)):
+                return False
     helper = next(n for n in ast.parse(sources[key[0]]).body
                   if isinstance(n, ast.FunctionDef) and n.name == key[1])
     if any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)

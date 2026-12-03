@@ -49,7 +49,8 @@ TRANSITIONS: dict[str, dict[str, frozenset[str]]] = {
         SCHEDULED: frozenset({PENDING, SCHEDULED}),
     },
     "outcome_correction": {
-        FAILED: frozenset({CANCELLED}),
+        FAILED: frozenset({CANCELLED, COMPLETED}),
+        COMPLETED: frozenset({FAILED}),
         CANCELLED: frozenset({FAILED}),
     },
     "outside_binding": {

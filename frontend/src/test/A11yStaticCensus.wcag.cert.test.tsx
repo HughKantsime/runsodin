@@ -135,6 +135,7 @@ it('F12-12.7-04 census: dialog-role modal surfaces include the current shared an
   // Marking a cancelled print as failed adds one shared, named Modal.
   // 2.3.0 disclosures use the shared named, focus-trapped, Escape-dismissable Modal.
   const disclosures = [
+    'components/jobs/PrintOutcomePrompt.tsx', // Reject a completed print
     'components/jobs/JobNoStart.tsx', // Confirm a start attempt did not begin
     'components/ui/ExpandableNote.tsx', // Full note
     'components/foundry/PrinterCard.tsx', // Filaments
@@ -159,7 +160,7 @@ it('F12-12.7-04 census: dialog-role modal surfaces include the current shared an
   expect(summary.custom_dialog_role_elements).toHaveLength(24)
   const dialogOnly = summary.custom_dialog_role_elements.filter(d => d.endsWith(' dialog')).length
   expect(dialogOnly).toBe(22)
-  expect(summary.shared_modal_call_sites - summary.shared_modal_alertdialog_call_sites + dialogOnly).toBe(70)
+  expect(summary.shared_modal_call_sites - summary.shared_modal_alertdialog_call_sites + dialogOnly).toBe(71)
   expect(summary.shared_modal_call_sites - summary.shared_modal_alertdialog_call_sites + dialogOnly).not.toBe(17)
 })
 

@@ -7,8 +7,21 @@ import type { Printer } from '../../types'
 import { parseServerDate } from '../../utils/shared'
 import Button from '../ui/Button'
 import Modal from '../ui/Modal'
+import PrintOutcomePrompt from '../jobs/PrintOutcomePrompt'
 
-export default function PlateCleared({ printer }: { printer: Pick<Printer, 'id' | 'name' | 'nickname' | 'plate_clear' | 'plate_clear_confirmed_at'> }) {
+type Props = { printer: Pick<Printer, 'id' | 'name' | 'nickname' | 'plate_clear' | 'plate_clear_confirmed_at' | 'last_print_outcome'> }
+
+export default function PlateCleared({ printer }: Props) {
+  const outcome = printer.last_print_outcome
+  return <>
+    <PlateControl printer={printer} />
+    {outcome && <PrintOutcomePrompt printId={outcome.print_id} allowed={outcome.allowed}
+      answer={outcome.answer && outcome.by && outcome.at ? { answer: outcome.answer, by: outcome.by, at: outcome.at } : null}
+      reason={outcome.reason_label} />}
+  </>
+}
+
+function PlateControl({ printer }: Props) {
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const [confirmation, setConfirmation] = useState<Printer['plate_clear']>(null)

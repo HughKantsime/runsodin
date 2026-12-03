@@ -244,7 +244,7 @@ function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate
         </div>
 
         {!archive.failure_correction && <OutcomeCorrection key={archive.id} jobId={archive.job_id} printId={archive.print_job_id} status={archive.status} onCorrected={onClose} />}
-        <PrintFailureControl canCorrect={archive.failure_correction_allowed} inline key={`${archive.id}:${archive.status}`} printId={archive.print_job_id} status={archive.status} endedAt={archive.completed_at} correction={archive.failure_correction} onCorrected={onClose} />
+        <PrintFailureControl outcomeAnswer={archive.outcome_answer} outcomeAllowed={archive.outcome_answer_allowed} canCorrect={archive.failure_correction_allowed} inline key={`${archive.id}:${archive.status}`} printId={archive.print_job_id} status={archive.status} endedAt={archive.completed_at} correction={archive.failure_correction} onCorrected={onClose} />
         <p>Material: <ArchiveMaterial archive={archive} /></p>
         <FilamentAccounting archive={archive} />
 
@@ -389,7 +389,7 @@ export default function ArchivesPage() {
   const [filterStatus, _setFilterStatus] = useState(() => searchParams.get('status') || '')
   const [filterAccounting, setFilterAccounting] = useState(() => ['unresolved', 'reconciliation_required'].includes(searchParams.get('accounting') || '') ? searchParams.get('accounting')! : '')
   const [filterTag, _setFilterTag] = useState(() => searchParams.get('tag') || '')
-  const [selected, setSelected] = useState(null)
+  const [selectedId, setSelectedId] = useState<number | null>(null)
   const [compareIds, setCompareIds] = useState(new Set<number>())
   const [showCompare, setShowCompare] = useState(false)
 
@@ -478,6 +478,7 @@ export default function ArchivesPage() {
   }
 
   const items = data?.items || []
+  const selected = items.find(item => item.id === selectedId)
   const total = data?.total || 0
   const totalPages = Math.ceil(total / 50) || 1
   const compareArr = [...compareIds]
@@ -560,7 +561,7 @@ export default function ArchivesPage() {
                 <RowCard
                   key={item.id}
                   title={displayName(item)}
-                  onOpen={() => setSelected(item)}
+                  onOpen={() => setSelectedId(item.id)}
                   leading={
                     <CheckTarget><input
                       type="checkbox"
@@ -609,7 +610,7 @@ export default function ArchivesPage() {
                 {items.map(item => (
                   <tr
                     key={item.id}
-                    onClick={() => setSelected(item)}
+                    onClick={() => setSelectedId(item.id)}
                     className="border-t border-[var(--brand-card-border)] hover:bg-[var(--brand-input-bg)]/50 cursor-pointer transition-colors"
                   >
                     <td className="py-2 px-2" onClick={e => e.stopPropagation()}>
@@ -687,7 +688,7 @@ export default function ArchivesPage() {
       {selected && (
         <ArchiveDetail
           archive={selected}
-          onClose={() => setSelected(null)}
+          onClose={() => setSelectedId(null)}
           onDelete={(id) => deleteMutation.mutate(id)}
           onNotesUpdate={(id, notes) => archives.update(id, { notes })}
           onTagsUpdate={(id, tags) => {

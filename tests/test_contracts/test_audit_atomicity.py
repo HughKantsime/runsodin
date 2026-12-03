@@ -526,9 +526,8 @@ def _telemetry_sources():
             and "observe_slots" in path.read_text()}
 
 
-@pytest.mark.parametrize('helper', ['change', '_undo'])
-@pytest.mark.parametrize('mutation', ['none', 'no_commit', 'early_commit', 'other_session', 'undo_commit'])
-def test_print_failure_caller_owned_audit_protocol(helper, mutation):
+@pytest.mark.parametrize('mutation', ['none', 'no_commit', 'early_commit', 'other_session', 'undo_commit', 'reject_commit', 'answer_session', 'extra_caller'])
+def test_print_failure_caller_owned_audit_protocol(mutation):
     from tests.test_contracts.release_audit_contract import caller_owned_audit_is_atomic
     service = 'modules/jobs/print_failure.py'
     route = 'modules/jobs/routes/print_failure.py'
@@ -543,8 +542,14 @@ def test_print_failure_caller_owned_audit_protocol(helper, mutation):
     elif mutation == 'undo_commit':
         sources[service] = sources[service].replace('def _undo(db, row, job, archives, saved, user):',
             'def _undo(db, row, job, archives, saved, user):\n    db.commit()')
-    expected = mutation == 'none' or (helper == 'change' and mutation == 'undo_commit')
-    assert caller_owned_audit_is_atomic((service, helper), sources) is expected
+    elif mutation == 'reject_commit':
+        sources[service] = sources[service].replace('def _reject(db, row, job, archives, user, body):',
+            'def _reject(db, row, job, archives, user, body):\n    db.commit()')
+    elif mutation == 'answer_session':
+        sources[service] = sources[service].replace('result.update(_undo(db,', 'result.update(_undo(other_db,')
+    elif mutation == 'extra_caller':
+        sources[service] += '\ndef replay(db):\n    return _audit(db, "replayed", 1, {}, local=True)\n'
+    assert caller_owned_audit_is_atomic((service, '_audit'), sources) is (mutation == 'none')
 
 
 @pytest.mark.parametrize("service,helper,route,commit", [
