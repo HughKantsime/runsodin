@@ -1,6 +1,9 @@
 """Shared byte limits for uploaded files and multipart framing."""
 from core.print_file_limits import MAX_COMPRESSED_BYTES as MAX_UPLOAD_BYTES, MIB
 
+DEFAULT_REQUEST_BODY_BYTES = MIB
+MAX_BAMBU_CATALOGUE_BYTES = MIB
+MAX_OPEN_CATALOGUE_BYTES = 16 * MIB
 MAX_USER_CSV_BYTES = 5 * MIB
 MAX_ONNX_BYTES = 500 * MIB
 MAX_PROJECT_ZIP_BYTES = 256 * MIB

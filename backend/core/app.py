@@ -296,13 +296,15 @@ def _register_http_middleware(app: FastAPI, *, response_middleware=()) -> None:
                 return JSONResponse(status_code=503, content={"detail": "Service temporarily unavailable"})
         return await call_next(request)
 
+    # Outside in: trusted proxy, security headers, CORS, body budget, IP allowlist,
+    # audit, controlled responses, licence, auth, idempotency, dry run, trusted host.
+    from core.request_body_budget import RequestBodyBudgetMiddleware
+    app.add_middleware(RequestBodyBudgetMiddleware)
     _register_cors(app)
 
-    # security_headers must be the OUTERMOST middleware so it runs on every
-    # response — including 401/403/503 short-circuits from authenticate_request
-    # that never reach inner middleware. ODIN-136: prior ordering (innermost)
-    # left HSTS/CSP/etc. missing on auth-rejected responses like
-    # `curl -sI https://odin.subsystem.app/api/health`.
+    # ODIN-136: security_headers must stay outermost inside the trusted proxy.
+    # Auth and IP checks can return 401/403/503 without calling the next layer.
+    # When security_headers was inside them, those responses lost HSTS and CSP.
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
         """Attach CSP and other security headers to every response."""

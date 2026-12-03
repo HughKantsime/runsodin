@@ -22,6 +22,7 @@ from typing_extensions import TypedDict
 
 from core.audit import log_audit
 from core.itar import is_itar_mode
+from core.print_upload_limits import MAX_OPEN_CATALOGUE_BYTES as MAX_BYTES
 from core.webhook_utils import WebhookSSRFError, _pin_dns, _resolve_and_pin
 from modules.inventory.catalogue import _unique_keys
 from modules.inventory.custom_fields import load_filament_definitions_map, project_custom_fields
@@ -31,7 +32,6 @@ from modules.inventory.filament_record import (
 from modules.inventory.models import FilamentLibrary
 
 URL = 'https://donkie.github.io/SpoolmanDB/filaments.json'
-MAX_BYTES = 16 * 1024 * 1024
 MAX_ENTRIES = 200_000
 SIZE_MESSAGE = 'Choose a catalogue file of 16 MB or less.'
 
