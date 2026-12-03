@@ -4,6 +4,12 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+## [2.9.2] - 2026-12-03
+
+<!-- release-date placeholder: set by ops/bump-version.sh -->
+
+<!-- summary: Security update. Requests are now size-checked and authenticated before the server reads them. We recommend updating soon. No database migration and no setting to change. -->
+
 ### Security
 
 - Requests are now size-checked and authenticated before the server reads them.
