@@ -153,11 +153,11 @@
   "suggested_price": null,
   "target_filter": "9",
   "target_type": "specific",
-  "updated_at": "2026-12-03T13:27:38",
+  "updated_at": "2026-12-03T23:53:44",
   "waiting_reason": null
  },
  "fail_printing_response": {
-  "actual_end": "2026-12-03T13:27:38",
+  "actual_end": "2026-12-03T23:53:44",
   "actual_start": "2026-10-12T06:00:00",
   "ams_mapping": [
    0
@@ -612,7 +612,7 @@
    "suggested_price": null,
    "target_filter": "9",
    "target_type": "specific",
-   "updated_at": "2026-12-03T13:27:38",
+   "updated_at": "2026-12-03T23:53:44",
    "waiting_reason": null
   },
   {
@@ -3953,7 +3953,7 @@
   "charged_to_org_id": 1,
   "colors_list": [],
   "colors_required": null,
-  "created_at": "2026-12-03T13:27:38",
+  "created_at": "2026-12-03T23:53:44",
   "deadline_state": null,
   "display_name": "CertC pinned blocked",
   "due_date": null,
@@ -3997,7 +3997,7 @@
   "suggested_price": null,
   "target_filter": "10",
   "target_type": "specific",
-  "updated_at": "2026-12-03T13:27:38",
+  "updated_at": "2026-12-03T23:53:44",
   "waiting_reason": null
  },
  "printers": [
@@ -4015,7 +4015,7 @@
    "camera_source": "auto",
    "camera_url": "bambu-chamber://auto",
    "chamber_temp": null,
-   "created_at": "2026-12-03T13:27:37",
+   "created_at": "2026-12-03T23:53:43",
    "current_print_display_name": null,
    "display_state": "unknown",
    "experimental_actions_enabled": false,
@@ -4036,7 +4036,7 @@
      "externally_fed": false,
      "filament_type": "PLA",
      "id": 1,
-     "loaded_at": "2026-12-03T13:27:37",
+     "loaded_at": "2026-12-03T23:53:43",
      "mapping_status": null,
      "material_type": "PLA",
      "observed_state": null,
@@ -4063,6 +4063,7 @@
    "last_error_at": null,
    "last_error_code": null,
    "last_error_message": null,
+   "last_print_outcome": null,
    "last_seen": null,
    "layer_num": null,
    "lights_on": null,
@@ -4112,7 +4113,7 @@
    "unavailable_controls": [],
    "unidentified_rack": false,
    "unproven_controls": [],
-   "updated_at": "2026-12-03T13:27:37"
+   "updated_at": "2026-12-03T23:53:43"
   },
   {
    "ace_status": null,
@@ -4128,7 +4129,7 @@
    "camera_source": null,
    "camera_url": null,
    "chamber_temp": null,
-   "created_at": "2026-12-03T13:27:37",
+   "created_at": "2026-12-03T23:53:43",
    "current_print_display_name": null,
    "display_state": "unknown",
    "experimental_actions_enabled": false,
@@ -4149,7 +4150,7 @@
      "externally_fed": false,
      "filament_type": "PLA",
      "id": 2,
-     "loaded_at": "2026-12-03T13:27:37",
+     "loaded_at": "2026-12-03T23:53:43",
      "mapping_status": null,
      "material_type": "PLA",
      "observed_state": null,
@@ -4176,6 +4177,7 @@
    "last_error_at": null,
    "last_error_code": null,
    "last_error_message": null,
+   "last_print_outcome": null,
    "last_seen": null,
    "layer_num": null,
    "lights_on": null,
@@ -4225,7 +4227,7 @@
    "unavailable_controls": [],
    "unidentified_rack": false,
    "unproven_controls": [],
-   "updated_at": "2026-12-03T13:27:37"
+   "updated_at": "2026-12-03T23:53:43"
   }
  ],
  "recent_terminal": [
