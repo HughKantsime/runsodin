@@ -68,7 +68,7 @@ export default function CustomFieldsSettings() {
   }
 
   const createMutation = useMutation({
-    mutationFn: customFieldsApi.create,
+    mutationFn: (data: Parameters<typeof customFieldsApi.create>[0]) => customFieldsApi.create(data),
     onSuccess: () => {
       invalidate()
       setModal(null)
@@ -95,15 +95,12 @@ export default function CustomFieldsSettings() {
   })
 
   const reorderMutation = useMutation({
-    mutationFn: async ({ first, second }: { first: { id: number; sort_order: number }; second: { id: number; sort_order: number } }) => {
-      await customFieldsApi.update(first.id, { sort_order: first.sort_order })
-      await customFieldsApi.update(second.id, { sort_order: second.sort_order })
-    },
+    mutationFn: (order: Parameters<typeof customFieldsApi.reorder>[0]) => customFieldsApi.reorder(order),
     onSuccess: invalidate,
   })
 
   const deleteMutation = useMutation({
-    mutationFn: customFieldsApi.remove,
+    mutationFn: (id: number) => customFieldsApi.remove(id),
     onSuccess: () => {
       invalidate()
       setModal(null)
@@ -112,7 +109,7 @@ export default function CustomFieldsSettings() {
   })
 
   const isAdmin = principal?.role === 'admin'
-  const items = fieldsQuery.data || []
+  const items = [...(fieldsQuery.data || [])].sort((a, b) => a.sort_order - b.sort_order || a.id - b.id)
 
   const openCreate = () => {
     setKeyInput('')
@@ -139,19 +136,12 @@ export default function CustomFieldsSettings() {
     setModal({ kind: 'delete', field })
   }
 
-  const handleMove = (index: number, direction: -1 | 1) => {
+  const handleMove = (scope: CustomFieldDefinition[], index: number, direction: -1 | 1) => {
+    const ids = scope.map(field => field.id)
     const target = index + direction
-    if (target < 0 || target >= items.length) return
-    const current = items[index]
-    const neighbor = items[target]
-    const currentOrder = current.sort_order
-    const neighborOrder = neighbor.sort_order
-    const nextCurrentOrder = currentOrder === neighborOrder ? target : neighborOrder
-    const nextNeighborOrder = currentOrder === neighborOrder ? index : currentOrder
-    reorderMutation.mutate({
-      first: { id: current.id, sort_order: nextCurrentOrder },
-      second: { id: neighbor.id, sort_order: nextNeighborOrder },
-    })
+    ids[index] = scope[target].id
+    ids[target] = scope[index].id
+    reorderMutation.mutate({ entity, org_id: scope[index].org_id, ids })
   }
 
   const submitCreate = (e: React.FormEvent) => {
@@ -265,10 +255,12 @@ export default function CustomFieldsSettings() {
 
       {items.length > 0 && (
         <ul className="space-y-2">
-          {items.map((field, index) => {
+          {items.map(field => {
+            const scope = items.filter(item => item.org_id === field.org_id)
+            const index = scope.indexOf(field)
             const editable = field.can_edit !== false && isAdmin
-            const canMoveUp = editable && index > 0 && items[index - 1].can_edit !== false
-            const canMoveDown = editable && index < items.length - 1 && items[index + 1].can_edit !== false
+            const canMoveUp = editable && index > 0
+            const canMoveDown = editable && index < scope.length - 1
             return (
               <li
                 key={field.id}
@@ -307,7 +299,7 @@ export default function CustomFieldsSettings() {
                       className="min-h-11 sm:min-h-0"
                       disabled={!canMoveUp || reorderMutation.isPending}
                       aria-label={`Move ${field.label} up`}
-                      onClick={() => handleMove(index, -1)}
+                      onClick={() => handleMove(scope, index, -1)}
                     >
                       Up
                     </Button>
@@ -317,7 +309,7 @@ export default function CustomFieldsSettings() {
                       className="min-h-11 sm:min-h-0"
                       disabled={!canMoveDown || reorderMutation.isPending}
                       aria-label={`Move ${field.label} down`}
-                      onClick={() => handleMove(index, 1)}
+                      onClick={() => handleMove(scope, index, 1)}
                     >
                       Down
                     </Button>

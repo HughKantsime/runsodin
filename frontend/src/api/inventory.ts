@@ -219,14 +219,21 @@ export const filaments = {
   remove: (id: number): Promise<void> => fetchAPI(`/filaments/${id}`, { method: 'DELETE' }),
 }
 
+export type DefinitionScope = { org_id?: number | null; spool_id?: number; for_new?: boolean }
+
 export const customFields = {
-  list: (entity: CustomFieldEntity, orgId?: number | null): Promise<CustomFieldDefinition[]> => {
+  list: (entity: CustomFieldEntity, scope?: DefinitionScope | number | null): Promise<CustomFieldDefinition[]> => {
     const params = new URLSearchParams({ entity })
-    if (orgId != null) params.set('org_id', String(orgId))
+    const filters = typeof scope === 'number' ? { org_id: scope } : scope ?? {}
+    for (const [key, value] of Object.entries(filters)) {
+      if (value != null) params.set(key, String(value))
+    }
     return fetchAPI(`/custom-fields?${params}`)
   },
   create: (data: CustomFieldCreate): Promise<CustomFieldDefinition> =>
     fetchAPI('/custom-fields', { method: 'POST', body: JSON.stringify(data) }),
+  reorder: (order: { entity: CustomFieldEntity; org_id: number | null; ids: number[] }): Promise<void> =>
+    fetchAPI('/custom-fields/order', { method: 'PUT', body: JSON.stringify(order) }),
   update: (id: number, data: CustomFieldUpdate): Promise<CustomFieldDefinition> =>
     fetchAPI(`/custom-fields/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   remove: (id: number): Promise<void> =>

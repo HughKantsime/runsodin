@@ -1,3 +1,4 @@
+import { renderWithQueryClient } from '../../test/renderWithQueryClient'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { EditFilamentModal, EditSpoolModal } from './SpoolEditModals'
@@ -18,7 +19,7 @@ for (const theme of ['classic', 'foundry']) {
   it.each(six)(`${theme}: library select saves %s with its display name`, (material, label) => {
     document.documentElement.dataset.themeFamily = theme
     const onSave = vi.fn()
-    render(<EditFilamentModal filament={{ id: 'lib_5', brand: 'Fixture', name: 'Blue', material: 'PLA' }} onClose={() => {}} onSave={onSave} />)
+    renderWithQueryClient(<EditFilamentModal filament={{ id: 'lib_5', brand: 'Fixture', name: 'Blue', material: 'PLA' }} onClose={() => {}} onSave={onSave} />)
     const option = screen.getByRole('option', { name: label })
     expect(option).toHaveValue(stored(material))
     fireEvent.change(option.parentElement!, { target: { value: stored(material) } })
@@ -44,7 +45,7 @@ for (const theme of ['classic', 'foundry']) {
 
   it.each(six)(`${theme}: spool picker retains exact %s catalogue choices`, (material, label) => {
     document.documentElement.dataset.themeFamily = theme
-    render(<EditSpoolModal spool={{ id:1, filament_id:2, filament_material:material, filament_name:label }}
+    renderWithQueryClient(<EditSpoolModal spool={{ id:1, filament_id:2, filament_material:material, filament_name:label }}
       filaments={[{ id:2,name:label,brand:'Fixture',material },
         { id:3,name:`Catalogue ${label}`,brand:'Fixture',material,catalogue_code:'SYNTHETIC' },
         { id:4,name:'Wrong family',brand:'Fixture',material:'PLA',catalogue_code:'SYNTHETIC-WRONG' }]}
@@ -61,7 +62,7 @@ it.each(six)('CSV receiving accepts %s and preserves exact identity', (material,
 })
 
 it.each(six)('existing %s enum spelling selects the correct library option', (material) => {
-  render(<EditFilamentModal filament={{ id:5, brand:'Fixture', name:'Blue', material:material.replace(/-/g,'_') }} onClose={() => {}} onSave={vi.fn()} />)
+  renderWithQueryClient(<EditFilamentModal filament={{ id:5, brand:'Fixture', name:'Blue', material:material.replace(/-/g,'_') }} onClose={() => {}} onSave={vi.fn()} />)
   expect(screen.getByRole('combobox')).toHaveValue(stored(material))
 })
 
@@ -69,7 +70,7 @@ for (const spelling of ['label', 'enum']) {
   it.each(six)(`editing an unrelated field preserves existing %s ${spelling} spelling`, (material) => {
     const stored = spelling === 'enum' ? material.replace(/-/g, '_') : material
     const onSave = vi.fn()
-    render(<EditFilamentModal filament={{ id:5, brand:'Fixture', name:'Blue', material:stored }} onClose={() => {}} onSave={onSave} />)
+    renderWithQueryClient(<EditFilamentModal filament={{ id:5, brand:'Fixture', name:'Blue', material:stored }} onClose={() => {}} onSave={onSave} />)
     fireEvent.change(screen.getByDisplayValue('Blue'), { target: { value: 'Renamed' } })
     fireEvent.submit(screen.getByRole('combobox').closest('form')!)
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ name: 'Renamed', material: stored }))

@@ -251,6 +251,7 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
         ("POST", "/api/spoolman/import/preview"),
         ("POST", "/api/spoolman/import"),
         ("POST", "/api/custom-fields"),
+        ("PUT", "/api/custom-fields/order"),
         ("PATCH", "/api/custom-fields/{field_id}"),
         ("DELETE", "/api/custom-fields/{field_id}"),
     ],

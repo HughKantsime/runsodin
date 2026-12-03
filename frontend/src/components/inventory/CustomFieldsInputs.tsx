@@ -1,94 +1,67 @@
-import { useContext } from 'react'
-import { QueryClient, QueryClientContext, useQuery } from '@tanstack/react-query'
-import { config as configApi } from '../../api'
-import { customFields as customFieldsApi } from '../../api/inventory'
+/// <reference lib="es2022.object" />
+import { useEffect, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { customFields as customFieldsApi, type DefinitionScope } from '../../api/inventory'
+import { useFarmConfig } from '../../hooks/useFarmConfig'
 import type { CustomFieldDefinition, CustomFieldEntity, CustomFieldValue, CustomFieldValues } from '../../types/inventory'
-import { browserTimeZone, farmInstant, farmWallMinute } from '../../utils/farmTime'
+import { farmInstant, farmWallMinute } from '../../utils/farmTime'
 
-export type CustomFieldDraft = Record<string, string | [string, string] | string[]>
+type InputValue = string | string[]
+type DraftEntry = { original: CustomFieldValue | undefined; changed: boolean; input?: InputValue }
+export type CustomFieldDraft = Record<string, DraftEntry>
 
-const _fallbackQueryClient = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
-
-export function useFarmTimeZone(): string {
-  const ctx = useContext(QueryClientContext)
-  const canFetch = Boolean(ctx && typeof configApi?.get === 'function')
-  const { data } = useQuery(
-    {
-      queryKey: ['config'],
-      queryFn: () => configApi.get(),
-      staleTime: 60_000,
-      enabled: canFetch,
-    },
-    ctx ?? _fallbackQueryClient,
-  )
-  return data?.farm_timezone_effective?.zone || browserTimeZone()
+function own<T>(values: Record<string, T> | undefined, key: string): T | undefined {
+  return values && Object.hasOwn(values, key) ? values[key] : undefined
 }
 
-export function useCustomFieldDefinitions(entity: CustomFieldEntity, orgId?: number | null) {
-  const ctx = useContext(QueryClientContext)
-  const canFetch = Boolean(ctx && typeof customFieldsApi?.list === 'function')
-  return useQuery(
-    {
-      queryKey: ['custom-fields', entity, orgId ?? null],
-      queryFn: () => customFieldsApi.list(entity, orgId),
-      enabled: canFetch,
-    },
-    ctx ?? _fallbackQueryClient,
-  )
+export function effectiveDefinitions(definitions: CustomFieldDefinition[], orgId?: number | null) {
+  const overrides = new Set(definitions.filter(d => d.org_id != null && d.org_id === orgId).map(d => d.key))
+  return definitions.filter(d => d.org_id == null ? !overrides.has(d.key) : d.org_id === orgId)
 }
 
-export function initialDraftForFields(
-  definitions: CustomFieldDefinition[],
-  values: CustomFieldValues | undefined,
-  farmZone: string,
-): CustomFieldDraft {
+export function useCustomFieldDefinitions(entity: CustomFieldEntity, scope: DefinitionScope = {}) {
+  return useQuery({
+    queryKey: ['custom-fields', entity, scope],
+    queryFn: () => customFieldsApi.list(entity, scope),
+  })
+}
+
+export function useCustomFieldDraft(definitions: CustomFieldDefinition[], values?: CustomFieldValues) {
+  const [edits, setDraft] = useState<CustomFieldDraft>({})
+  const farmZone = useFarmConfig(definitions.some(d => d.field_type === 'datetime')).data?.farm_timezone_effective?.zone
   const draft: CustomFieldDraft = {}
-  const raw = values || {}
   for (const def of definitions) {
-    const val = raw[def.key]
-    if (def.field_type === 'integer_range' || def.field_type === 'float_range') {
-      if (Array.isArray(val) && val.length === 2) {
-        draft[def.key] = [String(val[0]), String(val[1])]
-      } else {
-        draft[def.key] = ['', '']
-      }
-    } else if (def.field_type === 'choice' && def.multi_choice) {
-      draft[def.key] = Array.isArray(val) ? val.map(String) : []
-    } else if (def.field_type === 'boolean') {
-      draft[def.key] = val === true ? 'true' : val === false ? 'false' : ''
-    } else if (def.field_type === 'datetime') {
-      if (typeof val === 'string' && val) {
-        const dt = new Date(val)
-        draft[def.key] = Number.isFinite(dt.getTime()) ? farmWallMinute(dt, farmZone) : ''
-      } else {
-        draft[def.key] = ''
-      }
-    } else {
-      draft[def.key] = val != null ? String(val) : ''
-    }
+    draft[def.key] = own(edits, def.key) ?? { original: own(values, def.key), changed: false }
   }
-  return draft
+  return { draft, setDraft, farmZone }
+}
+
+function displayedInput(entry: DraftEntry | undefined, def: CustomFieldDefinition, zone?: string): InputValue {
+  if (entry?.changed) return entry.input ?? ''
+  const value = entry?.original
+  if (value == null) return ''
+  if (def.field_type === 'datetime') return zone ? farmWallMinute(new Date(String(value)), zone) : ''
+  return Array.isArray(value) ? value.map(String) : String(value)
 }
 
 export function buildCustomFieldsPayload(
   definitions: CustomFieldDefinition[],
   draft: CustomFieldDraft,
-  initialValues: CustomFieldValues | undefined,
-  farmZone: string,
+  farmZone: string | undefined,
   isCreate: boolean,
 ): { payload: CustomFieldValues | undefined; error: string | null } {
   if (definitions.length === 0) return { payload: undefined, error: null }
-  const existing = initialValues || {}
   const out: CustomFieldValues = {}
 
   for (const def of definitions) {
-    const raw = draft[def.key]
-    const hadValue = existing[def.key] !== undefined && existing[def.key] !== null
+    const entry = own(draft, def.key)
+    if (!entry?.changed) continue
+    const raw = entry.input
 
     if (def.field_type === 'text') {
       const text = typeof raw === 'string' ? raw.trim() : ''
       if (text === '') {
-        if (!isCreate && hadValue) out[def.key] = null
+        if (!isCreate) out[def.key] = null
       } else {
         if (text.length > 500) return { payload: undefined, error: `${def.label} must be at most 500 characters.` }
         out[def.key] = text
@@ -99,7 +72,7 @@ export function buildCustomFieldsPayload(
     if (def.field_type === 'integer') {
       const text = typeof raw === 'string' ? raw.trim() : ''
       if (text === '') {
-        if (!isCreate && hadValue) out[def.key] = null
+        if (!isCreate) out[def.key] = null
       } else {
         const num = Number(text)
         if (!Number.isSafeInteger(num)) return { payload: undefined, error: `${def.label} must be a whole number.` }
@@ -111,7 +84,7 @@ export function buildCustomFieldsPayload(
     if (def.field_type === 'float') {
       const text = typeof raw === 'string' ? raw.trim() : ''
       if (text === '') {
-        if (!isCreate && hadValue) out[def.key] = null
+        if (!isCreate) out[def.key] = null
       } else {
         const num = Number(text)
         if (!Number.isFinite(num)) return { payload: undefined, error: `${def.label} must be a number.` }
@@ -125,7 +98,7 @@ export function buildCustomFieldsPayload(
       const lowText = String(lowRaw ?? '').trim()
       const highText = String(highRaw ?? '').trim()
       if (lowText === '' && highText === '') {
-        if (!isCreate && hadValue) out[def.key] = null
+        if (!isCreate) out[def.key] = null
       } else if (lowText === '' || highText === '') {
         return { payload: undefined, error: `${def.label} requires both a minimum and maximum value.` }
       } else {
@@ -147,9 +120,10 @@ export function buildCustomFieldsPayload(
     if (def.field_type === 'datetime') {
       const text = typeof raw === 'string' ? raw.trim() : ''
       if (text === '') {
-        if (!isCreate && hadValue) out[def.key] = null
+        if (!isCreate) out[def.key] = null
       } else {
         try {
+          if (!farmZone) return { payload: undefined, error: 'Loading farm time' }
           out[def.key] = farmInstant(text, farmZone)
         } catch (err) {
           return { payload: undefined, error: `${def.label}: ${(err as Error).message}` }
@@ -161,7 +135,7 @@ export function buildCustomFieldsPayload(
     if (def.field_type === 'boolean') {
       if (raw === 'true') out[def.key] = true
       else if (raw === 'false') out[def.key] = false
-      else if (!isCreate && hadValue) out[def.key] = null
+      else if (!isCreate) out[def.key] = null
       continue
     }
 
@@ -169,14 +143,14 @@ export function buildCustomFieldsPayload(
       if (def.multi_choice) {
         const list = Array.isArray(raw) ? raw : []
         if (list.length === 0) {
-          if (!isCreate && hadValue) out[def.key] = null
+          if (!isCreate) out[def.key] = null
         } else {
           out[def.key] = list
         }
       } else {
         const text = typeof raw === 'string' ? raw : ''
         if (text === '') {
-          if (!isCreate && hadValue) out[def.key] = null
+          if (!isCreate) out[def.key] = null
         } else {
           out[def.key] = text
         }
@@ -208,7 +182,7 @@ export function CustomFieldsFormGroup({
     'w-full min-w-0 min-h-11 sm:min-h-0 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm text-[var(--brand-text-primary)]'
 
   const setKey = (key: string, value: string | [string, string] | string[]) => {
-    onChange({ ...draft, [key]: value })
+    onChange({ ...draft, [key]: { original: own(draft, key)?.original, changed: true, input: value } })
   }
 
   return (
@@ -216,7 +190,7 @@ export function CustomFieldsFormGroup({
       <legend className="text-sm font-medium text-[var(--brand-text-secondary)]">More details</legend>
       {definitions.map(def => {
         const fieldId = `${idPrefix}-cf-${def.key}`
-        const val = draft[def.key]
+        const val = displayedInput(own(draft, def.key), def, farmZone)
 
         if (def.field_type === 'text') {
           return (
@@ -296,10 +270,11 @@ export function CustomFieldsFormGroup({
           return (
             <div key={def.key} className="min-w-0">
               <label htmlFor={fieldId} className="block text-sm text-[var(--brand-text-muted)] mb-1">
-                {def.label} ({farmZone})
+                {def.label} ({farmZone || 'Loading farm time'})
               </label>
               <input
                 id={fieldId}
+                disabled={!farmZone}
                 type="datetime-local"
                 value={typeof val === 'string' ? val : ''}
                 onChange={e => setKey(def.key, e.target.value)}
@@ -427,6 +402,11 @@ export function formatCustomFieldDisplayValue(
   return String(value)
 }
 
+function FarmDateValue({ value, def }: { value: CustomFieldValue; def: CustomFieldDefinition }) {
+  const zone = useFarmConfig(true).data?.farm_timezone_effective?.zone
+  return zone ? formatCustomFieldDisplayValue(value, def, zone) : String(value)
+}
+
 export function CustomFieldsDisplay({
   values,
   definitions,
@@ -434,16 +414,11 @@ export function CustomFieldsDisplay({
   values?: CustomFieldValues
   definitions?: CustomFieldDefinition[]
 }) {
-  const farmZone = useFarmTimeZone()
   if (!values) return null
-  const byKey = new Map((definitions || []).map(d => [d.key, d]))
-  const entries = (definitions && definitions.length > 0
-    ? definitions.filter(d => values[d.key] !== undefined && values[d.key] !== null && values[d.key] !== '')
-        .map(d => ({ key: d.key, label: d.label, value: values[d.key], def: d }))
-    : Object.entries(values)
-        .filter(([, v]) => v !== undefined && v !== null && v !== '')
-        .map(([k, v]) => ({ key: k, label: byKey.get(k)?.label || k, value: v, def: byKey.get(k) }))
-  ).filter(entry => !(Array.isArray(entry.value) && entry.value.length === 0))
+  const entries = (definitions
+    ? definitions.map(def => ({ key: def.key, label: def.label, value: own(values, def.key), def }))
+    : Object.entries(values).map(([key, value]) => ({ key, label: key, value, def: undefined }))
+  ).filter(({ value }) => value != null && value !== '' && !(Array.isArray(value) && value.length === 0))
 
   if (entries.length === 0) return null
 
@@ -451,63 +426,89 @@ export function CustomFieldsDisplay({
     <dl className="text-xs text-[var(--brand-text-muted)] mb-3 space-y-1 min-w-0">
       {entries.map(entry => (
         <div key={entry.key} className="flex flex-wrap gap-x-1.5 min-w-0">
-          <dt className="font-medium text-[var(--brand-text-secondary)]">{entry.label}:</dt>
-          <dd className="break-words min-w-0">{formatCustomFieldDisplayValue(entry.value, entry.def, farmZone)}</dd>
+          <dt className="min-w-0 break-words font-medium text-[var(--brand-text-secondary)]">{entry.label}:</dt>
+          <dd className="break-words min-w-0">{entry.def?.field_type === 'datetime'
+            ? <FarmDateValue value={entry.value} def={entry.def} />
+            : formatCustomFieldDisplayValue(entry.value, entry.def, '')}</dd>
         </div>
       ))}
     </dl>
   )
 }
 
-export interface SpoolCustomFilterState {
-  [key: string]: string | { start: string; end: string }
-}
+type FilterInput = string | { start: string; end: string }
+type FilterEntry = { input: FilterInput; applied?: string; invalid?: boolean }
+type FilterEntries = Record<number, FilterEntry>
 
-export function serializeSpoolCustomFilters(
-  definitions: CustomFieldDefinition[],
-  state: SpoolCustomFilterState,
-  farmZone: string,
-): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const def of definitions) {
-    const val = state[def.key]
-    if (!val) continue
-    if (def.field_type === 'datetime' && typeof val === 'object') {
-      let startIso = ''
-      let endIso = ''
+export function useSpoolCustomFilters(definitions: CustomFieldDefinition[], orgId?: number | null) {
+  const scope = String(orgId ?? 'all')
+  const [byScope, setByScope] = useState<Record<string, FilterEntries>>({})
+  const entries = byScope[scope] ?? {}
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  useEffect(() => () => timers.current.forEach(clearTimeout), [])
+  const farmZone = useFarmConfig(definitions.some(d => d.field_type === 'datetime')).data?.farm_timezone_effective?.zone
+
+  function setEntry(id: number, patch: Partial<FilterEntry>) {
+    setByScope(prev => {
+      const current = prev[scope] ?? {}
+      return { ...prev, [scope]: { ...current, [id]: { ...current[id], ...patch } } }
+    })
+  }
+
+  function update(def: CustomFieldDefinition, input: FilterInput) {
+    if (typeof input !== 'string') {
+      if (!farmZone) return
       try {
-        if (val.start) startIso = farmInstant(val.start, farmZone)
-        if (val.end) endIso = farmInstant(val.end, farmZone)
+        const start = input.start && farmInstant(input.start, farmZone)
+        const end = input.end && farmInstant(input.end, farmZone)
+        setEntry(def.id, { input, applied: start || end ? `${start}|${end}` : '', invalid: false })
       } catch {
-        continue
+        setEntry(def.id, { input, invalid: true })
       }
-      if (startIso || endIso) out[def.key] = `${startIso}|${endIso}`
-    } else if (typeof val === 'string' && val.trim() !== '') {
-      out[def.key] = val.trim()
+    } else if (def.field_type === 'text') {
+      setEntry(def.id, { input })
+      const timerKey = `${scope}:${def.id}`
+      clearTimeout(timers.current.get(timerKey))
+      timers.current.set(timerKey, setTimeout(() => {
+        timers.current.delete(timerKey)
+        setEntry(def.id, { applied: input.trim() })
+      }, 250))
+    } else {
+      setEntry(def.id, { input, applied: input.trim() })
     }
   }
-  return out
+
+  function clear() {
+    for (const [key, timer] of timers.current) {
+      if (key.startsWith(scope + ':')) {
+        clearTimeout(timer)
+        timers.current.delete(key)
+      }
+    }
+    setByScope(prev => ({ ...prev, [scope]: {} }))
+  }
+
+  const custom: Record<string, string | string[]> = {}
+  for (const def of definitions) {
+    const value = entries[def.id]?.applied
+    if (!value) continue
+    const previous = own(custom, def.key)
+    custom[def.key] = previous === undefined ? value : [previous, value].flat()
+  }
+  return { custom, controls: { definitions, entries, farmZone, update, clear } }
 }
 
-export function SpoolCustomFieldFilters({
-  definitions,
-  state,
-  onChange,
-  farmZone,
-}: {
-  definitions: CustomFieldDefinition[]
-  state: SpoolCustomFilterState
-  onChange: (next: SpoolCustomFilterState) => void
-  farmZone: string
-}) {
+export function SpoolCustomFieldFilters({ definitions, entries, farmZone, update, clear }:
+  ReturnType<typeof useSpoolCustomFilters>['controls']) {
   if (definitions.length === 0) return null
 
   const inputClass =
     'w-full min-w-0 min-h-11 sm:min-h-0 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-2.5 py-1.5 text-xs md:text-sm text-[var(--brand-text-primary)]'
 
-  const hasActive = Object.values(state).some(v =>
-    typeof v === 'string' ? v.trim() !== '' : Boolean(v?.start || v?.end),
-  )
+  const hasActive = definitions.some(def => {
+    const input = entries[def.id]?.input
+    return typeof input === 'string' ? input !== '' : Boolean(input?.start || input?.end)
+  })
 
   return (
     <div className="mb-4 p-3 rounded-md border border-[var(--brand-card-border)] bg-[var(--brand-card-bg)] space-y-2 min-w-0">
@@ -516,7 +517,7 @@ export function SpoolCustomFieldFilters({
         {hasActive && (
           <button
             type="button"
-            onClick={() => onChange({})}
+            onClick={clear}
             className="text-xs underline text-[var(--brand-primary)] min-h-11 sm:min-h-0 px-1"
           >
             Clear custom filters
@@ -525,19 +526,19 @@ export function SpoolCustomFieldFilters({
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 min-w-0">
         {definitions.map(def => {
-          const id = `spool-filter-cf-${def.key}`
-          const current = state[def.key]
+          const id = `spool-filter-cf-${def.id}`
+          const current = entries[def.id]?.input
 
           if (def.field_type === 'boolean') {
             return (
-              <div key={def.key} className="min-w-0">
+              <div key={def.id} className="min-w-0">
                 <label htmlFor={id} className="block text-xs text-[var(--brand-text-muted)] mb-1">
                   {def.label}
                 </label>
                 <select
                   id={id}
                   value={typeof current === 'string' ? current : ''}
-                  onChange={e => onChange({ ...state, [def.key]: e.target.value })}
+                  onChange={e => update(def, e.target.value)}
                   className={inputClass}
                 >
                   <option value="">Any</option>
@@ -550,14 +551,14 @@ export function SpoolCustomFieldFilters({
 
           if (def.field_type === 'choice') {
             return (
-              <div key={def.key} className="min-w-0">
+              <div key={def.id} className="min-w-0">
                 <label htmlFor={id} className="block text-xs text-[var(--brand-text-muted)] mb-1">
                   {def.label}
                 </label>
                 <select
                   id={id}
                   value={typeof current === 'string' ? current : ''}
-                  onChange={e => onChange({ ...state, [def.key]: e.target.value })}
+                  onChange={e => update(def, e.target.value)}
                   className={inputClass}
                 >
                   <option value="">Any</option>
@@ -572,26 +573,29 @@ export function SpoolCustomFieldFilters({
           if (def.field_type === 'datetime') {
             const pair = typeof current === 'object' && current ? current : { start: '', end: '' }
             return (
-              <fieldset key={def.key} className="min-w-0 sm:col-span-2 lg:col-span-1">
+              <fieldset key={def.id} className="min-w-0 sm:col-span-2 lg:col-span-1">
                 <legend className="text-xs text-[var(--brand-text-muted)] mb-1">
-                  {def.label} ({farmZone})
+                  {def.label} ({farmZone || 'Loading farm time'})
                 </legend>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
+                    disabled={!farmZone}
                     type="datetime-local"
                     aria-label={`${def.label} from`}
                     value={pair.start}
-                    onChange={e => onChange({ ...state, [def.key]: { ...pair, start: e.target.value } })}
+                    onChange={e => update(def, { ...pair, start: e.target.value })}
                     className={inputClass}
                   />
                   <input
+                    disabled={!farmZone}
                     type="datetime-local"
                     aria-label={`${def.label} to`}
                     value={pair.end}
-                    onChange={e => onChange({ ...state, [def.key]: { ...pair, end: e.target.value } })}
+                    onChange={e => update(def, { ...pair, end: e.target.value })}
                     className={inputClass}
                   />
                 </div>
+                {entries[def.id]?.invalid && <p role="alert">That time does not exist on that day.</p>}
               </fieldset>
             )
           }
@@ -602,7 +606,7 @@ export function SpoolCustomFieldFilters({
             def.field_type === 'integer_range' ||
             def.field_type === 'float_range'
           return (
-            <div key={def.key} className="min-w-0">
+            <div key={def.id} className="min-w-0">
               <label htmlFor={id} className="block text-xs text-[var(--brand-text-muted)] mb-1">
                 {def.label}
               </label>
@@ -611,7 +615,7 @@ export function SpoolCustomFieldFilters({
                 type={isNumber ? 'number' : 'text'}
                 step={def.field_type === 'integer' ? '1' : isNumber ? 'any' : undefined}
                 value={typeof current === 'string' ? current : ''}
-                onChange={e => onChange({ ...state, [def.key]: e.target.value })}
+                onChange={e => update(def, e.target.value)}
                 placeholder={isNumber ? 'Value…' : 'Contains…'}
                 className={inputClass}
               />

@@ -1,5 +1,6 @@
+import { useFarmConfig } from '../../hooks/useFarmConfig'
 import { useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CalendarPlus, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { config as configApi } from '../../api'
@@ -16,12 +17,7 @@ export default function AddVisitControl({ foundry = false }: { foundry?: boolean
   const [end, setEnd] = useState('')
   const [error, setError] = useState('')
 
-  const { data: configData, isError, refetch } = useQuery({
-    queryKey: ['config'],
-    queryFn: () => configApi.get(),
-    enabled: canEdit,
-    staleTime: 30000,
-  })
+  const { data: configData, isError, refetch } = useFarmConfig(canEdit)
 
   const saveVisit = useMutation({
     mutationFn: (entry: { start: string; end: string }) => configApi.addException('visits', entry),

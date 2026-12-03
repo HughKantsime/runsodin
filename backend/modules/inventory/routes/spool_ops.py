@@ -278,7 +278,7 @@ async def bulk_update_spools(body: dict, current_user: dict = Depends(require_ac
             skipped.append({"spool_id": spool.id, "detail": unscoped_write_detail("spool")})
     writable_ids = [s.id for s in writable_spools]
     action = body.get("action", "")
-    has_custom_fields = "custom_fields" in body
+    has_custom_fields = body.get("custom_fields") is not None
     merged_custom_by_id = {}
     if has_custom_fields:
         if action == "delete":
@@ -314,8 +314,8 @@ async def bulk_update_spools(body: dict, current_user: dict = Depends(require_ac
                 break_seal(db, sid)
                 clear_spool_crossings(db, sid)
             count += result.rowcount
-    elif has_custom_fields and action in ("", "custom_fields", "set_custom_fields", "update"):
-        count = len(writable_spools)
+    elif "custom_fields" in body and action in ("", "custom_fields", "set_custom_fields", "update"):
+        count = len(writable_spools) if has_custom_fields else 0
     else:
         raise HTTPException(status_code=400, detail=f"Unknown action: {action}")
 

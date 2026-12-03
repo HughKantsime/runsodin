@@ -17,7 +17,7 @@ import SpoolmanImportModal from '../components/inventory/SpoolmanImportModal'
 import SpoolGrid from '../components/inventory/SpoolGrid'
 import ExpandableNote from '../components/ui/ExpandableNote'
 import { EditFilamentModal, EditSpoolModal } from '../components/inventory/SpoolEditModals'
-import { SpoolCustomFieldFilters } from '../components/inventory/CustomFieldsInputs'
+import { SpoolCustomFieldFilters, useSpoolCustomFilters } from '../components/inventory/CustomFieldsInputs'
 import { UseSpoolModal } from '../components/inventory/SpoolModals'
 import SpoolCard from '../components/inventory/SpoolCard'
 import SlotTile from '../components/foundry/SlotTile'
@@ -401,9 +401,12 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       { id: 3, entity: 'spool' as const, org_id: null, key: 'dried_at', label: 'Last dried', field_type: 'datetime' as const, choices: null, multi_choice: false, sort_order: 2, created_at: '2026-12-02T00:00:00Z', can_edit: true },
       { id: 4, entity: 'spool' as const, org_id: null, key: 'tags', label: 'Tags', field_type: 'choice' as const, choices: ['Verified', 'Dry box', 'Production'], multi_choice: true, sort_order: 3, created_at: '2026-12-02T00:00:00Z', can_edit: true },
     ]
+    function Filters() {
+      return <SpoolCustomFieldFilters {...useSpoolCustomFilters(defs).controls} />
+    }
     const client = new QueryClient({ defaultOptions: { queries: { enabled: false, staleTime: Infinity } } })
     client.setQueryData(['custom-fields', 'spool'], defs)
-    client.setQueryData(['custom-fields', 'spool', null], defs)
+    client.setQueryData(['custom-fields', 'spool', { spool_id: 1 }], defs)
     client.setQueryData(['config'], { farm_timezone_effective: { zone: 'America/New_York' } })
     vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 639px)' }))
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
@@ -411,15 +414,43 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       await page.route('**/*', route => route.abort())
       const settingsView = mount(<div className="p-4 space-y-4">
         <CustomFieldsSettings />
-        <SpoolCustomFieldFilters definitions={defs} state={{}} onChange={noop} farmZone="America/New_York" />
+        <Filters />
         <SpoolCard
           spool={{ id: 1, status: 'active', filament_brand: 'Fixture', filament_name: 'PLA', filament_material: 'PLA', custom_fields: { batch_note: 'Long-batch-code-'.repeat(4), temp_band: [200, 220], tags: ['Verified', 'Dry box'] } } as any}
-          customFieldDefs={defs}
+          customFieldDefs={[{ ...defs[0], label: 'L'.repeat(80) }, ...defs.slice(1)]}
           onLoad={noop} onUnload={noop} onUse={noop} onArchive={noop} onEdit={noop} onDry={noop}
         />
       </div>, client)
-      await page.setContent(`<!doctype html><html data-theme-family="${family}"><head><style>${css}</style></head><body>${document.body.innerHTML}</body></html>`)
+      const showCurrent = () => page.setContent(`<!doctype html><html data-theme-family="${family}"><head><style>${css}</style></head><body>${document.body.innerHTML}</body></html>`)
+      await showCurrent()
+      const label = page.locator('dt').filter({ hasText: 'L'.repeat(80) })
+      expect(await label.count()).toBe(1)
+      expect(await label.evaluate(el => {
+        const box = el.getBoundingClientRect()
+        const row = el.parentElement!.getBoundingClientRect()
+        return box.left >= row.left && box.right <= row.right && el.scrollWidth <= el.clientWidth &&
+          box.height > parseFloat(getComputedStyle(el).lineHeight)
+      })).toBe(true)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      for (const [open, confirm] of [
+        ['Add custom field', 'Add field'], ['Edit Temp band', 'Save changes'], ['Delete Temp band', 'Delete field'],
+      ]) {
+        fireEvent.click(screen.getByRole('button', { name: open }))
+        await showCurrent()
+        const dialog = page.getByRole('dialog')
+        for (const name of ['Close', 'Cancel', confirm]) {
+          const action = dialog.getByRole('button', { name, exact: true })
+          await action.scrollIntoViewIfNeeded()
+          expect(await action.isVisible()).toBe(true)
+          const box = await action.boundingBox()
+          expect(box).toBeTruthy()
+          expect(box!.x).toBeGreaterThanOrEqual(0)
+          expect(box!.y).toBeGreaterThanOrEqual(0)
+          expect(box!.x + box!.width).toBeLessThanOrEqual(390)
+          expect(box!.y + box!.height).toBeLessThanOrEqual(844)
+        }
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      }
       settingsView.unmount()
 
       const modalView = mount(<EditSpoolModal

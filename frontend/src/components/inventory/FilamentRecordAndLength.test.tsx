@@ -1,3 +1,4 @@
+import { renderWithQueryClient } from '../../test/renderWithQueryClient'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -92,7 +93,7 @@ describe('EditFilamentModal material details and multi-colour', () => {
     cleanup()
 
     const saved = onSave.mock.calls[0][0]
-    render(<EditFilamentModal filament={{ id: 7, ...saved }} onClose={() => {}} onSave={vi.fn()} />)
+    renderWithQueryClient(<EditFilamentModal filament={{ id: 7, ...saved }} onClose={() => {}} onSave={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: /Material details/i }))
     expect(screen.getByLabelText('Density (g/cm3)')).toHaveValue(1.24)
     expect(screen.getByLabelText('Diameter (mm)')).toHaveValue(1.75)
@@ -103,7 +104,7 @@ describe('EditFilamentModal material details and multi-colour', () => {
 
   it('hides multi-colour controls on a catalogue row and omits multi_color_* from payload', () => {
     const onSave = vi.fn()
-    render(
+    renderWithQueryClient(
       <EditFilamentModal
         filament={{
           id: 9,
@@ -131,7 +132,7 @@ describe('EditFilamentModal material details and multi-colour', () => {
 
   it('clears the arrangement when fewer than two colours remain', () => {
     const onSave = vi.fn()
-    render(<EditFilamentModal filament={{ brand: 'Fixture', name: 'Dual', material: 'PLA',
+    renderWithQueryClient(<EditFilamentModal filament={{ brand: 'Fixture', name: 'Dual', material: 'PLA',
       multi_color_hexes: ['123456', 'ABCDEF'], multi_color_direction: 'coaxial' }} onClose={() => {}} onSave={onSave} />)
     fireEvent.click(screen.getByRole('button', { name: /Material details/i }))
     const arrangement = () => screen.queryByLabelText('One inside the other')
@@ -259,7 +260,7 @@ describe('UseSpoolModal and spools.use API client', () => {
     expect(screen.getByText(/500g \/ 1000g · 167\.6 m/)).toBeInTheDocument()
 
     cleanup()
-    render(
+    renderWithQueryClient(
       <EditSpoolModal
         spool={{ id: 1, filament_id: 5, initial_weight_g: 1000, remaining_weight_g: 500, remaining_length_mm: 167642 }}
         onClose={noop}

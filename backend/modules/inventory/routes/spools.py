@@ -135,6 +135,8 @@ def list_spools(
             **spool_length_fields(s),
             "custom_fields": defs_index.project(s),
         }
+        # Always present: the web picks each spool's applicable definitions by its organisation.
+        spool_dict["org_id"] = s.org_id
         spool_dict.update(bound_reading(observation, s, s.location_printer_id, s.location_slot))
         result.append(spool_dict)
 
@@ -233,7 +235,7 @@ def _create_spool_record(spool, current_user, db, *, commit=True):
         low_stock_threshold_g=spool.low_stock_threshold_g,
         spoolman_spool_id=spool.spoolman_spool_id,
         status=SpoolStatus.ACTIVE,
-        org_id=current_user.get("group_id") if current_user else None,
+        org_id=target_org_id,
     )
     created = _insert_spool_record(db, current_user, values)
     if spool.purchase_evidence is not None:
@@ -379,8 +381,7 @@ def update_spool(spool_id: int, updates: SpoolUpdate, current_user: dict = Depen
     if "status" in update_data:
         update_data["status"] = SpoolStatus(update_data["status"])
 
-    if "custom_fields" in updates.model_fields_set:
-        update_data.pop("custom_fields", None)
+    if update_data.pop("custom_fields", None) is not None:
         merged_cf = validate_and_merge_custom_fields(
             spool.custom_fields, updates.custom_fields, definitions_for_org(db, "spool", spool.org_id))
         assign_custom_fields(spool, merged_cf)

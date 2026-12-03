@@ -80,6 +80,8 @@ def test_definition_validation_key_type_choices_and_strict_fields(client):
         r = _def(client, 'spool', bad_key, 'Label', 'text')
         assert r.status_code == 422, (bad_key, r.status_code, r.text)
 
+    assert _def(client, 'spool', 'shelf\n', 'Shelf', 'text').status_code == 422
+
     # Invalid entity / field type
     assert _def(client, 'printer', 'k1', 'Label', 'text').status_code == 422
     assert _def(client, 'spool', 'k1', 'Label', 'decimal').status_code == 422
@@ -473,6 +475,8 @@ def test_filter_every_type_repeatable_and_unknown_key_org_isolation_and_no_sql(c
         executed.append(statement)
     event.listen(engine, 'before_cursor_execute', _track)
     try:
+        assert client.get('/api/spools?custom.shelf%0A=x').status_code == 400
+        assert executed == []
         bad = client.get("/api/spools?custom.bad'quote=1")
         assert bad.status_code == 400
         assert executed == []
@@ -521,6 +525,7 @@ def test_csv_export_includes_visible_definition_label_columns_only(client, monke
 
 def test_permissions_and_rbac_matrix_registration(client, review_db):
     assert ('POST', '/api/custom-fields') in ACTION_ROUTES['spools.edit']
+    assert ('PUT', '/api/custom-fields/order') in ACTION_ROUTES['spools.edit']
     assert ('PATCH', '/api/custom-fields/{field_id}') in ACTION_ROUTES['spools.edit']
     assert ('DELETE', '/api/custom-fields/{field_id}') in ACTION_ROUTES['spools.edit']
 
@@ -552,7 +557,7 @@ def test_permissions_and_rbac_matrix_registration(client, review_db):
     assert _def(client, 'filament', 'super_ok', 'Super OK', 'text').status_code == 201
 
 
-def test_org_deletion_removes_org_custom_field_definitions_and_keeps_shared(review_db, monkeypatch):
+def test_org_deletion_removes_org_custom_field_definitions_and_keeps_shared(client, review_db, monkeypatch):
     import asyncio
     from modules.organizations import routes as org_routes
     monkeypatch.setattr(org_routes, 'require_feature', lambda _f: None)
@@ -563,6 +568,14 @@ def test_org_deletion_removes_org_custom_field_definitions_and_keeps_shared(revi
         "VALUES('spool',750,'org_field','Org Field','text',FALSE,0),"
         "('spool',NULL,'shared_keep','Shared Keep','text',FALSE,0)"
     ))
+    filament = _filament(client)
+    _def(client, 'spool', 'batch', 'Shared batch', 'text')
+    _as(client, {**ADMIN_A, 'group_id': 750})
+    _def(client, 'spool', 'batch', 'Owned batch', 'text')
+    from modules.inventory.models import Spool
+    kept = Spool(filament_id=filament['id'], org_id=750, custom_fields={'batch': 'private', 'shared_keep': 'visible'})
+    cleared = Spool(filament_id=filament['id'], org_id=750, custom_fields={'org_field': 'private'})
+    review_db.add_all([kept, cleared])
     review_db.commit()
 
     res = asyncio.run(org_routes.delete_org(750, SUPERADMIN, review_db))
@@ -571,3 +584,126 @@ def test_org_deletion_removes_org_custom_field_definitions_and_keeps_shared(revi
         text("SELECT key, org_id FROM custom_field_definitions WHERE key IN ('org_field', 'shared_keep')")
     ).all()
     assert remaining == [('shared_keep', None)]
+    _as(client, SUPERADMIN)
+    assert client.get(f'/api/spools/{kept.id}').json()['custom_fields'] == {'shared_keep': 'visible'}
+    assert review_db.execute(text('SELECT custom_fields IS NULL FROM spools WHERE id=:id'), {'id': cleared.id}).scalar_one()
+    audits = review_db.execute(text("SELECT details FROM audit_logs WHERE action='custom_field.deleted'")).scalars()
+    assert sorted((json.loads(d) for d in audits), key=lambda d: d['key']) == [
+        {'entity': 'spool', 'key': key, 'org_id': 750} for key in ('batch', 'org_field')
+    ]
+
+
+@pytest.mark.parametrize(('kind', 'value'), [
+    ('float', 10**399), ('float_range', [0, 10**399]), ('float_range', [-10**399, 0]),
+    ('datetime', '0001-01-01T00:00:00+01:00'),
+])
+def test_unrepresentable_write_read_and_filter(client, review_db, kind, value):
+    from modules.inventory.models import Spool
+    assert _def(client, 'spool', 'measurement', 'Measurement', kind).status_code == 201
+    sid = _spool(client, _filament(client)['id'])['id']
+    assert client.patch(f'/api/spools/{sid}', json={'custom_fields': {'measurement': value}}).status_code == 422
+    review_db.get(Spool, sid).custom_fields = {'measurement': value}
+    review_db.commit()
+    assert client.get(f'/api/spools/{sid}').json()['custom_fields'] == {}
+    if kind == 'datetime':
+        assert client.get('/api/spools', params={'custom.measurement': value}).status_code == 400
+    else:
+        assert client.get('/api/spools?custom.measurement=0').json() == []
+
+
+@pytest.mark.parametrize('kind', ['float', 'integer_range', 'float_range'])
+def test_exact_numeric_filter(client, kind):
+    n = 2**53
+    _def(client, 'spool', 'size', 'Size', kind)
+    sid = _spool(client, _filament(client)['id'], custom_fields={'size': n if kind == 'float' else [n, n]})['id']
+    assert [r['id'] for r in client.get(f'/api/spools?custom.size={n}').json()] == [sid]
+    assert client.get(f'/api/spools?custom.size={n+1}').json() == []
+
+
+def test_csv_shadowed_definitions_and_formula_cells(client, monkeypatch):
+    from modules.inventory.routes import spool_ops
+    from modules.reporting.routes import exports
+    for module in (spool_ops, exports):
+        monkeypatch.setattr(module, 'require_feature', lambda _: None)
+    _def(client, 'spool', 'size', 'Size', 'text')
+    _def(client, 'spool', 'grade', 'Grade', 'choice', choices=['=1+1'])
+    _def(client, 'spool', 'notes', 'Notes field', 'text')
+    _def(client, 'spool', 'tags', 'Tags', 'choice', choices=['=1+1', 'B'], multi_choice=True)
+    fil = _filament(client)
+    shared = _spool(client, fil['id'], custom_fields={'size': 'M', 'grade': '=1+1', 'notes': '=1+1', 'tags': ['=1+1', 'B']})
+    _as(client, ADMIN_A)
+    _def(client, 'spool', 'size', 'Size', 'integer_range')
+    owned = _spool(client, fil['id'], custom_fields={'size': [1, 2]})
+    _as(client, SUPERADMIN)
+    for route in ('/api/spools/export', '/api/export/spools'):
+        reader = csv.DictReader(io.StringIO(client.get(route).text))
+        assert reader.fieldnames[-5:] == ['Size', 'Grade', 'Notes field', 'Tags', 'Size (school)']
+        rows = {int(r['ID']): r for r in reader}
+        assert [rows[shared['id']][k] for k in reader.fieldnames[-5:]] == ['M', "'=1+1", "'=1+1", "'=1+1, B", '']
+        assert [rows[owned['id']][k] for k in reader.fieldnames[-5:]] == ['', '', '', '', '1 - 2']
+
+
+def test_null_custom_fields_on_all_writers(client):
+    _def(client, 'filament', 'note', 'Note', 'text')
+    _def(client, 'spool', 'note', 'Note', 'text')
+    fil = _filament(client, custom_fields=None)
+    assert fil['custom_fields'] == {}
+    sid = _spool(client, fil['id'], custom_fields=None)['id']
+    for url in (f"/api/filaments/lib_{fil['id']}", f'/api/spools/{sid}'):
+        assert client.patch(url, json={'custom_fields': {'note': 'keep'}}).status_code == 200
+        assert client.patch(url, json={'custom_fields': None}).status_code == 200
+        assert client.get(url).json()['custom_fields'] == {'note': 'keep'}
+    assert client.post('/api/spools/bulk-update', json={'custom_fields': None, 'spool_ids': [sid]}).status_code == 200
+    assert client.get(f'/api/spools/{sid}').json()['custom_fields'] == {'note': 'keep'}
+
+
+def test_form_definition_scopes(client):
+    shared = _def(client, 'spool', 'size', 'Shared', 'text').json()['id']
+    fil = _filament(client)
+    _as(client, ADMIN_A)
+    owned = _def(client, 'spool', 'size', 'School', 'integer').json()['id']
+    sid = _spool(client, fil['id'], custom_fields={'size': 1})['id']
+    route = '/api/custom-fields?entity=spool'
+    for user, expected in ((ADMIN_A, owned), (SUPERADMIN, shared)):
+        _as(client, user)
+        assert [d['id'] for d in client.get(route + '&for_new=true').json()] == [expected]
+        assert [d['id'] for d in client.get(route + f'&spool_id={sid}').json()] == [owned]
+    assert client.get(route + f'&spool_id={sid}&for_new=true').status_code == 400
+    assert client.get(route + f'&spool_id={sid}&for_new=false').status_code == 400
+    assert client.get(f'/api/custom-fields?entity=filament&spool_id={sid}').status_code == 400
+    assert client.get(route + '&spool_id=999').status_code == 404
+    assert client.get('/api/spools').json()[0]['org_id'] == ADMIN_A['group_id']
+    _as(client, ADMIN_B)
+    assert client.get(route + f'&spool_id={sid}').status_code == 404
+
+
+def test_reorder_exact_scope_and_single_audit(client, review_db):
+    shared = _def(client, 'spool', 'shared', 'Shared', 'text').json()['id']
+    _as(client, ADMIN_A)
+    ids = [_def(client, 'spool', key, key, 'text').json()['id'] for key in ('a', 'b', 'c')]
+    url = '/api/custom-fields/order'
+    body = {'entity': 'spool', 'org_id': 1, 'ids': ids[::-1]}
+    for invalid in (ids[1:], ids + [shared], [ids[0], ids[0], ids[2]]):
+        conflict = client.put(url, json={**body, 'ids': invalid})
+        assert conflict.status_code == 409
+        assert conflict.json()['detail'] == 'The list changed. Reload and try again.'
+    assert all(d['sort_order'] == 0 for d in client.get('/api/custom-fields?entity=spool').json())
+    for user, status in ((VIEWER_A, 403), (OP_A, 403), (ADMIN_B, 404)):
+        _as(client, user)
+        assert client.put(url, json=body).status_code == status
+    _as(client, ADMIN_A)
+    assert client.put(url, json={**body, 'org_id': None, 'ids': [shared]}).status_code == 403
+    assert client.put(url, json=body).is_success
+    ordered = client.get('/api/custom-fields?entity=spool').json()
+    assert [(d['id'], d['sort_order']) for d in ordered if d['org_id'] == 1] == list(zip(ids[::-1], (1, 2, 3)))
+    assert review_db.execute(text("SELECT count(*) FROM audit_logs WHERE action='custom_field.updated'")).scalar_one() == 1
+
+
+@pytest.mark.parametrize(('field_type', 'multi', 'value'), [
+    ('integer_range', False, 'M'), ('float_range', False, [True, 1]), ('choice', True, 1),
+])
+def test_csv_formatter_ignores_incompatible_values(field_type, multi, value):
+    from modules.inventory.custom_fields import format_csv_custom_value
+    from modules.inventory.models import CustomFieldDefinition
+    definition = CustomFieldDefinition(field_type=field_type, multi_choice=multi)
+    assert format_csv_custom_value(value, definition) == ''

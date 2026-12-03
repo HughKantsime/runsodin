@@ -1,5 +1,6 @@
 """O.D.I.N. — CSV Export and Audit Log endpoints."""
 
+from core.csv_text import csv_text
 from core.rbac import should_filter_org
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -41,12 +42,6 @@ def _strict_audit_date(value):
 
 AuditDate = Annotated[date, BeforeValidator(_strict_audit_date)]
 
-
-def _audit_csv_text(value):
-    if value is None:
-        return ''
-    value = str(value)
-    return "'" + value if value.startswith(('=', '+', '-', '@', '\t', '\r')) else value
 
 @router.get("/export/jobs")
 def export_jobs_csv(
@@ -282,14 +277,14 @@ def export_audit_logs_csv(
         writer.writerow([
             log_entry.id,
             log_entry.timestamp.isoformat() if log_entry.timestamp else "",
-            _audit_csv_text(log_entry.action),
-            _audit_csv_text(log_entry.entity_type),
+            csv_text(log_entry.action),
+            csv_text(log_entry.entity_type),
             log_entry.entity_id if log_entry.entity_id is not None else "",
-            _audit_csv_text(json.dumps(log_entry.details) if isinstance(log_entry.details, dict) else log_entry.details),
-            _audit_csv_text(log_entry.ip_address),
+            csv_text(json.dumps(log_entry.details) if isinstance(log_entry.details, dict) else log_entry.details),
+            csv_text(log_entry.ip_address),
             actor_id if actor_id is not None else "",
-            _audit_csv_text(actor_name),
-            _audit_csv_text(actor_kind),
+            csv_text(actor_name),
+            csv_text(actor_kind),
         ])
 
     audit_download(db, "export.downloaded", details={"export": "audit-logs", "filters": export_filters(entity_type=entity_type, action=action, date_from=date_from, date_to=date_to, q=q)})

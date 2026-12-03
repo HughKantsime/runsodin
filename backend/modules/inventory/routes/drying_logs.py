@@ -237,8 +237,7 @@ def update_filament(filament_id: str, updates: FilamentUpdateRequest, request: R
             and filament.cost_per_gram is not None):
         _require_global_rate_writer(current_user)
     defs_by_key = load_filament_definitions_map(db)
-    if "custom_fields" in updates.model_fields_set:
-        update_data.pop("custom_fields", None)
+    if update_data.pop("custom_fields", None) is not None:
         merged_cf = validate_and_merge_custom_fields(filament.custom_fields, updates.custom_fields, defs_by_key)
         assign_custom_fields(filament, merged_cf)
 

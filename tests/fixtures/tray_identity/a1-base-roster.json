@@ -1,8 +1,8 @@
 {
   "report_hashes": [
-    "8a5375d99e39223b196ce1f972e106fc2798c54efb4e71878889709e2fcb9713",
-    "07a5f92223b8b5f79a0a3f955ec08a95a863c044e7be0dcc644acdadab4b5b85",
-    "06dbcf4b7c2dfccc1aa533291b870124eee893b1091e6d2096c4172684384cb6"
+    "d183b2c1893a7e13859194e02bd72e04882c9799f2b0f95bfadad9664006d52c",
+    "bd8a4f0022aabe6bef83183e9972319d3e0b2992620042f8f0edea9ef8704c3d",
+    "32c4838258aa4aebeb08c755f6f9b7f967a46d51c29990b9b857448f686f2c82"
   ],
   "final": {
     "observations": [
@@ -160,7 +160,8 @@
         "can_use_by_length": false,
         "remaining_length_mm": null,
         "used_length_mm": null,
-        "custom_fields": {}
+        "custom_fields": {},
+        "org_id": 1
       },
       {
         "sealed": false,
@@ -196,7 +197,8 @@
         "can_use_by_length": false,
         "remaining_length_mm": null,
         "used_length_mm": null,
-        "custom_fields": {}
+        "custom_fields": {},
+        "org_id": 1
       }
     ],
     "spools": [

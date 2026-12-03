@@ -1,3 +1,4 @@
+import { CustomFieldsDisplay, useCustomFieldDefinitions } from './CustomFieldsInputs'
 import { materialLabel, spoolSlotNumbers } from '../../utils/shared'
 import { useFoundry } from '../../hooks/themePreferences'
 import SlotTile from '../foundry/SlotTile'
@@ -22,6 +23,11 @@ import { Modal } from '../ui';
  *     onAssigned={(result) => console.log('Assigned:', result)}
  *   />
  */
+
+function ScannedCustomFields({ spool }: { spool: SpoolLookup }) {
+  const { data } = useCustomFieldDefinitions('spool', { spool_id: spool.id })
+  return <CustomFieldsDisplay values={spool.custom_fields} definitions={data ?? []} />
+}
 
 export default function QRScannerModal({ isOpen, onClose, onAssigned, preselectedPrinter = null, preselectedSlot = null }: { isOpen: boolean; onClose: () => void; onAssigned?: (result: any) => void; preselectedPrinter?: number | null; preselectedSlot?: number | null }) {
   const videoRef = useRef(null);
@@ -295,6 +301,7 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
                   </div>
                 </div>
               </div>
+              {Object.keys(spoolData.custom_fields ?? {}).length > 0 && <ScannedCustomFields spool={spoolData} />}
               <div className="mt-2 text-xs text-[var(--brand-text-muted)] font-mono">{scannedCode}</div>
             </div>
 

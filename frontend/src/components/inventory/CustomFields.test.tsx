@@ -1,12 +1,14 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { config, printers, spools } from '../../api'
+import QRScannerModal from './QRScannerModal'
 import CustomFieldsSettings from '../admin/CustomFieldsSettings'
 import SpoolCard from './SpoolCard'
 import { EditFilamentModal, EditSpoolModal } from './SpoolEditModals'
 import { CreateSpoolModal } from './SpoolModals'
-import { SpoolCustomFieldFilters, serializeSpoolCustomFilters } from './CustomFieldsInputs'
+import { CustomFieldsDisplay, SpoolCustomFieldFilters, useSpoolCustomFilters, effectiveDefinitions } from './CustomFieldsInputs'
 import type { CustomFieldDefinition, Spool } from '../../types'
 
 const cfApi = vi.hoisted(() => ({
@@ -14,6 +16,7 @@ const cfApi = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
   remove: vi.fn(),
+  reorder: vi.fn(),
 }))
 
 vi.mock('../../api/inventory', async () => {
@@ -50,6 +53,11 @@ const ALL_TYPE_DEFS: CustomFieldDefinition[] = [
   { id: 9, entity: 'spool', org_id: null, key: 'flags', label: 'Flags', field_type: 'choice', choices: ['Dry', 'QA'], multi_choice: true, sort_order: 8, created_at: '2026-12-02T00:00:00Z', can_edit: true },
 ]
 
+function FilterHarness({ definitions }: { definitions: CustomFieldDefinition[] }) {
+  const { custom, controls } = useSpoolCustomFilters(definitions)
+  return <><SpoolCustomFieldFilters {...controls} />{definitions.length > 0 && <output>{JSON.stringify(custom)}</output>}</>
+}
+
 function makeClient() {
   return new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
 }
@@ -74,7 +82,13 @@ it('Settings Custom fields panel lists, adds, edits with 409 force, reorders, an
     { id: 1, entity: 'spool', org_id: null, key: 'shelf_bin', label: 'Shelf bin', field_type: 'text', choices: null, multi_choice: false, sort_order: 0, created_at: '2026-12-02T00:00:00Z', can_edit: true },
     { id: 2, entity: 'spool', org_id: null, key: 'grade', label: 'Grade', field_type: 'choice', choices: ['A', 'B'], multi_choice: false, sort_order: 1, created_at: '2026-12-02T00:00:00Z', can_edit: true },
   ]
-  cfApi.list.mockResolvedValue(initial)
+  initial[0].sort_order = 5
+  initial[1].sort_order = 10
+  const third = { ...initial[0], id: 3, key: 'third', label: 'C', sort_order: 10 }
+  cfApi.list.mockResolvedValue([third, ...initial])
+  cfApi.reorder.mockImplementation(async ({ ids }: { ids: number[] }) => {
+    cfApi.list.mockResolvedValue([third, ...initial].map(d => ({ ...d, sort_order: ids.indexOf(d.id) + 1 })))
+  })
   cfApi.create.mockResolvedValue({ id: 3, entity: 'spool', org_id: null, key: 'lot_ref', label: 'Lot ref', field_type: 'text', choices: null, multi_choice: false, sort_order: 2, created_at: '2026-12-02T00:00:00Z', can_edit: true })
   cfApi.update.mockResolvedValue(initial[0])
   cfApi.remove.mockResolvedValue(undefined)
@@ -99,8 +113,12 @@ it('Settings Custom fields panel lists, adds, edits with 409 force, reorders, an
   })))
 
   // Reorder
-  fireEvent.click(screen.getByRole('button', { name: 'Move Grade up' }))
-  await waitFor(() => expect(cfApi.update).toHaveBeenCalledWith(2, { sort_order: 0 }))
+  const labels = () => screen.getAllByRole('button', { name: /^Edit / }).map(button => button.getAttribute('aria-label'))
+  expect(labels()).toEqual(['Edit Shelf bin', 'Edit Grade', 'Edit C'])
+  fireEvent.click(screen.getByRole('button', { name: 'Move C up' }))
+  await waitFor(() => expect(cfApi.reorder).toHaveBeenCalledExactlyOnceWith({ entity: 'spool', org_id: null, ids: [1, 3, 2] }))
+  await waitFor(() => expect(labels()).toEqual(['Edit Shelf bin', 'Edit C', 'Edit Grade']))
+  expect(cfApi.update).not.toHaveBeenCalled()
 
   // Edit choice with 409 conflict then force
   const conflict = Object.assign(new Error('2 spools still use removed choice(s).'), {
@@ -178,26 +196,26 @@ it('Spool and filament forms render every field type under More details and subm
   cleanup()
   const client = makeClient()
   client.setQueryData(['auth', 'me'], { id: 1, role: 'admin', group_id: null })
+  cfApi.list.mockResolvedValue([...ALL_TYPE_DEFS, { ...ALL_TYPE_DEFS[0], id: 10, key: 'constructor', label: 'Maker' }])
   const onCreate = vi.fn()
   mount(<CreateSpoolModal filaments={[{ id: 1, brand: 'Bambu', name: 'PLA', material: 'PLA' }]} onClose={() => {}} onCreate={onCreate} />, client)
-  expect(await screen.findByLabelText('Batch note')).toBeInTheDocument()
+  expect(await screen.findByLabelText('Maker')).toHaveValue('')
+  expect(cfApi.list).toHaveBeenCalledWith('spool', { spool_id: 10 })
+  expect(cfApi.list).toHaveBeenCalledWith('spool', { for_new: true })
+  fireEvent.change(screen.getByLabelText('Filament'), { target: { value: '1' } })
+  const form = screen.getByRole('dialog').querySelector('form')!
+  fireEvent.submit(form)
+  expect(onCreate.mock.calls[0][0]).not.toHaveProperty('custom_fields')
+  fireEvent.change(screen.getByLabelText('Dry cycles'), { target: { value: '3' } })
+  fireEvent.submit(form)
+  expect(onCreate.mock.calls[1][0].custom_fields).toEqual({ dry_cycles: 3 })
 })
 
 it('SpoolCard displays non-empty custom field values and SpoolCustomFieldFilters hides when empty', () => {
   const { container } = mount(
-    <SpoolCustomFieldFilters definitions={[]} state={{}} onChange={() => {}} farmZone="UTC" />,
+    <FilterHarness definitions={[]} />,
   )
   expect(container.firstChild).toBeNull()
-
-  const onChange = vi.fn()
-  mount(
-    <SpoolCustomFieldFilters definitions={ALL_TYPE_DEFS.slice(0, 2)} state={{ note_text: 'abc' }} onChange={onChange} farmZone="UTC" />,
-  )
-  expect(screen.getByLabelText('Batch note')).toHaveValue('abc')
-  expect(serializeSpoolCustomFilters(ALL_TYPE_DEFS, { inspected_at: { start: '2026-12-02T10:00', end: '' }, note_text: 'abc' }, 'America/New_York')).toEqual({
-    note_text: 'abc',
-    inspected_at: '2026-12-02T15:00:00.000Z|',
-  })
 
   cleanup()
   mount(
@@ -220,4 +238,122 @@ it('SpoolCard displays non-empty custom field values and SpoolCustomFieldFilters
   expect(screen.getByText('Yes')).toBeInTheDocument()
   expect(screen.getByText('Dry, QA')).toBeInTheDocument()
   expect(screen.queryByText('Dry cycles:')).not.toBeInTheDocument()
+})
+
+
+it('renders stored instants when farm time arrives and submits only edited keys', async () => {
+  let resolve!: (value: { farm_timezone_effective: { zone: string } }) => void
+  vi.mocked(config.get).mockImplementationOnce(() => new Promise(done => { resolve = done }))
+  cfApi.list.mockResolvedValue(ALL_TYPE_DEFS)
+  const save = vi.fn()
+  mount(<EditSpoolModal spool={{ id: 4, remaining_weight_g: 500, custom_fields: {
+    note_text: '  preserve original', inspected_at: '2026-12-02T15:30:00Z', grade: 'retired',
+  } }} onClose={() => {}} onSave={save} />)
+  expect(await screen.findByLabelText(/Inspected at .*Loading farm time/)).toBeDisabled()
+  await act(() => resolve({ farm_timezone_effective: { zone: 'America/New_York' } }))
+  const when = await screen.findByLabelText(/Inspected at .*New_York/)
+  expect(when).toHaveValue('2026-12-02T10:30')
+  fireEvent.change(screen.getByLabelText('Dry cycles'), { target: { value: '2' } })
+  const form = when.closest('form')!
+  fireEvent.submit(form)
+  expect(save.mock.lastCall[0].custom_fields).toEqual({ dry_cycles: 2 })
+  fireEvent.change(when, { target: { value: '2026-12-02T11:15' } })
+  fireEvent.change(screen.getByLabelText('Batch note'), { target: { value: '' } })
+  fireEvent.submit(form)
+  expect(save.mock.lastCall[0].custom_fields).toEqual({
+    dry_cycles: 2, inspected_at: '2026-12-02T16:15:00.000Z', note_text: null,
+  })
+})
+
+it('selects the effective label and type per spool owner', () => {
+  const shared = ALL_TYPE_DEFS[0]
+  const local = { ...ALL_TYPE_DEFS[2], key: shared.key, org_id: 12 }
+  const defs = [local, shared]
+  expect(effectiveDefinitions(defs, 12)).toEqual([local])
+  expect(effectiveDefinitions(defs, 13)).toEqual([shared])
+  expect(effectiveDefinitions(defs, null)).toEqual([shared])
+})
+
+it('keeps the last valid datetime filter across a daylight-saving gap', async () => {
+  mount(<FilterHarness definitions={ALL_TYPE_DEFS} />)
+  const start = screen.getByLabelText('Inspected at from')
+  await waitFor(() => expect(start).toBeEnabled())
+  fireEvent.change(start, { target: { value: '2026-03-08T01:30' } })
+  expect(screen.getByRole('status')).toHaveTextContent('2026-03-08T06:30:00.000Z|')
+  fireEvent.change(start, { target: { value: '2026-03-08T02:30' } })
+  expect(screen.getByRole('alert')).toHaveTextContent('That time does not exist on that day.')
+  expect(screen.getByRole('status')).toHaveTextContent('2026-03-08T06:30:00.000Z|')
+})
+
+it('looks up the scanned spool definitions and displays its custom values', async () => {
+  cfApi.list.mockResolvedValue([ALL_TYPE_DEFS[0]])
+  vi.spyOn(printers, 'list').mockResolvedValue([])
+  vi.spyOn(spools, 'lookup').mockResolvedValue({ id: 87, name: 'PLA', custom_fields: { note_text: 'Scanned batch' } } as any)
+  mount(<QRScannerModal isOpen onClose={() => {}} />)
+  const input = await screen.findByPlaceholderText(/SPL-/i)
+  fireEvent.change(input, { target: { value: 'SPL-87' } })
+  fireEvent.click(screen.getByRole('button', { name: /look up/i }))
+  expect(await screen.findByText('Scanned batch')).toBeInTheDocument()
+  expect(screen.getByText('Batch note:')).toBeInTheDocument()
+  expect(cfApi.list).toHaveBeenCalledWith('spool', { spool_id: 87 })
+})
+
+
+it('encodes the plus sign in an offset datetime filter', async () => {
+  const fetch = vi.fn().mockResolvedValue(Response.json([]))
+  vi.stubGlobal('fetch', fetch)
+  try {
+    await spools.list({ custom: { inspected_at: '2026-12-02T10:30:00+02:00|' } })
+    expect(fetch.mock.calls[0][0]).toContain('custom.inspected_at=2026-12-02T10%3A30%3A00%2B02%3A00%7C')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('applies text exactly 250 ms after the last edit', () => {
+  vi.useFakeTimers()
+  try {
+    mount(<FilterHarness definitions={[ALL_TYPE_DEFS[0]]} />)
+    const input = screen.getByLabelText('Batch note')
+    fireEvent.change(input, { target: { value: 'first' } })
+    act(() => vi.advanceTimersByTime(200))
+    fireEvent.change(input, { target: { value: 'second' } })
+    act(() => vi.advanceTimersByTime(249))
+    expect(screen.getByRole('status')).toHaveTextContent('{}')
+    act(() => vi.advanceTimersByTime(1))
+    expect(screen.getByRole('status')).toHaveTextContent('{"note_text":"second"}')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+
+it('reads farm config only for a displayed datetime and requires a provider for forms', async () => {
+  const view = render(<CustomFieldsDisplay definitions={ALL_TYPE_DEFS} values={{ note_text: 'Shelf A' }} />)
+  expect(screen.getByText('Shelf A')).toBeInTheDocument()
+  expect(config.get).not.toHaveBeenCalled()
+  view.unmount()
+  expect(() => render(<EditFilamentModal filament={null} onSave={() => {}} onClose={() => {}} />))
+    .toThrow(/No QueryClient/)
+  mount(<CustomFieldsDisplay definitions={ALL_TYPE_DEFS} values={{ inspected_at: '2026-12-02T15:30:00Z' }} />)
+  await waitFor(() => expect(config.get).toHaveBeenCalledTimes(1))
+})
+
+
+it('requests record and creation definitions separately and preserves management scope', async () => {
+  const { customFields } = await vi.importActual<typeof import('../../api/inventory')>('../../api/inventory')
+  const fetch = vi.fn(async (_url: string) => Response.json([]))
+  vi.stubGlobal('fetch', fetch)
+  try {
+    await customFields.list('spool', { for_new: true })
+    await customFields.list('spool', { spool_id: 7 })
+    await customFields.list('spool', 3)
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      '/api/custom-fields?entity=spool&for_new=true',
+      '/api/custom-fields?entity=spool&spool_id=7',
+      '/api/custom-fields?entity=spool&org_id=3',
+    ])
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

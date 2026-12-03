@@ -12,7 +12,7 @@ import { canDo } from '../../permissions'
 import { ProgressBar, Button, SpoolRing } from '../ui'
 import type { Spool, Printer, CustomFieldDefinition } from '../../types'
 import { useFoundry } from '../../hooks/themePreferences'
-import { CustomFieldsDisplay } from './CustomFieldsInputs'
+import { effectiveDefinitions, CustomFieldsDisplay } from './CustomFieldsInputs'
 
 const HYGROSCOPIC_TYPES = new Set([
   'PA', 'NYLON_CF', 'NYLON_GF', 'PPS', 'PPS_CF',
@@ -140,7 +140,7 @@ export default function SpoolCard({ spool, onLoad, onUnload, onUse, onArchive, o
         </div>
       )}
 
-      <CustomFieldsDisplay values={spool.custom_fields} definitions={customFieldDefs} />
+      <CustomFieldsDisplay values={spool.custom_fields} definitions={customFieldDefs && effectiveDefinitions(customFieldDefs, spool.org_id)} />
 
       {/* Hygroscopic indicator */}
       {HYGROSCOPIC_TYPES.has(spool.filament_material) && (

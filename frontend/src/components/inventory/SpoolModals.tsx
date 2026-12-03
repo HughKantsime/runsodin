@@ -14,10 +14,8 @@ import { parseServerDate } from '../../utils/shared'
 import {
   CustomFieldsFormGroup,
   buildCustomFieldsPayload,
-  initialDraftForFields,
+  useCustomFieldDraft,
   useCustomFieldDefinitions,
-  useFarmTimeZone,
-  type CustomFieldDraft,
 } from './CustomFieldsInputs'
 
 const HYGROSCOPIC_TYPES = new Set([
@@ -49,15 +47,8 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
   const [purchaseEnabled, setPurchaseEnabled] = useState(false)
   const [purchase, setPurchase] = useState({ currency: '', price: '', weight: '' })
   const [purchaseError, setPurchaseError] = useState('')
-  const farmZone = useFarmTimeZone()
-  const { data: spoolCustomDefs = [] } = useCustomFieldDefinitions('spool')
-  const [customDraft, setCustomDraft] = useState<CustomFieldDraft>({})
-
-  useEffect(() => {
-    if (spoolCustomDefs.length > 0) {
-      setCustomDraft(prev => ({ ...initialDraftForFields(spoolCustomDefs, undefined, farmZone), ...prev }))
-    }
-  }, [spoolCustomDefs, farmZone])
+  const { data: spoolCustomDefs = [] } = useCustomFieldDefinitions('spool', { for_new: true })
+  const { draft: customDraft, setDraft: setCustomDraft, farmZone } = useCustomFieldDraft(spoolCustomDefs)
 
   const handleSubmit = (e) => {
     e.preventDefault()
@@ -66,7 +57,7 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
       setPurchaseError('Enter a supported currency, plain nonnegative purchase price and positive purchased net weight.'); return
     }
     const { payload: customPayload, error: customError } = buildCustomFieldsPayload(
-      spoolCustomDefs, customDraft, undefined, farmZone, true
+      spoolCustomDefs, customDraft, farmZone, true
     )
     if (customError) {
       setPurchaseError(customError); return

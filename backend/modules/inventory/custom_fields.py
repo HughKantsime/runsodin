@@ -1,6 +1,7 @@
 """Custom field definitions, strict value validation, filtering, and export helpers."""
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime, timezone
 import math
 import re
@@ -9,10 +10,11 @@ import unicodedata
 
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import null
+from sqlalchemy import bindparam, null, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from core.csv_text import csv_text
 from core.dependencies import log_audit
 from core.rbac import (
     _get_org_filter,
@@ -45,12 +47,12 @@ MAX_CHOICES = 50
 MAX_TEXT_VALUE_LEN = 500
 MAX_SORT_ORDER = 1_000_000
 
-_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+_KEY_RE = re.compile(r"[a-z][a-z0-9_]{0,39}")
 _DATETIME_SEP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
 
 
 def is_valid_key(key: Any) -> bool:
-    return isinstance(key, str) and bool(_KEY_RE.match(key))
+    return isinstance(key, str) and bool(_KEY_RE.fullmatch(key))
 
 
 def _has_forbidden_control_char(value: str, *, allow_whitespace: bool = False) -> bool:
@@ -102,7 +104,10 @@ def _parse_iso_datetime_with_offset(value: Any, label: str = "Date and time") ->
         raise ValueError(f"{label} must be a valid ISO 8601 date-time string with a timezone offset")
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise ValueError(f"{label} must include a timezone offset")
-    return parsed.astimezone(timezone.utc)
+    try:
+        return parsed.astimezone(timezone.utc)
+    except OverflowError:
+        raise ValueError(f"{label} is outside the supported date range") from None
 
 
 def _format_utc_datetime(dt: datetime) -> str:
@@ -477,9 +482,38 @@ def delete_definition(db: Session, field_id: int, current_user: dict) -> None:
     db.commit()
 
 
+def remove_org_custom_fields(db: Session, org_id: int) -> list[tuple[int, dict[str, Any]]]:
+    """Strip an organisation's own custom values and delete its definitions.
+
+    Returns ``(definition id, audit details)`` per deleted definition: the caller stages one
+    ``custom_field.deleted`` audit row each and commits (audit and change in one transaction).
+    """
+    definitions = db.query(CustomFieldDefinition).filter_by(org_id=org_id).all()
+    keys = {d.key for d in definitions if d.entity == "spool"}
+    if keys:
+        spools = db.query(Spool).filter(Spool.org_id == org_id, Spool.custom_fields.isnot(None))
+        for spool in spools:
+            if isinstance(spool.custom_fields, dict) and keys.intersection(spool.custom_fields):
+                assign_custom_fields(spool, {k: v for k, v in spool.custom_fields.items() if k not in keys})
+    removed = [(d.id, {"entity": d.entity, "key": d.key, "org_id": d.org_id}) for d in definitions]
+    for definition in definitions:
+        db.delete(definition)
+    db.flush()
+    return removed
+
+
 # ====================================================================
 # Value validation, merge, and read projection
 # ====================================================================
+
+
+def _finite_float(value: Any) -> bool:
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def validate_custom_value(value: Any, defn: CustomFieldDefinition) -> Any:
@@ -508,7 +542,7 @@ def validate_custom_value(value: Any, defn: CustomFieldDefinition) -> Any:
         return value
 
     if ft == "float":
-        if type(value) not in (int, float) or not math.isfinite(value):
+        if not _finite_float(value):
             raise ValueError(f"{label} must be a finite number")
         return float(value)
 
@@ -526,13 +560,9 @@ def validate_custom_value(value: Any, defn: CustomFieldDefinition) -> Any:
         if not isinstance(value, list) or len(value) != 2:
             raise ValueError(f"{label} must be a range of two numbers")
         low, high = value
-        if (
-            type(low) not in (int, float)
-            or type(high) not in (int, float)
-            or not (math.isfinite(low) and math.isfinite(high))
-        ):
+        if not (_finite_float(low) and _finite_float(high)):
             raise ValueError(f"{label} must be a range of two finite numbers")
-        if float(low) > float(high):
+        if low > high:
             raise ValueError(f"{label} minimum cannot exceed maximum")
         return [float(low), float(high)]
 
@@ -612,14 +642,14 @@ def is_value_compatible_with_definition(value: Any, defn: CustomFieldDefinition)
     if ft == "integer":
         return type(value) is int
     if ft == "float":
-        return type(value) in (int, float) and math.isfinite(value)
+        return _finite_float(value)
     if ft == "integer_range":
         return isinstance(value, list) and len(value) == 2 and all(type(x) is int for x in value)
     if ft == "float_range":
         return (
             isinstance(value, list)
             and len(value) == 2
-            and all(type(x) in (int, float) and math.isfinite(x) for x in value)
+            and all(_finite_float(x) for x in value)
         )
     if ft == "datetime":
         if not isinstance(value, str):
@@ -677,18 +707,6 @@ class SpoolDefinitionsIndex:
     def project(self, spool: Spool) -> dict[str, Any]:
         return project_custom_fields(spool.custom_fields, self.for_spool_org(spool.org_id))
 
-    def export_columns(self) -> list[CustomFieldDefinition]:
-        """Deduplicated visible spool definitions in display order for CSV export."""
-        seen: dict[str, CustomFieldDefinition] = {}
-        order: list[str] = []
-        for d in self.visible_defs:
-            if d.key not in seen:
-                order.append(d.key)
-                seen[d.key] = d
-            elif d.org_id is not None:
-                seen[d.key] = d
-        return [seen[k] for k in order]
-
 
 def load_spool_definitions_index(
     db: Session,
@@ -739,26 +757,20 @@ def _compile_filter_matcher(defn: CustomFieldDefinition, raw_value: str):
             raise ValueError(f"Filter for {label} must be a whole number")
         return lambda stored: type(stored) is int and stored == target
 
-    if ft == "float":
+    if ft in ("float", "integer_range", "float_range"):
         try:
-            target = float(raw_value.strip())
+            target = int(raw_value)
         except ValueError:
-            raise ValueError(f"Filter for {label} must be a number")
-        if not math.isfinite(target):
-            raise ValueError(f"Filter for {label} must be a finite number")
-        return lambda stored: type(stored) in (int, float) and float(stored) == target
-
-    if ft in ("integer_range", "float_range"):
-        try:
-            target = float(raw_value.strip())
-        except ValueError:
-            raise ValueError(f"Filter for {label} must be a number")
-        if not math.isfinite(target):
-            raise ValueError(f"Filter for {label} must be a finite number")
-        return (
-            lambda stored: isinstance(stored, list)
-            and len(stored) == 2
-            and float(stored[0]) <= target <= float(stored[1])
+            try:
+                target = float(raw_value)
+            except ValueError:
+                raise ValueError(f"Filter for {label} must be a number") from None
+            if not math.isfinite(target):
+                raise ValueError(f"Filter for {label} must be a finite number")
+        if ft == "float":
+            return lambda stored: _finite_float(stored) and stored == target
+        return lambda stored: (
+            is_value_compatible_with_definition(stored, defn) and stored[0] <= target <= stored[1]
         )
 
     if ft == "boolean":
@@ -897,7 +909,7 @@ def filter_filaments_by_custom_fields(
 
 
 def format_csv_custom_value(value: Any, defn: CustomFieldDefinition) -> str:
-    if value is None:
+    if not is_value_compatible_with_definition(value, defn):
         return ""
     ft = defn.field_type
     if ft == "boolean":
@@ -905,21 +917,28 @@ def format_csv_custom_value(value: Any, defn: CustomFieldDefinition) -> str:
     if ft in ("integer_range", "float_range"):
         return f"{value[0]} - {value[1]}"
     if ft == "choice" and defn.multi_choice:
-        return ", ".join(str(x) for x in value)
+        return csv_text(", ".join(value))
+    if ft in ("text", "choice"):
+        return csv_text(value)
     return str(value)
 
 
 def spool_csv_custom_columns(db: Session, current_user: dict) -> tuple[list[str], Any]:
-    """Return ``(headers, row_values(spool) -> list[str])`` for spool CSV exports."""
+    """Return headers and a row formatter in visible definition order."""
     index = load_spool_definitions_index(db, current_user)
-    cols = index.export_columns()
-    headers = [d.label for d in cols]
+    cols = index.visible_defs
+    labels = Counter(d.label for d in cols)
+    orgs = {d.org_id for d in cols if d.org_id is not None and labels[d.label] > 1}
+    names = {}
+    if orgs:
+        query = text("SELECT id, name FROM groups WHERE id IN :ids").bindparams(bindparam("ids", expanding=True))
+        names = dict(db.execute(query, {"ids": sorted(orgs)}).all())
+    headers = [csv_text(f"{d.label} ({names[d.org_id]})" if d.org_id in names and labels[d.label] > 1 else d.label)
+               for d in cols]
 
     def row_values(spool: Spool) -> list[str]:
-        projected = index.project(spool)
-        return [
-            format_csv_custom_value(projected[d.key], d) if d.key in projected else ""
-            for d in cols
-        ]
+        effective = index.for_spool_org(spool.org_id)
+        values = spool.custom_fields if isinstance(spool.custom_fields, dict) else {}
+        return [format_csv_custom_value(values.get(d.key), d) if effective.get(d.key) is d else "" for d in cols]
 
     return headers, row_values

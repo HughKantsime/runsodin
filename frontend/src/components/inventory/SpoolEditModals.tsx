@@ -4,15 +4,13 @@ import PrinterGramReading from './PrinterGramReading'
 import { SpoolMatchNotice } from './RfidMatchNotice'
 import { materialLabel } from '../../utils/shared'
 import CataloguePicker from './CataloguePicker'
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { Modal } from '../ui'
 import {
   CustomFieldsFormGroup,
   buildCustomFieldsPayload,
-  initialDraftForFields,
+  useCustomFieldDraft,
   useCustomFieldDefinitions,
-  useFarmTimeZone,
-  type CustomFieldDraft,
 } from './CustomFieldsInputs'
 
 // Match the existing exact material labels used by catalogue relabelling.
@@ -36,17 +34,8 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
   });
 
   const [error, setError] = useState('');
-  const farmZone = useFarmTimeZone();
-  const { data: spoolCustomDefs = [] } = useCustomFieldDefinitions('spool');
-  const [customDraft, setCustomDraft] = useState<CustomFieldDraft>(() =>
-    initialDraftForFields(spoolCustomDefs, spool?.custom_fields, farmZone)
-  );
-
-  useEffect(() => {
-    if (spoolCustomDefs.length > 0) {
-      setCustomDraft(prev => ({ ...initialDraftForFields(spoolCustomDefs, spool?.custom_fields, farmZone), ...prev }));
-    }
-  }, [spoolCustomDefs, spool?.custom_fields, farmZone]);
+  const { data: spoolCustomDefs = [] } = useCustomFieldDefinitions('spool', { spool_id: spool.id })
+  const { draft: customDraft, setDraft: setCustomDraft, farmZone } = useCustomFieldDraft(spoolCustomDefs, spool.custom_fields)
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -74,7 +63,7 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
       return;
     }
     const { payload: customPayload, error: customError } = buildCustomFieldsPayload(
-      spoolCustomDefs, customDraft, spool?.custom_fields, farmZone, false
+      spoolCustomDefs, customDraft, farmZone, false
     );
     if (customError) {
       setError(customError);
@@ -289,17 +278,8 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
   const [multiColors, setMultiColors] = useState<string[]>(
     Array.isArray(filament?.multi_color_hexes) ? [...filament.multi_color_hexes] : []
   )
-  const farmZone = useFarmTimeZone()
   const { data: filamentCustomDefs = [] } = useCustomFieldDefinitions('filament')
-  const [customDraft, setCustomDraft] = useState<CustomFieldDraft>(() =>
-    initialDraftForFields(filamentCustomDefs, filament?.custom_fields, farmZone)
-  )
-
-  useEffect(() => {
-    if (filamentCustomDefs.length > 0) {
-      setCustomDraft(prev => ({ ...initialDraftForFields(filamentCustomDefs, filament?.custom_fields, farmZone), ...prev }))
-    }
-  }, [filamentCustomDefs, filament?.custom_fields, farmZone])
+  const { draft: customDraft, setDraft: setCustomDraft, farmZone } = useCustomFieldDraft(filamentCustomDefs, filament?.custom_fields)
 
   const hasColourPair = (colors: string[]) => colors.filter(color => color.trim()).length >= 2
   const updateColors = (colors: string[]) => {
@@ -377,7 +357,7 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
     }
 
     const { payload: customPayload, error: customError } = buildCustomFieldsPayload(
-      filamentCustomDefs, customDraft, filament?.custom_fields, farmZone, !filament
+      filamentCustomDefs, customDraft, farmZone, !filament
     )
     if (customError) {
       setFormError(customError)

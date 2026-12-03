@@ -64,12 +64,11 @@ def test_upgrade_retains_rows_enforces_partial_uniqueness_and_converges(native_e
             "INSERT INTO custom_field_definitions(entity,org_id,key,label,field_type,multi_choice,sort_order) "
             "VALUES('spool',NULL,'batch','Batch','text',FALSE,0)"
         )
-        with db.begin_nested():
-            with pytest.raises(IntegrityError):
-                db.exec_driver_sql(
-                    "INSERT INTO custom_field_definitions(entity,org_id,key,label,field_type,multi_choice,sort_order) "
-                    "VALUES('spool',NULL,'batch','Batch Dup','text',FALSE,1)"
-                )
+        with pytest.raises(IntegrityError), db.begin_nested():
+            db.exec_driver_sql(
+                "INSERT INTO custom_field_definitions(entity,org_id,key,label,field_type,multi_choice,sort_order) "
+                "VALUES('spool',NULL,'batch','Batch Dup','text',FALSE,1)"
+            )
 
         # Same key is allowed in a different entity (filament) and in org 1 and org 2.
         db.exec_driver_sql(
@@ -85,12 +84,11 @@ def test_upgrade_retains_rows_enforces_partial_uniqueness_and_converges(native_e
             "VALUES('spool',2,'batch','Org2 Batch','text',FALSE,0)"
         )
         # Duplicate (entity, org_id, key) for non-null org_id is refused.
-        with db.begin_nested():
-            with pytest.raises(IntegrityError):
-                db.exec_driver_sql(
-                    "INSERT INTO custom_field_definitions(entity,org_id,key,label,field_type,multi_choice,sort_order) "
-                    "VALUES('spool',1,'batch','Org1 Dup','text',FALSE,1)"
-                )
+        with pytest.raises(IntegrityError), db.begin_nested():
+            db.exec_driver_sql(
+                "INSERT INTO custom_field_definitions(entity,org_id,key,label,field_type,multi_choice,sort_order) "
+                "VALUES('spool',1,'batch','Org1 Dup','text',FALSE,1)"
+            )
 
     repeat_result = bootstrap_database(native_engine)
     assert repeat_result['applied'] == []

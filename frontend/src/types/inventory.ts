@@ -71,6 +71,7 @@ export interface PrinterTrayReading {
 }
 
 export interface Spool {
+  org_id?: number | null;
   printer_reading?: PrinterTrayReading
   id: number;
   color_name?: string | null

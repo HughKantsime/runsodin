@@ -1,6 +1,6 @@
 {
   "report_hashes": [
-    "01b43a09fa6a0a9af45f8ba5bc43991971056a8dc052220f4b76562b206661bc"
+    "e8020fd4d42a593de744447b0c96531323ba96a1924eed47479fc9ba81c434ce"
   ],
   "final": {
     "observations": [
@@ -71,7 +71,8 @@
         "can_use_by_length": false,
         "remaining_length_mm": null,
         "used_length_mm": null,
-        "custom_fields": {}
+        "custom_fields": {},
+        "org_id": 1
       }
     ],
     "spools": [

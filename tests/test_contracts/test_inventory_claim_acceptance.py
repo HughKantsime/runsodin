@@ -154,7 +154,7 @@ def test_seal_retries_audit_only_changes_with_actor(inventory_client, review_db)
         scope.clear()
 
 
-def test_spool_list_reads_seal_flags_in_one_query(inventory_client, review_db):
+def test_spool_list_reads_seal_flags_and_definitions_in_two_queries(inventory_client, review_db):
     from sqlalchemy import event
     sealed = shelf_spool(inventory_client)
     assert inventory_client.post(f'/api/spools/{sealed}/seal').status_code == 200
@@ -171,7 +171,8 @@ def test_spool_list_reads_seal_flags_in_one_query(inventory_client, review_db):
             event.remove(engine, 'before_cursor_execute', capture)
         assert response.status_code == 200, response.text
         assert {row['id']: row['sealed'] for row in response.json()} == {sealed: True, **dict.fromkeys(opened, False)}
-        assert len(queries) == 1
+        assert len(queries) == 2
+        assert sum("from custom_field_definitions" in q.lower() for q in queries) == 1
 
 
 def test_bulk_delete_clears_only_the_deleted_spools_seal(inventory_client, review_db):
