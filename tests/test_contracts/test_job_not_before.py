@@ -320,6 +320,34 @@ def test_schedule_event_reaches_timeline_readers(booked_jobs, wire_client, now, 
             socket.send_json.assert_not_awaited()
 
 
+@pytest.mark.parametrize("case", ["no_printer", "inactive_printer", "malformed_audience"])
+def test_schedule_event_uses_job_org_without_active_printer(booked_jobs, monkeypatch, case):
+    from core import db as core_db
+    from core.app_websocket import ConnectionManager
+    from sqlalchemy.orm import sessionmaker
+
+    client, db = booked_jobs
+    monkeypatch.setattr(core_db, "SessionLocal", sessionmaker(db.get_bind()))
+    db.execute(text("UPDATE printers SET is_active=FALSE WHERE id=9"))
+    db.commit()
+    response = client.patch("/jobs/201", json={"not_before": "2026-12-01T15:00:00"})
+    assert response.status_code == 200 and response.json()["status"] == "pending"
+    event = json.loads(db.scalar(text("SELECT data FROM ws_events WHERE event_type='job_schedule_changed'")))
+    if case == "no_printer":
+        event["_audience"] = {"org_id": 1}
+    elif case == "malformed_audience":
+        event["_audience"] = ["invalid"]
+    manager = ConnectionManager()
+    for group in (1, 2):
+        manager.active.append((AsyncMock(), {"id": group, "role": "operator", "group_id": group,
+                                              "_license_allowed": True}))
+    assert asyncio.run(manager.broadcast(event)) == (0 if case == "malformed_audience" else 1)
+    if case != "malformed_audience":
+        manager.active[0][0].send_json.assert_awaited_once_with(
+            {"type": "job_schedule_changed", "data": {"job_id": 201}})
+    manager.active[1][0].send_json.assert_not_awaited()
+
+
 @pytest.mark.parametrize("earliest,action,new_start", [
     ("2026-12-01T12:01:00", "job.schedule_moved", "2026-12-01T12:15:00"),
     ("2026-12-09T12:00:00", "job.returned_to_queue", None),

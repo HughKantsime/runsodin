@@ -222,10 +222,10 @@ def test_skipped_observation_rechecks_final_status_before_alert(quiet_outcomes,m
     db.add(AlertPreference(user_id=3,alert_type=AlertType.QUEUE_SKIPPED,in_app=True,email=False,browser_push=False))
     db.execute(text("INSERT INTO jobs(id,item_name,status,charged_to_org_id,charged_to_user_id,quantity,duration_hours,hold,priority) VALUES(901,'Synthetic changed state','pending',1,3,NULL,1,FALSE,3)"));db.commit()
     original=alert_dispatcher.lock_queue_alert
-    def lock(session,identifier,typ):
+    def lock(session,identifier,typ,**options):
         if identifier==901:
             session.execute(text("UPDATE jobs SET status='completed' WHERE id=901") if change=='completed' else text('UPDATE jobs SET hold=TRUE WHERE id=901'))
-        return original(session,identifier,typ)
+        return original(session,identifier,typ,**options)
     monkeypatch.setattr(alert_dispatcher,'lock_queue_alert',lock)
     result=Scheduler(SchedulerConfig(horizon_days=1)).run(db,start_date=datetime(2026,10,12,12,tzinfo=timezone.utc))
     assert result.skipped_count==1

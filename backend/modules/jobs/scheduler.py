@@ -36,6 +36,7 @@ SKIP_MESSAGES = {
     "revision_changed": "The approval changed during scheduling. Review its current state before scheduling again.",
     "current_state_changed": "The job changed during scheduling. Review its current state before scheduling again.",
     "job_busy": "The job is being edited. It will be checked on the next scheduling run.",
+    "printer_busy": "The printer's schedule is being changed. The job will be checked on the next scheduling run.",
     "slot_taken": "Another booking took this printer slot. The job will be checked on the next scheduling run.",
     "pinned_printer_inactive": "The printer this job is pinned to is inactive. Re-activate it or change the job's printer; the job remains queued.",
     "pinned_printer_missing": "The printer this job is pinned to no longer exists. Choose another printer; the job remains queued.",
@@ -461,9 +462,9 @@ class Scheduler(SchedulerPlanning):
             for job_id, reason in skipped
         }
         for job_id, reason in sorted(skipped, key=lambda item: item[0]):
-            if reason == "job_busy":
-                continue  # Never wait for the editor's job lock to stage a queue alert.
-            if not lock_queue_alert(db, job_id, AlertType.QUEUE_SKIPPED):
+            if reason in ("job_busy", "printer_busy"):
+                continue  # Transient contention is reported in this run's waiting reasons.
+            if not lock_queue_alert(db, job_id, AlertType.QUEUE_SKIPPED, skip_locked=True):
                 continue
             row = db.execute(text("SELECT item_name,charged_to_user_id,submitted_by FROM jobs "
                 "WHERE id=:id AND status='pending' AND hold IS FALSE"), {"id": job_id}).mappings().first()

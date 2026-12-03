@@ -177,6 +177,27 @@ def test_scheduler_preserves_pinned_plan(review_db, monkeypatch, enabled, auto_d
 
 # ---------------- Attended-hours scheduler planning ----------------
 
+def test_off_grid_manual_booking_preserves_base_assignments(review_db, monkeypatch):
+    """Ran the scheduler and planner from 7fd9cfb1 with this setup. Job 900's
+    estimate ends at 06:30, its booking ends at 07:07, and clearing finishes
+    at 07:12. Jobs 901 and 902 started at 07:15 and 08:30 on printer 9."""
+    from modules.jobs.scheduler import Scheduler, SchedulerConfig
+
+    _setup_fixed_fleet(review_db, monkeypatch)
+    review_db.execute(text("UPDATE printers SET is_active=FALSE WHERE id<>9"))
+    _add_job(review_db, 900, colors="red", hours=0.5, status="scheduled", printer_id=9,
+             start=BASELINE_START, end=BASELINE_START + timedelta(minutes=67))
+    for jid in (901, 902):
+        _add_job(review_db, jid, colors="red")
+    attendance = {**default_attended_hours(), "enabled": True, "bed_clear_minutes": 5,
+                  "weekly": {"mon": [["06:00", "12:00"]]}}
+    planner = Scheduler(SchedulerConfig(horizon_days=1, attended_hours=attendance))
+    result = planner.run(review_db, start_date=BASELINE_START)
+    assert [(a.job_id, a.printer_id, a.start_slot, a.end_slot) for a in result.assignments] == [
+        (901, 9, 5, 9), (902, 9, 10, 14)]
+    assert result.skipped_count == 0
+
+
 @pytest.mark.parametrize(
     "bed_clear_minutes, override, expected_start",
     [

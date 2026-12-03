@@ -95,9 +95,15 @@ def seed_alert_preferences(db: Session, user_id: int, *, commit: bool = True):
 # Deduplication
 # ============================================================
 
-def lock_queue_alert(db: Session, job_id: int, alert_type: AlertType) -> bool:
+def lock_queue_alert(db: Session, job_id: int, alert_type: AlertType, *, skip_locked=False) -> bool:
     """Serialize queue outcome dedup within the caller-owned transaction."""
     if db.get_bind().dialect.name == "postgresql":
+        if skip_locked:
+            # Only a still-pending job with an alert recipient needs the
+            # scheduler's final deduplication lock.
+            return db.execute(text("SELECT id FROM jobs WHERE id=:id AND status='pending' AND hold IS FALSE "
+                                   "AND (charged_to_user_id IS NOT NULL OR submitted_by IS NOT NULL) "
+                                   "FOR UPDATE SKIP LOCKED"), {"id": job_id}).first() is not None
         return db.execute(text("SELECT id FROM jobs WHERE id=:id FOR UPDATE"), {"id": job_id}).first() is not None
     # Even a zero-row update obtains SQLite's writer boundary. Busy must propagate.
     db.execute(text("UPDATE alerts SET is_read=is_read WHERE job_id=:id AND alert_type=:type"),

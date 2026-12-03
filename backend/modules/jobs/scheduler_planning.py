@@ -1,7 +1,9 @@
 """Capacity planning and guarded assignment for the scheduler."""
 from datetime import datetime, timezone
 from typing import Optional, Dict, Tuple
-from sqlalchemy import func, text
+from fastapi import HTTPException
+from sqlalchemy import func, literal_column, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from core.base import JobStatus
 from core.registry import registry
@@ -143,7 +145,7 @@ class SchedulerPlanning:
         usage_map = self._booked_capacity(db, printer_states, planning_now, start_date, total_slots, result.errors)
 
         # Get pending jobs to schedule
-        pending_jobs = db.query(Job).filter(
+        pending = db.query(Job).filter(
             Job.status == JobStatus.PENDING,
             Job.hold.is_(False),
             Job.id.in_(candidates)
@@ -151,7 +153,17 @@ class SchedulerPlanning:
             # Same queue order as GET /jobs: priority, then drag position within
             # the priority (unplaced last), then age.
             Job.effective_priority, Job.queue_position.is_(None), Job.queue_position, Job.created_at, Job.id
-        ).populate_existing().all()
+        ).populate_existing()
+        postgres = db.get_bind().dialect.name == 'postgresql'
+        if postgres:
+            # Edits may commit during the unlocked fit search. Accept the fit
+            # only for the same job version that supplied its planning inputs.
+            job_version = literal_column("jobs.xmin::text")
+            rows = pending.add_columns(job_version).all()
+            versions = {job.id: version for job, version in rows}
+            pending_jobs = [job for job, _ in rows]
+        else:
+            pending_jobs = pending.all()
         
         from modules.jobs.education_order import education_order
         education_ids = set(db.execute(text("SELECT job_id FROM education_submissions")).scalars())
@@ -179,15 +191,7 @@ class SchedulerPlanning:
         skipped = []
         # Schedule each job
         education_policy = registry.get_provider("EducationPolicyProvider")
-        postgres = db.get_bind().dialect.name == 'postgresql'
         for job in pending_jobs:
-            # Order shared with schedule edits: job first, then the selected printer.
-            # Earlier assignments keep their printer locks until this run commits.
-            if postgres and not db.query(Job.id).filter_by(id=job.id).with_for_update(skip_locked=True).first():
-                result.skipped_count += 1
-                skipped.append((job.id, "job_busy"))
-                result.errors.append(f"Could not schedule job {job.id}: job is being edited")
-                continue
             assigned = db.get(Printer, job.printer_id) if job.printer_id is not None else None
             unsupported = scheduling_refusal(assigned) if assigned is not None else None
             if unsupported:
@@ -315,11 +319,35 @@ class SchedulerPlanning:
             
             if best_fit:
                 printer = printer_states[best_fit["printer_id"]].printer
+                # Roll back a refused attempt's row locks. Successful assignments
+                # keep both rows locked until the run commits.
+                attempt = db.begin_nested() if postgres else None
                 if postgres:
-                    db.query(Printer.id).filter_by(id=printer.id).with_for_update().first()
+                    locked_version = (db.query(job_version).filter(Job.id == job.id)
+                                      .with_for_update(skip_locked=True).scalar())
+                    if locked_version is None:
+                        attempt.rollback()
+                        result.skipped_count += 1
+                        skipped.append((job.id, "job_busy"))
+                        result.errors.append(f"Could not schedule job {job.id}: job is being edited")
+                        continue
+                    if locked_version != versions[job.id]:
+                        attempt.rollback()
+                        result.skipped_count += 1
+                        skipped.append((job.id, "current_state_changed"))
+                        result.errors.append(f"Could not schedule job {job.id}: current state changed")
+                        continue
+                    if not db.query(Printer.id).filter_by(id=printer.id).with_for_update(skip_locked=True).first():
+                        attempt.rollback()
+                        result.skipped_count += 1
+                        skipped.append((job.id, "printer_busy"))
+                        result.errors.append(f"Could not schedule job {job.id}: the printer's schedule is being changed")
+                        continue
                 else:
                     _sqlite_outer_transaction(db)
                 if self._slot_conflict_end(db, job.id, printer, best_fit, start_date, total_slots) is not None:
+                    if attempt is not None:
+                        attempt.rollback()
                     result.skipped_count += 1
                     skipped.append((job.id, "slot_taken"))
                     result.errors.append(f"Could not schedule job {job.id}: the printer slot is already booked")
@@ -333,6 +361,8 @@ class SchedulerPlanning:
                         expected_revision=int(education_context["lifecycle_revision"]),
                     )
                     if not advanced:
+                        if attempt is not None:
+                            attempt.rollback()
                         result.skipped_count += 1
                         skipped.append((job.id, "revision_changed"))
                         result.errors.append(
@@ -364,12 +394,16 @@ class SchedulerPlanning:
                                 'owner':printer_states[best_fit['printer_id']].authority['org_id'],
                                 'sharing':printer_states[best_fit['printer_id']].authority['stored_shared']}) or None
                     if changed is None:
+                        if attempt is not None:
+                            attempt.rollback()
                         db.expire(job)
                         result.skipped_count += 1
                         skipped.append((job.id, "current_state_changed"))
                         result.errors.append(f'Could not schedule job {job.id}: current state changed')
                         continue
                     db.expire(job)
+                if attempt is not None:
+                    attempt.commit()
                 # Reserve projected capacity only after the database accepted it.
                 self._apply_assignment(job=job, fit=best_fit,
                                        printer_states=printer_states, usage_map=usage_map,
@@ -433,7 +467,13 @@ class SchedulerPlanning:
 
         # lock_mapping_edit holds the job (NOWAIT on PostgreSQL). Both writers
         # take the printer second and hold it through the occupancy check and commit.
-        printer = db.query(Printer).filter_by(id=job.printer_id, is_active=True).with_for_update().first()
+        try:
+            printer = db.query(Printer).filter_by(id=job.printer_id, is_active=True).with_for_update(nowait=True).first()
+        except OperationalError as exc:
+            if getattr(exc.orig, "sqlstate", None) != "55P03":
+                raise
+            db.rollback()
+            raise HTTPException(409, "The schedule is being updated. Try again in a moment.") from None
         if printer is None or hold_reason(db, printer.id):
             return None
         start = self._round_up_to_next_slot(now)
