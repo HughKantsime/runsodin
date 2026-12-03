@@ -25,13 +25,15 @@ def check_action(db, actor, action):
         raise SlicerRefusal(403, detail)
 
 
-def audit(db, actor, action, file_id=None):
+def audit(db, actor, action, file_id=None, *, reason=None):
     settings = actor.get("_slicer") or {}
     details = {
         "user_id": actor["id"], "prefix": actor["_token_prefix"], "arrival": settings.get("arrival"),
     }
     if actor.get("_slicer_folder"):
         details["folder"] = actor["_slicer_folder"]
+    if reason is not None:
+        details["reason"] = reason
     log_audit(db, "slicer." + action, "print_file", file_id, details)
 
 

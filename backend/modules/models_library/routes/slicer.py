@@ -1,7 +1,9 @@
 """Receive the print-host requests sent by desktop slicers."""
+import asyncio
 import errno
 import logging
 from pathlib import Path
+from threading import Event
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Security
@@ -42,6 +44,36 @@ router = APIRouter(tags=["Slicer"], route_class=BoundedUploadRoute, dependencies
 
 class FileTooLarge(MultiPartException):
     pass
+
+
+class UploadCancelled(SlicerRefusal):
+    pass
+
+
+async def receive_education(request, db, actor, file):
+    disconnected = Event()
+
+    async def watch_disconnect():
+        while True:
+            if (await request.receive())["type"] == "http.disconnect":
+                disconnected.set()
+                return
+
+    def check_connection():
+        if disconnected.is_set():
+            raise UploadCancelled(499, "Upload cancelled.")
+
+    watcher = asyncio.create_task(watch_disconnect())
+    try:
+        await run_in_threadpool(submit_slicer_education, db, actor, file, check_connection)
+    finally:
+        watcher.cancel()
+        try:
+            await watcher
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            logging.getLogger("odin.api").debug("Slicer disconnect watcher failed (%s)", type(exc).__name__)
 
 
 class SlicerForm(BoundedMultiPartParser):
@@ -163,11 +195,11 @@ def authorize(db, request):
     return actor
 
 
-def record_refusal(db, request, stored=None):
+def record_refusal(db, request, stored=None, *, reason=None):
     db.rollback()
     actor = getattr(request.state, "slicer_actor", None)
     if actor:
-        audit(db, actor, "refused", stored["id"] if stored else None)
+        audit(db, actor, "refused", stored["id"] if stored else None, reason=reason)
         db.commit()
 
 
@@ -220,7 +252,7 @@ async def receive(request, db, *, upload):
                 raise SlicerRefusal(400, "Export the selected plate as plate one for teacher review.")
             if not file.filename.lower().endswith(".3mf"):
                 raise SlicerRefusal(400, "Send a sliced 3MF file for teacher review.")
-            await run_in_threadpool(submit_slicer_education, db, actor, file)
+            await receive_education(request, db, actor, file)
             location = "/education?tab=submissions"
         else:
             if mode == "library" and "plateindex" in form:
@@ -254,7 +286,7 @@ async def receive(request, db, *, upload):
         if not isinstance(exc, (HTTPException, OdinError, MultiPartException, FormParserError, OSError)):
             logging.getLogger("odin.api").warning("Slicer upload failed (%s)", type(exc).__name__)
         try:
-            record_refusal(db, request, stored)
+            record_refusal(db, request, stored, reason="cancelled" if isinstance(exc, UploadCancelled) else None)
         except Exception:
             db.rollback()
             logging.getLogger("odin.api").warning("Could not record the slicer refusal")

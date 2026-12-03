@@ -290,11 +290,11 @@ def check_slicer_education(db, principal, center_id):
     require_submission_training(db, principal=principal, cost_center_id=center_id)
 
 
-def submit_slicer_education(db, principal, upload):
+def submit_slicer_education(db, principal, upload, check_connection):
     from uuid import uuid4
     from modules.organizations import education_submission_service as service
     return service.process_sliced_3mf_submission(
         db, source=upload.file, original_filename=upload.filename,
         operation_id=str(uuid4()), principal=principal, cost_center_id=principal["_slicer"]["cost_center_id"],
-        storage_root=service.UPLOAD_ROOT,
+        storage_root=service.UPLOAD_ROOT, check_connection=check_connection,
     )

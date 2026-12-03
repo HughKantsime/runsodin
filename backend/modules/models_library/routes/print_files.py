@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import tempfile
 from pathlib import Path
 from sqlalchemy.exc import OperationalError
@@ -29,7 +30,11 @@ from core.middleware.dry_run import dry_run_preview, is_dry_run
 from core.rbac import AGENT_WRITE_SCOPE, check_org_access, check_org_write, require_any_scope, require_role, require_action
 from core.responses import build_next_actions, next_action
 from modules.models_library.printer_fit import uploaded_file_fit
-from modules.models_library.upload_storage import ALLOWED_PRINT_FILE_EXTENSIONS, _get_accessible_printer, _validate_studio_print_file_name, _studio_print_notes, _normalize_model_name, _fresh_upload_actor, _visible_upload_duplicate, _own_upload_model, _new_upload_path
+from modules.models_library.upload_storage import (
+    ALLOWED_PRINT_FILE_EXTENSIONS, _get_accessible_printer, _validate_studio_print_file_name,
+    _studio_print_notes, _normalize_model_name, _fresh_upload_actor, _visible_upload_duplicate,
+    _owned_queue_file, _own_upload_model, _new_upload_path,
+)
 from core.print_file_limits import MAX_PLATE_JSON_BYTES, MIB, UPLOAD_EXPANSION_REFUSALS
 from modules.models_library.upload_stream import UploadPrecheckRoute
 
@@ -115,7 +120,6 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
 
     from modules.models_library.upload_stream import write_upload
     tmp_path, file_hash = await write_upload(file, ext, disk_checked_bytes=disk_checked_bytes)
-    duplicate_info = None
     stored_path = None
     file_id = None
     final_created = False
@@ -153,9 +157,17 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
                 log.info("3MF mesh preview not produced (refused, too large or too slow)")
             mesh_json = json.dumps(mesh_data, allow_nan=False) if mesh_data else None
 
-            current_user = await _fresh_upload_actor(db, current_user, required_scope)
-            duplicate_info = _visible_upload_duplicate(db, file_hash, current_user)
+        current_user = await _fresh_upload_actor(db, current_user, required_scope)
+        if stage_job is not None:
+            retained = _owned_queue_file(db, file_hash, current_user, ext)
+            if retained is not None:
+                stage_job(retained["id"], retained["model_id"], file_hash)
+                commit_started = True
+                db.commit()
+                return retained
+        duplicate_info = _visible_upload_duplicate(db, file_hash, current_user) if stage_job is None else None
 
+        if ext == ".3mf":
             # Store in database
             file_id = execute_insert_returning_id(db, """
                 INSERT INTO print_files (
@@ -248,7 +260,6 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
                            {"mid": model_id, "fid": file_id})
 
             # Persist file to disk
-            import shutil
             destination = _new_upload_path(file_id, file.filename)
             with open(destination, "xb") as output:
                 stored_path = str(destination)
@@ -325,12 +336,8 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
 
         else:
             # --- .gcode / .bgcode path: minimal record, no 3mf parsing ---
-            import shutil
             project_name = filename_stem(file.filename)
             normalized_name = _normalize_model_name(project_name)
-            current_user = await _fresh_upload_actor(db, current_user, required_scope)
-            duplicate_info = _visible_upload_duplicate(db, file_hash, current_user)
-
             file_id = execute_insert_returning_id(db, """
                 INSERT INTO print_files (
                     filename, project_name, filaments_json, file_hash, org_id, created_by

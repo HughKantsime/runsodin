@@ -403,6 +403,7 @@ def finalize_staged_3mf_submission(
     byte_count: int,
     digest: str,
     threemf_ticket=None,
+    check_connection=None,
 ) -> dict:
     """Validate a fully reserved staging file and atomically commit its graph.
 
@@ -425,6 +426,8 @@ def finalize_staged_3mf_submission(
         db.commit()
         # The package is opened and parsed only by the bounded 3MF child process.
         status, metadata = _analyze_3mf_isolated(staging_path, threemf_ticket)
+        if check_connection is not None:
+            check_connection()
         if status == "too_large":
             raise OdinError(ErrorCode.validation_failed,
                             f"Expanded .3mf exceeds {EDUCATION_TOTAL_BYTES // MIB} MiB "
@@ -488,6 +491,8 @@ def finalize_staged_3mf_submission(
                 metadata=metadata,
                 compatibility_meta=compatibility_meta,
             )
+            if check_connection is not None:
+                check_connection()
         except Exception:
             db.rollback()
             abort_upload(db, operation_id=operation_id, paths=(staging_path, final_path))
@@ -531,6 +536,7 @@ def process_sliced_3mf_submission(
     principal: dict,
     cost_center_id: int,
     storage_root: Path = UPLOAD_ROOT,
+    check_connection=None,
 ) -> dict:
     """Stream, validate, retain, and atomically create an Education submission."""
     replay = begin_upload_attempt(
@@ -598,6 +604,7 @@ def process_sliced_3mf_submission(
         final_path=final_path,
         byte_count=total,
         digest=digest.hexdigest(),
+        check_connection=check_connection,
     )
 
 from modules.organizations.education_upload_storage import (

@@ -86,6 +86,26 @@ def _visible_upload_duplicate(db, file_hash, principal):
     return None
 
 
+def _owned_queue_file(db, file_hash, principal, ext):
+    """The retained library row identifies the file even if its job savepoint rolled back."""
+    from core.controlled_parts import policies
+    from core.model_preview_access import is_education_owned_file
+    from core.print_file_binding import target_printer
+    candidates = db.execute(text(
+        "SELECT f.id,f.model_id,f.stored_path,m.name FROM print_files f JOIN models m ON m.id=f.model_id "
+        "WHERE f.file_hash=:hash AND f.created_by=:uid AND f.org_id IS NOT DISTINCT FROM :org "
+        "AND m.org_id IS NOT DISTINCT FROM f.org_id ORDER BY f.id"
+    ), {"hash": file_hash, "uid": principal["id"], "org": principal.get("group_id")})
+    for row in candidates:
+        if os.path.splitext(row.stored_path or "")[1].lower() != ext or not os.path.isfile(row.stored_path):
+            continue
+        if (not is_education_owned_file(db, row.id, row.stored_path)
+                and target_printer(db, row.id) is None and not policies(db, "file", row.id)
+                and not policies(db, "model", row.model_id)):
+            return {"id": row.id, "model_id": row.model_id, "model_name": row.name}
+    return None
+
+
 def _own_upload_model(db, normalized_name, raw_name, org_id):
     from core.print_file_binding import job_file_id, target_printer
     from core.controlled_parts import policies
