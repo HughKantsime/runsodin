@@ -1,14 +1,13 @@
 """Inventory search, group summaries, exports and storage locations."""
-import json
 from collections import Counter
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import text
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
-from core.audit import audit_download, export_filters
+from core.audit import audit_download
 from core.db import get_db
 from core.dependencies import log_audit
 from core.models import SystemConfig
@@ -63,7 +62,7 @@ def export_filaments(request: Request, response: Response, current_user: Viewer,
         result = csv_download("filaments", columns, ([csv_value(r[k]) for k in columns] for r in rows), response)
     else:
         result = rows
-    audit_download(db, "export.downloaded", details={"export": "filaments", "filters": export_filters(**dict(request.query_params))})
+    audit_download(db, "export.downloaded", details={"export": "filaments", "filters": dict.fromkeys(request.query_params, True)})
     return result
 
 
@@ -97,7 +96,7 @@ def location_name(value):
 
 
 class LocationOrder(BaseModel):
-    order: list[str]
+    order: list[str] = Field(max_length=500)
 
     @field_validator("order")
     @classmethod
@@ -108,9 +107,9 @@ class LocationOrder(BaseModel):
 @router.put("/spools/locations/order")
 def save_order(body: LocationOrder, current_user: Editor, db: Database, org_id: int | None = None):
     key = location_key(_get_org_filter(current_user, org_id))
-    db.execute(text("INSERT INTO system_config(key,value) VALUES(:key,:value) "
-                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value"),
-               {"key": key, "value": json.dumps(body.order)})
+    dialect = postgresql if db.get_bind().dialect.name == "postgresql" else sqlite
+    insert = dialect.insert(SystemConfig).values(key=key, value=body.order)
+    db.execute(insert.on_conflict_do_update(index_elements=[SystemConfig.key], set_={"value": insert.excluded.value}))
     log_audit(db, "inventory.locations_ordered", "spools", details={"count": len(body.order)})
     db.commit()
     return body

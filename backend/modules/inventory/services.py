@@ -200,21 +200,26 @@ def spool_metric_lines(db, user, label):
     # Preserve the unlabelled legacy total (known weights only) and its 100 g warning.
     lines = ["# HELP odin_spools_total Total tracked spools", "# TYPE odin_spools_total gauge",
              f"odin_spools_total {sum(known for _, _, known, _, _ in groups)}"]
-    for status, count, _, _, _ in groups:
-        lines.append(f'odin_spools_total{{status="{label(status.value if status else "unknown")}"}} {count}')
     low = sum(count for status, _, _, _, count in groups if status == SpoolStatus.ACTIVE)
     lines.extend(["# HELP odin_spools_low Spools under 100g remaining", "# TYPE odin_spools_low gauge",
                   f"odin_spools_low {sum(count for _, _, _, count, _ in groups)}",
-                  "# TYPE odin_spools_low_stock gauge", f"odin_spools_low_stock {low}",
-                  "# TYPE odin_spool_remaining_grams gauge", "# TYPE odin_spool_initial_grams gauge"])
+                  "# HELP odin_spools_by_status Spools by status", "# TYPE odin_spools_by_status gauge"])
+    for status, count, _, _, _ in groups:
+        lines.append(f'odin_spools_by_status{{status="{label(status.value if status else "unknown")}"}} {count}')
+    lines.extend(["# HELP odin_spools_low_stock Active spools below their low-stock threshold",
+                  "# TYPE odin_spools_low_stock gauge", f"odin_spools_low_stock {low}"])
     rows = (query.outerjoin(FilamentLibrary, Spool.filament_id == FilamentLibrary.id)
             .filter(Spool.status.is_distinct_from(SpoolStatus.ARCHIVED))
             .with_entities(Spool.id, FilamentLibrary.material, FilamentLibrary.brand,
                            Spool.remaining_weight_g, Spool.initial_weight_g).limit(1001).all())
     if len(rows) > 1000:
-        return lines + ["# Per-spool weights omitted because they exceed 2,000 series."]
-    for identity, material, brand, remaining, initial in rows:
-        labels = f'spool_id="{identity}",material="{label(material or "")}",brand="{label(brand or "")}"'
-        for metric, value in (("remaining", remaining), ("initial", initial)):
-            lines.append(f'odin_spool_{metric}_grams{{{labels}}} {value if value is not None else "NaN"}')
+        lines.append("# Per-spool weights omitted because they exceed 2,000 series.")
+        rows = []
+    for metric in ("remaining", "initial"):
+        family = f"odin_spool_{metric}_grams"
+        lines.extend([f"# HELP {family} {metric.capitalize()} spool weight in grams", f"# TYPE {family} gauge"])
+        for identity, material, brand, remaining, initial in rows:
+            labels = f'spool_id="{identity}",material="{label(material or "")}",brand="{label(brand or "")}"'
+            value = remaining if metric == "remaining" else initial
+            lines.append(f'{family}{{{labels}}} {value if value is not None else "NaN"}')
     return lines

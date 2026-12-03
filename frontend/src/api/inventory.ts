@@ -144,8 +144,11 @@ function spoolParams(filters: SpoolListFilters) {
       }
     }
   }
-  for (const key of ['q', 'sort', 'material', 'brand', 'storage_location', 'sealed', 'low_stock', 'color', 'color_distance'] as const) {
-    if (filters[key] != null) params.set(key, filters[key])
+  for (const key of ['q', 'sort', 'material', 'brand', 'storage_location', 'lot_number', 'sealed', 'low_stock', 'color', 'color_distance'] as const) {
+    const value = filters[key]
+    if (value != null) {
+      for (const item of Array.isArray(value) ? value : [value]) params.append(key, item)
+    }
   }
   return params
 }

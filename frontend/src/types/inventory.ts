@@ -268,9 +268,10 @@ export interface SpoolDryingRecord {
 export interface SpoolListFilters {
   q?: string;
   sort?: string;
-  material?: string;
-  brand?: string;
-  storage_location?: string;
+  material?: string | string[];
+  brand?: string | string[];
+  storage_location?: string | string[];
+  lot_number?: string | string[];
   sealed?: string;
   low_stock?: string;
   color?: string;

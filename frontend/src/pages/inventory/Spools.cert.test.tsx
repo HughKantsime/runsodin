@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { customFields } from '../../api/inventory'
 import Spools from './Spools'
+import { matchingSpools } from '../../components/inventory/SpoolFilters'
 import fixture from '../../test-fixtures/cert-C-spools-wire.json'
 
 import { bulkNames, testBulkUpdatePage } from '../../test/bulkUpdateCases'
@@ -21,9 +22,9 @@ const rows = fixture.spools as any[]
 beforeEach(() => { api.list.mockImplementation(async ({ status }: any) => status ? rows.filter(s => s.status === status) : rows) })
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 function card(label: string) { return screen.getByText(label, { exact: true }).parentElement!.parentElement! }
-async function mount() {
+async function mount(entry = '/spools') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={client}><MemoryRouter><Spools /></MemoryRouter></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[entry]}><Spools /></MemoryRouter></QueryClientProvider>)
   await screen.findByText('SPL-CERT0001')
   return client
 }
@@ -173,4 +174,61 @@ it('applies colour distance in the browser below the server threshold', async ()
   fireEvent.change(screen.getByLabelText('Colour distance'), { target: { value: '10' } })
   expect(screen.getByText('SPL-CERT0002')).toBeVisible()
   expect(api.list).toHaveBeenCalledTimes(calls)
+})
+
+it('matches exact URL alternatives including literal commas and an unset lot', async () => {
+  api.list.mockResolvedValue([
+    { ...rows[0], storage_location: 'Cabinet, top', filament_brand: 'Maker, Inc', lot_number: null },
+    { ...rows[1], storage_location: 'Shelf', filament_brand: 'Other', lot_number: 'Batch' },
+    { ...rows[0], id: 55, qr_code: 'Wrong shelf', storage_location: 'Cabinet', filament_brand: 'Maker, Inc' },
+    { ...rows[0], id: 56, qr_code: 'Wrong lot', storage_location: 'Shelf', filament_brand: 'Other', lot_number: 'Extra' },
+  ])
+  await mount('/spools?storage_location=Cabinet%2C+top&storage_location=Shelf&brand=Maker%2C+Inc&brand=Other&lot_number=&lot_number=Batch')
+  expect(screen.getByText(rows[1].qr_code)).toBeVisible()
+  expect(screen.queryByText('Wrong shelf')).toBeNull()
+  expect(screen.queryByText('Wrong lot')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Clear Lot number filter' }))
+  expect(screen.getByText('Wrong lot')).toBeVisible()
+  const lot = screen.getByLabelText('Lot number') as HTMLSelectElement
+  for (const option of lot.options) option.selected = ['', 'Batch'].includes(option.value)
+  fireEvent.change(lot)
+  expect(screen.getByText(rows[0].qr_code)).toBeVisible()
+  expect(screen.getByText(rows[1].qr_code)).toBeVisible()
+  expect(screen.queryByText('Wrong lot')).toBeNull()
+})
+
+it('uses plain lowercase for both search terms and exact matches', () => {
+  const data = ['Straße', 'STRASSE'].map(filament_brand => ({ ...rows[0], filament_brand }))
+  for (const key of ['q', 'brand']) {
+    expect(matchingSpools(data, { [key]: 'strasse' }, [])).toEqual([data[1]])
+  }
+})
+
+it('uses a valid spool hex or the library hex for a named spool', () => {
+  const library = [{ id: 'lib_990', color_hex: 'FF0000' }] as any
+  const data = [null, 'badhex', '00FF00'].map(color_hex => ({
+    ...rows[0], color_name: 'Cherry', color_hex, filament_color_hex: color_hex, filament_id: 990,
+  }))
+  expect(matchingSpools(data, { color: 'ff0000' }, library)).toEqual(data.slice(0, 2))
+})
+
+it('leaves timed polling off for each inventory query', async () => {
+  const client = await mount()
+  for (const key of [['spools', 'all'], ['spools', 'active'], ['spools', 'groups'], ['spools', 'locations'], ['filaments']]) {
+    const queries = client.getQueryCache().findAll({ queryKey: key })
+    expect(queries.length).toBeGreaterThan(0)
+    for (const query of queries) {
+      for (const observer of query.observers) expect(observer.options.refetchInterval).toBeFalsy()
+    }
+  }
+})
+
+it('uses a flat list for a non-printer sort until printer grouping is explicitly selected', async () => {
+  await mount()
+  const groups = () => screen.queryByRole('heading', { name: /^Unassigned \(/ })
+  expect(groups()).toBeVisible()
+  fireEvent.change(screen.getByLabelText('Sort spools'), { target: { value: 'name' } })
+  expect(groups()).toBeNull()
+  fireEvent.change(screen.getByLabelText('Group by'), { target: { value: 'printer' } })
+  expect(groups()).toBeVisible()
 })

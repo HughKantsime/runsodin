@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { filaments } from './inventory'
+import { filaments, spools } from './inventory'
 
 afterEach(() => vi.unstubAllGlobals())
 it('sends JSON Content-Type and session credentials for a File without a MIME type', async () => {
@@ -32,4 +32,17 @@ it('reads catalogue download availability from the server and sends the selected
     expect.objectContaining({ method: 'POST', body: '{"id":"maker_blue"}' })])
   await openCatalogue.search('blue & green')
   expect(fetch.mock.calls[3][0]).toBe('/api/filaments/open-catalogue/search?q=blue%20%26%20green')
+})
+
+it('sends each exact filter alternative as a separate parameter on lists and groups', async () => {
+  const fetch = vi.fn().mockImplementation(async () => new Response('[]'))
+  vi.stubGlobal('fetch', fetch)
+  const filters = { brand: ['Maker, Inc', 'Other'], material: ['PLA', 'PETG'],
+    storage_location: ['', 'Cabinet, top'], lot_number: ['Batch', ''] }
+  await spools.list(filters)
+  await spools.groups('brand', filters)
+  for (const [url] of fetch.mock.calls) {
+    const params = new URL(url, 'http://localhost').searchParams
+    for (const [key, values] of Object.entries(filters)) expect(params.getAll(key)).toEqual(values)
+  }
 })

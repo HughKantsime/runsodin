@@ -1,15 +1,27 @@
 import type { Filament, Spool, SpoolListFilters } from '../../types'
 import { materialLabel } from '../../utils/shared'
 
-const selectors = ['material', 'brand', 'storage_location', 'sealed', 'low_stock'] as const
-export const filterKeys = [...selectors, 'color', 'color_distance'] as const
-const column = { material: 'filament_material', brand: 'filament_brand', storage_location: 'storage_location' } as const
-const label = { material: 'Material', brand: 'Brand', storage_location: 'Location', sealed: 'Sealed', low_stock: 'Low stock', color: 'Colour' }
+const exactKeys = ['material', 'brand', 'storage_location', 'lot_number'] as const
+const scalarKeys = ['sealed', 'low_stock', 'color', 'color_distance'] as const
+const column = { material: 'filament_material', brand: 'filament_brand', storage_location: 'storage_location', lot_number: 'lot_number' } as const
+const label = { material: 'Material', brand: 'Brand', storage_location: 'Location', lot_number: 'Lot number', sealed: 'Sealed', low_stock: 'Low stock', color: 'Colour' }
+
+export function readSpoolFilters(params: URLSearchParams): SpoolListFilters {
+  const filters: SpoolListFilters = {}
+  for (const key of exactKeys) {
+    const values = params.getAll(key)
+    if (values.length) filters[key] = values.length === 1 ? values[0] : values
+  }
+  for (const key of scalarKeys) {
+    if (params.has(key)) filters[key] = params.get(key)
+  }
+  return filters
+}
 
 // CIE76 uses Euclidean distance in CIELAB (D65), as on the inventory API.
 function lab(hex: string) {
-  const rgb = hex.replace(/^#/, '')
-  if (!/^[a-f0-9]{6}$/i.test(rgb)) return null
+  const rgb = hex.trim().replace(/^#+/, '')
+  if (!/^[a-f0-9]{6}([a-f0-9]{2})?$/i.test(rgb)) return null
   const [r, g, b] = [0, 2, 4].map(i => {
     const v = parseInt(rgb.slice(i, i + 2), 16) / 255
     return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
@@ -24,16 +36,19 @@ function lab(hex: string) {
 
 export function matchingSpools(spools: Spool[], filters: SpoolListFilters, filaments: Filament[]) {
   const terms = (filters.q || '').trim().toLowerCase().split(/\s+/).filter(Boolean)
-  const wanted = filters.color && lab(filters.color)
+  const wanted = filters.color && /^#?[a-f0-9]{6}$/i.test(filters.color) && lab(filters.color)
   const library = new Map(filaments.map(f => [String(f.id).replace(/^lib_/, ''), f.color_hex]))
+  const choices = exactKeys.flatMap(key => {
+    const value = filters[key]
+    if (value === undefined) return []
+    return [{ field: column[key], values: new Set((Array.isArray(value) ? value : [value]).map(s => s.toLowerCase())) }]
+  })
   return spools.filter(spool => {
-    for (const key of ['brand', 'material', 'storage_location'] as const) {
-      if (filters[key] !== undefined && !filters[key].toLowerCase().split(',').map(s => s.trim()).includes((spool[column[key]] || '').toLowerCase())) return false
-    }
+    if (choices.some(({ field, values }) => !values.has((spool[field] || '').toLowerCase()))) return false
     if (filters.sealed && spool.sealed !== (filters.sealed === 'true')) return false
     if (filters.low_stock && !!spool.is_low_stock !== (filters.low_stock === 'true')) return false
     if (filters.color) {
-      const color = lab(spool.color_hex || spool.filament_color_hex || library.get(String(spool.filament_id)) || '')
+      const color = lab(spool.color_hex || '') ?? lab(library.get(String(spool.filament_id)) || '')
       if (!color || !wanted || Math.hypot(...color.map((v, i) => v - wanted[i])) > Number(filters.color_distance || 0)) return false
     }
     const text = [spool.filament_brand, spool.filament_name, spool.filament_material, spool.color_name, spool.vendor,
@@ -43,16 +58,23 @@ export function matchingSpools(spools: Spool[], filters: SpoolListFilters, filam
 }
 
 export default function SpoolFilters({ spools, params, set }: {
-  spools: Spool[]; params: URLSearchParams; set: (key: string, value: string) => void
+  spools: Spool[]; params: URLSearchParams; set: (key: string, value: string | string[]) => void
 }) {
   return <div className="flex flex-wrap gap-3 mb-4">
-    {selectors.map(key => <label key={key} className="flex flex-col min-w-0 max-w-full text-sm">{label[key]}
+    {exactKeys.map(key => <div key={key} className="min-w-0 max-w-full text-sm">
+      <label className="flex flex-col">{label[key]}
+        <select multiple size={2} value={params.getAll(key)} className="max-w-48 truncate"
+          onChange={e => set(key, Array.from(e.currentTarget.selectedOptions, option => option.value))}>
+          <option value="">Unspecified</option>
+          {[...new Set(spools.map(s => s[column[key]]).filter(Boolean))].sort().map(v =>
+            <option key={v} value={v}>{key === 'material' ? materialLabel(v) : v}</option>)}
+        </select>
+      </label>
+      {params.has(key) && <button type="button" aria-label={`Clear ${label[key]} filter`} onClick={() => set(key, [])}>Clear</button>}
+    </div>)}
+    {(['sealed', 'low_stock'] as const).map(key => <label key={key} className="flex flex-col min-w-0 max-w-full text-sm">{label[key]}
       <select value={params.get(key) || ''} onChange={e => set(key, e.target.value)} className="max-w-48 truncate">
-        <option value="">All</option>
-        {key === 'sealed' || key === 'low_stock' ? <>
-          <option value="true">Yes</option><option value="false">No</option>
-        </> : [...new Set(spools.map(s => s[column[key]]).filter(Boolean))].sort().map(v =>
-          <option key={v} value={v}>{key === 'material' ? materialLabel(v) : v}</option>)}
+        <option value="">All</option><option value="true">Yes</option><option value="false">No</option>
       </select>
     </label>)}
     <label className="flex items-center gap-1 text-sm">

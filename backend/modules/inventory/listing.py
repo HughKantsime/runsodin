@@ -26,13 +26,16 @@ def iso_date(value):
 OffsetDate = Annotated[AwareDatetime, BeforeValidator(iso_date)]
 
 
+ExactValues = Annotated[list[str] | None, Query()]
+
+
 class LibraryFilters:
-    def __init__(self, q: str | None = None, material: str | None = None, brand: str | None = None,
+    def __init__(self, q: str | None = None, material: ExactValues = None, brand: ExactValues = None,
                  color: Annotated[str | None, Query(pattern=HEX)] = None,
                  color_distance: Annotated[float, Query(ge=0, le=100)] = 0, sort: str | None = None,
                  limit: Annotated[int | None, Query(ge=1, le=500)] = None,
-                 offset: Annotated[int, Query(ge=0)] = 0):
-        self.terms = (q or "").casefold().split()
+                 offset: Annotated[int | None, Query(ge=0)] = None):
+        self.terms = (q or "").lower().split()
         self.exact = {"brand": brand, "material": material}
         self.color = hex_color(color)
         self.distance = color_distance
@@ -42,7 +45,7 @@ class LibraryFilters:
 
 
 class SpoolFields:
-    def __init__(self, storage_location: str | None = None, lot_number: str | None = None,
+    def __init__(self, storage_location: ExactValues = None, lot_number: ExactValues = None,
                  sealed: bool | None = None, low_stock: bool | None = None,
                  created_from: OffsetDate | None = None, created_to: OffsetDate | None = None,
                  updated_from: OffsetDate | None = None, updated_to: OffsetDate | None = None,
@@ -79,6 +82,8 @@ def search_filters(q):
 
 def select_rows(records, filters, spool=None, response=None, *, page=True):
     """Each record is a (public dict, ORM object) pair. Private sort keys stay internal."""
+    if page and filters.offset is not None and filters.limit is None:
+        raise HTTPException(400, "Send a limit with an offset.")
     names = {"brand", "name", "material", "id", "created_at"}
     if spool:
         names.update(("updated_at", "remaining_weight_g", "percent_remaining", "storage_location"))
@@ -90,7 +95,7 @@ def select_rows(records, filters, spool=None, response=None, *, page=True):
                 raise HTTPException(400, "Choose a supported sort field and direction.")
             order.append((field, direction))
     exact = {**filters.exact, **(spool.exact if spool else {})}
-    exact = {k: {part.strip().casefold() for part in v.split(",")} for k, v in exact.items() if v is not None}
+    exact = {k: {part.lower() for part in v} for k, v in exact.items() if v is not None}
 
     def value(record, field):
         row, model = record
@@ -102,7 +107,7 @@ def select_rows(records, filters, spool=None, response=None, *, page=True):
 
     def matches(record):
         row, model = record
-        if any(str(value(record, k) or "").casefold() not in choices for k, choices in exact.items()):
+        if any(str(value(record, k) or "").lower() not in choices for k, choices in exact.items()):
             return False
         if spool:
             if any(v is not None and row[k] != v for k, v in spool.flags.items()):
@@ -126,7 +131,7 @@ def select_rows(records, filters, spool=None, response=None, *, page=True):
             fields = [value(record, k) for k in ("brand", "name", "material", "color_name", "vendor",
                                                 "lot_number", "storage_location", "notes", "qr_code")]
             fields.extend(tag["uid"] for tag in row.get("tags", ()))
-            haystack = " ".join(str(v) for v in fields if v).casefold()
+            haystack = " ".join(str(v) for v in fields if v).lower()
             return all(term in haystack for term in filters.terms)
         return True
 
@@ -141,5 +146,6 @@ def select_rows(records, filters, spool=None, response=None, *, page=True):
     if page and filters.limit is not None:
         if response is not None:
             response.headers["X-Total-Count"] = str(len(result))
-        return result[filters.offset:filters.offset + filters.limit]
-    return result[filters.offset:] if page else result
+        offset = filters.offset or 0
+        return result[offset:offset + filters.limit]
+    return result

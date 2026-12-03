@@ -16,7 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.base import FilamentType
-from core.audit import audit_download, export_filters
+from core.audit import audit_download
 from core.db import get_db
 from license_manager import require_feature
 from core.dependencies import log_audit
@@ -66,11 +66,12 @@ def export_spools_csv(
             filament = spool.filament
             return [spool.id, row["filament_brand"], row["filament_name"], row["filament_material"],
                     spool.color_hex or (filament.color_hex if filament else ""), spool.initial_weight_g,
-                    spool.remaining_weight_g, spool.percent_remaining, row["status"], spool.vendor,
-                    spool.price or "", spool.storage_location, spool.notes, spool.pa_profile, *custom_values(spool), row["remaining_length_mm"],
+                    spool.remaining_weight_g, spool.percent_remaining, row["status"], csv_value(spool.vendor),
+                    spool.price or "", csv_value(spool.storage_location), csv_value(spool.notes), csv_value(spool.pa_profile),
+                    *custom_values(spool), row["remaining_length_mm"],
                     *(csv_value(v) for v in filament_record_fields(filament).values())]
         result = csv_download("spools", columns + custom + extra, (values(row, spool) for row, spool in records), response)
-    audit_download(db, "export.downloaded", details={"export": "spools", "filters": export_filters(**dict(request.query_params))})
+    audit_download(db, "export.downloaded", details={"export": "spools", "filters": dict.fromkeys(request.query_params, True)})
     return result
 
 

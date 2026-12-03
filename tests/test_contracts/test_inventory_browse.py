@@ -14,6 +14,9 @@ from core.inventory_events import monitor_inventory_commit
 from core.ws_hub import subscribe_to_bus
 from modules.inventory.listing import lab
 from modules.inventory.models import Spool
+from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
+from tests.test_contracts.test_education_review_workflow import review_session
+from tests.test_contracts.test_filament_record_and_length import _client_for
 from tests.test_contracts.test_inventory_claim_acceptance import inventory_client, review_db
 from tests.test_contracts.test_spool_slot_prevention import graph
 
@@ -46,7 +49,7 @@ def ids(response):
 
 @pytest.mark.parametrize('params,expected', [
     ({'q': 'sYnThetic seasonal 22aabb'}, [501]), ({'q': 'TEST cherry market SPL-501'}, [501]),
-    ({'material': 'pla'}, [502]), ({'brand': 'synthetic,OTHER'}, [501, 502, 503]),
+    ({'material': 'pla'}, [502]), ({'brand': ['synthetic', 'OTHER']}, [501, 502, 503]),
     ({'lot_number': ''}, [502, 503]), ({'lot_number': 'aaa'}, [501]),
     ({'storage_location': 'sHeLf'}, [502]), ({'sealed': 'true'}, [501]), ({'sealed': 'false'}, [502, 503]),
     ({'low_stock': 'true'}, [502]), ({'low_stock': 'false'}, [501, 503]),
@@ -99,9 +102,79 @@ def test_page_groups_and_search(stock):
         assert [r['id'] for r in rows['spools']] == ([501,503] if term.startswith('synthetic') else [501,502])
         assert 'lib_990' in {r['id'] for r in rows['filaments']}
     for path in ('filaments','filament-library'):
-        found = stock.get('/api/'+path, params={'q':'synthetic petg','material':'pla,PETG',
+        found = stock.get('/api/'+path, params={'q':'synthetic petg','material':['pla', 'PETG'],
             'brand':'synthetic','color':'f80000','color_distance':10,'sort':'id:desc','limit':1})
         assert found.headers['X-Total-Count'] == '1' and ids(found) == ['lib_990']
+
+
+@pytest.mark.parametrize('path', ['spools', 'filaments', 'filament-library', 'spools/export', 'filaments/export'])
+def test_offset_requires_limit(stock, pro_license, path):
+    for offset in (0, 2):
+        result = stock.get('/api/' + path, params={'offset': offset})
+        assert result.status_code == 400
+        assert result.json()['detail'] == 'Send a limit with an offset.'
+
+
+def test_literal_commas_repeats_and_unset(stock, review_db):
+    review_db.execute(text("UPDATE filament_library SET brand='Maker, Inc' WHERE id=990"))
+    review_db.execute(text("UPDATE spools SET storage_location='Cabinet, top' WHERE id=501"))
+    review_db.commit()
+    assert ids(stock.get('/api/spools', params={'storage_location': 'Cabinet, top', 'brand': 'maker, inc'})) == [501]
+    assert ids(stock.get('/api/spools', params={'lot_number': ['AAA', '']})) == [501, 502, 503]
+    assert ids(stock.get('/api/spools', params={'storage_location': ['Shelf', 'Cabinet, top']})) == [501, 502]
+    assert set(ids(stock.get('/api/filaments', params={'brand': ['Maker, Inc', 'Other']}))) == {'lib_990', 'lib_991'}
+
+
+def test_plain_lowercase_for_terms_and_exact(stock, review_db):
+    review_db.execute(text("UPDATE filament_library SET brand='Straße' WHERE id=990"))
+    review_db.execute(text("UPDATE filament_library SET brand='STRASSE' WHERE id=991"))
+    review_db.commit()
+    for key in ('q', 'brand'):
+        assert ids(stock.get('/api/spools', params={key: 'strasse'})) == [502]
+
+
+def test_colour_falls_back_to_filament_hex_for_named_spool(stock, review_db):
+    spool = review_db.get(Spool, 501)
+    assert spool.color_name and spool.color_hex is None
+    assert stock.get('/api/spools/501').json()['filament_color_hex'] is None
+    assert ids(stock.get('/api/spools', params={'color': 'ff0000'})) == [501]
+    spool.color_hex = 'badhex'
+    review_db.commit()
+    assert ids(stock.get('/api/spools', params={'color': 'ff0000'})) == [501]
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+def test_order_round_trip_per_organisation_and_input_cap(native_engine):
+    from core.dependencies import get_current_user
+    from modules.inventory.models import FilamentLibrary
+
+    path = '/api/spools/locations'
+    with review_session(native_engine) as db, _client_for(db) as client:
+        db.add(FilamentLibrary(id=990, brand='Maker', name='Test', material='PLA'))
+        db.flush()
+        db.add_all([Spool(filament_id=990, storage_location=name) for name in ('A', 'B', 'C')])
+        db.commit()
+
+        def switch(org):
+            client.app.dependency_overrides[get_current_user] = lambda: {'id': 3, 'role': 'operator', 'group_id': org}
+
+        def save(order):
+            return client.put(path + '/order', json={'order': order})
+
+        def read():
+            return [row['name'] for row in client.get(path).json()]
+
+        switch(2)
+        assert save(['B', 'A', 'C']).status_code == 200
+        switch(1)
+        assert save(['C', 'B', 'A']).status_code == 200
+        assert read() == ['C', 'B', 'A']
+        assert save(['A', 'C', 'B'] + ['A'] * 497).status_code == 200
+        assert read() == ['A', 'C', 'B']
+        assert save(['A'] * 501).status_code == 422
+        assert read() == ['A', 'C', 'B']
+        switch(2)
+        assert read() == ['B', 'A', 'C']
 
 
 def test_locations_and_rename(stock, review_db):
@@ -136,6 +209,39 @@ def test_export_formats_and_audit(stock, review_db, pro_license, monkeypatch, en
     module = 'spool_ops' if entity == 'spools' else 'browse'
     monkeypatch.setattr(f'modules.inventory.routes.{module}.require_feature', denied)
     assert stock.get(url+'/export?format=json').status_code == 403
+
+
+@pytest.mark.parametrize('path', ['spools/export', 'export/spools'])
+def test_spool_csv_text_cells(stock, review_db, pro_license, path):
+    spool = review_db.get(Spool, 501)
+    spool.vendor, spool.notes = '=vendor', '+notes'
+    spool.storage_location, spool.pa_profile = '-shelf', '@profile'
+    review_db.commit()
+    def exported():
+        response = stock.get('/api/' + path)
+        assert response.status_code == 200
+        return next(r for r in csv.DictReader(io.StringIO(response.text, newline='')) if r['ID'] == '501')
+    row = exported()
+    assert (row['Vendor'], row['Storage Location']) == ("'=vendor", "'-shelf")
+    if path == 'spools/export':
+        assert (row['Notes'], row['PA Profile']) == ("'+notes", "'@profile")
+    spool.vendor, spool.storage_location = '\tvendor', '\rshelf'
+    review_db.commit()
+    row = exported()
+    assert (row['Vendor'], row['Storage Location']) == ("'\tvendor", "'\rshelf")
+    spool.vendor, spool.storage_location = 'Vendor, Inc', ' Shelf'
+    review_db.commit()
+    row = exported()
+    assert (row['Vendor'], row['Storage Location']) == ('Vendor, Inc', ' Shelf')
+
+
+@pytest.mark.parametrize('path', ['spools/export', 'filaments/export'])
+def test_export_audits_repeated_filter_presence(stock, review_db, pro_license, path):
+    from core.models import AuditLog
+    response = stock.get('/api/' + path, params={'brand': ['private brand', ''], 'material': '', 'q': 'private text'})
+    assert response.status_code == 200
+    details = review_db.query(AuditLog).filter_by(action='export.downloaded').one().details
+    assert details['filters'] == {'brand': True, 'material': True, 'q': True}
 
 
 def test_changes_commit_savepoints_coalescing_and_audience(stock, review_db, monkeypatch):
@@ -202,7 +308,19 @@ def test_gauges_include_only_visible_inventory_and_cap_both_series(stock, review
     assert 'odin_spool_remaining_grams{spool_id="501",material="PETG",brand="Synthetic"} 100' in result
     assert 'odin_spool_initial_grams{spool_id="502",material="PLA",brand="Other"} 100' in result
     assert 'spool_id="503"' not in result and 'spool_id="504"' not in result
-    assert 'odin_spools_low_stock 1' in result and 'odin_spools_total{status="archived"} 1' in result
+    assert 'odin_spools_low_stock 1' in result and 'odin_spools_by_status{status="archived"} 1' in result
+    # Legacy total counts known weights (including archived); legacy low counts those below 100 g.
+    review_db.execute(text("UPDATE spools SET remaining_weight_g=NULL WHERE id=501"))
+    samples = lines().splitlines()
+    assert [s for s in samples if s.startswith('odin_spools_total')] == ['odin_spools_total 2']
+    assert [s for s in samples if s.startswith('odin_spools_low ')] == ['odin_spools_low 1']
+    for family in ('odin_spools_total', 'odin_spools_low', 'odin_spools_by_status', 'odin_spools_low_stock',
+                   'odin_spool_remaining_grams', 'odin_spool_initial_grams'):
+        positions = [i for i, line in enumerate(samples) if line.split()[0].split('{')[0] == family]
+        assert positions and positions == list(range(min(positions), max(positions) + 1))
+        assert samples[min(positions) - 2].startswith(f'# HELP {family} ')
+        assert samples[min(positions) - 1] == f'# TYPE {family} gauge'
+    assert samples.index('# TYPE odin_spool_remaining_grams gauge') < samples.index('# TYPE odin_spool_initial_grams gauge')
     review_db.execute(text("INSERT INTO spools(id,org_id,filament_id,status) VALUES(:id,1,990,'active')"),
                       [{'id': i} for i in range(2000,2998)])
     assert lines().count('spool_id=') == 2000

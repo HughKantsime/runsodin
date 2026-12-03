@@ -68,7 +68,7 @@ def test_metrics_counts_respect_resource_ownership_and_alert_recipient(metrics_c
         assert len(selected)==1
         return selected[0]
     count={'grouped':2,'unassigned':1,'superadmin':3}[identity]
-    assert value('odin_spools_total', {})==count and value('odin_spools_low')==count
+    assert value('odin_spools_total')==count and value('odin_spools_low')==count
     assert value('odin_orders_by_status',{'status':'pending'})==count
     assert value('odin_jobs_by_status',{'status':'pending'})==count
     expected_queue=count+(0 if identity=='unassigned' else 1)

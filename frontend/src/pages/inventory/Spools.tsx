@@ -12,7 +12,7 @@ import { bulkOps, config as configApi, spools as spoolsApi, filaments as filamen
 import { PageHeader, StatCard, SearchInput, TabBar, Button, EmptyState, Modal } from '../../components/ui'
 import ConfirmModal from '../../components/shared/ConfirmModal'
 import FilamentLibraryView from '../../components/inventory/FilamentLibraryView'
-import SpoolFilters, { filterKeys, matchingSpools } from '../../components/inventory/SpoolFilters'
+import SpoolFilters, { matchingSpools, readSpoolFilters } from '../../components/inventory/SpoolFilters'
 import SpoolGrid from '../../components/inventory/SpoolGrid'
 import { CreateSpoolModal, LoadSpoolModal, UseSpoolModal, DryingModal } from '../../components/inventory/SpoolModals'
 import { purchaseAudience, type PurchasePrincipal } from '../../components/inventory/PurchaseEvidenceModal'
@@ -56,16 +56,19 @@ export default function Spools() {
   const [dryingSpool, setDryingSpool] = useState(null)
   const filter = searchParams.get('status') || 'active'
   const sortBy = searchParams.get('sort') || 'printer'
-  const group = searchParams.get('group') || 'printer'
+  const group = searchParams.get('group') || (sortBy === 'printer' ? 'printer' : 'none')
   const board = searchParams.get('view') === 'locations'
   const searchQuery = searchParams.get('q') || ''
   const { data: spoolCustomDefs = [] } = useCustomFieldDefinitions('spool', { org_id: org.orgId })
 
-  const updateSearchParams = useCallback((updates: Record<string, string>) => {
+  const updateSearchParams = useCallback((updates: Record<string, string | string[]>) => {
     setSearchParams(prev => {
       const next = new URLSearchParams(prev)
       Object.entries(updates).forEach(([key, value]) => {
-        if (value && value !== '' && !(key === 'status' && value === 'active') && !(key === 'sort' && value === 'printer')) {
+        if (Array.isArray(value)) {
+          next.delete(key)
+          for (const item of value) next.append(key, item)
+        } else if (value && value !== '' && !(key === 'status' && value === 'active') && !(key === 'sort' && value === 'printer')) {
           next.set(key, value)
         } else {
           next.delete(key)
@@ -89,7 +92,6 @@ export default function Spools() {
 
   const { data: allSpools } = useQuery({
     queryKey: ['spools', 'all', org.orgId],
-    refetchInterval: 60000,
     queryFn: () => spoolsApi.list({ status: undefined, org_id: org.orgId })
   })
 
@@ -99,27 +101,24 @@ export default function Spools() {
   const { custom, controls } = useSpoolCustomFilters(filterDefs, org.orgId)
   const remote = (allSpools?.length || 0) > 500
   const sort = { name: 'brand:asc,name:asc', material: 'material:asc', remaining: 'percent_remaining:asc', printer: 'id:asc' }[sortBy]
-  const browse = Object.fromEntries(filterKeys.filter(k => searchParams.has(k)).map(k => [k, searchParams.get(k)]))
+  const browse = readSpoolFilters(searchParams)
   const base = { status: filter === 'all' ? undefined : filter, org_id: org.orgId, ...(Object.keys(custom).length ? { custom } : {}) }
   const filters = { ...base, ...browse, q: searchQuery, sort }
   const { data: listed, isLoading } = useQuery({
     queryKey: ['spools', filter, org.orgId, ...(Object.keys(custom).length ? [custom] : []), ...(remote ? [filters] : [])],
     queryFn: () => spoolsApi.list(remote ? filters : base),
-    refetchInterval: 60000,
   })
   const { data: summary } = useQuery({
     queryKey: ['spools', 'groups', group, filters],
     queryFn: () => spoolsApi.groups(group, filters),
-    refetchInterval: 60000,
     enabled: !board && ['brand', 'material', 'storage_location'].includes(group),
   })
   const { data: locations } = useQuery({
     queryKey: ['spools', 'locations', org.orgId],
-    queryFn: () => spoolsApi.locations(org.orgId), enabled: board, refetchInterval: 60000,
+    queryFn: () => spoolsApi.locations(org.orgId), enabled: board,
   })
   const { data: filaments } = useQuery({
     queryKey: ['filaments'],
-    refetchInterval: 60000,
     queryFn: filamentApi.list
   })
 
