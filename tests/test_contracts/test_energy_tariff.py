@@ -353,18 +353,34 @@ def test_changelog_has_both_energy_feature_bullets():
 def test_staged_estimate_prefers_scheduled_start_to_due_hold(priced_queue, monkeypatch):
     from modules.jobs import not_before
     from modules.jobs.models import Job
-    from modules.jobs.routes.jobs_crud import _apply_priced_due_hold
 
     _, _, db = priced_queue
     monkeypatch.setattr(not_before, "now_utc", lambda: datetime(2026, 1, 1))
     job = Job(item_name="Planned print", model_id=101, quantity=1, due_date=datetime(2026, 1, 11, 18),
               scheduled_start=datetime(2026, 1, 12, 13))
     db.add(job)
-    _apply_priced_due_hold(db, job, enabled=True)
+    not_before.apply_priced_due_hold(db, job, enabled=True)
     db.flush()
     db.refresh(job)
     assert job.not_before.date() < job.scheduled_start.date()
     assert job.estimated_cost == 1.80
+
+
+def test_staged_due_hold_without_a_model_still_sets_start(priced_queue, monkeypatch):
+    from modules.jobs import not_before
+    from modules.jobs.models import Job
+
+    _, _, db = priced_queue
+    monkeypatch.setattr(not_before, "now_utc", lambda: datetime(2026, 1, 1))
+    db.execute(text("UPDATE printers SET bed_clear_minutes=0 WHERE id=9"))
+    job = Job(item_name="Unpriced print", printer_id=9, quantity=1, duration_hours=2,
+              due_date=datetime(2026, 1, 12, 19))
+    db.add(job)
+    not_before.apply_priced_due_hold(db, job, enabled=True)
+    db.flush()
+    db.refresh(job)
+    assert job.not_before == datetime(2026, 1, 12, 17)
+    assert job.estimated_cost is None and job.suggested_price is None
 
 
 @pytest.mark.parametrize("path", ["/jobs", "/jobs/bulk"])

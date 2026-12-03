@@ -63,6 +63,18 @@ def apply_due_hold(db, job, enabled):
         job.not_before = start_for_due(db, job)
 
 
+def apply_priced_due_hold(db, job, enabled):
+    """Price a due hold from the final start on the staged row."""
+    if not enabled:
+        return
+    apply_due_hold(db, job, enabled)
+    planned_start = job.scheduled_start or job.not_before
+    if job.model_id and planned_start is not None:
+        from modules.models_library.services import calculate_job_cost
+        job.estimated_cost, job.suggested_price, _ = calculate_job_cost(
+            db, model_id=job.model_id, planned_start=planned_start)
+
+
 def start_for_due(db, job):
     from core.attended_hours import bed_clear_minutes_for, get_attended_hours
     from modules.jobs.pinning import job_pin

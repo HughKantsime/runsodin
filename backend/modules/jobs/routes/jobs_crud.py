@@ -47,7 +47,7 @@ router = APIRouter(prefix="/jobs", tags=["Jobs"])
 
 from modules.jobs.queue_creation import _stage_prospective_queue_job, _stage_prospective_queue_values, _stage_queue_entries, _deliver_queue_entries, JobBatchRequest, JobReorderRequest
 
-from modules.jobs.not_before import apply_due_hold, requested_start
+from modules.jobs.not_before import apply_due_hold, apply_priced_due_hold, requested_start
 from modules.jobs.pinning import _pin_checked_changes, _target_columns, _target_printer_id, require_active_pin_printer  # noqa: E402,F401  (validated pin helpers)
 
 
@@ -83,18 +83,6 @@ def check_filament_compatibility(
                 warnings.append(f"Required color '{req_color}' not found in loaded filament slots")
 
     return {"filament_warnings": warnings, "printer_id": printer_id}
-
-
-def _apply_priced_due_hold(db, job, enabled):
-    """Price a due hold from the final start on the staged row."""
-    if not enabled:
-        return
-    apply_due_hold(db, job, enabled)
-    planned_start = job.scheduled_start or job.not_before
-    if job.model_id and planned_start is not None:
-        from modules.models_library.services import calculate_job_cost
-        job.estimated_cost, job.suggested_price, _ = calculate_job_cost(
-            db, model_id=job.model_id, planned_start=planned_start)
 
 
 @router.post("/bulk", response_model=List[JobResponse], status_code=status.HTTP_201_CREATED, tags=["Jobs"])
@@ -152,7 +140,7 @@ def create_jobs_bulk(jobs: List[JobCreate], current_user: dict = Depends(require
             **_target_columns(job, pinned_printer_id),
         )
         _stage_prospective_queue_job(db, db_job, current_user)
-        _apply_priced_due_hold(db, db_job, job.hold_start_until_due)
+        apply_priced_due_hold(db, db_job, job.hold_start_until_due)
         db_jobs.append(db_job)
 
     db.flush()
@@ -486,7 +474,7 @@ def create_job(
 
     charge_job_quota(db, current_user)
     _stage_prospective_queue_job(db, db_job, current_user)
-    _apply_priced_due_hold(db, db_job, job.hold_start_until_due)
+    apply_priced_due_hold(db, db_job, job.hold_start_until_due)
     db.flush()
     db.refresh(db_job)
     # Audit is atomic with the job it records; so is the alert it owes (one outbox row,
