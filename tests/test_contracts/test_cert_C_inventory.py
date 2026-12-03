@@ -175,7 +175,7 @@ def spoolman_server(monkeypatch):
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            payload = json.dumps(inventory if self.path == '/api/v1/spool' else []).encode()
+            payload = json.dumps(inventory if self.path.partition('?')[0] == '/api/v1/spool' else []).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(payload)))
@@ -205,6 +205,14 @@ def test_spoolman_pull_is_read_through_and_sync_imports_nothing(inventory_client
     synced = inventory_client.post('/api/spoolman/sync')
     assert synced.status_code == 200 and synced.json()['spools_found'] == 2 and synced.json()['slots_updated'] == 0
     assert review_db.execute(text('SELECT COUNT(*) FROM spools')).scalar_one() == before
+
+
+def test_spoolman_feature_record_describes_selective_import_and_print_usage():
+    features = (REPO / 'FEATURES.md').read_text()
+    integration = features.split('### 14.5 Spoolman', 1)[1].split('\n###', 1)[0].lower()
+    assert 'no import into odin inventory' not in integration
+    assert 'import selected spools' in integration
+    assert 'print consumption on job completion' in integration
 
 
 # ---------------------------------------------------------- F06-6.6-04 (Bambu remain %)

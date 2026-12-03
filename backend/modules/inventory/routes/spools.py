@@ -35,9 +35,8 @@ from modules.inventory.filament_record import resolve_spool_use, resolve_spool_w
 from modules.inventory.stock import break_seal, low_stock_rows, read_spool_seal, spool_color_hex, spools_with_seals
 from modules.inventory.models import Spool
 from modules.inventory.services import (  # noqa: F401
-    OTHER_ORG_SPOOL, push_manual_usage_to_spoolman, spoolman_link_conflicts, visible_spoolman_link_conflicts,
+    OTHER_ORG_SPOOL, spoolman_link_conflicts, visible_spoolman_link_conflicts,
 )
-from core.spoolman_settings import get_spoolman_url
 from modules.printers.models import FilamentSlot, Printer
 from core.interfaces.filament_ownership import ensure_local_filament_management
 from ._helpers import (
@@ -148,6 +147,10 @@ def _serialize_spoolman_link(db: Session, spoolman_spool_id) -> None:
     connection = db.connection()
     dialect = connection.dialect.name
     if dialect == "postgresql":
+        # Key zero is the import gate. Ordinary links share it before locking their ID.
+        if spoolman_spool_id != 0:
+            connection.execute(text("SELECT pg_advisory_xact_lock_shared(:lock_class, 0)"),
+                               {"lock_class": SPOOLMAN_LINK_LOCK_CLASS})
         connection.execute(text("SELECT pg_advisory_xact_lock(:lock_class, :key)"),
                            {"lock_class": SPOOLMAN_LINK_LOCK_CLASS, "key": int(spoolman_spool_id)})
     elif dialect == "sqlite":
@@ -188,41 +191,9 @@ def create_spool(spool: SpoolCreate, current_user: dict = Depends(require_action
     return _create_spool_record(spool, current_user, db)
 
 
-def _create_spool_record(spool, current_user, db, *, commit=True):
-    from modules.inventory.models import FilamentLibrary
-    # Verify filament exists
-    filament = db.query(FilamentLibrary).filter(FilamentLibrary.id == spool.filament_id).first()
-    if not filament:
-        raise HTTPException(status_code=404, detail="Filament not found")
-
-    _serialize_spoolman_link(db, spool.spoolman_spool_id)
-    _refuse_taken_spoolman_link(db, spool.spoolman_spool_id, current_user=current_user)
-
-    # Generate QR code
+def _insert_spool_record(db, current_user, values):
     import uuid
-    qr_code = f"SPL-{uuid.uuid4().hex[:8].upper()}"
-    initial_weight_g, spool_weight_g = resolve_spool_weights(spool, filament)
-
-    values = dict(
-        filament_id=spool.filament_id,
-        color_name=spool.color_name,
-        color_hex=spool.color_hex,
-        qr_code=qr_code,
-        initial_weight_g=initial_weight_g,
-        remaining_weight_g=initial_weight_g,
-        spool_weight_g=spool_weight_g,
-        price=spool.price,
-        purchase_date=spool.purchase_date,
-        vendor=spool.vendor,
-        lot_number=spool.lot_number,
-        storage_location=spool.storage_location,
-        notes=spool.notes,
-        pa_profile=spool.pa_profile,
-        low_stock_threshold_g=spool.low_stock_threshold_g,
-        spoolman_spool_id=spool.spoolman_spool_id,
-        status=SpoolStatus.ACTIVE,
-        org_id=current_user.get("group_id") if current_user else None,
-    )
+    values["qr_code"] = f"SPL-{uuid.uuid4().hex[:8].upper()}"
     # Preserve mapped bind semantics (notably SQLite datetime formatting) while
     # the reviewed factory owns the fresh INSERT and immutable birth evidence.
     dialect = db.get_bind().dialect
@@ -241,7 +212,41 @@ def _create_spool_record(spool, current_user, db, *, commit=True):
         attestation = {"owner_org_id": owner}
     elif owner is None and global_authority:
         attestation = {"owner_org_id": None, "global_authority": True}
-    created = _create_spool(db, values, **attestation)
+    return _create_spool(db, values, **attestation)
+
+
+def _create_spool_record(spool, current_user, db, *, commit=True):
+    from modules.inventory.models import FilamentLibrary
+    # Verify filament exists
+    filament = db.query(FilamentLibrary).filter(FilamentLibrary.id == spool.filament_id).first()
+    if not filament:
+        raise HTTPException(status_code=404, detail="Filament not found")
+
+    _serialize_spoolman_link(db, spool.spoolman_spool_id)
+    _refuse_taken_spoolman_link(db, spool.spoolman_spool_id, current_user=current_user)
+
+    initial_weight_g, spool_weight_g = resolve_spool_weights(spool, filament)
+
+    values = dict(
+        filament_id=spool.filament_id,
+        color_name=spool.color_name,
+        color_hex=spool.color_hex,
+        initial_weight_g=initial_weight_g,
+        remaining_weight_g=initial_weight_g,
+        spool_weight_g=spool_weight_g,
+        price=spool.price,
+        purchase_date=spool.purchase_date,
+        vendor=spool.vendor,
+        lot_number=spool.lot_number,
+        storage_location=spool.storage_location,
+        notes=spool.notes,
+        pa_profile=spool.pa_profile,
+        low_stock_threshold_g=spool.low_stock_threshold_g,
+        spoolman_spool_id=spool.spoolman_spool_id,
+        status=SpoolStatus.ACTIVE,
+        org_id=current_user.get("group_id") if current_user else None,
+    )
+    created = _insert_spool_record(db, current_user, values)
     # A recycled SQLite id may still have a seal from an older deletion.
     break_seal(db, created.id)
     if spool.purchase_evidence is not None:
@@ -520,14 +525,15 @@ def use_spool(
             status=404,
         )
 
+    current_remaining = spool.remaining_weight_g
+    if current_remaining is None:
+        raise OdinError(ErrorCode.resource_conflict, "This spool has no known remaining weight. Weigh it first.", status=409, retriable=False)
+
     try:
         grams, length_meta = resolve_spool_use(body, spool.filament)
     except ValueError as e:
         raise OdinError(ErrorCode.validation_failed, str(e), status=400, retriable=False)
 
-    current_remaining = spool.remaining_weight_g
-    if current_remaining is None:
-        raise OdinError(ErrorCode.resource_conflict, "This spool has no known remaining weight. Weigh it first.", status=409, retriable=False)
     new_remaining = max(0, current_remaining - grams)
     will_deplete = new_remaining <= 0
 
@@ -559,11 +565,7 @@ def use_spool(
     if will_deplete:
         spool.status = SpoolStatus.EMPTY
     log_audit(db, "use", "spool", spool_id, {"weight_used_g": grams, "remaining": spool.remaining_weight_g, **(length_meta or {})})
-    spoolman_id = spool.spoolman_spool_id
-    spoolman_url = get_spoolman_url(db) if spoolman_id else ""
     db.commit()
-    if spoolman_id and spoolman_url:
-        push_manual_usage_to_spoolman(spoolman_id, grams, url=spoolman_url)
     return {
         "success": True,
         "remaining_weight_g": spool.remaining_weight_g,

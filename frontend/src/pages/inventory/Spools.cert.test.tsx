@@ -12,7 +12,7 @@ import { bulkNames, testBulkUpdatePage } from '../../test/bulkUpdateCases'
 const notices = vi.hoisted(() => ({ partial: vi.fn(), success: vi.fn(), error: vi.fn() }))
 vi.mock('react-hot-toast', () => ({ default: Object.assign(notices.partial, notices) }))
 const api = vi.hoisted(() => ({ list: vi.fn(), bulk: vi.fn() }))
-vi.mock('../../api', () => ({ spools: { list: api.list }, printers: { list: vi.fn().mockResolvedValue([]) }, filaments: { list: vi.fn().mockResolvedValue([]) }, bulkOps: { spools: api.bulk } }))
+vi.mock('../../api', () => ({ config: { get: vi.fn().mockResolvedValue({ spoolman_url: null }) }, spools: { list: api.list }, printers: { list: vi.fn().mockResolvedValue([]) }, filaments: { list: vi.fn().mockResolvedValue([]) }, bulkOps: { spools: api.bulk } }))
 vi.mock('../../permissions', () => ({ canDo: () => true }))
 vi.mock('../../contexts/OrgContext', () => ({ useOrg: () => ({ orgId: 1 }) }))
 

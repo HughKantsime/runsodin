@@ -7,16 +7,18 @@ helper from here — go through services.py.
 """
 
 import logging
-from typing import List, Optional
+from typing import Annotated, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from core.db import get_db
 from core.rbac import require_action, require_role
-from core.spoolman_client import MAX_SPOOLMAN_ID
+from core.spoolman_client import MAX_SPOOLMAN_ID, SPOOLMAN_MAX_ROWS
 from core.spoolman_settings import get_spoolman_url
+from modules.inventory.spoolman_projection import project_spool
 from modules.inventory.spoolman_import import build_import_preview, confirm_spoolman_import
 from modules.printers.schemas import SpoolmanSpool, SpoolmanSyncResult
 
@@ -30,24 +32,17 @@ class SpoolmanImportPreviewRequest(BaseModel):
 
 class SpoolmanImportConfirmRequest(BaseModel):
     snapshot: str = Field(min_length=1, max_length=128)
-    spool_ids: Optional[list[int]] = None
+    spool_ids: Optional[list[Annotated[int, Field(strict=True, ge=1, le=MAX_SPOOLMAN_ID)]]] = Field(
+        default=None, max_length=SPOOLMAN_MAX_ROWS
+    )
     include_archived: bool = False
 
-    def validated_spool_ids(self) -> Optional[list[int]]:
-        if self.spool_ids is None:
-            return None
-        for sid in self.spool_ids:
-            if isinstance(sid, bool) or not isinstance(sid, int) or not (1 <= sid <= MAX_SPOOLMAN_ID):
-                raise HTTPException(status_code=400, detail="Spool IDs must be positive integers")
-        return self.spool_ids
 
-
-async def _fetch_spools(*, url: str | None = None, detailed: bool = False) -> list:
-    """Validated, pinned, paged GET of Spoolman's spools (core.spoolman_client), projected."""
-    from fastapi.concurrency import run_in_threadpool
-    from core.spoolman_client import SpoolmanRowLimitError, SpoolmanURLRefused, fetch_spools
+def _fetch_spools(*, url: str, detailed: bool = False) -> list:
+    """Read and project every page using the pinned Spoolman client."""
+    from core.spoolman_client import SpoolmanRowLimitError, SpoolmanURLRefused, fetch_spools, spool_summary
     try:
-        return await run_in_threadpool(lambda: fetch_spools(10, url=url, detailed=detailed))
+        return fetch_spools(10, url=url, project=project_spool if detailed else spool_summary)
     except (SpoolmanURLRefused, SpoolmanRowLimitError) as refused:
         raise HTTPException(status_code=400, detail=str(refused)) from None
     except Exception as e:
@@ -55,12 +50,11 @@ async def _fetch_spools(*, url: str | None = None, detailed: bool = False) -> li
         raise HTTPException(status_code=502, detail="Failed to connect to Spoolman. Check Spoolman URL in settings.") from None
 
 
-async def _fetch_filaments(*, url: str | None = None, detailed: bool = False) -> list:
+async def _fetch_filaments(*, url: str | None = None) -> list:
     """Validated, pinned, paged GET of Spoolman's filaments (core.spoolman_client), projected."""
-    from fastapi.concurrency import run_in_threadpool
     from core.spoolman_client import SpoolmanRowLimitError, SpoolmanURLRefused, fetch_filaments
     try:
-        return await run_in_threadpool(lambda: fetch_filaments(10, url=url, detailed=detailed))
+        return await run_in_threadpool(lambda: fetch_filaments(10, url=url))
     except (SpoolmanURLRefused, SpoolmanRowLimitError) as refused:
         raise HTTPException(status_code=400, detail=str(refused)) from None
     except Exception as e:
@@ -77,7 +71,7 @@ async def sync_spoolman(
     spoolman_url = get_spoolman_url(db)
     if not spoolman_url:
         raise HTTPException(status_code=400, detail="Spoolman URL not configured")
-    spools = await _fetch_spools(url=spoolman_url)
+    spools = await run_in_threadpool(_fetch_spools, url=spoolman_url)
     return SpoolmanSyncResult(
         success=True,
         spools_found=len(spools),
@@ -87,7 +81,7 @@ async def sync_spoolman(
 
 
 @router.post("/import/preview", tags=["Spoolman"])
-async def preview_spoolman_import(
+def preview_spoolman_import(
     body: Optional[SpoolmanImportPreviewRequest] = None,
     current_user: dict = Depends(require_action("spools.edit", scope="write:spools")),
     db: Session = Depends(get_db),
@@ -97,12 +91,12 @@ async def preview_spoolman_import(
     if not spoolman_url:
         raise HTTPException(status_code=400, detail="Spoolman URL not configured")
     include_archived = body.include_archived if body is not None else False
-    projected = await _fetch_spools(url=spoolman_url, detailed=True)
+    projected = _fetch_spools(url=spoolman_url, detailed=True)
     return build_import_preview(db, current_user, projected, include_archived=include_archived)
 
 
 @router.post("/import", tags=["Spoolman"])
-async def import_from_spoolman(
+def import_from_spoolman(
     body: SpoolmanImportConfirmRequest,
     current_user: dict = Depends(require_action("spools.edit", scope="write:spools")),
     db: Session = Depends(get_db),
@@ -111,14 +105,13 @@ async def import_from_spoolman(
     spoolman_url = get_spoolman_url(db)
     if not spoolman_url:
         raise HTTPException(status_code=400, detail="Spoolman URL not configured")
-    spool_ids = body.validated_spool_ids()
-    projected = await _fetch_spools(url=spoolman_url, detailed=True)
+    projected = _fetch_spools(url=spoolman_url, detailed=True)
     return confirm_spoolman_import(
         db,
         current_user,
         projected,
         snapshot=body.snapshot,
-        spool_ids=spool_ids,
+        spool_ids=body.spool_ids,
         include_archived=body.include_archived,
     )
 
@@ -133,7 +126,7 @@ async def list_spoolman_spools(
     if not spoolman_url:
         raise HTTPException(status_code=400, detail="Spoolman URL not configured")
     spools = []
-    for s in await _fetch_spools(url=spoolman_url):
+    for s in await run_in_threadpool(_fetch_spools, url=spoolman_url):
         filament = s["filament"]
         spools.append(SpoolmanSpool(
             id=s.get("id"),

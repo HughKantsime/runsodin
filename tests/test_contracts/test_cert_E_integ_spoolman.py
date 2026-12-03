@@ -60,9 +60,9 @@ class SpoolmanPeer:
                 body = self._body() if method in ("POST", "PUT") else None
                 peer.requests.append((method, self.path, body))
                 try:
-                    if self.path == "/api/v1/spool" and method == "GET":
+                    if self.path.partition("?")[0] == "/api/v1/spool" and method == "GET":
                         return self._send(200, list(peer.spools.values()))
-                    if self.path == "/api/v1/filament" and method == "GET":
+                    if self.path.partition("?")[0] == "/api/v1/filament" and method == "GET":
                         return self._send(200, [s["filament"] for s in peer.spools.values()])
                     parts = self.path.strip("/").split("/")
                     if len(parts) == 5 and parts[:3] == ["api", "v1", "spool"] and parts[4] == "use":
@@ -207,7 +207,7 @@ def test_pull_on_demand_reads_spoolman_inventory_but_imports_nothing(odin, spool
     assert synced.status_code == 200, synced.text
     assert synced.json()["success"] is True and synced.json()["spools_found"] == 2
     assert synced.json()["slots_updated"] == 0
-    assert ("GET", "/api/v1/spool", None) in spoolman.requests
+    assert ("GET", "/api/v1/spool?limit=500&offset=0&sort=id%3Aasc", None) in spoolman.requests
     with Session(binding) as fresh:
         assert fresh.execute(text("SELECT COUNT(*) FROM spools")).scalar_one() == before
         assert fresh.execute(text("SELECT COUNT(*) FROM spools WHERE spoolman_spool_id IS NOT NULL")).scalar_one() == 0

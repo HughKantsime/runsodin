@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   spoolman as spoolmanApi,
   type SpoolmanImportPreview,
@@ -24,24 +24,35 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
   const [staleSnapshot, setStaleSnapshot] = useState(false)
   const [result, setResult] = useState<SpoolmanImportResult | null>(null)
 
+  const latestRequest = useRef(0)
+  const previousNewIds = useRef(new Set<number>())
+
   const loadPreview = useCallback(async (archived: boolean) => {
+    const request = ++latestRequest.current
     setLoading(true)
     setError(null)
     setStaleSnapshot(false)
     try {
       const data = await spoolmanApi.previewImport({ include_archived: archived })
+      if (request !== latestRequest.current) return
+      const ids = data.new.map(row => row.spoolman_spool_id)
+      const previous = previousNewIds.current
+      setSelectedIds(selected => new Set(ids.filter(id => !previous.has(id) || selected.has(id))))
+      previousNewIds.current = new Set(ids)
       setPreview(data)
-      setSelectedIds(new Set(data.new.map(row => row.spoolman_spool_id)))
       setStep('preview')
     } catch (err: any) {
+      if (request !== latestRequest.current) return
+      setPreview(null)
       setError(err?.message || 'Failed to preview spools from Spoolman.')
     } finally {
-      setLoading(false)
+      if (request === latestRequest.current) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
     loadPreview(includeArchived)
+    return () => { latestRequest.current++ }
   }, [includeArchived, loadPreview])
 
   const toggleRow = (id: number) => {
@@ -193,10 +204,10 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
                   <table className="w-full text-left text-xs sm:text-sm">
                     <thead className="bg-[var(--brand-input-bg)] text-[var(--brand-text-muted)]">
                       <tr>
-                        <th className="p-2 w-10"><span className="sr-only">Select</span></th>
-                        <th className="p-2">Spool</th>
-                        <th className="p-2">Weight</th>
-                        <th className="p-2">Filament</th>
+                        <th scope="col" className="p-2 w-10"><span className="sr-only">Select</span></th>
+                        <th scope="col" className="p-2">Spool</th>
+                        <th scope="col" className="p-2">Remaining now</th>
+                        <th scope="col" className="p-2">Filament</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--brand-card-border)]">
@@ -243,13 +254,13 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
             </section>
 
             {/* Filaments to be created */}
-            {preview.filaments_to_create.length > 0 && (
+            {selectedFilamentsToCreate.length > 0 && (
               <section className="space-y-1.5 min-w-0">
                 <h3 className="text-sm font-medium text-[var(--brand-text-primary)]">
                   Filaments to be created ({selectedFilamentsToCreate.length})
                 </h3>
                 <ul className="space-y-1 max-h-32 overflow-y-auto text-xs text-[var(--brand-text-secondary)] border border-[var(--brand-card-border)] rounded-md p-2">
-                  {preview.filaments_to_create.map(fil => (
+                  {selectedFilamentsToCreate.map(fil => (
                     <li key={fil.key} className="flex items-center gap-2 break-words">
                       {fil.color_hex && (
                         <span
@@ -335,8 +346,11 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
                 : ''}.
               Existing ODIN spools and filaments will not be changed.
             </p>
+            <p className="text-sm text-[var(--brand-text-secondary)]">
+              Remaining weights are read again when you import.
+            </p>
             <div className="p-3 rounded-md bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] text-sm text-[var(--brand-text-primary)]">
-              ODIN will report usage on these spools back to Spoolman.
+              ODIN will report print usage on these spools back to Spoolman.
             </div>
             <div data-modal-footer className="flex flex-col-reverse sm:flex-row gap-2 sm:justify-end pt-2">
               <Button variant="secondary" disabled={submitting} onClick={() => setStep('preview')}>

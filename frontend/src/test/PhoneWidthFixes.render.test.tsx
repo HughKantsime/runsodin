@@ -10,6 +10,8 @@ import tailwind from '@tailwindcss/postcss'
 import CataloguePicker from '../components/inventory/CataloguePicker'
 import FilamentCatalogueSettings from '../components/admin/FilamentCatalogueSettings'
 import FilamentLibraryView from '../components/inventory/FilamentLibraryView'
+import { spoolman } from '../api'
+import SpoolmanImportModal from '../components/inventory/SpoolmanImportModal'
 import SpoolGrid from '../components/inventory/SpoolGrid'
 import ExpandableNote from '../components/ui/ExpandableNote'
 import { EditFilamentModal } from '../components/inventory/SpoolEditModals'
@@ -48,6 +50,53 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it('fits 30 Spoolman rows, confirmation and results at 390px', async () => {
+    const rows = Array.from({ length: 30 }, (_, i) => ({
+      spoolman_spool_id: i + 1, brand: 'Fixture', name: name.repeat(4), material: 'PLA',
+      color_hex: null, initial_weight_g: 1000, remaining_weight_g: 750, spool_weight_g: 200,
+      archived: false, storage_location: null, lot_number: null, price: null, notes: null,
+      filament_action: 'existing' as const, existing_filament_id: 1, filament_label: name.repeat(3),
+      filament_create_key: null, ignored_values: 0,
+    }))
+    vi.spyOn(spoolman, 'previewImport').mockResolvedValue({
+      snapshot: 'phone', include_archived: false, new: rows, linked: [], skipped: [], filaments_to_create: [],
+      totals: { new: 30, linked: 0, linked_elsewhere: 0, skipped: 0, filaments_to_create: 0, ignored_values: 0 },
+      ignored_values: 0,
+    })
+    vi.spyOn(spoolman, 'confirmImport').mockResolvedValue({
+      created_spools: 30, created_filaments: 0, skipped: 0, linked: 0, linked_elsewhere: 0,
+      ignored_values: 0, spool_ids: rows.map(r => r.spoolman_spool_id), filament_ids: [],
+    })
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 639px)' }))
+      mount(<SpoolmanImportModal onClose={noop} onImported={noop} />)
+      for (const action of ['Continue (30)', 'Import spools', 'Done']) {
+        const button = await screen.findByRole('button', { name: action })
+        await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style><body>${document.body.innerHTML}</body>`)
+        const dialog = page.getByRole('dialog')
+        if (action === 'Continue (30)') {
+          expect(await dialog.getByRole('checkbox', { name: /^Select Spoolman spool / }).count()).toBe(30)
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+        const footerAction = dialog.getByRole('button', { name: action })
+        await footerAction.scrollIntoViewIfNeeded()
+        const rect = await footerAction.boundingBox()
+        expect(rect).not.toBeNull()
+        expect(rect!.x).toBeGreaterThanOrEqual(0)
+        expect(rect!.x + rect!.width).toBeLessThanOrEqual(390)
+        expect(rect!.y).toBeGreaterThanOrEqual(0)
+        expect(rect!.y + rect!.height).toBeLessThanOrEqual(844)
+        expect(await dialog.locator('[tabindex="-1"] > div').last().evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+        if (action !== 'Done') fireEvent.click(button)
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      await page.close()
+    }
+  })
 
   it.each(['classic', 'foundry'])('%s: material details and both spool usage modes fit at 390px', async family => {
     document.documentElement.dataset.themeFamily = family

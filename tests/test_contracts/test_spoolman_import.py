@@ -3,14 +3,18 @@ from __future__ import annotations
 
 import json
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
+from unittest.mock import Mock
 
 import pytest
+import requests
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session
 
 from core.app_errors import register_error_handlers
 from core.config import settings
@@ -18,6 +22,7 @@ from core.db import get_db
 from core.dependencies import get_current_user
 from core.middleware.dry_run import dry_run_middleware
 from core.spoolman_client import SpoolmanRowLimitError, fetch_filaments, fetch_spools
+from modules.inventory.spoolman_projection import project_filament, project_spool
 from modules.inventory.models import FilamentLibrary, Spool
 from modules.inventory.routes import spoolman as spoolman_routes
 from modules.inventory.routes import spools as spools_routes
@@ -200,16 +205,16 @@ def test_paging_reads_1201_spools_across_three_pages_and_filaments_too(peer):
         for i in range(1, 1202)
     ]
 
-    spools = fetch_spools(timeout=10, detailed=True)
+    spools = fetch_spools(timeout=10, project=project_spool)
     assert len(spools) == 1201
     spool_gets = [path for method, path, _ in peer.requests if method == "GET" and path.startswith("/api/v1/spool")]
     assert spool_gets == [
-        "/api/v1/spool?limit=500&offset=0",
-        "/api/v1/spool?limit=500&offset=500",
-        "/api/v1/spool?limit=500&offset=1000",
+        "/api/v1/spool?limit=500&offset=0&sort=id%3Aasc",
+        "/api/v1/spool?limit=500&offset=500&sort=id%3Aasc",
+        "/api/v1/spool?limit=500&offset=1000&sort=id%3Aasc",
     ]
 
-    filaments = fetch_filaments(timeout=10, detailed=True)
+    filaments = fetch_filaments(timeout=10, project=project_filament)
     assert len(filaments) == 1201
     fil_gets = [path for method, path, _ in peer.requests if method == "GET" and path.startswith("/api/v1/filament")]
     assert len(fil_gets) == 3
@@ -220,7 +225,7 @@ def test_paging_hard_cap_20000_refuses_with_plain_error(api):
     peer.spools = [{"id": i, "initial_weight": 1000} for i in range(1, 20_002)]
 
     with pytest.raises(SpoolmanRowLimitError, match="20,000"):
-        fetch_spools(timeout=10, detailed=True)
+        fetch_spools(timeout=10, project=project_spool)
 
     resp = client.post("/api/spoolman/import/preview")
     assert resp.status_code == 400
@@ -414,15 +419,20 @@ def test_confirm_subset_refusal_stale_409_repeat_and_audit(api):
         # Unselected filament 803 was NOT created
         assert db.query(FilamentLibrary).filter(FilamentLibrary.spoolman_filament_id == 803).first() is None
 
-    # Now import remaining new spool (22), then repeat confirm of same snapshot -> creates nothing
+    # The partial import changed the classification. Refresh to import the remaining spool.
+    assert client.post("/api/spoolman/import", json={"snapshot": snap}).status_code == 409
+    snap = client.post("/api/spoolman/import/preview").json()["snapshot"]
     res2 = client.post("/api/spoolman/import", json={"snapshot": snap})
     assert res2.status_code == 200
     assert res2.json()["created_spools"] == 1
 
     repeat = client.post("/api/spoolman/import", json={"snapshot": snap})
-    assert repeat.status_code == 200
-    assert repeat.json()["created_spools"] == 0
-    assert repeat.json()["created_filaments"] == 0
+    assert repeat.status_code == 409
+    assert repeat.json()["detail"] == "Spoolman changed since the preview. Preview again."
+    with Session(binding) as db:
+        assert db.query(Spool).count() == 2
+        assert db.query(FilamentLibrary).filter(FilamentLibrary.spoolman_filament_id.isnot(None)).count() == 2
+    snap = client.post("/api/spoolman/import/preview").json()["snapshot"]
 
     # Changed upstream gives 409 and writes nothing
     peer.spools.append(_make_spool(23, fil_id=804))
@@ -553,7 +563,7 @@ def test_viewer_is_refused_on_preview_and_confirm(review_db, peer):
         assert viewer.post("/api/spoolman/import", json={"snapshot": "abc"}).status_code == 403
 
 
-def test_manual_use_on_imported_spool_pushes_grams_to_fake_spoolman(api):
+def test_manual_use_on_imported_spool_sends_nothing_to_spoolman(api):
     client, binding, peer = api
     peer.spools = [_make_spool(60, fil_id=930, initial_weight=1000.0, used_weight=200.0)]
 
@@ -562,17 +572,20 @@ def test_manual_use_on_imported_spool_pushes_grams_to_fake_spoolman(api):
     assert confirm.status_code == 200
     odin_spool_id = confirm.json()["spool_ids"][0]
 
+    peer.requests.clear()
     use_resp = client.post(f"/api/spools/{odin_spool_id}/use", json={"weight_used_g": 17.5, "notes": "test"})
     assert use_resp.status_code == 200, use_resp.text
-    assert peer.use_event.wait(5), "Manual use did not push grams to Spoolman"
-    assert peer.use_calls == [(60, {"use_weight": 17.5})]
+    assert use_resp.json()["remaining_weight_g"] == 782.5
+    assert not peer.use_event.wait(0.5)
+    assert peer.requests == []
 
 
 # ---------------------------------------------------------------- Concurrency (PostgreSQL)
 
 @pytest.mark.postgresql
-def test_concurrent_confirms_on_same_snapshot_create_each_spool_once(pg_engine, peer):
-    with review_session(pg_engine) as db:
+@pytest.mark.parametrize("native_engine", ["postgresql"], indirect=True)
+def test_concurrent_confirms_on_same_snapshot_create_each_spool_once(native_engine, peer):
+    with review_session(native_engine) as db:
         binding = db.get_bind()
         peer.spools = [
             _make_spool(70, fil_id=940),
@@ -598,9 +611,9 @@ def test_concurrent_confirms_on_same_snapshot_create_each_spool_once(pg_engine, 
             t.join(timeout=15)
 
         assert len(results) == 2
-        assert all(code == 200 for code, _ in results), results
-        assert sum(body["created_spools"] for _, body in results) == 3
-        assert sum(body["created_filaments"] for _, body in results) == 2
+        assert sorted(code for code, _ in results) == [200, 409], results
+        assert sum(body["created_spools"] for code, body in results if code == 200) == 3
+        assert sum(body["created_filaments"] for code, body in results if code == 200) == 2
         with Session(binding) as check:
             assert check.execute(text("SELECT COUNT(*) FROM spools WHERE spoolman_spool_id IN (70, 71, 72)")).scalar_one() == 3
             assert check.execute(text("SELECT COUNT(*) FROM filament_library WHERE spoolman_filament_id IN (940, 941)")).scalar_one() == 2
@@ -611,10 +624,12 @@ def test_concurrent_confirms_on_same_snapshot_create_each_spool_once(pg_engine, 
 @pytest.mark.parametrize("method", ["post", "patch"])
 @pytest.mark.parametrize("payload", [{"weight_used_g": 25.0}, {"grams": 25.0}, {"length_mm": 5000.0}])
 @pytest.mark.parametrize("dry_run", [False, True])
-def test_b189_use_spool_with_null_remaining_weight_refused_409_without_writes(api, method, payload, dry_run):
-    client, binding, _ = api
+@pytest.mark.parametrize("density", [1.24, None])
+def test_b189_use_spool_with_null_remaining_weight_refused_409_without_writes(review_db, method, payload, dry_run, density):
+    binding = review_db.get_bind()
+    client = _make_client(binding)
     with Session(binding) as db:
-        fil = FilamentLibrary(brand="Synth", name="NullWeightPLA", material="PLA", density_g_cm3=1.24, diameter_mm=1.75, is_custom=True)
+        fil = FilamentLibrary(brand="Synth", name="NullWeightPLA", material="PLA", density_g_cm3=density, diameter_mm=1.75, is_custom=True)
         db.add(fil)
         db.flush()
         db.execute(text(
@@ -632,3 +647,239 @@ def test_b189_use_spool_with_null_remaining_weight_refused_409_without_writes(ap
         assert db.execute(text("SELECT remaining_weight_g FROM spools WHERE id=9200")).scalar_one() is None
         assert db.execute(text("SELECT COUNT(*) FROM spool_usage WHERE spool_id=9200")).scalar_one() == 0
         assert db.execute(text("SELECT COUNT(*) FROM audit_logs WHERE action='use' AND entity_id=9200")).scalar_one() == 0
+
+
+@pytest.fixture
+def import_api(review_db, monkeypatch):
+    """Exercise the routes with a deterministic in-process upstream response."""
+    from core import spoolman_client
+    rows = []
+    response = Mock(status_code=200)
+    response.json.side_effect = lambda: rows
+    monkeypatch.setattr(spoolman_client, "spoolman_request", Mock(return_value=response))
+    monkeypatch.setattr(settings, "spoolman_url", "http://spoolman.test")
+    with _make_client(review_db.get_bind()) as client:
+        yield client, review_db, rows
+
+
+@pytest.mark.parametrize("ids", [[True], ["1"], [0], [2**31], [1] * 20001],
+                         ids=["boolean", "string", "zero", "out-of-range", "too-many"])
+def test_selected_ids_are_bounded_json_integers(import_api, ids):
+    client, _, _ = import_api
+    assert client.post("/api/spoolman/import", json={"snapshot": "s", "spool_ids": ids}).status_code == 422
+
+
+def test_confirm_reads_current_weights_but_rejects_odin_unlink(import_api):
+    client, db, rows = import_api
+    rows.append(_make_spool(1))
+    snapshot = client.post("/api/spoolman/import/preview").json()["snapshot"]
+    rows[0].update(used_weight=450, remaining_weight=555, first_used="later", last_used="later", registered="later")
+    response = client.post("/api/spoolman/import", json={"snapshot": snapshot})
+    assert response.status_code == 200
+    spool = db.query(Spool).filter_by(spoolman_spool_id=1).one()
+    assert spool.remaining_weight_g == 550
+    rows.append(rows[0].copy())
+    preview = client.post("/api/spoolman/import/preview").json()
+    assert [r["reason_code"] for r in preview["skipped"]] == ["duplicate_id"]
+    spool.spoolman_spool_id = None
+    db.commit()
+    assert client.post("/api/spoolman/import", json={"snapshot": preview["snapshot"]}).status_code == 409
+    assert db.query(Spool).count() == 1
+
+
+def test_material_required_and_multiline_notes_preserved(import_api):
+    client, db, rows = import_api
+    db.add(FilamentLibrary(brand="Prusament", name="Jet Black", material="PLA", is_custom=True))
+    db.commit()
+    rows.extend([_make_spool(1, material=None), _make_spool(2, fil_name=None, vendor_name=None,
+                 material="PETG", comment="line one\nline two\tend"), _make_spool(3, location="a\nb"),
+                 _make_spool(4, comment="a\x00b"), {"id": 5, "filament": {}}])
+    preview = client.post("/api/spoolman/import/preview").json()
+    assert [(r["spoolman_spool_id"], r["reason_code"]) for r in preview["skipped"]] == [
+        (1, "no_material"), (3, "refused_text"), (4, "refused_text"), (5, "no_material")]
+    assert preview["skipped"][0]["reason"] == "No material on the filament in Spoolman."
+    assert client.post("/api/spoolman/import", json={"snapshot": preview["snapshot"]}).status_code == 200
+    spool = db.query(Spool).one()
+    assert (spool.filament.brand, spool.filament.name, spool.notes) == ("Unknown", "PETG", "line one\nline two\tend")
+
+
+def test_enormous_numbers_are_counted(import_api):
+    client, _, rows = import_api
+    huge = 10**400
+    rows.append(_make_spool(1, density=huge, extruder_temp=huge, fil_id=huge))
+    preview = client.post("/api/spoolman/import/preview").json()
+    assert preview["ignored_values"] == 3
+    filament, = preview["filaments_to_create"]
+    assert all(filament[key] is None for key in ("density_g_cm3", "nozzle_temp_min_c", "spoolman_filament_id"))
+
+
+@pytest.mark.parametrize("pages,error", [
+    ([[{"id": 1}, None], [None, None]], SpoolmanRowLimitError),
+    ([[{"id": 1}, {"id": 2}], {"bad": True}], ValueError),
+    ([[{"id": 1}, {"id": 2}], [{"id": 1}]], ValueError),
+])
+def test_bad_pages_cannot_return_partial_inventory(monkeypatch, pages, error):
+    from core import spoolman_client
+    response = Mock(status_code=200)
+    response.json.side_effect = pages
+    monkeypatch.setattr(spoolman_client, "spoolman_request", Mock(return_value=response))
+    with pytest.raises(error):
+        fetch_spools(page_size=2, max_rows=3)
+
+
+def test_paged_404_does_not_retry_bare_endpoint(monkeypatch):
+    from core import spoolman_client
+    response = Mock(status_code=404)
+    response.raise_for_status.side_effect = requests.HTTPError()
+    request = Mock(return_value=response)
+    monkeypatch.setattr(spoolman_client, "spoolman_request", request)
+    with pytest.raises(requests.HTTPError):
+        fetch_spools()
+    request.assert_called_once()
+
+
+def test_preview_and_confirm_db_work_share_one_worker_per_request(import_api, monkeypatch):
+    import asyncio
+    client, _, rows = import_api
+    rows.append(_make_spool(1))
+    threads = []
+    for name in ("get_spoolman_url", "build_import_preview", "confirm_spoolman_import"):
+        original = getattr(spoolman_routes, name)
+        def checked(*args, original=original, **kwargs):
+            with pytest.raises(RuntimeError, match="no running event loop"):
+                asyncio.get_running_loop()
+            threads.append(threading.get_ident())
+            return original(*args, **kwargs)
+        monkeypatch.setattr(spoolman_routes, name, checked)
+    snapshot = client.post("/api/spoolman/import/preview").json()["snapshot"]
+    assert client.post("/api/spoolman/import", json={"snapshot": snapshot}).status_code == 200
+    assert len(threads) == 4
+    assert threads[0] == threads[1] and threads[2] == threads[3]
+
+
+@pytest.mark.postgresql
+@pytest.mark.parametrize("native_engine", ["postgresql"], indirect=True)
+def test_confirm_7000_candidates_holds_one_advisory_lock(native_engine, monkeypatch):
+    from itertools import count
+    import uuid
+    from modules.inventory import spoolman_import
+    # Keep the locking test independent of collisions in the eight-digit QR suffix.
+    sequence = count(1)
+    monkeypatch.setattr(uuid, "uuid4", lambda: uuid.UUID(int=next(sequence) << 96, version=4))
+    rows = [project_spool(_make_spool(i)) for i in range(1, 7001)]
+    with review_session(native_engine) as db:
+        preview = spoolman_import.build_import_preview(db, OPERATOR_ORG1, rows)
+        classify = spoolman_import.classify_spoolman_spools
+
+        def check_gate(db, *args, **kwargs):
+            locks = db.execute(text(
+                "SELECT classid, objid, mode FROM pg_locks WHERE locktype='advisory' AND pid=pg_backend_pid()"
+            )).all()
+            assert locks == [(spools_routes.SPOOLMAN_LINK_LOCK_CLASS, 0, "ExclusiveLock")]
+            return classify(db, *args, **kwargs)
+
+        monkeypatch.setattr(spoolman_import, "classify_spoolman_spools", check_gate)
+        result = spoolman_import.confirm_spoolman_import(db, OPERATOR_ORG1, rows, snapshot=preview["snapshot"])
+        assert result["created_spools"] == 7000
+
+
+@pytest.mark.postgresql
+@pytest.mark.parametrize("native_engine", ["postgresql"], indirect=True)
+def test_manual_link_waits_for_import_and_returns_conflict(native_engine, peer, monkeypatch):
+    from modules.inventory import spoolman_import
+    with review_session(native_engine) as db:
+        filament = FilamentLibrary(brand="Fixture", name="Manual", material="PLA", is_custom=True)
+        db.add(filament)
+        db.commit()
+        filament_id = filament.id
+        peer.spools = [_make_spool(101)]
+
+        holding_gate = threading.Event()
+        finish_import = threading.Event()
+        classify = spoolman_import.classify_spoolman_spools
+
+        def pause_import(*args, **kwargs):
+            holding_gate.set()
+            assert finish_import.wait(15)
+            return classify(*args, **kwargs)
+
+        with _make_client(native_engine) as importer, _make_client(native_engine) as manual, ThreadPoolExecutor(2) as pool:
+            snapshot = importer.post("/api/spoolman/import/preview").json()["snapshot"]
+            monkeypatch.setattr(spoolman_import, "classify_spoolman_spools", pause_import)
+            importing = pool.submit(importer.post, "/api/spoolman/import", json={"snapshot": snapshot})
+            try:
+                assert holding_gate.wait(5)
+                linking = pool.submit(manual.post, "/api/spools", json={
+                    "filament_id": filament_id, "spoolman_spool_id": 101,
+                })
+                waiting = text("SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' "
+                               "AND classid=:cls AND objid=0 AND mode='ShareLock' AND NOT granted)")
+                deadline = time.monotonic() + 5
+                while not db.scalar(waiting, {"cls": spools_routes.SPOOLMAN_LINK_LOCK_CLASS}):
+                    assert time.monotonic() < deadline, "Manual link never waited on the import gate"
+                    time.sleep(0.01)
+            finally:
+                finish_import.set()
+            assert importing.result(timeout=5).status_code == 200
+            response = linking.result(timeout=5)
+            assert response.status_code == 409
+            assert "already linked" in response.json()["detail"]
+            assert db.query(Spool).filter_by(spoolman_spool_id=101).count() == 1
+
+
+def test_import_does_not_write_to_seal_storage(import_api):
+    from sqlalchemy import event
+    client, db, rows = import_api
+    rows.append(_make_spool(5))
+    snapshot = client.post("/api/spoolman/import/preview").json()["snapshot"]
+    writes = []
+
+    def record_write(conn, cursor, statement, parameters, context, executemany):
+        if "system_config" in statement.lower() and not statement.lstrip().upper().startswith("SELECT"):
+            writes.append(statement)
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", record_write)
+    try:
+        assert client.post("/api/spoolman/import", json={"snapshot": snapshot}).status_code == 200
+    finally:
+        event.remove(engine, "before_cursor_execute", record_write)
+    assert writes == []
+
+
+def test_core_spoolman_transport_has_no_inventory_imports():
+    import ast
+    import inspect
+    from core import spoolman_client
+    tree = ast.parse(inspect.getsource(spoolman_client))
+    assert not any(isinstance(node, ast.ImportFrom) and (node.module or "").startswith("modules.inventory")
+                   for node in ast.walk(tree))
+
+
+@pytest.mark.parametrize("change", ["filament target", "filament fields", "opening weight", "notes"])
+def test_confirm_refuses_changed_import_decisions(import_api, change):
+    client, db, rows = import_api
+    rows.append(_make_spool(1))
+    snapshot = client.post("/api/spoolman/import/preview").json()["snapshot"]
+    if change == "filament target":
+        db.add(FilamentLibrary(brand="Prusament", name="Jet Black", material="PLA", is_custom=True))
+        db.commit()
+    elif change == "filament fields":
+        rows[0]["filament"]["density"] = 1.8
+    elif change == "opening weight":
+        rows[0]["initial_weight"] += 1
+    else:
+        rows[0]["comment"] = "New notes"
+    assert client.post("/api/spoolman/import", json={"snapshot": snapshot}).status_code == 409
+    assert db.query(Spool).count() == 0
+
+
+def test_malformed_second_page_returns_502_instead_of_an_import_preview(import_api, monkeypatch):
+    from core import spoolman_client
+    client, _, _ = import_api
+    response = Mock(status_code=200)
+    response.json.side_effect = [[{"id": sid} for sid in range(1, 501)], {"upstream": "private details"}]
+    monkeypatch.setattr(spoolman_client, "spoolman_request", Mock(return_value=response))
+    result = client.post("/api/spoolman/import/preview")
+    assert result.status_code == 502
+    assert "private details" not in result.text

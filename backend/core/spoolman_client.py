@@ -14,14 +14,11 @@ environment proxies.
 from __future__ import annotations
 
 import ipaddress
-import math
-import re
 from urllib.parse import urlsplit
 
 SPOOLMAN_PAGE_SIZE = 500
 SPOOLMAN_MAX_ROWS = 20_000
 MAX_SPOOLMAN_ID = 2_147_483_647
-_HEX6_OR_8_RE = re.compile(r"^[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")
 
 
 class SpoolmanURLRefused(ValueError):
@@ -167,227 +164,6 @@ def filament_summary(filament: dict) -> dict:
     }
 
 
-class _RefusedRowText(ValueError):
-    """A text field in a Spoolman row contained a control character."""
-
-
-def _clean_positive_id(value, ignored: list[int]) -> int | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int) or not (1 <= value <= MAX_SPOOLMAN_ID):
-        ignored[0] += 1
-        return None
-    return value
-
-
-def _clean_float(value, low: float, high: float, ignored: list[int]) -> float | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        ignored[0] += 1
-        return None
-    num = float(value)
-    if not math.isfinite(num) or not (low <= num <= high):
-        ignored[0] += 1
-        return None
-    return num
-
-
-def _clean_int(value, low: int, high: int, ignored: list[int]) -> int | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int) or not (low <= value <= high):
-        ignored[0] += 1
-        return None
-    return value
-
-
-def _clean_bool(value, ignored: list[int]) -> bool:
-    if value is None:
-        return False
-    if not isinstance(value, bool):
-        ignored[0] += 1
-        return False
-    return value
-
-
-def _clean_text(value, max_length: int, ignored: list[int]) -> str | None:
-    from modules.inventory.filament_record import _has_control_character, clean_optional_text
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        ignored[0] += 1
-        return None
-    if _has_control_character(value):
-        raise _RefusedRowText("Control character in Spoolman text")
-    try:
-        return clean_optional_text(value, max_length, "Spoolman text")
-    except ValueError:
-        ignored[0] += 1
-        return None
-
-
-def _clean_color_hex(value, ignored: list[int]) -> str | None:
-    from modules.inventory.filament_record import _has_control_character
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        ignored[0] += 1
-        return None
-    if _has_control_character(value):
-        raise _RefusedRowText("Control character in Spoolman colour")
-    raw = value.strip()
-    if raw.startswith("#"):
-        raw = raw[1:]
-    if not raw:
-        return None
-    if not _HEX6_OR_8_RE.match(raw):
-        ignored[0] += 1
-        return None
-    return raw[:6].upper()
-
-
-def _clean_multi_color(raw_hexes, raw_direction, ignored: list[int]) -> tuple[list[str] | None, str | None]:
-    from modules.inventory.filament_record import (
-        _has_control_character,
-        clean_multi_color_direction,
-        clean_multi_color_hexes,
-        validate_multi_color_pair,
-    )
-    hexes: list[str] | None = None
-    if raw_hexes is not None:
-        if not isinstance(raw_hexes, str):
-            ignored[0] += 1
-        elif _has_control_character(raw_hexes):
-            raise _RefusedRowText("Control character in Spoolman multi-colour hexes")
-        else:
-            stripped = raw_hexes.strip()
-            if stripped:
-                parts = [part.strip() for part in stripped.split(",")]
-                normalized: list[str] = []
-                valid_parts = True
-                for part in parts:
-                    candidate = part[1:] if part.startswith("#") else part
-                    if not _HEX6_OR_8_RE.match(candidate):
-                        valid_parts = False
-                        break
-                    normalized.append(candidate[:6])
-                if not valid_parts:
-                    ignored[0] += 1
-                else:
-                    try:
-                        hexes = clean_multi_color_hexes(normalized)
-                    except ValueError:
-                        ignored[0] += 1
-
-    direction: str | None = None
-    if raw_direction is not None:
-        if not isinstance(raw_direction, str):
-            ignored[0] += 1
-        elif _has_control_character(raw_direction):
-            raise _RefusedRowText("Control character in Spoolman multi-colour direction")
-        else:
-            try:
-                direction = clean_multi_color_direction(raw_direction)
-            except ValueError:
-                ignored[0] += 1
-
-    if hexes is not None or direction is not None:
-        try:
-            validate_multi_color_pair(hexes, direction)
-        except ValueError:
-            ignored[0] += 1
-            hexes = None
-            direction = None
-    return hexes, direction
-
-
-def _project_filament_dict(filament: dict, ignored: list[int]) -> dict:
-    raw_vendor = filament.get("vendor")
-    if raw_vendor is None:
-        vendor_dict = {}
-    elif isinstance(raw_vendor, dict):
-        vendor_dict = raw_vendor
-    else:
-        ignored[0] += 1
-        vendor_dict = {}
-
-    multi_hexes, multi_direction = _clean_multi_color(
-        filament.get("multi_color_hexes"),
-        filament.get("multi_color_direction"),
-        ignored,
-    )
-    return {
-        "id": _clean_positive_id(filament.get("id"), ignored),
-        "name": _clean_text(filament.get("name"), 200, ignored),
-        "vendor": {
-            "name": _clean_text(vendor_dict.get("name"), 100, ignored),
-            "empty_spool_weight": _clean_float(vendor_dict.get("empty_spool_weight"), 0.0, 100_000.0, ignored),
-        },
-        "material": _clean_text(filament.get("material"), 100, ignored),
-        "price": _clean_float(filament.get("price"), 0.0, 1_000_000.0, ignored),
-        "density": _clean_float(filament.get("density"), 0.1, 25.0, ignored),
-        "diameter": _clean_float(filament.get("diameter"), 0.5, 5.0, ignored),
-        "weight": _clean_float(filament.get("weight"), 0.0, 100_000.0, ignored),
-        "spool_weight": _clean_float(filament.get("spool_weight"), 0.0, 100_000.0, ignored),
-        "article_number": _clean_text(filament.get("article_number"), 64, ignored),
-        "settings_extruder_temp": _clean_int(filament.get("settings_extruder_temp"), 0, 600, ignored),
-        "settings_bed_temp": _clean_int(filament.get("settings_bed_temp"), 0, 600, ignored),
-        "color_hex": _clean_color_hex(filament.get("color_hex"), ignored),
-        "multi_color_hexes": multi_hexes,
-        "multi_color_direction": multi_direction,
-        "external_id": _clean_text(filament.get("external_id"), 128, ignored),
-    }
-
-
-def project_filament(filament: dict) -> dict:
-    """Validate and project one Spoolman filament row for import (never raw upstream)."""
-    ignored = [0]
-    raw_id = filament.get("id")
-    filament_id = raw_id if not isinstance(raw_id, bool) and isinstance(raw_id, int) and 1 <= raw_id <= MAX_SPOOLMAN_ID else None
-    try:
-        projected = _project_filament_dict(filament, ignored)
-    except _RefusedRowText:
-        return {"id": filament_id, "data": None, "ignored_values": ignored[0], "refused_text": True}
-    return {"id": projected["id"], "data": projected, "ignored_values": ignored[0], "refused_text": False}
-
-
-def project_spool(spool: dict) -> dict:
-    """Validate and project one Spoolman spool row for import (never raw upstream)."""
-    ignored = [0]
-    raw_id = spool.get("id")
-    spool_id = raw_id if not isinstance(raw_id, bool) and isinstance(raw_id, int) and 1 <= raw_id <= MAX_SPOOLMAN_ID else None
-    try:
-        raw_filament = spool.get("filament")
-        if raw_filament is None:
-            projected_filament = None
-        elif isinstance(raw_filament, dict):
-            projected_filament = _project_filament_dict(raw_filament, ignored)
-        else:
-            ignored[0] += 1
-            projected_filament = None
-
-        projected = {
-            "id": _clean_positive_id(raw_id, ignored),
-            "filament": projected_filament,
-            "initial_weight": _clean_float(spool.get("initial_weight"), 0.0, 100_000.0, ignored),
-            "spool_weight": _clean_float(spool.get("spool_weight"), 0.0, 100_000.0, ignored),
-            "used_weight": _clean_float(spool.get("used_weight"), 0.0, 100_000.0, ignored),
-            "remaining_weight": _clean_float(spool.get("remaining_weight"), 0.0, 100_000.0, ignored),
-            "price": _clean_float(spool.get("price"), 0.0, 1_000_000.0, ignored),
-            "location": _clean_text(spool.get("location"), 100, ignored),
-            "lot_nr": _clean_text(spool.get("lot_nr"), 50, ignored),
-            "comment": _clean_text(spool.get("comment"), 2000, ignored),
-            "archived": _clean_bool(spool.get("archived"), ignored),
-            "first_used": _clean_text(spool.get("first_used"), 64, ignored),
-            "last_used": _clean_text(spool.get("last_used"), 64, ignored),
-            "registered": _clean_text(spool.get("registered"), 64, ignored),
-        }
-    except _RefusedRowText:
-        return {"id": spool_id, "data": None, "ignored_values": ignored[0], "refused_text": True}
-    return {"id": projected["id"], "data": projected, "ignored_values": ignored[0], "refused_text": False}
-
-
 def _fetch_paged(
     path: str,
     *,
@@ -399,40 +175,33 @@ def _fetch_paged(
     """Read all pages from a Spoolman list endpoint up to max_rows (never silently truncates)."""
     rows: list[dict] = []
     offset = 0
+    previous_first_id = None
     while True:
         response = spoolman_request(
             "GET",
             path,
             url=url,
             timeout=timeout,
-            params={"limit": page_size, "offset": offset},
+            params={"limit": page_size, "offset": offset, "sort": "id:asc"},
         )
-        if offset == 0 and response.status_code == 404:
-            # Legacy fake peers only route the bare path without query parameters.
-            response = spoolman_request("GET", path, url=url, timeout=timeout)
-            response.raise_for_status()
-            data = response.json()
-            if not isinstance(data, list):
-                return []
-            if len(data) > max_rows:
-                raise SpoolmanRowLimitError(
-                    f"Spoolman returned more than {max_rows:,} records. Narrow the inventory in Spoolman before importing."
-                )
-            return [item for item in data if isinstance(item, dict)]
         response.raise_for_status()
         data = response.json()
         if not isinstance(data, list):
-            return rows
+            raise ValueError("Expected a list from Spoolman")
         if not data:
             break
-        if len(rows) + len(data) > max_rows:
+        if offset + len(data) > max_rows:
             raise SpoolmanRowLimitError(
                 f"Spoolman returned more than {max_rows:,} records. Narrow the inventory in Spoolman before importing."
             )
+        first_id = data[0].get("id") if isinstance(data[0], dict) else None
+        if first_id is not None and first_id == previous_first_id:
+            raise ValueError("Spoolman repeated a page")
+        previous_first_id = first_id
         rows.extend(item for item in data if isinstance(item, dict))
-        if len(data) != page_size:
+        if len(data) < page_size:
             break
-        offset += page_size
+        offset += len(data)
     return rows
 
 
@@ -440,30 +209,26 @@ def fetch_spools(
     timeout: float = 10,
     *,
     url: str | None = None,
-    detailed: bool = False,
+    project=spool_summary,
     page_size: int = SPOOLMAN_PAGE_SIZE,
     max_rows: int = SPOOLMAN_MAX_ROWS,
 ) -> list[dict]:
     """GET all pages of /api/v1/spool from the configured Spoolman, projected."""
     rows = _fetch_paged("/api/v1/spool", url=url, timeout=timeout, page_size=page_size, max_rows=max_rows)
-    if detailed:
-        return [project_spool(s) for s in rows]
-    return [spool_summary(s) for s in rows]
+    return [project(row) for row in rows]
 
 
 def fetch_filaments(
     timeout: float = 10,
     *,
     url: str | None = None,
-    detailed: bool = False,
+    project=filament_summary,
     page_size: int = SPOOLMAN_PAGE_SIZE,
     max_rows: int = SPOOLMAN_MAX_ROWS,
 ) -> list[dict]:
     """GET all pages of /api/v1/filament from the configured Spoolman, projected."""
     rows = _fetch_paged("/api/v1/filament", url=url, timeout=timeout, page_size=page_size, max_rows=max_rows)
-    if detailed:
-        return [project_filament(f) for f in rows]
-    return [filament_summary(f) for f in rows]
+    return [project(row) for row in rows]
 
 
 def spoolman_healthy(timeout: float = 5) -> bool:

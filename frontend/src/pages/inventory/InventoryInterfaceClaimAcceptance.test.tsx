@@ -7,7 +7,7 @@ import { MemoryRouter } from 'react-router-dom'
 import Spools from './Spools'
 import QRScannerModal from '../../components/inventory/QRScannerModal'
 const api = vi.hoisted(() => ({ list: vi.fn(), lookup: vi.fn(), assign: vi.fn(), printers: vi.fn(), decoder: vi.fn(), camera: vi.fn(), stop: vi.fn() }))
-vi.mock('../../api', () => ({ spools: { list: api.list, lookup: api.lookup, scanAssign: api.assign }, printers: { list: api.printers }, filaments: { list: vi.fn().mockResolvedValue([]) }, bulkOps: { spools: vi.fn() } }))
+vi.mock('../../api', () => ({ config: { get: vi.fn().mockResolvedValue({ spoolman_url: null }) }, spools: { list: api.list, lookup: api.lookup, scanAssign: api.assign }, printers: { list: api.printers }, filaments: { list: vi.fn().mockResolvedValue([]) }, bulkOps: { spools: vi.fn() } }))
 vi.mock('../../permissions', () => ({ canDo: () => true }))
 vi.mock('../../contexts/OrgContext', () => ({ useOrg: () => ({ orgId: 17 }) }))
 // Decoder/image capture are external boundaries: frame→lookup flow, not actual QR decoding.

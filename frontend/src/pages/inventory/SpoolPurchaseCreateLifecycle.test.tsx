@@ -8,7 +8,7 @@ const notice = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 vi.mock('react-hot-toast', () => ({ default: notice }))
 vi.mock('../../permissions', () => ({ canDo: () => true }))
 vi.mock('../../contexts/OrgContext', () => ({ useOrg: () => ({ orgId: 1 }) }))
-vi.mock('../../api', () => ({ spools: api, filaments: { list: api.filaments }, printers: { list: api.printers }, bulkOps: {} }))
+vi.mock('../../api', () => ({ config: { get: vi.fn().mockResolvedValue({ spoolman_url: null }) }, spools: api, filaments: { list: api.filaments }, printers: { list: api.printers }, bulkOps: {} }))
 vi.mock('../../components/inventory/FilamentLibraryView', () => ({ default: () => null }))
 vi.mock('../../components/inventory/SpoolGrid', () => ({ default: () => null }))
 beforeEach(() => {

@@ -102,7 +102,7 @@ export default function Spools() {
   const { data: appConfig } = useQuery({
     queryKey: ['config'],
     queryFn: () => configApi.get(),
-    enabled: canDo('spools.edit') && Boolean(configApi?.get),
+    enabled: canDo('spools.edit'),
   })
   const canImportSpoolman = canDo('spools.edit') && Boolean(appConfig?.spoolman_url)
 

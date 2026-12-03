@@ -3,49 +3,37 @@ from __future__ import annotations
 
 import hashlib
 import json
-import uuid
 from typing import Any, Optional
 
 from fastapi import HTTPException
-from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.base import SpoolStatus
 from core.dependencies import log_audit
-from core.economic_source_creation import _create_spool
 from core.rbac import check_org_access
 from modules.inventory.models import FilamentLibrary, Spool
-from modules.inventory.routes.spools import _serialize_spoolman_link
-from modules.inventory.stock import break_seal
+from modules.inventory.routes.spools import _insert_spool_record, _serialize_spoolman_link
 
 DEFAULT_SPOOL_TARE_G = 250.0
 AUDIT_ID_CAP = 50
-SPOOLMAN_FILAMENT_LOCK_CLASS = 1330071888  # pg_advisory_xact_lock(class, spoolman_filament_id)
 
 
-def _canonical_row(row: dict) -> dict:
-    if row.get("refused_text"):
-        return {"id": row.get("id"), "refused_text": True}
-    return {"id": row.get("id"), "refused_text": False, "data": row.get("data")}
-
-
-def compute_snapshot(projected_rows: list[dict], *, include_archived: bool = False) -> str:
-    """SHA-256 digest over the canonical projected Spoolman rows."""
-    canonical = [_canonical_row(r) for r in projected_rows]
-    canonical.sort(
-        key=lambda item: (
-            item["id"] is None,
-            item["id"] if item["id"] is not None else 0,
-            json.dumps(item, sort_keys=True, separators=(",", ":"), ensure_ascii=True),
-        )
-    )
-    payload = json.dumps(
-        {"include_archived": bool(include_archived), "rows": canonical},
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=True,
-    )
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+def compute_snapshot(plan: dict, *, include_archived: bool) -> str:
+    """Hash import decisions and stable opening fields, independently of upstream order."""
+    fields = ("spoolman_spool_id", "filament_action", "existing_filament_id", "filament_create_key",
+              "initial_weight_g", "spool_weight_g", "archived", "storage_location", "lot_number", "price", "notes")
+    new = sorted(plan["new"], key=lambda row: row["spoolman_spool_id"])
+    skipped = [(row["spoolman_spool_id"], row["reason_code"]) for row in plan["skipped"]]
+    classification = {
+        "include_archived": include_archived,
+        "new": [{field: row[field] for field in fields} for row in new],
+        "filaments_to_create": plan["filaments_by_key"],
+        "linked": sorted(row["spoolman_spool_id"] for row in plan["linked"]),
+        "linked_elsewhere": plan["linked_elsewhere"],
+        "skipped": sorted(skipped, key=lambda row: (row[0] or 0, row[1])),
+    }
+    payload = json.dumps(classification, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 def resolve_import_weights(spool_data: dict) -> Optional[tuple[float, float, float]]:
@@ -100,11 +88,11 @@ def _filament_present(filament: Any) -> bool:
     )
 
 
-def _filament_identity(filament: dict) -> tuple[str, str, str]:
+def _filament_identity(filament: dict) -> tuple[str, Optional[str], Optional[str]]:
     vendor = filament.get("vendor") or {}
     brand = (vendor.get("name") or "Unknown").strip()
-    material = (filament.get("material") or "PLA").strip()
-    name = (filament.get("name") or filament.get("material") or "Unnamed").strip()
+    material = filament.get("material")
+    name = filament.get("name") or material
     return brand, name, material
 
 
@@ -183,10 +171,17 @@ def classify_spoolman_spools(
         row_ignored = int(row.get("ignored_values") or 0)
 
         if sm_id is not None and sm_id in existing_links:
+            visible = [link for link in existing_links[sm_id] if check_org_access(current_user, link[2])]
             if sm_id in seen_ids:
+                if visible:
+                    ignored_values += row_ignored
+                skipped_rows.append({
+                    "spoolman_spool_id": sm_id if visible else None,
+                    "brand": None, "name": None, "material": None,
+                    "reason_code": "duplicate_id", "reason": "Duplicate Spoolman spool ID.",
+                })
                 continue
             seen_ids.add(sm_id)
-            visible = [link for link in existing_links[sm_id] if check_org_access(current_user, link[2])]
             if not visible:
                 linked_elsewhere += 1
                 continue
@@ -226,7 +221,7 @@ def classify_spoolman_spools(
 
         data = row.get("data") or {}
         fil = data.get("filament")
-        has_fil = _filament_present(fil)
+        has_fil = isinstance(fil, dict)
         brand, name, material = _filament_identity(fil) if has_fil else (None, None, None)
 
         if sm_id is None:
@@ -271,6 +266,13 @@ def classify_spoolman_spools(
                 "material": None,
                 "reason_code": "no_filament",
                 "reason": "No filament assigned in Spoolman.",
+            })
+            continue
+
+        if not material:
+            skipped_rows.append({
+                "spoolman_spool_id": sm_id, "brand": brand, "name": name, "material": None,
+                "reason_code": "no_material", "reason": "No material on the filament in Spoolman.",
             })
             continue
 
@@ -351,7 +353,7 @@ def build_import_preview(
 ) -> dict[str, Any]:
     """Return the JSON-safe preview payload for POST /api/spoolman/import/preview."""
     plan = classify_spoolman_spools(db, current_user, projected_rows, include_archived=include_archived)
-    snapshot = compute_snapshot(projected_rows, include_archived=include_archived)
+    snapshot = compute_snapshot(plan, include_archived=include_archived)
     public_new = [{k: v for k, v in row.items() if not k.startswith("_")} for row in plan["new"]]
     filaments_to_create = list(plan["filaments_by_key"].values())
     return {
@@ -373,15 +375,6 @@ def build_import_preview(
     }
 
 
-def _serialize_spoolman_filament(db: Session, spoolman_filament_id: int) -> None:
-    connection = db.connection()
-    if connection.dialect.name == "postgresql":
-        connection.execute(
-            text("SELECT pg_advisory_xact_lock(:lock_class, :key)"),
-            {"lock_class": SPOOLMAN_FILAMENT_LOCK_CLASS, "key": int(spoolman_filament_id)},
-        )
-
-
 def confirm_spoolman_import(
     db: Session,
     current_user: dict,
@@ -392,35 +385,13 @@ def confirm_spoolman_import(
     include_archived: bool = False,
 ) -> dict[str, Any]:
     """Verify snapshot, lock Spoolman links, create missing filaments and spools in one transaction."""
-    actual_snapshot = compute_snapshot(projected_rows, include_archived=include_archived)
-    if not isinstance(snapshot, str) or snapshot != actual_snapshot:
-        raise HTTPException(
-            status_code=409,
-            detail="Spoolman changed since the preview. Preview again.",
-        )
-
-    # End any read-only transaction before acquiring SQLite BEGIN IMMEDIATE / PG advisory locks.
+    # Acquire the exclusive import gate before classifying against current ODIN links.
     db.rollback()
-
-    candidate_spool_ids = sorted({
-        row["id"] for row in projected_rows
-        if row.get("id") is not None and not row.get("refused_text")
-    })
-    candidate_filament_ids = sorted({
-        row["data"]["filament"]["id"]
-        for row in projected_rows
-        if not row.get("refused_text")
-        and isinstance(row.get("data"), dict)
-        and isinstance(row["data"].get("filament"), dict)
-        and row["data"]["filament"].get("id") is not None
-    })
-
-    for sm_spool_id in candidate_spool_ids:
-        _serialize_spoolman_link(db, sm_spool_id)
-    for sm_filament_id in candidate_filament_ids:
-        _serialize_spoolman_filament(db, sm_filament_id)
-
+    _serialize_spoolman_link(db, 0)
     plan = classify_spoolman_spools(db, current_user, projected_rows, include_archived=include_archived)
+    if snapshot != compute_snapshot(plan, include_archived=include_archived):
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Spoolman changed since the preview. Preview again.")
     new_by_id = {row["spoolman_spool_id"]: row for row in plan["new"]}
 
     if spool_ids is not None:
@@ -440,14 +411,7 @@ def confirm_spoolman_import(
     created_filaments_by_key: dict[str, int] = {}
     created_spool_ids: list[int] = []
 
-    dialect = db.get_bind().dialect
-    actor_org = current_user.get("group_id") if current_user else None
-    global_authority = bool(current_user and current_user.get("role") == "admin" and actor_org is None)
-    attestation: dict[str, Any] = {}
-    if type(actor_org) is int and actor_org > 0:
-        attestation = {"owner_org_id": actor_org}
-    elif actor_org is None and global_authority:
-        attestation = {"owner_org_id": None, "global_authority": True}
+    actor_org = current_user.get("group_id")
 
     for row in selected_rows:
         if row["filament_action"] == "existing":
@@ -481,11 +445,9 @@ def confirm_spoolman_import(
                 created_filament_ids.append(filament_row.id)
             filament_id = created_filaments_by_key[key]
 
-        qr_code = f"SPL-{uuid.uuid4().hex[:8].upper()}"
         status = SpoolStatus.ARCHIVED if (include_archived and row["archived"]) else SpoolStatus.ACTIVE
         values = dict(
             filament_id=filament_id,
-            qr_code=qr_code,
             initial_weight_g=row["initial_weight_g"],
             remaining_weight_g=row["remaining_weight_g"],
             spool_weight_g=row["spool_weight_g"],
@@ -499,12 +461,7 @@ def confirm_spoolman_import(
             status=status,
             org_id=actor_org,
         )
-        for col_name, col_value in list(values.items()):
-            processor = Spool.__table__.c[col_name].type.dialect_impl(dialect).bind_processor(dialect)
-            if processor is not None:
-                values[col_name] = processor(col_value)
-        created = _create_spool(db, values, **attestation)
-        break_seal(db, created.id)
+        created = _insert_spool_record(db, current_user, values)
         created_spool_ids.append(created.id)
 
     if created_spool_ids or created_filament_ids:

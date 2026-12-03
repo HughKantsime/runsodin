@@ -287,7 +287,7 @@ export function UseSpoolModal({ spool, onClose, onUse, error }: { spool: any; on
       {noticeMessage && (
         <p
           role="alert"
-          className="mb-4 p-3 rounded-md bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200"
+          className="mb-4 p-3 rounded-md bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] text-sm text-[var(--brand-text-primary)]"
         >
           {noticeMessage}
         </p>

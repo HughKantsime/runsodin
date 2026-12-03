@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import Spools from './Spools'
 const api=vi.hoisted(()=>({list:vi.fn(),update:vi.fn()}))
-vi.mock('../../api',()=>({spools:{list:api.list,update:api.update},filaments:{list:vi.fn().mockResolvedValue([])},printers:{list:vi.fn().mockResolvedValue([])},bulkOps:{spools:vi.fn()}}))
+vi.mock('../../api',()=>({config:{get:vi.fn().mockResolvedValue({spoolman_url:null})},spools:{list:api.list,update:api.update},filaments:{list:vi.fn().mockResolvedValue([])},printers:{list:vi.fn().mockResolvedValue([])},bulkOps:{spools:vi.fn()}}))
 vi.mock('../../permissions',()=>({canDo:()=>true}))
 vi.mock('../../contexts/OrgContext',()=>({useOrg:()=>({orgId:1})}))
 let client:QueryClient
