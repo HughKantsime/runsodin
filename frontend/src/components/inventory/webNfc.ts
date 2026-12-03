@@ -41,15 +41,17 @@ export async function scanWebNfcUid(signal?: AbortSignal): Promise<string> {
     const cleanup = () => {
       if (signal) signal.removeEventListener('abort', onExternalAbort)
     }
+    let settled = false
     const finish = (fn: () => void) => {
+      if (settled) return
+      settled = true
+      fn()
       cleanup()
       localController.abort()
-      fn()
     }
 
     localController.signal.addEventListener('abort', () => {
-      cleanup()
-      reject(new Error('Tag scan cancelled.'))
+      finish(() => reject(new Error('Tag scan cancelled.')))
     }, { once: true })
 
     reader.addEventListener('reading', (event) => {
@@ -66,9 +68,8 @@ export async function scanWebNfcUid(signal?: AbortSignal): Promise<string> {
     }, { signal: localController.signal })
 
     reader.scan({ signal: localController.signal }).catch((err: unknown) => {
-      cleanup()
       const message = err instanceof Error && err.message ? err.message : 'Could not start phone NFC scan.'
-      reject(new Error(message))
+      finish(() => reject(new Error(message)))
     })
   })
 }

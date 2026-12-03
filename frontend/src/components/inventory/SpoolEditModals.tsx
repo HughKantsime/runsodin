@@ -221,9 +221,10 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
         </div>
       </form>
       <SpoolTagsSection
+        key={spool.id}
         spoolId={spool.id}
         orgId={spool.org_id ?? null}
-        initialTags={spool.tags ?? []}
+        initialTags={spool.tags}
         editable={spool.org_write_allowed !== false}
       />
     </Modal>

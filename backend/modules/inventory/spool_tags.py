@@ -46,6 +46,8 @@ def normalize_tag_uid(raw: Any) -> str:
         raise ValueError("Tag UID must be text.")
     if any(unicodedata.category(ch) == "Cc" for ch in raw):
         raise ValueError("Tag UID must not contain control characters.")
+    if not raw.isascii():
+        raise ValueError("Tag UID must contain only ASCII hexadecimal digits and separators.")
     cleaned = raw.replace(":", "").replace("-", "").replace(" ", "").upper()
     if not (TAG_UID_MIN_HEX <= len(cleaned) <= TAG_UID_MAX_HEX):
         raise ValueError("Tag UID must be 8 to 20 hexadecimal digits.")
@@ -207,7 +209,6 @@ class LastScanStore:
             "reader_id": entry["reader_id"],
             "uid": entry["uid"],
             "scanned_at": entry["scanned_at"],
-            "matched_spool_id": entry["matched_spool_id"],
         }
 
     def record(
@@ -215,7 +216,6 @@ class LastScanStore:
         org_id: Optional[int],
         reader_id: Optional[str],
         uid: str,
-        matched_spool_id: Optional[int],
         *,
         now: Optional[float] = None,
     ) -> dict[str, Any]:
@@ -225,13 +225,12 @@ class LastScanStore:
             "reader_id": key,
             "uid": uid,
             "scanned_at": datetime.now(timezone.utc).isoformat(),
-            "matched_spool_id": matched_spool_id,
             "_monotonic": ts,
         }
         with self._lock:
-            bucket = self._prune_locked(org_id, ts)
-            if org_id not in self._by_org:
-                self._by_org[org_id] = bucket
+            for bucket_id in list(self._by_org):
+                self._prune_locked(bucket_id, ts)
+            bucket = self._by_org.setdefault(org_id, OrderedDict())
             if key in bucket:
                 del bucket[key]
             else:

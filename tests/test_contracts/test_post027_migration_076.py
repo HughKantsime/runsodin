@@ -78,8 +78,6 @@ def _assert_upgrade_and_convergence(engine):
             )
 
         # Deleting the spool cascades and deletes its tags.
-        if db.dialect.name == 'sqlite':
-            db.exec_driver_sql('PRAGMA foreign_keys=ON')
         db.exec_driver_sql('DELETE FROM spools WHERE id=7601')
         remaining = db.exec_driver_sql("SELECT COUNT(*) FROM spool_tags WHERE uid='04A1B2C3D4E5F6'").scalar_one()
         assert remaining == 0
@@ -91,6 +89,8 @@ def _assert_upgrade_and_convergence(engine):
 
 @pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
 def test_upgrade_retains_rows_enforces_uniqueness_cascade_and_converges(native_engine):
+    if native_engine.dialect.name == 'sqlite':
+        _enable_sqlite_fks(native_engine)
     _assert_upgrade_and_convergence(native_engine)
 
 
@@ -104,25 +104,28 @@ def test_in_memory_sqlite_upgrade_uniqueness_cascade_and_convergence():
 
 
 @pytest.mark.parametrize(
-    'wrong',
-    ['missing_table', 'extra_col', 'bad_uid_type', 'uid_not_unique', 'missing_cascade', 'missing_spool_index'],
+    'wrong,reason',
+    [('missing_table', 'table is missing'), ('extra_col', 'columns differ'),
+     ('bad_uid_type', 'column uid differs'), ('uid_not_unique', 'uid unique index differs'),
+     ('missing_cascade', 'spool_id foreign key differs'), ('missing_spool_index', 'spool_id index differs')],
 )
-def test_wrong_shape_is_refused_before_recording_migration(wrong):
+def test_wrong_shape_is_refused_before_recording_migration(wrong, reason):
     engine = create_engine('sqlite://')
     try:
         with engine.begin() as db:
             db.exec_driver_sql('CREATE TABLE spools(id INTEGER PRIMARY KEY)')
             if wrong == 'missing_table':
-                with pytest.raises(MigrationError):
+                with pytest.raises(MigrationError, match=reason):
                     MIGRATION.validate(db)
                 return
             extra = ', extra_col TEXT' if wrong == 'extra_col' else ''
             uid_type = 'VARCHAR(64)' if wrong == 'bad_uid_type' else 'VARCHAR(32)'
             fk = 'REFERENCES spools(id)' if wrong == 'missing_cascade' else 'REFERENCES spools(id) ON DELETE CASCADE'
             db.exec_driver_sql(
-                f'CREATE TABLE spool_tags(id INTEGER PRIMARY KEY, uid {uid_type} NOT NULL, '
-                f'spool_id INTEGER NOT NULL {fk}, org_id INTEGER, label VARCHAR(40), '
-                f'created_at DATETIME DEFAULT CURRENT_TIMESTAMP, created_by INTEGER{extra})'
+                f'CREATE TABLE spool_tags(id INTEGER NOT NULL PRIMARY KEY, uid {uid_type} NOT NULL, '
+                f'spool_id INTEGER NOT NULL, org_id INTEGER, label VARCHAR(40), '
+                f'created_at DATETIME DEFAULT CURRENT_TIMESTAMP, created_by INTEGER{extra}, '
+                f'FOREIGN KEY(spool_id) {fk})'
             )
             if wrong == 'uid_not_unique':
                 db.exec_driver_sql('CREATE INDEX uq_spool_tags_uid ON spool_tags(uid)')
@@ -132,10 +135,10 @@ def test_wrong_shape_is_refused_before_recording_migration(wrong):
                 db.exec_driver_sql('CREATE INDEX ix_spool_tags_spool_id ON spool_tags(spool_id)')
 
             if wrong == 'missing_spool_index':
-                with pytest.raises(MigrationError):
+                with pytest.raises(MigrationError, match=reason):
                     MIGRATION.validate(db)
             else:
-                with pytest.raises(MigrationError):
+                with pytest.raises(MigrationError, match=reason):
                     apply_python_migration(db, 'core.schema.migrations.076_spool_tags')
     finally:
         engine.dispose()

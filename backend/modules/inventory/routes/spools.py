@@ -93,7 +93,7 @@ def list_spools(
         query = query.filter(Spool.filament_id == filament_id)
     if printer_id:
         query = query.filter(Spool.location_printer_id == printer_id)
-    if tag is not None and tag.strip() != "":
+    if tag is not None:
         try:
             normalized_tag = normalize_tag_uid(tag)
         except ValueError as exc:

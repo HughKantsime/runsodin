@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EditSpoolModal } from './SpoolEditModals'
 import FindByTagModal from './FindByTagModal'
+import { scanWebNfcUid } from './webNfc'
 import APITokenManager from '../auth/APITokenManager'
 import { apiTokens, getEducationMode, spools as spoolsApi, spoolTags as spoolTagsApi } from '../../api'
 import { canDo, getCurrentUser } from '../../permissions'
@@ -63,7 +64,7 @@ const sampleSpool = {
 } as any
 
 beforeEach(() => {
-  vi.resetAllMocks()
+  vi.clearAllMocks()
   vi.mocked(canDo).mockReturnValue(true)
   vi.mocked(getCurrentUser).mockReturnValue({ id: 1, username: 'Operator', role: 'operator' } as any)
   vi.mocked(useLicense).mockReturnValue({ hasFeature: () => true } as any)
@@ -74,7 +75,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
-  delete (window as any).NDEFReader
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
@@ -89,7 +90,7 @@ describe('SpoolTagsSection in EditSpoolModal', () => {
         { reader_id: 'bench-1', uid: 'E0040108662F6FBC', scanned_at: '2026-12-03T00:00:00Z', matched_spool_id: null },
       ],
     })
-    vi.mocked(spoolsApi.linkTag).mockResolvedValue({ uid: 'E0040108662F6FBC', label: 'Bottom' })
+    vi.mocked(spoolsApi.linkTag).mockResolvedValue({ uid: 'DEADBEEF', label: 'Bottom' })
     vi.mocked(spoolsApi.unlinkTag).mockResolvedValue({ success: true, uid: '04A1B2C3' })
 
     mount(<EditSpoolModal spool={sampleSpool} onClose={() => {}} onSave={() => {}} />)
@@ -99,35 +100,61 @@ describe('SpoolTagsSection in EditSpoolModal', () => {
     // Web NFC absent -> button must not be rendered.
     expect(screen.queryByRole('button', { name: 'Scan with this phone' })).not.toBeInTheDocument()
 
-    // Reader picker appears and fills UID.
-    await screen.findByRole('button', { name: 'Use last scan' })
+    expect(spoolTagsApi.lastScan).not.toHaveBeenCalled()
+    const picker = screen.getByRole('button', { name: 'Use the last scan from a reader' })
+    fireEvent.click(picker)
+    await screen.findByRole('option', { name: /bench-1/ })
+    fireEvent.click(picker)
+    fireEvent.click(picker)
+    await screen.findByRole('option', { name: /bench-1/ })
+    vi.mocked(spoolTagsApi.lastScan).mockResolvedValue({
+      reader_id: 'bench-2', uid: 'AAAAAAAA', scanned_at: '2026-12-03T00:00:02Z', matched_spool_id: null,
+      readers: [
+        { reader_id: 'bench-2', uid: 'AAAAAAAA', scanned_at: '2026-12-03T00:00:02Z', matched_spool_id: null },
+        { reader_id: 'bench-1', uid: 'DEADBEEF', scanned_at: '2026-12-03T00:00:01Z', matched_spool_id: null },
+      ],
+    })
     fireEvent.click(screen.getByRole('button', { name: 'Use last scan' }))
-    expect(screen.getByLabelText('Tag UID')).toHaveValue('E0040108662F6FBC')
+    await waitFor(() => expect(screen.getByLabelText('Tag UID')).toHaveValue('DEADBEEF'))
+    expect(spoolTagsApi.lastScan).toHaveBeenCalledTimes(3)
 
     fireEvent.change(screen.getByLabelText('Label (optional)'), { target: { value: 'Bottom' } })
     fireEvent.click(screen.getByRole('button', { name: 'Link tag' }))
 
     await waitFor(() =>
-      expect(spoolsApi.linkTag).toHaveBeenCalledWith(10, { uid: 'E0040108662F6FBC', label: 'Bottom' }),
+      expect(spoolsApi.linkTag).toHaveBeenCalledWith(10, { uid: 'DEADBEEF', label: 'Bottom' }),
     )
-    expect(await screen.findByText('E0040108662F6FBC')).toBeInTheDocument()
+    expect(await screen.findByText('DEADBEEF')).toBeInTheDocument()
 
     // Remove existing tag.
     fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0])
-    await waitFor(() => expect(spoolsApi.unlinkTag).toHaveBeenCalledWith(10, '04A1B2C3'))
+    await waitFor(() => expect(screen.queryByText('Rim sticker')).not.toBeInTheDocument())
+    expect(spoolsApi.unlinkTag).toHaveBeenCalledWith(10, '04A1B2C3')
+    fireEvent.change(screen.getByLabelText('Remaining Weight (g)'), { target: { value: '700' } })
+    expect(screen.queryByText('Rim sticker')).not.toBeInTheDocument()
+  })
+
+  it('keeps locally linked tags when a legacy spool form rerenders', async () => {
+    vi.mocked(spoolsApi.linkTag).mockResolvedValue({ uid: 'DEADBEEF', label: null })
+    mount(<EditSpoolModal spool={{ ...sampleSpool, tags: undefined }} onClose={() => {}} onSave={() => {}} />)
+    fireEvent.change(screen.getByLabelText('Tag UID'), { target: { value: 'deadbeef' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Link tag' }))
+    await screen.findByText('DEADBEEF')
+    fireEvent.change(screen.getByLabelText('Remaining Weight (g)'), { target: { value: '650' } })
+    expect(screen.getByText('DEADBEEF')).toBeInTheDocument()
   })
 
   it('shows phone NFC scan button only when NDEFReader is available in a secure context and never prompts before click', async () => {
     const scanSpy = vi.fn().mockResolvedValue(undefined)
-    let readingHandler: ((e: any) => void) | null = null
+    let readingHandler!: (e: { serialNumber: string }) => void
     const ctorSpy = vi.fn(function (this: any) {
       this.scan = scanSpy
       this.addEventListener = (type: string, fn: (e: any) => void) => {
         if (type === 'reading') readingHandler = fn
       }
     })
-    Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true })
-    ;(window as any).NDEFReader = ctorSpy
+    vi.stubGlobal('isSecureContext', true)
+    vi.stubGlobal('NDEFReader', ctorSpy)
 
     mount(<EditSpoolModal spool={sampleSpool} onClose={() => {}} onSave={() => {}} />)
 
@@ -138,13 +165,54 @@ describe('SpoolTagsSection in EditSpoolModal', () => {
 
     fireEvent.click(scanBtn)
     await waitFor(() => expect(scanSpy).toHaveBeenCalledTimes(1))
-    readingHandler?.({ serialNumber: '04:de:ad:be:ef' })
+    readingHandler({ serialNumber: '04:de:ad:be:ef' })
     await waitFor(() => expect(screen.getByLabelText('Tag UID')).toHaveValue('04:de:ad:be:ef'))
   })
 })
 
+describe('Web NFC reader lifetime', () => {
+  function reader(scan = vi.fn().mockResolvedValue(undefined)) {
+    const target = new EventTarget()
+    const reading = vi.fn()
+    vi.stubGlobal('isSecureContext', true)
+    vi.stubGlobal('NDEFReader', class {
+      scan = scan
+      addEventListener(type: string, listener: EventListener, options: AddEventListenerOptions) {
+        target.addEventListener(type, event => { reading(); listener(event) }, options)
+      }
+    })
+    return { scan, reading, read: (uid: string) => target.dispatchEvent(Object.assign(new Event('reading'), { serialNumber: uid })) }
+  }
+
+  it('resolves the first UID and releases the listener before another reading', async () => {
+    const nfc = reader()
+    const uid = scanWebNfcUid()
+    nfc.read('AABBCCDD')
+    nfc.read('11223344')
+    await expect(uid).resolves.toBe('AABBCCDD')
+    expect(nfc.reading).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects cancellation and releases the reader', async () => {
+    const controller = new AbortController()
+    const nfc = reader()
+    const uid = scanWebNfcUid(controller.signal)
+    controller.abort()
+    await expect(uid).rejects.toThrow('Tag scan cancelled.')
+    nfc.read('11223344')
+    expect(nfc.reading).not.toHaveBeenCalled()
+  })
+
+  it('releases reading listeners when scan permission is refused', async () => {
+    const nfc = reader(vi.fn().mockRejectedValue(new Error('Permission denied')))
+    await expect(scanWebNfcUid()).rejects.toThrow('Permission denied')
+    nfc.read('11223344')
+    expect(nfc.reading).not.toHaveBeenCalled()
+  })
+})
+
 describe('FindByTagModal', () => {
-  it('finds a matching spool from a reader last scan and opens it', async () => {
+  it('finds the fresh scan and opens the editor only on request', async () => {
     const onOpenSpool = vi.fn()
     vi.mocked(spoolTagsApi.lastScan).mockResolvedValue({
       reader_id: 'shelf-1',
@@ -167,30 +235,62 @@ describe('FindByTagModal', () => {
       remaining_length_mm: null,
       used_length_mm: null,
       can_use_by_length: false,
-      location_printer_id: null,
-      location_slot: null,
+      location_printer_id: 42,
+      location_slot: 3,
       tags: [{ uid: '04A1B2C3', label: 'Rim sticker' }],
     })
 
     mount(<FindByTagModal isOpen onClose={() => {}} spoolsList={[sampleSpool]} onOpenSpool={onOpenSpool} />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Look up last scan' }))
-    await waitFor(() => expect(spoolsApi.lookupByTag).toHaveBeenCalledWith('04A1B2C3'))
+    expect(spoolTagsApi.lastScan).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Use the last scan from a reader' }))
+    await screen.findByRole('option', { name: /shelf-1/ })
+    vi.mocked(spoolTagsApi.lastScan).mockResolvedValue({
+      reader_id: 'shelf-1', uid: '11223344', scanned_at: '2026-12-03T00:00:01Z', matched_spool_id: 10,
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Use last scan' }))
+    expect(await screen.findByText('Prusament PLA Galaxy Black')).toBeVisible()
+    expect(spoolsApi.lookupByTag).toHaveBeenCalledWith('11223344')
+    expect(screen.getByText(/PLA · 800g remaining/)).toBeVisible()
+    expect(screen.getByText('04A1B2C3 (Rim sticker)')).toBeVisible()
+    expect(screen.getByText(/Printer 42, Slot 3/)).toBeVisible()
+    expect(onOpenSpool).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit spool' }))
     expect(onOpenSpool).toHaveBeenCalledWith(sampleSpool)
+
+    cleanup()
+    vi.mocked(canDo).mockReturnValue(false)
+    mount(<FindByTagModal isOpen onClose={() => {}} spoolsList={[sampleSpool]} onOpenSpool={onOpenSpool} />)
+    fireEvent.change(screen.getByLabelText('Tag UID'), { target: { value: '11223344' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Find spool' }))
+    expect(await screen.findByText('Prusament PLA Galaxy Black')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Edit spool' })).not.toBeInTheDocument()
+  })
+
+  it('shows a lookup error containing "not found" on HTTP 500', async () => {
+    vi.mocked(spoolsApi.lookupByTag).mockRejectedValue(Object.assign(new Error('Service not found'), { status: 500 }))
+    mount(<FindByTagModal isOpen onClose={() => {}} spoolsList={[sampleSpool]} />)
+    fireEvent.change(screen.getByLabelText('Tag UID'), { target: { value: 'CAFEBABE' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Find spool' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Service not found')
+    expect(screen.queryByRole('button', { name: 'Link this tag to a spool' })).not.toBeInTheDocument()
   })
 
   it('offers "Link this tag to a spool" for unknown tags when editor, and hides linking for viewers', async () => {
     vi.mocked(spoolsApi.lookupByTag).mockRejectedValue(Object.assign(new Error('Spool not found'), { status: 404 }))
-    vi.mocked(spoolsApi.linkTag).mockResolvedValue({ uid: 'CAFEBABE', label: null })
+    vi.mocked(spoolsApi.linkTag).mockResolvedValue({ uid: 'CAFEBABE', label: 'Bench' })
 
     mount(<FindByTagModal isOpen onClose={() => {}} spoolsList={[sampleSpool]} />)
-    fireEvent.change(screen.getByLabelText('Tag UID'), { target: { value: 'CAFEBABE' } })
+    fireEvent.change(screen.getByLabelText('Tag UID'), { target: { value: 'ca:fe:ba:be' } })
     fireEvent.click(screen.getByRole('button', { name: 'Find spool' }))
 
     const linkOffer = await screen.findByRole('button', { name: 'Link this tag to a spool' })
+    vi.mocked(spoolsApi.lookupByTag).mockRejectedValueOnce(new Error('Refresh failed'))
     fireEvent.click(linkOffer)
     fireEvent.click(screen.getByRole('button', { name: 'Link tag' }))
-    await waitFor(() => expect(spoolsApi.linkTag).toHaveBeenCalledWith(10, { uid: 'CAFEBABE', label: null }))
+    await waitFor(() => expect(spoolsApi.linkTag).toHaveBeenCalledWith(10, { uid: 'ca:fe:ba:be', label: null }))
+    expect(await screen.findByText(/Linked tag CAFEBABE/)).toHaveTextContent('Bench')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
     cleanup()
     vi.mocked(canDo).mockReturnValue(false)

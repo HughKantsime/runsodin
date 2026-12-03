@@ -505,6 +505,7 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       const newTokenBtn = await screen.findByText('New Token')
       fireEvent.click(newTokenBtn)
       await showCurrent()
+      expect(await page.getByRole('button', { name: /Lets a tag reader report scans/ }).isVisible()).toBe(true)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
       tokenView.unmount()
     } finally {

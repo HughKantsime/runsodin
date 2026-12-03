@@ -20,6 +20,7 @@ from core.rbac import (
     require_action,
     require_org_write,
     require_role,
+    require_scope,
 )
 from modules.inventory.models import Spool, SpoolTag
 from modules.inventory.spool_tags import (
@@ -91,18 +92,24 @@ class TagScanRequest(BaseModel):
 
 def require_tag_scan_actor():
     """Allow a write:tag_scan token or a signed-in user who may edit spools."""
+    session_edit = require_action("spools.edit", scope=TAG_SCAN_SCOPE)
+
     def checker(
         request: Request,
-        user: dict = Depends(require_action("spools.edit", scope=TAG_SCAN_SCOPE)),
+        user: dict = Depends(require_scope(TAG_SCAN_SCOPE)),
+        db: Session = Depends(get_db),
     ):
         if user.get("_auth_kind") == "legacy_global_api_key":
             raise HTTPException(
                 status_code=403,
                 detail="Sign in or use a token with write:tag_scan permission to submit tag scans.",
             )
+        if user.get("_auth_kind") != "user_api_token":
+            session_edit(request, user, db)
         request.state.tag_scan_actor = user
         return user
 
+    checker.__odin_rbac_action__ = session_edit.__odin_rbac_action__
     return mark_token_scope_checker(checker, TAG_SCAN_SCOPE)
 
 
@@ -158,7 +165,7 @@ def link_spool_tag(
     db: Session = Depends(get_db),
 ):
     """Link a hardware tag UID to a spool."""
-    spool = db.query(Spool).filter(Spool.id == spool_id).first()
+    spool = db.query(Spool).filter(Spool.id == spool_id).with_for_update().first()
     if not spool:
         raise HTTPException(status_code=404, detail="Spool not found")
     require_org_write(current_user, spool.org_id, "spool")
@@ -189,6 +196,8 @@ def link_spool_tag(
         holder = find_tag_holder(db, body.uid)
         if holder is not None:
             raise HTTPException(status_code=409, detail=tag_in_use_detail(body.uid, holder, current_user)) from None
+        if db.query(Spool.id).filter_by(id=spool_id).first() is None:
+            raise HTTPException(status_code=404, detail="Spool not found") from None
         raise HTTPException(status_code=409, detail=f"Tag {body.uid} is already linked to another spool.") from None
 
     log_audit(db, "spool.tag_linked", "spool", spool.id, {"uid": body.uid, "label": body.label})
@@ -254,7 +263,7 @@ def report_tag_scan(
         known = False
 
     org_bucket = current_user.get("group_id")
-    last_scan_store.record(org_bucket, body.reader_id, body.uid, matched_spool_id)
+    last_scan_store.record(org_bucket, body.reader_id, body.uid)
 
     return {
         "uid": body.uid,
@@ -269,6 +278,7 @@ def get_last_tag_scan(
     reader_id: Optional[str] = None,
     org_id: Optional[int] = None,
     current_user: dict = Depends(require_action("spools.edit", scope="read:spools")),
+    db: Session = Depends(get_db),
 ):
     """Return the last scan from a reader (or the latest scan and active readers) for the caller's organisation."""
     try:
@@ -276,4 +286,16 @@ def get_last_tag_scan(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     org_bucket = _get_org_filter(current_user, org_id) if org_id is not None else current_user.get("group_id")
-    return last_scan_store.get(org_bucket, cleaned_reader)
+    latest = last_scan_store.get(org_bucket, cleaned_reader)
+    if latest is None:
+        return None
+    entries = [latest, *latest.get("readers", [])]
+    rows = (
+        db.query(SpoolTag.uid, Spool.id, Spool.org_id)
+        .join(Spool, Spool.id == SpoolTag.spool_id)
+        .filter(SpoolTag.uid.in_({entry["uid"] for entry in entries}))
+    )
+    visible = {uid: sid for uid, sid, org in rows if check_org_access(current_user, org)}
+    for entry in entries:
+        entry["matched_spool_id"] = visible.get(entry["uid"])
+    return latest

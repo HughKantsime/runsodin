@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import base64
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 import json
 import os
 import re
@@ -11,12 +11,13 @@ import subprocess
 import sys
 import textwrap
 from pathlib import Path
+from threading import Barrier, Event
+import time
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, text
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -35,7 +36,7 @@ from modules.inventory.spool_tags import (
     normalize_tag_uid,
     validate_payload_b64,
 )
-from tests.test_contracts.test_education_classes_migration import pg_engine  # noqa: F401
+from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine  # noqa: F401
 from tests.test_contracts.test_route_auth_census import PUBLIC
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -68,6 +69,7 @@ def test_normalize_tag_uid_accepts_valid_inputs(raw, expected):
         "1234567",  # 7 hex digits (too short)
         "0123456789ABCDEF01234",  # 21 hex digits (too long)
         "04:A1:B2:GG",  # non-hex
+        "ﬀABCDEF",  # Unicode ligature uppercases to ASCII FF
         "04_A1_B2_C3",  # unsupported separator
         "04A1B2C3\n",  # control char
         12345678,  # non-string
@@ -123,11 +125,11 @@ def test_last_scan_store_org_isolation_expiry_and_eviction():
     now = [1000.0]
     store = LastScanStore(ttl_seconds=60.0, max_readers=50, clock=lambda: now[0])
 
-    store.record(1, "bench-a", "AABBCCDD", 42)
-    store.record(2, "bench-a", "11223344", 99)
+    store.record(1, "bench-a", "AABBCCDD")
+    store.record(2, "bench-a", "11223344")
 
     assert store.get(1, "bench-a")["uid"] == "AABBCCDD"
-    assert store.get(1, "bench-a")["matched_spool_id"] == 42
+    assert "matched_spool_id" not in store.get(1, "bench-a")
     assert store.get(2, "bench-a")["uid"] == "11223344"
     assert store.get(3, "bench-a") is None
 
@@ -140,8 +142,9 @@ def test_last_scan_store_org_isolation_expiry_and_eviction():
     now[0] = 2000.0
     for i in range(1, MAX_READERS_PER_ORG + 2):
         now[0] += 0.1
-        store.record(1, f"reader-{i:02d}", f"{i:08X}", i)
+        store.record(1, f"reader-{i:02d}", f"{i:08X}")
 
+    assert 2 not in store._by_org  # recording in org 1 reclaimed org 2 without a read
     assert store.get(1, "reader-01") is None
     assert store.get(1, "reader-02")["uid"] == f"{2:08X}"
     assert store.get(1, "reader-51")["uid"] == f"{51:08X}"
@@ -366,6 +369,45 @@ def test_lookup_list_filter_org_isolation_archive_cascade_and_org_change(tag_env
         assert c.execute(text("SELECT COUNT(*) FROM spool_tags WHERE uid = 'DEADBEEF'")).scalar_one() == 0
 
 
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_blank_tag_list_filter_is_refused(tag_env, blank):
+    response = tag_env["client"].get("/api/spools", params={"tag": blank},
+                                     headers=tag_env["session"]("view1", "viewer"))
+    assert response.status_code == 422
+
+
+def test_operator_scan_token_is_independent_of_session_edit_grant(tag_env):
+    from core.models import SystemConfig
+    with tag_env["SessionLocal"]() as db:
+        db.merge(SystemConfig(key="rbac_permissions", value={"action_access": {"spools.edit": ["admin"]}}))
+        db.commit()
+    client = tag_env["client"]
+    session = tag_env["session"]("op1", "operator")
+    token = tag_env["mint"](2, [TAG_SCAN_SCOPE])
+    assert client.post("/api/tags/scan", headers=session, json={"uid": "CAFEBABE"}).status_code == 403
+    assert client.post("/api/tags/scan", headers=token, json={"uid": "CAFEBABE"}).status_code == 200
+
+
+def test_last_scan_matches_current_spool_org_for_each_caller(tag_env):
+    client = tag_env["client"]
+    editor = tag_env["session"]("op1", "operator")
+    admin = tag_env["session"]("super", "admin")
+    unassigned = tag_env["session"]("op2", "operator")
+    tag = {"uid": "CAFEBABE"}
+    assert client.post("/api/spools/10/tags", headers=editor, json=tag).status_code == 201
+    for actor in (editor, admin):
+        assert client.post("/api/tags/scan", headers=actor, json=tag).json()["matched_spool_id"] == 10
+    with tag_env["engine"].begin() as c:
+        c.execute(text("UPDATE spools SET org_id=2 WHERE id=10"))
+        c.execute(text("UPDATE users SET group_id=NULL WHERE id=4"))
+    for actor, visible in ((editor, None), (unassigned, None), (admin, 10)):
+        latest = client.get("/api/tags/last-scan", headers=actor).json()
+        assert latest["uid"] == "CAFEBABE"
+        assert latest["matched_spool_id"] == latest["readers"][0]["matched_spool_id"] == visible
+        single = client.get("/api/tags/last-scan?reader_id=default", headers=actor).json()
+        assert single["matched_spool_id"] == visible
+
+
 def test_scan_route_scopes_minting_last_scan_and_rate_limit(tag_env):
     client = tag_env["client"]
     op1 = tag_env["session"]("op1", "operator")
@@ -439,7 +481,16 @@ def test_scan_route_scopes_minting_last_scan_and_rate_limit(tag_env):
     assert client.get("/api/tags/last-scan?reader_id=org2-bench", headers=op2).json()["uid"] == "04112233"
 
     # Without reader_id returns latest scan plus active readers list.
-    all_org1 = client.get("/api/tags/last-scan", headers=op1).json()
+    match_queries = []
+    def count_match_queries(conn, cursor, statement, *args):
+        if "spool_tags" in statement.lower():
+            match_queries.append(statement)
+    event.listen(tag_env["engine"], "before_cursor_execute", count_match_queries)
+    try:
+        all_org1 = client.get("/api/tags/last-scan", headers=op1).json()
+    finally:
+        event.remove(tag_env["engine"], "before_cursor_execute", count_match_queries)
+    assert len(match_queries) == 1
     assert all_org1["reader_id"] == "bench-2"
     assert {r["reader_id"] for r in all_org1["readers"]} >= {"bench-1", "bench-2"}
 
@@ -462,47 +513,104 @@ def test_scan_route_scopes_minting_last_scan_and_rate_limit(tag_env):
 
 
 def test_caught_integrity_error_race_returns_409(tag_env):
-    """Unique constraint catches duplicate insert cleanly without creating two rows."""
+    # Commit the other link after the route's lookup, just before its INSERT.
+    @event.listens_for(tag_env["SessionLocal"], "before_flush", once=True)
+    def insert_winner(*args):
+        with tag_env["engine"].begin() as c:
+            c.execute(text("INSERT INTO spool_tags(uid,spool_id,org_id) VALUES('FACEB00C',10,1)"))
+
+    response = tag_env["client"].post("/api/spools/11/tags", headers=tag_env["session"]("op1", "operator"),
+                                      json={"uid": "FACEB00C"})
+    assert response.status_code == 409
+    assert "spool #10 (SPL-0010)" in response.json()["detail"]
     with tag_env["SessionLocal"]() as db:
-        db.add(SpoolTag(uid="FACEB00C", spool_id=10, org_id=1, created_by=2))
-        db.commit()
-        db.add(SpoolTag(uid="FACEB00C", spool_id=11, org_id=1, created_by=2))
-        with pytest.raises(IntegrityError):
-            db.flush()
-        db.rollback()
-        assert db.query(SpoolTag).filter_by(uid="FACEB00C").count() == 1
+        assert db.query(SpoolTag).filter_by(uid="FACEB00C").one().spool_id == 10
 
 
-@pytest.mark.postgresql
-def test_racing_links_create_one_row_postgresql(pg_engine):
-    """Two concurrent PostgreSQL sessions linking the same UID create exactly one row; the loser gets 409."""
+def test_conflicting_insert_after_spool_deleted_returns_404(tag_env):
     from fastapi import HTTPException
     from modules.inventory.routes.spool_tags import LinkSpoolTagRequest, link_spool_tag
+    with tag_env["SessionLocal"]() as db:
+        @event.listens_for(db, "before_flush", once=True)
+        def delete_before_insert(*args):
+            with tag_env["engine"].begin() as c:
+                c.execute(text("DELETE FROM spools WHERE id=10"))
+        with pytest.raises(HTTPException) as caught:
+            link_spool_tag(10, LinkSpoolTagRequest(uid="FACEB00C"),
+                           current_user={"id": 2, "role": "operator", "group_id": 1}, db=db)
+        assert (caught.value.status_code, caught.value.detail) == (404, "Spool not found")
 
-    bootstrap_database(pg_engine)
-    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=pg_engine)
-    with pg_engine.begin() as c:
-        c.execute(text("INSERT INTO groups(id, name, is_org) VALUES (1, 'Race Org', 1)"))
-        c.execute(text("INSERT INTO users(id, username, email, password_hash, role, group_id, is_active) VALUES (1, 'racer', 'r@test.local', 'x', 'operator', 1, 1)"))
+
+@pytest.fixture
+def racing_links(native_engine):
+    from fastapi import HTTPException
+    from modules.inventory.routes.spool_tags import LinkSpoolTagRequest, link_spool_tag
+    bootstrap_database(native_engine)
+    sessions = sessionmaker(bind=native_engine, autoflush=False)
+    with native_engine.begin() as c:
+        c.execute(text("INSERT INTO groups(id, name, is_org) VALUES (1, 'Race Org', TRUE)"))
+        c.execute(text("INSERT INTO users(id, username, email, password_hash, role, group_id, is_active) VALUES (1, 'racer', 'r@test.local', 'x', 'operator', 1, TRUE)"))
         c.execute(text("INSERT INTO filament_library(id, brand, name, material, is_custom) VALUES (1, 'Race', 'PLA', 'PLA', TRUE)"))
         c.execute(text("INSERT INTO spools(id, filament_id, qr_code, org_id) VALUES (1, 1, 'SPL-R1', 1), (2, 1, 'SPL-R2', 1)"))
-
     actor = {"id": 1, "username": "racer", "role": "operator", "group_id": 1}
 
-    def attempt(spool_id: int):
-        with SessionLocal() as db:
+    def attempt(spool_id, uid, hook=None):
+        with sessions() as db:
+            if hook:
+                hook(db)
             try:
-                link_spool_tag(spool_id, LinkSpoolTagRequest(uid="AA:BB:CC:DD:EE:FF"), current_user=actor, db=db)
+                link_spool_tag(spool_id, LinkSpoolTagRequest(uid=uid), current_user=actor, db=db)
                 return 201
             except HTTPException as exc:
                 return exc.status_code
+    return attempt
 
+
+@pytest.mark.postgresql
+@pytest.mark.parametrize("native_engine", ["postgresql"], indirect=True)
+def test_racing_links_create_one_row_postgresql(native_engine, racing_links):
+    ready = Barrier(2, timeout=10)
+    def wait_before_insert(db):
+        event.listen(db, "before_flush", lambda *args: ready.wait(), once=True)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = sorted(pool.map(attempt, [1, 2]))
-
-    assert results == [201, 409]
-    with pg_engine.connect() as c:
+        results = [pool.submit(racing_links, sid, "AABBCCDDEEFF", wait_before_insert) for sid in (1, 2)]
+        assert sorted(r.result() for r in results) == [201, 409]
+    with native_engine.connect() as c:
         assert c.execute(text("SELECT COUNT(*) FROM spool_tags WHERE uid = 'AABBCCDDEEFF'")).scalar_one() == 1
+
+
+@pytest.mark.postgresql
+@pytest.mark.parametrize("native_engine", ["postgresql"], indirect=True)
+def test_concurrent_links_respect_ten_tag_cap(native_engine, racing_links):
+    with native_engine.begin() as c:
+        c.execute(text("INSERT INTO spool_tags(uid,spool_id) VALUES (:uid,1)"),
+                  [{"uid": f"{i:08X}"} for i in range(9)])
+    first_counted, release = Event(), Event()
+    def pause_first(db):
+        def before_insert(*args):
+            first_counted.set()
+            assert release.wait(15)
+        event.listen(db, "before_flush", before_insert, once=True)
+    second_pid = Future()
+    def identify_second(db):
+        second_pid.set_result(db.scalar(text("SELECT pg_backend_pid()")))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(racing_links, 1, "AABBCC01", pause_first)
+        try:
+            assert first_counted.wait(10)
+            second = pool.submit(racing_links, 1, "AABBCC02", identify_second)
+            pid = second_pid.result(timeout=10)
+            deadline = time.monotonic() + 10
+            with native_engine.connect() as c:
+                while not c.scalar(text("SELECT pg_blocking_pids(:pid)"), {"pid": pid}):
+                    assert not second.done(), "second writer passed the uncommitted cap check"
+                    assert time.monotonic() < deadline, "second writer never waited for the spool"
+                    time.sleep(0.02)
+        finally:
+            release.set()
+        assert (first.result(), second.result()) == (201, 409)
+    with native_engine.connect() as c:
+        assert c.scalar(text("SELECT COUNT(*) FROM spool_tags WHERE spool_id=1")) == 10
 
 
 _SCOPE_WALK_PROBE = textwrap.dedent('''
@@ -516,6 +624,9 @@ from core.auth import hash_password
 raw = 'odin_' + secrets.token_urlsafe(32)
 with engine.begin() as c:
     c.execute(text("INSERT INTO users(id,username,email,password_hash,role,is_active) VALUES(1,'admin','a@example.test','x','admin',1)"))
+    c.execute(text("INSERT INTO filament_library(id,brand,name,material,is_custom) VALUES(1,'Test','PLA','PLA',TRUE)"))
+    c.execute(text("INSERT INTO spools(id,filament_id,qr_code) VALUES(1,1,'SPL-0001')"))
+    c.execute(text("INSERT INTO spool_tags(uid,spool_id) VALUES('AABBCCDD',1)"))
     c.execute(text("INSERT INTO api_tokens(user_id,name,token_hash,token_prefix,scopes) VALUES(1,'Reader',:h,:p,:s)"),
               {'h': hash_password(raw), 'p': raw[:10], 's': json.dumps(['write:tag_scan'])})
 from core.app import create_app
@@ -534,6 +645,8 @@ for route in app.routes:
         if key in public or key == 'POST /api/tags/scan':
             continue
         path = re.sub(r'\\{[^}:]+(:[^}]+)?\\}', '1', route.path)
+        if key == "DELETE /api/spools/{spool_id}/tags/{uid}":
+            path = route.path.replace("{spool_id}", "1").replace("{uid}", "AABBCCDD")
         with_token = client.request(method, path, headers={'X-API-Key': raw}, json={}).status_code
         anonymous = client.request(method, path, json={}).status_code
         results[key + ' ' + route.path] = [with_token, anonymous]
@@ -563,6 +676,8 @@ def test_tag_scan_only_token_is_refused_on_every_route_but_scan(tmp_path):
     payload = json.loads(next(line for line in result.stdout.splitlines() if line.startswith("TAGSCAN="))[8:])
     assert payload["scan_status"] == 200
     statuses = payload["results"]
+    unlink = [codes for route, codes in statuses.items() if route.startswith("DELETE /api/spools/{spool_id}/tags/{uid} ")]
+    assert unlink and all(codes[0] == 403 for codes in unlink)
     assert len(statuses) > 300
     accepted = {
         route: codes for route, codes in statuses.items()

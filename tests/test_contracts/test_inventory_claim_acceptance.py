@@ -154,25 +154,30 @@ def test_seal_retries_audit_only_changes_with_actor(inventory_client, review_db)
         scope.clear()
 
 
-def test_spool_list_reads_seal_flags_and_definitions_in_two_queries(inventory_client, review_db):
+def test_spool_list_batches_seal_flags_definitions_and_tags(inventory_client, review_db):
     from sqlalchemy import event
-    sealed = shelf_spool(inventory_client)
-    assert inventory_client.post(f'/api/spools/{sealed}/seal').status_code == 200
     engine = review_db.get_bind()
-    for extra in (0, 6):
-        opened = [shelf_spool(inventory_client) for _ in range(extra)]
+    def assert_list(expected):
         queries = []
         def capture(conn, cursor, statement, *args):
-            queries.append(statement)
+            queries.append(statement.lower())
         event.listen(engine, 'before_cursor_execute', capture)
         try:
             response = inventory_client.get('/api/spools')
         finally:
             event.remove(engine, 'before_cursor_execute', capture)
         assert response.status_code == 200, response.text
-        assert {row['id']: row['sealed'] for row in response.json()} == {sealed: True, **dict.fromkeys(opened, False)}
-        assert len(queries) == 2
-        assert sum("from custom_field_definitions" in q.lower() for q in queries) == 1
+        assert {row['id']: row['sealed'] for row in response.json()} == expected
+        assert len(queries) == (3 if expected else 2)
+        assert sum("from spool_tags" in q for q in queries) == int(bool(expected))
+        assert sum("from custom_field_definitions" in q for q in queries) == 1
+
+    assert_list({})
+    sealed = shelf_spool(inventory_client)
+    assert inventory_client.post(f'/api/spools/{sealed}/seal').status_code == 200
+    for extra in (0, 6):
+        opened = [shelf_spool(inventory_client) for _ in range(extra)]
+        assert_list({sealed: True, **dict.fromkeys(opened, False)})
 
 
 def test_bulk_delete_clears_only_the_deleted_spools_seal(inventory_client, review_db):
