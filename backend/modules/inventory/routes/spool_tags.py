@@ -3,9 +3,10 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, ConfigDict, field_validator
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from slowapi.util import get_remote_address
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -19,10 +20,15 @@ from core.rbac import (
     mark_token_scope_checker,
     require_action,
     require_org_write,
+    require_interactive_session,
     require_role,
     require_scope,
 )
-from modules.inventory.models import Spool, SpoolTag
+from core.base import SpoolStatus
+from modules.inventory import openprinttag
+from modules.inventory.models import FilamentLibrary, Spool, SpoolTag
+from modules.inventory.filament_record import FILAMENT_RECORD_FIELDS, clean_optional_text
+from modules.inventory.spool_insert import _insert_spool_record
 from modules.inventory.spool_tags import (
     BAMBU_TAG_CONFLICT_DETAIL,
     MAX_TAGS_PER_SPOOL,
@@ -177,12 +183,20 @@ def link_spool_tag(
     # Ownership may have changed while this request waited for the row.
     require_org_write(current_user, spool.org_id, "spool")
 
-    if has_bambu_rfid_conflict(db, body.uid):
+    tag = _stage_tag(db, spool, body.uid, body.label, current_user)
+    log_audit(db, "spool.tag_linked", "spool", spool.id, {"uid": body.uid, "label": body.label})
+    db.commit()
+    return serialize_tag(tag)
+
+
+def _stage_tag(db, spool, uid, label, current_user):
+    spool_id = spool.id
+    if has_bambu_rfid_conflict(db, uid):
         raise HTTPException(status_code=409, detail=BAMBU_TAG_CONFLICT_DETAIL)
 
-    existing_holder = find_tag_holder(db, body.uid)
+    existing_holder = find_tag_holder(db, uid)
     if existing_holder is not None:
-        raise HTTPException(status_code=409, detail=tag_in_use_detail(body.uid, existing_holder, current_user))
+        raise HTTPException(status_code=409, detail=tag_in_use_detail(uid, existing_holder, current_user))
 
     spool_tags = db.query(SpoolTag).filter(SpoolTag.spool_id == spool.id)
     cap_detail = f"A spool can have at most {MAX_TAGS_PER_SPOOL} linked tags."
@@ -190,10 +204,10 @@ def link_spool_tag(
         raise HTTPException(status_code=409, detail=cap_detail)
 
     tag = SpoolTag(
-        uid=body.uid,
+        uid=uid,
         spool_id=spool.id,
         org_id=spool.org_id,
-        label=body.label,
+        label=label,
         created_by=current_user.get("id"),
     )
     db.add(tag)
@@ -201,21 +215,19 @@ def link_spool_tag(
         db.flush()
     except IntegrityError:
         db.rollback()
-        holder = find_tag_holder(db, body.uid)
+        holder = find_tag_holder(db, uid)
         if holder is not None:
-            raise HTTPException(status_code=409, detail=tag_in_use_detail(body.uid, holder, current_user)) from None
+            raise HTTPException(status_code=409, detail=tag_in_use_detail(uid, holder, current_user)) from None
         if db.query(Spool.id).filter_by(id=spool_id).first() is None:
             raise HTTPException(status_code=404, detail="Spool not found") from None
-        raise HTTPException(status_code=409, detail=f"Tag {body.uid} is already linked to another spool.") from None
+        raise HTTPException(status_code=409, detail=f"Tag {uid} is already linked to another spool.") from None
 
     # SQLite serializes writers at the INSERT, so recheck while holding its write lock.
     if spool_tags.count() > MAX_TAGS_PER_SPOOL:
         db.rollback()
         raise HTTPException(status_code=409, detail=cap_detail)
 
-    log_audit(db, "spool.tag_linked", "spool", spool.id, {"uid": body.uid, "label": body.label})
-    db.commit()
-    return serialize_tag(tag)
+    return tag
 
 
 @spools_tags_router.delete("/{spool_id}/tags/{uid}", tags=["Spools"])
@@ -255,6 +267,7 @@ def unlink_spool_tag(
 @limiter.limit(TAG_SCAN_RATE_LIMIT, key_func=tag_scan_rate_key)
 def report_tag_scan(
     request: Request,
+    response: Response,
     body: TagScanRequest,
     current_user: dict = Depends(require_tag_scan_actor()),
     db: Session = Depends(get_db),
@@ -276,24 +289,35 @@ def report_tag_scan(
         known = False
 
     org_bucket = current_user.get("group_id")
-    last_scan_store.record(org_bucket, body.reader_id, body.uid)
+    details = {}
+    if body.payload_b64 is not None and body.format in TAG_FORMATS:
+        # The idempotency middleware also honours this header when persisting replies.
+        response.headers["Cache-Control"] = "private, no-store"
+        try:
+            details["tag"] = _decode_tag(body.format, body.payload_b64, body.uid)
+        except openprinttag.TagError as exc:
+            details["tag_error"] = str(exc)
+    last_scan_store.record(org_bucket, body.reader_id, body.uid, tag=details.get("tag"))
 
     return {
         "uid": body.uid,
         "matched_spool_id": matched_spool_id,
         "spool": spool_payload,
         "known": known,
+        **details,
     }
 
 
 @tag_scan_router.get("/last-scan", tags=["Spools"])
 def get_last_tag_scan(
+    response: Response,
     reader_id: Optional[str] = None,
     org_id: Optional[int] = None,
     current_user: dict = Depends(require_action("spools.edit", scope="read:spools")),
     db: Session = Depends(get_db),
 ):
     """Return the last scan from a reader (or the latest scan and active readers) for the caller's organisation."""
+    response.headers["Cache-Control"] = "private, no-store"
     try:
         cleaned_reader = clean_reader_id(reader_id)
     except ValueError as exc:
@@ -312,3 +336,113 @@ def get_last_tag_scan(
     for entry in entries:
         entry["matched_spool_id"] = visible.get(entry["uid"])
     return latest
+
+
+TAG_FORMATS = {"openprinttag": openprinttag.decode, "openprinttag-ndef": openprinttag.decode_payload}
+
+
+def _decode_tag(format_name, payload_b64, uid):
+    return TAG_FORMATS[format_name](validate_payload_b64(payload_b64), uid)
+
+
+class CreateFromScanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    reader_id: str | None = None
+    expected_scanned_at: str | None = Field(None, max_length=64)
+    org_id: int | None = Field(None, gt=0)
+    uid: str | None = None
+    payload_b64: str | None = None
+    format: str = "openprinttag"
+    filament_id: int | None = Field(None, gt=0)
+    create_filament: bool = False
+    material: str | None = None
+    initial_weight_g: float | None = Field(None, ge=0, le=100000, allow_inf_nan=False)
+    remaining_weight_g: float | None = Field(None, ge=0, le=100000, allow_inf_nan=False)
+    spool_weight_g: float | None = Field(None, ge=0, le=100000, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def validate_choices(self):
+        self.reader_id = clean_reader_id(self.reader_id)
+        self.material = clean_optional_text(self.material, 32, "Material")
+        if self.create_filament == (self.filament_id is not None):
+            raise ValueError("Choose a library filament or create a new one.")
+        if self.reader_id:
+            if self.payload_b64 is not None or self.uid is not None:
+                raise ValueError("Choose one source for the tag.")
+        else:
+            if self.payload_b64 is None or self.uid is None:
+                raise ValueError("Choose a reader or provide the scanned tag.")
+            self.uid = normalize_tag_uid(self.uid)
+            validate_payload_b64(self.payload_b64)
+            if self.format not in TAG_FORMATS:
+                raise ValueError("Choose a supported OpenPrintTag format.")
+        return self
+
+
+def _confirmed_tag(body, org_id):
+    if body.reader_id:
+        scan = last_scan_store.get(org_id, body.reader_id)
+        if not scan or "tag" not in scan:
+            raise HTTPException(404, "No recent filament tag was found. Scan it again.")
+        if body.expected_scanned_at is not None and body.expected_scanned_at != scan["scanned_at"]:
+            raise HTTPException(409, "The reader has a newer scan. Review that tag before continuing.")
+        return scan["uid"], scan["tag"]
+    try:
+        return body.uid, _decode_tag(body.format, body.payload_b64, body.uid)
+    except openprinttag.TagError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@tag_scan_router.post("/create-from-scan", status_code=201, dependencies=[
+    Depends(require_interactive_session("Sign in to create a spool from a tag.")),
+])
+def create_from_scan(
+    body: CreateFromScanRequest,
+    current_user: dict = Depends(require_action("spools.edit", scope="write:spools")),
+    db: Session = Depends(get_db),
+):
+    org_id = current_user.get("group_id")
+    if body.org_id is not None:
+        require_org_write(current_user, body.org_id, "organization")
+        if body.org_id != org_id:
+            if not db.scalar(text("SELECT 1 FROM groups WHERE id = :id AND is_org"), {"id": body.org_id}):
+                raise HTTPException(404, "Organization not found")
+        org_id = body.org_id
+    uid, tag = _confirmed_tag(body, org_id)
+    holder = find_tag_holder(db, uid)
+    if holder:
+        raise HTTPException(409, tag_in_use_detail(uid, holder, current_user))
+    if body.create_filament:
+        material = tag["material"] or body.material
+        if not material:
+            raise HTTPException(422, "Choose a material for the new filament.")
+        filament = FilamentLibrary(
+            brand=tag.get("brand", "Unknown"), name=tag.get("name", material),
+            material=material, color_hex=tag.get("color_hex"), is_custom=True,
+            **{field: tag[field] for field in FILAMENT_RECORD_FIELDS if field in tag},
+        )
+    else:
+        filament = db.get(FilamentLibrary, body.filament_id)
+        if filament is None:
+            raise HTTPException(404, "Filament not found")
+    full = body.initial_weight_g if body.initial_weight_g is not None else tag.get("net_weight_g")
+    remaining = body.remaining_weight_g if body.remaining_weight_g is not None else tag["remaining_weight_g"]
+    if remaining is not None and full is not None and remaining > full:
+        raise HTTPException(422, "Remaining weight cannot exceed full weight.")
+    tare = body.spool_weight_g
+    if tare is None:
+        tare = tag.get("empty_spool_weight_g", filament.empty_spool_weight_g)
+    if body.create_filament:
+        db.add(filament)
+        db.flush()
+    created = _insert_spool_record(db, current_user, dict(
+        filament_id=filament.id, initial_weight_g=full, remaining_weight_g=remaining,
+        spool_weight_g=tare, color_hex=tag.get("color_hex"),
+        status=SpoolStatus.ACTIVE, org_id=org_id, low_stock_threshold_g=50,
+    ))
+    spool = db.get(Spool, created.id)
+    _stage_tag(db, spool, uid, None, current_user)
+    details = {"uid": uid, "spool_id": spool.id, "filament_id": filament.id}
+    log_audit(db, "spool.created_from_tag", "spool", spool.id, details)
+    db.commit()
+    return details

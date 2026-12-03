@@ -466,6 +466,7 @@ def test_scan_route_scopes_minting_last_scan_and_rate_limit(tag_env):
     assert matched.status_code == 200
     mbody = matched.json()
     assert mbody["uid"] == "04112233"
+    assert "tag_error" in mbody and "tag" not in mbody
     assert mbody["known"] is True
     assert mbody["matched_spool_id"] == 10
     assert mbody["spool"]["qr_code"] == "SPL-0010"
@@ -710,6 +711,8 @@ def test_tag_scan_only_token_is_refused_on_every_route_but_scan(tmp_path):
     payload = json.loads(next(line for line in result.stdout.splitlines() if line.startswith("TAGSCAN="))[8:])
     assert payload["scan_status"] == 200
     statuses = payload["results"]
+    create = [codes for route, codes in statuses.items() if route.startswith("POST /api/tags/create-from-scan ")]
+    assert create and all(codes[0] == 403 for codes in create)
     unlink = [codes for route, codes in statuses.items() if route.startswith("DELETE /api/spools/{spool_id}/tags/{uid} ")]
     assert unlink and all(codes[0] == 403 for codes in unlink)
     assert len(statuses) > 300

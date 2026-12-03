@@ -67,7 +67,35 @@ export interface SpoolTag {
   label: string | null;
 }
 
+export interface OpenPrintTag extends FilamentRecordFields {
+  name?: string;
+  brand?: string;
+  material: string | null;
+  material_abbreviation?: string;
+  color_hex?: string;
+  diameter_assumed: boolean;
+  remaining_weight_g: number | null;
+  nominal_weight_g?: number;
+  actual_weight_g?: number;
+  preheat_temp_c?: number;
+  ignored_values: number;
+}
+
+export type TagSource =
+  | { reader_id: string; expected_scanned_at?: string }
+  | { uid: string; payload_b64: string; format?: 'openprinttag' | 'openprinttag-ndef' };
+
+export interface CreateFromTagChoices {
+  filament_id?: number;
+  create_filament?: boolean;
+  material?: string;
+  initial_weight_g?: number;
+  remaining_weight_g?: number;
+  spool_weight_g?: number;
+}
+
 export interface TagScanEntry {
+  tag?: OpenPrintTag;
   reader_id: string;
   uid: string;
   scanned_at: string;
@@ -79,6 +107,8 @@ export interface LastTagScanResponse extends TagScanEntry {
 }
 
 export interface TagScanResult {
+  tag?: OpenPrintTag;
+  tag_error?: string;
   uid: string;
   matched_spool_id: number | null;
   spool: SpoolLookup | null;

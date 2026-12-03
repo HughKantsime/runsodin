@@ -6,7 +6,7 @@ interface LastScanPickerProps {
   orgId: number | null
   disabled: boolean
   cancelRefreshRef: Ref<() => void>
-  onUse: (uid: string) => void
+  onUse: (uid: string, scan: TagScanEntry) => void
 }
 
 export default function LastScanPicker({ orgId, disabled, cancelRefreshRef, onUse }: LastScanPickerProps) {
@@ -36,7 +36,7 @@ export default function LastScanPicker({ orgId, disabled, cancelRefreshRef, onUs
       setReaders(entries)
       setSelected(match?.reader_id ?? entries[0]?.reader_id ?? '')
       if (useSelected) {
-        if (match) onUse(match.uid)
+        if (match) onUse(match.uid, match)
         else setError('That reader no longer has a recent scan.')
       }
     } catch (err) {

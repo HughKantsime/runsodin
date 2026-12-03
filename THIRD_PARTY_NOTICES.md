@@ -17,6 +17,8 @@ These files ship with O.D.I.N. but are not part of its Licensed Work. They are l
 
 Optional filament catalogue: SpoolmanDB, MIT licence.
 
+Experimental filament tag support follows the MIT-licensed [OpenPrintTag specification](https://github.com/OpenPrintTag/openprinttag-specification).
+
 ## Backend Dependencies (Python)
 
 | Package | Version | License |

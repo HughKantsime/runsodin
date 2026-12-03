@@ -6,7 +6,7 @@ import { EditSpoolModal } from './SpoolEditModals'
 import FindByTagModal from './FindByTagModal'
 import { scanWebNfcUid } from './webNfc'
 import APITokenManager from '../auth/APITokenManager'
-import { apiTokens, getEducationMode, spools as spoolsApi, spoolTags as spoolTagsApi } from '../../api'
+import { apiTokens, filaments, getEducationMode, spools as spoolsApi, spoolTags as spoolTagsApi } from '../../api'
 import { canDo, getCurrentUser } from '../../permissions'
 import { useLicense } from '../../LicenseContext'
 
@@ -26,7 +26,9 @@ vi.mock('../../api', () => ({
     unlinkTag: vi.fn(),
     lookupByTag: vi.fn(),
   },
+  filaments: { list: vi.fn() },
   spoolTags: {
+    createFromScan: vi.fn(),
     lastScan: vi.fn(),
     scan: vi.fn(),
   },
@@ -38,9 +40,9 @@ vi.mock('../../api', () => ({
   },
 }))
 
-function mount(node: React.ReactNode) {
+function mount(node: React.ReactNode, queriesEnabled = false) {
   const client = new QueryClient({
-    defaultOptions: { queries: { enabled: false, retry: false } },
+    defaultOptions: { queries: { enabled: queriesEnabled, retry: false } },
   })
   return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>)
 }
@@ -368,5 +370,75 @@ describe('APITokenManager write:tag_scan scope', () => {
     render(<APITokenManager />)
     fireEvent.click(await screen.findByText('New Token'))
     expect(screen.queryByRole('button', { name: /Lets a tag reader report scans/ })).not.toBeInTheDocument()
+  })
+})
+
+
+describe('creating a spool from OpenPrintTag', () => {
+  const tag = {
+    brand: 'Prusament', name: 'PLA Galaxy Black', material: 'PLA', color_hex: '3D3E3D',
+    remaining_weight_g: 700, net_weight_g: 1012, empty_spool_weight_g: 100, nozzle_temp_min_c: 205,
+    diameter_assumed: true, diameter_mm: 1.75, ignored_values: 0,
+  }
+  const entry = { reader_id: 'Bench', uid: 'E0040108662F6FBC', scanned_at: '2026-12-03T12:00:00Z', matched_spool_id: null, tag }
+  const libraryRow = { id: 'lib_12', name: 'PLA Galaxy Black', brand: 'prusament', material: 'PLA' }
+
+  it('reviews the reader scan, selects the exact library match, and creates only on confirmation', async () => {
+    vi.mocked(filaments.list).mockResolvedValue([libraryRow] as any)
+    vi.mocked(spoolTagsApi.lastScan).mockResolvedValue(entry)
+    vi.mocked(spoolsApi.lookupByTag).mockRejectedValue(Object.assign(new Error('unknown'), { status: 404 }))
+    vi.mocked(spoolTagsApi.createFromScan).mockResolvedValue({ spool_id: 33, filament_id: 12, uid: entry.uid })
+    mount(<FindByTagModal isOpen orgId={1} onClose={() => {}} spoolsList={[]} />, true)
+    expect(spoolTagsApi.lastScan).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Use the last scan from a reader' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Use last scan' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Create a spool from this tag' }))
+    expect(screen.getByRole('heading', { name: /Experimental/ })).toBeVisible()
+    expect(screen.getByText('Diameter assumed 1.75 mm')).toBeVisible()
+    expect(screen.getByText('Colour #3D3E3D')).toBeVisible()
+    expect(screen.getByText('Minimum nozzle 205 °C')).toBeVisible()
+    await waitFor(() => expect(screen.getByLabelText('Filament')).toHaveValue('lib_12'))
+    expect(screen.getByLabelText('Full filament weight (g)')).toHaveValue(1012)
+    expect(spoolTagsApi.createFromScan).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Create spool' }))
+    expect(await screen.findByText(/Created spool #33/)).toBeVisible()
+    expect(spoolTagsApi.createFromScan).toHaveBeenCalledWith({
+      reader_id: 'Bench', expected_scanned_at: entry.scanned_at, org_id: 1, filament_id: 12,
+      initial_weight_g: 1012, remaining_weight_g: 700, spool_weight_g: 100,
+    })
+  })
+
+  it('uses only the MIME record bytes and confirms a new material and unknown weight', async () => {
+    vi.mocked(filaments.list).mockResolvedValue([])
+    const scan = { uid: entry.uid, known: false, matched_spool_id: null, spool: null,
+      tag: { ...tag, material: null, remaining_weight_g: null } }
+    vi.mocked(spoolTagsApi.scan).mockResolvedValue(scan)
+    vi.mocked(spoolTagsApi.createFromScan).mockResolvedValue({ spool_id: 34, filament_id: 13, uid: entry.uid })
+    const target = new EventTarget()
+    vi.stubGlobal('isSecureContext', true)
+    vi.stubGlobal('NDEFReader', class {
+      scan = vi.fn().mockResolvedValue(undefined)
+      addEventListener = target.addEventListener.bind(target)
+    })
+    mount(<FindByTagModal isOpen onClose={() => {}} spoolsList={[]} />, true)
+    fireEvent.click(screen.getByRole('button', { name: 'Scan with this phone' }))
+    await act(async () => {
+      target.dispatchEvent(Object.assign(new Event('reading'), { serialNumber: entry.uid, message: { records: [
+        { recordType: 'text' },
+        { recordType: 'mime', mediaType: 'application/vnd.openprinttag', data: new DataView(Uint8Array.from([1, 5, 6, 2]).buffer, 1, 2) },
+      ] } }))
+    })
+    const source = { uid: entry.uid, payload_b64: 'BQY=', format: 'openprinttag-ndef' }
+    expect(spoolTagsApi.scan).toHaveBeenCalledWith({ ...source, reader_id: 'Phone NFC' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Create a spool from this tag' }))
+    fireEvent.change(screen.getByLabelText('Filament'), { target: { value: 'new' } })
+    fireEvent.change(screen.getByLabelText('Material'), { target: { value: 'PCTG' } })
+    const remaining = screen.getByLabelText('Remaining filament weight (g)')
+    expect(remaining).toHaveValue(null)
+    fireEvent.change(remaining, { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create spool' }))
+    await screen.findByText(/Created spool #34/)
+    expect(spoolTagsApi.createFromScan).toHaveBeenCalledWith({ ...source, org_id: null, create_filament: true,
+      material: 'PCTG', initial_weight_g: 1012, remaining_weight_g: 0, spool_weight_g: 100 })
   })
 })
