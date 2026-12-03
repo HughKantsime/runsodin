@@ -419,6 +419,7 @@ def test_sqlite_compatibility_inventory_is_complete_and_current() -> None:
     assert committed == serialized_inventory()
     payload = json.loads(committed)
     assert set(payload["patterns"]) == {
+        "audited-text-sql",
         "delete-json-extraction",
         "sqlite3",
         "PRAGMA",
@@ -478,6 +479,7 @@ def test_sqlite_compatibility_inventory_is_complete_and_current() -> None:
 
 @pytest.mark.parametrize("path", [
     "backend/modules/organizations/education_policy_inventory.py",
+    "backend/modules/jobs/manual_run.py",
     "backend/modules/notifications/printer_health.py",
     "backend/modules/printers/camera_relay.py",
 ])

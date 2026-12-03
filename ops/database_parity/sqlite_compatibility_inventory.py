@@ -18,7 +18,13 @@ INVENTORY = ROOT / "ops" / "database_parity" / "sqlite_compatibility_inventory.j
 AUDIT_MIGRATION = runpy.run_path(str(BACKEND / 'core/schema/audit_integrity_version.py'))['MODULE']
 
 
+# Include every SQLAlchemy text() site in these explicitly audited dual-provider modules.
+AUDITED_TEXT_SQL = {"backend/modules/jobs/manual_run.py"}
+
+
 CLASSIFICATIONS: dict[str, tuple[str, str]] = {
+    "backend/modules/jobs/manual_run.py": (
+        "dialect-neutral", "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling."),
     "backend/modules/printers/bambu_slots.py": (
         "dialect-neutral", "Slot deletion reads audit_logs.details (JSON) with ->> on both providers and compares the extracted values as text."),
     "backend/modules/vision/printer_native.py": ("dialect-neutral", "Printer detection correlation uses bound qmark reads through the shared monitor DBAPI adapter."),
@@ -419,6 +425,9 @@ def scan_source(relative: str, source: str) -> list[dict[str, object]]:
     }
     hits: set[tuple[int, str]] = set()
     for node in ast.walk(tree):
+        if (relative in AUDITED_TEXT_SQL and isinstance(node, ast.Call) and
+                isinstance(node.func, ast.Name) and node.func.id == "text"):
+            hits.add((node.lineno, "audited-text-sql"))
         if isinstance(node, ast.Import) and any(
             alias.name == "sqlite3" for alias in node.names
         ):
@@ -540,6 +549,7 @@ def generate() -> dict[str, object]:
     return {
         "schema_version": 1,
         "patterns": [
+            "audited-text-sql",
             "delete-json-extraction",
             "sqlite3",
             "PRAGMA",

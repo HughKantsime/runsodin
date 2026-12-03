@@ -64,8 +64,8 @@ export const jobs = {
   update: (id: number, data: JobUpdate): Promise<Job> => fetchAPI('/jobs/' + id, { method: 'PATCH', body: JSON.stringify(data) }),
   delete: (id: number): Promise<void> => fetchAPI('/jobs/' + id, { method: 'DELETE' }),
   start: (id: number): Promise<Job> => fetchAPI('/jobs/' + id + '/start', { method: 'POST' }),
-  startByHand: (id: number, printerId: number): Promise<Job> => fetchAPI('/jobs/' + id + '/start', {
-    method: 'POST', body: JSON.stringify({ printer_id: printerId }),
+  startByHand: (id: number, printerId: number, printId?: number): Promise<Job> => fetchAPI('/jobs/' + id + '/start', {
+    method: 'POST', body: JSON.stringify({ printer_id: printerId, print_id: printId }),
   }),
   manualPreview: (id: number, printerId: number): Promise<Job> => fetchAPI('/jobs/' + id + '?manual_printer_id=' + printerId),
   complete: (id: number): Promise<Job> => fetchAPI('/jobs/' + id + '/complete', { method: 'POST' }),

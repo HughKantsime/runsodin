@@ -160,8 +160,8 @@ class MoonrakerJobTracking:
                         self._last_filename = ""
                         return True
 
-                from modules.jobs.services import adopt_at_end
-                adopt_at_end(conn, self.printer_id, self._current_job_db_id, now_utc)
+                from modules.jobs.services import adopt_at_end, deduct_manual_print_end
+                adopted_job_id = adopt_at_end(conn, self.printer_id, self._current_job_db_id, now_utc)
                 _, production_orders = prepare_print_job_write(conn, self._current_job_db_id)
                 prior = conn.execute(text('SELECT status FROM print_jobs WHERE id=:id'),
                                      {'id':self._current_job_db_id}).first()
@@ -202,7 +202,8 @@ class MoonrakerJobTracking:
 
                     # Auto-deduct filament if completed
                     if end_status == "completed" and ended:
-                        self._auto_deduct_filament(conn, row[0], observed_grams=filament_used_g)
+                        if not deduct_manual_print_end(conn, row[0], self.printer_id, self._current_job_db_id, adopted_job_id):
+                            self._auto_deduct_filament(conn, row[0], observed_grams=filament_used_g)
                 else:
                     from core.observed_jobs import link_ended_print
                     created_job_id = link_ended_print(conn, self._current_job_db_id)

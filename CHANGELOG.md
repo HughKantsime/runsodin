@@ -6,7 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
-- Run a job by hand on a printer ODIN can only watch or cannot reach: choose the printer, press Start by hand when the print begins and Mark complete when it ends. Filament, quota and the order update as for any print. If the printer reports completion first and ODIN could not identify the file owner when printing began, filament use needs review.
+- Run a job by hand on a printer ODIN can only watch or cannot reach: choose the printer, press Start by hand when the print begins and Mark complete when it ends. Filament, quota and the order update as for any print.
 - Connect your slicer from Account to send sliced files to your library, print queue, or teacher for review. If you cancel while ODIN checks a file for teacher review, it discards the upload. If you choose a plate that isn’t in the file, you can send it again with the correct plate. ODIN reuses a matching library copy in the same format, or stores the resend if that copy is missing.
 - When a print finishes, ODIN asks how it came out. Mark it Good with one click or Reject it with a reason; a rejected print no longer counts toward its order, and you can change the answer until the order ships or the job is printed again.
 - Set an earliest start time for a job, or choose a finish time and let ODIN calculate when to start.

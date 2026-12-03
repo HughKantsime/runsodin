@@ -1986,6 +1986,110 @@
     },
     {
       "classification": "dialect-neutral",
+      "line": 33,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "view.execute(text(statement), {'printer': printer_id})"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 53,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "busy = db.execute(text(\"SELECT id,item_name,charged_to_org_id FROM jobs WHERE printer_id=:printer \""
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 69,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "rows = view.execute(text("
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 74,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "if view.execute(text("
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 89,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "changed = view.execute(text("
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 124,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "audit = view.execute(text("
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 140,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "rows = view.execute(text("
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 155,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "actor = view.execute(text(\"SELECT id,role,group_id FROM users WHERE id=:id AND is_active IS TRUE\"),"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 157,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "printer = view.execute(text(\"SELECT org_id,shared FROM printers WHERE id=:id\"), {'id': printer_id}).first()"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 170,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "if view.execute(text(\"SELECT 1 FROM education_submissions WHERE job_id=:job\"), {'job': job_id}).first():"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 178,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "physical = view.execute(text(\"SELECT scheduled_job_id,status,printer_id FROM print_jobs WHERE id=:id\"),"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 182,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "end = ended_at or view.execute(text('SELECT CURRENT_TIMESTAMP')).scalar()"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 188,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "view.execute(text('UPDATE jobs SET id=id WHERE id=:job'), {'job': candidate})"
+    },
+    {
+      "classification": "dialect-neutral",
       "line": 49,
       "path": "backend/modules/notifications/channels.py",
       "pattern": "qmark-parameter",
@@ -2138,7 +2242,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 373,
+      "line": 374,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2146,7 +2250,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 379,
+      "line": 380,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2154,7 +2258,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 387,
+      "line": 388,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2162,7 +2266,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 397,
+      "line": 398,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2170,7 +2274,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 462,
+      "line": 463,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2178,7 +2282,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 465,
+      "line": 466,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2186,7 +2290,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 468,
+      "line": 469,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2194,7 +2298,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 480,
+      "line": 481,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2202,7 +2306,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 637,
+      "line": 638,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2658,7 +2762,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 555,
+      "line": 557,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -4050,6 +4154,7 @@
     }
   ],
   "patterns": [
+    "audited-text-sql",
     "delete-json-extraction",
     "sqlite3",
     "PRAGMA",

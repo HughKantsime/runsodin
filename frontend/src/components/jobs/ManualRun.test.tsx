@@ -1,3 +1,4 @@
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import source from './ManualRun.tsx?raw'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -20,14 +21,14 @@ beforeEach(() => {
   vi.mocked(canDo).mockReturnValue(true)
   mockFetch.mockImplementation(async path => {
     if (path.startsWith('/printers?')) return [{ id: 9, name: 'Workshop', is_active: true }]
-    if (path.includes('manual_printer_id')) return { manual_print_name: 'clip.gcode' }
+    if (path.includes('manual_printer_id')) return { manual_print_id: 51, manual_print_name: 'clip.gcode' }
     if (path.includes('order_id=5')) return [job]
     return job
   })
 })
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 function show(element: React.ReactElement) {
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{element}</QueryClientProvider>)
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter>{element}</MemoryRouter></QueryClientProvider>)
 }
 
 it.each(['pending', 'scheduled'] as const)('requires a printer, previews the print and posts once on %s', async status => {
@@ -41,7 +42,7 @@ it.each(['pending', 'scheduled'] as const)('requires a printer, previews the pri
   expect(await dialog.findByText(/ODIN sees clip.gcode printing on this printer and will count it as this job/)).toBeVisible()
   fireEvent.click(submit)
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  expect(posts()).toEqual([['/jobs/7/start', { method: 'POST', body: '{"printer_id":9}' }]])
+  expect(posts()).toEqual([['/jobs/7/start', { method: 'POST', body: '{"printer_id":9,"print_id":51}' }]])
 })
 
 it('preselects the assigned printer and keeps the server refusal visible', async () => {
@@ -52,6 +53,7 @@ it('preselects the assigned printer and keeps the server refusal visible', async
   fireEvent.click(screen.getByText('Start by hand'))
   const dialog = within(screen.getByRole('dialog'))
   await waitFor(() => expect(dialog.getByRole('combobox')).toHaveValue('9'))
+  await waitFor(() => expect(dialog.getByRole('button', { name: 'Start by hand' })).toBeEnabled())
   fireEvent.click(dialog.getByRole('button', { name: 'Start by hand' }))
   expect(await dialog.findByRole('alert')).toHaveTextContent('Workshop already has a job printing: Cover')
 })
@@ -87,4 +89,11 @@ it('hosts the action on the order’s linked job', async () => {
 })
 it('has no breakpoint gate', () => {
   expect(source).not.toMatch(/\bhidden\b|sm:|md:|useMediaQuery/)
+})
+
+it('navigates from an order to its linked job inside the router', async () => {
+  show(<Routes><Route path="/" element={<OrderJobs orderId={5} onUpdated={vi.fn()} />} />
+    <Route path="/jobs" element={<h1>Jobs queue</h1>} /></Routes>)
+  fireEvent.click(await screen.findByRole('link', { name: 'Clip' }))
+  expect(await screen.findByRole('heading', { name: 'Jobs queue' })).toBeVisible()
 })

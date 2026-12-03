@@ -7,7 +7,6 @@ from sqlalchemy import text
 from typing import Optional
 from datetime import datetime, timedelta, timezone
 from pydantic import BaseModel as PydanticBaseModel
-import json
 import logging
 
 from modules.jobs.education_guard import assert_generic_job_mutation_allowed
@@ -17,11 +16,12 @@ from core.db_compat import sql
 from core.dependencies import get_current_user, log_audit
 from core.rbac import require_role, require_action, check_org_write
 from core.base import JobStatus, AlertType, AlertSeverity
-from modules.jobs.manual_run import ManualStart, assign_printer, bind_running_print, lock_printer, start_stamp
+from modules.jobs.manual_run import (
+    ManualStart, assign_printer, bind_running_print, lock_printer, start_stamp, visible_running_candidate,
+)
 from modules.jobs.models import Job
 from modules.jobs.write_access import require_job_write
 from modules.printers.models import Printer
-from modules.inventory.models import Spool
 from modules.jobs.schemas import JobResponse
 from modules.jobs.state_machine import transition_job, Expr
 from core.models import SystemConfig
@@ -53,9 +53,11 @@ def _status_value(value):
     return value.value if hasattr(value, "value") else value
 
 
-def can_bind_on_printer(db, job, actor):
+def can_bind_on_printer(db, printer_id, actor):
+    from core.printer_display_facts import may_read
     from modules.jobs.pinning import can_operate_move_printer
-    return bool(job.printer_id and can_operate_move_printer(actor, db.get(Printer, job.printer_id)))
+    return bool(printer_id and may_read(actor, 'printers') and may_read(actor, 'jobs')
+                and can_operate_move_printer(actor, db.get(Printer, printer_id, populate_existing=True)))
 
 
 class MoveJobRequest(PydanticBaseModel):
@@ -84,9 +86,14 @@ def start_job(job_id: int, current_user: dict = Depends(require_action("jobs.sta
     now = not_before.now_utc()
     if not_before.blocks(job.not_before, now):
         raise HTTPException(409, 'not_before: ' + not_before.message(job.not_before, db))
-    assigned = assign_printer(db, job, current_user, db.get(Printer, request.printer_id)) if request else {}
-    if not request and job.printer_id:
-        lock_printer(db, job.printer_id)
+    assigned, linked = {}, None
+    printer_id = request.printer_id if request else job.printer_id
+    if request:
+        assigned, linked = assign_printer(db, job, current_user, db.get(Printer, printer_id), request.print_id)
+    legacy_candidate = (not request and can_bind_on_printer(db, printer_id, current_user)
+                        and visible_running_candidate(db, job.id, printer_id, current_user) is not None)
+    if legacy_candidate:
+        lock_printer(db, printer_id)
     if not transition_job(db, job_id, JobStatus.PRINTING, "operator",
                           where="hold IS NOT TRUE AND (not_before IS NULL OR not_before <= :now)",
                           params={"now": not_before.sql_cutoff(now, db.get_bind().dialect.name)},
@@ -98,11 +105,14 @@ def start_job(job_id: int, current_user: dict = Depends(require_action("jobs.sta
             raise HTTPException(status_code=409, detail="Job is held; release the hold before starting it")
         raise HTTPException(status_code=400, detail=f"Cannot start job in {_status_value(job.status)} status")
     db.refresh(job)
+    # A concurrent move may have changed the assignment before the legacy start
+    # won the job transition. Only bind on the printer we actually serialized.
+    may_link = can_bind_on_printer(db, job.printer_id, current_user)
+    if legacy_candidate and job.printer_id == printer_id and may_link:
+        linked = bind_running_print(db, job.id, printer_id, current_user)
 
-    may_link = can_bind_on_printer(db, job, current_user)
-    linked = bind_running_print(db, job) if may_link else None
     log_audit(db, "job.started", "job", job.id, {"printer_id": job.printer_id, "manual": True,
-              "may_link": may_link, "actual_start": start_stamp(job.actual_start), "printer_assigned": bool(request), "linked_print_id": linked})
+              "may_read_print": may_link, "actual_start": start_stamp(job.actual_start), "printer_assigned": bool(request), "linked_print_id": linked})
     reconcile_job_write(db, production_orders)
     db.commit()
     db.refresh(job)
@@ -148,8 +158,14 @@ def complete_job(job_id: int, current_user: dict = Depends(require_action("jobs.
     now = datetime.now(timezone.utc)
     # Decision: a legacy row with NULL status may still be completed (as before
     # the state machine); no other transition accepts NULL.
-    if job.printer_id and can_bind_on_printer(db, job, current_user):
-        lock_printer(db, job.printer_id)
+    linked = None
+    if job.status == JobStatus.PRINTING and can_bind_on_printer(db, job.printer_id, current_user):
+        printer_id = job.printer_id
+        lock_printer(db, printer_id)
+        db.refresh(job)
+        if (job.status == JobStatus.PRINTING and job.printer_id == printer_id
+                and can_bind_on_printer(db, printer_id, current_user)):
+            linked = bind_running_print(db, job.id, printer_id, current_user)
     applied = transition_job(db, job_id, JobStatus.COMPLETED, "operator",
                              extra_fields={"actual_end": now, "is_locked": True}, include_null=True)
     if not applied:
@@ -162,6 +178,9 @@ def complete_job(job_id: int, current_user: dict = Depends(require_action("jobs.
                 status_code=409,
                 detail=f"Cannot complete a job in {current} status",
             )
+        if linked is not None:
+            db.rollback()
+            production_orders = prepare_job_write(db, [job_id])
         # Already completed by another request (retry, concurrent operator,
         # or whatever). Return the job as-is with no side effects.
         reconcile_job_write(db, production_orders)
@@ -172,8 +191,6 @@ def complete_job(job_id: int, current_user: dict = Depends(require_action("jobs.
     # We won the transition. Refresh so downstream sees the new state.
     db.refresh(job)
 
-    linked = bind_running_print(db, job) if can_bind_on_printer(db, job, current_user) else None
-
     # Update printer's loaded colors based on this job
     if job.printer_id and job.colors_list:
         printer = db.query(Printer).filter(Printer.id == job.printer_id).first()
@@ -183,64 +200,8 @@ def complete_job(job_id: int, current_user: dict = Depends(require_action("jobs.
                 if slot:
                     slot.color = color
 
-    # ---- Auto-deduct filament from spools ----
-    deductions = []
-    from modules.jobs.completion_materials import completion_slot_grams
-    slot_grams = completion_slot_grams(db, job)
-
-    # Apply deductions to spools loaded on this printer through the filament
-    # ledger: at most once per print attempt (a failed->completed correction
-    # stays on the same attempt; a reset reprint deducts again), and the attempt
-    # is claimed only when something is actually deducted.
-    from core.filament_ledger import job_accounting_decision, record_job_filament
-    from core.print_attempts import sqlalchemy_runner as _attempt_runner
-    accounting_run = _attempt_runner(db)
-    accounting_policy = job_accounting_decision(accounting_run, job.id)
-    accounting_skip = accounting_policy.skip_reason
-    if slot_grams and job.printer_id and not accounting_skip:
-        from core.tray_identity import decode
-        printer = db.get(Printer, job.printer_id)
-        from modules.jobs.material_slots import locked_printer_slots
-        from modules.printers.services import is_kobra_s1
-        slots = locked_printer_slots(db, job.printer_id)
-        loaded_spools = [s.assigned_spool for s in slots if s.assigned_spool is not None]
-        try:
-            mapping = json.loads(job.ams_mapping) if isinstance(job.ams_mapping, str) else job.ams_mapping
-        except (ValueError, TypeError):
-            mapping = None
-        from core.filament_sources import attribute_source_grams
-        grams_by_spool, slot_of, unattributed = attribute_source_grams(
-            slot_grams, mapping=mapping, mapped=bool(printer and (printer.api_type == 'bambu' or is_kobra_s1(printer))),
-            slots={s.slot_number: (s.assigned_spool.id if s.assigned_spool else None, decode(s.tray_observation).get('pending'))
-                   for s in slots})
-        if unattributed:
-            # The physical archive owns deferred attribution and its one-use ledger claim.
-            # Never partially claim this attempt before every used tray is known.
-            grams_by_spool = {}
-            log_audit(db, 'filament.unattributed', 'job', job.id, {'consumption': unattributed})
-        outcome = record_job_filament(accounting_run, job.id, source="operator_complete",
-                                      _job_accounting=accounting_policy,
-                                      grams_by_spool=grams_by_spool,
-                                      notes=f"job #{job.id} complete ({job.item_name})")
-        for spool in loaded_spools:
-            db.expire(spool)  # the ledger wrote the balances with SQL
-        for entry in outcome.deductions:
-            deductions.append({
-                "spool_id": entry["spool_id"],
-                "slot": slot_of.get(entry["spool_id"]),
-                "deducted_g": round(entry["grams"], 1),
-                "remaining_g": round(entry["remaining_g"], 1),
-                # v1.8.5: carried through to Spoolman push-back below.
-                # None for spools not linked to an external Spoolman row.
-                "spoolman_spool_id": entry["spoolman_spool_id"],
-                "grams": float(entry["grams"]),
-                "job_id": job.id,
-            })
-
-    elif job.printer_id and not accounting_skip:
-        from modules.printers.services import is_kobra_s1
-        if is_kobra_s1(db.get(Printer, job.printer_id)):
-            log_audit(db, 'filament.unattributed', 'job', job.id, {'consumption': [dict(reason='unknown_material_quantity')]})
+    from modules.jobs.completion_materials import deduct_completion_materials
+    slot_grams, deductions, accounting_skip = deduct_completion_materials(db, job)
 
     if deductions:
         deduct_summary = "; ".join(

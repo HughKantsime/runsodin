@@ -161,8 +161,8 @@ def job_completed(
                     return education_result
 
             # Update print_jobs record
-            from modules.jobs.services import adopt_at_end
-            adopt_at_end(conn, printer_id, print_job_id)
+            from modules.jobs.services import adopt_at_end, deduct_manual_print_end
+            adopted_job_id = adopt_at_end(conn, printer_id, print_job_id)
             linked_id, production_orders = prepare_print_job_write(conn, print_job_id)
             current = cur.execute(
                 'SELECT printer_id,status FROM print_jobs WHERE id=?', (print_job_id,)
@@ -203,6 +203,7 @@ def job_completed(
                 job_applied = transition_job(cur, scheduled_job_id, status, 'monitor',
                                              extra_fields={'actual_end': ended_at})
                 if job_applied and success:
+                    deduct_manual_print_end(conn, scheduled_job_id, printer_id, print_job_id, adopted_job_id)
                     # Charge the print's material and measured time to the
                     # owner's grams/hours quota in the completion transaction,
                     # only when this end actually completed the job.

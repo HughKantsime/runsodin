@@ -82,3 +82,100 @@ def completion_slot_grams(db, job):
                 pass
 
     return slot_grams
+
+
+def deduct_completion_materials(db, job):
+    """Attribute and claim this job attempt using its currently bound spools."""
+    from core.audit import log_audit
+    from modules.printers.models import Printer
+    # ---- Auto-deduct filament from spools ----
+    deductions = []
+    slot_grams = completion_slot_grams(db, job)
+
+    # Apply deductions to spools loaded on this printer through the filament
+    # ledger: at most once per print attempt (a failed->completed correction
+    # stays on the same attempt; a reset reprint deducts again), and the attempt
+    # is claimed only when something is actually deducted.
+    from core.filament_ledger import job_accounting_decision, record_job_filament
+    from core.print_attempts import sqlalchemy_runner as _attempt_runner
+    accounting_run = _attempt_runner(db)
+    accounting_policy = job_accounting_decision(accounting_run, job.id)
+    accounting_skip = accounting_policy.skip_reason
+    if slot_grams and job.printer_id and not accounting_skip:
+        from core.tray_identity import decode
+        printer = db.get(Printer, job.printer_id)
+        from modules.jobs.material_slots import locked_printer_slots
+        from modules.printers.services import is_kobra_s1
+        slots = locked_printer_slots(db, job.printer_id)
+        loaded_spools = [s.assigned_spool for s in slots if s.assigned_spool is not None]
+        try:
+            mapping = json.loads(job.ams_mapping) if isinstance(job.ams_mapping, str) else job.ams_mapping
+        except (ValueError, TypeError):
+            mapping = None
+        from core.filament_sources import attribute_source_grams
+        grams_by_spool, slot_of, unattributed = attribute_source_grams(
+            slot_grams, mapping=mapping, mapped=bool(printer and (printer.api_type == 'bambu' or is_kobra_s1(printer))),
+            slots={s.slot_number: (s.assigned_spool.id if s.assigned_spool else None, decode(s.tray_observation).get('pending'))
+                   for s in slots})
+        if unattributed:
+            # The physical archive owns deferred attribution and its one-use ledger claim.
+            # Never partially claim this attempt before every used tray is known.
+            grams_by_spool = {}
+            log_audit(db, 'filament.unattributed', 'job', job.id, {'consumption': unattributed})
+        outcome = record_job_filament(accounting_run, job.id, source="operator_complete",
+                                      _job_accounting=accounting_policy,
+                                      grams_by_spool=grams_by_spool,
+                                      notes=f"job #{job.id} complete ({job.item_name})")
+        for spool in loaded_spools:
+            db.expire(spool)  # the ledger wrote the balances with SQL
+        for entry in outcome.deductions:
+            deductions.append({
+                "spool_id": entry["spool_id"],
+                "slot": slot_of.get(entry["spool_id"]),
+                "deducted_g": round(entry["grams"], 1),
+                "remaining_g": round(entry["remaining_g"], 1),
+                # v1.8.5: carried through to Spoolman push-back below.
+                # None for spools not linked to an external Spoolman row.
+                "spoolman_spool_id": entry["spoolman_spool_id"],
+                "grams": float(entry["grams"]),
+                "job_id": job.id,
+            })
+
+    elif job.printer_id and not accounting_skip:
+        from modules.printers.services import is_kobra_s1
+        if is_kobra_s1(db.get(Printer, job.printer_id)):
+            log_audit(db, 'filament.unattributed', 'job', job.id, {'consumption': [dict(reason='unknown_material_quantity')]})
+
+    return slot_grams, deductions, accounting_skip
+
+
+def deduct_manual_print_end(executor, job_id, printer_id, print_id, adopted_job_id):
+    """Apply the operator's material claim only to a print bound by a manual run."""
+    from sqlalchemy.engine import Connection
+    from sqlalchemy.orm import Session
+    from core.dispatch_observation_executor import TransactionView
+    from modules.jobs.manual_run import manual_start_audit
+    from modules.jobs.models import Job
+
+    view = TransactionView(executor)
+    if adopted_job_id != job_id:
+        started = view.execute(text("SELECT actual_start FROM jobs WHERE id=:id AND printer_id=:printer"),
+                               {'id': job_id, 'printer': printer_id}).scalar()
+        audit = manual_start_audit(view, job_id, printer_id, started)
+        if not audit or audit[0].get('linked_print_id') != print_id:
+            return False
+
+    if isinstance(executor, Connection):
+        connection = executor
+    else:
+        # DBAPI daemons own a checked-out SQLAlchemy pool connection and its
+        # transaction. Borrow it for ORM reads and writes. Only its owner
+        # commits, rolls back, and returns it to the pool.
+        from core.db_utils import engine
+        pooled = getattr(executor, '_connection', executor)
+        connection = Connection(engine, connection=pooled)
+        connection.begin()
+    with Session(bind=connection, join_transaction_mode='rollback_only') as db:
+        deduct_completion_materials(db, db.get(Job, job_id))
+        db.flush()
+    return True

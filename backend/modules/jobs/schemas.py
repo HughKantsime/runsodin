@@ -286,6 +286,7 @@ class JobResponse(JobBase):
 
 
 class JobDetailResponse(JobResponse):
+    manual_print_id: Optional[int] = None
     manual_print_name: Optional[str] = None
     move_printer_ids: Optional[List[int]] = None  # Only pending and scheduled jobs have move destinations.
     ams_preview: Optional[dict] = None

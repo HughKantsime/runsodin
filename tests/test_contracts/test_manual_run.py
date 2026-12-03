@@ -17,6 +17,23 @@ from tests.test_contracts.test_product_bom_integrity import bom_client
 def manual(lifecycle_client):
     from core.app_errors import register_error_handlers
     client, db = lifecycle_client
+    # The small lifecycle app overrides authentication. Stage its verified fixture
+    # identity in the real audit columns, as the production middleware does.
+    from core.audit_actor import RequestAuditScope, bind_verified_actor
+    from core.db import get_db
+    from core.dependencies import get_current_user
+    from sqlalchemy.orm import Session
+    def request_db():
+        with Session(db.get_bind()) as session:
+            scope = RequestAuditScope(None)
+            scope.register(session)
+            actor = client.app.dependency_overrides[get_current_user]()
+            bind_verified_actor(session, dict(actor, username='operator'), actor.get('_auth_kind', 'session_jwt'))
+            try:
+                yield session
+            finally:
+                scope.clear()
+    client.app.dependency_overrides[get_db] = request_db
     register_error_handlers(client.app)
     client.app.middleware_stack = client.app.build_middleware_stack()
     db.execute(text("UPDATE jobs SET status='pending',printer_id=NULL,submitted_by=3,target_type='specific',"
@@ -146,9 +163,7 @@ def test_manual_and_physical_attempt_are_counted_once(manual, monitor_boundary, 
     assert archive_id
     assert db.execute(text('SELECT accounting_reason FROM print_archives WHERE id=:id'),
                       {'id': archive_id}).scalar_one() == 'archive_ownership_unresolved'
-    # Telemetry cannot establish file ownership retroactively. An operator completion
-    # before telemetry ends can still deduct under its own job authority.
-    assert _spool(db) == ((90, 1) if sequence == 'complete_while_running' else (100, 0))
+    assert _spool(db) == (90, 1)
 
 
 @pytest.mark.parametrize('end', ['cancelled', 'failed'])
@@ -254,3 +269,274 @@ def test_timeline_move_accepts_view_only_destination_without_a_measured_duration
     assert detail['status'] == 'scheduled' and detail['printer_id'] == 9
     assert detail['dispatch_unavailable'] is True
     assert start(client).json()['status'] == 'printing'
+
+
+@pytest.mark.parametrize('replacement', ['none', 'unlinked', 'busy'])
+def test_start_refuses_stale_preview_without_mutation(manual, monitor_boundary, replacement):
+    from modules.jobs.routes import jobs_crud
+    from modules.notifications import job_events
+    client, db = manual
+    client.app.include_router(jobs_crud.router)
+    pid = job_events.job_started(9, 'first.gcode')
+    preview = client.get('/jobs/111?manual_printer_id=9').json()
+    assert preview['manual_print_id'] == pid
+    job_events.job_completed(9, pid)
+    if replacement != 'none':
+        job_events.job_started(9, 'next.gcode')
+    if replacement == 'busy':
+        db.execute(text("INSERT INTO jobs(item_name,status,printer_id) VALUES('Replacement','printing',9)"))
+        db.commit()
+    response = client.post('/jobs/111/start', json={'printer_id': 9, 'print_id': pid})
+    assert response.status_code == 409
+    assert response.json()['detail'] == 'That print has just finished. Check the Jobs list before starting by hand.'
+    assert tuple(db.execute(text('SELECT status,printer_id FROM jobs WHERE id=111')).one()) == ('pending', None)
+    assert not db.execute(text("SELECT 1 FROM audit_logs WHERE action='job.started' AND entity_id=111")).first()
+
+
+@pytest.mark.parametrize('state', ['completed', 'pending', 'paused', 'failed'])
+def test_only_printing_job_can_bind_walk_up_at_completion(manual, monitor_boundary, state):
+    from modules.notifications import job_events
+    client, db = manual
+    db.execute(text("UPDATE jobs SET status=:state, printer_id=9 WHERE id=111"), {'state': state})
+    db.commit()
+    pid = job_events.job_started(9, 'walk-up.gcode')
+    assert client.post('/jobs/111/complete').status_code == 200
+    assert db.execute(text('SELECT scheduled_job_id FROM print_jobs WHERE id=:p'), {'p': pid}).scalar_one() is None
+    job_events.job_completed(9, pid)
+    owner = db.execute(text('SELECT scheduled_job_id FROM print_jobs WHERE id=:p'), {'p': pid}).scalar_one()
+    assert owner is not None and owner != 111
+
+
+@pytest.mark.parametrize('endpoint', ['start', 'preview'])
+def test_missing_manual_printer(manual, endpoint):
+    from modules.jobs.routes import jobs_crud
+    client, _ = manual
+    client.app.include_router(jobs_crud.router)
+    response = (client.post('/jobs/111/start', json={'printer_id': 9999}) if endpoint == 'start'
+                else client.get('/jobs/111?manual_printer_id=9999'))
+    assert (response.status_code, response.json().get('detail')) == (404, 'Printer not found')
+
+
+@pytest.mark.parametrize('when', ['start', 'complete', 'end'])
+def test_manual_binding_uses_print_policy(manual, monitor_boundary, monkeypatch, when):
+    from modules.jobs import manual_run
+    from modules.jobs.routes import jobs_crud
+    from modules.notifications import job_events
+    client, db = manual
+    client.app.include_router(jobs_crud.router)
+    original = manual_run.allowed
+    def policy(view, kind, identifier, actor):
+        if kind == 'print_job':
+            assert actor['id'] == 3
+            return False
+        return original(view, kind, identifier, actor)
+    monkeypatch.setattr(manual_run, 'allowed', policy)
+    if when != 'start':
+        assert start(client).status_code == 200
+    pid = job_events.job_started(9, 'walk-up.gcode')
+    if when == 'start':
+        assert client.get('/jobs/111?manual_printer_id=9').json()['manual_print_name'] is None
+        assert start(client).status_code == 200
+        assert audit(db, 'job.started')['linked_print_id'] is None
+    elif when == 'complete':
+        assert client.post('/jobs/111/complete').status_code == 200
+        assert audit(db, 'job.completed')['linked_print_id'] is None
+    else:
+        job_events.job_completed(9, pid)
+    assert db.execute(text('SELECT scheduled_job_id FROM print_jobs WHERE id=:p'), {'p': pid}).scalar_one() != 111
+
+
+@pytest.mark.parametrize(('api_type', 'model'), [('octoprint', 'Test'), ('moonraker', 'Kobra S1')])
+def test_dispatch_visibility_ignores_experimental_opt_in(manual, monkeypatch, api_type, model):
+    from modules.jobs.routes import jobs_crud
+    from modules.printers import support_levels
+    client, db = manual
+    client.app.include_router(jobs_crud.router)
+    monkeypatch.delenv('ODIN_KOBRA_S1_SENDING', raising=False)
+    db.execute(text("UPDATE printers SET api_type=:kind,model=:model WHERE id=9"), {'kind': api_type, 'model': model})
+    db.execute(text("UPDATE jobs SET status='scheduled', printer_id=9 WHERE id=111"))
+    db.commit()
+    reads = []
+    original = support_levels._read_store
+    def read_store(session):
+        reads.append(True)
+        return original(session)
+    monkeypatch.setattr(support_levels, '_read_store', read_store)
+    rows = client.get('/jobs?status=scheduled').json()
+    assert not next(row for row in rows if row['id'] == 111).get('dispatch_unavailable')
+    assert not reads
+
+
+def test_missed_terminal_callback_then_walk_up_keeps_its_own_job(manual, monitor_boundary):
+    from modules.notifications import job_events
+    client, db = manual
+    first = job_events.job_started(9, 'first.gcode')
+    assert start(client).status_code == 200
+    assert audit(db, 'job.started')['linked_print_id'] == first
+    # The physical record ended without the terminal callback finishing job 111.
+    db.execute(text("UPDATE print_jobs SET status='completed',ended_at=CURRENT_TIMESTAMP WHERE id=:id"), {'id': first})
+    db.commit()
+    walk_up = job_events.job_started(9, 'walk-up.gcode')
+    assert client.post('/jobs/111/complete').status_code == 200
+    assert audit(db, 'job.completed')['linked_print_id'] is None
+    job_events.job_completed(9, walk_up)
+    owner = db.execute(text('SELECT scheduled_job_id FROM print_jobs WHERE id=:id'), {'id': walk_up}).scalar_one()
+    assert owner is not None and owner != 111
+
+
+def test_monitor_and_archive_share_filament_claim(manual, monitor_boundary):
+    from core.filament_ledger import record_job_filament
+    from core.print_attempts import sqlalchemy_runner
+    from modules.notifications import job_events
+    client, db = manual
+    pid = job_events.job_started(9, 'part.gcode')
+    assert start(client).status_code == 200
+    claimed = record_job_filament(sqlalchemy_runner(db), 111, source='archive', print_job_id=pid,
+                                  grams_by_spool={111: 6})
+    assert claimed.deducted
+    db.commit()
+    job_events.job_completed(9, pid)
+    assert client.post('/jobs/111/complete').status_code == 200
+    assert _spool(db) == (94, 1)
+
+
+def test_failed_monitor_transaction_rolls_back_materials_and_adoption(manual, monitor_boundary, monkeypatch):
+    from modules.notifications import job_events
+    client, db = manual
+    assert start(client).status_code == 200
+    pid = job_events.job_started(9, 'part.gcode')
+    def fail_commit(*args):
+        raise RuntimeError('fixture failure before commit')
+    with monkeypatch.context() as patch:
+        patch.setattr(job_events, 'reconcile_job_write', fail_commit)
+        job_events.job_completed(9, pid)
+    assert _spool(db) == (100, 0)
+    assert tuple(db.execute(text('SELECT scheduled_job_id,status FROM print_jobs WHERE id=:id'),
+                            {'id': pid}).one()) == (None, 'running')
+    job_events.job_completed(9, pid)
+    assert _spool(db) == (90, 1)
+
+
+def test_monitor_requires_an_active_recorded_actor(manual, monitor_boundary):
+    from modules.notifications import job_events
+    client, db = manual
+    assert start(client).status_code == 200
+    db.execute(text('UPDATE users SET is_active=false WHERE id=3'))
+    db.commit()
+    pid = job_events.job_started(9, 'walk-up.gcode')
+    job_events.job_completed(9, pid)
+    assert db.execute(text('SELECT scheduled_job_id FROM print_jobs WHERE id=:id'),
+                      {'id': pid}).scalar_one() != 111
+
+
+def test_legacy_start_without_candidate_does_not_write_printer(manual, monkeypatch):
+    from modules.jobs.routes import jobs_lifecycle
+    client, db = manual
+    db.execute(text("UPDATE jobs SET printer_id=9 WHERE id=111"))
+    db.commit()
+    monkeypatch.setattr(jobs_lifecycle, 'lock_printer', lambda *args: pytest.fail('unexpected printer lock'))
+    assert client.post('/jobs/111/start').json()['status'] == 'printing'
+    assert audit(db, 'job.started')['printer_assigned'] is False
+
+
+def test_manual_run_changelog_wording():
+    from pathlib import Path
+    lines = (Path(__file__).resolve().parents[2] / 'CHANGELOG.md').read_text().splitlines()
+    assert '- Run a job by hand on a printer ODIN can only watch or cannot reach: choose the printer, press Start by hand when the print begins and Mark complete when it ends. Filament, quota and the order update as for any print.' in lines
+    assert '- Start by hand is now offered for jobs that are still pending, and from the Timeline and the order.' in lines
+    assert '- A job you start by hand on a monitored printer is no longer listed twice when the printer reports the same print.' in lines
+
+
+@pytest.mark.parametrize(('dialect', 'equality', 'lock'), [
+    ('sqlite', 'filename IS :filename', 'UPDATE printers SET id=id'),
+    ('postgresql', 'filename IS NOT DISTINCT FROM :filename', 'FOR UPDATE'),
+])
+def test_manual_bind_sql_for_configured_dialect(dialect, equality, lock):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from core.dispatch_observation_executor import TransactionView
+    from modules.jobs.manual_run import _bind, lock_printer
+    view = Mock(spec=TransactionView)
+    view.dialect = SimpleNamespace(name=dialect)
+    view.execute.return_value.rowcount = 0
+    lock_printer(view, 9)
+    assert lock in str(view.execute.call_args.args[0])
+    assert _bind(view, 111, 9, {'id': 12, 'filename': None, 'job_name': None}) is None
+    statement = str(view.execute.call_args.args[0])
+    assert equality in statement and 'RETURNING' not in statement
+
+
+def test_start_with_current_preview_binds_that_print(manual, monitor_boundary):
+    from modules.notifications import job_events
+    client, db = manual
+    pid = job_events.job_started(9, 'first.gcode')
+    assert client.post('/jobs/111/start', json={'printer_id': 9, 'print_id': pid}).status_code == 200
+    assert audit(db, 'job.started')['linked_print_id'] == pid
+
+
+def test_write_only_start_cannot_bind_or_authorize_later_adoption(manual, monitor_boundary):
+    from core.dependencies import get_current_user
+    from modules.notifications import job_events
+    client, db = manual
+    client.app.dependency_overrides[get_current_user] = lambda: {
+        'id': 3, 'role': 'operator', 'group_id': 1, '_auth_kind': 'user_api_token', '_token_scopes': ['write:jobs'],
+    }
+    pid = job_events.job_started(9, 'walk-up.gcode')
+    assert start(client).status_code == 200
+    assert audit(db, 'job.started')['linked_print_id'] is None
+    job_events.job_completed(9, pid)
+    assert db.execute(text('SELECT status FROM jobs WHERE id=111')).scalar_one() == 'printing'
+
+
+def test_legacy_start_binds_visible_running_print_on_its_assignment(manual, monitor_boundary):
+    from modules.notifications import job_events
+    client, db = manual
+    db.execute(text("UPDATE jobs SET printer_id=9 WHERE id=111"))
+    db.commit()
+    pid = job_events.job_started(9, 'first.gcode')
+    assert client.post('/jobs/111/start').status_code == 200
+    details = audit(db, 'job.started')
+    assert (details['printer_assigned'], details['linked_print_id']) == (False, pid)
+
+
+@pytest.mark.parametrize('protocol', ['moonraker', 'bambu'])
+def test_native_monitor_deducts_the_manual_attempt(manual, monitor_boundary, monkeypatch, protocol):
+    from types import SimpleNamespace
+    from modules.notifications import alert_dispatch, event_dispatcher
+    from modules.printers import committed_terminal_events
+    from modules.printers.monitors import moonraker_monitor, mqtt_job_lifecycle
+    client, db = manual
+    db.execute(text('UPDATE printers SET api_type=:kind WHERE id=9'), {'kind': protocol})
+    if protocol == 'bambu':
+        db.execute(text("UPDATE jobs SET ams_mapping='[0]' WHERE id=111"))
+    db.execute(text("INSERT INTO print_jobs(id,printer_id,filename,job_name,started_at,status) "
+                    "VALUES(191,9,'part.gcode','part.gcode',CURRENT_TIMESTAMP,'running')"))
+    db.commit()
+    assert start(client).status_code == 200
+    assert audit(db, 'job.started')['linked_print_id'] == 191
+    monkeypatch.setattr(committed_terminal_events, 'publish_committed_completion', lambda *args: None)
+    monkeypatch.setattr(event_dispatcher, 'dispatch_alert', lambda **kwargs: None)
+    monkeypatch.setattr(alert_dispatch, 'dispatch_alert', lambda **kwargs: None)
+    monkeypatch.setattr(alert_dispatch, '_start_bed_cooled_monitor', lambda *args: None)
+    if protocol == 'moonraker':
+        monkeypatch.setattr(moonraker_monitor, 'engine', db.get_bind())
+        monitor = moonraker_monitor.MoonrakerMonitor(9, 'Fixture', '127.0.0.1')
+        monitor._current_job_db_id = 191
+        monitor._last_filename = 'part.gcode'
+        monitor._job_ended('completed', SimpleNamespace(filename='part.gcode', filament_used_mm=0, error_message=None))
+    else:
+        mqtt_job_lifecycle.record_job_ended(9, 'Fixture', 191, 111, 'completed', {}, {}, lambda **kwargs: None)
+    assert db.execute(text('SELECT status FROM jobs WHERE id=111')).scalar_one() == 'completed'
+    assert _spool(db) == (90, 1)
+
+
+@pytest.mark.parametrize(('scope', 'expected'), [('read:jobs', 200), ('read:printers', 403)])
+def test_order_filter_keeps_jobs_list_scope(manual, scope, expected):
+    from core.dependencies import get_current_user
+    from modules.jobs.routes import jobs_crud
+    client, _ = manual
+    client.app.include_router(jobs_crud.router)
+    client.app.dependency_overrides[get_current_user] = lambda: {
+        'id': 3, 'role': 'viewer', 'group_id': 1, '_auth_kind': 'user_api_token', '_token_scopes': [scope],
+    }
+    assert client.get('/jobs?order_id=77').status_code == expected

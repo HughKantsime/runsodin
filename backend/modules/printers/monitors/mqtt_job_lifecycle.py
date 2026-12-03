@@ -448,8 +448,8 @@ def record_job_ended(
                             log.warning(f"[{printer_name}] Failed to create print archive: {ae}")
                     return education_result.get("job_id") or linked_job_id
 
-            from modules.jobs.services import adopt_at_end
-            adopt_at_end(conn, printer_id, current_job_id)
+            from modules.jobs.services import adopt_at_end, deduct_manual_print_end
+            adopted_job_id = adopt_at_end(conn, printer_id, current_job_id)
             linked_job_id, production_orders = prepare_print_job_write(conn, current_job_id)
             # The first read was only a hint. Another callback may have
             # finalized the print while this observation waited for its lock.
@@ -503,6 +503,8 @@ def record_job_ended(
                     'actual_end': now_utc,
                     'actual_start': Expr('COALESCE(actual_start, :pj_started)', pj_started=pj_row[0] if pj_row else None),
                     'duration_hours': Expr('COALESCE(duration_hours, :measured)', measured=duration_hours)})
+                if job_applied and job_status == "completed":
+                    deduct_manual_print_end(conn, linked_job_id, printer_id, current_job_id, adopted_job_id)
                 if job_applied:
                     log.info(f"[{printer_name}] Updated linked job {linked_job_id} to '{job_status}' (duration={duration_hours}h)")
                 else:

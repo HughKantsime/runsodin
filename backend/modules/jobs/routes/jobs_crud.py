@@ -518,13 +518,17 @@ def get_job(
     from core.controlled_parts import assert_access
     assert_access(db, 'job', job_id, current_user)
     from modules.jobs.ams_mapping import detail_view
-    from modules.jobs.pinning import move_printer_ids
+    from modules.jobs.pinning import can_operate_move_printer, move_printer_ids
     detail = detail_view(db, job, current_user)
     if job.status in (JobStatus.PENDING, JobStatus.SCHEDULED):
         detail["move_printer_ids"] = move_printer_ids(db, job, current_user)
-        if manual_printer_id:
-            from modules.jobs.manual_run import preview_name
-            detail["manual_print_name"] = preview_name(db, job, current_user, db.get(Printer, manual_printer_id))
+    if manual_printer_id is not None:
+        from modules.jobs.manual_run import preview_print
+        printer = db.get(Printer, manual_printer_id)
+        if not can_operate_move_printer(current_user, printer):
+            raise HTTPException(404, "Printer not found")
+        if job.status in (JobStatus.PENDING, JobStatus.SCHEDULED):
+            detail.update(preview_print(db, job, current_user, printer))
     return detail
 
 

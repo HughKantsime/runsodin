@@ -33,7 +33,7 @@ function RunDialog({ job, printerName, onUpdated, starting, label, close }: Prop
     enabled: starting && !!printer,
   })
   const save = useMutation({
-    mutationFn: () => starting ? jobs.startByHand(job.id, printer!.id) : jobs.complete(job.id),
+    mutationFn: () => starting ? jobs.startByHand(job.id, printer!.id, preview.data?.manual_print_id ?? undefined) : jobs.complete(job.id),
     onSuccess: () => {
       close()
       for (const queryKey of [['jobs'], ['job', job.id], ['timeline'], ['printers'], ['print-jobs'], ['spools'], ['stats']]) {
@@ -47,7 +47,7 @@ function RunDialog({ job, printerName, onUpdated, starting, label, close }: Prop
     onClose={() => { if (!save.isPending) close() }}>
     <form className="space-y-4" onSubmit={event => {
       event.preventDefault()
-      if (!save.isPending && (!starting || printer)) save.mutate()
+      if (!save.isPending && (!starting || (printer && preview.isSuccess))) save.mutate()
     }}>
       {starting ? <>
         <label className="block">Printer
@@ -61,12 +61,13 @@ function RunDialog({ job, printerName, onUpdated, starting, label, close }: Prop
         {fleet.isSuccess && !fleet.data.some(p => p.is_active) && <p>No active printers are available.</p>}
         {fleet.isError && <p role="alert">{fleet.error.message}</p>}
         <p>ODIN will not send this file. Start the print at the printer.</p>
+        {preview.isError && <p role="alert">{preview.error.message}</p>}
         {preview.data?.manual_print_name && <p>ODIN sees {preview.data.manual_print_name} printing on this printer and will count it as this job.</p>}
       </> : <p>{name ? `Filament is deducted from the spools loaded on ${name} and the order is updated.` :
         'This job has no assigned printer. Its order will be updated.'}</p>}
       {save.isError && <p role="alert">{save.error.message}</p>}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={save.isPending || (starting && !printer)}>{label}</Button>
+        <Button type="submit" disabled={save.isPending || (starting && (!printer || !preview.isSuccess))}>{label}</Button>
         <Button type="button" variant="secondary" disabled={save.isPending} onClick={close}>Cancel</Button>
       </div>
     </form>

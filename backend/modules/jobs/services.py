@@ -18,6 +18,7 @@ from core.log_redaction import redact_text
 from core.rbac import require_action
 from modules.jobs import not_before
 from modules.jobs.manual_run import adopt_at_end
+from modules.jobs.completion_materials import deduct_manual_print_end
 from modules.jobs.education_order import education_order, waiting_rows, ordered_waiting, head_refusal
 from modules.jobs.pinning import (
     clear_pins_for_deleted_printer,
