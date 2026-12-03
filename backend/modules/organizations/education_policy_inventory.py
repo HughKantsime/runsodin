@@ -109,6 +109,9 @@ POLICY_INVENTORY = (
     _entry("orders.services", "assert_job_history_deletable", "job/production acceptance", "retention guard", "caller-authorized job deletion; retains inspected business history", ("job deletion",), "test_job_terminal_foundation.py", "excluded_internal"),
     _entry("jobs.queue_creation", "_stage_prospective_queue_job", "job/model/file/upload destination", "stage caller-authorized queue entry", "internal adapter; callers retain tenant and Education authorization; bound files require exact destination", ("queue",), "test_upload_binding_and_plates.py", "excluded_internal"),
     # 2.2.0: the job queries behind the Home Assistant status payload live in integration_floor (routes_integrations reads no job table itself).
+    _entry("printers.layer_support", "GET /alert-preferences/first-layer-support (visible_support)",
+           "printer", "read layer support", "printer list audience and read scope",
+           ("notification settings",), "test_first_layer_done_alert.py", "guarded"),
     _entry("notifications.first_layer", "observe", "printer/running print", "read and claim alert",
            "monitor uses the printer and linked job recipient policy", ("notifications.alert_dispatch",),
            "test_first_layer_done_alert.py", "guarded"),
@@ -324,6 +327,7 @@ _EXPLICIT_SURFACE_PATHS = (
     "core/observed_jobs.py",
     "modules/notifications/job_events.py",
     "modules/notifications/first_layer.py",
+    "modules/printers/layer_support.py",
     "modules/notifications/error_handling.py",
     "modules/notifications/event_dispatcher.py",
     "modules/notifications/routes/webhooks.py",

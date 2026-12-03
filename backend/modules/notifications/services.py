@@ -3,7 +3,9 @@
 Thin, lazy wrappers: the logic stays in the files named in each function.
 """
 
-from modules.notifications.event_selection import allows_webhook_scope
+def allows_webhook_scope(event, org_id):
+    from modules.notifications.event_selection import allows_webhook_scope as allows
+    return allows(event, org_id)
 
 
 def read_temperature_alert_settings(db):

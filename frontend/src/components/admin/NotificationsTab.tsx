@@ -125,7 +125,7 @@ export default function NotificationsTab() {
     'job_submitted':       { label: 'Job Submitted',        desc: 'When a user submits a job for approval',          icon: FileText,       color: 'var(--brand-text-muted)' },
     'job_approved':        { label: 'Job Approved',         desc: 'When a submitted job is approved',                icon: CheckCircle,    color: 'var(--status-printing)' },
     'job_rejected':        { label: 'Job Rejected',         desc: 'When a submitted job is rejected',                icon: XOctagon,       color: 'var(--status-failed)' },
-    'first_layer_done': { label: 'First layer done', desc: 'When a print starts its second layer', icon: CheckCircle, color: 'var(--status-printing)' },
+    'first_layer_done': { label: 'First layer done', desc: 'When a print starts its second layer. MQTT republishing does not send this alert.', icon: CheckCircle, color: 'var(--status-printing)' },
     'bed_cooled':          { label: 'Bed Cooled',           desc: 'When bed temp drops below threshold after print',  icon: Thermometer,    color: 'var(--status-printing)' },
     'queue_added':         { label: 'Job Queued',           desc: 'When a job enters the print queue',               icon: ListPlus,       color: 'var(--brand-text-muted)' },
     'queue_skipped':       { label: 'Job Skipped',          desc: 'When a job is skipped (filament/printer mismatch)', icon: SkipForward,   color: 'var(--brand-text-muted)' },

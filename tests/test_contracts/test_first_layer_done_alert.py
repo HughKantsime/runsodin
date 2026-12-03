@@ -1,11 +1,12 @@
 """First-layer transitions, durable attempt claims, and explicit delivery choices."""
 import multiprocessing
+import threading
 from contextlib import closing
 from datetime import datetime, timezone
 from unittest.mock import Mock, patch
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 
 from core import ws_hub
 from core.base import AlertSeverity, AlertType
@@ -29,20 +30,19 @@ def detector(tmp_path, monkeypatch):
         db.exec_driver_sql("CREATE TABLE jobs (id INTEGER PRIMARY KEY, item_name TEXT)")
         db.exec_driver_sql("INSERT INTO jobs VALUES(81, 'Gear')")
         db.exec_driver_sql("CREATE TABLE system_config (key TEXT PRIMARY KEY, value JSON)")
+        db.exec_driver_sql("CREATE TABLE alert_preferences (id INTEGER PRIMARY KEY, user_id INTEGER, "
+                           "alert_type TEXT, in_app BOOLEAN, browser_push BOOLEAN, email BOOLEAN, threshold_value REAL)")
+        db.exec_driver_sql("INSERT INTO alert_preferences VALUES(1,1,'first_layer_done',1,0,0,NULL)")
+        db.exec_driver_sql("CREATE TABLE webhooks (id INTEGER PRIMARY KEY, alert_types TEXT, is_enabled BOOLEAN)")
         db.exec_driver_sql("INSERT INTO printers VALUES(1,'North',NULL)")
         db.exec_driver_sql("INSERT INTO print_jobs VALUES(5,1,'running',81,'odin-dispatch-fixture.gcode',NULL)")
     sent = Mock()
     monkeypatch.setattr(first_layer, "live_engine", engine)
-    monkeypatch.setattr(first_layer, "_last_layer", {})
+    monkeypatch.setattr(first_layer, "_armed", {})
     monkeypatch.setattr(first_layer, "dispatch_alert", sent)
-    monkeypatch.setattr(first_layer, "Thread", InlineThread)
+    monkeypatch.setattr(first_layer, "_interest", (0, False))
     yield engine, sent
     engine.dispose()
-
-
-class InlineThread:
-    def __init__(self, *, target, args, kwargs, daemon):
-        self.start = lambda: target(*args, **kwargs)
 
 
 @pytest.mark.parametrize("layers,fires", [
@@ -54,6 +54,7 @@ def test_layer_sequence(detector, layers, fires):
     _, sent = detector
     for layer in layers:
         first_layer.observe(1, layer)
+    drain_detector()
     if fires:
         sent.assert_called_once_with(KIND, "info", "First layer done: North",
                                      "Gear has started its second layer.", printer_id=1, job_id=81)
@@ -65,14 +66,17 @@ def test_restart_reset_and_newest_running_attempt(detector):
     engine, sent = detector
     for layer in (1, 2, 0, 2):
         first_layer.observe(1, layer)
-    first_layer._last_layer.clear()
+    drain_detector()
+    first_layer._armed.clear()
     for layer in (1, 2):
         first_layer.observe(1, layer)
+    drain_detector()
     assert sent.call_count == 1
     with engine.begin() as db:
         db.exec_driver_sql("INSERT INTO print_jobs VALUES(6,1,'running',NULL,'Wheel',NULL)")
     for layer in (1, 3):
         first_layer.observe(1, layer)
+    drain_detector()
     assert sent.call_count == 2
     assert sent.call_args.args[3] == "Wheel has started its second layer."
     assert sent.call_args.kwargs["job_id"] is None
@@ -86,16 +90,155 @@ def test_no_running_attempt(detector):
         db.exec_driver_sql("UPDATE print_jobs SET status='completed'")
     first_layer.observe(1, 1)
     first_layer.observe(1, 2)
+    drain_detector()
     sent.assert_not_called()
+
+
+def test_detector_sql_and_delivery_share_one_background_thread(detector):
+    engine, sent = detector
+    db_threads, delivery_threads = [], []
+    event.listen(engine, "before_cursor_execute", lambda *args: db_threads.append(threading.get_ident()))
+    sent.side_effect = lambda *args, **kwargs: delivery_threads.append(threading.get_ident())
+    for pid in (1, 2):
+        first_layer.observe(pid, 1)
+        first_layer.observe(pid, 3)
+    drain_detector()
+    assert len(set(db_threads)) == 1
+    assert delivery_threads == [db_threads[0]]
+    assert db_threads[0] != threading.get_ident()
+
+
+def test_no_interest_skips_attempt_reads_and_refreshes_after_sixty_seconds(detector, monkeypatch):
+    engine, sent = detector
+    clock = Mock(return_value=100)
+    monkeypatch.setattr(first_layer, "monotonic", clock)
+    with engine.begin() as db:
+        db.exec_driver_sql("UPDATE alert_preferences SET in_app=0")
+        db.exec_driver_sql("""INSERT INTO webhooks VALUES(1,'["all"]',1),(2,'["FIRST_LAYER_DONE"]',0)""")
+    statements = []
+    event.listen(engine, "before_cursor_execute", lambda c, cur, stmt, *args: statements.append(stmt))
+    first_layer.observe(1, 1)
+    first_layer.observe(1, 2)
+    drain_detector()
+    assert all("print_jobs" not in stmt and "system_config" not in stmt for stmt in statements)
+    with engine.begin() as db:
+        db.exec_driver_sql("UPDATE webhooks SET is_enabled=1 WHERE id=2")
+    statements.clear()
+    clock.return_value = 159
+    first_layer.observe(1, 3)
+    drain_detector()
+    assert not statements
+    clock.return_value = 160
+    first_layer.observe(1, 4)
+    drain_detector()
+    sent.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", ["late running row", "write failure"])
+def test_unclaimed_crossing_retries_after_ten_seconds(detector, monkeypatch, failure):
+    engine, sent = detector
+    clock = Mock(return_value=100)
+    monkeypatch.setattr(first_layer, "monotonic", clock)
+    with engine.begin() as db:
+        if failure == "late running row":
+            db.exec_driver_sql("UPDATE print_jobs SET status='pending'")
+        else:
+            db.exec_driver_sql("CREATE TRIGGER fail_claim BEFORE INSERT ON system_config "
+                               "BEGIN SELECT RAISE(ABORT,'write failure'); END")
+    first_layer.observe(1, 1)
+    first_layer.observe(1, 2)
+    drain_detector()
+    sent.assert_not_called()
+    with engine.begin() as db:
+        if failure == "late running row":
+            db.exec_driver_sql("UPDATE print_jobs SET status='running'")
+        else:
+            db.exec_driver_sql("DROP TRIGGER fail_claim")
+    clock.return_value = 109
+    first_layer.observe(1, 1)  # A repeated low sample cannot bypass a failed claim's backoff.
+    first_layer.observe(1, 3)
+    drain_detector()
+    sent.assert_not_called()
+    clock.return_value = 110
+    first_layer.observe(1, 4)
+    drain_detector()
+    sent.assert_called_once()
+
+
+def test_reset_while_worker_reads_does_not_claim_replacement_print(detector, monkeypatch):
+    engine, sent = detector
+    reading, resume = threading.Event(), threading.Event()
+    has_interest = first_layer._has_interest
+
+    def wait_for_reset():
+        reading.set()
+        assert resume.wait(10)
+        return has_interest()
+
+    monkeypatch.setattr(first_layer, "_has_interest", wait_for_reset)
+    first_layer.observe(1, 1)
+    first_layer.observe(1, 2)
+    try:
+        assert reading.wait(10)
+        with engine.begin() as db:
+            db.exec_driver_sql("INSERT INTO print_jobs VALUES(6,1,'running',NULL,'Wheel',NULL)")
+        first_layer.observe(1, 0)
+    finally:
+        resume.set()
+    drain_detector()
+    sent.assert_not_called()
+    with engine.connect() as db:
+        assert db.exec_driver_sql("SELECT count(*) FROM system_config").scalar_one() == 0
+    first_layer.observe(1, 2)
+    drain_detector()
+    sent.assert_called_once_with(KIND, "info", "First layer done: North",
+                                 "Wheel has started its second layer.", printer_id=1, job_id=None)
+
+
+def test_crossing_during_delivery_runs_for_next_attempt(detector):
+    engine, sent = detector
+    delivering, resume, second = (threading.Event() for _ in range(3))
+
+    def deliver(*args, **kwargs):
+        if kwargs["job_id"] == 81:
+            delivering.set()
+            assert resume.wait(10)
+        else:
+            second.set()
+
+    sent.side_effect = deliver
+    first_layer.observe(1, 0)
+    first_layer.observe(1, 2)
+    try:
+        assert delivering.wait(10)
+        with engine.begin() as db:
+            db.exec_driver_sql("INSERT INTO print_jobs VALUES(6,1,'running',NULL,'Wheel',NULL)")
+        first_layer.observe(1, 1)
+        first_layer.observe(1, 2)
+    finally:
+        resume.set()
+    assert second.wait(10)
+    drain_detector()
+    assert sent.call_count == 2
+
+
+def drain_detector():
+    # A crossing can enqueue its successor while the barrier is already queued.
+    while True:
+        first_layer._worker.submit(lambda: None).result(timeout=10)
+        with first_layer._lock:
+            if not first_layer._pending:
+                return
 
 
 def race_monitor(url, barrier, result):
     engine = create_engine(url)
-    with patch.object(first_layer, "live_engine", engine), patch.object(first_layer, "Thread", InlineThread), \
+    with patch.object(first_layer, "live_engine", engine), \
             patch.object(first_layer, "dispatch_alert") as sent:
         first_layer.observe(1, 1)
         barrier.wait(timeout=20)
         first_layer.observe(1, 2)
+        drain_detector()
         result.put(sent.call_count)
     engine.dispose()
 
@@ -116,14 +259,15 @@ def test_telemetry_crossing_delivers_to_subscribed_user(notif_env, monkeypatch):
     engine = notif_env.get_bind()
     monkeypatch.setattr(ws_hub, "engine", engine)
     monkeypatch.setattr(first_layer, "live_engine", engine)
-    monkeypatch.setattr(first_layer, "_last_layer", {})
-    monkeypatch.setattr(first_layer, "Thread", InlineThread)
+    monkeypatch.setattr(first_layer, "_armed", {})
+    monkeypatch.setattr(first_layer, "_interest", (0, False))
     _set_prefs(notif_env, 3, KIND, in_app=True)
     notif_env.execute(text("INSERT INTO print_jobs(printer_id, started_at, status, job_name) "
                           "VALUES(9, CURRENT_TIMESTAMP, 'running', 'Bracket')"))
     notif_env.commit()
     for layer in (0, 1, 2, 3):
         ws_hub.push_event("printer_telemetry", {"printer_id": 9, "current_layer": layer})
+    drain_detector()
     assert notif_env.execute(text("SELECT user_id, severity, title, message FROM alerts")).all() == [
         (3, "info", "First layer done: P1S-09", "Bracket has started its second layer.")
     ]
@@ -152,19 +296,28 @@ def test_support_census_and_visible_endpoint(wire_app, notif_env):
                           "VALUES(23,'Stock S1','Kobra S1','anycubic_lan',1)"))
     notif_env.execute(text("INSERT INTO printers(id,name,api_host,api_key,org_id) "
                           "VALUES(24,'Legacy MQTT','example.invalid','fixture',1)"))
+    # Raw inserts bypass the ORM defaults required by the printer list response.
+    notif_env.execute(text("UPDATE printers SET slot_count=COALESCE(slot_count, 1), is_active=COALESCE(is_active, TRUE)"))
+    notif_env.execute(text("UPDATE printers SET nickname='West bench' WHERE id=20"))
     notif_env.commit()
     client, actor = wire_app
+    from modules.printers.routes_crud import router as printer_routes
+    client.app.include_router(printer_routes)
     actor.update(role="viewer", group_id=1)
     endpoint = "/alert-preferences/first-layer-support"
     rows = client.get(endpoint).json()
     assert {r["id"] for r in rows} == {9, 10, 20, 22, 23, 24}
+    assert {r["id"] for r in rows} == {r["id"] for r in client.get("/printers").json()}
     assert {"id": 9, "name": "P1S-09", "support": "yes"} in rows
-    assert {"id": 20, "name": "West", "support": "no"} in rows
+    assert {"id": 20, "name": "West bench", "support": "no"} in rows
     assert {"id": 22, "name": "East", "support": "slicer"} in rows
     assert {"id": 23, "name": "Stock S1", "support": "slicer"} in rows
     assert {"id": 24, "name": "Legacy MQTT", "support": "yes"} in rows
     actor["group_id"] = None
     assert {r["id"] for r in client.get(endpoint).json()} == {20, 22}
+    assert {r["id"] for r in client.get("/printers").json()} == {20, 22}
+    actor["role"] = "admin"
+    assert {r["id"] for r in client.get(endpoint).json()} == {r["id"] for r in client.get("/printers").json()}
 
 
 def test_wildcard_mqtt_republish_skips_opt_in_event(monkeypatch):
@@ -242,3 +395,11 @@ def test_quiet_digest_only_sends_to_explicit_destination(notif_env, monkeypatch)
                                           datetime.now(timezone.utc), rows, from_rows=True)
     assert [call.args[0] for call in deliver.call_args_list] == ["https://explicit.example.test"]
     assert db.scalar(text("SELECT state FROM quiet_hours_deferred_deliveries")) == "sent"
+
+
+def test_reporting_scope_service_uses_lazy_selection_policy(monkeypatch):
+    from modules.notifications import event_selection, services
+    check = Mock(return_value=False)
+    monkeypatch.setattr(event_selection, "allows_webhook_scope", check)
+    assert services.allows_webhook_scope(KIND, None) is False
+    check.assert_called_once_with(KIND, None)

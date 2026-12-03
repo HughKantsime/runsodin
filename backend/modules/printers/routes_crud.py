@@ -3,7 +3,7 @@ from core.base import FilamentType, slot_filament_value
 from core.printer_maintenance import enrich_maintenance
 from modules.inventory.services import enrich_catalogue_slots
 from core.printer_live_values import enrich_live_values
-from core.printer_display_facts import enrich_printer_facts, printer_status_query
+from core.printer_display_facts import enrich_printer_facts, printer_status_query, visible_printer_list_query
 from modules.inventory.services import assign_slot
 
 from datetime import datetime, timezone
@@ -22,7 +22,7 @@ from core.display_names import name_printers, human_name
 from core.db import get_db
 from core.dependencies import get_current_user, log_audit
 from core.rbac import (
-    AGENT_READ_SCOPE, AGENT_WRITE_SCOPE, _get_org_filter, check_org_access, get_org_scope, require_org_write,
+    AGENT_READ_SCOPE, AGENT_WRITE_SCOPE, check_org_access, get_org_scope, require_org_write,
     require_action, require_any_scope, require_role, should_filter_org,
 )
 import core.crypto as crypto
@@ -60,15 +60,9 @@ def list_printers(
     db: Session = Depends(get_db),
 ):
     """List all printers, optionally filtered by tag and org."""
-    query = printer_status_query(db)
+    query = visible_printer_list_query(db, current_user, org_id)
     if active_only:
         query = query.filter(Printer.is_active.is_(True))
-
-    effective_org = _get_org_filter(current_user, org_id) if org_id is not None else get_org_scope(current_user)
-    if should_filter_org(current_user, effective_org):
-        query = query.filter(
-            (Printer.org_id == effective_org) | (Printer.org_id == None) | (Printer.shared == True)
-        )
 
     printers = query.order_by(Printer.display_order, Printer.id).all()
     if tag:

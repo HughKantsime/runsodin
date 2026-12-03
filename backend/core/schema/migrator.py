@@ -536,13 +536,20 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
     )
     if prior and prior != (checksum, dialect) and not superseded_055:
         raise MigrationError(f"Migration history mismatch: {migration_id}")
-    offline_superseded = (migration_id == 'python:067-printer-offline-alert' and dialect == 'postgresql'
-                          and 'first_layer_done' in module.shape(connection))
+    offline_successor = None
+    if migration_id == 'python:067-printer-offline-alert' and dialect == 'postgresql':
+        offline_successor = importlib.import_module('core.schema.migrations.080_first_layer_done_alert')
+        if prior and _recorded(connection, offline_successor.MIGRATION_ID):
+            # 080 owns the live enum and validates it later in this bootstrap.
+            return False
     context_token = _ACTIVE_PYTHON_MIGRATION.set(migration_id)
 
     def validate():
-        if offline_superseded:
-            importlib.import_module('core.schema.migrations.080_first_layer_done_alert').validate(connection)
+        if offline_successor:
+            # 080 only appends a label. Reflect once to validate either exact state,
+            # including restores where the enum advanced before the ledger.
+            if module.shape(connection) not in (module.CURRENT, offline_successor.CURRENT):
+                raise MigrationError('Alert enum labels differ')
         elif migration_id == 'python:012-dispatch-receipts':
             source = source_path.parents[2] / 'dispatch_receipt_schema.py'
             if _checksum(source) != module.SCHEMA_SOURCE_SHA256:
@@ -597,7 +604,9 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
             # as the schema objects checked by validate() before adopting 047.
             from core.schema.audit_after_offline import validate_audit_backfill
             validate_audit_backfill(module, connection)
-        elif offline_superseded or (migration_id == 'python:024-audit-actor' and inspect(connection).has_table('audit_chain_state')):
+        elif offline_successor and module.shape(connection) == offline_successor.CURRENT:
+            pass  # Adopt the pre-applied enum after validation below.
+        elif migration_id == 'python:024-audit-actor' and inspect(connection).has_table('audit_chain_state'):
             validate()
         elif migration_id == 'python:012-dispatch-receipts' and inspect(connection).has_table('dispatch_attempt_receipts'):
             validate()

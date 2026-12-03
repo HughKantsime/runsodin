@@ -61,3 +61,27 @@ def test_ledger_restart_and_previous_migration_adoption(native_engine):
         for mid in (migration.MIGRATION_ID, migration.offline.MIGRATION_ID):
             conn.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id=:id"), {"id": mid})
     assert bootstrap_database(native_engine)["applied"] == [migration.offline.MIGRATION_ID, migration.MIGRATION_ID]
+
+
+@pytest.mark.parametrize("missing_shape", [(), None])
+def test_recorded_offline_migration_defers_enum_validation_to_successor(monkeypatch, missing_shape):
+    from core.schema import migrator
+    db = Mock(dialect=SimpleNamespace(name="postgresql"))
+    monkeypatch.setattr(migrator, "ensure_ledger", Mock())
+    monkeypatch.setattr(migrator, "_checksum", lambda path: "recorded")
+    monkeypatch.setattr(migrator, "_recorded", lambda *args: ("recorded", "postgresql"))
+    shape = Mock(return_value=migration.CURRENT)
+    monkeypatch.setattr(migration.offline, "shape", shape)
+    assert migrator.apply_python_migration(db, migration.offline.__name__) is False
+    shape.assert_not_called()
+    assert migrator.apply_python_migration(db, migration.__name__) is False
+    shape.assert_called_once_with(db)
+    shape.return_value = missing_shape
+    with pytest.raises(MigrationError):
+        migrator.apply_python_migration(db, migration.__name__)
+
+    # A restore with only 067 ledgered still needs its schema checked.
+    monkeypatch.setattr(migrator, "_recorded", lambda conn, mid:
+                        ("recorded", "postgresql") if mid == migration.offline.MIGRATION_ID else None)
+    with pytest.raises(MigrationError):
+        migrator.apply_python_migration(db, migration.offline.__name__)

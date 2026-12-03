@@ -71,6 +71,7 @@ it('shows the printer error defaults and saves all three channel choices', async
 it('leaves first-layer alerts off and lists the visible printers by layer support', async () => {
   render(<NotificationsTab />)
   expect(await screen.findByText('Works on: North, South.')).toBeVisible()
+  expect(screen.getByText(/MQTT republishing does not send this alert/)).toBeVisible()
   expect(screen.getByText('Needs layer information from the slicer: East.')).toBeVisible()
   expect(screen.getByText('Not available (the printer does not report layers): West.')).toBeVisible()
   for (const channel of ['In-app', 'Push', 'Email']) {
