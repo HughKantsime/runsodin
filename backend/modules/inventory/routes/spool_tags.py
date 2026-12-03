@@ -165,9 +165,16 @@ def link_spool_tag(
     db: Session = Depends(get_db),
 ):
     """Link a hardware tag UID to a spool."""
-    spool = db.query(Spool).filter(Spool.id == spool_id).with_for_update().first()
+    spool_query = db.query(Spool).filter(Spool.id == spool_id)
+    owner = spool_query.with_entities(Spool.org_id).first()
+    if owner is None:
+        raise HTTPException(status_code=404, detail="Spool not found")
+    require_org_write(current_user, owner.org_id, "spool")
+
+    spool = spool_query.with_for_update().populate_existing().first()
     if not spool:
         raise HTTPException(status_code=404, detail="Spool not found")
+    # Ownership may have changed while this request waited for the row.
     require_org_write(current_user, spool.org_id, "spool")
 
     if has_bambu_rfid_conflict(db, body.uid):
@@ -177,9 +184,10 @@ def link_spool_tag(
     if existing_holder is not None:
         raise HTTPException(status_code=409, detail=tag_in_use_detail(body.uid, existing_holder, current_user))
 
-    existing_count = db.query(SpoolTag).filter(SpoolTag.spool_id == spool.id).count()
-    if existing_count >= MAX_TAGS_PER_SPOOL:
-        raise HTTPException(status_code=409, detail=f"A spool can have at most {MAX_TAGS_PER_SPOOL} linked tags.")
+    spool_tags = db.query(SpoolTag).filter(SpoolTag.spool_id == spool.id)
+    cap_detail = f"A spool can have at most {MAX_TAGS_PER_SPOOL} linked tags."
+    if spool_tags.count() >= MAX_TAGS_PER_SPOOL:
+        raise HTTPException(status_code=409, detail=cap_detail)
 
     tag = SpoolTag(
         uid=body.uid,
@@ -199,6 +207,11 @@ def link_spool_tag(
         if db.query(Spool.id).filter_by(id=spool_id).first() is None:
             raise HTTPException(status_code=404, detail="Spool not found") from None
         raise HTTPException(status_code=409, detail=f"Tag {body.uid} is already linked to another spool.") from None
+
+    # SQLite serializes writers at the INSERT, so recheck while holding its write lock.
+    if spool_tags.count() > MAX_TAGS_PER_SPOOL:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=cap_detail)
 
     log_audit(db, "spool.tag_linked", "spool", spool.id, {"uid": body.uid, "label": body.label})
     db.commit()

@@ -313,6 +313,21 @@ def test_ten_tag_cap_conflicts_and_bambu_rfid_refusal(tag_env):
     assert "#10" not in other_org.json()["detail"]
 
 
+def test_cross_org_link_returns_404_before_locking(tag_env):
+    statements = []
+
+    @event.listens_for(tag_env["engine"], "before_execute")
+    def capture_statement(conn, clauseelement, multiparams, params, execution_options):
+        # Capture before SQLite's dialect strips FOR UPDATE.
+        statements.append(str(clauseelement))
+
+    response = tag_env["client"].post("/api/spools/10/tags", headers=tag_env["session"]("op2", "operator"),
+                                      json={"uid": "11223344"})
+    assert response.status_code == 404
+    assert any("FROM spools" in statement for statement in statements)
+    assert all("FOR UPDATE" not in statement for statement in statements)
+
+
 def test_lookup_list_filter_org_isolation_archive_cascade_and_org_change(tag_env):
     client = tag_env["client"]
     op1 = tag_env["session"]("op1", "operator")
@@ -564,6 +579,25 @@ def racing_links(native_engine):
             except HTTPException as exc:
                 return exc.status_code
     return attempt
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)
+def test_sqlite_concurrent_links_respect_ten_tag_cap(native_engine, racing_links):
+    with native_engine.begin() as c:
+        c.execute(text("INSERT INTO spool_tags(uid,spool_id) VALUES (:uid,1)"),
+                  [{"uid": f"{i:08X}"} for i in range(9)])
+
+    ready = Barrier(2, timeout=10)
+
+    def wait_after_first_count(db):
+        event.listen(db, "before_flush", lambda *args: ready.wait(), once=True)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [pool.submit(racing_links, 1, uid, wait_after_first_count) for uid in ("AABBCC01", "AABBCC02")]
+        statuses = sorted(result.result() for result in results)
+    with native_engine.connect() as c:
+        count = c.scalar(text("SELECT COUNT(*) FROM spool_tags WHERE spool_id=1"))
+    assert (statuses, count) == ([201, 409], 10)
 
 
 @pytest.mark.postgresql

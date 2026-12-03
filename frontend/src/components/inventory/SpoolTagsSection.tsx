@@ -28,6 +28,7 @@ export default function SpoolTagsSection({
   const [error, setError] = useState('')
   const [scanningPhone, setScanningPhone] = useState(false)
   const nfcAbortRef = useRef<AbortController | null>(null)
+  const cancelReaderRefresh = useRef<(() => void) | null>(null)
   const nfcAvailable = isWebNfcAvailable()
 
   useEffect(() => () => {
@@ -35,6 +36,7 @@ export default function SpoolTagsSection({
   }, [])
 
   const handleLink = async () => {
+    cancelReaderRefresh.current?.()
     const trimmed = uid.trim()
     if (!trimmed) {
       setError('Enter or scan a tag UID.')
@@ -197,7 +199,7 @@ export default function SpoolTagsSection({
             <p className="text-xs text-[var(--brand-text-muted)]">Hold the tag against the back of this phone.</p>
           )}
 
-          <LastScanPicker key={orgId} orgId={orgId} disabled={busy}
+          <LastScanPicker key={orgId} orgId={orgId} disabled={busy} cancelRefreshRef={cancelReaderRefresh}
             onUse={scanned => { setUid(scanned); setError('') }} />
         </div>
       )}

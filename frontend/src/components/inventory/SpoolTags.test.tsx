@@ -1,5 +1,5 @@
 import React from 'react'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EditSpoolModal } from './SpoolEditModals'
@@ -212,6 +212,51 @@ describe('Web NFC reader lifetime', () => {
 })
 
 describe('FindByTagModal', () => {
+  async function beginReaderRefresh() {
+    const scan = { reader_id: 'bench', uid: '11223344', scanned_at: '2026-12-03T00:00:00Z', matched_spool_id: null }
+    const other = { ...scan, reader_id: 'shelf', uid: '44332211' }
+    let finishRefresh!: () => void
+    vi.mocked(spoolTagsApi.lastScan).mockResolvedValueOnce({ ...scan, readers: [scan, other] })
+      .mockImplementationOnce(() => new Promise(resolve => { finishRefresh = () => resolve(scan) }))
+    mount(<FindByTagModal isOpen onClose={() => {}} spoolsList={[sampleSpool]} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Use the last scan from a reader' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Use last scan' }))
+    expect(spoolTagsApi.lastScan).toHaveBeenCalledTimes(2)
+    return finishRefresh
+  }
+
+  it('keeps the manual lookup result when a pending reader refresh finishes', async () => {
+    vi.mocked(spoolsApi.lookupByTag).mockRejectedValue(Object.assign(new Error('Spool not found'), { status: 404 }))
+    const finishRefresh = await beginReaderRefresh()
+    fireEvent.change(screen.getByLabelText('Tag UID'), { target: { value: 'CAFEBABE' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Find spool' }))
+    await screen.findByText('CAFEBABE')
+    await act(async () => finishRefresh())
+    expect(spoolsApi.lookupByTag).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('CAFEBABE')).toBeVisible()
+    expect(screen.getByLabelText('Tag UID')).toHaveValue('CAFEBABE')
+  })
+
+  it('keeps a newer reader selection when the previous reader responds', async () => {
+    const finishRefresh = await beginReaderRefresh()
+    fireEvent.change(screen.getByRole('combobox', { name: 'Reader' }), { target: { value: 'shelf' } })
+    await act(async () => finishRefresh())
+    expect(screen.getByRole('combobox', { name: 'Reader' })).toHaveValue('shelf')
+    expect(spoolsApi.lookupByTag).not.toHaveBeenCalled()
+  })
+
+  it('ignores a pending refresh after the picker closes and reopens', async () => {
+    const finishRefresh = await beginReaderRefresh()
+    const toggle = screen.getByRole('button', { name: 'Use the last scan from a reader' })
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggle)
+    await screen.findByText('No reader scans in the last 60 seconds.')
+    await act(async () => finishRefresh())
+    expect(screen.getByText('No reader scans in the last 60 seconds.')).toBeVisible()
+    expect(spoolsApi.lookupByTag).not.toHaveBeenCalled()
+  })
+
   it('finds the fresh scan and opens the editor only on request', async () => {
     const onOpenSpool = vi.fn()
     vi.mocked(spoolTagsApi.lastScan).mockResolvedValue({

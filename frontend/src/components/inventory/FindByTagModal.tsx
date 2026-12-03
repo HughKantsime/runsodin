@@ -40,6 +40,7 @@ export default function FindByTagModal({
 
   const [scanningPhone, setScanningPhone] = useState(false)
   const nfcAbortRef = useRef<AbortController | null>(null)
+  const cancelReaderRefresh = useRef<(() => void) | null>(null)
 
   const editableSpools = spoolsList.filter(s => s.org_write_allowed !== false && s.status !== 'archived')
 
@@ -54,6 +55,7 @@ export default function FindByTagModal({
   }, [isOpen, canEdit, orgId])
 
   const lookupUid = async (rawUid: string) => {
+    cancelReaderRefresh.current?.()
     const trimmed = rawUid.trim()
     if (!trimmed) {
       setError('Enter or scan a tag UID.')
@@ -182,7 +184,7 @@ export default function FindByTagModal({
         </div>
 
         {canEdit && (
-          <LastScanPicker key={orgId} orgId={orgId} disabled={busy} onUse={scanned => {
+          <LastScanPicker key={orgId} orgId={orgId} disabled={busy} cancelRefreshRef={cancelReaderRefresh} onUse={scanned => {
             setUid(scanned)
             void lookupUid(scanned)
           }} />
