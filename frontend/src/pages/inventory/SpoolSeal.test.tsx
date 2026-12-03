@@ -104,3 +104,11 @@ it('offers the same sealed match on the spool card and in its details', async ()
     method: 'POST', body: JSON.stringify({ sealed_spool_id: 42 }),
   }))
 })
+
+it('a viewer sees no spool selection controls or batch print action', async () => {
+  await showInventory('viewer', false, false)
+  expect(screen.queryByRole('checkbox', { name: 'Select Test PETG' })).toBeNull()
+  expect(screen.queryByRole('checkbox', { name: 'Select all' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Print labels' })).toBeNull()
+  expect(screen.queryByRole('link', { name: 'Label designer' })).toBeNull()
+})

@@ -92,6 +92,7 @@ POLICY_INVENTORY = (
     _entry("printers.routes_camera_snapshot", "camera_snapshot/camera_mjpeg/_mjpeg_check", "printer/camera", "read", "viewer with read:printers; active enabled camera and organization/shared fence; MJPEG rechecks active user, role and camera every 30 seconds", ("camera fallback",), "test_camera_mjpeg.py", "guarded"),
     _entry("printers.routes_timelapse_status", "get_timelapse_status/build_timelapse_status", "printer/timelapse/job", "read capture status", "viewer with read:printers; organization/shared fence and live controlled-part membership as the camera stream route; reads only job status and timelapse counters", ("printer camera view",), "test_timelapse_capture_status.py", "guarded"),
     _entry("printers.mjpeg_relay", "open_mjpeg/claim_stream", "printer/camera", "relay", "internal transport; caller supplies admission and periodic authority checks", ("camera fallback", "OBS overlay"), "test_camera_mjpeg.py", "excluded_internal"),
+    _entry("inventory.routes.label_designs", "designs/preview/render", "spool/label design", "read/mutate/print", "own organization or shared designs; only administrators change shared designs; every selected spool requires read access", ("printable spool labels",), "test_label_designs.py", "guarded"),
     _entry("inventory.routes.rfid_onboarding", "rfid_onboarding/merge_rfid_roll/reference_reason", "spool/printer/slot/usage/alert/print snapshot", "read checklist/merge unused RFID roll", "scoped viewer reads; operator with spools.edit and write:spools merges writable same-org stock under assignment locks; any usage, alert or print reference vetoes merge", ("RFID onboarding checklist", "spool assignments"), "test_spool_rfid_identity.py", "guarded"),
     _entry("jobs.ams_mapping", "lock_mapping_edit/checked_changes/detail_view", "job/file/printer/submission", "read or edit AMS mapping", "scoped job caller; generic-job mutation guard, accessible source and printer, serialized pre-dispatch edits", ("jobs.routes.jobs_crud",), "test_schedule_ams_mapping.py", "guarded"),
     _entry("printers.dispatch_background", "stage/claimed/progress/drain", "job/printer/dispatch claim", "stage and observe dispatch", "caller-authorized worker; normal dispatch admission and Education gates retained", ("printers.dispatch",), "test_dispatch_capability_background.py", "guarded"),
@@ -249,7 +250,6 @@ POLICY_INVENTORY = (
     _entry("organizations.education_ams_payload_authority", "capture_payload_graph/lock_and_recheck_payload_graph", "submission/job/model/file/upload operation", "approve-payload", "current reviewer and exact committed upload graph", ("AMS approval",), "test_education_ams_payload_authority.py", "guarded"),
 )
 
-
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 _SENSITIVE_SQL = re.compile(
     r"(?:FROM|JOIN|UPDATE|INTO|DELETE\s+FROM)\s+"
@@ -258,6 +258,7 @@ _SENSITIVE_SQL = re.compile(
     re.IGNORECASE,
 )
 _EXPLICIT_SURFACE_PATHS = (
+    "modules/inventory/routes/label_designs.py",
     "modules/printers/routes_print_objects.py",
     "core/filament_evidence_backfill.py",
     "core/schema/migrations/068_maintenance_intervals.py",

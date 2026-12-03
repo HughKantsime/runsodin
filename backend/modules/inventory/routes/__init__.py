@@ -12,6 +12,8 @@ from .spoolman import router as spoolman_router
 from .browse import router as browse_router
 
 router = APIRouter()
+from .label_designs import router as labels_router
+router.include_router(labels_router)
 router.include_router(browse_router)
 # spool_ops first: static paths (/spools/export, /spools/labels/batch, etc.)
 # must register before parameterized /spools/{spool_id} in spools_router

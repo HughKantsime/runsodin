@@ -57,7 +57,7 @@ function apiError(err: ApiErrorBody, fallback: string, status?: number): ApiErro
   return error
 }
 
-export async function fetchAPI<T = unknown>(endpoint: string, options: RequestInit & { quiet?: boolean; showUnauthorized?: boolean | string; onResponse?: (response: Response) => void } = {}, responseFormat: 'json' | 'csv' = 'json'): Promise<T> {
+export async function fetchAPI<T = unknown>(endpoint: string, options: RequestInit & { quiet?: boolean; showUnauthorized?: boolean | string; onResponse?: (response: Response) => void } = {}, responseFormat: 'json' | 'csv' | 'blob' = 'json'): Promise<T> {
   const { quiet = false, showUnauthorized = false, onResponse, ...requestOptions } = options
   const headers = new Headers(options.headers)
   if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
@@ -115,6 +115,7 @@ export async function fetchAPI<T = unknown>(endpoint: string, options: RequestIn
     return csv as T
   }
   onResponse?.(response)
+  if (responseFormat === 'blob') return await response.blob() as T
   return response.json()
 }
 

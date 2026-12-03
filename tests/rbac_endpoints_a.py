@@ -162,6 +162,12 @@ ENDPOINTS = [
     # =========================================================================
     # 11. Spools
     # =========================================================================
+    ("GET", "/api/spools/labels/designs", _api_read(), None, "List label designs"),
+    ("POST", "/api/spools/labels/designs", _op_write(), {}, "Create a label design"),
+    ("PUT", "/api/spools/labels/designs/{design_id}", _op_write(), {}, "Update a label design"),
+    ("DELETE", "/api/spools/labels/designs/{design_id}", _op_write(), None, "Delete a label design"),
+    ("POST", "/api/spools/labels/preview?spool_id=1", _op_write(), {}, "Preview a label"),
+    ("GET", "/api/spools/labels/render?design_id=small&spool_ids=1", _api_read(), None, "Print spool labels"),
     ("GET", "/api/custom-fields?entity=spool&for_new=true", _api_read(), None, "Definitions for a new spool"),
     ("PUT", "/api/custom-fields/order", {**_admin_only(), "admin": 204},
      {"entity": "filament", "org_id": None, "ids": []}, "Reorder one scope of custom fields"),

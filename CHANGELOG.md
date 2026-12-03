@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Design spool labels with text, QR codes and color swatches, then print individual labels or full sheets at their actual size.
 - Search and group spools, move rolls between storage locations, and export filtered spool or filament lists as CSV or JSON. Inventory views refresh when another operator makes a change.
 - Scan an OpenPrintTag with a reader or compatible phone, review its filament details, and create a linked spool (Experimental).
 - You can link hardware tag UIDs to spools, look up spools by tag or phone Web NFC, and let tag readers report scans using a dedicated `write:tag_scan` API token scope.
