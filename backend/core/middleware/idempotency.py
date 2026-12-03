@@ -55,6 +55,8 @@ from typing import Any, Callable, Optional
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from core.print_upload_limits import DEFAULT_REQUEST_BODY_BYTES
+
 # FastAPI types are only needed inside the middleware coroutine at
 # runtime. Importing them at module level would force FastAPI to be a
 # test-suite dependency for every helper that only touches the DB or
@@ -82,7 +84,7 @@ _MAX_BODY_BYTES = 256 * 1024
 # in the tens of KB). Operators who want idempotency on a large
 # binary endpoint should use ETag/If-Match or application-level
 # dedup instead.
-_MAX_REQUEST_BODY_BYTES = 1024 * 1024
+_MAX_REQUEST_BODY_BYTES = DEFAULT_REQUEST_BODY_BYTES
 
 # Completed-row TTL. Replays within this window; pruner cleans up.
 _TTL_HOURS = 24

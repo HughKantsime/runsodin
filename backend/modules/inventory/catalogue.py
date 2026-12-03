@@ -4,9 +4,9 @@ import re
 
 from sqlalchemy import text
 from core.material_identity import canonical_reported_material
+from core.print_upload_limits import MAX_BAMBU_CATALOGUE_BYTES as MAX_BYTES
 from modules.inventory.models import FilamentLibrary
 
-MAX_BYTES = 1024 * 1024
 MAX_ENTRIES = 2000
 # Hand-written from the profile material facts in the approved specification.
 TYPE_GROUPS = {
