@@ -12,7 +12,7 @@ from core.rbac import require_action, require_org_write, require_role
 from core.webhook_utils import DeviceDestinationBlocked
 from modules.printers import moonraker_discovery
 from modules.printers.adapters.moonraker import MoonrakerPrinter
-from modules.printers.camera_urls import sanitize_camera_url
+from modules.printers.camera_urls import encode_validated_camera_url, sanitize_camera_url
 from modules.printers.models import Printer
 from modules.printers.moonraker_webcam import WebcamResult, moonraker_endpoint
 from modules.printers.route_utils import sync_go2rtc_config
@@ -49,7 +49,9 @@ def discover_moonraker_printers(
 
 
 @router.post("/printers/{printer_id}/camera/rediscover", tags=["Printers"])
+@limiter.limit("10/minute")
 def rediscover_camera(
+    request: Request,
     printer_id: int,
     current_user: dict = Depends(require_action("printers.edit", scope="write:printers")),
     db: Session = Depends(get_db),
@@ -71,7 +73,7 @@ def rediscover_camera(
         updated = db.query(Printer).filter_by(
             id=printer_id, api_type="moonraker", api_host=printer.api_host, org_id=printer.org_id,
             camera_url=printer.camera_url,
-        ).update({Printer.camera_url: crypto.encrypt(result.stream)}, synchronize_session=False)
+        ).update({Printer.camera_url: encode_validated_camera_url(result.stream, encrypt_all=True)}, synchronize_session=False)
         if not updated:
             raise HTTPException(409, "The printer changed during the search. Try again.")
     log_audit(db, "printer.camera_rediscovered", "printer", printer_id, {"reason": result.reason or "found"})

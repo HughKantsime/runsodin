@@ -1,5 +1,11 @@
 """Moonraker list to camera storage, with owned DNS, HTTP and SQLite fixtures."""
+import io
 import json
+import time
+from types import SimpleNamespace
+
+import anyio
+import httpcore
 from contextlib import contextmanager
 
 import pytest
@@ -44,25 +50,59 @@ def test_choice(service):
 
 @pytest.fixture
 def transport(monkeypatch):
-    state = {"webcams": [{"stream_url": "/webcam/?action=stream"}], "answers": [], "calls": [], "closed": []}
-    def get(printer, path):
-        assert path == "/server/webcams/list"
-        return None if state["webcams"] is None else {"result": {"webcams": state["webcams"]}}
+    state = {"webcams": [{"stream_url": "/webcam/?action=stream"}], "answers": [], "calls": [],
+             "closed": [], "connections": [], "sni": []}
 
     @contextmanager
-    def open_camera(request, *, timeout):
-        assert timeout == 3 and request.get_method() == "GET" and not request.header_items()
-        state["calls"].append(request.full_url)
+    def open_list(request, *, timeout):
+        from urllib.parse import urlsplit
+        parsed = urlsplit(request.full_url)
+        assert parsed.path == "/server/webcams/list"
+        if "list_authority" in state:
+            assert parsed.netloc == state["list_authority"]
+        if "expected_key" in state:
+            assert request.get_header("X-api-key") == state["expected_key"]
+        if state["webcams"] is None:
+            raise OSError
+        peer = state.get("peer", parsed.hostname)
+        response = io.BytesIO(json.dumps({"result": {"webcams": state["webcams"]}}).encode())
+        if peer:
+            response.fp = SimpleNamespace(raw=SimpleNamespace(_sock=SimpleNamespace(getpeername=lambda: (peer, 7125))))
+        yield response
+
+    async def connect(backend, host, port, **kwargs):
+        state["connections"].append((host, port))
         answer = state["answers"].pop(0)
+        scheme = "http"
+        class Stream(httpcore.AsyncMockStream):
+            async def write(self, buffer, timeout=None):
+                if buffer:
+                    first, authority, *_ = buffer.decode().split("\r\n")
+                    assert first.startswith("GET ") and authority.lower().startswith("host: ")
+                    assert "x-api-key" not in buffer.decode().lower()
+                    state["calls"].append(scheme + "://" + authority[6:] + first.split()[1])
+            async def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+                nonlocal scheme
+                scheme = "https"
+                state["sni"].append(server_hostname)
+                return self
+            async def read(self, max_bytes, timeout=None):
+                if isinstance(answer, Exception):
+                    raise answer
+                if answer == "slow":
+                    await anyio.sleep(0.4)
+                return await super().read(max_bytes, timeout)
+            async def aclose(self):
+                if not isinstance(answer, Exception):
+                    state["closed"].append(host)
+                await super().aclose()
+        if answer == "slow":
+            return Stream([b"HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nX-Slow: ", *([b"x"] * 8), b"\r\n\r\n"])
         if isinstance(answer, Exception):
-            raise answer
-        from types import SimpleNamespace
-        try:
-            yield SimpleNamespace(status=answer[0], headers={"Content-Type": answer[1]})
-        finally:
-            state["closed"].append(request.full_url)
-    monkeypatch.setattr(moonraker.MoonrakerPrinter, "_get", get)
-    monkeypatch.setattr(moonraker, "urlopen", open_camera)
+            return Stream([])
+        return Stream([f"HTTP/1.1 {answer[0]} Camera\r\nContent-Type: {answer[1]}\r\n\r\n".encode()])
+    monkeypatch.setattr(moonraker, "urlopen", open_list)
+    monkeypatch.setattr(httpcore.AnyIOBackend, "connect_tcp", connect)
     return state
 
 
@@ -117,7 +157,10 @@ def route(cert_app, review_db, monkeypatch):
     review_db.execute(text("UPDATE printers SET camera_url=:old,camera_enabled=0,api_host='klipper.test:7125' WHERE id=302"),
                       {"old": crypto.encrypt("http://192.0.2.21/typed")})
     review_db.commit()
-    return cert_app, syncs
+    from core.rate_limit import limiter
+    limiter.reset()
+    yield cert_app, syncs
+    limiter.reset()
 
 
 @pytest.mark.parametrize("cams, reason", [
@@ -133,6 +176,7 @@ def route(cert_app, review_db, monkeypatch):
 def test_route_result(route, review_db, transport, resolver, monkeypatch, cams, reason):
     client, syncs = route
     resolver["klipper.test"] = ["192.0.2.20", "192.0.2.21"]
+    transport["peer"] = "192.0.2.21"
     monkeypatch.setenv("ODIN_HOST_IP", "192.0.2.21")
     transport["webcams"] = cams
     transport["answers"] = [TimeoutError(), (200, "text/html")] if reason == "no_answer" else [OK]
@@ -167,19 +211,22 @@ def test_route_permissions(route, review_db, transport):
     assert not syncs and not transport["calls"]
 
 
-def test_dns_alias_probes_and_stores_only_the_shared_address(discovery_store, transport, resolver):
+def test_dns_alias_probes_answering_address_and_stores_listed_name(discovery_store, transport, resolver):
     from modules.printers.monitors.moonraker_monitor import MoonrakerMonitor
     db, _ = discovery_store
     with db.get_bind().begin() as conn:
         conn.execute(text("UPDATE printers SET api_host='klipper.test' WHERE id=199"))
     resolver["klipper.test"] = ["192.0.2.19", "192.0.2.20"]
     resolver["camera.test"] = ["192.0.2.21", "192.0.2.20"]
-    transport["webcams"] = [{"stream_url": "http://camera.test:8080/video?q=1"}]
+    transport["peer"] = "192.0.2.20"
+    transport["webcams"] = [{"stream_url": "https://camera.test:8080/video?q=1"}]
     transport["answers"] = [OK]
     monitor = MoonrakerMonitor(199, "Test", "klipper.test")
     monitor.printer._discover_webcam()
     monitor._discover_and_save_camera()
-    expected = "http://192.0.2.20:8080/video?q=1"
+    expected = "https://camera.test:8080/video?q=1"
+    assert transport["connections"] == [("192.0.2.20", 8080)]
+    assert transport["sni"] == ["camera.test"]
     assert transport["calls"] == [expected]
     stored = db.execute(text("SELECT camera_url FROM printers WHERE id=199")).scalar_one()
     assert crypto.decrypt(stored) == expected
@@ -213,3 +260,88 @@ def test_reconnect_retries_without_a_stale_stream(transport):
     assert printer._discover_webcam().reason == "no_answer"
     assert printer.get_webcam_urls() == {"stream_url": "", "snapshot_url": "http://192.0.2.7/still"}
     assert printer._discover_webcam().stream == "http://192.0.2.7/video"
+
+
+@pytest.mark.parametrize("listed", ["//localhost:8080/x", "//LOCALHOST:8080/x",
+                                   "http://localhost.:8080/x", "//[::1]:8080/x"])
+def test_loopback_authority_uses_the_printer(listed):
+    assert webcam_candidates(listed, "printer.test", 7125) == ["http://printer.test:8080/x"]
+
+
+@pytest.mark.parametrize("authority, expected", [(" h:legacy ", ("h", 80)), ("h:0", ("h", 0)),
+                                                ("h: 7125", ("h", 7125))])
+def test_legacy_monitor_endpoint(authority, expected):
+    from modules.printers.monitors.moonraker_monitor import _endpoint
+    assert _endpoint(authority) == expected
+
+
+@pytest.mark.parametrize("key", [None, "legacy-fixture"])
+def test_keyless_and_legacy_printers_return_a_reason(route, review_db, transport, key):
+    client, _ = route
+    review_db.execute(text("UPDATE printers SET api_key=:key WHERE id=302"), {"key": key})
+    review_db.commit()
+    transport.update(webcams=[], expected_key=key)
+    response = client.post("/printers/302/camera/rediscover", headers=client.roles["operator"])
+    assert response.status_code == 200
+    assert response.json()["reason"] == "no_webcam_listed"
+
+
+def test_rediscover_rate_limit(route, transport):
+    from slowapi import _rate_limit_exceeded_handler
+    from slowapi.errors import RateLimitExceeded
+    from core.rate_limit import limiter
+    client, _ = route
+    client.app.state.limiter = limiter
+    client.app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+    limiter.reset()
+    transport["webcams"] = []
+    try:
+        statuses = [client.post("/printers/302/camera/rediscover", headers=client.roles["operator"]).status_code
+                    for _ in range(11)]
+        assert statuses == [200] * 10 + [429]
+    finally:
+        limiter.reset()
+
+
+def test_discovery_stores_the_validated_scheme(discovery_store):
+    from modules.notifications.printer_health import discover_camera
+    db, _ = discovery_store
+    discover_camera(199, "HTTP://192.168.50.20/video")
+    stored = db.execute(text("SELECT camera_url FROM printers WHERE id=199")).scalar_one()
+    assert crypto.is_encrypted(stored)
+    assert crypto.decrypt(stored) == "http://192.168.50.20/video"
+
+
+@pytest.mark.parametrize("peer,listed", [("192.0.2.19", "192.0.2.20"), (None, "klipper.test")])
+def test_only_the_printer_that_answered_can_be_probed(transport, resolver, peer, listed):
+    resolver["klipper.test"] = ["192.0.2.19", "192.0.2.20"]
+    transport.update(peer=peer, webcams=[{"stream_url": f"http://{listed}/webcam"}], answers=[OK])
+    result = moonraker.MoonrakerPrinter("klipper.test").discover_webcam()
+    assert result.reason == "not_same_host" and not result.stream
+    assert transport["connections"] == []
+
+
+def test_slow_headers_close_at_total_deadline(transport):
+    transport.update(webcams=[{"stream_url": "http://192.0.2.7/slow"}], answers=["slow"])
+    start = time.monotonic()
+    result = moonraker.MoonrakerPrinter("192.0.2.7").discover_webcam()
+    assert result.reason == "no_answer" and not result.stream
+    assert 2.9 <= time.monotonic() - start < 3.6
+    assert transport["closed"] == ["192.0.2.7"]
+
+
+def test_same_name_dials_only_the_list_peer(transport, resolver):
+    resolver["klipper.test"] = ["192.0.2.19", "192.0.2.20"]
+    transport.update(peer="192.0.2.20", webcams=[{"stream_url": "http://klipper.test/video"}], answers=[OK])
+    result = moonraker.MoonrakerPrinter("klipper.test").discover_webcam()
+    assert result.stream == "http://klipper.test/video"
+    assert transport["connections"] == [("192.0.2.20", 80)]
+
+
+def test_rediscover_uses_legacy_monitor_endpoint(route, review_db, transport):
+    client, _ = route
+    review_db.execute(text("UPDATE printers SET api_host='192.0.2.7:legacy' WHERE id=302"))
+    review_db.commit()
+    transport.update(webcams=[], list_authority="192.0.2.7")
+    response = client.post("/printers/302/camera/rediscover", headers=client.roles["operator"])
+    assert response.status_code == 200 and response.json()["reason"] == "no_webcam_listed"

@@ -32,19 +32,20 @@ import json
 import os
 import time
 import logging
+
 from typing import Optional, Dict, Any, List, Literal
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from enum import Enum
-from http.client import HTTPException as HTTPTransportError
 from urllib.request import Request
-# Every Moonraker request is a device request: policy-validated, pinned,
-# no redirects, no environment proxies.
+# Moonraker API transport validates and pins device requests, without redirects or proxies.
 from core.webhook_utils import device_urlopen as urlopen
 from urllib.error import URLError, HTTPError
 from urllib.parse import urlencode
 
+import anyio
+import httpcore
 from fastapi import HTTPException
 from core.webhook_utils import DeviceDestinationBlocked, DeviceHostUnresolved
 from modules.printers.camera_relay import _allowed_content_type
@@ -59,6 +60,40 @@ log = logging.getLogger("moonraker_adapter")
 # still let the command return pending at its wall-clock deadline.
 STATUS_POLL_INTERVAL = 3  # seconds between status queries
 _control_reads = ThreadPoolExecutor(max_workers=8, thread_name_prefix="moonraker-confirm")
+
+
+class _WebcamBackend(httpcore.AnyIOBackend):
+    """Keep the listed HTTP authority and TLS name while dialing the Moonraker peer."""
+
+    def __init__(self, answering_ip):
+        self.answering_ip = answering_ip
+
+    async def connect_tcp(self, host, port, **kwargs):
+        return await super().connect_tcp(self.answering_ip, port, **kwargs)
+
+
+async def _probe_webcam(url, authority, answering_ip):
+    from core.itar import enforce_request_destination
+
+    def validate():
+        cleaned = validated_discovery_url(url, authority, answering_ip=answering_ip)
+        if cleaned.startswith(("http://", "https://")):
+            # urllib also requires non-ASCII request targets to be percent-encoded.
+            cleaned.encode("ascii")
+            enforce_request_destination(cleaned)
+        return cleaned
+
+    with anyio.fail_after(3):
+        # DNS can block. A late policy result cannot start a connection after cancellation.
+        cleaned = await anyio.to_thread.run_sync(validate, abandon_on_cancel=True)
+        if cleaned.startswith(("rtsp://", "rtsps://")):
+            return cleaned
+        async with httpcore.AsyncConnectionPool(network_backend=_WebcamBackend(answering_ip)) as pool:
+            async with pool.stream("GET", cleaned) as response:
+                content_type = next((v.decode("latin-1") for k, v in response.headers if k.lower() == b"content-type"), "")
+                if response.status == 200 and _allowed_content_type(content_type):
+                    return cleaned
+    return None
 
 
 @dataclass(frozen=True)
@@ -581,10 +616,10 @@ class MoonrakerPrinter:
 
     def discover_webcam(self):
         """Read the webcam list and prove the HTTP stream before offering it."""
-        from core.itar import ItarOutboundBlocked, enforce_request_destination
+        from core.itar import ItarOutboundBlocked
 
         try:
-            data = self._get("/server/webcams/list")
+            data, answering_ip = self._get("/server/webcams/list", include_peer=True)
             cams = data["result"]["webcams"]
             if not isinstance(cams, list):
                 raise ValueError
@@ -597,6 +632,8 @@ class MoonrakerPrinter:
         cam = choose_webcam(cams)
         if cam is None:
             return WebcamResult(reason="no_mjpeg_webcam" if cams else "no_webcam_listed")
+        if not answering_ip:
+            return WebcamResult(reason="not_same_host")
         listed = cam.get("stream_url")
         try:
             candidates = webcam_candidates(listed, self.host, self.port)
@@ -612,23 +649,18 @@ class MoonrakerPrinter:
         reason = "no_answer"
         for index, url in enumerate(candidates):
             try:
-                url = validated_discovery_url(url, self.authority, allow_alias=True)
-                if url.lower().startswith(("http://", "https://")):
-                    enforce_request_destination(url)
-                    with urlopen(Request(url), timeout=3) as response:
-                        if response.status != 200 or not _allowed_content_type(response.headers.get("Content-Type")):
-                            continue
+                url = anyio.run(_probe_webcam, url, self.authority, answering_ip)
+                if not url:
+                    continue
                 snapshot = snapshots[min(index, len(snapshots) - 1)] if snapshots else ""
-                return WebcamResult(url, snapshot, legacy if legacy != url else None)
+                return WebcamResult(url, snapshot, legacy if legacy != url else None, answering_ip=answering_ip)
             except DifferentCameraHost:
                 return WebcamResult(reason="not_same_host")
             except DeviceHostUnresolved:
                 continue
             except (ItarOutboundBlocked, DeviceDestinationBlocked, HTTPException, ValueError):
                 reason = "blocked_by_policy"
-            except HTTPError as exc:
-                exc.close()
-            except (OSError, HTTPTransportError):
+            except (OSError, httpcore.NetworkError, httpcore.ProtocolError, httpcore.TimeoutException):
                 continue
         return WebcamResult(snapshot=snapshots[0] if snapshots else "", reason=reason)
 
@@ -665,10 +697,10 @@ class MoonrakerPrinter:
     
     # ==================== HTTP Helpers ====================
     
-    def _get(self, path: str, timeout: int = 5) -> Optional[Dict]:
+    def _get(self, path: str, timeout: int = 5, *, include_peer=False):
         from core.itar import ItarOutboundBlocked
         try:
-            return self._read_json(path, timeout)
+            return self._read_json(path, timeout, include_peer=include_peer)
         except (DeviceDestinationBlocked, ItarOutboundBlocked):
             # Discovery distinguishes a policy refusal from an offline printer.
             if path == "/server/webcams/list":
@@ -680,7 +712,7 @@ class MoonrakerPrinter:
         log.warning("Moonraker request failed")
         return None
 
-    def _read_json(self, path, timeout):
+    def _read_json(self, path, timeout, *, include_peer=False):
         from core.itar import enforce_request_destination
         url = self.base_url + path
         enforce_request_destination(url)
@@ -688,10 +720,17 @@ class MoonrakerPrinter:
         if self.api_key:
             req.add_header("X-Api-Key", self.api_key)
         with urlopen(req, timeout=timeout) as resp:
+            if include_peer:
+                # urllib closes the response file after the final body byte.
+                try:
+                    peer = resp.fp.raw._sock.getpeername()[0]
+                except (AttributeError, OSError):
+                    peer = None
             payload = resp.read(2 * 1024 * 1024 + 1)
             if len(payload) > 2 * 1024 * 1024:
                 raise ValueError("Moonraker response exceeds 2 MiB")
-            return json.loads(payload.decode())
+            data = json.loads(payload.decode())
+            return (data, peer) if include_peer else data
 
     def _post(self, path: str, data: Dict = None, timeout: int = 10) -> Optional[Dict]:
         """POST request to Moonraker API."""

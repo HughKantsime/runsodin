@@ -108,7 +108,7 @@ def mark_offline(printer_id: int):
         log.error(f"Failed to mark printer {printer_id} offline: {e}")
 
 
-def discover_camera(printer_id: int, rtsp_url: str, *, replaces: str | None = None):
+def discover_camera(printer_id: int, rtsp_url: str, *, replaces: str | None = None, answering_ip=None, list_authority=None):
     """Register an approved local discovery source, then use existing config sync.
 
     Bambu reports are presence signals only. Other protocols may discover an
@@ -119,7 +119,7 @@ def discover_camera(printer_id: int, rtsp_url: str, *, replaces: str | None = No
     """
     try:
         from core import crypto
-        from modules.printers.services import validated_discovery_url, sync_discovered_cameras
+        from modules.printers.services import discovered_camera_for_storage, sync_discovered_cameras
 
         with get_db() as conn:
             cur = conn.cursor()
@@ -138,8 +138,8 @@ def discover_camera(printer_id: int, rtsp_url: str, *, replaces: str | None = No
                     return
                 if protocol not in {"moonraker", "prusalink", "octoprint", "elegoo", "anycubic_lan", "ultimaker", "elegoo_cc2"}:
                     return
-                rtsp_url = validated_discovery_url(rtsp_url, configured_host, allow_alias=protocol == "moonraker")
-                encrypted = crypto.encrypt(rtsp_url)
+                encrypted = discovered_camera_for_storage(rtsp_url, configured_host, list_authority=list_authority,
+                                                          answering_ip=answering_ip if protocol == "moonraker" else None)
                 cur.execute(
                     "UPDATE printers SET camera_url = ? WHERE id = ? "
                     "AND api_type = ? AND api_host = ? "

@@ -1,5 +1,4 @@
 """Owned camera discovery/registration assertions, no hardware or playable-video claim."""
-from contextlib import nullcontext
 from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
@@ -9,16 +8,14 @@ from tests.test_contracts.test_printer_offline_behavior import offline_store, re
 
 def webcam_response(monkeypatch):
     """The owned camera responds to a GET without opening a printer connection."""
-    from modules.printers.adapters import moonraker
-    def open_stream(request, *, timeout):
-        assert request.get_method() == "GET" and timeout == 3 and not request.header_items()
-        return nullcontext(SimpleNamespace(status=200, headers={"Content-Type": "multipart/x-mixed-replace"}))
-    monkeypatch.setattr(moonraker, "urlopen", open_stream)
+    import httpcore
+    async def connect(backend, host, port, **kwargs):
+        return httpcore.AsyncMockStream([b"HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace\r\n\r\n"])
+    monkeypatch.setattr(httpcore.AnyIOBackend, "connect_tcp", connect)
 
 
 @pytest.fixture
 def captured_config(offline_store, monkeypatch):
-    webcam_response(monkeypatch)
     from core import db_utils
     from modules.printers import route_utils
     monkeypatch.setenv('ENCRYPTION_KEY', Fernet.generate_key().decode())
@@ -28,6 +25,19 @@ def captured_config(offline_store, monkeypatch):
     monkeypatch.setattr(db_utils,'engine',offline_store.get_bind())
     monkeypatch.setattr(route_utils,'_go2rtc_restart_with_lock',lambda value:configs.append(value))
     return configs
+
+
+def test_config_fixture_preserves_camera_transport(monkeypatch, request):
+    import httpcore
+    from modules.printers.adapters import moonraker
+
+    # Each transport test owns its fakes, including the tests that simulate failure.
+    list_transport, camera_transport = object(), object()
+    monkeypatch.setattr(moonraker, "urlopen", list_transport)
+    monkeypatch.setattr(httpcore.AnyIOBackend, "connect_tcp", camera_transport)
+    request.getfixturevalue("captured_config")
+    assert moonraker.urlopen is list_transport
+    assert httpcore.AnyIOBackend.connect_tcp is camera_transport
 
 
 @pytest.mark.parametrize('model',['X1C','H2D'])
@@ -54,9 +64,10 @@ def test_moonraker_camera_list_resolves_relative_stream_and_snapshot(monkeypatch
     webcam_response(monkeypatch)
     from modules.printers.adapters.moonraker import MoonrakerPrinter
     printer=MoonrakerPrinter('192.0.2.10', port);calls=[]
-    def get(path):
+    def get(path, *, include_peer):
+        assert include_peer
         calls.append(path)
-        return {'result':{'webcams':[{'stream_url':'/webcam/?action=stream','snapshot_url':'/webcam/?action=snapshot'}]}}
+        return {'result':{'webcams':[{'stream_url':'/webcam/?action=stream','snapshot_url':'/webcam/?action=snapshot'}]}}, printer.host
     monkeypatch.setattr(printer,'_get',get)
     printer._discover_webcam()
     assert calls==['/server/webcams/list']

@@ -1,5 +1,4 @@
 """Camera URL validation, derivation, and credential masking."""
-import ipaddress
 import logging
 import re
 from urllib.parse import quote as urlquote, urlsplit
@@ -90,7 +89,7 @@ class DifferentCameraHost(ValueError):
     pass
 
 
-def validated_discovery_url(url, configured_host, *, allow_alias):
+def validated_discovery_url(url, configured_host, *, answering_ip=None):
     """Return a safe stream URL for both discovery and subsequent relay connections."""
     from core.webhook_utils import device_destination_ips, split_device_host
     from modules.printers.route_utils import _validate_camera_url
@@ -103,33 +102,25 @@ def validated_discovery_url(url, configured_host, *, allow_alias):
         raise ValueError("Invalid camera address")
     host, _ = split_device_host(configured_host)
     same_name = parsed.hostname.rstrip(".").lower() == host.rstrip(".").lower()
-    if not same_name and not allow_alias:
+    if not same_name and not answering_ip:
         raise DifferentCameraHost
-    _validate_camera_url(url, allow_http=True)
-    if same_name:
-        return url
-    port = parsed.port or _DEFAULT_PORTS[parsed.scheme]
-    configured_ips = set(device_destination_ips(configured_host))
-    listed_ips = device_destination_ips(parsed.hostname, port)
-    shared_ip = next((ip for ip in listed_ips if ip in configured_ips), None)
-    if not shared_ip:
-        raise DifferentCameraHost
-    try:
-        ipaddress.ip_address(parsed.hostname)
-    except ValueError:
-        # The relay resolves its stored source independently on every connection.
-        # A second DNS name could later point elsewhere. Probe and save the same
-        # shared literal so both connections are confined to the printer.
-        authority = f"[{shared_ip}]" if ":" in shared_ip else shared_ip
-        if parsed.port is not None:
-            authority += f":{parsed.port}"
-        return parsed._replace(netloc=authority).geturl()
-    return url
+    cleaned = _validate_camera_url(url, allow_http=True)
+    if answering_ip:
+        port = parsed.port or _DEFAULT_PORTS[parsed.scheme]
+        # The list peer may be on an allowed API port but a blocked camera port.
+        device_destination_ips(answering_ip, port)
+        if not same_name and answering_ip not in device_destination_ips(parsed.hostname, port):
+            raise DifferentCameraHost
+    return cleaned
 
 
 def camera_url_for_storage(url: str, api_type: str | None) -> str:
     url = _validate_camera_url(url, allow_http=not matches_protocol_target(api_type, "bambu"))
-    if url.startswith(("http://", "https://")) or camera_url_has_credentials(url):
+    return encode_validated_camera_url(url)
+
+
+def encode_validated_camera_url(url: str, *, encrypt_all=False) -> str:
+    if encrypt_all or url.startswith(("http://", "https://")) or camera_url_has_credentials(url):
         return crypto.encrypt(url)
     return url
 

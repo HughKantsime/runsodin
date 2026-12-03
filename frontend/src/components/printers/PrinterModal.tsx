@@ -358,10 +358,12 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
     e.preventDefault()
     setSubmitError(null)
     const cameraUrl = formData.camera_url || ''
-    const unchangedMaskedCamera = cameraUrl.includes('***@') && cameraUrl === (foundCamera ?? printer?.camera_url)
-    const unchangedAutoCamera = printer?.camera_source === 'auto' && !cameraUrl
-    const unchangedEmptyCamera = printer && !(foundCamera ?? printer.camera_url) && !cameraUrl
-    if (cameraUrl.includes('***@') && !unchangedMaskedCamera) {
+    const savedCamera = foundCamera ?? (printer?.camera_source === 'auto' ? '' : printer?.camera_url || '')
+    const cameraChanged = cameraUrl !== savedCamera
+    const maskedCamera = cameraUrl.includes('***@')
+      || /[?&](?:user|username|usr|login|password|pass|passwd|pwd|token|auth|key|secret|api_key|apikey|access_code|sig)=\*\*\*(?:[&#]|$)/i.test(cameraUrl.trim())
+      || /^rtsps?:\/\/[^/?#]+:(?:7441|7447)\/\*\*\*(?:[?#]|$)/i.test(cameraUrl.trim())
+    if (cameraChanged && maskedCamera) {
       setSubmitError('Enter a complete replacement camera URL or clear the field.')
       return
     }
@@ -381,7 +383,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
       const value = bed[axis] === '' ? null : Number(bed[axis])
       if (value !== (printer?.[axis] ?? null)) submitData[axis] = value
     }
-    if (cameraUrl !== foundCamera && !unchangedMaskedCamera && !unchangedAutoCamera && !unchangedEmptyCamera) submitData.camera_url = cameraUrl || null
+    if (cameraChanged) submitData.camera_url = cameraUrl || null
     // Saved separately through PUT/DELETE /printers/{id}/plug by the caller.
     const plug = plugConfigToSave(formData, plugBaseline)
     if (plug !== undefined) submitData.plug = plug
