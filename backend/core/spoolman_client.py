@@ -16,9 +16,17 @@ from __future__ import annotations
 import ipaddress
 from urllib.parse import urlsplit
 
+SPOOLMAN_PAGE_SIZE = 500
+SPOOLMAN_MAX_ROWS = 20_000
+MAX_SPOOLMAN_ID = 2_147_483_647
+
 
 class SpoolmanURLRefused(ValueError):
     """The configured Spoolman URL is not an allowed destination."""
+
+
+class SpoolmanRowLimitError(ValueError):
+    """Spoolman returned more records than ODIN's import limit."""
 
 
 def check_spoolman_url_shape(url: str) -> str:
@@ -156,12 +164,72 @@ def filament_summary(filament: dict) -> dict:
     }
 
 
-def fetch_spools(timeout: float = 10) -> list[dict]:
-    """GET /api/v1/spool from the configured Spoolman, projected to spool_summary."""
-    response = spoolman_request("GET", "/api/v1/spool", timeout=timeout)
-    response.raise_for_status()
-    data = response.json()
-    return [spool_summary(s) for s in data if isinstance(s, dict)] if isinstance(data, list) else []
+def _fetch_paged(
+    path: str,
+    *,
+    url: str | None = None,
+    timeout: float = 10,
+    page_size: int = SPOOLMAN_PAGE_SIZE,
+    max_rows: int = SPOOLMAN_MAX_ROWS,
+) -> list[dict]:
+    """Read all pages from a Spoolman list endpoint up to max_rows (never silently truncates)."""
+    rows: list[dict] = []
+    offset = 0
+    previous_first = None
+    while True:
+        response = spoolman_request(
+            "GET",
+            path,
+            url=url,
+            timeout=timeout,
+            params={"limit": page_size, "offset": offset, "sort": "id:asc"},
+        )
+        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, list):
+            raise ValueError("Expected a list from Spoolman")
+        if not data:
+            break
+        if offset + len(data) > max_rows:
+            raise SpoolmanRowLimitError(
+                f"Spoolman returned more than {max_rows:,} records. Narrow the inventory in Spoolman before importing."
+            )
+        # Sorted by id, a later page can never start with the row the previous page started with,
+        # whatever its length: that is an upstream ignoring offset.
+        if offset and data[0] == previous_first:
+            raise ValueError("Spoolman repeated a page")
+        previous_first = data[0]
+        rows.extend(item for item in data if isinstance(item, dict))
+        if len(data) < page_size:
+            break
+        offset += len(data)
+    return rows
+
+
+def fetch_spools(
+    timeout: float = 10,
+    *,
+    url: str | None = None,
+    project=spool_summary,
+    page_size: int = SPOOLMAN_PAGE_SIZE,
+    max_rows: int = SPOOLMAN_MAX_ROWS,
+) -> list[dict]:
+    """GET all pages of /api/v1/spool from the configured Spoolman, projected."""
+    rows = _fetch_paged("/api/v1/spool", url=url, timeout=timeout, page_size=page_size, max_rows=max_rows)
+    return [project(row) for row in rows]
+
+
+def fetch_filaments(
+    timeout: float = 10,
+    *,
+    url: str | None = None,
+    project=filament_summary,
+    page_size: int = SPOOLMAN_PAGE_SIZE,
+    max_rows: int = SPOOLMAN_MAX_ROWS,
+) -> list[dict]:
+    """GET all pages of /api/v1/filament from the configured Spoolman, projected."""
+    rows = _fetch_paged("/api/v1/filament", url=url, timeout=timeout, page_size=page_size, max_rows=max_rows)
+    return [project(row) for row in rows]
 
 
 def spoolman_healthy(timeout: float = 5) -> bool:

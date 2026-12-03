@@ -19,6 +19,7 @@ All notable changes to O.D.I.N. are documented here.
 - ODIN alerts you when a printer stops reporting. Administrators can set how long it waits.
 - Filament library entries can now store density, diameter, net and empty-spool weights, printing and drying temperatures, drying time, article number, finish, pattern, translucent/glow flags, and multi-colour layouts; new spools and received rolls inherit the filament's net and empty-spool weights when not entered.
 - Spool usage can now be recorded by filament length when the filament has density and diameter set, and spools display remaining and used filament length alongside weight.
+- You can now preview and import spools and filaments from a linked Spoolman server into ODIN without overwriting existing records, and recording usage on a spool with an unknown remaining weight now asks you to weigh it first.
 
 ### Changed
 

@@ -7,57 +7,128 @@ helper from here — go through services.py.
 """
 
 import logging
-from typing import List
+from typing import Annotated, List, Optional
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from core.spoolman_settings import get_spoolman_url
 from core.db import get_db
-from core.config import settings
-from core.rbac import require_role, require_action
+from core.rbac import require_action, require_role
+from core.spoolman_client import MAX_SPOOLMAN_ID, SPOOLMAN_MAX_ROWS
+from core.spoolman_settings import get_spoolman_url
+from modules.inventory.spoolman_projection import project_spool
+from modules.inventory.spoolman_import import build_import_preview, confirm_spoolman_import
 from modules.printers.schemas import SpoolmanSpool, SpoolmanSyncResult
 
 log = logging.getLogger("odin.api")
 router = APIRouter(prefix="/spoolman", tags=["Spoolman"])
 
 
-@router.post("/sync", response_model=SpoolmanSyncResult, tags=["Spoolman"])
-async def sync_spoolman(current_user: dict = Depends(require_action("spools.edit", scope="write:spools")), db: Session = Depends(get_db)):
-    """Sync filament data from Spoolman."""
-    if not get_spoolman_url(db):
-        raise HTTPException(status_code=400, detail="Spoolman URL not configured")
-    spools = await _fetch_spools()
-    # For now, just return what we found - actual slot matching would need user mapping
-    return SpoolmanSyncResult(
-        success=True,
-        spools_found=len(spools),
-        slots_updated=0,
-        message=f"Found {len(spools)} spools in Spoolman. Use the UI to assign spools to printer slots.",
+class SpoolmanImportPreviewRequest(BaseModel):
+    include_archived: bool = False
+
+
+class SpoolmanImportConfirmRequest(BaseModel):
+    snapshot: str = Field(min_length=1, max_length=128)
+    spool_ids: Optional[list[Annotated[int, Field(strict=True, ge=1, le=MAX_SPOOLMAN_ID)]]] = Field(
+        default=None, max_length=SPOOLMAN_MAX_ROWS
     )
+    include_archived: bool = False
 
 
-async def _fetch_spools() -> list:
-    """Validated, pinned GET of Spoolman's spools (core.spoolman_client), projected."""
-    from fastapi.concurrency import run_in_threadpool
-    from core.spoolman_client import SpoolmanURLRefused, fetch_spools
+def _fetch_spools(*, url: str, detailed: bool = False) -> list:
+    """Read and project every page using the pinned Spoolman client."""
+    from core.spoolman_client import SpoolmanRowLimitError, SpoolmanURLRefused, fetch_spools, spool_summary
     try:
-        return await run_in_threadpool(fetch_spools, 10)
-    except SpoolmanURLRefused as refused:
+        return fetch_spools(10, url=url, project=project_spool if detailed else spool_summary)
+    except (SpoolmanURLRefused, SpoolmanRowLimitError) as refused:
         raise HTTPException(status_code=400, detail=str(refused)) from None
     except Exception as e:
         log.error("Spoolman connection failed: %s", type(e).__name__)
         raise HTTPException(status_code=502, detail="Failed to connect to Spoolman. Check Spoolman URL in settings.") from None
 
 
+async def _fetch_filaments(*, url: str | None = None) -> list:
+    """Validated, pinned, paged GET of Spoolman's filaments (core.spoolman_client), projected."""
+    from core.spoolman_client import SpoolmanRowLimitError, SpoolmanURLRefused, fetch_filaments
+    try:
+        return await run_in_threadpool(lambda: fetch_filaments(10, url=url))
+    except (SpoolmanURLRefused, SpoolmanRowLimitError) as refused:
+        raise HTTPException(status_code=400, detail=str(refused)) from None
+    except Exception as e:
+        log.error("Spoolman connection failed: %s", type(e).__name__)
+        raise HTTPException(status_code=502, detail="Failed to connect to Spoolman. Check Spoolman URL in settings.") from None
+
+
+@router.post("/sync", response_model=SpoolmanSyncResult, tags=["Spoolman"])
+async def sync_spoolman(
+    current_user: dict = Depends(require_action("spools.edit", scope="write:spools")),
+    db: Session = Depends(get_db),
+):
+    """Count spools in Spoolman and point the operator to Import from Spoolman."""
+    spoolman_url = get_spoolman_url(db)
+    if not spoolman_url:
+        raise HTTPException(status_code=400, detail="Spoolman URL not configured")
+    spools = await run_in_threadpool(_fetch_spools, url=spoolman_url)
+    return SpoolmanSyncResult(
+        success=True,
+        spools_found=len(spools),
+        slots_updated=0,
+        message=f"Found {len(spools)} spools in Spoolman. Use Import from Spoolman on the Spools page to bring them into ODIN.",
+    )
+
+
+@router.post("/import/preview", tags=["Spoolman"])
+def preview_spoolman_import(
+    body: Optional[SpoolmanImportPreviewRequest] = None,
+    current_user: dict = Depends(require_action("spools.edit", scope="write:spools")),
+    db: Session = Depends(get_db),
+):
+    """Fetch spools from Spoolman and classify them for import without writing anything."""
+    spoolman_url = get_spoolman_url(db)
+    if not spoolman_url:
+        raise HTTPException(status_code=400, detail="Spoolman URL not configured")
+    include_archived = body.include_archived if body is not None else False
+    db.rollback()  # Release the config read's connection while fetching upstream pages.
+    projected = _fetch_spools(url=spoolman_url, detailed=True)
+    return build_import_preview(db, current_user, projected, include_archived=include_archived)
+
+
+@router.post("/import", tags=["Spoolman"])
+def import_from_spoolman(
+    body: SpoolmanImportConfirmRequest,
+    current_user: dict = Depends(require_action("spools.edit", scope="write:spools")),
+    db: Session = Depends(get_db),
+):
+    """Confirm a Spoolman import against its preview snapshot."""
+    spoolman_url = get_spoolman_url(db)
+    if not spoolman_url:
+        raise HTTPException(status_code=400, detail="Spoolman URL not configured")
+    db.rollback()
+    projected = _fetch_spools(url=spoolman_url, detailed=True)
+    return confirm_spoolman_import(
+        db,
+        current_user,
+        projected,
+        snapshot=body.snapshot,
+        spool_ids=body.spool_ids,
+        include_archived=body.include_archived,
+    )
+
+
 @router.get("/spools", response_model=List[SpoolmanSpool], tags=["Spoolman"])
-async def list_spoolman_spools(current_user: dict = Depends(require_role("viewer", scope="read:spools")), db: Session = Depends(get_db)):
+async def list_spoolman_spools(
+    current_user: dict = Depends(require_role("viewer", scope="read:spools")),
+    db: Session = Depends(get_db),
+):
     """List available spools from Spoolman."""
-    if not get_spoolman_url(db):
+    spoolman_url = get_spoolman_url(db)
+    if not spoolman_url:
         raise HTTPException(status_code=400, detail="Spoolman URL not configured")
     spools = []
-    for s in await _fetch_spools():
+    for s in await run_in_threadpool(_fetch_spools, url=spoolman_url):
         filament = s["filament"]
         spools.append(SpoolmanSpool(
             id=s.get("id"),
@@ -71,19 +142,12 @@ async def list_spoolman_spools(current_user: dict = Depends(require_role("viewer
 
 
 @router.get("/filaments", tags=["Spoolman"])
-async def get_spoolman_filaments(current_user: dict = Depends(require_role("viewer", scope="read:spools")), db: Session = Depends(get_db)):
+async def get_spoolman_filaments(
+    current_user: dict = Depends(require_role("viewer", scope="read:spools")),
+    db: Session = Depends(get_db),
+):
     """Fetch all filament types from Spoolman (only the fields ODIN uses)."""
-    from fastapi.concurrency import run_in_threadpool
-    from core.spoolman_client import SpoolmanURLRefused, filament_summary, spoolman_request
-    if not get_spoolman_url(db):
+    spoolman_url = get_spoolman_url(db)
+    if not spoolman_url:
         raise HTTPException(status_code=400, detail="Spoolman URL not configured")
-    try:
-        response = await run_in_threadpool(lambda: spoolman_request("GET", "/api/v1/filament", timeout=10))
-        response.raise_for_status()
-        data = response.json()
-    except SpoolmanURLRefused as refused:
-        raise HTTPException(status_code=400, detail=str(refused)) from None
-    except Exception as e:
-        log.error("Spoolman connection failed: %s", type(e).__name__)
-        raise HTTPException(status_code=502, detail="Failed to connect to Spoolman. Check Spoolman URL in settings.") from None
-    return [filament_summary(f) for f in data if isinstance(f, dict)] if isinstance(data, list) else []
+    return await _fetch_filaments(url=spoolman_url)

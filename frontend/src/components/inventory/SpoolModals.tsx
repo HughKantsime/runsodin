@@ -230,8 +230,9 @@ export function LoadSpoolModal({ spool, printers, onClose, onLoad }: { spool: an
   )
 }
 
-export function UseSpoolModal({ spool, onClose, onUse }: { spool: any; onClose: () => void; onUse: (data: any) => void }) {
+export function UseSpoolModal({ spool, onClose, onUse, error }: { spool: any; onClose: () => void; onUse: (data: any) => void; error?: string | null }) {
   const hasLengthSpecs = spool.can_use_by_length
+  const unknownWeight = spool.remaining_weight_g == null
   const [mode, setMode] = useState<'weight' | 'length'>('weight')
   const [form, setForm] = useState({
     weight_used_g: '',
@@ -241,6 +242,7 @@ export function UseSpoolModal({ spool, onClose, onUse }: { spool: any; onClose: 
 
   const handleSubmit = (e) => {
     e.preventDefault()
+    if (unknownWeight) return
     if (mode === 'length' && hasLengthSpecs) {
       const lengthMm = Number((parseFloat(form.length_m) * 1000).toPrecision(12))
       onUse({
@@ -257,6 +259,10 @@ export function UseSpoolModal({ spool, onClose, onUse }: { spool: any; onClose: 
     })
   }
 
+  const noticeMessage = unknownWeight
+    ? 'This spool has no known remaining weight. Weigh it first.'
+    : (error || null)
+
   return (
     <Modal isOpen={true} onClose={onClose} title="Record Usage" size="md">
       <div className="mb-4 p-3 bg-[var(--brand-input-bg)] rounded-md">
@@ -272,9 +278,20 @@ export function UseSpoolModal({ spool, onClose, onUse }: { spool: any; onClose: 
           </span>
         </div>
         <div className="text-sm text-[var(--brand-text-muted)]">
-          Current: {spool.remaining_weight_g?.toFixed(0)}g{spool.remaining_length_mm != null ? ` · ${(spool.remaining_length_mm / 1000).toFixed(1)} m` : ''} remaining
+          {unknownWeight
+            ? 'Current: Not measured yet'
+            : `Current: ${spool.remaining_weight_g?.toFixed(0)}g${spool.remaining_length_mm != null ? ` · ${(spool.remaining_length_mm / 1000).toFixed(1)} m` : ''} remaining`}
         </div>
       </div>
+
+      {noticeMessage && (
+        <p
+          role="alert"
+          className="mb-4 p-3 rounded-md bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] text-sm text-[var(--brand-text-primary)]"
+        >
+          {noticeMessage}
+        </p>
+      )}
 
       <form onSubmit={handleSubmit} className="space-y-4 min-w-0">
         <fieldset className="space-y-1.5">
@@ -363,7 +380,8 @@ export function UseSpoolModal({ spool, onClose, onUse }: { spool: any; onClose: 
           </button>
           <button
             type="submit"
-            className="flex-1 px-4 py-2 bg-[var(--brand-primary)] hover:opacity-90 rounded-md text-white"
+            disabled={unknownWeight}
+            className="flex-1 px-4 py-2 bg-[var(--brand-primary)] hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed rounded-md text-white"
           >
             Record Usage
           </button>

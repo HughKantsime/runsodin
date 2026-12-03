@@ -3,12 +3,12 @@ import { useState, useCallback, useEffect, useRef } from 'react'
 import { useNewItemShortcut } from '../../hooks/useNewItemShortcut'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus, Package, Beaker, AlertTriangle } from 'lucide-react'
+import { Plus, Package, Beaker, AlertTriangle, Download } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { runBulkUpdate } from '../../utils/bulkUpdate'
 import { canDo } from '../../permissions'
 import { useOrg } from '../../contexts/OrgContext'
-import { bulkOps, spools as spoolsApi, filaments as filamentApi, printers as printersApi } from '../../api'
+import { bulkOps, config as configApi, spools as spoolsApi, filaments as filamentApi, printers as printersApi } from '../../api'
 import { PageHeader, StatCard, SearchInput, TabBar, Button, EmptyState, Modal } from '../../components/ui'
 import ConfirmModal from '../../components/shared/ConfirmModal'
 import FilamentLibraryView from '../../components/inventory/FilamentLibraryView'
@@ -21,6 +21,7 @@ import RfidOnboarding from '../../components/inventory/RfidOnboarding'
 import StockReliability from '../../components/inventory/StockReliability'
 import InventoryConflicts from '../../components/inventory/InventoryConflicts'
 import SpoolmanLinkConflicts from '../../components/inventory/SpoolmanLinkConflicts'
+import SpoolmanImportModal from '../../components/inventory/SpoolmanImportModal'
 
 export default function Spools() {
   const org = useOrg()
@@ -28,6 +29,7 @@ export default function Spools() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [view, setView] = useState('spools') // 'spools' | 'library'
   const [showCreateModal, setShowCreateModal] = useState(false)
+  const [showSpoolmanImport, setShowSpoolmanImport] = useState(false)
   const { data: createPrincipal } = useQuery<PurchasePrincipal | null>({ queryKey: ['auth', 'me'], enabled: false })
   const createOwner = purchaseAudience(createPrincipal)
   const createInstance = useRef(0)
@@ -96,6 +98,13 @@ export default function Spools() {
     queryKey: ['printers'],
     queryFn: () => printersApi.list()
   })
+
+  const { data: appConfig } = useQuery({
+    queryKey: ['config'],
+    queryFn: () => configApi.get(),
+    enabled: canDo('spools.edit'),
+  })
+  const canImportSpoolman = canDo('spools.edit') && Boolean(appConfig?.spoolman_url)
 
   const createMutation = useMutation({
     mutationFn: ({ data }: { data: any; audience: string; instance: number }) => spoolsApi.create(data),
@@ -240,6 +249,11 @@ export default function Spools() {
           active={view}
           onChange={setView}
         />
+        {view === 'spools' && canImportSpoolman && (
+          <Button variant="secondary" icon={Download} onClick={() => setShowSpoolmanImport(true)}>
+            Import from Spoolman
+          </Button>
+        )}
         {view === 'spools' && canDo('spools.edit') && (
           <Button icon={Plus} onClick={openCreate}>
             Add Spool
@@ -370,7 +384,7 @@ export default function Spools() {
               onToggleSelect={toggleSpoolSelect}
               onLoad={setLoadingSpool}
               onUnload={handleUnload}
-              onUse={setUsingSpool}
+              onUse={(spool) => { useMutation2.reset(); setUsingSpool(spool) }}
               onSetSealed={sealMutation.mutate}
               onArchive={handleArchive}
               onEdit={setEditingSpool}
@@ -402,10 +416,21 @@ export default function Spools() {
         />
       )}
 
+      {showSpoolmanImport && (
+        <SpoolmanImportModal
+          onClose={() => setShowSpoolmanImport(false)}
+          onImported={() => {
+            queryClient.invalidateQueries({ queryKey: ['spools'] })
+            queryClient.invalidateQueries({ queryKey: ['filaments'] })
+          }}
+        />
+      )}
+
       {usingSpool && (
         <UseSpoolModal
           spool={usingSpool}
-          onClose={() => setUsingSpool(null)}
+          error={useMutation2.error?.message || null}
+          onClose={() => { useMutation2.reset(); setUsingSpool(null) }}
           onUse={useMutation2.mutate}
         />
       )}

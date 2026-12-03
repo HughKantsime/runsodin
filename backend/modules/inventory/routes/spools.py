@@ -32,9 +32,12 @@ from core.rbac import (
 from core.responses import build_next_actions, next_action
 from core.base import SpoolStatus
 from modules.inventory.filament_record import resolve_spool_use, resolve_spool_weights, spool_length_fields
-from modules.inventory.stock import break_seal, low_stock_rows, read_spool_seal, spool_color_hex, spools_with_seals
+from modules.inventory.stock import low_stock_rows, read_spool_seal, spool_color_hex, spools_with_seals
 from modules.inventory.models import Spool
-from modules.inventory.services import OTHER_ORG_SPOOL, spoolman_link_conflicts, visible_spoolman_link_conflicts  # noqa: F401
+from modules.inventory.spool_insert import _insert_spool_record  # noqa: F401
+from modules.inventory.services import (  # noqa: F401
+    OTHER_ORG_SPOOL, spoolman_link_conflicts, visible_spoolman_link_conflicts,
+)
 from modules.printers.models import FilamentSlot, Printer
 from core.interfaces.filament_ownership import ensure_local_filament_management
 from ._helpers import (
@@ -145,6 +148,10 @@ def _serialize_spoolman_link(db: Session, spoolman_spool_id) -> None:
     connection = db.connection()
     dialect = connection.dialect.name
     if dialect == "postgresql":
+        # Key zero is the import gate. Ordinary links share it before locking their ID.
+        if spoolman_spool_id != 0:
+            connection.execute(text("SELECT pg_advisory_xact_lock_shared(:lock_class, 0)"),
+                               {"lock_class": SPOOLMAN_LINK_LOCK_CLASS})
         connection.execute(text("SELECT pg_advisory_xact_lock(:lock_class, :key)"),
                            {"lock_class": SPOOLMAN_LINK_LOCK_CLASS, "key": int(spoolman_spool_id)})
     elif dialect == "sqlite":
@@ -195,16 +202,12 @@ def _create_spool_record(spool, current_user, db, *, commit=True):
     _serialize_spoolman_link(db, spool.spoolman_spool_id)
     _refuse_taken_spoolman_link(db, spool.spoolman_spool_id, current_user=current_user)
 
-    # Generate QR code
-    import uuid
-    qr_code = f"SPL-{uuid.uuid4().hex[:8].upper()}"
     initial_weight_g, spool_weight_g = resolve_spool_weights(spool, filament)
 
     values = dict(
         filament_id=spool.filament_id,
         color_name=spool.color_name,
         color_hex=spool.color_hex,
-        qr_code=qr_code,
         initial_weight_g=initial_weight_g,
         remaining_weight_g=initial_weight_g,
         spool_weight_g=spool_weight_g,
@@ -220,27 +223,7 @@ def _create_spool_record(spool, current_user, db, *, commit=True):
         status=SpoolStatus.ACTIVE,
         org_id=current_user.get("group_id") if current_user else None,
     )
-    # Preserve mapped bind semantics (notably SQLite datetime formatting) while
-    # the reviewed factory owns the fresh INSERT and immutable birth evidence.
-    dialect = db.get_bind().dialect
-    for name, value in list(values.items()):
-        processor = Spool.__table__.c[name].type.dialect_impl(dialect).bind_processor(dialect)
-        if processor is not None:
-            values[name] = processor(value)
-    from core.economic_source_creation import _create_spool
-    owner = values["org_id"]
-    actor_org = current_user.get("group_id")
-    global_authority = current_user.get("role") == "admin" and actor_org is None
-    attestation = {}
-    if type(owner) is int and owner > 0 and (
-        (type(actor_org) is int and actor_org == owner) or global_authority
-    ):
-        attestation = {"owner_org_id": owner}
-    elif owner is None and global_authority:
-        attestation = {"owner_org_id": None, "global_authority": True}
-    created = _create_spool(db, values, **attestation)
-    # A recycled SQLite id may still have a seal from an older deletion.
-    break_seal(db, created.id)
+    created = _insert_spool_record(db, current_user, values)
     if spool.purchase_evidence is not None:
         write_purchase(db, created.id, current_user, spool.purchase_evidence, 0)
     db_spool = db.get(Spool, created.id)
@@ -517,12 +500,15 @@ def use_spool(
             status=404,
         )
 
+    current_remaining = spool.remaining_weight_g
+    if current_remaining is None:
+        raise OdinError(ErrorCode.resource_conflict, "This spool has no known remaining weight. Weigh it first.", status=409, retriable=False)
+
     try:
         grams, length_meta = resolve_spool_use(body, spool.filament)
     except ValueError as e:
         raise OdinError(ErrorCode.validation_failed, str(e), status=400, retriable=False)
 
-    current_remaining = spool.remaining_weight_g
     new_remaining = max(0, current_remaining - grams)
     will_deplete = new_remaining <= 0
 

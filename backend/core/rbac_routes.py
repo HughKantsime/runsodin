@@ -243,6 +243,8 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
         ("PATCH", "/api/filaments/{filament_id}"),
         ("DELETE", "/api/filaments/{filament_id}"),
         ("POST", "/api/spoolman/sync"),
+        ("POST", "/api/spoolman/import/preview"),
+        ("POST", "/api/spoolman/import"),
     ],
     "spools.delete": [("DELETE", "/api/spools/{spool_id}")],
     "timeline.move": [("PATCH", "/api/jobs/{job_id}/move")],

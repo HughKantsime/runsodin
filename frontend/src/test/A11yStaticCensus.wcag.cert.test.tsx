@@ -138,6 +138,7 @@ it('F12-12.7-04 census: dialog-role modal surfaces include the current shared an
     'components/jobs/JobNoStart.tsx', // Confirm a start attempt did not begin
     'components/ui/ExpandableNote.tsx', // Full note
     'components/foundry/PrinterCard.tsx', // Filaments
+    'components/inventory/SpoolmanImportModal.tsx', // Spoolman import
     'components/inventory/SpoolCard.tsx', // Filament name
     'components/printers/PlateCleared.tsx', // Plate-clear confirmation
     'components/printers/SkipObjectsDialog.tsx', // Running print object selection
@@ -156,7 +157,7 @@ it('F12-12.7-04 census: dialog-role modal surfaces include the current shared an
   expect(summary.custom_dialog_role_elements).toHaveLength(24)
   const dialogOnly = summary.custom_dialog_role_elements.filter(d => d.endsWith(' dialog')).length
   expect(dialogOnly).toBe(22)
-  expect(summary.shared_modal_call_sites - summary.shared_modal_alertdialog_call_sites + dialogOnly).toBe(67)
+  expect(summary.shared_modal_call_sites - summary.shared_modal_alertdialog_call_sites + dialogOnly).toBe(68)
   expect(summary.shared_modal_call_sites - summary.shared_modal_alertdialog_call_sites + dialogOnly).not.toBe(17)
 })
 
@@ -172,14 +173,15 @@ it('F12-12.7-06 census: scope="col" exists only on a minority of table headers',
   // Merged tree: cert-fix-D's Analytics failure tables add 8 scoped headers (still a minority).
   // The Analytics cost per print table adds 6 scoped headers.
   // The archive material column adds one scoped header.
-  expect(summary.th_scope_col).toBe(25)
+  // Spoolman import adds four scoped column headers.
+  expect(summary.th_scope_col).toBe(29)
   // 2.0.13 adds one unscoped header (inventory reorder table).
   // Bulk receiving adds one mapped header element. Foundry adds one mapped column header and one row header.
   // 2.3.0: the readable audit log shows one "What happened" column where four raw columns were.
   // Maintenance combines its intervals in one column.
-  expect(summary.th_total).toBe(129)
+  expect(summary.th_total).toBe(133)
   expect(summary.th_scope_col * 2).toBeLessThan(summary.th_total)
-  expect(summary.th_scope_col_files).toEqual(['components/admin/ChargebackReport.tsx', 'components/foundry/PrinterRows.tsx', 'components/jobs/JobTableHeader.tsx',
+  expect(summary.th_scope_col_files).toEqual(['components/admin/ChargebackReport.tsx', 'components/foundry/PrinterRows.tsx', 'components/inventory/SpoolmanImportModal.tsx', 'components/jobs/JobTableHeader.tsx',
     'pages/analytics/Analytics.tsx', 'pages/analytics/CostPerPrint.tsx', 'pages/archives/Archives.tsx'])
 })
 
