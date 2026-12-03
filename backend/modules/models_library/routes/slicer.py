@@ -2,7 +2,6 @@
 import asyncio
 import errno
 import logging
-from contextlib import suppress
 from pathlib import Path
 from threading import Event
 from urllib.parse import urlencode
@@ -55,9 +54,10 @@ async def receive_education(request, db, actor, file):
     disconnected = Event()
 
     async def watch_disconnect():
-        # The multipart body is exhausted. The next ASGI event is the disconnect.
-        if (await request.receive())["type"] == "http.disconnect":
-            disconnected.set()
+        while True:
+            if (await request.receive())["type"] == "http.disconnect":
+                disconnected.set()
+                return
 
     def check_connection():
         if disconnected.is_set():
@@ -68,8 +68,12 @@ async def receive_education(request, db, actor, file):
         await run_in_threadpool(submit_slicer_education, db, actor, file, check_connection)
     finally:
         watcher.cancel()
-        with suppress(asyncio.CancelledError):
+        try:
             await watcher
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            logging.getLogger("odin.api").debug("Slicer disconnect watcher failed (%s)", type(exc).__name__)
 
 
 class SlicerForm(BoundedMultiPartParser):

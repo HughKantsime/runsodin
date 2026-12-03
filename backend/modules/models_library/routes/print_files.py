@@ -159,7 +159,7 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
 
         current_user = await _fresh_upload_actor(db, current_user, required_scope)
         if stage_job is not None:
-            retained = _owned_queue_file(db, file_hash, current_user)
+            retained = _owned_queue_file(db, file_hash, current_user, ext)
             if retained is not None:
                 stage_job(retained["id"], retained["model_id"], file_hash)
                 commit_started = True

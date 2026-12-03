@@ -4,6 +4,7 @@ import hashlib
 import io
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 from sqlalchemy import text
@@ -321,6 +322,36 @@ def test_resend_after_queue_refusal(receiver, review_db, tmp_path, filename, pay
     assert next(iter(paths)).read_bytes() == payload
 
 
+@pytest.mark.parametrize(("first", "second", "plate"), [("gcode", "3mf", 2), ("3mf", "gcode", 1)])
+def test_queue_resend_matches_file_kind(receiver, review_db, first, second, plate):
+    key = mint(receiver, arrival="queue")
+    payload = multi_plate()
+    assert upload(receiver, key, "retry." + first, payload, plateindex="3").status_code == 400
+    response = upload(receiver, key, "retry." + second, payload, plateindex=str(plate))
+    assert response.status_code == 201, response.text
+    rows = review_db.execute(text(
+        "SELECT f.filename,j.plate_index FROM print_files f LEFT JOIN jobs j ON j.print_file_id=f.id "
+        "WHERE f.file_hash=:digest ORDER BY f.id"
+    ), {"digest": hashlib.sha256(payload).hexdigest()}).all()
+    assert rows == [("retry." + first, None), ("retry." + second, plate - 1)]
+
+
+def test_queue_resend_replaces_missing_payload(receiver, review_db, tmp_path):
+    key = mint(receiver, arrival="queue")
+    payload = b"G28\n"
+    assert upload(receiver, key, payload=payload, plateindex="2").status_code == 400
+    missing, = (tmp_path / "library").iterdir()
+    missing.unlink()
+
+    response = upload(receiver, key, payload=payload)
+    assert response.status_code == 201, response.text
+    path, = (tmp_path / "library").iterdir()
+    assert path.read_bytes() == payload
+    queued = review_db.execute(text("SELECT f.stored_path FROM print_files f JOIN jobs j ON j.print_file_id=f.id "
+                                    "WHERE f.filename='part.gcode'")).scalar_one()
+    assert Path(queued) == path
+
+
 def test_queue_resend_uses_the_senders_own_copy(receiver, review_db):
     review_db.execute(text("UPDATE users SET role='operator' WHERE id=2"))
     review_db.commit()
@@ -531,8 +562,8 @@ def production_client(review_db, tmp_path, monkeypatch):
     return TestClient(app, client=("198.51.100.1", 5000))
 
 
-@pytest.mark.parametrize("cancel", [True, False])
-def test_education_disconnect_during_analysis(production_client, review_db, signed_license, tmp_path, monkeypatch, cancel):
+@pytest.mark.parametrize("scenario", ["disconnect", "connected", "empty_then_disconnect", "receive_error"])
+def test_education_disconnect_during_analysis(request, review_db, signed_license, tmp_path, monkeypatch, scenario):
     import json
     from modules.organizations import education_access, education_submission_service as service
 
@@ -542,9 +573,14 @@ def test_education_disconnect_during_analysis(production_client, review_db, sign
     monkeypatch.setattr(service, "UPLOAD_ROOT", storage)
     _ample_disk(monkeypatch)
     enable_students(review_db)
-    key = mint(production_client, user="student", token_path="/api/tokens", arrival="education", cost_center_id=7)
+    # Exercise unusual receive events at the router, before middleware can transform them.
+    full_stack = scenario in ("disconnect", "connected")
+    client = request.getfixturevalue("production_client" if full_stack else "receiver")
+    cancel = scenario in ("disconnect", "empty_then_disconnect")
+    key = mint(client, user="student", token_path="/api/tokens" if full_stack else "/tokens",
+               arrival="education", cost_center_id=7)
     payload = _sliced_3mf()
-    req = production_client.build_request("POST", UPLOAD, headers=key, files={"file": ("cancel.3mf", payload)})
+    req = client.build_request("POST", UPLOAD, headers=key, files={"file": ("cancel.3mf", payload)})
     body = req.read()
     analyze = service._analyze_3mf_isolated
 
@@ -552,6 +588,7 @@ def test_education_disconnect_during_analysis(production_client, review_db, sign
         loop = asyncio.get_running_loop()
         disconnected = asyncio.Event()
         body_sent = False
+        empty_pending = scenario == "empty_then_disconnect"
         statuses = []
 
         def during_analysis(path, ticket):
@@ -561,10 +598,15 @@ def test_education_disconnect_during_analysis(production_client, review_db, sign
             return analyze(path, ticket)
 
         async def receive():
-            nonlocal body_sent
+            nonlocal body_sent, empty_pending
             if not body_sent:
                 body_sent = True
                 return {"type": "http.request", "body": body, "more_body": False}
+            if empty_pending:
+                empty_pending = False
+                return {"type": "http.request", "body": b"", "more_body": False}
+            if scenario == "receive_error":
+                raise RuntimeError("receive failed")
             await disconnected.wait()
             return {"type": "http.disconnect"}
 
@@ -577,7 +619,7 @@ def test_education_disconnect_during_analysis(production_client, review_db, sign
                  "scheme": "http", "path": UPLOAD, "query_string": b"",
                  "headers": [(k.lower(), v) for k, v in req.headers.raw],
                  "client": ("198.51.100.1", 5000), "server": ("testserver", 80)}
-        await asyncio.wait_for(production_client.app(scope, receive, send), timeout=30)
+        await asyncio.wait_for(client.app(scope, receive, send), timeout=30)
         return statuses
 
     statuses = asyncio.run(send_upload())
