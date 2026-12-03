@@ -9,13 +9,15 @@ import postcss from 'postcss'
 import tailwind from '@tailwindcss/postcss'
 import CataloguePicker from '../components/inventory/CataloguePicker'
 import FilamentCatalogueSettings from '../components/admin/FilamentCatalogueSettings'
+import CustomFieldsSettings from '../components/admin/CustomFieldsSettings'
 import FilamentLibraryView from '../components/inventory/FilamentLibraryView'
 import { spoolman } from '../api'
 import { openCatalogue } from '../api/inventory'
 import SpoolmanImportModal from '../components/inventory/SpoolmanImportModal'
 import SpoolGrid from '../components/inventory/SpoolGrid'
 import ExpandableNote from '../components/ui/ExpandableNote'
-import { EditFilamentModal } from '../components/inventory/SpoolEditModals'
+import { EditFilamentModal, EditSpoolModal } from '../components/inventory/SpoolEditModals'
+import { SpoolCustomFieldFilters, useSpoolCustomFilters } from '../components/inventory/CustomFieldsInputs'
 import { UseSpoolModal } from '../components/inventory/SpoolModals'
 import SpoolCard from '../components/inventory/SpoolCard'
 import SlotTile from '../components/foundry/SlotTile'
@@ -389,6 +391,82 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       expect(desktopClear.width).toBeLessThan(44)
       expect(desktopClear.height).toBeLessThan(44)
     } finally { await page.close() }
+  })
+
+  it.each(['classic', 'foundry'])('%s: custom fields settings, filters, spool card, and form fit at 390px', async family => {
+    document.documentElement.dataset.themeFamily = family
+    const defs = [
+      { id: 1, entity: 'spool' as const, org_id: null, key: 'batch_note', label: 'Batch note with long label', field_type: 'text' as const, choices: null, multi_choice: false, sort_order: 0, created_at: '2026-12-02T00:00:00Z', can_edit: true },
+      { id: 2, entity: 'spool' as const, org_id: null, key: 'temp_band', label: 'Temp band', field_type: 'integer_range' as const, choices: null, multi_choice: false, sort_order: 1, created_at: '2026-12-02T00:00:00Z', can_edit: true },
+      { id: 3, entity: 'spool' as const, org_id: null, key: 'dried_at', label: 'Last dried', field_type: 'datetime' as const, choices: null, multi_choice: false, sort_order: 2, created_at: '2026-12-02T00:00:00Z', can_edit: true },
+      { id: 4, entity: 'spool' as const, org_id: null, key: 'tags', label: 'Tags', field_type: 'choice' as const, choices: ['Verified', 'Dry box', 'Production'], multi_choice: true, sort_order: 3, created_at: '2026-12-02T00:00:00Z', can_edit: true },
+    ]
+    function Filters() {
+      return <SpoolCustomFieldFilters {...useSpoolCustomFilters(defs).controls} />
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false, staleTime: Infinity } } })
+    client.setQueryData(['custom-fields', 'spool'], defs)
+    client.setQueryData(['custom-fields', 'spool', { spool_id: 1 }], defs)
+    client.setQueryData(['config'], { farm_timezone_effective: { zone: 'America/New_York' } })
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 639px)' }))
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      const settingsView = mount(<div className="p-4 space-y-4">
+        <CustomFieldsSettings />
+        <Filters />
+        <SpoolCard
+          spool={{ id: 1, status: 'active', filament_brand: 'Fixture', filament_name: 'PLA', filament_material: 'PLA', custom_fields: { batch_note: 'Long-batch-code-'.repeat(4), temp_band: [200, 220], tags: ['Verified', 'Dry box'] } } as any}
+          customFieldDefs={[{ ...defs[0], label: 'L'.repeat(80) }, ...defs.slice(1)]}
+          onLoad={noop} onUnload={noop} onUse={noop} onArchive={noop} onEdit={noop} onDry={noop}
+        />
+      </div>, client)
+      const showCurrent = () => page.setContent(`<!doctype html><html data-theme-family="${family}"><head><style>${css}</style></head><body>${document.body.innerHTML}</body></html>`)
+      await showCurrent()
+      const label = page.locator('dt').filter({ hasText: 'L'.repeat(80) })
+      expect(await label.count()).toBe(1)
+      expect(await label.evaluate(el => {
+        const box = el.getBoundingClientRect()
+        const row = el.parentElement!.getBoundingClientRect()
+        return box.left >= row.left && box.right <= row.right && el.scrollWidth <= el.clientWidth &&
+          box.height > parseFloat(getComputedStyle(el).lineHeight)
+      })).toBe(true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      for (const [open, confirm] of [
+        ['Add custom field', 'Add field'], ['Edit Temp band', 'Save changes'], ['Delete Temp band', 'Delete field'],
+      ]) {
+        fireEvent.click(screen.getByRole('button', { name: open }))
+        await showCurrent()
+        const dialog = page.getByRole('dialog')
+        for (const name of ['Close', 'Cancel', confirm]) {
+          const action = dialog.getByRole('button', { name, exact: true })
+          await action.scrollIntoViewIfNeeded()
+          expect(await action.isVisible()).toBe(true)
+          const box = await action.boundingBox()
+          expect(box).toBeTruthy()
+          expect(box!.x).toBeGreaterThanOrEqual(0)
+          expect(box!.y).toBeGreaterThanOrEqual(0)
+          expect(box!.x + box!.width).toBeLessThanOrEqual(390)
+          expect(box!.y + box!.height).toBeLessThanOrEqual(844)
+        }
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      }
+      settingsView.unmount()
+
+      const modalView = mount(<EditSpoolModal
+        spool={{ id: 1, filament_id: 1, filament_brand: 'Fixture', filament_name: 'PLA', filament_material: 'PLA', remaining_weight_g: 500, spool_weight_g: 250, low_stock_threshold_g: 50, custom_fields: { temp_band: [200, 220], tags: ['Verified'] } }}
+        onClose={noop} onSave={noop}
+      />, client)
+      await page.setContent(`<!doctype html><html data-theme-family="${family}"><head><style>${css}</style></head><body>${document.body.innerHTML}</body></html>`)
+      expect(await page.getByRole('dialog').getByLabel('Temp band minimum').isVisible()).toBe(true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      const form = page.getByRole('dialog').locator('form')
+      expect(await form.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      modalView.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+      await page.close()
+    }
   })
 
 })

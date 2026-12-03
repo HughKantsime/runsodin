@@ -32,3 +32,5 @@ router.include_router(spoolman_router)
 
 from .conflicts import router as conflicts_router
 router.include_router(conflicts_router)
+from .custom_fields import router as custom_fields_router
+router.include_router(custom_fields_router)

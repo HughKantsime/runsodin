@@ -162,6 +162,9 @@ ENDPOINTS = [
     # =========================================================================
     # 11. Spools
     # =========================================================================
+    ("GET", "/api/custom-fields?entity=spool&for_new=true", _api_read(), None, "Definitions for a new spool"),
+    ("PUT", "/api/custom-fields/order", {**_admin_only(), "admin": 204},
+     {"entity": "filament", "org_id": None, "ids": []}, "Reorder one scope of custom fields"),
     ("GET", "/api/spools/rfid-onboarding", _api_read(), None, "Organization-scoped RFID checklist"),
     ("POST", "/api/spools/rfid-onboarding/{spool_id}/undo-binding", _op_write(),
      {"bound_event_id": 2147483647}, "Restore a sealed spool after a mistaken tag assignment"),

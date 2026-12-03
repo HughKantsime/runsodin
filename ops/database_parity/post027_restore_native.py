@@ -718,10 +718,13 @@ def main():
             c.execute(text("INSERT INTO audit_integrity_status(id,checked_at,result) VALUES(1,:t,:r)"),
                       {'t': audit_check['checked_at'], 'r': audit_status})
             c.execute(text("INSERT INTO filament_library(id,brand,name,external_id,density_g_cm3,multi_color_hexes,"
-                           "multi_color_direction,spoolman_filament_id) VALUES(990046,'Fixture','Roundtrip',"
-                           "'catalogue-roundtrip',1.24,:colors,'coaxial',990046)"),
-                      {'colors': json.dumps(['112233', '445566'])})
-            c.execute(text("INSERT INTO spools(id,filament_id) VALUES(990046,990046)"))
+                           "multi_color_direction,spoolman_filament_id,custom_fields) VALUES(990046,'Fixture','Roundtrip',"
+                           "'catalogue-roundtrip',1.24,:colors,'coaxial',990046,:fcf)"),
+                      {'colors': json.dumps(['112233', '445566']), 'fcf': json.dumps({'batch': 'F-42'})})
+            c.execute(text("INSERT INTO spools(id,filament_id,custom_fields) VALUES(990046,990046,:scf)"),
+                      {'scf': json.dumps({'shelf': 'A1'})})
+            c.execute(text("INSERT INTO custom_field_definitions(id,entity,org_id,key,label,field_type,choices,"
+                           "multi_choice,sort_order) VALUES(990075,'spool',NULL,'shelf','Shelf','text',NULL,FALSE,1)"))
             c.execute(text("INSERT INTO spool_weight_readings(spool_id,kind,printer_id,grams,recorded_at) "
                            "VALUES(990046,'ams',990070,17.5,CURRENT_TIMESTAMP)"))
             # 046 and 057: an observed, flagged slot on an ACE printer, with its confirmation.
@@ -768,8 +771,12 @@ def main():
             assert c.execute(text("SELECT operation_id,captured_single_tenant FROM " + TENANCY)).all() == [('roundtrip033', True)]
             assert c.execute(text("SELECT job_id,alert_kind,attempts FROM " + OUTBOX)).all() == [(990034, 'queue_added', 0)]
             assert c.execute(text("SELECT external_id,density_g_cm3,multi_color_hexes,multi_color_direction,"
-                                  "spoolman_filament_id FROM filament_library WHERE id=990046")).one() == (
-                'catalogue-roundtrip', 1.24, ['112233', '445566'], 'coaxial', 990046)
+                                  "spoolman_filament_id,custom_fields FROM filament_library WHERE id=990046")).one() == (
+                'catalogue-roundtrip', 1.24, ['112233', '445566'], 'coaxial', 990046, {'batch': 'F-42'})
+            assert c.execute(text("SELECT custom_fields FROM spools WHERE id=990046")).scalar_one() == {'shelf': 'A1'}
+            assert c.execute(text("SELECT entity,org_id,key,label,field_type,multi_choice,sort_order "
+                                  "FROM custom_field_definitions WHERE id=990075")).one() == (
+                'spool', None, 'shelf', 'Shelf', 'text', False, 1)
             assert c.execute(text("SELECT tray_observation FROM filament_slots WHERE id=990046")).scalar_one() == '{"id":"roundtrip046"}'
             assert c.execute(text("SELECT decision,spool_id FROM tray_confirmations WHERE slot_id=990046")).one() == ('same',990046)
             assert c.execute(text("SELECT do_not_feed,do_not_feed_note FROM filament_slots WHERE id=990046")).one() == (True,'Feed fault')

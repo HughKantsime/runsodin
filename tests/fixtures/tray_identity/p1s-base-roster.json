@@ -1,6 +1,6 @@
 {
   "report_hashes": [
-    "0909b28594311b0876fbe1d43420a3f0e404e963a721bb0d51001b99c0f151e2"
+    "e8020fd4d42a593de744447b0c96531323ba96a1924eed47479fc9ba81c434ce"
   ],
   "final": {
     "observations": [
@@ -70,7 +70,9 @@
         "is_low_stock": true,
         "can_use_by_length": false,
         "remaining_length_mm": null,
-        "used_length_mm": null
+        "used_length_mm": null,
+        "custom_fields": {},
+        "org_id": 1
       }
     ],
     "spools": [
@@ -103,6 +105,7 @@
         "can_use_by_length": false,
         "remaining_length_mm": null,
         "used_length_mm": null,
+        "custom_fields": {},
         "created_at": "2026-11-21T12:00:00",
         "updated_at": "2026-11-21T12:00:00",
         "filament_brand": "Bambu Lab",

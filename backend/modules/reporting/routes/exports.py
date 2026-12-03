@@ -1,5 +1,6 @@
 """O.D.I.N. — CSV Export and Audit Log endpoints."""
 
+from core.csv_text import csv_text
 from core.rbac import should_filter_org
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -41,12 +42,6 @@ def _strict_audit_date(value):
 
 AuditDate = Annotated[date, BeforeValidator(_strict_audit_date)]
 
-
-def _audit_csv_text(value):
-    if value is None:
-        return ''
-    value = str(value)
-    return "'" + value if value.startswith(('=', '+', '-', '@', '\t', '\r')) else value
 
 @router.get("/export/jobs")
 def export_jobs_csv(
@@ -113,16 +108,18 @@ def export_spools_csv(current_user: dict = Depends(require_role("operator", scop
     if should_filter_org(current_user, org):
         sq = sq.filter((Spool.org_id == org) | (Spool.org_id == None))
     spools = sq.order_by(Spool.id).all()
+    from modules.inventory.services import spool_csv_custom_columns
 
     output = io.StringIO()
     writer = csv.writer(output)
 
-    # Header
-    writer.writerow([
+    builtin_headers = [
         "ID", "Filament ID", "QR Code", "RFID Tag", "Color Hex",
         "Initial Weight (g)", "Remaining Weight (g)", "Status",
-        "Printer ID", "Slot", "Storage Location", "Vendor", "Price", "Created At"
-    ])
+        "Printer ID", "Slot", "Storage Location", "Vendor", "Price", "Created At",
+    ]
+    cf_headers, cf_row_values = spool_csv_custom_columns(db, current_user, builtin_headers)
+    writer.writerow(builtin_headers + cf_headers)
 
     # Data
     for spool in spools:
@@ -140,7 +137,8 @@ def export_spools_csv(current_user: dict = Depends(require_role("operator", scop
             spool.storage_location,
             spool.vendor,
             spool.price,
-            spool.created_at.isoformat() if spool.created_at else ""
+            spool.created_at.isoformat() if spool.created_at else "",
+            *cf_row_values(spool),
         ])
 
     audit_download(db, "export.downloaded", details={"export": "spools", "filters": {}})
@@ -278,14 +276,14 @@ def export_audit_logs_csv(
         writer.writerow([
             log_entry.id,
             log_entry.timestamp.isoformat() if log_entry.timestamp else "",
-            _audit_csv_text(log_entry.action),
-            _audit_csv_text(log_entry.entity_type),
+            csv_text(log_entry.action),
+            csv_text(log_entry.entity_type),
             log_entry.entity_id if log_entry.entity_id is not None else "",
-            _audit_csv_text(json.dumps(log_entry.details) if isinstance(log_entry.details, dict) else log_entry.details),
-            _audit_csv_text(log_entry.ip_address),
+            csv_text(json.dumps(log_entry.details) if isinstance(log_entry.details, dict) else log_entry.details),
+            csv_text(log_entry.ip_address),
             actor_id if actor_id is not None else "",
-            _audit_csv_text(actor_name),
-            _audit_csv_text(actor_kind),
+            csv_text(actor_name),
+            csv_text(actor_kind),
         ])
 
     audit_download(db, "export.downloaded", details={"export": "audit-logs", "filters": export_filters(entity_type=entity_type, action=action, date_from=date_from, date_to=date_to, q=q)})

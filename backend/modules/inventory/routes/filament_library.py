@@ -24,6 +24,7 @@ from core.rbac import (
     require_role,
 )
 from modules.inventory.catalogue import catalogue_fields
+from modules.inventory.custom_fields import load_filament_definitions_map, project_custom_fields
 from modules.inventory.filament_record import filament_record_fields
 from modules.inventory.models import FilamentLibrary
 
@@ -53,12 +54,14 @@ def list_filament_library(
     if material:
         query = query.filter(FilamentLibrary.material == material)
 
+    defs_by_key = load_filament_definitions_map(db)
     return [
         {
             "id": f"lib_{f.id}",
             "source": "library",
             **catalogue_fields(f),
             **filament_record_fields(f),
+            "custom_fields": project_custom_fields(f.custom_fields, defs_by_key),
             "brand": f.brand,
             "name": f.name,
             "material": f.material,

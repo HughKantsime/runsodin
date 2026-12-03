@@ -31,6 +31,10 @@ from core.rbac import (
 )
 from core.responses import build_next_actions, next_action
 from core.base import SpoolStatus
+from modules.inventory.custom_fields import (
+    assign_custom_fields, definitions_for_org, filter_spools_by_custom_fields,
+    load_spool_definitions_index, parse_custom_query_filters, validate_and_merge_custom_fields,
+)
 from modules.inventory.filament_record import resolve_spool_use, resolve_spool_weights, spool_length_fields
 from modules.inventory.stock import low_stock_rows, read_spool_seal, spool_color_hex, spools_with_seals
 from modules.inventory.models import Spool
@@ -59,7 +63,8 @@ def low_stock_spools(
     effective_org = get_org_scope(current_user)
     if should_filter_org(current_user, effective_org):
         query = query.filter((Spool.org_id == effective_org) | (Spool.org_id == None))
-    return low_stock_rows(query.all())
+    defs_index = load_spool_definitions_index(db, current_user)
+    return low_stock_rows(query.all(), custom_fields_for=defs_index.project)
 
 
 @router.get("", tags=["Spools"])
@@ -68,6 +73,7 @@ def list_spools(
     filament_id: Optional[int] = None,
     printer_id: Optional[int] = None,
     org_id: Optional[int] = None,
+    request: Request = None,
     # Stacked auth (Phase 2 canonical read shape).
     current_user: dict = Depends(require_role("viewer")),
     _agent_scope: dict = Depends(
@@ -76,6 +82,7 @@ def list_spools(
     db: Session = Depends(get_db),
 ):
     """List all spools with optional filters."""
+    raw_custom_filters = parse_custom_query_filters(request)
     query = spools_with_seals(db)
 
     if status:
@@ -89,7 +96,8 @@ def list_spools(
     if should_filter_org(current_user, effective_org):
         query = query.filter((Spool.org_id == effective_org) | (Spool.org_id == None))
 
-    spools = query.all()
+    defs_index = load_spool_definitions_index(db, current_user, requested_org_id=org_id)
+    spools = filter_spools_by_custom_fields(query.all(), raw_custom_filters, defs_index)
 
     result = []
     for s, flag, assigned, used, observation in spools:
@@ -125,7 +133,10 @@ def list_spools(
             "spoolman_spool_id": s.spoolman_spool_id,
             "is_low_stock": (s.remaining_weight_g or 0) < (s.low_stock_threshold_g if s.low_stock_threshold_g is not None else 50),
             **spool_length_fields(s),
+            "custom_fields": defs_index.project(s),
         }
+        # Always present: the web picks each spool's applicable definitions by its organisation.
+        spool_dict["org_id"] = s.org_id
         spool_dict.update(bound_reading(observation, s, s.location_printer_id, s.location_slot))
         result.append(spool_dict)
 
@@ -203,6 +214,9 @@ def _create_spool_record(spool, current_user, db, *, commit=True):
     _refuse_taken_spoolman_link(db, spool.spoolman_spool_id, current_user=current_user)
 
     initial_weight_g, spool_weight_g = resolve_spool_weights(spool, filament)
+    target_org_id = current_user.get("group_id") if current_user else None
+    merged_cf = (validate_and_merge_custom_fields(None, spool.custom_fields, definitions_for_org(db, "spool", target_org_id))
+                 if getattr(spool, "custom_fields", None) is not None else None)
 
     values = dict(
         filament_id=spool.filament_id,
@@ -221,7 +235,7 @@ def _create_spool_record(spool, current_user, db, *, commit=True):
         low_stock_threshold_g=spool.low_stock_threshold_g,
         spoolman_spool_id=spool.spoolman_spool_id,
         status=SpoolStatus.ACTIVE,
-        org_id=current_user.get("group_id") if current_user else None,
+        org_id=target_org_id,
     )
     created = _insert_spool_record(db, current_user, values)
     if spool.purchase_evidence is not None:
@@ -232,6 +246,8 @@ def _create_spool_record(spool, current_user, db, *, commit=True):
     if spool.spoolman_spool_id is not None:
         # Not an economic birth field; linked after the factory INSERT in the same transaction.
         db_spool.spoolman_spool_id = spool.spoolman_spool_id
+    if merged_cf is not None:
+        assign_custom_fields(db_spool, merged_cf)
 
     log_audit(db, "create", "spool", db_spool.id, {"filament_id": spool.filament_id,
         "color_name": spool.color_name,
@@ -262,6 +278,7 @@ def get_spool(spool_id: int, current_user: dict = Depends(require_role("viewer",
     spool, flag, assigned, used, observation = row
     if not check_org_access(current_user, spool.org_id):
         raise HTTPException(status_code=404, detail="Spool not found")
+    defs_index = load_spool_definitions_index(db, current_user)
 
     return {
         **bound_reading(observation, spool, spool.location_printer_id, spool.location_slot),
@@ -291,6 +308,7 @@ def get_spool(spool_id: int, current_user: dict = Depends(require_role("viewer",
         "spoolman_spool_id": spool.spoolman_spool_id,
         "is_low_stock": (spool.remaining_weight_g or 0) < (spool.low_stock_threshold_g if spool.low_stock_threshold_g is not None else 50),
         **spool_length_fields(spool),
+        "custom_fields": defs_index.project(spool),
         "created_at": spool.created_at,
         "updated_at": spool.updated_at,
         "filament_brand": spool.filament.brand if spool.filament else None,
@@ -362,6 +380,11 @@ def update_spool(spool_id: int, updates: SpoolUpdate, current_user: dict = Depen
 
     if "status" in update_data:
         update_data["status"] = SpoolStatus(update_data["status"])
+
+    if update_data.pop("custom_fields", None) is not None:
+        merged_cf = validate_and_merge_custom_fields(
+            spool.custom_fields, updates.custom_fields, definitions_for_org(db, "spool", spool.org_id))
+        assign_custom_fields(spool, merged_cf)
 
     if "remaining_weight_g" in updates.model_fields_set:
         from core.filament_ledger import record_balance_edit

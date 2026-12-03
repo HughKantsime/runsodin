@@ -18,6 +18,7 @@ import OrgManager from '../../components/admin/OrgManager'
 import LogViewer from '../../components/admin/LogViewer'
 import NotificationsTab from '../../components/admin/NotificationsTab'
 import FilamentCatalogueSettings from '../../components/admin/FilamentCatalogueSettings'
+import CustomFieldsSettings from '../../components/admin/CustomFieldsSettings'
 import GeneralTab from '../../components/admin/GeneralTab'
 import VisionSettingsTab from '../../components/admin/VisionSettingsTab'
 import SystemTab from '../../components/admin/SystemTab'
@@ -104,7 +105,7 @@ export default function Settings() {
 
       {/* ==================== GENERAL TAB ==================== */}
       {shownTab === 'general' && <GeneralTab />}
-      {shownTab === 'filaments' && <FilamentCatalogueSettings />}
+      {shownTab === 'filaments' && <div className="space-y-8"><FilamentCatalogueSettings /><CustomFieldsSettings /></div>}
 
       {/* ==================== NOTIFICATIONS TAB ==================== */}
       {shownTab === 'notifications' && <NotificationsTab />}

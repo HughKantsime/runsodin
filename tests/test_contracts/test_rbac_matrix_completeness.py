@@ -187,3 +187,12 @@ def test_assembly_writes_declare_only_explicit_production_scope(table, route):
     for prefix in ('/api', '/api/v1'):
         marks = table[('POST', f'{prefix}/products/production/{route}')]
         assert {v for k, v in marks if k == '__odin_token_scope__'} == {'write:production'}
+
+
+def test_custom_field_order_is_in_live_matrix_and_uses_definition_write_authority(table):
+    from rbac_endpoints_a import ENDPOINTS
+
+    roles = next(roles for method, path, roles, _, _ in ENDPOINTS if (method, path) == ('PUT', '/api/custom-fields/order'))
+    assert (roles['viewer'], roles['operator'], roles['admin']) == (403, 403, 204)
+    for prefix in ('/api', '/api/v1'):
+        assert table['PUT', prefix + '/custom-fields/order'] == table['PATCH', prefix + '/custom-fields/{field_id}']

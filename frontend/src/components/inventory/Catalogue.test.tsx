@@ -11,8 +11,8 @@ import { filaments } from '../../api/inventory'
 import { printers } from '../../api'
 
 const auth = vi.hoisted(() => ({ role: 'admin', group_id: null as number | null }))
-vi.mock('../../api/inventory', () => ({ openCatalogue: { status: vi.fn().mockResolvedValue({ loaded: false, download_allowed: false }) }, filaments: { list: vi.fn(), importBambu: vi.fn(), chooseSlot: vi.fn() } }))
-vi.mock('../../api', async () => ({ printers: { assignSlotSpool: vi.fn() }, spools: {}, filaments: (await import('../../api/inventory')).filaments }))
+vi.mock('../../api/inventory', () => ({ customFields: { list: vi.fn().mockResolvedValue([]) }, openCatalogue: { status: vi.fn().mockResolvedValue({ loaded: false, download_allowed: false }) }, filaments: { list: vi.fn(), importBambu: vi.fn(), chooseSlot: vi.fn() } }))
+vi.mock('../../api', async () => ({ config: { get: vi.fn().mockResolvedValue({}) }, printers: { assignSlotSpool: vi.fn() }, spools: {}, filaments: (await import('../../api/inventory')).filaments }))
 vi.mock('../../permissions', () => ({ getCurrentUser: () => auth, canDo: () => true }))
 const entries = [
   { id: 'lib_12', brand: 'Bambu Lab', name: 'PLA Matte Invented Orbit', material: 'PLA', color_hex: '1234AB', catalogue_type: 'PLA Matte', catalogue_code: 'ODIN-TEST-ORBIT' },
@@ -140,7 +140,7 @@ for (const theme of ['classic', 'foundry']) {
 
 it('editing an imported unknown type retains OTHER; the six newly recognised materials are offered', () => {
   const save = vi.fn()
-  const view = render(<EditFilamentModal filament={{ ...entries[0], material: 'OTHER' }} onSave={save} onClose={vi.fn()} />)
+  const view = provider(<EditFilamentModal filament={{ ...entries[0], material: 'OTHER' }} onSave={save} onClose={vi.fn()} />)
   expect(screen.getByRole('combobox')).toHaveValue('OTHER')
   expect(screen.getByRole('combobox')).toBeDisabled()
   for (const label of ['ASA-AERO','ASA-CF','PET-CF','PPA-CF','TPU-AMS']) {

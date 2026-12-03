@@ -356,6 +356,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 - Six more Bambu materials are recognised (ASA-CF, ASA Aero, PET-CF, PPA-CF, PPS-CF, TPU for AMS). On Bambu AMS printers and the Kobra S1, a print that needs one starts only when the slot reports exactly that material.
 - Filament library entries can record density, diameter, default net and empty-spool weights, nozzle/bed/chamber/drying temperatures, drying time, article number, finish, pattern, translucent/glow flags, and multi-colour layouts; new spools inherit a filament's default weights when not specified.
 - Manual spool usage can be recorded by filament length (converting to grams from the filament's density and diameter), and spools report remaining and used length alongside weight when those specs are set.
+- Administrators can define custom fields (text, numbers, ranges, dates, booleans, and single or multi-choice lists) on spools and filaments, set values in spool and filament forms, filter lists by them, and include them in spool CSV exports.
 
 ### 6.2 QR Label System
 - Unique QR code per spool

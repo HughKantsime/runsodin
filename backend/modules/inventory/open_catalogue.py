@@ -24,6 +24,7 @@ from core.audit import log_audit
 from core.itar import is_itar_mode
 from core.webhook_utils import WebhookSSRFError, _pin_dns, _resolve_and_pin
 from modules.inventory.catalogue import _unique_keys
+from modules.inventory.custom_fields import load_filament_definitions_map, project_custom_fields
 from modules.inventory.filament_record import (
     clean_multi_color_direction, clean_multi_color_hexes, clean_optional_text, filament_record_fields,
 )
@@ -376,6 +377,8 @@ def add(db, external_id):
             if row is None:
                 raise
             existing = True
+    defs_by_key = load_filament_definitions_map(db)
     return dict(id=row.id, existing=existing, external_id=row.external_id, brand=row.brand, name=row.name,
                 material=row.material, color_hex=row.color_hex, cost_per_gram=row.cost_per_gram,
-                **filament_record_fields(row))
+                **filament_record_fields(row),
+                custom_fields=project_custom_fields(row.custom_fields, defs_by_key))

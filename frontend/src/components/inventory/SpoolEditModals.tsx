@@ -4,8 +4,14 @@ import PrinterGramReading from './PrinterGramReading'
 import { SpoolMatchNotice } from './RfidMatchNotice'
 import { materialLabel } from '../../utils/shared'
 import CataloguePicker from './CataloguePicker'
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { Modal } from '../ui'
+import {
+  CustomFieldsFormGroup,
+  buildCustomFieldsPayload,
+  useCustomFieldDraft,
+  useCustomFieldDefinitions,
+} from './CustomFieldsInputs'
 
 // Match the existing exact material labels used by catalogue relabelling.
 const catalogueMaterials = new Set('PLA PLA-S PLA-CF PLA-SILK PLA-MATTE PLA-AERO PETG PETG-CF ABS ABS-GF ASA TPU TPU-95A TPU-83A PA PA-CF PA-GF PA6 PA6-CF PA6-GF PA12-CF PC PC-ABS PC-CF PVA HIPS SUPPORT SUPPORT-W SUPPORT-G ASA-AERO ASA-CF PET-CF PPA-CF PPS-CF TPU-AMS'.split(' '))
@@ -28,6 +34,8 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
   });
 
   const [error, setError] = useState('');
+  const { data: spoolCustomDefs = [] } = useCustomFieldDefinitions('spool', { spool_id: spool.id })
+  const { draft: customDraft, setDraft: setCustomDraft, farmTime } = useCustomFieldDraft(spoolCustomDefs, spool.custom_fields)
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -54,6 +62,13 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
       setError('Empty-spool weight must be from 0 to 10000 g.');
       return;
     }
+    const { payload: customPayload, error: customError } = buildCustomFieldsPayload(
+      spoolCustomDefs, customDraft, farmTime.zone, false
+    );
+    if (customError) {
+      setError(customError);
+      return;
+    }
     onSave({
       id: spool.id,
       ...(form.filament_id !== String(spool.filament_id || '') ? { filament_id: Number(form.filament_id) } : {}),
@@ -66,6 +81,7 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
       ...(remaining !== null && remaining !== spool.remaining_weight_g ? { remaining_weight_g: remaining } : {}),
       notes: form.notes || null,
       storage_location: form.storage_location || null,
+      ...(customPayload ? { custom_fields: customPayload } : {}),
     });
   };
 
@@ -179,6 +195,14 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
           />
         </div>
 
+        <CustomFieldsFormGroup
+          definitions={spoolCustomDefs}
+          draft={customDraft}
+          onChange={setCustomDraft}
+          farmTime={farmTime}
+          idPrefix="edit-spool"
+        />
+
         <div data-modal-footer className="flex gap-3 pt-2">
           <button
             type="button"
@@ -254,6 +278,8 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
   const [multiColors, setMultiColors] = useState<string[]>(
     Array.isArray(filament?.multi_color_hexes) ? [...filament.multi_color_hexes] : []
   )
+  const { data: filamentCustomDefs = [] } = useCustomFieldDefinitions('filament')
+  const { draft: customDraft, setDraft: setCustomDraft, farmTime } = useCustomFieldDraft(filamentCustomDefs, filament?.custom_fields)
 
   const hasColourPair = (colors: string[]) => colors.filter(color => color.trim()).length >= 2
   const updateColors = (colors: string[]) => {
@@ -328,6 +354,17 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
         payload.multi_color_hexes = cleanedColors
         payload.multi_color_direction = direction
       }
+    }
+
+    const { payload: customPayload, error: customError } = buildCustomFieldsPayload(
+      filamentCustomDefs, customDraft, farmTime.zone, !filament
+    )
+    if (customError) {
+      setFormError(customError)
+      return
+    }
+    if (customPayload) {
+      payload.custom_fields = customPayload
     }
 
     onSave(payload)
@@ -630,6 +667,14 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
             </div>
           )}
         </div>
+
+        <CustomFieldsFormGroup
+          definitions={filamentCustomDefs}
+          draft={customDraft}
+          onChange={setCustomDraft}
+          farmTime={farmTime}
+          idPrefix="edit-filament"
+        />
 
         <div data-modal-footer className="flex gap-3 pt-2">
           <button

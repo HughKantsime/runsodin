@@ -1,3 +1,4 @@
+import { renderWithQueryClient } from '../../test/renderWithQueryClient'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import SpoolCard from './SpoolCard'
@@ -41,7 +42,7 @@ it('slot tiles name a spool with no measured weight, and keep unknown for slots 
 
 it('the edit dialog sends a changed empty-spool weight and nothing else it was not given', () => {
   const onSave = vi.fn()
-  const view = render(<EditSpoolModal spool={{ ...base, remaining_weight_g: 600 }} onClose={noop} onSave={onSave} />)
+  const view = renderWithQueryClient(<EditSpoolModal spool={{ ...base, remaining_weight_g: 600 }} onClose={noop} onSave={onSave} />)
   fireEvent.change(screen.getByLabelText('Empty spool weight (g)'), { target: { value: '180' } })
   fireEvent.submit(view.container.ownerDocument.querySelector('form')!)
   const sent = onSave.mock.calls[0][0]
@@ -51,7 +52,7 @@ it('the edit dialog sends a changed empty-spool weight and nothing else it was n
 
 it('an unchanged core weight is not sent, and an out-of-range one is refused', () => {
   const onSave = vi.fn()
-  const view = render(<EditSpoolModal spool={{ ...base, remaining_weight_g: 600 }} onClose={noop} onSave={onSave} />)
+  const view = renderWithQueryClient(<EditSpoolModal spool={{ ...base, remaining_weight_g: 600 }} onClose={noop} onSave={onSave} />)
   const form = view.container.ownerDocument.querySelector('form')!
   fireEvent.submit(form)
   expect(onSave.mock.calls[0][0]).not.toHaveProperty('spool_weight_g')
@@ -63,7 +64,7 @@ it('an unchanged core weight is not sent, and an out-of-range one is refused', (
 
 it.each([0, 180, 250])('a missing core weight stays blank until the operator enters %s g', core => {
   const onSave = vi.fn()
-  const view = render(<EditSpoolModal spool={{ ...base, spool_weight_g: null }} onClose={noop} onSave={onSave} />)
+  const view = renderWithQueryClient(<EditSpoolModal spool={{ ...base, spool_weight_g: null }} onClose={noop} onSave={onSave} />)
   const input = screen.getByLabelText('Empty spool weight (g)')
   expect(input).toHaveValue(null)
   const form = view.container.ownerDocument.querySelector('form')!
@@ -78,7 +79,7 @@ it.each([0, 180, 250])('a missing core weight stays blank until the operator ent
 
 it('editing an unknown balance does not turn it into 0', () => {
   const onSave = vi.fn()
-  const view = render(<EditSpoolModal spool={base} onClose={noop} onSave={onSave} />)
+  const view = renderWithQueryClient(<EditSpoolModal spool={base} onClose={noop} onSave={onSave} />)
   expect(screen.getByLabelText('Remaining Weight (g)')).toHaveValue(null)
   fireEvent.change(screen.getByPlaceholderText('Any notes...'), { target: { value: 'note' } })
   fireEvent.submit(view.container.ownerDocument.querySelector('form')!)

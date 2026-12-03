@@ -1,9 +1,10 @@
 // Cert C (F06) — real Spools page wired to the captured /api/spools producer fixture.
 import React from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
+import { customFields } from '../../api/inventory'
 import Spools from './Spools'
 import fixture from '../../test-fixtures/cert-C-spools-wire.json'
 
@@ -24,6 +25,7 @@ async function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={client}><MemoryRouter><Spools /></MemoryRouter></QueryClientProvider>)
   await screen.findByText('SPL-CERT0001')
+  return client
 }
 
 it('F06-6.1-02 stat cards count all spools and total active remaining weight from the real response', async () => {
@@ -77,4 +79,39 @@ it('reports a count-only skip without attributing it to either spool', async () 
     '1 spool updated. 1 not changed.\n1: No reason was provided.', expect.anything(),
   ))
   expect(screen.queryByText(/selected$/)).not.toBeInTheDocument()
+})
+
+
+it('uses the Classic unfiltered query and keeps the newest text-filter response', async () => {
+  const definition = { id: 71, key: 'shelf', label: 'Shelf', field_type: 'text', org_id: null } as const
+  const definitions = vi.spyOn(customFields, 'list').mockResolvedValue([{
+    ...definition, entity: 'spool', choices: null, multi_choice: false, sort_order: 0, created_at: '',
+  }])
+  let finishOlder!: (value: typeof rows) => void
+  api.list.mockImplementation(async ({ custom }) => {
+    if (custom?.shelf === 'old') return new Promise(resolve => { finishOlder = resolve })
+    return custom?.shelf === 'new' ? [rows[1]] : rows
+  })
+  try {
+    const client = await mount()
+    expect(client.getQueryData(['spools', 'active', 1])).toEqual(rows)
+    expect(api.list).toHaveBeenCalledWith({ status: 'active', org_id: 1 })
+    const input = await screen.findByLabelText('Shelf')
+    fireEvent.change(input, { target: { value: 'o' } })
+    fireEvent.change(input, { target: { value: 'old' } })
+    expect(api.list.mock.calls.some(([params]) => params.custom)).toBe(false)
+    await waitFor(() => expect(finishOlder).toBeTypeOf('function'))
+    fireEvent.change(input, { target: { value: 'new' } })
+    await screen.findByText(rows[1].qr_code)
+    await act(async () => finishOlder([rows[0]]))
+    await waitFor(() => expect(client.isFetching({ queryKey: ['spools'] })).toBe(0))
+    expect(screen.queryByText(rows[0].qr_code)).toBeNull()
+    expect(screen.getByText(rows[1].qr_code)).toBeInTheDocument()
+    expect(api.list.mock.calls.flatMap(([p]) => p.custom ? [p.custom.shelf] : [])).toEqual(['old', 'new'])
+    fireEvent.click(screen.getByRole('button', { name: 'Clear custom filters' }))
+    await screen.findByText(rows[0].qr_code)
+    expect(client.getQueryCache().find({ queryKey: ['spools', 'active', 1, {}], exact: true })).toBeUndefined()
+  } finally {
+    definitions.mockRestore()
+  }
 })

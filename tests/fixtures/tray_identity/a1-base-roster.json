@@ -1,8 +1,8 @@
 {
   "report_hashes": [
-    "c2dc83a2a10286ce66ffd9453d8df5fbe9008cb364e8fd70c7a17b77ca9872b1",
-    "1eefad9bf4b8468255a49bb2f9d9286dc34ce35bb0df294fed44038b784503bf",
-    "59b6ff2da475081085f31cf4099c2019ada139fc31986e80c17c8575822ff49e"
+    "d183b2c1893a7e13859194e02bd72e04882c9799f2b0f95bfadad9664006d52c",
+    "bd8a4f0022aabe6bef83183e9972319d3e0b2992620042f8f0edea9ef8704c3d",
+    "32c4838258aa4aebeb08c755f6f9b7f967a46d51c29990b9b857448f686f2c82"
   ],
   "final": {
     "observations": [
@@ -159,7 +159,9 @@
         "is_low_stock": true,
         "can_use_by_length": false,
         "remaining_length_mm": null,
-        "used_length_mm": null
+        "used_length_mm": null,
+        "custom_fields": {},
+        "org_id": 1
       },
       {
         "sealed": false,
@@ -194,7 +196,9 @@
         "is_low_stock": true,
         "can_use_by_length": false,
         "remaining_length_mm": null,
-        "used_length_mm": null
+        "used_length_mm": null,
+        "custom_fields": {},
+        "org_id": 1
       }
     ],
     "spools": [
@@ -227,6 +231,7 @@
         "can_use_by_length": false,
         "remaining_length_mm": null,
         "used_length_mm": null,
+        "custom_fields": {},
         "created_at": "2026-11-21T12:00:00",
         "updated_at": "2026-11-21T12:00:00",
         "filament_brand": "Bambu Lab",
@@ -264,6 +269,7 @@
         "can_use_by_length": false,
         "remaining_length_mm": null,
         "used_length_mm": null,
+        "custom_fields": {},
         "created_at": "2026-11-21T12:00:00",
         "updated_at": "2026-11-21T12:00:00",
         "filament_brand": "Bambu Lab",

@@ -22,6 +22,12 @@ import StockReliability from '../../components/inventory/StockReliability'
 import InventoryConflicts from '../../components/inventory/InventoryConflicts'
 import SpoolmanLinkConflicts from '../../components/inventory/SpoolmanLinkConflicts'
 import SpoolmanImportModal from '../../components/inventory/SpoolmanImportModal'
+import {
+  SpoolCustomFieldFilters,
+  useSpoolCustomFilters,
+  useCustomFieldDefinitions,
+  effectiveDefinitions,
+} from '../../components/inventory/CustomFieldsInputs'
 
 export default function Spools() {
   const org = useOrg()
@@ -49,6 +55,7 @@ export default function Spools() {
   const [sortBy, _setSortBy] = useState(() => searchParams.get('sort') || 'printer')
   const [groupByPrinter, setGroupByPrinter] = useState(true)
   const [searchQuery, _setSearchQuery] = useState(() => searchParams.get('q') || '')
+  const { data: spoolCustomDefs = [] } = useCustomFieldDefinitions('spool', { org_id: org.orgId })
 
   const updateSearchParams = useCallback((updates: Record<string, string>) => {
     setSearchParams(prev => {
@@ -79,14 +86,21 @@ export default function Spools() {
     updateSearchParams({ q: value })
   }, [updateSearchParams])
 
-  const { data: spools, isLoading } = useQuery({
-    queryKey: ['spools', filter, org.orgId],
-    queryFn: () => spoolsApi.list({ status: filter === 'all' ? undefined : filter, org_id: org.orgId })
-  })
-
   const { data: allSpools } = useQuery({
     queryKey: ['spools', 'all', org.orgId],
     queryFn: () => spoolsApi.list({ status: undefined, org_id: org.orgId })
+  })
+
+  const scopes = new Set<number | null>((allSpools ?? []).map(spool => spool.org_id ?? null))
+  const applicable = new Set([...scopes].flatMap(scope => effectiveDefinitions(spoolCustomDefs, scope)))
+  const filterDefs = scopes.size ? spoolCustomDefs.filter(d => applicable.has(d)) : spoolCustomDefs
+  const { custom, controls } = useSpoolCustomFilters(filterDefs, org.orgId)
+  const { data: spools, isLoading } = useQuery(Object.keys(custom).length ? {
+    queryKey: ['spools', filter, org.orgId, custom],
+    queryFn: () => spoolsApi.list({ status: filter === 'all' ? undefined : filter, org_id: org.orgId, custom })
+  } : {
+    queryKey: ['spools', filter, org.orgId],
+    queryFn: () => spoolsApi.list({ status: filter === 'all' ? undefined : filter, org_id: org.orgId })
   })
 
   const { data: filaments } = useQuery({
@@ -304,6 +318,8 @@ export default function Spools() {
             />
           </div>
 
+          <SpoolCustomFieldFilters {...controls} />
+
           {/* Filter tabs + Sort controls */}
           <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 mb-4 md:mb-6">
             <TabBar
@@ -389,6 +405,7 @@ export default function Spools() {
               onArchive={handleArchive}
               onEdit={setEditingSpool}
               onDry={setDryingSpool}
+              customFieldDefs={spoolCustomDefs}
             />
           )}
         </>
