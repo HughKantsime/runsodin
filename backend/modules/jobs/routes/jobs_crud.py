@@ -3,6 +3,7 @@
 from core.rbac import should_filter_org, require_action
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from typing import Annotated, List, Literal, Optional
@@ -36,9 +37,7 @@ from modules.jobs.write_access import bulk_job_writable, require_job_write
 from modules.jobs.services import deleting_job_links, JobLinkConflict, rollback_on_integrity_error, viewer_approval_required
 from modules.printers.models import Printer
 from modules.models_library.models import Model
-from modules.jobs.schemas import (
-    JobCreate, JobUpdate, JobResponse, JobDetailResponse, JobSummary,
-)
+from modules.jobs.schemas import JobCreate, JobUpdate, JobResponse, JobDetailResponse, JobSummary
 
 logger = log = logging.getLogger("odin.api")
 
@@ -596,20 +595,22 @@ async def update_job(job_id: int, updates: JobUpdate, request: Request, current_
             and updates.model_id != job.model_id):
         raise HTTPException(409, "Archived payload jobs cannot change their source model")
     assert_generic_model_reference_allowed(db, updates.model_id)
-    from fastapi.concurrency import run_in_threadpool
     changes = await run_in_threadpool(checked_changes, db, current_user, job, _pin_checked_changes(db, current_user, job, updates))
     previous_mapping, previous_start = job.ams_mapping, job.not_before
     old_booking = job.scheduled_start, job.printer_id
     for field, value in changes.items():
         setattr(job, field, value)
     apply_due_hold(db, job, updates.hold_start_until_due)
-    audience = adjust_scheduled_start(db, job, previous_start, old_booking)
+    adjustment = adjust_scheduled_start(db, job, previous_start, old_booking)
+    reconcile_job_write(db, production_orders)
+    if adjustment:
+        action, details, audience = adjustment
+        log_audit(db, action, "job", job.id, details)
     if "ams_mapping" in changes:
         log_audit(db, 'job.ams_mapping_changed', 'job', job.id, mapping_audit_details(job, previous_mapping))
-    reconcile_job_write(db, production_orders)
     db.commit()
     db.refresh(job)
-    if audience:
+    if adjustment:
         push_event("job_schedule_changed", {"job_id": job_id}, audience=audience)
     return job
 
@@ -675,9 +676,7 @@ async def repeat_job(job_id: int, current_user: dict = Depends(require_action("j
         if not payload or payload.model_id != original.model_id:
             raise HTTPException(400, "Original print file not available for repeat")
         from modules.jobs.repeat import verify_repeat_file
-        from fastapi.concurrency import run_in_threadpool
         await run_in_threadpool(verify_repeat_file, original.payload_sha256, payload)
-    from fastapi.concurrency import run_in_threadpool
     from modules.jobs.ams_mapping import checked_repeat_mapping, mapping_audit_details
     from modules.jobs.repeat import build_repeated_job, repeat_response, resolve_repeat_target
     target = resolve_repeat_target(db, current_user, original)

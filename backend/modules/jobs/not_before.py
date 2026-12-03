@@ -65,8 +65,7 @@ def apply_due_hold(db, job, enabled):
 
 
 def adjust_scheduled_start(db, job, previous, old_booking):
-    """Refit and audit a displaced booking, returning its post-commit event audience."""
-    from core.audit import log_audit
+    """Refit a displaced booking and return its audit action, details, and event audience."""
     from core.base import JobStatus
 
     if (job.status != JobStatus.SCHEDULED or job.scheduled_start is None
@@ -89,13 +88,15 @@ def adjust_scheduled_start(db, job, previous, old_booking):
             raise HTTPException(409, "The job changed. Reload it and try again.")
         db.expire(job)
     old_start, old_printer_id = old_booking
-    log_audit(db, "job.schedule_moved" if fit else "job.returned_to_queue", "job", job.id, {
+    action = "job.schedule_moved" if fit else "job.returned_to_queue"
+    details = {
         "old_start": old_start.isoformat() if old_start else None,
         "old_printer_id": old_printer_id,
         "new_start": job.scheduled_start.isoformat() if job.scheduled_start else None,
         "new_printer_id": job.printer_id,
-    })
-    return {"org_id": job.charged_to_org_id, "printer_id": job.printer_id or old_printer_id}
+    }
+    audience = {"org_id": job.charged_to_org_id, "printer_id": job.printer_id or old_printer_id}
+    return action, details, audience
 
 
 def start_for_due(db, job):
