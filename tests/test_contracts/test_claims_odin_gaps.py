@@ -290,7 +290,8 @@ def test_saved_spoolman_url_is_read_back(spoolman):
 def test_saved_spoolman_url_is_used_by_pull_and_push_without_restart(spoolman):
     assert spoolman["pull"] == {"status": 200, "names": ["Peer PLA"]}
     assert spoolman["push_errors"] == []
-    assert ["GET", "/api/v1/spool"] in spoolman["peer"]
+    # The pull is paged since F27 slice B: the path carries limit, offset and sort.
+    assert any(call[0] == "GET" and call[1].split("?")[0] == "/api/v1/spool" for call in spoolman["peer"])
     assert ["PUT", "/api/v1/spool/7/use", {"use_weight": 3.5}] in spoolman["peer"]
 
 
