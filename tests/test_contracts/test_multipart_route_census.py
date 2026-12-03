@@ -8,8 +8,9 @@ from urllib.parse import urlencode
 import httpx
 
 import pytest
-from fastapi import APIRouter, File, UploadFile, params
+from fastapi import APIRouter, FastAPI, File, Form, UploadFile, params
 from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
 from starlette import formparsers
 from starlette.routing import Mount, Router
 
@@ -67,7 +68,8 @@ def test_census_finds_unbounded_route_inside_nested_mounts():
 
 
 def parser_sites(sources):
-    """Find form reads, parser subclasses, and constructor calls across modules."""
+    """Find raw form/parser references and calls to parser subclasses across modules."""
+    raw_parsers = {"MultiPartParser", "FormParser"}
     subclasses, calls, sites = [], [], set()
     for path, source in sources:
         tree = ast.parse(source, filename=path)
@@ -75,22 +77,30 @@ def parser_sites(sources):
                    for alias in node.names if alias.asname}
 
         def name(node):
+            if isinstance(node, ast.alias):
+                return node.name.rsplit(".", 1)[-1]
             if isinstance(node, ast.Attribute):
                 return node.attr
             if isinstance(node, ast.Name):
                 return aliases.get(node.id, node.id)
 
         for node in ast.walk(tree):
-            if isinstance(node, ast.ClassDef):
+            symbol = name(node)
+            if symbol in raw_parsers:
+                sites.add((path, symbol))
+            elif isinstance(node, ast.Attribute) and node.attr == "form":
+                sites.add((path, ".form"))
+            elif isinstance(node, ast.ClassDef):
                 subclasses.extend((path, node.name, name(base)) for base in node.bases)
             elif isinstance(node, ast.Call):
                 symbol = name(node.func)
-                if isinstance(node.func, ast.Attribute) and symbol == "form":
+                if (symbol == "getattr" and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant)
+                        and node.args[1].value == "form"):
                     sites.add((path, ".form"))
                 elif symbol:
                     calls.append((path, symbol))
 
-    parsers = {"MultiPartParser"}
+    parsers = raw_parsers.copy()
     while descendants := {cls for _, cls, base in subclasses if base in parsers} - parsers:
         parsers.update(descendants)
     sites.update((path, f"{cls}({base})") for path, cls, base in subclasses if base in parsers)
@@ -101,8 +111,7 @@ def parser_sites(sources):
 def test_backend_form_reads_use_bounded_parser():
     backend = Path(__file__).resolve().parents[2] / "backend"
     sources = ((str(path.relative_to(backend)), path.read_text()) for path in backend.rglob("*.py")
-               if "tests" not in path.relative_to(backend).parts
-               and not path.relative_to(backend).as_posix().startswith("core/schema/preserved"))
+               if not path.relative_to(backend).as_posix().startswith("core/schema/preserved"))
     actual = {(path, symbol) for path, symbol in parser_sites(sources) if path != "core/multipart_bounds.py"}
     assert actual == {(path, site) for path, (parser, _) in RAW_UPLOADS.items()
                       for site in (parser, f"{parser}(BoundedMultiPartParser)")}
@@ -116,9 +125,19 @@ def test_source_census_detects_raw_reads_and_indirect_parser_calls():
         ("other.py", "from handler import Child as Reader\nReader()"),
     ]
     assert parser_sites(sources) == {
-        ("parser.py", "Custom(MultiPartParser)"), ("handler.py", "Child(Custom)"),
+        ("parser.py", "MultiPartParser"), ("parser.py", "Custom(MultiPartParser)"),
+        ("handler.py", "Child(Custom)"),
         ("handler.py", "Child"), ("handler.py", ".form"), ("other.py", "Child"),
     }
+
+
+@pytest.mark.parametrize("source,expected", [
+    ("Parser = MultiPartParser", "MultiPartParser"),
+    ('reader = getattr(request, "form")', ".form"),
+    ("from starlette.formparsers import FormParser as Reader", "FormParser"),
+])
+def test_source_census_detects_parser_references(source, expected):
+    assert parser_sites([("example.py", source)]) == {("example.py", expected)}
 
 
 @pytest.mark.parametrize("path,methods", [
@@ -132,10 +151,32 @@ def test_missing_policy_refuses_registration(path, methods):
             pass
 
 
+def test_anonymous_route_uses_whole_body_limit(monkeypatch):
+    path = "/anonymous-example"
+    router = APIRouter(route_class=BoundedUploadRoute)
+
+    async def example(value: str = Form("")):
+        return value
+
+    limit = 64 * 1024
+    monkeypatch.setitem(UPLOAD_LIMITS, ("POST", path), (limit, False, False))
+    router.post(path)(example)
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+    headers = {"Content-Type": "application/octet-stream"}
+    assert client.post(path, content=bytes(limit), headers=headers).status_code == 200
+    for length in (str(limit + 1), "1"):
+        response = client.post(path, content=bytes(limit + 1), headers={**headers, "Content-Length": length})
+        assert response.status_code == 413
+
+    monkeypatch.setitem(UPLOAD_LIMITS, ("POST", path), (limit + 1, False, False))
+    with pytest.raises(ValueError, match=path):
+        router.post(path)(example)
+
+
 def guarded_client(client, monkeypatch, *, unread=False):
     """Trap entry to a declared handler and, for prechecks, receipt of any body."""
-    from fastapi.testclient import TestClient
-
     async def forbidden(*args, **kwargs):
         pytest.fail("Reached upload handler before admission")
 
@@ -279,6 +320,7 @@ def test_login_refuses_oversized_file_before_spooling(production_client, monkeyp
             for mount in ("/api", "/api/v1"):
                 response = await client.post(mount + "/auth/login", content=body(), headers=headers)
                 assert response.status_code == 413
+                assert response.json()["detail"] == "Request body is too large."
 
     asyncio.run(run())
 
@@ -292,6 +334,7 @@ def test_login_whole_body_limit(production_client, monkeypatch, content_type):
                 response = client.post(mount + "/auth/login", content=b"x" * size,
                                        headers={"Content-Type": content_type, "Content-Length": length})
                 assert response.status_code == 413
+                assert response.json()["detail"] == "Request body is too large."
 
 
 @pytest.mark.parametrize("multipart", [False, True])

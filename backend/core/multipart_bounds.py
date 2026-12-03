@@ -23,9 +23,10 @@ from core.storage_space import existing_storage_directory, print_file_storage_ro
 # Declared form uploads. Slicer and Education parse their authenticated streams directly.
 REVISION_PATH = "/models/{model_id}/revisions"
 LOGIN_PATH = "/auth/login"
+MAX_ANONYMOUS_BODY_BYTES = 64 * 1024
 # (method, path) -> (byte limit, check disk space, authenticate before parsing)
 UPLOAD_LIMITS = {
-    ("POST", LOGIN_PATH): (64 * 1024, False, False),
+    ("POST", LOGIN_PATH): (MAX_ANONYMOUS_BODY_BYTES, False, False),
     ("POST", REVISION_PATH): (MAX_COMPRESSED_BYTES, True, True),
     ("POST", "/print-files/upload"): (MAX_COMPRESSED_BYTES, True, True),
     ("POST", "/prints"): (MAX_COMPRESSED_BYTES, True, True),
@@ -100,7 +101,7 @@ class BoundedFormRequest(Request):
         return self._form
 
 
-def precheck_upload_request(request, limit, framing_bytes):
+def precheck_upload_request(request, limit, framing_bytes, oversize_detail=None):
     """Refuse oversized multipart requests on Content-Length before reading the body."""
     try:
         return check_upload_content_length(
@@ -109,7 +110,7 @@ def precheck_upload_request(request, limit, framing_bytes):
     except InvalidContentLengthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     except UploadContentLengthExceeded as exc:
-        raise HTTPException(status_code=413, detail=str(exc)) from None
+        raise HTTPException(status_code=413, detail=oversize_detail or str(exc)) from None
 
 
 def check_disk_space(size, storage_root):
@@ -129,9 +130,10 @@ class MultipartBudget:
     def __init__(self, request, limit, storage_root, *, whole_body=False):
         self.limit = limit
         self.storage_root = storage_root
+        self.oversize_detail = "Request body is too large." if whole_body else None
         framing = 0 if whole_body else MULTIPART_FRAMING_BYTES
         self.body_limit = limit + framing
-        self.declared = precheck_upload_request(request, limit, framing) or 0
+        self.declared = precheck_upload_request(request, limit, framing, self.oversize_detail) or 0
         self.received = 0
         if storage_root is not None:
             check_disk_space(self.declared, storage_root)
@@ -139,7 +141,8 @@ class MultipartBudget:
     def accept(self, chunk):
         self.received += len(chunk)
         if self.received > self.body_limit:
-            raise HTTPException(status_code=413, detail=size_refusal(self.received, self.limit))
+            detail = self.oversize_detail or size_refusal(self.received, self.limit)
+            raise HTTPException(status_code=413, detail=detail)
         if self.storage_root is not None and self.received > self.declared:
             check_disk_space(self.received, self.storage_root)
         return max(self.declared, self.received)
@@ -165,6 +168,9 @@ class BoundedUploadRoute(APIRoute):
         for method in self.methods:
             if (method, path) not in UPLOAD_LIMITS:
                 raise ValueError(f"Missing multipart upload limit for {method} {self.path}")
+            limit, _, authenticate = UPLOAD_LIMITS[method, path]
+            if not authenticate and limit > MAX_ANONYMOUS_BODY_BYTES:
+                raise ValueError(f"Anonymous body limit exceeds 64 KiB for {method} {self.path}")
 
         from core.dependencies import _resolve_current_user
         credentials = get_dependant(path=self.path, call=_resolve_current_user)
@@ -186,7 +192,7 @@ class BoundedUploadRoute(APIRoute):
             storage = None
             if disk_check:
                 storage = revision_storage_root() if path == REVISION_PATH else print_file_storage_root()
-            budget = MultipartBudget(request, limit, storage, whole_body=path == LOGIN_PATH)
+            budget = MultipartBudget(request, limit, storage, whole_body=not authenticate)
 
             async def bounded_receive():
                 message = await request.receive()
@@ -196,8 +202,8 @@ class BoundedUploadRoute(APIRoute):
                 return message
 
             bounded = BoundedFormRequest(request.scope, bounded_receive, request._send)
-            if path == LOGIN_PATH:
-                # Check the entire small login body before any parser opens a file.
+            if not authenticate:
+                # Check the entire anonymous body before any parser opens a file.
                 # Request.form() also ignores unsupported media types without reading.
                 await bounded.body()
             return await original(bounded)
