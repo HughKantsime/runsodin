@@ -219,6 +219,8 @@ def test_render_png_pdf_and_draft_preview(inventory_client, review_db, monkeypat
         assert image.size == (px(60), px(24))
         assert image.getpixel((px(40), px(3))) == (170, 187, 204)
         assert image.getpixel((px(49), px(1))) == (0, 0, 0)
+        # A line fills its box: the corner opposite the old diagonal is ink too.
+        assert image.getpixel((px(49) + 2, px(9) - 3)) == (0, 0, 0)
         def ink(rect):
             crop = image.crop(tuple(px(v) for v in rect))
             return ImageChops.difference(crop, Image.new("RGB", crop.size, "white")).getbbox()

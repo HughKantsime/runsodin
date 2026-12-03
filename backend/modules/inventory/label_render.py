@@ -147,7 +147,8 @@ def label_image(layout, spool, spool_defs, filament_defs):
             if re.fullmatch("[a-fA-F0-9]{6}", color):
                 tile.paste("#" + color, (0, 0, w, h))
         else:
-            ImageDraw.Draw(tile).line((0, 0, w-1, h-1), fill="black", width=max(1, px(0.25)))
+            # A line is a rule: its box filled, so it is straight and as thick as the box's short side.
+            tile.paste("black", (0, 0, w, h))
         label.paste(tile, (x, y), tile)
     return label
 
