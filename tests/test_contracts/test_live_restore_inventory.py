@@ -136,6 +136,7 @@ POST027_RAW_TABLES = {
     "python:076-spool-tags": {},  # Adds spool_tags (ORM).
     "python:077-label-designs": {},  # Adds label_designs (ORM).
     "python:078-job-not-before-printer-bed-clear": {},  # ORM columns.
+    "python:079-slicer-arrival": {},  # Destination columns on api_tokens.
     "python:070-printer-delete-history": {},  # Columns on existing raw tables.
     "python:069-alert-send-claims": {},  # The claims table belongs to the shared ORM inventory.
     "python:068-maintenance-intervals": {},  # Adds columns and odometer triggers on existing tables.
@@ -201,6 +202,7 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
     expected_columns["print_archives"] = sorted([*expected_columns["print_archives"], "deleted_printer_name"])
     expected_columns["print_jobs"] = sorted([*expected_columns["print_jobs"], "completed_counted_at", "printer_name",
                                               "deleted_printer_org_id", "deleted_printer_public"])
+    expected_columns["api_tokens"] = sorted([*expected_columns["api_tokens"], "arrival", "printer_id", "cost_center_id"])
     assert live_columns == expected_columns
     # Registered migrations add exactly their source-owned functions and triggers.
     import importlib

@@ -170,7 +170,8 @@ POLICY_INVENTORY = (
     _entry("jobs.routes.jobs_lifecycle", "start/complete/fail/reset/resubmit/link/move", "job/printer", "mutate", "job write access including the unscoped submitter exception and existing Education lifecycle checks", (), "test_unscoped_jobs_and_models.py", "guarded"),
     _entry("jobs.routes.jobs_agent", "cancel/approve/reject", "job", "mutate", "action and agent scope, job write access and generic Education mutation guard", (), "test_unscoped_jobs_and_models.py", "guarded"),
     _entry("jobs.bulk_actions", "apply_bulk_action", "job", "mutate", "per-job write access and generic Education mutation guard", ("jobs.routes.jobs_crud",), "test_unscoped_jobs_and_models.py", "guarded"),
-    _entry("models_library.routes.models_crud", "CRUD", "model/file", "read/mutate", "Scoped model and variant writes; unscoped payloads remain available for scheduling under the Education and file audience guards", (), "test_unscoped_jobs_and_models.py", "guarded"),
+    _entry("models_library.routes.slicer", "receive/queue_upload", "file/model/job/submission", "upload and submit", "slicer-only credential and live upload permission; queue requires jobs.submit, exact file binding and generic model admission; teacher review requires Education license, student cost-center grant, training and quotas", ("model library", "queue", "teacher review"), "test_slicer_receiver.py", "guarded"),
+    _entry("models_library.routes.models_crud", "CRUD and stage_model_schedule", "model/file", "read/mutate", "Scoped model and variant writes; unscoped payloads remain available for scheduling under the Education and file audience guards", (), "test_unscoped_jobs_and_models.py", "guarded"),
     _entry("models_library.routes._models_helpers", "_locked_revision_model", "model", "revise", "model write access rechecked under the revision lock", ("models_library.routes.models_crud",), "test_unscoped_jobs_and_models.py", "guarded"),
     _entry("models_library.routes.print_files", "upload/delete/schedule", "file/model/printer", "upload/delete/queue", "scoped deletion and Education file access, with unscoped files and printers available for scheduling", (), "test_unscoped_jobs_and_models.py", "guarded"),
     _entry("models_library.routes.print_file_names", "rename_print_file", "file", "rename", "file write access and generic Education payload guard", (), "test_unscoped_jobs_and_models.py", "guarded"),
@@ -257,6 +258,7 @@ _SENSITIVE_SQL = re.compile(
     re.IGNORECASE,
 )
 _EXPLICIT_SURFACE_PATHS = (
+    "modules/models_library/routes/slicer.py",  # Delegates queue and Education writes.
     "modules/inventory/routes/label_designs.py",
     "modules/printers/routes_print_objects.py",
     "core/filament_evidence_backfill.py",

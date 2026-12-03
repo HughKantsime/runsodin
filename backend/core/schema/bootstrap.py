@@ -187,7 +187,7 @@ RAW_REQUIRED_COLUMNS = {
     "timelapse_retirement_moves": frozenset("operation_id object_index kind digest_sha256 phase verified_ctime_ns".split()),
     "active_sessions": frozenset("id user_id token_jti ip_address user_agent created_at last_seen_at".split()),
     "ams_telemetry": frozenset("id printer_id ams_unit humidity temperature recorded_at humidity_percent".split()),
-    "api_tokens": frozenset("id user_id name token_hash token_prefix scopes expires_at last_used_at created_at".split()),
+    "api_tokens": frozenset("id user_id name token_hash token_prefix scopes expires_at last_used_at created_at arrival printer_id cost_center_id".split()),
     "groups": frozenset("id name description owner_id created_at updated_at is_org branding_json settings_json".split()),
     "hms_error_history": frozenset("id printer_id code message severity source occurred_at".split()),
     "idempotency_keys": frozenset("key user_id method path request_hash auth_fingerprint state response_status response_body response_media_type created_at updated_at".split()),
@@ -354,7 +354,7 @@ def _orm_checksum() -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-CURRENT_ORM_BASELINE = "job_not_before_printer_bed_clear_078"
+CURRENT_ORM_BASELINE = "slicer_arrival_079"
 
 # Post-027 migrations, applied in this order on the current path only. Each must be
 # additive and must never fail because of existing user data (data-dependent
@@ -409,6 +409,7 @@ POST027_MIGRATIONS = (
     ("python:076-spool-tags", "core.schema.migrations.076_spool_tags"),
     ("python:077-label-designs", "core.schema.migrations.077_label_designs"),
     ("python:078-job-not-before-printer-bed-clear", "core.schema.migrations.078_job_not_before_printer_bed_clear"),
+    ("python:079-slicer-arrival", "core.schema.migrations.079_slicer_arrival"),
 )
 
 
@@ -675,7 +676,7 @@ def _bootstrap_database_contract(
             applied.append("python:027-power-target-operations")
         if contract is None:
             for migration_id, module_name in POST027_MIGRATIONS:
-                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert", "python:068-maintenance-intervals", "python:069-alert-send-claims", "python:070-printer-delete-history", "python:071-spool-weight-readings", "python:072-filament-record", "python:073-spoolman-filament-id", "python:074-open-catalogue", "python:075-custom-fields", "python:076-spool-tags", "python:077-label-designs", "python:078-job-not-before-printer-bed-clear"}:
+                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert", "python:068-maintenance-intervals", "python:069-alert-send-claims", "python:070-printer-delete-history", "python:071-spool-weight-readings", "python:072-filament-record", "python:073-spoolman-filament-id", "python:074-open-catalogue", "python:075-custom-fields", "python:076-spool-tags", "python:077-label-designs", "python:078-job-not-before-printer-bed-clear", "python:079-slicer-arrival"}:
                     continue
                 if apply_python_migration(connection, module_name):
                     applied.append(migration_id)
@@ -740,6 +741,8 @@ def _bootstrap_database_contract(
             applied.append("python:077-label-designs")
         if contract is None and apply_python_migration(connection, "core.schema.migrations.078_job_not_before_printer_bed_clear"):
             applied.append("python:078-job-not-before-printer-bed-clear")
+        if contract is None and apply_python_migration(connection, "core.schema.migrations.079_slicer_arrival"):
+            applied.append("python:079-slicer-arrival")
         if _record_orm_baseline(connection):
             applied.append("orm-baseline:1")
         if contract is None:

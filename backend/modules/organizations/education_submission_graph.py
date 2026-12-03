@@ -153,6 +153,11 @@ def _commit_submission_graph(
         text("UPDATE print_files SET model_id=:model_id WHERE id=:file_id"),
         {"model_id": model_id, "file_id": print_file_id},
     )
+    if "_slicer" in principal:
+        from modules.organizations.services import check_slicer_education
+        from core.slicer_tokens import admit_job
+        check_slicer_education(db, principal, cost_center_id)
+        admit_job(db, principal, print_file_id, digest)
     job = Job(
         model_id=model_id, item_name=metadata.project_name, status=JobStatus.SUBMITTED,
         priority=3, quantity=1, submitted_by=principal["id"],

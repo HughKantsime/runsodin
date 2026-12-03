@@ -91,7 +91,15 @@ export interface AdminSession extends Omit<Session, 'is_current'> {
 
 // ---- API Token ----
 
-export interface ApiToken {
+export type SlicerArrival = 'library' | 'queue' | 'education';
+
+interface SlicerDestination {
+  arrival?: SlicerArrival;
+  printer_id?: number | null;
+  cost_center_id?: number | null;
+}
+
+export interface ApiToken extends SlicerDestination {
   id: number;
   name: string;
   prefix: string;
@@ -104,13 +112,13 @@ export interface ApiToken {
 /** A signed-in administrator can see another owner's Square grant. */
 export type ManagedSquareGrant = Pick<ApiToken, 'id' | 'name' | 'scopes'> & { owner_username: string }
 
-export interface ApiTokenCreate {
+export interface ApiTokenCreate extends SlicerDestination {
   name: string;
   scopes?: string[];
   expires_days?: number | null;
 }
 
-export interface ApiTokenCreateResponse extends ApiToken {
+export interface ApiTokenCreateResponse extends Omit<ApiToken, 'last_used_at'> {
   token: string; // Full token, only returned on creation
 }
 

@@ -1,5 +1,6 @@
 """O.D.I.N. — Print File Upload and Management."""
 
+from asyncio import CancelledError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status, UploadFile, File, Form
 from starlette.responses import JSONResponse
 from core.rate_limit import limiter
@@ -28,16 +29,13 @@ from core.middleware.dry_run import dry_run_preview, is_dry_run
 from core.rbac import AGENT_WRITE_SCOPE, check_org_access, check_org_write, require_any_scope, require_role, require_action
 from core.responses import build_next_actions, next_action
 from modules.models_library.printer_fit import uploaded_file_fit
-from modules.models_library.upload_storage import _studio_print_notes, _normalize_model_name, _fresh_upload_actor, _visible_upload_duplicate, _own_upload_model, _new_upload_path
+from modules.models_library.upload_storage import ALLOWED_PRINT_FILE_EXTENSIONS, _get_accessible_printer, _validate_studio_print_file_name, _studio_print_notes, _normalize_model_name, _fresh_upload_actor, _visible_upload_duplicate, _own_upload_model, _new_upload_path
 from core.print_file_limits import MAX_PLATE_JSON_BYTES, MIB, UPLOAD_EXPANSION_REFUSALS
 from modules.models_library.upload_stream import UploadPrecheckRoute
 
 log = logging.getLogger("odin.api")
 
 router = APIRouter(tags=["Print Files"], route_class=UploadPrecheckRoute)
-
-ALLOWED_PRINT_FILE_EXTENSIONS = {".3mf", ".gcode", ".bgcode"}
-
 
 def _parse_studio_profile_metadata(raw: Optional[str]) -> Optional[dict]:
     """Parse Studio's JSON profile_metadata multipart field."""
@@ -61,39 +59,6 @@ def _parse_studio_profile_metadata(raw: Optional[str]) -> Optional[dict]:
         )
     return parsed
 
-
-def _validate_studio_print_file_name(filename: str) -> str:
-    ext = os.path.splitext(filename or "")[1].lower()
-    if ext not in ALLOWED_PRINT_FILE_EXTENSIONS:
-        raise OdinError(
-            ErrorCode.validation_failed,
-            "Only .3mf, .gcode, and .bgcode files are supported",
-            status=400,
-            retriable=False,
-        )
-    return ext
-
-
-def _get_accessible_printer(db: Session, printer_id: int, current_user: dict, *, allow_shared=False):
-    printer = db.execute(
-        text("SELECT id, name, org_id, api_type, machine_type, is_active, shared, bed_x_mm, bed_y_mm FROM printers WHERE id = :id"),
-        {"id": printer_id},
-    ).fetchone()
-    if not printer:
-        raise OdinError(
-            ErrorCode.printer_not_found,
-            f"Printer {printer_id} not found",
-            status=404,
-            retriable=False,
-        )
-    if not (check_org_write(current_user, printer.org_id, operate=True) or (allow_shared and printer._mapping.get("shared"))):
-        raise OdinError(
-            ErrorCode.printer_not_found,
-            f"Printer {printer_id} not found",
-            status=404,
-            retriable=False,
-        )
-    return printer
 
 # ──────────────────────────────────────────────
 # Print Files (3MF upload & management)
@@ -131,6 +96,11 @@ async def upload_3mf(
     current_user: dict = Depends(require_action("upload.upload", scope="write:models")), db: Session = Depends(get_db)
 ):
     """Upload and parse a print file (.3mf, .gcode, or .bgcode)."""
+    return await store_print_file(file, target_printer_id, current_user, db,
+                                  disk_checked_bytes=getattr(request.state, "disk_checked_bytes", 0))
+
+
+async def store_print_file(file, target_printer_id, current_user, db, *, required_scope="write:models", stage_job=None, disk_checked_bytes=0):
     from modules.models_library import print_file_meta as pfm
 
     from core.print_file_binding import bind_file, clear_binding
@@ -144,13 +114,16 @@ async def upload_3mf(
         raise HTTPException(status_code=400, detail="Only .3mf, .gcode, and .bgcode files are supported")
 
     from modules.models_library.upload_stream import write_upload
-    tmp_path, file_hash = await write_upload(file, ext, disk_checked_bytes=getattr(request.state, "disk_checked_bytes", 0))
+    tmp_path, file_hash = await write_upload(file, ext, disk_checked_bytes=disk_checked_bytes)
     duplicate_info = None
     stored_path = None
     file_id = None
     final_created = False
     commit_started = False
     try:
+        if "_slicer_plate" in current_user:
+            from core.print_payload import validate_plate
+            validate_plate(tmp_path, current_user["_slicer_plate"], "bambu" if ext == ".3mf" else "")
         if ext == ".3mf":
             # --- .3mf path: full metadata parse ---
             # The API process never parses the untrusted package: the zip directory,
@@ -180,7 +153,7 @@ async def upload_3mf(
                 log.info("3MF mesh preview not produced (refused, too large or too slow)")
             mesh_json = json.dumps(mesh_data, allow_nan=False) if mesh_data else None
 
-            current_user = await _fresh_upload_actor(db, current_user)
+            current_user = await _fresh_upload_actor(db, current_user, required_scope)
             duplicate_info = _visible_upload_duplicate(db, file_hash, current_user)
 
             # Store in database
@@ -282,8 +255,8 @@ async def upload_3mf(
                 final_created = True
                 with open(tmp_path, "rb") as source:
                     shutil.copyfileobj(source, output)
-            db.execute(text("UPDATE print_files SET stored_path = :p, original_filename = :fn WHERE id = :id"),
-                       {"p": stored_path, "fn": file.filename, "id": file_id})
+            db.execute(text("UPDATE print_files SET stored_path = :p, original_filename = :fn, storage_bytes = :size WHERE id = :id"),
+                       {"p": stored_path, "fn": file.filename, "size": os.path.getsize(tmp_path), "id": file_id})
 
             # Bed/compatibility metadata, read by the isolated 3MF analysis
             meta = analysis.file_meta
@@ -305,9 +278,16 @@ async def upload_3mf(
             clear_binding(db, file_id)
             bind_file(db, file_id, target_printer_id)
             log_audit(db, "print_file_uploaded", "print_file", file_id, {"target_printer_id": target_printer_id})
+            if current_user.get("_slicer", {}).get("arrival") == "library":
+                from core.slicer_tokens import audit
+                audit(db, current_user, "stored", file_id)
             db.flush()
+            if stage_job is not None:
+                stage_job(file_id, model_id, file_hash)
             commit_started = True
             db.commit()
+            if required_scope == "submit:slicer":
+                return {"id": file_id, "model_id": model_id, "model_name": normalized_name}
 
 
             return {
@@ -348,7 +328,7 @@ async def upload_3mf(
             import shutil
             project_name = filename_stem(file.filename)
             normalized_name = _normalize_model_name(project_name)
-            current_user = await _fresh_upload_actor(db, current_user)
+            current_user = await _fresh_upload_actor(db, current_user, required_scope)
             duplicate_info = _visible_upload_duplicate(db, file_hash, current_user)
 
             file_id = execute_insert_returning_id(db, """
@@ -373,8 +353,8 @@ async def upload_3mf(
                 final_created = True
                 with open(tmp_path, "rb") as source:
                     shutil.copyfileobj(source, output)
-            db.execute(text("UPDATE print_files SET stored_path = :p, original_filename = :fn WHERE id = :id"),
-                       {"p": stored_path, "fn": file.filename, "id": file_id})
+            db.execute(text("UPDATE print_files SET stored_path = :p, original_filename = :fn, storage_bytes = :size WHERE id = :id"),
+                       {"p": stored_path, "fn": file.filename, "size": os.path.getsize(tmp_path), "id": file_id})
 
             # Check for existing model or create new
             existing_model = None if target_printer_id is not None else _own_upload_model(db, normalized_name, project_name, current_user.get("group_id"))
@@ -416,9 +396,16 @@ async def upload_3mf(
             clear_binding(db, file_id)
             bind_file(db, file_id, target_printer_id)
             log_audit(db, "print_file_uploaded", "print_file", file_id, {"target_printer_id": target_printer_id})
+            if current_user.get("_slicer", {}).get("arrival") == "library":
+                from core.slicer_tokens import audit
+                audit(db, current_user, "stored", file_id)
             db.flush()
+            if stage_job is not None:
+                stage_job(file_id, model_id, file_hash)
             commit_started = True
             db.commit()
+            if required_scope == "submit:slicer":
+                return {"id": file_id, "model_id": model_id, "model_name": normalized_name}
 
             return {
                 "id": file_id,
@@ -447,7 +434,7 @@ async def upload_3mf(
                 "target_printer_id": target_printer_id,
                 **uploaded_file_fit(db, current_user, file_id),
             }
-    except Exception as exc:
+    except (Exception, CancelledError) as exc:
         rollback_failed = False
         try:
             db.rollback()
@@ -461,8 +448,13 @@ async def upload_3mf(
                 log.warning("Upload cleanup failed for file %s", file_id)
         if uncertain:
             log.warning("Upload transaction outcome unknown for file %s; payload retained", file_id)
+        if isinstance(exc, CancelledError):
+            raise
+        if uncertain:
             reference = f" with file reference {file_id}" if file_id is not None else ""
             raise HTTPException(status_code=500, detail=f"Upload outcome is uncertain. Contact support{reference} before retrying.") from None
+        if required_scope == "submit:slicer" and isinstance(exc, OSError):
+            raise
         if isinstance(exc, (HTTPException, OdinError)):
             raise
         busy = isinstance(exc, OperationalError) and (

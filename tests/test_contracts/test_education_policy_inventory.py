@@ -60,6 +60,17 @@ def test_policy_inventory_gate_fails_for_new_unclassified_surface(
         validate_policy_inventory(discovered)
 
 
+def test_delegated_slicer_queue_is_a_registered_education_surface(tmp_path: Path) -> None:
+    from modules.organizations.education_policy_inventory import discover_execution_surfaces, POLICY_INVENTORY
+
+    receiver = tmp_path / "modules" / "models_library" / "routes" / "slicer.py"
+    receiver.parent.mkdir(parents=True)
+    receiver.touch()  # Delegation needs to stay registered even without sensitive SQL.
+    assert discover_execution_surfaces(tmp_path) == {"models_library.routes.slicer"}
+    entries = {entry["surface"]: entry for entry in POLICY_INVENTORY}
+    assert "stage_model_schedule" in entries["models_library.routes.models_crud"]["callable_or_topic"]
+
+
 def test_central_policy_interface_covers_lifecycle_and_dispatch() -> None:
     from core.interfaces.education_policy import EducationPolicyProvider
 

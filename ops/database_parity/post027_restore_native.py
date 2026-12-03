@@ -737,6 +737,10 @@ def main():
             c.execute(text("DELETE FROM printers WHERE id=990070"))
             c.execute(text("UPDATE jobs SET not_before='2027-01-03 17:30:00' WHERE id=990034"))
             c.execute(text("UPDATE printers SET bed_clear_minutes=27 WHERE id=990046"))
+            c.execute(text("INSERT INTO api_tokens(id,user_id,name,token_hash,token_prefix,scopes,arrival,printer_id,cost_center_id) "
+                           "VALUES (990079,3,'Queue fixture','unusable','q-fixture',:scopes,'queue',990046,NULL),"
+                           "(990080,3,'Teacher fixture','unusable','e-fixture',:scopes,'education',NULL,990048)"),
+                      {"scopes": json.dumps(["submit:slicer"])})
             #048 Training and completion evidence survive the canonical round trip.
             c.execute(text("INSERT INTO education_memberships(user_id,org_id) VALUES(3,1) ON CONFLICT(user_id,org_id) DO NOTHING"))
             c.execute(text("INSERT INTO education_cost_centers(id,org_id,name_key,code_key,display_name,code,state,revision,created_by) VALUES(990048,1,'training048','training048','Training048','Training048','active',1,3)"))
@@ -776,6 +780,9 @@ def main():
                                   "spoolman_filament_id,custom_fields FROM filament_library WHERE id=990046")).one() == (
                 'catalogue-roundtrip', 1.24, ['112233', '445566'], 'coaxial', 990046, {'batch': 'F-42'})
             assert c.execute(text("SELECT not_before FROM jobs WHERE id=990034")).scalar_one().isoformat() == '2027-01-03T17:30:00'
+            assert c.execute(text("SELECT arrival,printer_id,cost_center_id FROM api_tokens "
+                                  "WHERE id IN (990079,990080) ORDER BY id")).all() == [
+                ('queue', 990046, None), ('education', None, 990048)]
             assert c.execute(text("SELECT bed_clear_minutes FROM printers WHERE id=990046")).scalar_one() == 27
             assert c.execute(text("SELECT custom_fields FROM spools WHERE id=990046")).scalar_one() == {'shelf': 'A1'}
             assert c.execute(text("SELECT entity,org_id,key,label,field_type,multi_choice,sort_order "

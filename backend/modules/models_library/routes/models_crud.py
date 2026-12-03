@@ -161,8 +161,8 @@ def delete_model(model_id: int, current_user: dict = Depends(require_action("mod
     db.commit()
 
 
-def _schedule_file(db, model, principal):
-    file_id = model.print_file_id
+def _schedule_file(db, model, principal, *, uploaded_file_id=None):
+    file_id = uploaded_file_id if uploaded_file_id is not None else model.print_file_id
     if file_id is None:
         file_id = db.execute(text("SELECT id FROM print_files WHERE model_id=:id ORDER BY id DESC LIMIT 1"), {"id": model.id}).scalar()
     if file_id is None:
@@ -236,8 +236,23 @@ def schedule_from_model(
     current_user: dict = Depends(require_action("jobs.submit", scope="write:jobs")), db: Session = Depends(get_db)
 ):
     """Queue a model, or submit it for review when viewer approval is enabled."""
+    result, alert_plan = stage_model_schedule(db, model_id, printer_id, options, current_user)
+    db.commit()
+    if options and options.quick_print and result["status"] != "submitted":
+        if result["hold"]:
+            result.update(waiting_reason="The job is on hold.", also_scheduled=0)
+        else:
+            from modules.jobs.services import assign_quick_print
+            result.update(assign_quick_print(db, result["job_id"], current_user))
+    if alert_plan is not None:
+        from modules.notifications.services import deliver_staged_alert
+        deliver_staged_alert(db, alert_plan)
+    return result
+
+
+def stage_model_schedule(db, model_id, printer_id, options, current_user, *, uploaded_file_id=None):
     from core.interfaces.queue_creation import require_queue_creation_provider
-    from modules.jobs.services import assign_quick_print, viewer_approval_required
+    from modules.jobs.services import viewer_approval_required
     submission = viewer_approval_required(db, current_user)
     queue_creator = require_queue_creation_provider()
     model = db.query(Model).filter(Model.id == model_id).first()
@@ -255,7 +270,7 @@ def schedule_from_model(
     if not submission:
         require_schedule_options(db, current_user, printer_id, options)
     opts = options or ModelScheduleOptions()
-    file = _schedule_file(db, model, current_user)
+    file = _schedule_file(db, model, current_user, uploaded_file_id=uploaded_file_id)
     from core.print_file_binding import require_bound_target, target_printer
     run_quick_print = opts.quick_print and not submission and not opts.hold
     if run_quick_print and printer_id is None:
@@ -300,6 +315,17 @@ def schedule_from_model(
                 # Preserve the ordinary first-plate default, but validate actual bytes.
                 plate_index = opts.plate_index if opts.plate_index is not None else 0
                 validate_plate(snapshot.path, plate_index, api_type)
+                if uploaded_file_id is not None:
+                    from modules.printers.services import slicer_needs_mapping
+                    source_count = len(json.loads(file.filaments_json or "[]"))
+                    if printer is None and suffix in (".gcode", ".bgcode"):
+                        from modules.models_library.gcode_facts import read_facts
+                        _, facts = read_facts(snapshot.path)
+                        if facts:
+                            source_count = len(facts["plates"][0]["filaments"])
+                    if slicer_needs_mapping(db, printer, source_count):
+                        opts.hold = True
+                        opts.notes = "Choose the tray for each filament before releasing this job."
                 if plate_index > 0 and suffix == ".3mf":
                     other_plate = True
                     selected_plate = next((s for s in _plate_summaries(snapshot.path) if s["plate_index"] == plate_index), None)
@@ -311,7 +337,10 @@ def schedule_from_model(
         file_id = file.id
 
     colors = []
-    if model.color_requirements:
+    uploaded_variant = uploaded_file_id is not None and file.id != model.print_file_id
+    if uploaded_variant:
+        colors = [f["color"] for f in json.loads(file.filaments_json or "[]") if f.get("color")]
+    elif model.color_requirements:
         req = model.color_requirements if isinstance(model.color_requirements, dict) else json.loads(model.color_requirements)
         for slot_key in sorted(req.keys()):
             slot = req[slot_key]
@@ -323,7 +352,10 @@ def schedule_from_model(
     plate_grams = selected_plate.get("filament_grams") if selected_plate else None
     plate_seconds = selected_plate.get("print_time_seconds") if selected_plate else None
     plate_hours = round(plate_seconds / 3600.0, 2) if plate_seconds else None
-    if not other_plate:
+    if uploaded_variant and not other_plate:
+        plate_grams = file.total_weight_grams
+        plate_hours = file.print_time_seconds / 3600 if file.print_time_seconds else None
+    if not other_plate and not uploaded_variant:
         estimate_basis = "model"
         estimated_cost, suggested_price, _ = calculate_job_cost(db, model_id=model.id)
         duration_hours = model.build_time_hours or 0
@@ -364,27 +396,16 @@ def schedule_from_model(
         log_audit(db, "job.created", "job", job_id, {"item_name": model.name, "status": "submitted"})
     log_audit(db, "model.scheduled", "model", model.id, {"job_id": job_id, "print_file_id": file_id,
               "plate_index": plate_index, "printer_id": printer_id})
-    db.commit()
-    assignment = {}
-    if run_quick_print:
-        assignment = assign_quick_print(db, job_id, current_user)
-    elif opts.quick_print and opts.hold and not submission:
-        assignment = {"waiting_reason": "The job is on hold.", "also_scheduled": 0}
-    if alert_plan is not None:
-        from modules.notifications.alert_dispatcher import deliver_staged_alert
-        deliver_staged_alert(db, alert_plan)
-
     return {
         "job_id": job_id,
         "model_id": model.id,
         "model_name": model.name,
         "status": "submitted" if submission else "pending",
         "hold": opts.hold,
-        **assignment,
         # model = plate 1 / model-level numbers; selected_plate = that plate's numbers;
         # plate_unknown = the 3MF records no grams/time for that plate (estimate left empty).
         "estimate_basis": estimate_basis,
-    }
+    }, alert_plan
 
 
 # ──────────────────────────────────────────────

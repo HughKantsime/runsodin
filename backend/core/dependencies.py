@@ -285,12 +285,14 @@ def validate_perimeter_access_token(token: str, db: Session, request=None) -> Op
     return validate_access_token(token, db, request=request)
 
 
-def resolve_user_api_token(api_key: str, db: Session, request=None) -> Optional[dict]:
+def resolve_user_api_token(api_key: str, db: Session, request=None, *, for_slicer=False) -> Optional[dict]:
     """Principal for a per-user scoped API token (odin_xxx), or None.
 
     Shared by both API token headers and carriers that cannot send
     headers (e.g. an <img> stream URL); the caller binds the actor.
     """
+    if for_slicer and request is None:
+        raise ValueError("Slicer token resolution requires a request")
     if not isinstance(api_key, str) or not api_key.startswith("odin_"):
         return None
     prefix = api_key[:10]
@@ -374,9 +376,20 @@ def resolve_user_api_token(api_key: str, db: Session, request=None) -> Optional[
         return None
     if "agent:write" in scopes and user.role not in {"admin", "operator"}:
         return None
-    from core.api_token_policy import TAG_SCAN_SCOPE
+    from core.api_token_policy import SLICER_SCOPE, TAG_SCAN_SCOPE
     if TAG_SCAN_SCOPE in scopes and user.role not in {"admin", "operator"}:
         return None
+    if scopes == [SLICER_SCOPE] and not for_slicer:
+        return None
+    if for_slicer and user.is_active:
+        # The credential matched even if the fleet license gate below denies admission.
+        request.state.slicer_actor = {"id": user.id, "_token_prefix": candidate.token_prefix,
+                                      "_slicer": {"arrival": candidate.arrival}}
+        if scopes != [SLICER_SCOPE]:
+            from core.audit_actor import bind_verified_actor
+            from core.slicer_tokens import SlicerRefusal
+            bind_verified_actor(db, user._mapping, "user_api_token")
+            raise SlicerRefusal(401, "Create a slicer key in ODIN.")
     principal = _principal(
         user,
         "user_api_token", db, request,
@@ -386,6 +399,9 @@ def resolve_user_api_token(api_key: str, db: Session, request=None) -> Optional[
     if principal:
         principal["_token_expires_at"] = candidate.expires_at
         principal["_token_name"] = candidate.name
+        if for_slicer:
+            principal["_token_prefix"] = candidate.token_prefix
+            principal["_slicer"] = {k: candidate._mapping[k] for k in ("arrival", "printer_id", "cost_center_id")}
     return principal
 
 

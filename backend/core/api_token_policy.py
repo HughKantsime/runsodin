@@ -1,6 +1,10 @@
 """Shared allowlist and parsing for scoped API credentials."""
 import json
 
+SLICER_SCOPE = "submit:slicer"
+# General perimeter-only endpoints admit odin_ carriers before route-level authentication.
+# Keep their cheap rejection possible without weakening the random lookup prefix.
+SLICER_TOKEN_SUFFIX = ".slicer"
 SQUARE_SETUP_SCOPE = "write:square_setup"
 TAG_SCAN_SCOPE = "write:tag_scan"
 
@@ -8,7 +12,7 @@ VALID_SCOPES = {
     "read", "write",
     # Explicit opt-in for inspected stock operations; broad write/admin do not imply it.
     "write:production",
-    SQUARE_SETUP_SCOPE,
+    SQUARE_SETUP_SCOPE, SLICER_SCOPE,
     # Explicit opt-in for tag reader scans only; broad write/admin/write:spools do not imply it.
     TAG_SCAN_SCOPE,
     "read:printers", "write:printers",
@@ -35,12 +39,14 @@ def parse_token_scopes(value):
         return None
     if not isinstance(scopes, list) or not scopes or any(not isinstance(scope, str) or scope not in VALID_SCOPES for scope in scopes):
         return None
+    if SLICER_SCOPE in scopes and scopes != [SLICER_SCOPE]:
+        return None
     return scopes
 
 
 def token_scope_granted(scopes, required):
     """Broad permissions never imply explicit production, Square or tag-scan delegation."""
-    if required in ("write:production", SQUARE_SETUP_SCOPE, TAG_SCAN_SCOPE):
+    if required in ("write:production", SQUARE_SETUP_SCOPE, TAG_SCAN_SCOPE, SLICER_SCOPE):
         return required in scopes
     if required in scopes or "admin" in scopes:
         return True
