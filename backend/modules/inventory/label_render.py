@@ -14,7 +14,7 @@ from modules.inventory.custom_fields import project_custom_fields
 from modules.inventory.label_layout import FILAMENT_FIELDS, PAPER, SPOOL_FIELDS, TOKEN
 
 DPI = 300
-# Bound raster work across a request, including labels and every element tile.
+# Bound raster work across a request, including paper, labels and every element tile.
 MAX_RENDER_PIXELS = 2_000_000_000
 FONT_DIR = Path(__file__).resolve().parents[1] / "orders" / "fonts"
 
@@ -33,6 +33,15 @@ def max_labels_per_request(layout):
     for box in layout.elements:
         width, height = _box_size(box)
         pixels += width * height
+    sheet = layout.page.sheet
+    if sheet:
+        paper_width, paper_height = PAPER[sheet.paper]
+        paper_pixels = px(paper_width) * px(paper_height)
+        capacity = sheet.rows * sheet.columns
+        full_sheets, remaining = divmod(MAX_RENDER_PIXELS, paper_pixels + capacity * pixels)
+        # Even a partly filled final sheet needs a whole sheet of paper.
+        extra_labels = max(0, remaining - paper_pixels) // pixels
+        return max(1, full_sheets * capacity + extra_labels)
     return max(1, MAX_RENDER_PIXELS // pixels)
 
 

@@ -10,6 +10,8 @@ const inputStyle = 'block w-full min-w-0 border rounded p-2 bg-[var(--brand-surf
 const button = 'rounded border px-3 py-2 disabled:opacity-50'
 const elementNames = { text: 'Text', qr: 'QR code', swatch: 'Color swatch', line: 'Line' }
 const message = (error: unknown) => error instanceof Error ? error.message : 'The request failed. Try again.'
+type CountKey = 'rows' | 'columns'
+const clampCount = (value: number) => Math.min(30, Math.max(1, Math.trunc(value) || 1))
 
 function fieldLabel(field: string) {
   const [entity, ...path] = field.split('.')
@@ -35,6 +37,7 @@ export default function LabelDesigner({ audience, spools, orgId = null }: {
   const [design, setDesign] = useState<Design | null>(null)
   const [name, setName] = useState('')
   const [layout, setLayout] = useState<Layout>(initial)
+  const [countDraft, setCountDraft] = useState<Partial<Record<CountKey, string>>>({})
   const [shared, setShared] = useState(false)
   const [selected, select] = useState(0)
   const [sampleId, setSampleId] = useState(0)
@@ -76,11 +79,17 @@ export default function LabelDesigner({ audience, spools, orgId = null }: {
   }, [layout, spoolId, builtin, owner, orgId])
 
   function open(row: Design | null) {
+    setCountDraft({})
     setDesign(row); setName(row?.name || ''); setLayout(row?.spec || initial)
     setShared(!!row && row.org_id === null); select(0); setError(''); setDeleting(false)
   }
   function setPage(patch: Partial<Layout['page']>) { setLayout(v => ({ ...v, page: { ...v.page, ...patch } })) }
   function setSheet(patch: Partial<Sheet>) { setPage({ sheet: { ...sheetDefaults, ...sheet, ...patch } }) }
+  function editCount(key: CountKey, raw: string) {
+    setCountDraft(v => ({ ...v, [key]: raw }))
+    const n = Number(raw)
+    if (Number.isInteger(n) && n >= 1 && n <= 30) setSheet({ [key]: n })
+  }
   function change(index: number, patch: Partial<Element>) {
     setLayout(v => ({ ...v, elements: v.elements.map((el, i) => i === index ? { ...el, ...patch } as Element : el) }))
   }
@@ -95,7 +104,15 @@ export default function LabelDesigner({ audience, spools, orgId = null }: {
     setBusy(true); setError('')
     try {
       if (remove && design) { await labelDesigns.remove(design.id); open(null) }
-      else open(design ? await labelDesigns.update(design.id, name, layout) : await labelDesigns.create(name, layout, owner ?? null))
+      else {
+        let spec = layout
+        if (sheet) {
+          const rows = clampCount(Number(countDraft.rows ?? sheet.rows))
+          const columns = clampCount(Number(countDraft.columns ?? sheet.columns))
+          spec = { ...layout, page: { ...page, sheet: { ...sheet, rows, columns } } }
+        }
+        open(design ? await labelDesigns.update(design.id, name, spec) : await labelDesigns.create(name, spec, owner ?? null))
+      }
       await cache.invalidateQueries({ queryKey: ['label-designs', audience] })
     } catch (e) { setError(message(e)) } finally { setBusy(false) }
   }
@@ -118,14 +135,17 @@ export default function LabelDesigner({ audience, spools, orgId = null }: {
               <NumberInput label="Label width (mm)" min={10} value={page.width} update={width => setPage({ width })} />
               <NumberInput label="Label height (mm)" min={10} value={page.height} update={height => setPage({ height })} />
             </div>
-            <label className="block"><input type="checkbox" checked={!!sheet} onChange={e => setPage({ sheet: e.target.checked ? sheetDefaults : null })} /> Arrange labels on a sheet</label>
+            <label className="block"><input type="checkbox" checked={!!sheet} onChange={e => {
+              setCountDraft({}); setPage({ sheet: e.target.checked ? sheetDefaults : null })
+            }} /> Arrange labels on a sheet</label>
             {sheet && <div className="grid grid-cols-2 gap-2">
               <label>Paper size<select className={inputStyle} value={sheet.paper} onChange={e => setSheet({ paper: e.target.value as Sheet['paper'] })}>
                 <option value="letter">US Letter</option><option value="a4">A4</option>
               </select></label>
               {([['rows', 'Rows'], ['columns', 'Columns']] as const).map(([key, label]) =>
-                <NumberInput key={key} label={label} min={1} max={30} step="1" value={sheet[key]}
-                  update={n => setSheet({ [key]: Math.min(30, Math.max(1, Math.trunc(n) || 1)) })} />)}
+                <label key={key}>{label}<input className={inputStyle} type="number" min={1} max={30} step={1}
+                  value={countDraft[key] ?? sheet[key]} onChange={e => editCount(key, e.target.value)}
+                  onBlur={e => editCount(key, String(clampCount(e.target.valueAsNumber)))} /></label>)}
               {([['margin_x', 'Side margins (mm)'], ['margin_y', 'Top and bottom margins (mm)'],
                 ['gap_x', 'Column gap (mm)'], ['gap_y', 'Row gap (mm)']] as const).map(([key, label]) =>
                 <NumberInput key={key} label={label} value={sheet[key]} update={n => setSheet({ [key]: n })} />)}

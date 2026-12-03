@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import LabelDesigner from './LabelDesigner'
 import PrintLabelSheets from '../../components/inventory/PrintLabelSheets'
+import * as permissions from '../../permissions'
 import { labelDesigns, type Design, type Designs, type Layout } from '../../api/labelDesigns'
 
 const blank: Layout = { page: { width: 50, height: 25 }, elements: [] }
@@ -192,6 +194,39 @@ it('uses integer sheet counts from 1 to 30 in the saved layout', async () => {
   await waitFor(() => expect(save).toHaveBeenCalledWith('Sheet', expect.objectContaining({
     page: expect.objectContaining({ sheet: expect.objectContaining({ rows: 2, columns: 1 }) }),
   }), 1))
+})
+
+it('allows sheet counts to be cleared and retyped and clamps on blur', async () => {
+  const user = userEvent.setup()
+  show(<LabelDesigner audience="one" spools={[{ id: 51 }]} />)
+  await screen.findByRole('option', { name: 'Small (built-in)' })
+  await user.click(screen.getByLabelText('Arrange labels on a sheet'))
+  for (const label of ['Rows', 'Columns']) {
+    const input = screen.getByLabelText(label)
+    await user.clear(input)
+    expect(input).toHaveValue(null)
+    await user.type(input, '2')
+    expect(input).toHaveValue(2)
+  }
+  await user.clear(screen.getByLabelText('Rows'))
+  await user.type(screen.getByLabelText('Rows'), '31')
+  expect(screen.getByLabelText('Rows')).toHaveValue(31)
+  // While 31 is being edited, the preview keeps the last valid keystroke, 3.
+  await waitFor(() => expect(labelDesigns.preview).toHaveBeenLastCalledWith(expect.objectContaining({
+    page: expect.objectContaining({ sheet: expect.objectContaining({ rows: 3, columns: 2 }) }),
+  }), 51, expect.anything(), expect.any(AbortSignal)))
+  await user.tab()
+  expect(screen.getByLabelText('Rows')).toHaveValue(30)
+})
+
+it.each([true, false])('shows the print dialog designer link according to spools.edit=%s', async canEdit => {
+  vi.spyOn(permissions, 'canDo').mockImplementation(action => action === 'spools.edit' && canEdit)
+  show(<PrintLabelSheets audience="one" ids={[51]} />)
+  await screen.findByRole('option', { name: 'Small (built-in)' })
+  const link = screen.queryByRole('link', { name: 'Label designer' })
+  if (canEdit) expect(link).toHaveAttribute('href', '/spools?view=label-designer')
+  else expect(link).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 
 it('shows the maximum for an oversized printable file', async () => {

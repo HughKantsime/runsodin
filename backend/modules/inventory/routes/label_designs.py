@@ -2,6 +2,7 @@
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -113,6 +114,12 @@ def create_design(data: NewDesign, user: Editor, db: Database):
         if exc.status_code == 404:
             raise HTTPException(403, "You cannot create a label design for that owner.") from exc
         raise
+    if data.org_id is not None:
+        # SQLite can only bind signed 64-bit integer IDs.
+        if not -(2**63) <= data.org_id < 2**63 or not db.scalar(
+            text("SELECT 1 FROM groups WHERE id = :id AND is_org IS TRUE"), {"id": data.org_id}
+        ):
+            raise HTTPException(422, "Choose an existing organisation.")
     return _save(LabelDesign(org_id=data.org_id), data, user, db)
 
 

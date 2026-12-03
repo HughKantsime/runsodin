@@ -171,6 +171,17 @@ def test_shared_design_lifecycle_without_organizations(inventory_client, review_
     assert api.delete(path).status_code == 204
 
 
+@pytest.mark.parametrize("owner", [77, 78, 2**63])
+def test_design_requires_an_existing_organization(inventory_client, review_db, owner):
+    review_db.execute(text("INSERT INTO groups (id,name,is_org) VALUES (77,'Ordinary group',FALSE)"))
+    review_db.commit()
+    user(inventory_client, None, "admin")
+    response = create(inventory_client, org_id=owner)
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Choose an existing organisation."
+    assert review_db.execute(text("SELECT count(*) FROM label_designs")).scalar_one() == 0
+
+
 def test_custom_fields_are_scoped_and_render_as_literals(inventory_client, review_db):
     import json
     api = inventory_client
@@ -361,6 +372,33 @@ def test_render_work_budget(inventory_client, review_db, monkeypatch):
     assert api.post(BASE + "/preview?spool_id=501", json=spec).status_code == 200
     ordinary = create(api, {"page": {"width": 76, "height": 51}, "elements": [box("line")]}, name="Standard")
     assert Image.open(BytesIO(render(api, ordinary.json()["id"], ids).content)).n_frames == 200
+
+
+@pytest.mark.parametrize("rows,columns,width,height,boxes", [(1, 1, 100, 100, 1), (4, 2, 100, 60, 10)])
+def test_sheet_render_budget(inventory_client, review_db, monkeypatch, rows, columns, width, height, boxes):
+    stock(review_db)
+    sheet = dict(paper="letter", rows=rows, columns=columns)
+    spec = {"page": dict(width=width, height=height, sheet=sheet),
+            "elements": [box("line", width=width, height=height)] * boxes}
+    did = create(inventory_client, spec).json()["id"]
+    capacity = rows * columns
+    paper_pixels = px(215.9) * px(279.4)
+    label_pixels = px(width) * px(height) * (1 + boxes)
+    limit = max(n for n in range(201)
+                if n * label_pixels + ((n + capacity - 1) // capacity) * paper_pixels <= 2_000_000_000)
+    catalogue = inventory_client.get(DESIGNS).json()["designs"]
+    assert next(d for d in catalogue if d["id"] == did)["max_labels_per_request"] == limit
+    ids = ["501"] * 200
+    for n in (limit + 1, 200):
+        result = render(inventory_client, did, ",".join(ids[:n]))
+        assert result.status_code == 422
+        assert result.json()["detail"] == f"Print fewer labels at a time: this design allows {limit} per request."
+    page = render(inventory_client, did, ",".join(ids), page=1)
+    assert page.status_code == 200
+    assert Image.open(BytesIO(page.content)).size == (px(215.9), px(279.4))
+    # Exercise the exact full-request limit without painting two billion pixels.
+    monkeypatch.setattr("modules.inventory.routes.label_designs.label_image", lambda *args: Image.new("RGB", (1, 1)))
+    assert render(inventory_client, did, ",".join(ids[:limit]), format="pdf").status_code == 200
 
 
 def test_label_value_formatting(inventory_client, review_db):
