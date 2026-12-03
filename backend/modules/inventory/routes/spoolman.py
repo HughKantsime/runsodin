@@ -31,6 +31,7 @@ class SpoolmanImportPreviewRequest(BaseModel):
 
 
 class SpoolmanImportConfirmRequest(BaseModel):
+    custom_fields: bool = True
     snapshot: str = Field(min_length=1, max_length=128)
     spool_ids: Optional[list[Annotated[int, Field(strict=True, ge=1, le=MAX_SPOOLMAN_ID)]]] = Field(
         default=None, max_length=SPOOLMAN_MAX_ROWS
@@ -115,6 +116,7 @@ def import_from_spoolman(
         snapshot=body.snapshot,
         spool_ids=body.spool_ids,
         include_archived=body.include_archived,
+        custom_fields=body.custom_fields,
     )
 
 

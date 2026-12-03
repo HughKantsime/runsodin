@@ -19,6 +19,7 @@ import type {
   ConsumableUpdate,
   ConsumableAdjust,
   CustomFieldEntity,
+  CustomFieldValues,
   CustomFieldDefinition,
   CustomFieldCreate,
   CustomFieldUpdate,
@@ -28,6 +29,7 @@ import type {
 export interface SpoolmanLinkConflict { spoolman_spool_id: number; spools: { id: number | null; qr_code: string | null; org_id: number | null; label: string }[] }
 
 export interface SpoolmanImportFilament {
+  custom_fields: CustomFieldValues
   key: string
   spoolman_filament_id: number | null
   brand: string
@@ -48,6 +50,7 @@ export interface SpoolmanImportFilament {
 }
 
 export interface SpoolmanImportNewRow {
+  custom_fields: CustomFieldValues
   spoolman_spool_id: number
   brand: string
   name: string
@@ -88,10 +91,22 @@ export interface SpoolmanImportSkippedRow {
   reason: string
 }
 
+interface SpoolmanCustomFieldSummary {
+  spoolman_key: string
+  odin_key: string | null
+  label: string | null
+  status: 'mapped' | 'unmapped'
+  rows: number
+  usable: number
+  not_usable: number
+}
+
 export interface SpoolmanImportPreview {
+  custom_fields: { spool: SpoolmanCustomFieldSummary[]; filament: SpoolmanCustomFieldSummary[]; truncated: boolean }
   snapshot: string
   include_archived: boolean
   totals: {
+    custom_values: number
     new: number
     linked: number
     linked_elsewhere: number
@@ -107,6 +122,7 @@ export interface SpoolmanImportPreview {
 }
 
 export interface SpoolmanImportResult {
+  custom_values: number
   created_spools: number
   created_filaments: number
   skipped: number
@@ -120,7 +136,7 @@ export interface SpoolmanImportResult {
 export const spoolman = {
   previewImport: (options: { include_archived?: boolean } = {}): Promise<SpoolmanImportPreview> =>
     fetchAPI('/spoolman/import/preview', { method: 'POST', body: JSON.stringify(options) }),
-  confirmImport: (data: { snapshot: string; spool_ids?: number[]; include_archived?: boolean }): Promise<SpoolmanImportResult> =>
+  confirmImport: (data: { snapshot: string; spool_ids?: number[]; include_archived?: boolean; custom_fields?: boolean }): Promise<SpoolmanImportResult> =>
     fetchAPI('/spoolman/import', { method: 'POST', body: JSON.stringify(data) }),
 }
 

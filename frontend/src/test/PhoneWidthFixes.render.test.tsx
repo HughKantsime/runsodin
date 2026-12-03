@@ -115,22 +115,27 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     } finally { await page.close() }
   })
 
-  it('fits 30 Spoolman rows, confirmation and results at 390px', async () => {
+  it('fits a 64-character custom field name, 30 Spoolman rows, confirmation and results at 390px', async () => {
+    const longKey = 'A'.repeat(64)
     const rows = Array.from({ length: 30 }, (_, i) => ({
       spoolman_spool_id: i + 1, brand: 'Fixture', name: name.repeat(4), material: 'PLA',
       color_hex: null, initial_weight_g: 1000, remaining_weight_g: 750, spool_weight_g: 200,
       archived: false, storage_location: null, lot_number: null, price: null, notes: null,
       filament_action: 'existing' as const, existing_filament_id: 1, filament_label: name.repeat(3),
-      filament_create_key: null, ignored_values: 0,
+      filament_create_key: null, ignored_values: 0, custom_fields: {},
     }))
     vi.spyOn(spoolman, 'previewImport').mockResolvedValue({
       snapshot: 'phone', include_archived: false, new: rows, linked: [], skipped: [], filaments_to_create: [],
-      totals: { new: 30, linked: 0, linked_elsewhere: 0, skipped: 0, filaments_to_create: 0, ignored_values: 0 },
+      totals: { new: 30, linked: 0, linked_elsewhere: 0, skipped: 0, filaments_to_create: 0, ignored_values: 0, custom_values: 0 },
+      custom_fields: {
+        spool: [{ spoolman_key: longKey, status: 'unmapped', odin_key: null, label: null, rows: 30, usable: 0, not_usable: 0 }],
+        filament: [], truncated: false,
+      },
       ignored_values: 0,
     })
     vi.spyOn(spoolman, 'confirmImport').mockResolvedValue({
       created_spools: 30, created_filaments: 0, skipped: 0, linked: 0, linked_elsewhere: 0,
-      ignored_values: 0, spool_ids: rows.map(r => r.spoolman_spool_id), filament_ids: [],
+      ignored_values: 0, spool_ids: rows.map(r => r.spoolman_spool_id), filament_ids: [], custom_values: 0,
     })
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
     try {
@@ -142,6 +147,9 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
         await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style><body>${document.body.innerHTML}</body>`)
         const dialog = page.getByRole('dialog')
         if (action === 'Continue (30)') {
+          const field = dialog.getByRole('listitem').filter({ hasText: longKey })
+          expect(await field.isVisible()).toBe(true)
+          expect(await field.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
           expect(await dialog.getByRole('checkbox', { name: /^Select Spoolman spool / }).count()).toBe(30)
         }
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)

@@ -17,6 +17,7 @@ type Step = 'preview' | 'confirm' | 'result'
 export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImportModalProps) {
   const [step, setStep] = useState<Step>('preview')
   const [includeArchived, setIncludeArchived] = useState(false)
+  const [importCustomFields, setImportCustomFields] = useState(true)
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [preview, setPreview] = useState<SpoolmanImportPreview | null>(null)
@@ -84,6 +85,9 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
     return preview.filaments_to_create.filter(fil => neededKeys.has(fil.key))
   }, [preview, selectedIds])
 
+  const fields = preview?.custom_fields
+  const hasFields = fields && (fields.spool.length > 0 || fields.filament.length > 0)
+
   const handleConfirm = async () => {
     if (!preview || submitting) return
     setSubmitting(true)
@@ -97,6 +101,7 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
         snapshot: preview.snapshot,
         spool_ids: orderedIds,
         include_archived: preview.include_archived,
+        ...(hasFields && { custom_fields: importCustomFields }),
       })
       setResult(res)
       setStep('result')
@@ -176,6 +181,36 @@ export default function SpoolmanImportModal({ onClose, onImported }: SpoolmanImp
               <p className="text-xs text-[var(--brand-text-muted)]">
                 {preview.ignored_values} out-of-range or unsupported value{preview.ignored_values === 1 ? '' : 's'} from Spoolman will be ignored.
               </p>
+            )}
+
+            {hasFields && (
+              <section className="space-y-2 min-w-0 text-sm">
+                <h3 className="font-medium">Custom fields</h3>
+                <label className="flex items-center gap-2 min-h-[44px] sm:min-h-0 cursor-pointer">
+                  <input type="checkbox" checked={importCustomFields} onChange={e => setImportCustomFields(e.target.checked)} />
+                  Import custom field values
+                </label>
+                {(['spool', 'filament'] as const).map(entity => fields[entity].length > 0 && (
+                  <div key={entity}>
+                    <h4 className="font-medium">{entity === 'spool' ? 'Spool fields' : 'Filament fields'}</h4>
+                    <ul className="space-y-1 [overflow-wrap:anywhere]">
+                      {fields[entity].map(field => (
+                        <li key={field.spoolman_key}>
+                          {field.spoolman_key}
+                          {field.status === 'mapped'
+                            ? ` → ${field.label}, ${field.usable} ${field.usable === 1 ? 'value' : 'values'}`
+                            : ' — No custom field with this key. Add one in Settings, Custom fields, then preview again.'}
+                          {field.not_usable > 0 && (
+                            <p>{field.not_usable} {field.not_usable === 1 ? 'value does' : 'values do'} not fit the field's type and will be skipped.</p>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+                {fields.truncated && <p>Only the first 100 field names are shown for each list.</p>}
+                <p>Spools already linked are not changed.</p>
+              </section>
             )}
 
             {/* New spools */}

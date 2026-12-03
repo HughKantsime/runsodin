@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import Any, Optional
 
 from fastapi import HTTPException
@@ -11,30 +12,111 @@ from sqlalchemy.orm import Session
 from core.base import SpoolStatus
 from core.dependencies import log_audit
 from core.rbac import check_org_access
+from modules.inventory.custom_fields import (
+    assign_custom_fields, load_filament_definitions_map, load_spool_definitions_index,
+    validate_and_merge_custom_fields, validate_custom_value,
+)
 from modules.inventory.models import FilamentLibrary, Spool
 from modules.inventory.routes.spools import _serialize_spoolman_link
 from modules.inventory.spool_insert import _insert_spool_record
 
 DEFAULT_SPOOL_TARE_G = 250.0
 AUDIT_ID_CAP = 50
+CUSTOM_KEY_PREVIEW_CAP = 100
+
+
+def _digest(value) -> str:
+    payload = json.dumps(value, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _shape_extra_value(value, definition):
+    if definition.field_type == "choice":
+        if definition.multi_choice and isinstance(value, str):
+            return [value]
+        if not definition.multi_choice and isinstance(value, list) and len(value) == 1 and isinstance(value[0], str):
+            return value[0]
+    elif definition.field_type == "datetime" and isinstance(value, str):
+        raw = value.strip(" ")
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:[.,]\d+)?", raw):
+            return raw + "Z"
+    return value
+
+
+class _ImportCustomFields:
+    def __init__(self, definitions):
+        self.definitions = definitions
+        self.summary = {}
+        self.source_hashes = {}
+        self.matched_definitions = {}
+
+    def map_row(self, row_id, extra):
+        cleaned = {}
+        if not extra:
+            return cleaned
+        # Even an unusable value or a change that cleans to the same value makes the preview stale.
+        self.source_hashes[row_id] = _digest(extra)
+        seen = set()
+        for name in sorted(extra):
+            key = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+            definition = self.definitions.get(key)
+            if name not in self.summary:
+                self.summary[name] = {
+                    "spoolman_key": name, "odin_key": key if definition else None,
+                    "label": definition.label if definition else None,
+                    "status": "mapped" if definition else "unmapped",
+                    "rows": 0, "usable": 0, "not_usable": 0,
+                }
+            entry = self.summary[name]
+            entry["rows"] += 1
+            if definition is None:
+                continue
+            if key not in self.matched_definitions:
+                self.matched_definitions[key] = (
+                    definition.id, definition.org_id, definition.label, definition.field_type,
+                    definition.multi_choice, definition.choices, definition.sort_order,
+                )
+            if key in seen:
+                entry["not_usable"] += 1
+                continue
+            seen.add(key)
+            try:
+                value = validate_custom_value(_shape_extra_value(extra[name], definition), definition)
+            except ValueError:
+                value = None
+            if value is None:
+                entry["not_usable"] += 1
+            else:
+                cleaned[key] = value
+                entry["usable"] += 1
+        return cleaned
+
+    def write(self, record, values):
+        if values:
+            assign_custom_fields(record, validate_and_merge_custom_fields(None, values, self.definitions))
+        return len(values)
 
 
 def compute_snapshot(plan: dict, *, include_archived: bool) -> str:
     """Hash import decisions and stable opening fields, independently of upstream order."""
     fields = ("spoolman_spool_id", "filament_action", "existing_filament_id", "filament_create_key",
-              "initial_weight_g", "spool_weight_g", "archived", "storage_location", "lot_number", "price", "notes")
+              "initial_weight_g", "spool_weight_g", "archived", "storage_location", "lot_number", "price", "notes",
+              "custom_fields")
     new = sorted(plan["new"], key=lambda row: row["spoolman_spool_id"])
     skipped = [(row["spoolman_spool_id"], row["reason_code"]) for row in plan["skipped"]]
     classification = {
         "include_archived": include_archived,
         "new": [{field: row[field] for field in fields} for row in new],
         "filaments_to_create": plan["filaments_by_key"],
+        "custom_field_inputs": {
+            entity: (mapping.source_hashes, mapping.matched_definitions)
+            for entity, mapping in plan["custom_fields"].items()
+        },
         "linked": sorted(row["spoolman_spool_id"] for row in plan["linked"]),
         "linked_elsewhere": plan["linked_elsewhere"],
         "skipped": sorted(skipped, key=lambda row: (row[0] or 0, row[1])),
     }
-    payload = json.dumps(classification, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(payload.encode()).hexdigest()
+    return _digest(classification)
 
 
 def resolve_import_weights(spool_data: dict) -> Optional[tuple[float, float, float]]:
@@ -166,6 +248,10 @@ def classify_spoolman_spools(
     filaments_by_key: dict[str, dict] = {}
     linked_elsewhere = 0
     ignored_values = 0
+    spool_fields = _ImportCustomFields(
+        load_spool_definitions_index(db, current_user).for_spool_org(current_user.get("group_id"))
+    )
+    filament_fields = _ImportCustomFields(load_filament_definitions_map(db))
 
     for row in projected_rows:
         sm_id = row.get("id")
@@ -308,7 +394,9 @@ def classify_spoolman_spools(
             filament_label = f"{brand} {name} ({material})"
             filament_create_key = f"id:{sf_id}" if sf_id is not None else f"triple:{brand.lower()}|{name.lower()}|{material.lower()}"
             if filament_create_key not in filaments_by_key:
-                filaments_by_key[filament_create_key] = _build_new_filament_spec(fil, filament_create_key)
+                spec = _build_new_filament_spec(fil, filament_create_key)
+                spec["custom_fields"] = filament_fields.map_row(filament_create_key, fil.get("extra"))
+                filaments_by_key[filament_create_key] = spec
 
         vendor_name = (fil.get("vendor") or {}).get("name")
         new_rows.append({
@@ -331,6 +419,7 @@ def classify_spoolman_spools(
             "filament_create_key": filament_create_key,
             "ignored_values": row_ignored,
             "_vendor_name": vendor_name,
+            "custom_fields": spool_fields.map_row(sm_id, data.get("extra")),
         })
 
     return {
@@ -340,6 +429,7 @@ def classify_spoolman_spools(
         "linked_elsewhere": linked_elsewhere,
         "ignored_values": ignored_values,
         "filaments_by_key": filaments_by_key,
+        "custom_fields": {"spool": spool_fields, "filament": filament_fields},
     }
 
 
@@ -355,6 +445,7 @@ def build_import_preview(
     snapshot = compute_snapshot(plan, include_archived=include_archived)
     public_new = [{k: v for k, v in row.items() if not k.startswith("_")} for row in plan["new"]]
     filaments_to_create = list(plan["filaments_by_key"].values())
+    summaries = {entity: mapping.summary for entity, mapping in plan["custom_fields"].items()}
     return {
         "snapshot": snapshot,
         "include_archived": bool(include_archived),
@@ -364,12 +455,19 @@ def build_import_preview(
             "linked_elsewhere": plan["linked_elsewhere"],
             "skipped": len(plan["skipped"]),
             "filaments_to_create": len(filaments_to_create),
+            "custom_values": (sum(len(row["custom_fields"]) for row in public_new)
+                              + sum(len(fil["custom_fields"]) for fil in filaments_to_create)),
             "ignored_values": plan["ignored_values"],
         },
         "new": public_new,
         "linked": plan["linked"],
         "skipped": plan["skipped"],
         "filaments_to_create": filaments_to_create,
+        "custom_fields": {
+            **{entity: [summary[k] for k in sorted(summary)[:CUSTOM_KEY_PREVIEW_CAP]]
+               for entity, summary in summaries.items()},
+            "truncated": any(len(summary) > CUSTOM_KEY_PREVIEW_CAP for summary in summaries.values()),
+        },
         "ignored_values": plan["ignored_values"],
     }
 
@@ -382,6 +480,7 @@ def confirm_spoolman_import(
     snapshot: str,
     spool_ids: Optional[list[int]] = None,
     include_archived: bool = False,
+    custom_fields: bool = True,
 ) -> dict[str, Any]:
     """Verify snapshot, lock Spoolman links, create missing filaments and spools in one transaction."""
     # Acquire the exclusive import gate before classifying against current ODIN links.
@@ -409,6 +508,7 @@ def confirm_spoolman_import(
     created_filament_ids: list[int] = []
     created_filaments_by_key: dict[str, int] = {}
     created_spool_ids: list[int] = []
+    custom_values = 0
 
     actor_org = current_user.get("group_id")
 
@@ -438,6 +538,8 @@ def confirm_spoolman_import(
                     multi_color_hexes=spec["multi_color_hexes"],
                     multi_color_direction=spec["multi_color_direction"],
                 )
+                if custom_fields:
+                    custom_values += plan["custom_fields"]["filament"].write(filament_row, spec["custom_fields"])
                 db.add(filament_row)
                 db.flush()
                 created_filaments_by_key[key] = filament_row.id
@@ -461,10 +563,19 @@ def confirm_spoolman_import(
             org_id=actor_org,
         )
         created = _insert_spool_record(db, current_user, values)
+        if custom_fields and row["custom_fields"]:
+            spool = db.get(Spool, created.id)
+            if spool is None:
+                raise RuntimeError("Fresh spool could not be loaded")
+            custom_values += plan["custom_fields"]["spool"].write(spool, row["custom_fields"])
         created_spool_ids.append(created.id)
 
     if created_spool_ids or created_filament_ids:
         audit_details = {
+            "custom_values": custom_values,
+            "custom_keys_unmapped": sum(entry["status"] == "unmapped"
+                                        for mapping in plan["custom_fields"].values()
+                                        for entry in mapping.summary.values()),
             "created_spools": len(created_spool_ids),
             "created_filaments": len(created_filament_ids),
             "skipped": len(plan["skipped"]),
@@ -481,6 +592,7 @@ def confirm_spoolman_import(
 
     return {
         "created_spools": len(created_spool_ids),
+        "custom_values": custom_values,
         "created_filaments": len(created_filament_ids),
         "skipped": len(plan["skipped"]),
         "linked": len(plan["linked"]),
