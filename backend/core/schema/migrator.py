@@ -134,6 +134,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.071_spool_weight_readings",
         "core.schema.migrations.072_filament_record",
         "core.schema.migrations.073_spoolman_filament_id",
+        "core.schema.migrations.074_open_catalogue",
         "core.schema.migrations.036_ctec_pilot",
     }
 )

@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Administrators can load the SpoolmanDB catalogue so you can search for a filament and add it to your library.
 - When you choose a spool for a printer slot, matching sealed stock appears first with its storage location.
 - A job on the Timeline can be moved with a Move action, without dragging.
 - Administrators can set farm alert quiet hours in Settings and choose whether to receive a digest when they end. Farms and organizations can choose to receive critical alerts immediately during quiet hours.

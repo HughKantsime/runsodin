@@ -11,6 +11,7 @@ import CataloguePicker from '../components/inventory/CataloguePicker'
 import FilamentCatalogueSettings from '../components/admin/FilamentCatalogueSettings'
 import FilamentLibraryView from '../components/inventory/FilamentLibraryView'
 import { spoolman } from '../api'
+import { openCatalogue } from '../api/inventory'
 import SpoolmanImportModal from '../components/inventory/SpoolmanImportModal'
 import SpoolGrid from '../components/inventory/SpoolGrid'
 import ExpandableNote from '../components/ui/ExpandableNote'
@@ -92,6 +93,40 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
         expect(await dialog.locator('[tabindex="-1"] > div').last().evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
         if (action !== 'Done') fireEvent.click(button)
       }
+    } finally {
+      vi.unstubAllGlobals()
+      await page.close()
+    }
+  })
+
+  it.each(['classic', 'foundry'])('%s: open catalogue search results and settings fit at 390px', async family => {
+    document.documentElement.dataset.themeFamily = family
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false, staleTime: Infinity } } })
+    client.setQueryData(['open-catalogue'], { loaded: true, entry_count: 4321, source: 'upload',
+      loaded_at: '2026-12-02T12:00:00Z', downloadAllowed: true })
+    vi.spyOn(openCatalogue, 'search').mockResolvedValue({ loaded: true, entries: [{ id: 'long',
+      manufacturer: 'M'.repeat(100), name: 'N'.repeat(200), material: 'PLA', net_weight_g: 750, diameter_mm: 1.75 }] })
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 639px)' }))
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      const view = mount(<EditFilamentModal filament={null} onSave={noop} onClose={noop} />, client)
+      fireEvent.change(screen.getByLabelText('Search the open filament catalogue'), { target: { value: 'PLA' } })
+      await screen.findByRole('button', { name: /^MMMM/ })
+      const check = async (button: RegExp) => {
+        await page.setContent(`<!doctype html><html data-theme-family="${family}"><style>${css}</style><body>${document.body.innerHTML}</body></html>`)
+        const control = page.getByRole('button', { name: button })
+        expect(await control.isVisible()).toBe(true)
+        expect(await control.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+        const rect = await control.boundingBox()
+        expect(rect!.x).toBeGreaterThanOrEqual(0)
+        expect(rect!.x + rect!.width).toBeLessThanOrEqual(390)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      }
+      await check(/^MMMM/)
+      view.unmount()
+      mount(<FilamentCatalogueSettings />, client)
+      await check(/Download from SpoolmanDB/)
     } finally {
       vi.unstubAllGlobals()
       await page.close()

@@ -125,6 +125,9 @@ POST027_RAW_TABLES = {
     "python:071-spool-weight-readings": {
         "spool_weight_readings": frozenset("id spool_id kind printer_id grams recorded_at".split()),
     },
+    "python:072-filament-record": {},
+    "python:073-spoolman-filament-id": {},
+    "python:074-open-catalogue": {},
     "python:070-printer-delete-history": {},  # Columns on existing raw tables.
     "python:069-alert-send-claims": {},  # The claims table belongs to the shared ORM inventory.
     "python:068-maintenance-intervals": {},  # Adds columns and odometer triggers on existing tables.

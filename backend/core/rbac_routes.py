@@ -239,6 +239,11 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
         ("POST", "/api/spools/{spool_id}/weigh"),
         ("POST", "/api/filaments"),
         ("POST", "/api/filaments/import-bambu"),
+        ("POST", "/api/filaments/open-catalogue/upload"),
+        ("POST", "/api/filaments/open-catalogue/fetch"),
+        ("DELETE", "/api/filaments/open-catalogue"),
+        ("GET", "/api/filaments/open-catalogue/search"),
+        ("POST", "/api/filaments/open-catalogue/add"),
         ("POST", "/api/printers/{printer_id}/slots/{slot_number}/catalogue"),
         ("PATCH", "/api/filaments/{filament_id}"),
         ("DELETE", "/api/filaments/{filament_id}"),
@@ -342,7 +347,7 @@ PAGE_SHARED: dict[str, str] = {
     "jobs": "GET /api/jobs also feeds the dashboard, Timeline and native apps",
     "printers": "GET /api/printers also feeds every page that picks a printer",
     "models": "GET /api/models also feeds Upload, scheduling and orders",
-    "spools": "GET /api/spools also feeds printer slot assignment",
+    "spools": "GET /api/spools also feeds printer slot assignment. GET /api/filaments/open-catalogue serves Settings and inventory with viewer access.",
     # GET /api/cameras/{printer_id}/snapshot and /mjpeg share viewer + read:printers
     # checks. Like /stream, neither is an ACTION_ROUTES permission-matrix action.
     "cameras": "camera endpoints also feed printer cards and the TV dashboard",

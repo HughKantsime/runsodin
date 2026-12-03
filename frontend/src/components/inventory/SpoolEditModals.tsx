@@ -1,3 +1,5 @@
+import OpenCatalogueSearch from './OpenCatalogueSearch'
+import type { AddedCatalogueFilament } from '../../api/inventory'
 import PrinterGramReading from './PrinterGramReading'
 import { SpoolMatchNotice } from './RfidMatchNotice'
 import { materialLabel } from '../../utils/shared'
@@ -221,6 +223,7 @@ function formatBoolSelect(val: boolean | null | undefined): string {
 }
 
 export function EditFilamentModal({ filament, onClose, onSave }: { filament: any; onClose: () => void; onSave: (data: any) => void }) {
+  const [selected, setSelected] = useState<AddedCatalogueFilament | null>(null)
   const isCatalogue = !!filament?.catalogue_code
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [formError, setFormError] = useState('')
@@ -334,7 +337,11 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
 
   return (
     <Modal isOpen={true} onClose={onClose} title={filament ? 'Edit Filament' : 'Add Filament'} size="md">
-      <form onSubmit={handleSubmit} className="space-y-4 min-w-0">
+      {selected ? <div className="space-y-4 min-w-0">
+        <p role="status" className="break-words">{selected.brand} · {selected.name} · {materialLabel(selected.material)} {selected.existing ? 'is already in your library.' : 'was added to your library.'}</p>
+        <button type="button" className="min-h-11 px-4" onClick={onClose}>Done</button>
+      </div> : <form onSubmit={handleSubmit} className="space-y-4 min-w-0">
+        {!filament && <OpenCatalogueSearch onSelect={setSelected} />}
         {formError && <p role="alert" className="text-red-400 text-sm">{formError}</p>}
         <div>
           <label className="block text-sm text-[var(--brand-text-muted)] mb-1">Brand</label>
@@ -639,7 +646,7 @@ export function EditFilamentModal({ filament, onClose, onSave }: { filament: any
             {filament ? 'Save Changes' : 'Add Filament'}
           </button>
         </div>
-      </form>
+      </form>}
     </Modal>
   )
 }

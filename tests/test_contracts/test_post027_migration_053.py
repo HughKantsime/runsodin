@@ -129,7 +129,7 @@ def test_preserved046_orm_baseline_is_byte_exact():
     # must still serialize to the frozen bytes without those additions.
     assert set(catalog) - set(json.loads((root/'overlay/core/schema/orm_baselines.json').read_text())) == {
         'slot_feed_policy_057_20261112', 'filament_catalogue_058_20261114', 'maintenance_task_targets_066',
-        'maintenance_intervals_068', 'alert_send_claims_069', 'filament_record_072', 'spoolman_filament_id_073'}
+        'maintenance_intervals_068', 'alert_send_claims_069', 'filament_record_072', 'spoolman_filament_id_073', 'open_catalogue_074'}
     del catalog['slot_feed_policy_057_20261112']
     del catalog['filament_catalogue_058_20261114']
     del catalog['maintenance_task_targets_066']
@@ -137,4 +137,5 @@ def test_preserved046_orm_baseline_is_byte_exact():
     del catalog['alert_send_claims_069']
     del catalog['filament_record_072']
     del catalog['spoolman_filament_id_073']
+    del catalog['open_catalogue_074']
     assert (root/'overlay/core/schema/orm_baselines.json').read_bytes() == (json.dumps(catalog, indent=2) + '\n').encode()

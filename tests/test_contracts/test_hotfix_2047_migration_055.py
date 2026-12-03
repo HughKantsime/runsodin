@@ -214,7 +214,8 @@ engine.dispose()
             'python:062-ams-humidity-percent', 'python:063-mfa-recovery-codes', 'python:064-mfa-code-attempts',
             'python:065-mfa-last-totp-step', 'python:066-maintenance-task-targets', 'python:067-printer-offline-alert',
             'python:068-maintenance-intervals', 'python:069-alert-send-claims', 'python:070-printer-delete-history',
-            'python:071-spool-weight-readings']
+            'python:071-spool-weight-readings',
+            'python:072-filament-record', 'python:073-spoolman-filament-id', 'python:074-open-catalogue']
         assert bootstrap_database(engine)['applied'] == []
         with engine.connect() as c:
             PARTS.validate(c)

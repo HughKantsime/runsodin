@@ -1,3 +1,4 @@
+import OpenCatalogueSettings from './OpenCatalogueSettings'
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { filaments } from '../../api/inventory'
@@ -34,5 +35,6 @@ export default function FilamentCatalogueSettings() {
       {mutation.data.preserved > (mutation.data.skipped?.length || 0) && <p>Existing material types were kept for {mutation.data.preserved - (mutation.data.skipped?.length || 0)} {mutation.data.preserved - (mutation.data.skipped?.length || 0) === 1 ? 'entry' : 'entries'}.</p>}
       {mutation.data.unrecognised_types.length > 0 && <p>These types can be displayed but cannot pass material checks: {mutation.data.unrecognised_types.join(', ')}.</p>}
     </div>}
+    <OpenCatalogueSettings />
   </section>
 }

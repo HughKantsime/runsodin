@@ -1,3 +1,5 @@
+import OpenCatalogueSearch from './OpenCatalogueSearch'
+import type { AddedCatalogueFilament } from '../../api/inventory'
 import { materialLabel, spoolSlotNumbers } from '../../utils/shared'
 import CataloguePicker from './CataloguePicker'
 import { useFoundry } from '../../hooks/themePreferences'
@@ -32,6 +34,9 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
     storage_location: ''
   })
 
+  const [added, setAdded] = useState<AddedCatalogueFilament | null>(null)
+  const choices = filaments || []
+  const hasAdded = added && choices.some(f => String(f.id).replace('lib_', '') === String(added.id))
   const [purchaseEnabled, setPurchaseEnabled] = useState(false)
   const [purchase, setPurchase] = useState({ currency: '', price: '', weight: '' })
   const [purchaseError, setPurchaseError] = useState('')
@@ -53,7 +58,13 @@ function CreateSpoolForm({ filaments, onClose, onCreate, pending = false, owner 
   return (
     <Modal isOpen={true} onClose={onClose} title="Add New Spool" size="md">
       <form onSubmit={handleSubmit} className="space-y-4">
-        <CataloguePicker filaments={filaments || []} value={form.filament_id} onChange={filament_id => setForm({ ...form, filament_id })} />
+        <OpenCatalogueSearch onSelect={entry => {
+          setAdded(entry)
+          setForm(previous => ({ ...previous, filament_id: String(entry.id),
+            initial_weight_g: entry.net_weight_g ?? previous.initial_weight_g,
+            spool_weight_g: entry.empty_spool_weight_g ?? previous.spool_weight_g }))
+        }} />
+        <CataloguePicker filaments={added && !hasAdded ? [...choices, added] : choices} value={form.filament_id} onChange={filament_id => setForm({ ...form, filament_id })} />
 
         <div className="grid grid-cols-2 gap-4">
           <div>

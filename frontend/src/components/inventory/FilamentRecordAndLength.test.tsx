@@ -22,10 +22,15 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+function renderAddModal(onSave: (data: any) => void) {
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+  render(<QueryClientProvider client={client}><EditFilamentModal filament={null} onClose={() => {}} onSave={onSave} /></QueryClientProvider>)
+}
+
 describe('EditFilamentModal material details and multi-colour', () => {
   it('starts collapsed, sends all new fields on create, and displays them on edit', () => {
     const onSave = vi.fn()
-    render(<EditFilamentModal filament={null} onClose={() => {}} onSave={onSave} />)
+    renderAddModal(onSave)
 
     const toggle = screen.getByRole('button', { name: /Material details/i })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
@@ -148,7 +153,7 @@ describe('EditFilamentModal material details and multi-colour', () => {
   })
 
   it('caps multi-colour swatches at 8', () => {
-    render(<EditFilamentModal filament={null} onClose={() => {}} onSave={vi.fn()} />)
+    renderAddModal(vi.fn())
     fireEvent.click(screen.getByRole('button', { name: /Material details/i }))
     const addBtn = screen.getByRole('button', { name: 'Add colour' })
     for (let i = 0; i < 8; i++) {

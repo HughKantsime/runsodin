@@ -717,7 +717,7 @@ def main():
             audit_status = json.dumps(seal(audit_check, c))
             c.execute(text("INSERT INTO audit_integrity_status(id,checked_at,result) VALUES(1,:t,:r)"),
                       {'t': audit_check['checked_at'], 'r': audit_status})
-            c.execute(text("INSERT INTO filament_library(id,brand,name) VALUES(990046,'Fixture','Roundtrip')"))
+            c.execute(text("INSERT INTO filament_library(id,brand,name,external_id) VALUES(990046,'Fixture','Roundtrip','catalogue-roundtrip')"))
             c.execute(text("INSERT INTO spools(id,filament_id) VALUES(990046,990046)"))
             c.execute(text("INSERT INTO spool_weight_readings(spool_id,kind,printer_id,grams,recorded_at) "
                            "VALUES(990046,'ams',990070,17.5,CURRENT_TIMESTAMP)"))
@@ -764,6 +764,7 @@ def main():
             assert c.execute(text("SELECT id,title FROM " + DEFERRED)).all() == [('roundtrip032', 'kept')]
             assert c.execute(text("SELECT operation_id,captured_single_tenant FROM " + TENANCY)).all() == [('roundtrip033', True)]
             assert c.execute(text("SELECT job_id,alert_kind,attempts FROM " + OUTBOX)).all() == [(990034, 'queue_added', 0)]
+            assert c.execute(text("SELECT external_id FROM filament_library WHERE id=990046")).scalar_one() == 'catalogue-roundtrip'
             assert c.execute(text("SELECT tray_observation FROM filament_slots WHERE id=990046")).scalar_one() == '{"id":"roundtrip046"}'
             assert c.execute(text("SELECT decision,spool_id FROM tray_confirmations WHERE slot_id=990046")).one() == ('same',990046)
             assert c.execute(text("SELECT do_not_feed,do_not_feed_note FROM filament_slots WHERE id=990046")).one() == (True,'Feed fault')
