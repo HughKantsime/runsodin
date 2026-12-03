@@ -374,6 +374,9 @@ def resolve_user_api_token(api_key: str, db: Session, request=None) -> Optional[
         return None
     if "agent:write" in scopes and user.role not in {"admin", "operator"}:
         return None
+    from core.api_token_policy import TAG_SCAN_SCOPE
+    if TAG_SCAN_SCOPE in scopes and user.role not in {"admin", "operator"}:
+        return None
     principal = _principal(
         user,
         "user_api_token", db, request,

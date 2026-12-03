@@ -1,8 +1,8 @@
 {
   "report_hashes": [
-    "d183b2c1893a7e13859194e02bd72e04882c9799f2b0f95bfadad9664006d52c",
-    "bd8a4f0022aabe6bef83183e9972319d3e0b2992620042f8f0edea9ef8704c3d",
-    "32c4838258aa4aebeb08c755f6f9b7f967a46d51c29990b9b857448f686f2c82"
+    "5a68f7ccef2cef422ff6317578b8ac4d48182bea3d438bc6f6a0bb80ae2a4f4d",
+    "76a6dc694fb0a2da4f2790e7d35abe30d406ae415f5886527c3b4b795359ee0c",
+    "771eb5d5fa6c69e11ba980a5881995c9981dead9eb86fc908a5284731d3d7fdf"
   ],
   "final": {
     "observations": [
@@ -161,6 +161,7 @@
         "remaining_length_mm": null,
         "used_length_mm": null,
         "custom_fields": {},
+        "tags": [],
         "org_id": 1
       },
       {
@@ -198,6 +199,7 @@
         "remaining_length_mm": null,
         "used_length_mm": null,
         "custom_fields": {},
+        "tags": [],
         "org_id": 1
       }
     ],
@@ -232,6 +234,7 @@
         "remaining_length_mm": null,
         "used_length_mm": null,
         "custom_fields": {},
+        "tags": [],
         "created_at": "2026-11-21T12:00:00",
         "updated_at": "2026-11-21T12:00:00",
         "filament_brand": "Bambu Lab",
@@ -270,6 +273,7 @@
         "remaining_length_mm": null,
         "used_length_mm": null,
         "custom_fields": {},
+        "tags": [],
         "created_at": "2026-11-21T12:00:00",
         "updated_at": "2026-11-21T12:00:00",
         "filament_brand": "Bambu Lab",

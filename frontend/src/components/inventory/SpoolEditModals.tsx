@@ -2,6 +2,7 @@ import OpenCatalogueSearch from './OpenCatalogueSearch'
 import type { AddedCatalogueFilament } from '../../api/inventory'
 import PrinterGramReading from './PrinterGramReading'
 import { SpoolMatchNotice } from './RfidMatchNotice'
+import SpoolTagsSection from './SpoolTagsSection'
 import { materialLabel } from '../../utils/shared'
 import CataloguePicker from './CataloguePicker'
 import { useState } from 'react'
@@ -219,6 +220,12 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
           </button>
         </div>
       </form>
+      <SpoolTagsSection
+        spoolId={spool.id}
+        orgId={spool.org_id ?? null}
+        initialTags={spool.tags ?? []}
+        editable={spool.org_write_allowed !== false}
+      />
     </Modal>
   );
 }

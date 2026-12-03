@@ -17,6 +17,9 @@ from .rfid_onboarding import router as rfid_onboarding_router
 router.include_router(rfid_onboarding_router)
 from .receive_bulk import router as receive_bulk_router
 router.include_router(receive_bulk_router)
+from .spool_tags import spools_tags_router, tag_scan_router
+router.include_router(spools_tags_router)
+router.include_router(tag_scan_router)
 router.include_router(spool_ops_router)
 router.include_router(spools_router)
 router.include_router(filament_slots_router)

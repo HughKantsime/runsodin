@@ -8,7 +8,7 @@ Owns tables: spools, filament_library, spool_usage, drying_logs,
 from datetime import datetime
 from sqlalchemy import (
     Column, Integer, String, Float, DateTime, Boolean,
-    ForeignKey, Enum as SQLEnum, Text, JSON, Index, text
+    ForeignKey, Enum as SQLEnum, Text, JSON, Index, event, inspect as sa_inspect, text
 )
 from sqlalchemy.orm import relationship, backref
 from sqlalchemy.sql import func
@@ -246,3 +246,31 @@ class CustomFieldDefinition(Base):
             postgresql_where=text('org_id IS NULL'),
         ),
     )
+
+
+class SpoolTag(Base):
+    """Hardware tag UID linked to a spool (non-Bambu NFC/RFID/barcode tags)."""
+    __tablename__ = "spool_tags"
+
+    id = Column(Integer, primary_key=True)
+    uid = Column(String(32), nullable=False)
+    spool_id = Column(Integer, ForeignKey("spools.id", ondelete="CASCADE"), nullable=False)
+    org_id = Column(Integer, nullable=True)
+    label = Column(String(40), nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+    created_by = Column(Integer, nullable=True)
+
+    __table_args__ = (
+        Index('uq_spool_tags_uid', 'uid', unique=True),
+        Index('ix_spool_tags_spool_id', 'spool_id'),
+    )
+
+
+@event.listens_for(Spool, "after_update")
+def _sync_spool_tags_org(mapper, connection, target):
+    if sa_inspect(target).attrs.org_id.history.has_changes():
+        connection.execute(
+            SpoolTag.__table__.update()
+            .where(SpoolTag.__table__.c.spool_id == target.id)
+            .values(org_id=target.org_id)
+        )

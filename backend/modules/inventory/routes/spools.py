@@ -37,7 +37,8 @@ from modules.inventory.custom_fields import (
 )
 from modules.inventory.filament_record import resolve_spool_use, resolve_spool_weights, spool_length_fields
 from modules.inventory.stock import low_stock_rows, read_spool_seal, spool_color_hex, spools_with_seals
-from modules.inventory.models import Spool
+from modules.inventory.models import Spool, SpoolTag
+from modules.inventory.spool_tags import normalize_tag_uid, tags_by_spool_ids, tags_for_spool
 from modules.inventory.spool_insert import _insert_spool_record  # noqa: F401
 from modules.inventory.services import (  # noqa: F401
     OTHER_ORG_SPOOL, spoolman_link_conflicts, visible_spoolman_link_conflicts,
@@ -73,6 +74,7 @@ def list_spools(
     filament_id: Optional[int] = None,
     printer_id: Optional[int] = None,
     org_id: Optional[int] = None,
+    tag: Optional[str] = None,
     request: Request = None,
     # Stacked auth (Phase 2 canonical read shape).
     current_user: dict = Depends(require_role("viewer")),
@@ -91,6 +93,12 @@ def list_spools(
         query = query.filter(Spool.filament_id == filament_id)
     if printer_id:
         query = query.filter(Spool.location_printer_id == printer_id)
+    if tag is not None and tag.strip() != "":
+        try:
+            normalized_tag = normalize_tag_uid(tag)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        query = query.join(SpoolTag, SpoolTag.spool_id == Spool.id).filter(SpoolTag.uid == normalized_tag)
 
     effective_org = _get_org_filter(current_user, org_id) if org_id is not None else get_org_scope(current_user)
     if should_filter_org(current_user, effective_org):
@@ -98,6 +106,7 @@ def list_spools(
 
     defs_index = load_spool_definitions_index(db, current_user, requested_org_id=org_id)
     spools = filter_spools_by_custom_fields(query.all(), raw_custom_filters, defs_index)
+    tags_map = tags_by_spool_ids(db, [s.id for s, *_ in spools])
 
     result = []
     for s, flag, assigned, used, observation in spools:
@@ -134,6 +143,7 @@ def list_spools(
             "is_low_stock": (s.remaining_weight_g or 0) < (s.low_stock_threshold_g if s.low_stock_threshold_g is not None else 50),
             **spool_length_fields(s),
             "custom_fields": defs_index.project(s),
+            "tags": tags_map.get(s.id, []),
         }
         # Always present: the web picks each spool's applicable definitions by its organisation.
         spool_dict["org_id"] = s.org_id
@@ -309,6 +319,7 @@ def get_spool(spool_id: int, current_user: dict = Depends(require_role("viewer",
         "is_low_stock": (spool.remaining_weight_g or 0) < (spool.low_stock_threshold_g if spool.low_stock_threshold_g is not None else 50),
         **spool_length_fields(spool),
         "custom_fields": defs_index.project(spool),
+        "tags": tags_for_spool(db, spool.id),
         "created_at": spool.created_at,
         "updated_at": spool.updated_at,
         "filament_brand": spool.filament.brand if spool.filament else None,

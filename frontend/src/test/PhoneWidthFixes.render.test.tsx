@@ -17,6 +17,9 @@ import SpoolmanImportModal from '../components/inventory/SpoolmanImportModal'
 import SpoolGrid from '../components/inventory/SpoolGrid'
 import ExpandableNote from '../components/ui/ExpandableNote'
 import { EditFilamentModal, EditSpoolModal } from '../components/inventory/SpoolEditModals'
+import FindByTagModal from '../components/inventory/FindByTagModal'
+import APITokenManager from '../components/auth/APITokenManager'
+import * as apiModule from '../api'
 import { SpoolCustomFieldFilters, useSpoolCustomFilters } from '../components/inventory/CustomFieldsInputs'
 import { UseSpoolModal } from '../components/inventory/SpoolModals'
 import SpoolCard from '../components/inventory/SpoolCard'
@@ -463,6 +466,47 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       const form = page.getByRole('dialog').locator('form')
       expect(await form.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
       modalView.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+      await page.close()
+    }
+  })
+
+  it.each(['classic', 'foundry'])('%s: spool tags section, Find by tag modal and API token scope fit at 390px', async family => {
+    document.documentElement.dataset.themeFamily = family
+    vi.spyOn(apiModule.apiTokens, 'list').mockResolvedValue([])
+    vi.spyOn(apiModule, 'getEducationMode').mockResolvedValue({ enabled: false } as any)
+    vi.spyOn(apiModule.spoolTags, 'lastScan').mockResolvedValue(null)
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+    const taggedSpool = {
+      id: 1, org_id: 1, filament_id: 1, qr_code: 'SPL-0001',
+      filament_brand: 'Fixture', filament_name: 'PLA', filament_material: 'PLA',
+      remaining_weight_g: 500, spool_weight_g: 250, low_stock_threshold_g: 50,
+      status: 'active', org_write_allowed: true,
+      tags: [{ uid: '04A1B2C3D4E5F6070809', label: 'Long rim tag label for phone check' }],
+    } as any
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 639px)' }))
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      const showCurrent = () => page.setContent(`<!doctype html><html data-theme-family="${family}"><head><style>${css}</style></head><body>${document.body.innerHTML}</body></html>`)
+
+      const editView = mount(<EditSpoolModal spool={taggedSpool} onClose={noop} onSave={noop} />, client)
+      await showCurrent()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      editView.unmount()
+
+      const findView = mount(<FindByTagModal isOpen onClose={noop} spoolsList={[taggedSpool]} />, client)
+      await showCurrent()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      findView.unmount()
+
+      const tokenView = mount(<div className="p-4"><APITokenManager /></div>, client)
+      const newTokenBtn = await screen.findByText('New Token')
+      fireEvent.click(newTokenBtn)
+      await showCurrent()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      tokenView.unmount()
     } finally {
       vi.unstubAllGlobals()
       await page.close()

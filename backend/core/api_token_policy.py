@@ -2,12 +2,15 @@
 import json
 
 SQUARE_SETUP_SCOPE = "write:square_setup"
+TAG_SCAN_SCOPE = "write:tag_scan"
 
 VALID_SCOPES = {
     "read", "write",
     # Explicit opt-in for inspected stock operations; broad write/admin do not imply it.
     "write:production",
     SQUARE_SETUP_SCOPE,
+    # Explicit opt-in for tag reader scans only; broad write/admin/write:spools do not imply it.
+    TAG_SCAN_SCOPE,
     "read:printers", "write:printers",
     "read:jobs", "write:jobs",
     "read:spools", "write:spools",
@@ -36,8 +39,8 @@ def parse_token_scopes(value):
 
 
 def token_scope_granted(scopes, required):
-    """Broad permissions never imply explicit production or Square delegation."""
-    if required in ("write:production", SQUARE_SETUP_SCOPE):
+    """Broad permissions never imply explicit production, Square or tag-scan delegation."""
+    if required in ("write:production", SQUARE_SETUP_SCOPE, TAG_SCAN_SCOPE):
         return required in scopes
     if required in scopes or "admin" in scopes:
         return True
@@ -102,6 +105,13 @@ def camera_token_expiry_error(expires_days):
 
 def is_camera_only(scopes) -> bool:
     return bool(scopes) and set(scopes) <= CAMERA_ONLY_SCOPES
+
+
+TAG_SCAN_ONLY_SCOPES = frozenset({TAG_SCAN_SCOPE})
+
+
+def is_tag_scan_only(scopes) -> bool:
+    return bool(scopes) and set(scopes) <= TAG_SCAN_ONLY_SCOPES
 
 
 def is_legacy_camera_combination(scopes) -> bool:

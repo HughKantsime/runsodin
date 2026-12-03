@@ -3,7 +3,7 @@ import { useState, useCallback, useEffect, useRef } from 'react'
 import { useNewItemShortcut } from '../../hooks/useNewItemShortcut'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus, Package, Beaker, AlertTriangle, Download } from 'lucide-react'
+import { Plus, Package, Beaker, AlertTriangle, Download, Tag } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { runBulkUpdate } from '../../utils/bulkUpdate'
 import { canDo } from '../../permissions'
@@ -22,6 +22,7 @@ import StockReliability from '../../components/inventory/StockReliability'
 import InventoryConflicts from '../../components/inventory/InventoryConflicts'
 import SpoolmanLinkConflicts from '../../components/inventory/SpoolmanLinkConflicts'
 import SpoolmanImportModal from '../../components/inventory/SpoolmanImportModal'
+import FindByTagModal from '../../components/inventory/FindByTagModal'
 import {
   SpoolCustomFieldFilters,
   useSpoolCustomFilters,
@@ -36,6 +37,7 @@ export default function Spools() {
   const [view, setView] = useState('spools') // 'spools' | 'library'
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [showSpoolmanImport, setShowSpoolmanImport] = useState(false)
+  const [showFindByTag, setShowFindByTag] = useState(false)
   const { data: createPrincipal } = useQuery<PurchasePrincipal | null>({ queryKey: ['auth', 'me'], enabled: false })
   const createOwner = purchaseAudience(createPrincipal)
   const createInstance = useRef(0)
@@ -263,6 +265,11 @@ export default function Spools() {
           active={view}
           onChange={setView}
         />
+        {view === 'spools' && (
+          <Button variant="secondary" icon={Tag} onClick={() => setShowFindByTag(true)}>
+            Find by tag
+          </Button>
+        )}
         {view === 'spools' && canImportSpoolman && (
           <Button variant="secondary" icon={Download} onClick={() => setShowSpoolmanImport(true)}>
             Import from Spoolman
@@ -439,6 +446,19 @@ export default function Spools() {
           onImported={() => {
             queryClient.invalidateQueries({ queryKey: ['spools'] })
             queryClient.invalidateQueries({ queryKey: ['filaments'] })
+          }}
+        />
+      )}
+
+      {showFindByTag && (
+        <FindByTagModal
+          isOpen={showFindByTag}
+          onClose={() => setShowFindByTag(false)}
+          spoolsList={allSpools || spools || []}
+          orgId={org.orgId}
+          onOpenSpool={(spool) => {
+            setShowFindByTag(false)
+            setEditingSpool(spool)
           }}
         />
       )}

@@ -152,7 +152,7 @@ async def admin_revoke_session(session_id: int, current_user: dict = Depends(req
 
 # ============== Scoped API Tokens ==============
 
-from core.api_token_policy import VALID_SCOPES, can_manage_square, parse_token_scopes, SQUARE_SETUP_SCOPE, require_square_setup_available
+from core.api_token_policy import VALID_SCOPES, can_manage_square, parse_token_scopes, SQUARE_SETUP_SCOPE, TAG_SCAN_SCOPE, require_square_setup_available
 from pydantic import BaseModel, ConfigDict, StrictBool
 
 
@@ -196,6 +196,9 @@ async def create_api_token(request: Request, body: dict, current_user: dict = De
 
     if "write:production" in scopes and current_user["role"] not in ("admin", "operator"):
         raise HTTPException(403, "Only operators and admins can mint write:production tokens")
+
+    if TAG_SCAN_SCOPE in scopes and current_user["role"] not in ("admin", "operator"):
+        raise HTTPException(403, "Only operators and admins can mint write:tag_scan tokens")
 
     from core.api_token_policy import camera_scope_combination_error, camera_token_expiry_error, CAMERA_TOKEN_DEFAULT_DAYS
     if "read:cameras" in scopes:
