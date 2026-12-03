@@ -293,6 +293,49 @@ def test_plate_failure_retains_file_and_no_job(receiver, review_db):
     assert review_db.execute(text("SELECT count(*) FROM audit_logs WHERE action='slicer.refused'")).scalar() == 1
 
 
+@pytest.mark.parametrize("filename,payload", [("retry.3mf", multi_plate()), ("retry.gcode", b"G28\n")],
+                         ids=["3mf", "gcode"])
+def test_resend_after_queue_refusal(receiver, review_db, tmp_path, filename, payload):
+    key = mint(receiver, arrival="queue")
+    refusal = (400, "The file is in your library. Choose a plate that exists in this file.")
+    states = []
+    for plate in ("3", "3", "1"):
+        response = upload(receiver, key, filename, payload, plateindex=plate)
+        if plate == "3":
+            assert (response.status_code, response.text) == refusal
+        else:
+            assert response.status_code == 201
+        rows = review_db.execute(text("SELECT id,storage_bytes FROM print_files WHERE filename=:name ORDER BY id"),
+                                 {"name": filename}).all()
+        paths = set((tmp_path / "library").iterdir())
+        if not states:
+            first_id, size = rows[0]
+            first_paths = paths
+            assert size == len(payload)
+        jobs = review_db.execute(text("SELECT print_file_id FROM jobs WHERE item_name='retry'")).scalars().all()
+        assert jobs == ([first_id] if plate == "1" else [])
+        states.append((len(rows), len(paths)))
+        review_db.rollback()
+    assert states == [(1, 1), (1, 1), (1, 1)]
+    assert rows == [(first_id, len(payload))] and paths == first_paths
+    assert next(iter(paths)).read_bytes() == payload
+
+
+def test_queue_resend_uses_the_senders_own_copy(receiver, review_db):
+    review_db.execute(text("UPDATE users SET role='operator' WHERE id=2"))
+    review_db.commit()
+    first = mint(receiver, arrival="queue")
+    second = mint(receiver, user="manager", arrival="queue")
+    for key in (first, second):
+        assert upload(receiver, key, plateindex="3").status_code == 400
+    for key in (second, first):
+        assert upload(receiver, key, plateindex="1").status_code == 201
+    rows = review_db.execute(text("SELECT f.created_by,j.submitted_by FROM print_files f "
+                                  "LEFT JOIN jobs j ON j.print_file_id=f.id "
+                                  "WHERE f.filename='part.gcode' ORDER BY f.created_by")).all()
+    assert rows == [(2, 2), (3, 3)]
+
+
 @pytest.mark.parametrize("review_db", DATABASES, indirect=True)
 def test_owner_and_expiry_are_current(receiver, review_db):
     key = mint(receiver)
@@ -486,6 +529,73 @@ def production_client(review_db, tmp_path, monkeypatch):
     limiter._storage.reset()
     monkeypatch.setenv("PRINT_FILE_STORAGE_ROOT", str(tmp_path / "library"))
     return TestClient(app, client=("198.51.100.1", 5000))
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_education_disconnect_during_analysis(production_client, review_db, signed_license, tmp_path, monkeypatch, cancel):
+    import json
+    from modules.organizations import education_access, education_submission_service as service
+
+    _, license_info = signed_license()
+    monkeypatch.setattr(education_access, "get_license", lambda: license_info)
+    storage = tmp_path / "education"
+    monkeypatch.setattr(service, "UPLOAD_ROOT", storage)
+    _ample_disk(monkeypatch)
+    enable_students(review_db)
+    key = mint(production_client, user="student", token_path="/api/tokens", arrival="education", cost_center_id=7)
+    payload = _sliced_3mf()
+    req = production_client.build_request("POST", UPLOAD, headers=key, files={"file": ("cancel.3mf", payload)})
+    body = req.read()
+    analyze = service._analyze_3mf_isolated
+
+    async def send_upload():
+        loop = asyncio.get_running_loop()
+        disconnected = asyncio.Event()
+        body_sent = False
+        statuses = []
+
+        def during_analysis(path, ticket):
+            assert path.read_bytes() == payload
+            if cancel:
+                loop.call_soon_threadsafe(disconnected.set)
+            return analyze(path, ticket)
+
+        async def receive():
+            nonlocal body_sent
+            if not body_sent:
+                body_sent = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            await disconnected.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            if message["type"] == "http.response.start":
+                statuses.append(message["status"])
+
+        monkeypatch.setattr(service, "_analyze_3mf_isolated", during_analysis)
+        scope = {"type": "http", "asgi": {"spec_version": "2.4"}, "http_version": "1.1", "method": "POST",
+                 "scheme": "http", "path": UPLOAD, "query_string": b"",
+                 "headers": [(k.lower(), v) for k, v in req.headers.raw],
+                 "client": ("198.51.100.1", 5000), "server": ("testserver", 80)}
+        await asyncio.wait_for(production_client.app(scope, receive, send), timeout=30)
+        return statuses
+
+    statuses = asyncio.run(send_upload())
+    expected = 0 if cancel else 1
+    assert review_db.execute(text("SELECT count(*) FROM education_submissions s JOIN print_files f "
+                                  "ON f.id=s.print_file_id WHERE f.filename='cancel.3mf'")).scalar_one() == expected
+    assert review_db.execute(text("SELECT count(*) FROM print_files WHERE filename='cancel.3mf'")).scalar_one() == expected
+    assert len([p for p in storage.rglob("*") if p.is_file()]) == expected
+    accounts = review_db.execute(text("SELECT reserved_bytes,accounted_bytes FROM education_storage_accounts")).all()
+    assert accounts == [(0, expected * len(payload))] * 2
+    action, details = review_db.execute(text("SELECT action,details FROM audit_logs WHERE action LIKE 'slicer.%'")).one()
+    if cancel:
+        assert action == "slicer.refused" and json.loads(details)["reason"] == "cancelled"
+        operation = review_db.execute(text("SELECT state,reservation_released_at FROM education_upload_operations "
+                                           "WHERE expected_hash=:digest"), {"digest": hashlib.sha256(payload).hexdigest()}).one()
+        assert operation.state == "aborted" and operation.reservation_released_at is not None
+    else:
+        assert statuses == [201] and action == "slicer.submitted"
 
 
 def test_production_router_and_ip_allowlist(production_client, review_db):

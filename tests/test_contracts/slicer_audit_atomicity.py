@@ -47,7 +47,7 @@ def slicer_audits_are_atomic(sources):
         for first, second in zip(outer.body, outer.body[1:])
     )
     if ("stage_model_schedule(db, model_id, printer_id, options, current_user)\n    db.commit()" not in web
-            or "audit(db, actor, 'refused', stored['id'] if stored else None)\n        db.commit()" not in refused
+            or "audit(db, actor, 'refused', stored['id'] if stored else None, reason=reason)\n        db.commit()" not in refused
             or not graph_and_commit):
         return False
 
@@ -62,6 +62,7 @@ def slicer_audits_are_atomic(sources):
             db.commit()"""
     receive = source(SLICER, "receive")
     return (store.count(protocol) == 2
-            and len(calls(function(FILES, "store_print_file"), "db.commit")) == 2
+            and "stage_job(retained['id'], retained['model_id'], file_hash)\n                commit_started = True\n                db.commit()" in store
+            and len(calls(function(FILES, "store_print_file"), "db.commit")) == 3
             and "with db.begin_nested():\n                        alert_plan = queue_upload(db," in receive
             and "stage_job=stage_job if mode == 'queue' else None" in receive)
