@@ -448,6 +448,8 @@ def record_job_ended(
                             log.warning(f"[{printer_name}] Failed to create print archive: {ae}")
                     return education_result.get("job_id") or linked_job_id
 
+            from modules.jobs.services import adopt_at_end
+            adopt_at_end(conn, printer_id, current_job_id)
             linked_job_id, production_orders = prepare_print_job_write(conn, current_job_id)
             # The first read was only a hint. Another callback may have
             # finalized the print while this observation waited for its lock.

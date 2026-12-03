@@ -117,18 +117,6 @@ export function useJobMutations() {
     onError: (err) => toast.error('Update job failed: ' + err.message),
   })
 
-  const startJob = useMutation({
-    mutationFn: jobs.start,
-    onSuccess: () => { inv(); toast.success('Job started') },
-    onError: (err) => toast.error('Start job failed: ' + err.message),
-  })
-
-  const completeJob = useMutation({
-    mutationFn: jobs.complete,
-    onSuccess: () => { inv(); toast.success('Job completed') },
-    onError: (err) => toast.error('Complete job failed: ' + err.message),
-  })
-
   const cancelJob = useMutation({
     mutationFn: jobs.cancel,
     onSuccess: () => { inv(); toast.success('Job cancelled') },
@@ -201,8 +189,6 @@ export function useJobMutations() {
     runSchedulerMut,
     createJob,
     updateJob,
-    startJob,
-    completeJob,
     cancelJob,
     failJob,
     deleteJob,

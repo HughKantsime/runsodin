@@ -71,12 +71,17 @@ def enrich_job_facts(db, jobs, actor):
     from modules.jobs.print_failure import jobs_with_completed_reject
     blocked = jobs_with_completed_reject(db, [j.id for j in jobs if j.status == 'failed'])
     no_starts = no_start_states(db, jobs)
+    from modules.printers.services import dispatch_unsupported_reason, dispatch_refusal
+    scheduled = {job.printer_id for job in jobs if job.status == 'scheduled'}
+    unavailable = {p.id for p in printers if p.id in scheduled and (
+        not p.api_type or dispatch_unsupported_reason(p) or dispatch_refusal(db, p.id, p.api_type))}
     recovery = _recovery_printers(db, list(visible), actor)
     # The recovery savepoints invalidate the session pin cache. Seed it from the
     # unfiltered batch after those reads, before waiting reasons and serialization.
     preload_pin_printer_states(db, ids, by_id.values())
     for job in jobs:
         job.outcome_correction_blocked = job.id in blocked
+        job.dispatch_unavailable = job.printer_id in unavailable
         job.no_start_state = no_starts.get(job.id)
         job.printer_has_dispatch_claim = job.printer_id in recovery
         job.ams_slot_nozzles = []

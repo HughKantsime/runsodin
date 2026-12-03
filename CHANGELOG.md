@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Run a job by hand on a printer ODIN can only watch or cannot reach: choose the printer, press Start by hand when the print begins and Mark complete when it ends. Filament, quota and the order update as for any print. If the printer reports completion first and ODIN could not identify the file owner when printing began, filament use needs review.
 - Connect your slicer from Account to send sliced files to your library, print queue, or teacher for review. If you cancel while ODIN checks a file for teacher review, it discards the upload. If you choose a plate that isn’t in the file, you can send it again with the correct plate. ODIN reuses a matching library copy in the same format, or stores the resend if that copy is missing.
 - When a print finishes, ODIN asks how it came out. Mark it Good with one click or Reject it with a reason; a rejected print no longer counts toward its order, and you can change the answer until the order ships or the job is printed again.
 - Set an earliest start time for a job, or choose a finish time and let ODIN calculate when to start.
@@ -34,12 +35,14 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- Start by hand is now offered for jobs that are still pending, and from the Timeline and the order.
 - ODIN now logs why a classroom AMS check was refused.
 - Quick Print assigns a printer straight away when one fits and tells you why the job is waiting when none does.
 - PostgreSQL backups made with ODIN 2.9.0 can be restored after a later update changes the database schema.
 
 ### Fixed
 
+- A job you start by hand on a monitored printer is no longer listed twice when the printer reports the same print.
 - A held job no longer stops the next ready job from starting on the same printer.
 - Moving a job’s earliest start past its Timeline slot now finds a later slot on the same printer or returns the job to the queue.
 - Loading a spool on a printer with no slot count set no longer fails.

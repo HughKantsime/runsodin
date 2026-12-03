@@ -47,7 +47,7 @@ export default function Jobs() {
   const org = useOrg()
   const queryClient = useQueryClient()
   const {
-    createJob, updateJob, startJob, completeJob, cancelJob, failJob,
+    createJob, updateJob, cancelJob, failJob,
     deleteJob, repeatJob, dispatchJob, dispatchingId, dispatchFencedIds, approveJobMut, rejectJobMut, resubmitJobMut,
   } = useJobMutations()
 
@@ -290,12 +290,6 @@ export default function Jobs() {
 
   const handleAction = (action, jobId, jobName, existingReason, existingNotes) => {
     switch (action) {
-      case 'start':
-        setConfirmAction({ action: 'start', jobId, title: 'Start Job', message: 'Start printing this job?', confirmText: 'Start', confirmVariant: 'confirm' })
-        break
-      case 'complete':
-        setConfirmAction({ action: 'complete', jobId, title: 'Complete Job', message: 'Mark this job as completed?', confirmText: 'Complete', confirmVariant: 'confirm' })
-        break
       case 'cancel':
         setConfirmAction({ action: 'cancel', jobId, title: 'Cancel Job', message: 'Cancel this job? If printing, the printer will NOT be stopped automatically.', confirmText: 'Cancel Job', confirmVariant: 'danger' })
         break
@@ -342,9 +336,7 @@ export default function Jobs() {
   const handleConfirmAction = () => {
     if (!confirmAction) return
     const { action, jobId } = confirmAction
-    if (action === 'start') startJob.mutate(jobId)
-    else if (action === 'complete') completeJob.mutate(jobId)
-    else if (action === 'cancel') cancelJob.mutate(jobId)
+    if (action === 'cancel') cancelJob.mutate(jobId)
     else if (action === 'delete') deleteJob.mutate(jobId)
     else if (action === 'dispatch') {
       const job = showRackPreview && detail.data?.id === jobId && detail.data.printer_id === dispatchTarget?.printer_id

@@ -17,6 +17,7 @@ from core.db_compat import sql
 from core.dependencies import get_current_user, log_audit
 from core.rbac import require_role, require_action, check_org_write
 from core.base import JobStatus, AlertType, AlertSeverity
+from modules.jobs.manual_run import ManualStart, assign_printer, bind_running_print, lock_printer, start_stamp
 from modules.jobs.models import Job
 from modules.jobs.write_access import require_job_write
 from modules.printers.models import Printer
@@ -52,6 +53,11 @@ def _status_value(value):
     return value.value if hasattr(value, "value") else value
 
 
+def can_bind_on_printer(db, job, actor):
+    from modules.jobs.pinning import can_operate_move_printer
+    return bool(job.printer_id and can_operate_move_printer(actor, db.get(Printer, job.printer_id)))
+
+
 class MoveJobRequest(PydanticBaseModel):
     printer_id: int
     scheduled_start: datetime
@@ -61,7 +67,8 @@ class MoveJobRequest(PydanticBaseModel):
 
 
 @router.post("/{job_id}/start", response_model=JobResponse, tags=["Jobs"])
-def start_job(job_id: int, current_user: dict = Depends(require_action("jobs.start", scope="write:jobs")), db: Session = Depends(get_db)):
+def start_job(job_id: int, current_user: dict = Depends(require_action("jobs.start", scope="write:jobs")),
+              db: Session = Depends(get_db), request: ManualStart | None = None):
     """Mark a job as started (printing)."""
     job = db.query(Job).filter(Job.id == job_id).first()
     require_job_write(current_user, job)
@@ -77,10 +84,13 @@ def start_job(job_id: int, current_user: dict = Depends(require_action("jobs.sta
     now = not_before.now_utc()
     if not_before.blocks(job.not_before, now):
         raise HTTPException(409, 'not_before: ' + not_before.message(job.not_before, db))
+    assigned = assign_printer(db, job, current_user, db.get(Printer, request.printer_id)) if request else {}
+    if not request and job.printer_id:
+        lock_printer(db, job.printer_id)
     if not transition_job(db, job_id, JobStatus.PRINTING, "operator",
                           where="hold IS NOT TRUE AND (not_before IS NULL OR not_before <= :now)",
                           params={"now": not_before.sql_cutoff(now, db.get_bind().dialect.name)},
-                          extra_fields={"actual_start": datetime.now(timezone.utc), "is_locked": True}):
+                          extra_fields={"actual_start": datetime.now(timezone.utc), "is_locked": True, **assigned}, retarget=bool(assigned)):
         db.rollback()
         if not_before.blocks(job.not_before, now):
             raise HTTPException(409, "not_before: " + not_before.message(job.not_before, db))
@@ -89,7 +99,10 @@ def start_job(job_id: int, current_user: dict = Depends(require_action("jobs.sta
         raise HTTPException(status_code=400, detail=f"Cannot start job in {_status_value(job.status)} status")
     db.refresh(job)
 
-    log_audit(db, "job.started", "job", job.id, {"printer_id": job.printer_id})
+    may_link = can_bind_on_printer(db, job, current_user)
+    linked = bind_running_print(db, job) if may_link else None
+    log_audit(db, "job.started", "job", job.id, {"printer_id": job.printer_id, "manual": True,
+              "may_link": may_link, "actual_start": start_stamp(job.actual_start), "printer_assigned": bool(request), "linked_print_id": linked})
     reconcile_job_write(db, production_orders)
     db.commit()
     db.refresh(job)
@@ -135,6 +148,8 @@ def complete_job(job_id: int, current_user: dict = Depends(require_action("jobs.
     now = datetime.now(timezone.utc)
     # Decision: a legacy row with NULL status may still be completed (as before
     # the state machine); no other transition accepts NULL.
+    if job.printer_id and can_bind_on_printer(db, job, current_user):
+        lock_printer(db, job.printer_id)
     applied = transition_job(db, job_id, JobStatus.COMPLETED, "operator",
                              extra_fields={"actual_end": now, "is_locked": True}, include_null=True)
     if not applied:
@@ -156,6 +171,8 @@ def complete_job(job_id: int, current_user: dict = Depends(require_action("jobs.
 
     # We won the transition. Refresh so downstream sees the new state.
     db.refresh(job)
+
+    linked = bind_running_print(db, job) if can_bind_on_printer(db, job, current_user) else None
 
     # Update printer's loaded colors based on this job
     if job.printer_id and job.colors_list:
@@ -239,7 +256,7 @@ def complete_job(job_id: int, current_user: dict = Depends(require_action("jobs.
     record_print_consumption(sqlalchemy_runner(db), job.id, grams=sum(slot_grams.values()))
 
     log_audit(db, "job.completed", "job", job.id, {"printer_id": job.printer_id, "deductions": len(deductions),
-               "accounting_skip": accounting_skip})
+               "accounting_skip": accounting_skip, "manual": True, "linked_print_id": linked})
     from core.traceability_evidence import capture_completion
     capture_completion(db, job.id)
     reconcile_job_write(db, production_orders)

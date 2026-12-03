@@ -1,3 +1,4 @@
+import ManualRun from './ManualRun'
 import { useState, type ReactNode } from 'react'
 import OutcomeCorrection from './OutcomeCorrection'
 import JobCost from './JobCost'
@@ -6,7 +7,7 @@ import FilamentCheckPanel from './FilamentCheckPanel'
 import CheckTarget from '../ui/CheckTarget'
 import { displayName } from '../../utils/displayName'
 import PageState from '../ui/PageState'
-import { Play, CheckCircle, XCircle, RotateCcw, Trash2, AlertTriangle, Calendar, Pencil, GripVertical, ShoppingCart, MessageSquare, RefreshCw, Send, Loader2, ChevronUp, ChevronDown } from 'lucide-react'
+import { CheckCircle, XCircle, RotateCcw, Trash2, AlertTriangle, Calendar, Pencil, GripVertical, ShoppingCart, MessageSquare, RefreshCw, Send, Loader2, ChevronUp, ChevronDown } from 'lucide-react'
 import { format } from 'date-fns'
 import clsx from 'clsx'
 import { resolveColor } from '../../utils/colorMap'
@@ -214,10 +215,8 @@ function JobActions({ job, onAction, isDispatching, dispatchFenced, correctionPr
       {job.status === 'rejected' && job.submitted_by != null && getCurrentUser()?.id === job.submitted_by && canDo('jobs.resubmit') && (
         <Button variant="ghost" size="icon" icon={RefreshCw} onClick={() => onAction('resubmit', job.id)} className="text-amber-400 hover:bg-amber-900/50" aria-label="Resubmit job" />
       )}
-      {job.status === 'scheduled' && canDo('jobs.start') && (
-        <Button variant="ghost" size="icon" icon={Play} onClick={() => onAction('start', job.id)} className="text-[var(--brand-primary)] hover:bg-[var(--brand-primary)]/10" aria-label="Start print (manual)" />
-      )}
-      {job.status === 'scheduled' && job.printer_id && canDo('jobs.start') && (
+      <ManualRun job={job} />
+      {job.status === 'scheduled' && job.printer_id && !job.dispatch_unavailable && canDo('jobs.start') && (
         <Button
           variant="ghost"
           size="sm"
@@ -232,10 +231,7 @@ function JobActions({ job, onAction, isDispatching, dispatchFenced, correctionPr
         >Dispatch</Button>
       )}
       {job.status === 'printing' && canDo('jobs.complete') && (
-        <>
-          <Button variant="ghost" size="icon" icon={CheckCircle} onClick={() => onAction('complete', job.id)} className="text-green-400 hover:bg-green-900/50" aria-label="Mark job complete" />
-          <Button variant="ghost" size="icon" icon={AlertTriangle} onClick={() => onAction('markFailed', job.id, displayName(job))} className="text-red-400 hover:bg-red-900/50" aria-label="Mark job failed" />
-        </>
+        <Button variant="ghost" size="icon" icon={AlertTriangle} onClick={() => onAction('markFailed', job.id, displayName(job))} className="text-red-400 hover:bg-red-900/50" aria-label="Mark job failed" />
       )}
       {(canDo('jobs.edit') && ['pending', 'scheduled', 'submitted'].includes(job.status) ||
         job.status === 'rejected' && correctionPrincipal?.role === 'viewer' && Number.isInteger(correctionPrincipal.id) && correctionPrincipal.id > 0 && correctionPrincipal.id === job.submitted_by && Number.isInteger(correctionPrincipal.group_id) && correctionPrincipal.group_id > 0 && correctionPrincipal.group_id === job.charged_to_org_id) && (

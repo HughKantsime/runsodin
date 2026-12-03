@@ -1,3 +1,4 @@
+import OrderJobs from './OrderJobs'
 import { useMoney } from '../../contexts/DisplayCurrency'
 import MeasuredFilamentCost from './MeasuredFilamentCost'
 import ShowFulfillment from './ShowFulfillment'
@@ -216,6 +217,8 @@ export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, o
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={`Order ${order.order_number || `#${order.id}`}`} size="xl" mobileSheet={false}>
       <div className="space-y-4">
+        {order.items?.length > 0 && (canDo('jobs.start') || canDo('jobs.complete')) &&
+          <OrderJobs key={order.id} orderId={order.id} onUpdated={() => onShowUpdated?.(order.id)} />}
         <MeasuredFilamentCost key={order.id} orderId={order.id} />
         {/* Status & Actions */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">

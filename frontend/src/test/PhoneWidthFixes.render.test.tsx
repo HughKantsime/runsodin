@@ -30,6 +30,8 @@ import { UseSpoolModal } from '../components/inventory/SpoolModals'
 import SpoolCard from '../components/inventory/SpoolCard'
 import SlotTile from '../components/foundry/SlotTile'
 import PrinterCard from '../components/foundry/PrinterCard'
+import ManualRun from '../components/jobs/ManualRun'
+import type { Job } from '../types'
 import PrintFailureControl from '../components/jobs/PrintFailureControl'
 import PrintLog from '../pages/analytics/PrintLog'
 import NotificationsTab from '../components/admin/NotificationsTab'
@@ -61,6 +63,22 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each([['pending', 'Start by hand'], ['printing', 'Mark complete']] as const)('shows the %s manual action at 375 px', async (status, label) => {
+    const page = await browser.newPage({ viewport: { width: 375, height: 667 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      mount(<ManualRun job={{ id: 1, item_name: 'Clip', status } as Job} />)
+      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${document.body.innerHTML}`)
+      const button = page.getByRole('button', { name: label })
+      expect(await button.isVisible()).toBe(true)
+      const box = (await button.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(0)
+      expect(box.x + box.width).toBeLessThanOrEqual(375)
+    } finally {
+      await page.close()
+    }
+  })
 
   it.each([[320, 568], [375, 667], [390, 844], [667, 375]])('fits the print outcome actions and Reject dialog at %dx%d', async (width, height) => {
     const page = await browser.newPage({ viewport: { width, height } })

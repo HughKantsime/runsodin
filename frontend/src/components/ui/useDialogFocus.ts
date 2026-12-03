@@ -23,6 +23,10 @@ export function useDialogFocus(ref: RefObject<HTMLElement>, active: boolean, onE
     }
 
     const handleKey = (e: KeyboardEvent) => {
+      // Only the innermost open dialog owns keyboard navigation.
+      const dialogs = document.querySelectorAll('[aria-modal="true"]')
+      const owner = root?.closest('[aria-modal="true"]')
+      if (owner && owner !== dialogs[dialogs.length - 1]) return
       if (e.key === 'Escape' && escapeRef.current) {
         escapeRef.current()
         return

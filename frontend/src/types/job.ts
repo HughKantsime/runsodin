@@ -24,6 +24,8 @@ export interface Job {
   ams_mapping?: number[] | null;
   ams_preview?: import("./archive").ArchiveAmsPreview | null;
   ams_mapping_editable?: boolean;
+  manual_print_name?: string | null;
+  dispatch_unavailable?: boolean;
   move_printer_ids?: number[] | null;
   id: number;
   item_name: string;

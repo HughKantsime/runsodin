@@ -6,6 +6,7 @@ import { applyTheme } from '../../hooks/themePreferences'
 
 const api = vi.hoisted(() => ({ get: vi.fn() }))
 vi.mock('../../api', () => ({ jobs: { get: api.get }, printJobs: { get: api.get } }))
+vi.mock('../../permissions', () => ({ canDo: (action: string) => action === 'jobs.start' }))
 vi.mock('../shared/ControlledPart', () => ({ default: () => null }))
 vi.mock('./JobAmsMapping', () => ({ default: () => null }))
 vi.mock('./JobTimeline', () => ({ default: () => null }))
@@ -22,6 +23,7 @@ it.each([
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={client}><BlockDetail block={{ job_id: 1, printer_name: 'Press', start: '2026-11-04T12:00:00Z', end: '2026-11-04T14:00:00Z' }} /></QueryClientProvider>)
   expect(await screen.findByText(label)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Start by hand' })).toBeVisible()
   expect(screen.getByText('12.50')).toBeVisible()
   if (hold && theme === 'foundry') expect(screen.queryByText('scheduled')).toBeNull()
 })

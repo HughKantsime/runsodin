@@ -311,6 +311,7 @@ async def bulk_update_jobs(body: dict, current_user: dict = Depends(require_acti
 def list_jobs(
     status: Optional[List[JobStatus]] = Query(None, description="Repeat for several statuses (status=pending&status=scheduled)."),
     printer_id: Optional[int] = None,
+    order_id: Optional[int] = None,
     finished_since: Annotated[Optional[datetime], Query(description="Only jobs that ended at or after this time (actual_end; for a finished job that never started, its last update). Send an offset or Z; a time without one is UTC.")] = None,
     order: Annotated[Literal["queue", "recent"], Query(description="queue: queue order (default). recent: newest first by end time, then last update, for jobs without an end.")] = "queue",
     org_id: Optional[int] = None,
@@ -320,7 +321,6 @@ def list_jobs(
     held: Optional[bool] = None,
     unassigned: bool = False,
     response: Response = None,
-    # Stacked auth (Phase 2 canonical read shape).
     current_user: dict = Depends(require_role("viewer")),
     _agent_scope: dict = Depends(
         require_any_scope("admin", AGENT_WRITE_SCOPE, AGENT_READ_SCOPE, "read:jobs")
@@ -331,13 +331,11 @@ def list_jobs(
 
     The apps' Queue loads active statuses and, separately, jobs finished since local
     midnight (finished_since, order=recent), so neither is cut off by the default limit.
-    q finds a job by number ("218", "#218", "job 218"), name, printer name or nickname, or order
-    number, among the jobs the caller may see. unassigned and held filter the queue. The body is
-    always the plain list; the number of matching jobs is in the X-Total-Count header.
+    q searches visible jobs. X-Total-Count gives the number matching all filters.
     """
     from modules.jobs.list_query import list_job_rows
     rows, total = list_job_rows(
-        db, current_user, statuses=status, printer_id=printer_id, unassigned=unassigned, held=held,
+        db, current_user, statuses=status, printer_id=printer_id, order_id=order_id, unassigned=unassigned, held=held,
         finished_since=finished_since, order=order, org_id=org_id, q=q, limit=limit, offset=offset)
     if response is not None:
         response.headers["X-Total-Count"] = str(total)
@@ -369,17 +367,14 @@ def create_job(
     """
     from core.controlled_request import authorize_references
     authorize_references(db, current_user, job.model_dump())
-    # Import here to avoid circular at module level
     from modules.models_library.services import calculate_job_cost
 
     assert_generic_model_reference_allowed(db, job.model_id)
     pinned_printer_id = _target_printer_id(db, current_user, job.printer_id, job.target_type, job.target_filter)
-    # Calculate cost if model is linked
     estimated_cost, suggested_price, _ = (None, None, None)
     if job.model_id:
         estimated_cost, suggested_price, _ = calculate_job_cost(db, model_id=job.model_id)
 
-    # Determine initial status
     initial_status = JobStatus.PENDING
     submitted_by = None
     if viewer_approval_required(db, current_user):
@@ -512,6 +507,7 @@ def get_job(
         require_any_scope("admin", AGENT_WRITE_SCOPE, AGENT_READ_SCOPE, "read:jobs")
     ),
     db: Session = Depends(get_db),
+    manual_printer_id: Optional[int] = None,
 ):
     """Get a specific job."""
     job = db.query(Job).filter(Job.id == job_id).first()
@@ -526,6 +522,9 @@ def get_job(
     detail = detail_view(db, job, current_user)
     if job.status in (JobStatus.PENDING, JobStatus.SCHEDULED):
         detail["move_printer_ids"] = move_printer_ids(db, job, current_user)
+        if manual_printer_id:
+            from modules.jobs.manual_run import preview_name
+            detail["manual_print_name"] = preview_name(db, job, current_user, db.get(Printer, manual_printer_id))
     return detail
 
 

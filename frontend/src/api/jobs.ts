@@ -26,6 +26,7 @@ export interface JobListParams {
   offset?: number
   order?: 'queue' | 'recent'
   q?: string
+  orderId?: number
   printerId?: number | null
   unassigned?: boolean
   held?: boolean
@@ -37,6 +38,7 @@ export function buildJobsQuery(status?: string | string[] | null, orgId: number 
   const statuses = Array.isArray(status) ? status : status ? [status] : []
   statuses.forEach(value => query.append('status', value))
   if (orgId != null) query.set('org_id', String(orgId))
+  if (params.orderId != null) query.set('order_id', String(params.orderId))
   if (params.printerId != null) query.set('printer_id', String(params.printerId))
   if (params.unassigned) query.set('unassigned', 'true')
   if (params.held) query.set('held', 'true')
@@ -62,6 +64,10 @@ export const jobs = {
   update: (id: number, data: JobUpdate): Promise<Job> => fetchAPI('/jobs/' + id, { method: 'PATCH', body: JSON.stringify(data) }),
   delete: (id: number): Promise<void> => fetchAPI('/jobs/' + id, { method: 'DELETE' }),
   start: (id: number): Promise<Job> => fetchAPI('/jobs/' + id + '/start', { method: 'POST' }),
+  startByHand: (id: number, printerId: number): Promise<Job> => fetchAPI('/jobs/' + id + '/start', {
+    method: 'POST', body: JSON.stringify({ printer_id: printerId }),
+  }),
+  manualPreview: (id: number, printerId: number): Promise<Job> => fetchAPI('/jobs/' + id + '?manual_printer_id=' + printerId),
   complete: (id: number): Promise<Job> => fetchAPI('/jobs/' + id + '/complete', { method: 'POST' }),
   recordNoStart: (id: number): Promise<{ recorded: number }> => fetchAPI(`/jobs/${id}/dispatch-attempts/no-start`, {
     method: 'POST',

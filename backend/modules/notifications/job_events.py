@@ -161,6 +161,8 @@ def job_completed(
                     return education_result
 
             # Update print_jobs record
+            from modules.jobs.services import adopt_at_end
+            adopt_at_end(conn, printer_id, print_job_id)
             linked_id, production_orders = prepare_print_job_write(conn, print_job_id)
             current = cur.execute(
                 'SELECT printer_id,status FROM print_jobs WHERE id=?', (print_job_id,)
@@ -364,6 +366,8 @@ def job_cancelled(
                         _archive_physical_end(printer_id, print_job_id, "cancelled")
                     return education_result
 
+            from modules.jobs.services import adopt_at_end
+            adopt_at_end(conn, printer_id, print_job_id)
             linked_id, production_orders = prepare_print_job_write(conn, print_job_id)
             current = cur.execute(
                 "SELECT printer_id,status FROM print_jobs WHERE id=?", (print_job_id,)

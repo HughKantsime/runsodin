@@ -160,6 +160,8 @@ class MoonrakerJobTracking:
                         self._last_filename = ""
                         return True
 
+                from modules.jobs.services import adopt_at_end
+                adopt_at_end(conn, self.printer_id, self._current_job_db_id, now_utc)
                 _, production_orders = prepare_print_job_write(conn, self._current_job_db_id)
                 prior = conn.execute(text('SELECT status FROM print_jobs WHERE id=:id'),
                                      {'id':self._current_job_db_id}).first()

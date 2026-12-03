@@ -15,6 +15,7 @@ import { TimelineMove, movableStatus } from './TimelineMove'
 import JobTimeline from './JobTimeline'
 import JobAmsMapping from './JobAmsMapping'
 import JobCost from './JobCost'
+import ManualRun from './ManualRun'
 import JobNoStart from './JobNoStart'
 import { parseServerDay } from '../../utils/shared'
 import { formatExpectedFinish } from '../../utils/attendedHours'
@@ -78,6 +79,7 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
         <TimelineMove jobId={job.id} printerId={block.printer_id} start={block.start}
           printers={printers.filter(p => job.move_printer_ids?.includes(p.id))} onMoved={onMoved} />
       )}
+      <ManualRun job={job} printerName={block.printer_name} />
       <ControlledPart kind="jobs" id={job.id} />
       <JobNoStart key={job.id} job={job} inTimeline />
       <JobAmsMapping job={job} />
