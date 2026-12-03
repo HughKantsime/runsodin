@@ -27,7 +27,7 @@ from modules.inventory.custom_fields import (
     spool_csv_custom_columns, validate_and_merge_custom_fields,
 )
 from modules.inventory.filament_record import FILAMENT_RECORD_FIELDS, filament_record_fields, spool_length_fields
-from modules.inventory.list_exports import csv_download, csv_value
+from modules.inventory.list_exports import SPOOL_EXPORT_PARAMS, csv_download, csv_value, export_filter_presence
 from modules.inventory.list_records import spool_records
 from modules.inventory.listing import LibraryFilters, SpoolFields, select_rows
 from modules.inventory.stock import break_seal
@@ -71,7 +71,8 @@ def export_spools_csv(
                     *custom_values(spool), row["remaining_length_mm"],
                     *(csv_value(v) for v in filament_record_fields(filament).values())]
         result = csv_download("spools", columns + custom + extra, (values(row, spool) for row, spool in records), response)
-    audit_download(db, "export.downloaded", details={"export": "spools", "filters": dict.fromkeys(request.query_params, True)})
+    audit_filters = export_filter_presence(request.query_params, SPOOL_EXPORT_PARAMS)
+    audit_download(db, "export.downloaded", details={"export": "spools", "filters": audit_filters})
     return result
 
 

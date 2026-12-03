@@ -1,10 +1,23 @@
-"""CSV responses shared by the spool and filament exports."""
+"""Response and audit helpers shared by the spool and filament exports."""
 import csv
 import io
 import json
+from inspect import signature
 
 from fastapi import Response
 from core.csv_text import csv_text
+from modules.inventory.listing import LibraryFilters, SpoolFields
+
+
+FILAMENT_EXPORT_PARAMS = {"format"} | signature(LibraryFilters).parameters.keys()
+SPOOL_EXPORT_PARAMS = FILAMENT_EXPORT_PARAMS | signature(SpoolFields).parameters.keys()
+
+
+def export_filter_presence(params, allowed):
+    presence = {name: True for name in allowed if name in params}
+    if any(name.startswith("custom.") for name in params):
+        presence["custom"] = True
+    return presence
 
 
 def csv_download(name, columns, rows, response):

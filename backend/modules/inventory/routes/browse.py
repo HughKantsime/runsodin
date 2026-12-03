@@ -13,7 +13,7 @@ from core.dependencies import log_audit
 from core.models import SystemConfig
 from core.rbac import _get_org_filter, check_org_write, require_action, require_role, should_filter_org
 from license_manager import require_feature
-from modules.inventory.list_exports import csv_download, csv_value
+from modules.inventory.list_exports import FILAMENT_EXPORT_PARAMS, csv_download, csv_value, export_filter_presence
 from modules.inventory.filament_record import FILAMENT_RECORD_FIELDS, clean_optional_text
 from modules.inventory.list_records import filament_records, spool_records
 from modules.inventory.listing import LibraryFilters, SpoolFields, search_filters, select_rows
@@ -62,7 +62,8 @@ def export_filaments(request: Request, response: Response, current_user: Viewer,
         result = csv_download("filaments", columns, ([csv_value(r[k]) for k in columns] for r in rows), response)
     else:
         result = rows
-    audit_download(db, "export.downloaded", details={"export": "filaments", "filters": dict.fromkeys(request.query_params, True)})
+    audit_filters = export_filter_presence(request.query_params, FILAMENT_EXPORT_PARAMS)
+    audit_download(db, "export.downloaded", details={"export": "filaments", "filters": audit_filters})
     return result
 
 

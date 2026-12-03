@@ -238,10 +238,30 @@ def test_spool_csv_text_cells(stock, review_db, pro_license, path):
 @pytest.mark.parametrize('path', ['spools/export', 'filaments/export'])
 def test_export_audits_repeated_filter_presence(stock, review_db, pro_license, path):
     from core.models import AuditLog
-    response = stock.get('/api/' + path, params={'brand': ['private brand', ''], 'material': '', 'q': 'private text'})
+    response = stock.get('/api/' + path, params={'brand': ['private brand', ''], 'material': '', 'q': 'private text', 'custom': 'unknown'})
     assert response.status_code == 200
     details = review_db.query(AuditLog).filter_by(action='export.downloaded').one().details
     assert details['filters'] == {'brand': True, 'material': True, 'q': True}
+
+
+@pytest.mark.parametrize('entity', ['spool', 'filament'])
+def test_export_audit_limits_parameter_names(stock, review_db, pro_license, entity):
+    from core.models import AuditLog
+    from modules.inventory.models import CustomFieldDefinition
+    for key in ('batch', 'finish'):
+        review_db.add(CustomFieldDefinition(entity=entity, key=key, label=key, field_type='text'))
+    review_db.commit()
+    params = {'q': 'private', 'format': 'json', 'sort': 'id:asc', 'limit': 10, 'offset': 0,
+              'custom.batch': 'first', 'custom.finish': 'second', 'unknown': 'x', 'x' * 4096: 'long',
+              'sealed': 'false'}
+    expected = dict.fromkeys(('q', 'format', 'sort', 'limit', 'offset', 'custom'), True)
+    if entity == 'spool':
+        params['org_id'] = 1
+        expected.update(org_id=True, sealed=True)
+    response = stock.get(f'/api/{entity}s/export', params=params)
+    assert response.status_code == 200
+    audit = review_db.query(AuditLog).filter_by(action='export.downloaded').one()
+    assert audit.details['filters'] == expected
 
 
 def test_changes_commit_savepoints_coalescing_and_audience(stock, review_db, monkeypatch):

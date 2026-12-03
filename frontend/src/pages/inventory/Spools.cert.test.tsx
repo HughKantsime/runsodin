@@ -134,7 +134,7 @@ it('uses the list API for filters, search and sort above 500 visible spools', as
   const large = Array.from({ length: 501 }, (_, i) => ({ ...rows[0], id: i + 1 }))
   api.list.mockImplementation(async filters => filters.status ? [rows[0]] : large)
   await mount()
-  fireEvent.change(screen.getByLabelText('Brand'), { target: { value: rows[0].filament_brand } })
+  chooseOption('Brand', rows[0].filament_brand)
   fireEvent.change(screen.getByPlaceholderText('Search by brand, name, or material...'), { target: { value: 'red spool' } })
   fireEvent.change(screen.getByLabelText('Sort spools'), { target: { value: 'remaining' } })
   await waitFor(() => expect(api.list).toHaveBeenCalledWith(expect.objectContaining({
@@ -187,14 +187,64 @@ it('matches exact URL alternatives including literal commas and an unset lot', a
   expect(screen.getByText(rows[1].qr_code)).toBeVisible()
   expect(screen.queryByText('Wrong shelf')).toBeNull()
   expect(screen.queryByText('Wrong lot')).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Clear Lot number filter' }))
+  cleanup()
+  await mount('/spools?storage_location=Cabinet%2C+top&storage_location=Shelf&brand=Maker%2C+Inc&brand=Other')
   expect(screen.getByText('Wrong lot')).toBeVisible()
-  const lot = screen.getByLabelText('Lot number') as HTMLSelectElement
-  for (const option of lot.options) option.selected = ['', 'Batch'].includes(option.value)
-  fireEvent.change(lot)
-  expect(screen.getByText(rows[0].qr_code)).toBeVisible()
+  expect(screen.queryByText('Wrong shelf')).toBeNull()
+})
+
+function chooseOption(label: string, name: string) {
+  const select = screen.getByRole('combobox', { name: label })
+  const option = within(select).getByRole('option', { name, exact: true }) as HTMLOptionElement
+  fireEvent.change(select, { target: { value: option.value } })
+}
+
+it.each(['local', 'remote'])('selects exact locations and replaces shared material alternatives on a %s roster', async mode => {
+  const stock = [
+    { ...rows[0], filament_material: 'PETG', storage_location: 'Cabinet, top' },
+    { ...rows[1], filament_material: 'PLA', storage_location: null },
+    { ...rows[0], id: 55, qr_code: 'Third spool', filament_material: 'ABS', storage_location: 'Cabinet' },
+  ]
+  const roster = mode === 'remote' ? stock.concat(Array.from({ length: 498 }, (_, i) =>
+    ({ ...stock[2], id: 100 + i, status: 'archived' }))) : stock
+  api.list.mockImplementation(async ({ status, material, storage_location }) => {
+    if (!status) return roster
+    return stock.filter(s => (!material || [material].flat().includes(s.filament_material))
+      && (storage_location === undefined || (s.storage_location ?? '') === storage_location))
+  })
+  await mount('/spools?material=PETG&material=PLA')
+  for (const label of ['Material', 'Brand', 'Location']) {
+    const select = screen.getByLabelText(label) as HTMLSelectElement
+    expect(select.tagName).toBe('SELECT')
+    expect(select.multiple).toBe(false)
+    expect(Array.from(select.options).slice(0, 2).map(option => option.text)).toEqual(['All', 'Not set'])
+  }
+  expect(screen.queryByLabelText('Lot number')).toBeNull()
+  expect(screen.queryByRole('button', { name: /Clear Material/ })).toBeNull()
+  expect(screen.getByLabelText('Material')).toHaveDisplayValue('PETG')
+  await waitFor(() => expect(screen.queryByText('Third spool')).toBeNull())
   expect(screen.getByText(rows[1].qr_code)).toBeVisible()
-  expect(screen.queryByText('Wrong lot')).toBeNull()
+  const calls = api.list.mock.calls.length
+  chooseOption('Location', 'Cabinet, top')
+  expect(await screen.findByText(rows[0].qr_code)).toBeVisible()
+  await waitFor(() => expect(screen.queryByText(rows[1].qr_code)).toBeNull())
+  chooseOption('Location', 'Not set')
+  expect(await screen.findByText(rows[1].qr_code)).toBeVisible()
+  expect(screen.queryByText(rows[0].qr_code)).toBeNull()
+  chooseOption('Location', 'All')
+  expect(await screen.findByText(rows[0].qr_code)).toBeVisible()
+  chooseOption('Material', 'PLA')
+  expect(await screen.findByText(rows[1].qr_code)).toBeVisible()
+  await waitFor(() => expect(screen.queryByText(rows[0].qr_code)).toBeNull())
+  if (mode === 'local') expect(api.list).toHaveBeenCalledTimes(calls)
+  else {
+    for (const location of ['Cabinet, top', '']) {
+      expect(api.list).toHaveBeenCalledWith(expect.objectContaining({ material: ['PETG', 'PLA'], storage_location: location }))
+    }
+    const last = api.list.mock.lastCall![0]
+    expect(last.material).toBe('PLA')
+    expect(last).not.toHaveProperty('storage_location')
+  }
 })
 
 it('uses plain lowercase for both search terms and exact matches', () => {

@@ -14,6 +14,7 @@ import FilamentLibraryView from '../components/inventory/FilamentLibraryView'
 import { spoolman } from '../api'
 import { openCatalogue } from '../api/inventory'
 import SpoolmanImportModal from '../components/inventory/SpoolmanImportModal'
+import SpoolFilters from '../components/inventory/SpoolFilters'
 import SpoolGrid from '../components/inventory/SpoolGrid'
 import ExpandableNote from '../components/ui/ExpandableNote'
 import { EditFilamentModal, EditSpoolModal } from '../components/inventory/SpoolEditModals'
@@ -57,16 +58,26 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
 
-  it('keeps the location columns and move menu within a 390px phone screen', async () => {
+  it('keeps the spool filters, location columns and move menu within a 390px phone screen', async () => {
     const location = 'Long storage location '.repeat(4).trim()
     const spool = { id: 1, qr_code: 'SPL-1', status: 'active', storage_location: location, filament_name: name }
-    const view = mount(<SpoolGrid spools={[spool as any]} sortBy="printer" groupByPrinter={false}
-      searchQuery="" board locations={['Shelf', location]} onMove={noop} selectedSpools={new Set()}
-      onToggleSelect={noop} onLoad={noop} onUnload={noop} onUse={noop} onArchive={noop} onEdit={noop} onDry={noop} />)
+    const view = mount(<>
+      <SpoolFilters spools={[spool as any]} params={new URLSearchParams({ storage_location: location })} set={noop} />
+      <SpoolGrid spools={[spool as any]} sortBy="printer" groupByPrinter={false}
+        searchQuery="" board locations={['Shelf', location]} onMove={noop} selectedSpools={new Set()}
+        onToggleSelect={noop} onLoad={noop} onUnload={noop} onUse={noop} onArchive={noop} onEdit={noop} onDry={noop} />
+    </>)
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
     try {
       await page.route('**/*', route => route.abort())
       await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style><main class="p-4">${view.container.innerHTML}</main>`)
+      await page.getByLabel('Location', { exact: true }).selectOption({ label: location })
+      for (const name of ['Material', 'Brand', 'Location']) {
+        const box = await page.getByRole('combobox', { name, exact: true }).boundingBox()
+        expect(box).toBeTruthy()
+        expect(box!.x).toBeGreaterThanOrEqual(0)
+        expect(box!.x + box!.width).toBeLessThanOrEqual(390)
+      }
       const move = page.getByRole('combobox', { name: 'Move SPL-1 to' })
       await move.focus()
       await move.selectOption('Shelf')

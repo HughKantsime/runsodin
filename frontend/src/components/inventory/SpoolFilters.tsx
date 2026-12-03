@@ -1,10 +1,11 @@
 import type { Filament, Spool, SpoolListFilters } from '../../types'
 import { materialLabel } from '../../utils/shared'
 
-const exactKeys = ['material', 'brand', 'storage_location', 'lot_number'] as const
+const dropdownKeys = ['material', 'brand', 'storage_location'] as const
+const exactKeys = [...dropdownKeys, 'lot_number'] as const
 const scalarKeys = ['sealed', 'low_stock', 'color', 'color_distance'] as const
 const column = { material: 'filament_material', brand: 'filament_brand', storage_location: 'storage_location', lot_number: 'lot_number' } as const
-const label = { material: 'Material', brand: 'Brand', storage_location: 'Location', lot_number: 'Lot number', sealed: 'Sealed', low_stock: 'Low stock', color: 'Colour' }
+const label = { material: 'Material', brand: 'Brand', storage_location: 'Location', sealed: 'Sealed', low_stock: 'Low stock', color: 'Colour' }
 
 export function readSpoolFilters(params: URLSearchParams): SpoolListFilters {
   const filters: SpoolListFilters = {}
@@ -61,17 +62,22 @@ export default function SpoolFilters({ spools, params, set }: {
   spools: Spool[]; params: URLSearchParams; set: (key: string, value: string | string[]) => void
 }) {
   return <div className="flex flex-wrap gap-3 mb-4">
-    {exactKeys.map(key => <div key={key} className="min-w-0 max-w-full text-sm">
-      <label className="flex flex-col">{label[key]}
-        <select multiple size={2} value={params.getAll(key)} className="max-w-48 truncate"
-          onChange={e => set(key, Array.from(e.currentTarget.selectedOptions, option => option.value))}>
-          <option value="">Unspecified</option>
-          {[...new Set(spools.map(s => s[column[key]]).filter(Boolean))].sort().map(v =>
-            <option key={v} value={v}>{key === 'material' ? materialLabel(v) : v}</option>)}
+    {dropdownKeys.map(key => {
+      const selected = params.get(key)
+      const names = new Set(spools.map(s => s[column[key]]).filter(Boolean))
+      if (selected) names.add(selected)
+      // Prefix exact values so All and the empty filter remain distinct for any real name.
+      return <label key={key} className="flex flex-col min-w-0 max-w-full text-sm">{label[key]}
+        <select value={selected === null ? '' : '=' + selected} className="max-w-48 truncate"
+          onChange={e => set(key, e.target.value === '' ? [] : [e.target.value.slice(1)])}>
+          <option value="">All</option>
+          <option value="=">Not set</option>
+          {[...names].sort().map(value => <option key={value} value={'=' + value}>
+            {key === 'material' ? materialLabel(value) : value}
+          </option>)}
         </select>
       </label>
-      {params.has(key) && <button type="button" aria-label={`Clear ${label[key]} filter`} onClick={() => set(key, [])}>Clear</button>}
-    </div>)}
+    })}
     {(['sealed', 'low_stock'] as const).map(key => <label key={key} className="flex flex-col min-w-0 max-w-full text-sm">{label[key]}
       <select value={params.get(key) || ''} onChange={e => set(key, e.target.value)} className="max-w-48 truncate">
         <option value="">All</option><option value="true">Yes</option><option value="false">No</option>
