@@ -49,7 +49,7 @@ from modules.inventory.services import (  # noqa: F401
 from modules.printers.models import FilamentSlot, Printer
 from core.interfaces.filament_ownership import ensure_local_filament_management
 from ._helpers import (
-    spool_slot_error, SpoolCreate, SpoolUpdate,
+    spool_slot_error, spool_slot_limit, SpoolCreate, SpoolUpdate,
     SpoolLoadRequest, SpoolUseRequest, SpoolWeighRequest,
 )
 
@@ -406,8 +406,9 @@ def load_spool(spool_id: int, request: SpoolLoadRequest, current_user: dict = De
         raise HTTPException(status_code=404, detail="Printer not found")
     ensure_local_filament_management(request.printer_id)
 
-    error = spool_slot_error(db, printer, request.slot_number, printer.slot_count,
-                           f"Invalid slot number (1-{printer.slot_count})")
+    limit = spool_slot_limit(printer)
+    error = spool_slot_error(db, printer, request.slot_number, limit,
+                             f"Invalid slot number (1-{limit})")
     if error:
         raise HTTPException(status_code=400, detail=error)
 
