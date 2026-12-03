@@ -112,8 +112,9 @@ def test_current_archive_is_yielded_unchanged(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('era', stage.UNRESTORABLE_POSTGRES_ERAS)
-@pytest.mark.parametrize('route', ['upload', 'listed'])
-def test_both_routes_return_the_full_refusal_without_staging(tmp_path, monkeypatch, era, route):
+@pytest.mark.parametrize(('route', 'prefix'), [('upload', '/api'), ('upload', '/api/v1'), ('listed', '/api')],
+                         ids=['upload', 'upload-v1', 'listed'])
+def test_both_routes_return_the_full_refusal_without_staging(tmp_path, monkeypatch, era, route, prefix):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from core import controlled_exports
@@ -129,12 +130,15 @@ def test_both_routes_return_the_full_refusal_without_staging(tmp_path, monkeypat
     monkeypatch.setattr(routes_backup, 'sql', SimpleNamespace(is_postgres=True))
     monkeypatch.setattr(routes_backup, '_postgres_maintenance_config', lambda: ('unused', None, None))
     db = MagicMock()
-    app = FastAPI(); app.include_router(routes_backup.router, prefix='/api')
+    app = FastAPI(); app.include_router(routes_backup.router, prefix=prefix)
     app.dependency_overrides[get_db] = lambda: db
-    app.dependency_overrides[get_current_user] = lambda: {'id': 1, 'role': 'admin', 'group_id': None, '_auth_kind': 'session'}
+    admin = {'id': 1, 'role': 'admin', 'group_id': None, '_auth_kind': 'session_jwt'}
+    app.dependency_overrides[get_current_user] = lambda: admin
     with TestClient(app) as client:
-        response = (client.post('/api/backups/restore', files={'file': ('owned.dump', b'x' * 200)})
-                    if route == 'upload' else client.post(f'/api/backups/{archive.name}/stage'))
+        # Supply the principal normally resolved by middleware before the upload body is read.
+        client.app_state['resolved_license_principal'] = admin
+        response = (client.post(f'{prefix}/backups/restore', files={'file': ('owned.dump', b'x' * 200)})
+                    if route == 'upload' else client.post(f'{prefix}/backups/{archive.name}/stage'))
     assert response.status_code == 400, response.text
     assert response.json() == {'detail': refusal_text(era)}
     assert not paths.pending.exists() and not paths.manifest.exists()
