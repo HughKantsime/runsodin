@@ -25,7 +25,7 @@ def test_policy_inventory_is_complete_and_matches_registered_surfaces() -> None:
     )
     by_surface = {entry["surface"]: entry for entry in POLICY_INVENTORY}
     for surface in (
-        "jobs.routes.jobs_crud", "jobs.routes.jobs_agent", "jobs.routes.jobs_lifecycle",
+        "jobs.routes.jobs_bulk_creation", "jobs.routes.jobs_crud", "jobs.routes.jobs_agent", "jobs.routes.jobs_lifecycle",
         "jobs.bulk_actions", "models_library.routes.models_crud", "models_library.routes._models_helpers",
         "models_library.routes.print_file_names", "models_library.routes.print_files",
     ):

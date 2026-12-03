@@ -49,7 +49,8 @@ def reprint_client(review_db,tmp_path,monkeypatch):
     review_db.execute(text("INSERT INTO printers(id,name,api_type,org_id,is_active) VALUES(11,'Foreign private','bambu',2,1)"))
     review_db.commit()
     app=FastAPI();app.include_router(archives_crud.router)
-    from modules.jobs.routes import jobs_crud
+    from modules.jobs.routes import jobs_bulk_creation, jobs_crud
+    app.include_router(jobs_bulk_creation.router)
     app.include_router(jobs_crud.router)
     def request_db():
         with Session(review_db.get_bind()) as session: yield session

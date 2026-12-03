@@ -130,3 +130,23 @@ def test_shared_printer_does_not_grant_foreign_model_or_duplicate_targets(batch_
  response=client.post('/jobs/batch',json=request)
  assert response.status_code==status,response.text
  assert db.execute(text('SELECT COUNT(*) FROM jobs')).scalar_one()==before+(len(targets) if status==200 else 0)
+
+
+@pytest.mark.parametrize("prefix", ["/api", "/api/v1"])
+def test_bulk_creation_registration(prefix):
+    from fastapi import FastAPI
+    from fastapi.routing import APIRoute
+    from core.registry import ModuleRegistry
+    from modules.jobs import register
+
+    app = FastAPI()
+    register(app, ModuleRegistry())
+    routes = [route for route in app.routes if isinstance(route, APIRoute)]
+    paths = [route.path for route in routes]
+    detail_index = paths.index(f"{prefix}/jobs/{{job_id}}")
+    for suffix, name in (("bulk", "create_jobs_bulk"), ("batch", "create_jobs_batch")):
+        path = f"{prefix}/jobs/{suffix}"
+        matches = [route for route in routes if route.path == path and "POST" in route.methods]
+        assert len(matches) == 1
+        assert routes.index(matches[0]) < detail_index
+        assert matches[0].unique_id == f"{name}{path.replace('/', '_')}_post"

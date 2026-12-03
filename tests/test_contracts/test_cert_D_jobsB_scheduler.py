@@ -218,11 +218,13 @@ def specific_client(review_db, signed_license, monkeypatch):
     from sqlalchemy.orm import Session
     from core.db import get_db
     from core.dependencies import get_current_user
-    from modules.jobs.routes import jobs_crud
+    from modules.jobs.routes import jobs_bulk_creation, jobs_crud
     from modules.notifications import alert_dispatcher
     signed_license(tier='pro', features=[])
     monkeypatch.setattr(alert_dispatcher, 'should_suppress_notification', lambda **_: True)
-    app = FastAPI(); app.include_router(jobs_crud.router, prefix='/api/v1')
+    app = FastAPI()
+    app.include_router(jobs_bulk_creation.router, prefix='/api/v1')
+    app.include_router(jobs_crud.router, prefix='/api/v1')
 
     def request_db():
         with Session(review_db.get_bind()) as db:

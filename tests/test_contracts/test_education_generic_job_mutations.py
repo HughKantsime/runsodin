@@ -13,12 +13,12 @@ def client(review_db, monkeypatch):
     from core.dependencies import get_current_user
     from core.registry import registry
     from modules.organizations.services import EducationPolicyService
-    from modules.jobs.routes import jobs_agent, jobs_crud, jobs_lifecycle
+    from modules.jobs.routes import jobs_agent, jobs_bulk_creation, jobs_crud, jobs_lifecycle
     monkeypatch.setattr(registry, '_providers', registry.providers | {'EducationPolicyProvider': EducationPolicyService()})
     monkeypatch.setattr(jobs_agent, 'require_feature', lambda _: None)
     monkeypatch.setattr(jobs_lifecycle, 'require_feature', lambda _: None)
     app = FastAPI()
-    for module in (jobs_agent, jobs_crud, jobs_lifecycle):
+    for module in (jobs_bulk_creation, jobs_agent, jobs_crud, jobs_lifecycle):
         app.include_router(module.router)
     def request_db():
         with Session(review_db.get_bind()) as session:

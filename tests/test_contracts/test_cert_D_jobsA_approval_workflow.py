@@ -31,7 +31,7 @@ def cert(review_db, signed_license, monkeypatch):
     from core.db import get_db
     from core.errors import OdinError
     from core.registry import registry
-    from modules.jobs.routes import jobs_agent, jobs_crud, jobs_lifecycle, presets
+    from modules.jobs.routes import jobs_agent, jobs_bulk_creation, jobs_crud, jobs_lifecycle, presets
     from modules.notifications import alert_dispatcher
     from modules.organizations import routes_auth, routes_permissions
     from modules.organizations.services import EducationPolicyService
@@ -53,7 +53,7 @@ def cert(review_db, signed_license, monkeypatch):
     review_db.commit()
 
     app = FastAPI()
-    for r in (jobs_crud.router, jobs_lifecycle.router, jobs_agent.router):
+    for r in (jobs_bulk_creation.router, jobs_crud.router, jobs_lifecycle.router, jobs_agent.router):
         app.include_router(r)
     app.include_router(presets.router)
     app.include_router(routes_permissions.router)

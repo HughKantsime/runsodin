@@ -16,7 +16,7 @@ def creators(review_db,monkeypatch):
     from core.audit_actor import register_request_session,clear_session
     from core.middleware.audit_actor import AuditActorMiddleware
     from modules.inventory.routes.spools import router as spools
-    from modules.jobs.routes.jobs_crud import router as jobs
+    from modules.jobs.routes import jobs_bulk_creation, jobs_crud
     from core.registry import registry
     from modules.organizations.services import EducationPolicyService
     from core.errors import OdinError
@@ -37,7 +37,11 @@ def creators(review_db,monkeypatch):
     app=FastAPI()
     from core.middleware.dry_run import dry_run_middleware
     app.middleware('http')(dry_run_middleware)
-    app.add_middleware(AuditActorMiddleware);app.include_router(spools,prefix='/api');app.include_router(jobs,prefix='/api');app.include_router(jobs,prefix='/api/v1')
+    app.add_middleware(AuditActorMiddleware)
+    app.include_router(spools, prefix='/api')
+    for prefix in ('/api', '/api/v1'):
+        app.include_router(jobs_bulk_creation.router, prefix=prefix)
+        app.include_router(jobs_crud.router, prefix=prefix)
     def database(request:Request):
         with Session(review_db.get_bind(),autoflush=False) as db:
             register_request_session(db,request)
