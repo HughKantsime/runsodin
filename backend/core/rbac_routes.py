@@ -337,6 +337,7 @@ ROLE_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/spools/labels/render"): "viewer",
     ("GET", "/api/spools/groups"): "viewer",
     ("GET", "/api/spools/locations"): "viewer",
+    ("GET", "/api/alert-preferences/first-layer-support"): "viewer",
     ("GET", "/api/inventory/search"): "viewer",
     ("GET", "/api/filaments/export"): "viewer",
     ("GET", "/api/system/license-server-status"): "admin",

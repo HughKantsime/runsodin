@@ -82,6 +82,11 @@ def push_event(event_type: str, data: dict, *, audience: dict | None = None):
                 claim = object()
                 if _snapshot_warnings.setdefault(printer_id, claim) is claim:
                     log.warning("Failed to save live values for printer %s (%s)", printer_id, type(exc).__name__)
+            try:
+                from modules.notifications.services import observe_first_layer
+                observe_first_layer(data["printer_id"], data.get("current_layer"))
+            except Exception as exc:
+                log.warning("First-layer check failed for printer %s (%s)", data["printer_id"], type(exc).__name__)
     except Exception:
         log.warning("Failed to persist WebSocket event", exc_info=True)
 

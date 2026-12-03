@@ -17,6 +17,7 @@ def _clear_printer_config(db, printer_id):
     restart_questions.clear(db, printer_id)
     keys = [printer_live_values.cache_key(printer_id), monitor_observations.cache_key(printer_id),
             printer_display_facts.cache_key(printer_id), deferred_key(printer_id),
+            f'printer.first_layer_fired.{printer_id}',
             f'pause_episode:{printer_id}', f'pause_reminder:{printer_id}',
             f'printer.native_detection_codes.{printer_id}', f'vision_training_printer_{printer_id}']
     # Each AMS unit has its own key under this printer's dotted prefix.

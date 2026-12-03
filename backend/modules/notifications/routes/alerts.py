@@ -442,6 +442,16 @@ async def get_alert_preferences(
     return prefs
 
 
+@router.get("/alert-preferences/first-layer-support")
+def get_first_layer_support(
+    current_user: dict = Depends(require_role("viewer")),
+    _scope: dict = Depends(require_any_scope("admin", AGENT_WRITE_SCOPE, AGENT_READ_SCOPE, "read:printers")),
+    db: Session = Depends(get_db),
+):
+    from modules.printers.services import first_layer_support
+    return first_layer_support(db, current_user)
+
+
 @router.put("/alert-preferences")
 async def update_alert_preferences(
     data: AlertPreferencesUpdate,

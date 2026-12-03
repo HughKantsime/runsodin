@@ -589,3 +589,8 @@ def slicer_needs_mapping(db, printer, source_count):
         "api_type": printer.api_type, "model": printer.model, "machine_type": printer.machine_type,
         "slot_count": printer.slot_count, "filament_slots": slots,
     })
+
+
+def first_layer_support(db, actor):
+    from modules.printers.layer_support import visible_support
+    return visible_support(db, actor)

@@ -22,6 +22,7 @@ export default function WebhookSettings() {
   const enabled = useLicense().hasFeature('webhooks')
   const kindLabel = (id: string) => ({ ntfy: 'ntfy', whatsapp: 'WhatsApp', generic: 'Generic JSON' }[id] ?? titleCase(id))
   const labelFor = (id: string) => ({
+    all: 'All alerts except First layer done', first_layer_done: 'First layer done',
     spool_low: 'Low Spool', maintenance_overdue: 'Maintenance Due',
     printer_error: 'Printer Errors', printer_offline: 'Printer offline',
   }[String(id).toLowerCase()] ?? titleCase(id))
@@ -41,7 +42,7 @@ export default function WebhookSettings() {
         const data = await res.json();
         setWebhooks(data.map(w => ({
           ...w,
-          // null = no selection stored = every alert
+          // null = wildcard selection; opt-in events must be listed.
           alert_types: w.alert_types ? JSON.parse(w.alert_types) : null
         })));
       }
@@ -58,7 +59,7 @@ export default function WebhookSettings() {
         method: 'POST',
         headers: getHeaders(),
         credentials: 'include',
-        // No selected event means "receive all alerts": send no selection (null),
+        // No selected event means a wildcard: send no selection (null),
         // because an explicit empty list selects nothing.
         body: JSON.stringify({ ...newWebhook, alert_types: newWebhook.alert_types.length ? newWebhook.alert_types : null })
       });
@@ -224,7 +225,7 @@ export default function WebhookSettings() {
                 </button>
               ))}
             </div>
-            <p className="text-xs text-[var(--brand-text-muted)] mt-1">Leave empty to receive all alerts</p>
+            <p className="text-xs text-[var(--brand-text-muted)] mt-1">Leave empty to receive all alerts except First layer done. Select First layer done to receive it.</p>
           </div>
 
           <div className="flex justify-end gap-2">
@@ -297,7 +298,7 @@ export default function WebhookSettings() {
               </div>
             </div>
             {webhook.alert_types === null ? (
-              <div className="mt-2 text-xs text-[var(--brand-text-muted)]">All alerts</div>
+              <div className="mt-2 text-xs text-[var(--brand-text-muted)]">All alerts except First layer done</div>
             ) : webhook.alert_types?.length > 0 ? (
               <div className="mt-2 flex flex-wrap gap-1">
                 {webhook.alert_types.map(type => (

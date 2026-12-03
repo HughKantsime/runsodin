@@ -171,6 +171,16 @@ def printer_status_query(db):
     return db.query(Printer)
 
 
+def visible_printer_list_query(db, actor, org_id=None):
+    from core.rbac import _get_org_filter, get_org_scope, should_filter_org
+    from modules.printers.models import Printer
+    query = printer_status_query(db)
+    org = _get_org_filter(actor, org_id) if org_id is not None else get_org_scope(actor)
+    if should_filter_org(actor, org):
+        query = query.filter((Printer.org_id == org) | Printer.org_id.is_(None) | Printer.shared.is_(True))
+    return query
+
+
 def reported_ht_slots(db, printer_id):
     """Last reported HT slots and exact material labels for planning. Starting still needs a fresh owned read."""
     row = db.execute(text("SELECT p.created_at,c.value FROM printers p JOIN system_config c ON c.key=:key "
