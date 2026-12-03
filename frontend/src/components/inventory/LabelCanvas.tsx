@@ -1,4 +1,4 @@
-import { useRef, type PointerEvent } from 'react'
+import { useRef, type KeyboardEvent, type PointerEvent } from 'react'
 import type { Box, Layout } from '../../api/labelDesigns'
 
 interface Props {
@@ -14,7 +14,33 @@ export default function LabelCanvas({ layout, image, selected, select, change, e
   const canvas = useRef<HTMLDivElement>(null)
   const drag = useRef<{ index: number; startX: number; startY: number; box: Box; resize: boolean } | null>(null)
   const { width, height } = layout.page
-  const clamp = (n: number, min: number, max: number) => Math.round(Math.max(min, Math.min(max, n)) * 100) / 100
+  function adjust(index: number, box: Box, resize: boolean, dx: number, dy: number, dragging = false) {
+    function bounded(value: number, delta: number, min: number, max: number) {
+      if (!delta) return value
+      const next = Number((value + delta).toFixed(dragging ? 2 : 12))
+      return Math.min(max, Math.max(min, next))
+    }
+    change(index, resize ? {
+      width: bounded(box.width, dx, 0.1, width - box.x), height: bounded(box.height, dy, 0.1, height - box.y),
+    } : {
+      x: bounded(box.x, dx, 0, width - box.width), y: bounded(box.y, dy, 0, height - box.height),
+    })
+  }
+
+  function keyDown(event: KeyboardEvent, index: number, resize: boolean) {
+    const step = event.shiftKey ? 0.1 : 1
+    let dx = 0, dy = 0
+    switch (event.key) {
+      case 'ArrowLeft': dx = -step; break
+      case 'ArrowRight': dx = step; break
+      case 'ArrowUp': dy = -step; break
+      case 'ArrowDown': dy = step; break
+      default: return
+    }
+    event.preventDefault()
+    select(index)
+    adjust(index, layout.elements[index], resize, dx, dy)
+  }
 
   function start(event: PointerEvent<HTMLButtonElement>, index: number, resize: boolean) {
     if (event.button !== 0 || event.pointerType === 'touch') return
@@ -28,10 +54,7 @@ export default function LabelCanvas({ layout, image, selected, select, change, e
     if (!state || !rect?.width || !rect.height) return
     const dx = (event.clientX - state.startX) * width / rect.width
     const dy = (event.clientY - state.startY) * height / rect.height
-    const b = state.box
-    change(state.index, state.resize ? {
-      width: clamp(b.width + dx, 0.1, width - b.x), height: clamp(b.height + dy, 0.1, height - b.y),
-    } : { x: clamp(b.x + dx, 0, width - b.width), y: clamp(b.y + dy, 0, height - b.height) })
+    adjust(state.index, state.box, state.resize, dx, dy, true)
   }
   return <div ref={canvas} role="group" aria-label="Label preview" className="relative w-full overflow-hidden bg-white border"
     style={{ aspectRatio: `${Math.max(10, width)} / ${Math.max(10, height)}` }}
@@ -44,10 +67,10 @@ export default function LabelCanvas({ layout, image, selected, select, change, e
       }}>
         <button type="button" aria-label={`Move element ${index + 1}`} onClick={() => select(index)}
           className={`absolute inset-0 cursor-move border border-dashed ${selected === index ? 'border-blue-600' : 'border-gray-400'}`}
-          onPointerDown={e => start(e, index, false)} />
+          onKeyDown={e => keyDown(e, index, false)} onPointerDown={e => start(e, index, false)} />
         {selected === index && <button type="button" aria-label={`Resize element ${index + 1}`}
           className="absolute bottom-0 right-0 w-3 h-3 bg-blue-600 cursor-se-resize"
-          onPointerDown={e => start(e, index, true)} />}
+          onKeyDown={e => keyDown(e, index, true)} onPointerDown={e => start(e, index, true)} />}
       </div>
     ))}
   </div>

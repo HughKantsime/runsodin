@@ -66,7 +66,7 @@ def user(client, group_id, role="operator"):
 
 
 def create(api, spec=None, **extra):
-    return api.post(DESIGNS, json={"name": "Shelf", "spec": spec or layout(), **extra})
+    return api.post(DESIGNS, json={"name": "Shelf", "org_id": 1, "spec": spec or layout(), **extra})
 
 
 def render(api, design, ids="501", **params):
@@ -99,19 +99,20 @@ def test_org_isolation_and_permissions(inventory_client, review_db):
     update = {"name": "Renamed", "spec": layout(box("line"))}
     assert api.put(path, json=update).json()["name"] == "Renamed"
     assert create(api, name="Renamed").status_code == 409
-    assert create(api, shared=True).status_code == 403
-    assert create(api, org_id=2).status_code == 422
-    for role, org in (("operator", 2), ("admin", 2), ("admin", None)):
+    assert create(api, org_id=None).status_code == 403
+    assert create(api, org_id=2).status_code == 403
+    assert review_db.execute(text("SELECT count(*) FROM label_designs")).scalar() == 1
+    for role, org in (("operator", 2), ("admin", 2)):
         user(api, org, role)
         assert did not in {d["id"] for d in api.get(DESIGNS).json()["designs"]}
         assert render(api, did, "503").status_code == 404
         assert api.put(path, json=update).status_code == 404
         assert api.delete(path).status_code == 404
     user(api, 2)
-    assert create(api, name="Renamed").status_code == 201
-    user(api, 1, "admin")
-    shared = create(api, shared=True).json()["id"]
-    assert create(api, shared=True).status_code == 409
+    assert create(api, name="Renamed", org_id=2).status_code == 201
+    user(api, None, "admin")
+    shared = create(api, org_id=None).json()["id"]
+    assert create(api, org_id=None).status_code == 409
     for size in ("small", "medium", "large"):
         assert api.put(f"{DESIGNS}/{size}", json=update).status_code == 403
         assert api.delete(f"{DESIGNS}/{size}").status_code == 403
@@ -125,11 +126,14 @@ def test_org_isolation_and_permissions(inventory_client, review_db):
     assert api.put(f"{DESIGNS}/{shared}", json=update).status_code == 403
     assert api.delete(f"{DESIGNS}/{shared}").status_code == 403
     user(api, 1, "viewer")
-    assert api.get(DESIGNS).status_code == 403
+    catalogue = api.get(DESIGNS).json()["designs"]
+    assert did in {d["id"] for d in catalogue} and not any(d["editable"] for d in catalogue)
+    assert api.put(path, json=update).status_code == 403
+    assert api.delete(path).status_code == 403
     assert render(api, did).status_code == 200
     assert create(api).status_code == 403
     assert api.post(BASE + "/preview?spool_id=501", json=layout()).status_code == 403
-    user(api, 1, "admin")
+    user(api, None, "admin")
     assert api.put(f"{DESIGNS}/{shared}", json=update).status_code == 200
     assert api.delete(f"{DESIGNS}/{shared}").status_code == 204
     assert api.delete(path).status_code == 204
@@ -158,8 +162,8 @@ def test_custom_fields_are_scoped_and_render_as_literals(inventory_client, revie
     assert preview("{filament.custom.finish}").content == preview("plain").content
     custom = create(api, layout(box("text", template="{spool.custom.batch}")))
     assert custom.status_code == 201
-    user(api, 1, "admin")
-    assert create(api, layout(box("text", template="{spool.custom.batch}")), shared=True).status_code == 422
+    user(api, None, "admin")
+    assert create(api, layout(box("text", template="{spool.custom.batch}")), org_id=None).status_code == 422
 
 
 def test_render_png_pdf_and_draft_preview(inventory_client, review_db, monkeypatch):
@@ -231,10 +235,10 @@ def test_remove_organization_discards_only_its_designs(inventory_client, review_
     from modules.inventory.services import delete_org_label_designs
     api = inventory_client
     own_id = create(api).json()["id"]
-    user(api, 1, "admin")
-    shared_id = create(api, shared=True).json()["id"]
+    user(api, None, "admin")
+    shared_id = create(api, org_id=None).json()["id"]
     user(api, 2)
-    other_id = create(api).json()["id"]
+    other_id = create(api, org_id=2).json()["id"]
     delete_org_label_designs(review_db, 1)
     review_db.commit()
     user(api, 1)
@@ -259,3 +263,110 @@ def test_rendered_text_wraps_and_clips_to_its_box(inventory_client, review_db):
     long = area("{spool.notes}")
     assert px(1) <= long[1] < long[3] <= px(18)
     assert px(2) <= long[0] < long[2] <= px(28)
+
+
+@pytest.mark.parametrize("role,home", [("admin", None), ("admin", 2), ("operator", 2)])
+def test_design_owner_and_placeholders(inventory_client, review_db, role, home):
+    from modules.inventory.models import Spool
+    api = inventory_client
+    stock(review_db)
+    review_db.execute(text("INSERT INTO custom_field_definitions(entity,org_id,key,label,field_type,multi_choice,sort_order) "
+                           "VALUES('spool',2,'shelf','Shelf','text',FALSE,0)"))
+    review_db.get(Spool, 502).custom_fields = {"shelf": "Two"}
+    review_db.commit()
+    user(api, home, role)
+    spec = layout(box("text", template="{spool.custom.shelf}"))
+    assert create(api, spec, org_id=1).status_code == (422 if home is None else 403)
+    assert api.post(DESIGNS, json={"name": "Unspecified", "spec": spec}).status_code == 422
+    saved = create(api, spec, org_id=2)
+    assert saved.status_code == 201 and saved.json()["org_id"] == 2
+    did = saved.json()["id"]
+    path = f"{DESIGNS}/{did}"
+    catalogue = api.get(DESIGNS, params={"org_id": 2}).json()
+    assert did in {d["id"] for d in catalogue["designs"]} and "spool.custom.shelf" in catalogue["fields"]
+    assert catalogue["org_id"] == 2
+    if home is not None:
+        assert create(api, org_id=None).status_code == 403
+    if home is None:
+        assert did in {d["id"] for d in api.get(DESIGNS).json()["designs"]}
+        assert did not in {d["id"] for d in api.get(DESIGNS, params={"org_id": 1}).json()["designs"]}
+        assert render(api, did, "502", org_id=1).status_code == 404
+        assert render(api, "small", "501", org_id=2).status_code == 404
+    preview = api.post(BASE + "/preview?spool_id=502&org_id=2", json=spec)
+    literal = api.post(BASE + "/preview?spool_id=502&org_id=2", json=layout(box("text", template="Two")))
+    printed = render(api, did, "502", org_id=2)
+    assert printed.status_code == preview.status_code == literal.status_code == 200
+    assert preview.content == literal.content == printed.content
+    update = {"name": "Updated", "spec": spec}
+    assert api.put(path, json=update).status_code == 200
+    user(api, 1)
+    assert did not in {d["id"] for d in api.get(DESIGNS, params={"org_id": 2}).json()["designs"]}
+    assert api.post(BASE + "/preview?spool_id=501&org_id=2", json=spec).status_code == 422
+    assert api.put(path, json=update).status_code == api.delete(path).status_code == 404
+    assert render(api, did, "501", org_id=2).status_code == 404
+    user(api, home, role)
+    assert api.delete(path).status_code == 204
+
+
+def test_render_work_budget(inventory_client, review_db, monkeypatch):
+    api = inventory_client
+    stock(review_db)
+    spec = {"page": {"width": 300, "height": 300}, "elements": [box("line", width=300, height=300)] * 20}
+    did = create(api, spec).json()["id"]
+    ids = ",".join(["501"] * 200)
+    limit = 2_000_000_000 // (21 * px(300) ** 2)
+    catalogue = api.get(DESIGNS).json()["designs"]
+    assert next(d for d in catalogue if d["id"] == did)["max_labels_per_request"] == limit
+    with monkeypatch.context() as patch:
+        patch.setattr("modules.inventory.routes.label_designs.label_image",
+                      lambda *args: pytest.fail("Oversized request started painting"))
+        for fmt in ("pdf", "png"):
+            response = render(api, did, ids, format=fmt)
+            assert response.status_code == 422
+            assert response.json()["detail"] == f"Print fewer labels at a time: this design allows {limit} per request."
+    allowed = render(api, did, ",".join(["501"] * limit))
+    assert Image.open(BytesIO(allowed.content)).n_frames == limit
+    assert render(api, did, ids, page=200).status_code == 200
+    assert api.post(BASE + "/preview?spool_id=501", json=spec).status_code == 200
+    ordinary = create(api, {"page": {"width": 76, "height": 51}, "elements": [box("line")]}, name="Standard")
+    assert Image.open(BytesIO(render(api, ordinary.json()["id"], ids).content)).n_frames == 200
+
+
+def test_label_value_formatting(inventory_client, review_db):
+    from modules.inventory.label_render import _values
+    from modules.inventory.models import CustomFieldDefinition, Spool
+    stock(review_db)
+    spool = review_db.get(Spool, 501)
+    spool.initial_weight_g, spool.remaining_weight_g = 750.0, 250.0
+    spool.custom_fields = {"sealed": True, "range": [1.0, 2.55]}
+    defs = {key: CustomFieldDefinition(key=key, field_type=kind) for key, kind in
+            [("sealed", "boolean"), ("range", "float_range")]}
+    values = _values(spool, defs, {})
+    assert values["spool.initial_weight_g"] == "750"
+    assert values["spool.percent_remaining"] == "33.3"
+    assert values["spool.custom.sealed"] == "Yes"
+    assert values["spool.custom.range"] == "1, 2.5"
+    spool.custom_fields = {"sealed": False}
+    assert _values(spool, defs, {})["spool.custom.sealed"] == "No"
+
+
+def test_label_draws_only_complete_lines():
+    from modules.inventory.label_layout import TextBox
+    from modules.inventory.label_render import _draw_text, _font, DPI
+    height = sum(_font(round(10 * DPI / 72), False).getmetrics())
+    def drawn(content, box_height):
+        tile = Image.new("RGB", (200, box_height), "white")
+        _draw_text(tile, TextBox(**box("text", template=content)), {})
+        return tile.tobytes()
+    assert drawn("One\nTwo", height * 3 // 2) == drawn("One", height * 3 // 2)
+    assert drawn("One", height // 2) != drawn("", height // 2)
+
+
+@pytest.mark.parametrize("scope,status", [("read:spools", 200), ("read:printers", 403)])
+def test_viewer_catalogue_and_render_share_the_spool_read_scope(inventory_client, review_db, scope, status):
+    stock(review_db)
+    inventory_client.app.dependency_overrides[get_current_user] = lambda: {
+        "id": 3, "role": "viewer", "group_id": 1, "_token_scopes": [scope],
+    }
+    assert inventory_client.get(DESIGNS).status_code == status
+    assert render(inventory_client, "small").status_code == status

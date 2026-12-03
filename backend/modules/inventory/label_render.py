@@ -14,11 +14,26 @@ from modules.inventory.custom_fields import project_custom_fields
 from modules.inventory.label_layout import FILAMENT_FIELDS, PAPER, SPOOL_FIELDS, TOKEN
 
 DPI = 300
+# Bound raster work across a request, including labels and every element tile.
+MAX_RENDER_PIXELS = 2_000_000_000
 FONT_DIR = Path(__file__).resolve().parents[1] / "orders" / "fonts"
 
 
 def px(mm):
     return round(mm * DPI / 25.4)
+
+
+def _box_size(box):
+    return (max(1, px(box.x + box.width) - px(box.x)),
+            max(1, px(box.y + box.height) - px(box.y)))
+
+
+def max_labels_per_request(layout):
+    pixels = px(layout.page.width) * px(layout.page.height)
+    for box in layout.elements:
+        width, height = _box_size(box)
+        pixels += width * height
+    return max(1, MAX_RENDER_PIXELS // pixels)
 
 
 @lru_cache(maxsize=32)
@@ -27,14 +42,24 @@ def _font(size, bold):
     return ImageFont.truetype(str(FONT_DIR / filename), size)
 
 
+def _label_text(value):
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, float):
+        return f"{value:.1f}".removesuffix(".0")
+    if isinstance(value, list):
+        return ", ".join(_label_text(item) for item in value)
+    return "" if value is None else str(value)
+
+
 def _values(spool, spool_defs, filament_defs):
     filament = spool.filament
     values = {f"spool.{k}": getattr(spool, k) for k in SPOOL_FIELDS}
     values.update({f"filament.{k}": getattr(filament, k, None) for k in FILAMENT_FIELDS})
     for entity, record, defs in (("spool", spool, spool_defs), ("filament", filament, filament_defs)):
         for k, v in project_custom_fields(getattr(record, "custom_fields", None), defs).items():
-            values[f"{entity}.custom.{k}"] = ", ".join(map(str, v)) if isinstance(v, list) else v
-    return {k: str(v) if v is not None else "" for k, v in values.items()}
+            values[f"{entity}.custom.{k}"] = v
+    return {k: _label_text(v) for k, v in values.items()}
 
 
 def _fit_line(text, font, width):
@@ -66,7 +91,9 @@ def _draw_text(tile, box, values):
     for paragraph in content.expandtabs(2).split("\n"):
         if not paragraph:
             y += line_height
-        while paragraph and y < tile.height:
+        while paragraph:
+            if y and y + line_height > tile.height:
+                return
             count = _fit_line(paragraph, font, tile.width)
             line = paragraph[:count].rstrip()
             remaining = tile.width - font.getlength(line)
@@ -94,7 +121,7 @@ def label_image(layout, spool, spool_defs, filament_defs):
     values = _values(spool, spool_defs, filament_defs)
     for box in layout.elements:
         x, y = px(box.x), px(box.y)
-        w, h = max(1, px(box.x + box.width) - x), max(1, px(box.y + box.height) - y)
+        w, h = _box_size(box)
         tile = Image.new("RGBA", (w, h))
         if box.type == "text":
             _draw_text(tile, box, values)
@@ -152,12 +179,17 @@ def _multipage_png(images, count):
     return out.getvalue()
 
 
-def render_pages(page, spools, make_label, fmt, page_number):
+def render_pages(layout, spools, make_label, fmt, page_number):
+    page = layout.page
     sheet = page.sheet
     capacity = sheet.rows * sheet.columns if sheet else 1
     count = (len(spools) + capacity - 1) // capacity
     if page_number is not None and page_number > count:
         raise ValueError("That page is outside the print selection.")
+    selected = len(spools) if page_number is None else min(capacity, len(spools) - (page_number - 1) * capacity)
+    limit = max_labels_per_request(layout)
+    if selected > limit:
+        raise ValueError(f"Print fewer labels at a time: this design allows {limit} per request.")
     indices = [page_number - 1] if page_number else range(count)
     size = PAPER[sheet.paper] if sheet else (page.width, page.height)
 

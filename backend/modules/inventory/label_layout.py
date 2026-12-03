@@ -116,7 +116,7 @@ class DesignInput(LayoutModel):
 
 
 class NewDesign(DesignInput):
-    shared: bool = False
+    org_id: int | None
 
 
 def field_names(spool_defs, filament_defs):

@@ -162,7 +162,7 @@ ENDPOINTS = [
     # =========================================================================
     # 11. Spools
     # =========================================================================
-    ("GET", "/api/spools/labels/designs", _op_write(), None, "List label designs"),
+    ("GET", "/api/spools/labels/designs", _api_read(), None, "List label designs"),
     ("POST", "/api/spools/labels/designs", _op_write(), {}, "Create a label design"),
     ("PUT", "/api/spools/labels/designs/{design_id}", _op_write(), {}, "Update a label design"),
     ("DELETE", "/api/spools/labels/designs/{design_id}", _op_write(), None, "Delete a label design"),

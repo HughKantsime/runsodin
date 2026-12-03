@@ -62,11 +62,11 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
 
   it('fits the label designer, preview and exact inputs at phone width with drag handles hidden', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
-    client.setQueryData(['label-designs', 'phone'], { designs: [], fields: [], shared_fields: [], org_id: 1, can_share: false })
+    client.setQueryData(['label-designs', 'phone', 1], { designs: [], fields: [], shared_fields: [], org_id: 1, can_share: false })
     vi.spyOn(labelDesigns, 'preview').mockResolvedValue(new Blob())
     const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
     vi.stubGlobal('URL', class extends URL { static createObjectURL() { return pixel }; static revokeObjectURL() {} })
-    const view = mount(<LabelDesigner audience="phone" spools={[{ id: 5, qr_code: 'SPL-5' }]} />, client)
+    const view = mount(<LabelDesigner audience="phone" orgId={1} spools={[{ id: 5, qr_code: 'SPL-5' }]} />, client)
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
     try {
       fireEvent.click(screen.getByRole('button', { name: 'Add text' }))

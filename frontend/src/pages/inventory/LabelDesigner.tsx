@@ -27,11 +27,11 @@ function NumberInput({ label, value, update, min = 0, max = 300, step = 'any' }:
     value={Number.isFinite(value) ? value : ''} onChange={e => update(e.target.valueAsNumber)} /></label>
 }
 
-export default function LabelDesigner({ audience, spools }: {
-  audience: string; spools: { id: number; qr_code?: string | null }[]
+export default function LabelDesigner({ audience, spools, orgId = null }: {
+  audience: string; orgId?: number | null; spools: { id: number; org_id?: number | null; qr_code?: string | null }[]
 }) {
   const cache = useQueryClient()
-  const catalogue = useQuery({ queryKey: ['label-designs', audience], queryFn: labelDesigns.list })
+  const catalogue = useQuery({ queryKey: ['label-designs', audience, orgId], queryFn: () => labelDesigns.list(orgId) })
   const [design, setDesign] = useState<Design | null>(null)
   const [name, setName] = useState('')
   const [layout, setLayout] = useState<Layout>(initial)
@@ -43,23 +43,28 @@ export default function LabelDesigner({ audience, spools }: {
   const [image, setImage] = useState('')
   const [busy, setBusy] = useState(false)
   const [deleting, setDeleting] = useState(false)
-  const spoolId = sampleId || spools[0]?.id
   const builtin = design?.builtin
   const editable = !design || design.editable
-  const global = catalogue.data?.org_id === null || shared
-  const fields = (global ? catalogue.data?.shared_fields : catalogue.data?.fields) || []
+  const owner = design ? design.org_id : shared ? null : catalogue.data?.org_id
+  const otherOwner = owner != null && owner !== catalogue.data?.org_id
+  const ownerCatalogue = useQuery({ queryKey: ['label-designs', audience, owner],
+    queryFn: () => labelDesigns.list(owner ?? null), enabled: otherOwner })
+  const fieldCatalogue = otherOwner ? ownerCatalogue.data : catalogue.data
+  const fields = (owner == null ? fieldCatalogue?.shared_fields : fieldCatalogue?.fields) || []
+  const samples = spools.filter(spool => owner == null || spool.org_id == null || spool.org_id === owner)
+  const spoolId = samples.find(spool => spool.id === sampleId)?.id || samples[0]?.id
   const box = layout.elements[selected]
   const page = layout.page
   const sheet = page.sheet
 
   useEffect(() => {
     setPreviewError('')
-    if (!spoolId || builtin) { setImage(''); return }
+    if (!spoolId || builtin || owner === undefined) { setImage(''); return }
     let url = ''
     const controller = new AbortController()
     const timer = setTimeout(async () => {
       try {
-        const blob = await labelDesigns.preview(layout, spoolId, global, controller.signal)
+        const blob = await labelDesigns.preview(layout, spoolId, { orgId: owner ?? orgId, shared: owner === null }, controller.signal)
         if (controller.signal.aborted) return
         url = URL.createObjectURL(blob)
         setImage(url)
@@ -68,7 +73,7 @@ export default function LabelDesigner({ audience, spools }: {
       }
     }, 220)
     return () => { clearTimeout(timer); controller.abort(); if (url) URL.revokeObjectURL(url) }
-  }, [layout, spoolId, builtin, global])
+  }, [layout, spoolId, builtin, owner, orgId])
 
   function open(row: Design | null) {
     setDesign(row); setName(row?.name || ''); setLayout(row?.spec || initial)
@@ -90,7 +95,7 @@ export default function LabelDesigner({ audience, spools }: {
     setBusy(true); setError('')
     try {
       if (remove && design) { await labelDesigns.remove(design.id); open(null) }
-      else open(design ? await labelDesigns.update(design.id, name, layout) : await labelDesigns.create(name, layout, global))
+      else open(design ? await labelDesigns.update(design.id, name, layout) : await labelDesigns.create(name, layout, owner ?? null))
       await cache.invalidateQueries({ queryKey: ['label-designs', audience] })
     } catch (e) { setError(message(e)) } finally { setBusy(false) }
   }
@@ -118,7 +123,10 @@ export default function LabelDesigner({ audience, spools }: {
               <label>Paper size<select className={inputStyle} value={sheet.paper} onChange={e => setSheet({ paper: e.target.value as Sheet['paper'] })}>
                 <option value="letter">US Letter</option><option value="a4">A4</option>
               </select></label>
-              {([['rows', 'Rows'], ['columns', 'Columns'], ['margin_x', 'Side margins (mm)'], ['margin_y', 'Top and bottom margins (mm)'],
+              {([['rows', 'Rows'], ['columns', 'Columns']] as const).map(([key, label]) =>
+                <NumberInput key={key} label={label} min={1} max={30} step="1" value={sheet[key]}
+                  update={n => setSheet({ [key]: Math.min(30, Math.max(1, Math.trunc(n) || 1)) })} />)}
+              {([['margin_x', 'Side margins (mm)'], ['margin_y', 'Top and bottom margins (mm)'],
                 ['gap_x', 'Column gap (mm)'], ['gap_y', 'Row gap (mm)']] as const).map(([key, label]) =>
                 <NumberInput key={key} label={label} value={sheet[key]} update={n => setSheet({ [key]: n })} />)}
             </div>}
@@ -154,18 +162,18 @@ export default function LabelDesigner({ audience, spools }: {
         </div>
         <div className="min-w-0 space-y-3">
           <label>Preview spool<select className={inputStyle} value={spoolId || ''} onChange={e => setSampleId(Number(e.target.value))}>
-            {!spools.length && <option value="">No spools available</option>}
-            {spools.map(s => <option key={s.id} value={s.id}>{s.qr_code || 'Spool ' + s.id}</option>)}
+            {!samples.length && <option value="">No spools available</option>}
+            {samples.map(s => <option key={s.id} value={s.id}>{s.qr_code || 'Spool ' + s.id}</option>)}
           </select></label>
-          <LabelCanvas layout={layout} image={builtin && spoolId ? renderUrl(design.id, [spoolId], 'png') : image}
+          <LabelCanvas layout={layout} image={builtin && spoolId ? renderUrl(design.id, [spoolId], 'png', undefined, orgId) : image}
             selected={selected} select={select} editable={editable} change={change} />
           {previewError && <p role="status">{previewError}</p>}
         </div>
       </div>
-      {!design && catalogue.data && global && !catalogue.data.can_share && <p>Ask an administrator to save a shared design, or join an organization to save your own.</p>}
+      {!design && catalogue.data && owner === null && !catalogue.data.can_share && <p>Ask an administrator to save a shared design, or join an organization to save your own.</p>}
       {error && <p role="alert">{error}</p>}
       {editable && <div className="flex flex-wrap gap-2">
-        <button className={button} disabled={!catalogue.data || !name.trim() || (!design && global && !catalogue.data.can_share)} onClick={() => persist()}>Save design</button>
+        <button className={button} disabled={!catalogue.data || !name.trim() || (!design && owner === null && !catalogue.data.can_share)} onClick={() => persist()}>Save design</button>
         {design && (deleting ? <>
           <button className={button} onClick={() => persist(true)}>Confirm delete</button>
           <button className={button} onClick={() => setDeleting(false)}>Cancel</button>

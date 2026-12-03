@@ -21,25 +21,34 @@ export interface Layout {
   elements: Element[]
 }
 export interface Design {
+  max_labels_per_request?: number
   id: string; name: string; spec: Layout; builtin: boolean; editable: boolean; org_id: number | null
 }
 export interface Designs {
   designs: Design[]; fields: string[]; shared_fields: string[]; can_share: boolean; org_id: number | null
 }
 export const labelDesigns = {
-  list: () => fetchAPI<Designs>('/spools/labels/designs'),
-  create: (name: string, spec: Layout, shared: boolean) => fetchAPI<Design>('/spools/labels/designs', {
-    method: 'POST', body: JSON.stringify({ name, spec, shared }),
+  list: (orgId: number | null) => fetchAPI<Designs>('/spools/labels/designs' + (orgId == null ? '' : '?org_id=' + orgId)),
+  create: (name: string, spec: Layout, orgId: number | null) => fetchAPI<Design>('/spools/labels/designs', {
+    method: 'POST', body: JSON.stringify({ name, spec, org_id: orgId }),
   }),
   update: (id: string, name: string, spec: Layout) => fetchAPI<Design>(`/spools/labels/designs/${id}`, {
     method: 'PUT', body: JSON.stringify({ name, spec }),
   }),
   remove: (id: string) => fetchAPI<void>(`/spools/labels/designs/${id}`, { method: 'DELETE' }),
-  preview: (spec: Layout, spool: number, shared: boolean, signal: AbortSignal) =>
-    fetchAPI<Blob>(`/spools/labels/preview?spool_id=${spool}&shared=${shared}`, {
+  preview: (spec: Layout, spool: number, scope: { orgId: number | null; shared: boolean }, signal: AbortSignal) =>
+    fetchAPI<Blob>(`/spools/labels/preview?spool_id=${spool}${scope.shared ? '&shared=true' : ''}${scope.orgId == null ? '' : '&org_id=' + scope.orgId}`, {
       method: 'POST', body: JSON.stringify(spec), signal, quiet: true,
     }, 'blob'),
 }
-export function renderUrl(design: string, ids: number[], format: 'pdf' | 'png', page?: number) {
-  return `/api/spools/labels/render?design_id=${encodeURIComponent(design)}&spool_ids=${ids.join(',')}&format=${format}${page ? '&page=' + page : ''}`
+function renderPath(design: string, ids: number[], format: 'pdf' | 'png', page?: number, orgId?: number | null) {
+  return `/spools/labels/render?design_id=${encodeURIComponent(design)}&spool_ids=${ids.join(',')}&format=${format}${page ? '&page=' + page : ''}${orgId == null ? '' : '&org_id=' + orgId}`
+}
+
+export function renderUrl(...args: Parameters<typeof renderPath>) {
+  return '/api' + renderPath(...args)
+}
+
+export function renderLabelPage(design: string, ids: number[], page: number, orgId: number | null) {
+  return fetchAPI<Blob>(renderPath(design, ids, 'png', page, orgId), { quiet: true }, 'blob')
 }

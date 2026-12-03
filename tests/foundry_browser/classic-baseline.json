@@ -66,7 +66,7 @@
     "frontend/src/pages/dashboard/TVDashboard.tsx": "d5be2912ee6c8570c39cd623e890752ad8e83e1ea83805cc0af0782ec029bc04",
     "frontend/src/pages/education/EducationWorkbench.tsx": "c4aaa1605fb96000b973bed54f2773339825823660418fd6417622ea2e4b0436",
     "frontend/src/pages/inventory/Consumables.tsx": "6e3e28a5c8836f8d683972ec785a7cf96960521d373ad8828ca762d79c59a6d0",
-    "frontend/src/pages/inventory/Spools.tsx": "cffb117b6ebdafa0132631cfb78b9f8ceff321988d56238a420049fc292d930a",
+    "frontend/src/pages/inventory/Spools.tsx": "b36bd844c40869015d1ba86db87ddac9cb6dfbc52dc8a4bd3d83d9d65660b1c8",
     "frontend/src/pages/jobs/Jobs.tsx": "db901712a8bf6fec1ff46454c4867adac4da7f65d68e34fea90dbdf1d9faa4ba",
     "frontend/src/pages/jobs/Timeline.tsx": "8571c32dfaa7a003ac447ba6e9877a9a3693a090cd156705da094b4c31cccf76",
     "frontend/src/pages/models/Models.tsx": "f679cc69559b942feaffe3bc049bb7db628501e984a311613432cf76ab034ad6",

@@ -256,7 +256,7 @@ export default function Spools() {
   const loadedSpools = activeSpools.filter(s => s.location_printer_id)
 
   if (searchParams.get('view') === 'label-designer' && canDo('spools.edit')) {
-    return <LabelDesigner key={createOwner} audience={createOwner} spools={allSpools || []} />
+    return <LabelDesigner key={`${createOwner}:${org.orgId}`} orgId={org.orgId} audience={createOwner} spools={allSpools || []} />
   }
 
   return (
@@ -264,7 +264,7 @@ export default function Spools() {
       {createPrincipal?.role === 'admin' && <InventoryConflicts key={createOwner} audience={createOwner} />}
       {labelSpools.length > 0 && (
         <Modal isOpen onClose={() => setLabelSpools([])} title="Print Spool Labels" size="md">
-          <PrintLabelSheets key={createOwner} ids={labelSpools} audience={createOwner} />
+          <PrintLabelSheets key={`${createOwner}:${org.orgId}`} orgId={org.orgId} ids={labelSpools} audience={createOwner} />
         </Modal>
       )}
       {/* Header */}
@@ -378,17 +378,19 @@ export default function Spools() {
             </div>
           </div>
 
-          {selectedSpools.size > 0 && canDo('spools.edit') && (
+          {selectedSpools.size > 0 && (
             <div className="flex flex-wrap items-center gap-3 mb-4 p-3 bg-[var(--brand-primary)]/10 border border-[var(--brand-primary)]/30 rounded-md">
               <span className="text-sm text-[var(--brand-text-secondary)]">{selectedSpools.size} selected</span>
               <Button variant="secondary" size="sm" onClick={() => setLabelSpools([...selectedSpools].sort((a, b) => a - b))}>Print labels</Button>
-              <Button variant="warning" size="sm" disabled={bulkSpoolAction.isPending} onClick={() => bulkSpoolAction.mutate({ action: 'archive' })}>Archive</Button>
-              <Button variant="success" size="sm" disabled={bulkSpoolAction.isPending} onClick={() => bulkSpoolAction.mutate({ action: 'activate' })}>Activate</Button>
-              <Button variant="danger" size="sm" disabled={bulkSpoolAction.isPending} onClick={() => setConfirmAction({ title: 'Delete Spools', message: `Delete ${selectedSpools.size} selected spool(s)? This cannot be undone.`, onConfirm: () => { bulkSpoolAction.mutate({ action: 'delete' }); setConfirmAction(null) } })}>Delete</Button>
+              {canDo('spools.edit') && <>
+                <Button variant="warning" size="sm" disabled={bulkSpoolAction.isPending} onClick={() => bulkSpoolAction.mutate({ action: 'archive' })}>Archive</Button>
+                <Button variant="success" size="sm" disabled={bulkSpoolAction.isPending} onClick={() => bulkSpoolAction.mutate({ action: 'activate' })}>Activate</Button>
+                <Button variant="danger" size="sm" disabled={bulkSpoolAction.isPending} onClick={() => setConfirmAction({ title: 'Delete Spools', message: `Delete ${selectedSpools.size} selected spool(s)? This cannot be undone.`, onConfirm: () => { bulkSpoolAction.mutate({ action: 'delete' }); setConfirmAction(null) } })}>Delete</Button>
+              </>}
               <Button variant="secondary" size="sm" onClick={() => setSelectedSpools(new Set())}>Clear</Button>
             </div>
           )}
-          {canDo('spools.edit') && spools?.length > 0 && (
+          {spools?.length > 0 && (
             <div className="flex items-center gap-2 mb-3">
               <label className="flex items-center gap-1.5 text-xs text-[var(--brand-text-muted)] cursor-pointer">
                 <input type="checkbox" checked={selectedSpools.size === spools.length && spools.length > 0} onChange={() => toggleSelectAllSpools(spools.map(s => s.id))} className="rounded border-[var(--brand-card-border)]" />

@@ -26,15 +26,17 @@ const change = (label: string, value: string) => fireEvent.change(screen.getByLa
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 
 it('creates a layout in millimetres, previews unsaved changes, updates and deletes it', async () => {
+  catalogue.org_id = 2
   const save = vi.spyOn(labelDesigns, 'create').mockImplementation(async (name, spec) => {
-    const row = { id: '7', name, spec, editable: true, builtin: false, org_id: 1 }
+    const row = { id: '7', name, spec, editable: true, builtin: false, org_id: 2 }
     catalogue.designs = [builtin, row]
     return row
   })
   const update = vi.spyOn(labelDesigns, 'update').mockImplementation(async (id, name, spec) => ({ ...catalogue.designs[1], name, spec }))
   const remove = vi.spyOn(labelDesigns, 'remove').mockResolvedValue()
-  show(<LabelDesigner audience="one" spools={[{ id: 2 }, { id: 3 }]} />)
+  show(<LabelDesigner audience="one" orgId={2} spools={[{ id: 2 }, { id: 3 }]} />)
   await screen.findByRole('option', { name: 'Small (built-in)' })
+  expect(labelDesigns.list).toHaveBeenCalledWith(2)
   change('Design name', 'Shelf')
   click('Add text')
   change('Label text', 'Roll ')
@@ -59,10 +61,10 @@ it('creates a layout in millimetres, previews unsaved changes, updates and delet
     elements: [expect.objectContaining({ template: 'Roll {spool.id}', align: 'right', bold: true, font_size: 8, width: 24, x: 3, y: 2 }),
       expect.objectContaining({ type: 'qr', payload: 'page' }), expect.objectContaining({ type: 'swatch' }), expect.objectContaining({ type: 'line' })],
   })
-  await waitFor(() => expect(labelDesigns.preview).toHaveBeenCalledWith(wanted, 3, false, expect.any(AbortSignal)))
+  await waitFor(() => expect(labelDesigns.preview).toHaveBeenCalledWith(wanted, 3, { orgId: 2, shared: false }, expect.any(AbortSignal)))
   expect(await screen.findByAltText('Printed label preview')).toHaveAttribute('src', 'blob:preview')
   click('Save design')
-  await waitFor(() => expect(save).toHaveBeenCalledWith('Shelf', wanted, false))
+  await waitFor(() => expect(save).toHaveBeenCalledWith('Shelf', wanted, 2))
   await screen.findByRole('option', { name: 'Shelf' })
   change('Design name', 'Renamed')
   click('Remove element')
@@ -100,14 +102,26 @@ it('moves and resizes an element by dragging the preview handles', async () => {
   drag('Resize element 1', 40, 10)
   expect(screen.getByLabelText('Width (mm)')).toHaveValue(19)
   expect(screen.getByLabelText('Height (mm)')).toHaveValue(16)
+  change('Width (mm)', '15.124')
+  change('Height (mm)', '15.124')
+  drag('Move element 1', 999, 999)
+  expect(screen.getByLabelText('Left (mm)')).toHaveValue(50.8 - 15.124)
+  expect(screen.getByLabelText('Top (mm)')).toHaveValue(25.4 - 15.124)
+  change('Left (mm)', '15.124')
+  change('Top (mm)', '15.124')
+  drag('Resize element 1', 999, 999)
+  expect(screen.getByLabelText('Width (mm)')).toHaveValue(50.8 - 15.124)
+  expect(screen.getByLabelText('Height (mm)')).toHaveValue(25.4 - 15.124)
 })
 
 it('prints every selected spool at the saved physical page size', async () => {
   catalogue.designs.push({ ...builtin, id: '7', name: 'Shelf', builtin: false, editable: true })
-  show(<PrintLabelSheets audience="one" ids={[51, 52]} />)
+  show(<PrintLabelSheets audience="one" orgId={2} ids={[51, 52]} />)
   await screen.findByRole('option', { name: 'Shelf' })
   change('Label design', '7')
   expect(screen.getByText('Open label sheet 1 (2 labels)')).toHaveAttribute('href', expect.stringContaining('design_id=7&spool_ids=51,52&format=pdf'))
+  const pages = vi.fn(async () => new Response(new Blob(['page'], { type: 'image/png' })))
+  vi.stubGlobal('fetch', pages)
   const print = vi.fn()
   const append = document.body.appendChild.bind(document.body)
   vi.spyOn(document.body, 'appendChild').mockImplementation(node => {
@@ -124,5 +138,103 @@ it('prints every selected spool at the saved physical page size', async () => {
   await waitFor(() => expect(print).toHaveBeenCalledOnce())
   const doc = (screen.getByTitle('Printable spool labels') as HTMLIFrameElement).contentDocument!
   expect(doc.head.textContent).toContain('@page {size:50mm 25mm;margin:0}')
-  expect([...doc.images].map(i => i.getAttribute('src'))).toEqual([1, 2].map(page => `/api/spools/labels/render?design_id=7&spool_ids=51,52&format=png&page=${page}`))
+  expect(doc.images).toHaveLength(2)
+  for (const page of [1, 2]) expect(pages).toHaveBeenCalledWith(
+    `/api/spools/labels/render?design_id=7&spool_ids=51,52&format=png&page=${page}&org_id=2`, expect.anything())
+})
+
+it('moves and resizes with arrow keys, fine steps and edge limits', async () => {
+  show(<LabelDesigner audience="one" spools={[]} />)
+  await screen.findByRole('option', { name: 'Small (built-in)' })
+  click('Add QR code')
+  function arrow(control: string, key: string, shiftKey = false) {
+    const handle = screen.getByRole('button', { name: control + ' element 1' })
+    handle.focus()
+    fireEvent.keyDown(handle, { key, shiftKey })
+  }
+  arrow('Move', 'ArrowRight')
+  arrow('Move', 'ArrowDown', true)
+  expect(screen.getByLabelText('Left (mm)')).toHaveValue(1)
+  expect(screen.getByLabelText('Top (mm)')).toHaveValue(0.1)
+  arrow('Move', 'ArrowUp')
+  expect(screen.getByLabelText('Top (mm)')).toHaveValue(0)
+  arrow('Resize', 'ArrowLeft', true)
+  arrow('Resize', 'ArrowDown')
+  expect(screen.getByLabelText('Width (mm)')).toHaveValue(14.9)
+  expect(screen.getByLabelText('Height (mm)')).toHaveValue(16)
+  change('Width (mm)', '49.8')
+  arrow('Resize', 'ArrowRight')
+  expect(screen.getByLabelText('Width (mm)')).toHaveValue(49.8)
+})
+
+it('uses integer sheet counts from 1 to 30 in the saved layout', async () => {
+  const save = vi.spyOn(labelDesigns, 'create').mockResolvedValue(builtin)
+  show(<LabelDesigner audience="one" spools={[]} />)
+  await screen.findByRole('option', { name: 'Small (built-in)' })
+  change('Design name', 'Sheet')
+  fireEvent.click(screen.getByLabelText('Arrange labels on a sheet'))
+  for (const label of ['Rows', 'Columns']) {
+    const input = screen.getByLabelText(label)
+    expect(input).toHaveAttribute('min', '1')
+    expect(input).toHaveAttribute('max', '30')
+    expect(input).toHaveAttribute('step', '1')
+  }
+  change('Rows', '2.5')
+  change('Columns', '0')
+  click('Save design')
+  await waitFor(() => expect(save).toHaveBeenCalledWith('Sheet', expect.objectContaining({
+    page: expect.objectContaining({ sheet: expect.objectContaining({ rows: 2, columns: 1 }) }),
+  }), 1))
+})
+
+it('shows the maximum for an oversized printable file', async () => {
+  catalogue.designs.push({ ...builtin, id: '7', name: 'Large layout', max_labels_per_request: 7 })
+  show(<PrintLabelSheets audience="one" ids={Array.from({ length: 8 }, (_, i) => i + 1)} />)
+  await screen.findByRole('option', { name: 'Large layout (built-in)' })
+  change('Label design', '7')
+  expect(screen.getByText('Print fewer labels at a time: this design allows 7 per request.')).toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: /Open label sheet/ })).toBeNull()
+})
+
+it('displays the render refusal returned by the server', async () => {
+  const detail = 'Print fewer labels at a time: this design allows 7 per request.'
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ detail }, { status: 422 })))
+  show(<PrintLabelSheets audience="one" ids={[51]} />)
+  await screen.findByRole('option', { name: 'Small (built-in)' })
+  change('Label design', 'small')
+  click('Print 1')
+  expect(await screen.findByRole('alert')).toHaveTextContent(detail)
+})
+
+it('opens an organization design from All Organizations using its fields and sample spools', async () => {
+  const spec: Layout = { ...blank, elements: [{ type: 'text', x: 0, y: 0, width: 10, height: 10,
+    template: '', align: 'left', font_size: 8, bold: false }] }
+  catalogue.org_id = null
+  catalogue.designs.push({ ...builtin, spec, id: '8', name: 'Org two', org_id: 2, editable: true, builtin: false })
+  vi.mocked(labelDesigns.list).mockImplementation(async org => ({
+    ...catalogue, org_id: org, fields: org === 2 ? ['spool.custom.rack'] : [],
+  }))
+  show(<LabelDesigner audience="all" spools={[{ id: 51, org_id: 1 }, { id: 52, org_id: 2 }]} />)
+  await screen.findByRole('option', { name: 'Org two' })
+  change('Design', '8')
+  await screen.findByRole('option', { name: 'Spool · custom field · rack' })
+  expect(screen.getByLabelText('Preview spool')).toHaveValue('52')
+  await waitFor(() => expect(labelDesigns.preview).toHaveBeenCalledWith(spec, 52, { orgId: 2, shared: false }, expect.any(AbortSignal)))
+})
+
+it('sends the explicit owner on create and the selected organization on list and preview', async () => {
+  vi.mocked(labelDesigns.list).mockRestore()
+  vi.mocked(labelDesigns.preview).mockRestore()
+  const request = vi.fn(async () => Response.json({}))
+  vi.stubGlobal('fetch', request)
+  for (const owner of [2, null]) {
+    await labelDesigns.create('Shelf', blank, owner)
+    expect(request).toHaveBeenLastCalledWith('/api/spools/labels/designs', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ name: 'Shelf', spec: blank, org_id: owner }),
+    }))
+  }
+  await labelDesigns.list(2)
+  expect(request).toHaveBeenLastCalledWith('/api/spools/labels/designs?org_id=2', expect.anything())
+  await labelDesigns.preview(blank, 52, { orgId: 2, shared: false }, new AbortController().signal)
+  expect(request).toHaveBeenLastCalledWith('/api/spools/labels/preview?spool_id=52&org_id=2', expect.anything())
 })
