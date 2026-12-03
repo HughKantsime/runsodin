@@ -147,3 +147,22 @@ it('explains that sliced quantities do not enter the actual lower bound', async 
   expect(panel).toHaveTextContent('Spool (spool 71): 50 g, from the sliced fileunknown')
   expect(panel).not.toHaveTextContent('than the estimate')
 })
+
+it('shows measured carbon and how the machine time was priced', async () => {
+  vi.mocked(jobCost.get).mockResolvedValue({ ...complete,
+    energy: { kwh: 0.84, carbon_g: 336, source: 'measured', complete: true },
+    machine: { ...complete.machine!, electricity: { amount: 0.16, basis: 'time_of_day' } },
+  })
+  mount()
+  const panel = await screen.findByRole('region', { name: 'Print cost' })
+  expect(panel).toHaveTextContent('Carbon (estimate): 336 g CO2e from 0.84 kWh (measured)')
+  fireEvent.click(screen.getByRole('button', { name: 'Show breakdown' }))
+  expect(panel).toHaveTextContent('priced by time of day')
+})
+
+it('hides carbon when energy is known and the grid intensity is missing', async () => {
+  vi.mocked(jobCost.get).mockResolvedValue({ ...complete,
+    energy: { kwh: 0.9, carbon_g: null, source: 'nominal', complete: true } })
+  mount()
+  expect(await screen.findByRole('region', { name: 'Print cost' })).not.toHaveTextContent(/carbon/i)
+})

@@ -12,6 +12,7 @@ import logging
 
 from modules.jobs.education_guard import assert_generic_job_mutation_allowed, assert_generic_model_reference_allowed
 from core.order_production import prepare_job_write, reconcile_job_write
+from core.datetime_wire import to_wire
 from core.db import get_db
 from core.dependencies import get_current_user, log_audit
 from core.errors import ErrorCode, OdinError
@@ -46,7 +47,7 @@ router = APIRouter(prefix="/jobs", tags=["Jobs"])
 
 from modules.jobs.queue_creation import _stage_prospective_queue_job, _stage_prospective_queue_values, _stage_queue_entries, _deliver_queue_entries, JobBatchRequest, JobReorderRequest
 
-from modules.jobs.not_before import apply_due_hold, preview_start
+from modules.jobs.not_before import apply_due_hold, requested_start
 from modules.jobs.pinning import _pin_checked_changes, _target_columns, _target_printer_id, require_active_pin_printer  # noqa: E402,F401  (validated pin helpers)
 
 
@@ -106,10 +107,10 @@ def create_jobs_bulk(jobs: List[JobCreate], current_user: dict = Depends(require
     charge_job_quota(db, current_user, len(jobs))
     db_jobs = []
     for job, pinned_printer_id in zip(jobs, pinned):
-        # Calculate cost if model is linked
+        start = requested_start(db, job, pinned_printer_id)
         estimated_cost, suggested_price, _ = (None, None, None)
         if job.model_id:
-            estimated_cost, suggested_price, _ = calculate_job_cost(db, model_id=job.model_id)
+            estimated_cost, suggested_price, _ = calculate_job_cost(db, model_id=job.model_id, planned_start=start)
 
         effective_filament_type = job.filament_type
         effective_colors = job.colors_required
@@ -134,12 +135,11 @@ def create_jobs_bulk(jobs: List[JobCreate], current_user: dict = Depends(require
             charged_to_user_id=current_user.get("id") if current_user else None,
             charged_to_org_id=current_user.get("group_id") if current_user else None,
             due_date=job.due_date,
-            not_before=job.not_before,
+            not_before=start,
             required_tags=job.required_tags or [],
             **_target_columns(job, pinned_printer_id),
         )
         _stage_prospective_queue_job(db, db_job, current_user)
-        apply_due_hold(db, db_job, job.hold_start_until_due)
         db_jobs.append(db_job)
 
     db.flush()
@@ -374,10 +374,10 @@ def create_job(
 
     assert_generic_model_reference_allowed(db, job.model_id)
     pinned_printer_id = _target_printer_id(db, current_user, job.printer_id, job.target_type, job.target_filter)
-    # Calculate cost if model is linked
+    start = requested_start(db, job, pinned_printer_id)
     estimated_cost, suggested_price, _ = (None, None, None)
     if job.model_id:
-        estimated_cost, suggested_price, _ = calculate_job_cost(db, model_id=job.model_id)
+        estimated_cost, suggested_price, _ = calculate_job_cost(db, model_id=job.model_id, planned_start=start)
 
     # Determine initial status
     initial_status = JobStatus.PENDING
@@ -429,7 +429,7 @@ def create_job(
                 "suggested_price": suggested_price,
                 "target_type": job.target_type or "specific",
                 "due_date": job.due_date.isoformat() if job.due_date else None,
-                **preview_start(db, job, pinned_printer_id),
+                **({"not_before": to_wire(start)} if start is not None or job.hold_start_until_due else {}),
             },
             next_actions=[
                 next_action(
@@ -461,7 +461,7 @@ def create_job(
         suggested_price=suggested_price,
         submitted_by=submitted_by,
         due_date=job.due_date,
-        not_before=job.not_before,
+        not_before=start,
         charged_to_user_id=current_user["id"] if current_user else None,
         charged_to_org_id=current_user.get("group_id") if current_user else None,
         required_tags=job.required_tags or [],
@@ -472,7 +472,6 @@ def create_job(
 
     charge_job_quota(db, current_user)
     _stage_prospective_queue_job(db, db_job, current_user)
-    apply_due_hold(db, db_job, job.hold_start_until_due)
     db.flush()
     db.refresh(db_job)
     # Audit is atomic with the job it records; so is the alert it owes (one outbox row,

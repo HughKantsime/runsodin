@@ -112,7 +112,7 @@ def _resolve_zone(zone_name: str | None) -> timezone | ZoneInfo:
         return timezone.utc
 
 
-def _local_wall_to_utc(day: date, hour: int, minute: int, tz: timezone | ZoneInfo) -> datetime:
+def local_wall_to_utc(day: date, hour: int, minute: int, tz: timezone | ZoneInfo) -> datetime:
     """Convert a local wall time on ``day`` in ``tz`` to an aware UTC instant, DST-safely.
 
     - Normal times map to their exact UTC instant.
@@ -329,8 +329,8 @@ def attended_intervals(
                 continue
             if (sh, sm) >= (eh, em):
                 continue
-            s_utc = _local_wall_to_utc(day, sh, sm, tz)
-            e_utc = _local_wall_to_utc(day, eh, em, tz)
+            s_utc = local_wall_to_utc(day, sh, sm, tz)
+            e_utc = local_wall_to_utc(day, eh, em, tz)
             if s_utc < e_utc and e_utc > start_utc and s_utc < end_utc:
                 weekly_spans.append((s_utc, e_utc))
         day += timedelta(days=1)

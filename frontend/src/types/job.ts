@@ -201,6 +201,10 @@ export interface TimelineResponse {
 // ---- Print Jobs (MQTT tracked) ----
 
 export interface PrintJob {
+  ended_at?: string | null;
+  energy_kwh?: number | null;
+  energy_cost?: number | null;
+  carbon_g?: number | null;
   remaining_minutes?: number | null;
   scheduled_job_id?: number | null;
   failure_correction_allowed?: boolean;

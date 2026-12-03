@@ -327,3 +327,40 @@ async def set_energy_rate(request: Request, current_user: dict = Depends(require
     ), {"rate": str(rate)})
     db.commit()
     return {"energy_cost_per_kwh": rate}
+
+
+@router.get("/settings/energy-tariff", tags=["Smart Plug"])
+async def get_energy_tariff(current_user: dict = Depends(require_role("viewer", scope="read:printers")),
+                            db: Session = Depends(get_db)):
+    from core.energy_settings import EMPTY, histories
+    from core.energy_tariff import weekly_average
+    from core.farm_time import farm_zone_source
+    from modules.models_library.services import saved_pricing_config
+
+    tariffs, intensities = histories(db)
+    current = tariffs[-1] if tariffs else EMPTY
+    zone, source = farm_zone_source(db)
+    plug = await get_energy_rate(current_user, db)
+    pricing, _ = saved_pricing_config(db)
+    return {day: current[day] for day in EMPTY} | {
+        "g_co2e_per_kwh": intensities[-1]["g_co2e_per_kwh"] if intensities else None,
+        "zone": zone, "zone_source": source,
+        "has_carbon_history": any(row["g_co2e_per_kwh"] is not None for row in intensities),
+        "weekly_average": {"energy_cost_per_kwh": weekly_average(current, plug["energy_cost_per_kwh"]),
+                           "electricity_rate": weekly_average(current, pricing.get("electricity_rate", 0.12))}}
+
+
+@router.put("/settings/energy-tariff", tags=["Smart Plug"])
+async def set_energy_tariff(request: Request, current_user: dict = Depends(require_action("settings.edit", scope="admin")),
+                            db: Session = Depends(get_db)):
+    from core.energy_settings import save_settings
+    if current_user.get("role") != "admin":
+        raise HTTPException(403, "Only administrators can change electricity prices and carbon settings.")
+    try:
+        save_settings(db, await request.json())
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    db.flush()
+    result = await get_energy_tariff(current_user, db)
+    db.commit()
+    return result

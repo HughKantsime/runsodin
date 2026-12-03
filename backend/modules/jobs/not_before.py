@@ -42,10 +42,9 @@ def validate_start(value):
     return utc(value) if value is not None else None
 
 
-def preview_start(db, request, printer_id):
+def requested_start(db, request, printer_id):
     from modules.jobs.models import Job
     from modules.models_library.services import Model
-    from core.datetime_wire import to_wire
 
     if request.hold_start_until_due:
         preview = Job(quantity=request.quantity, duration_hours=request.duration_hours,
@@ -53,8 +52,8 @@ def preview_start(db, request, printer_id):
         if request.model_id:
             from sqlalchemy.orm.attributes import set_committed_value
             set_committed_value(preview, "model", db.get(Model, request.model_id))
-        return {"not_before": to_wire(start_for_due(db, preview))}
-    return {"not_before": to_wire(request.not_before)} if request.not_before is not None else {}
+        return start_for_due(db, preview)
+    return request.not_before
 
 
 def apply_due_hold(db, job, enabled):

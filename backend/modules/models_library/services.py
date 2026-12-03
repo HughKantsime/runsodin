@@ -6,6 +6,7 @@ without crossing into modules/models_library/routes.py (a boundary violation).
 """
 
 import math
+from datetime import timedelta
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
@@ -64,6 +65,7 @@ def calculate_job_cost(
     filament_grams: float = None,
     print_hours: float = None,
     material_type: str = "PLA",
+    planned_start=None,
 ):
     """Calculate estimated cost and suggested price for a job.
 
@@ -86,6 +88,25 @@ def calculate_job_cost(
 
     filament_grams = 0 if filament_grams is None else filament_grams
     print_hours = 1.0 if print_hours is None else print_hours
+
+    from core.energy_settings import histories
+    from core.energy_tariff import average_price, weekly_average
+    from core.farm_time import farm_zone
+    from core.db_compat import as_utc_datetime
+    tariffs, _ = histories(db)
+    if tariffs and (tariffs[-1]["weekday"] or tariffs[-1]["weekend"]):
+        current = tariffs[-1]
+        flat = config.get("electricity_rate", 0.0)
+        if planned_start is None:
+            price = weekly_average(current, flat)
+        else:
+            start = as_utc_datetime(planned_start)
+            try:
+                end = start + timedelta(hours=print_hours)
+            except (OverflowError, ValueError):
+                raise HTTPException(422, "Print duration is outside the supported range.") from None
+            price = average_price([{**current, "effective_from": start}], farm_zone(db), start, end, flat)
+        config = {**config, "electricity_rate": price}
 
     # Try to get per-material cost
     cost_per_gram = material_cost_per_gram(db, material_type)

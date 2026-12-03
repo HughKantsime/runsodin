@@ -1,4 +1,5 @@
 import { useMoney } from '../../contexts/DisplayCurrency'
+import type { PrintJob } from '../../types/job'
 import PageState from '../ui/PageState'
 import { useState, useEffect, useRef } from 'react'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
@@ -7,7 +8,9 @@ import { getEnergyRate, setEnergyRate as updateEnergyRate } from '../../api'
 
 const CHART_TOOLTIP = { backgroundColor: 'var(--chart-tooltip-bg)', border: 'none', borderRadius: '6px', boxShadow: 'var(--chart-tooltip-shadow)', color: 'var(--brand-text-primary)' }
 
-export default function EnergyWidget({ jobs }: { jobs?: any[] }) {
+type EnergyRow = Pick<PrintJob, 'energy_kwh' | 'energy_cost' | 'carbon_g' | 'ended_at'>
+
+export default function EnergyWidget({ jobs, timePrices = false }: { jobs?: EnergyRow[]; timePrices?: boolean }) {
   const money = useMoney()
   const [rate, setRate] = useState<number | null>(null)
   const [editing, setEditing] = useState(false)
@@ -55,11 +58,13 @@ export default function EnergyWidget({ jobs }: { jobs?: any[] }) {
 
   // Aggregate energy data from jobs that have kWh data
   const jobsWithEnergy = (jobs || []).filter(j => j.energy_kwh > 0)
+  const carbonRows = (jobs || []).filter(job => typeof job.carbon_g === 'number')
+  const carbon = carbonRows.reduce((sum, job) => sum + job.carbon_g, 0)
   const totalKwh = jobsWithEnergy.reduce((sum, j) => sum + (j.energy_kwh || 0), 0)
   // A job's cost is the energy_cost recorded when it finished (rate at that time);
   // only jobs without a recorded cost are valued at the current rate.
-  const recordedCost = (j: any): number | null => (typeof j.energy_cost === 'number' && Number.isFinite(j.energy_cost) ? j.energy_cost : null)
-  const jobCost = (j: any): number | null => recordedCost(j) ?? (rate === null ? null : (j.energy_kwh || 0) * rate)
+  const recordedCost = (j: EnergyRow): number | null => (typeof j.energy_cost === 'number' && Number.isFinite(j.energy_cost) ? j.energy_cost : null)
+  const jobCost = (j: EnergyRow): number | null => recordedCost(j) ?? (rate === null ? null : (j.energy_kwh || 0) * rate)
   const costs = jobsWithEnergy.map(jobCost)
   const totalCost = costs.some(c => c === null) ? null : costs.reduce((sum: number, c) => sum + (c as number), 0)
 
@@ -138,6 +143,9 @@ export default function EnergyWidget({ jobs }: { jobs?: any[] }) {
         </div>
       </div>
 
+      {timePrices && <p className="text-sm">Time-of-day electricity prices are on.</p>}
+      {carbonRows.length > 0 && <p className="text-sm">Carbon (estimate): {Math.round(carbon).toLocaleString()} g CO2e
+        {' '}from {carbonRows.length} measured {carbonRows.length === 1 ? 'print' : 'prints'} with a known grid intensity.</p>}
       {chartData.length > 0 ? (
         <ResponsiveContainer width="100%" height={150}>
           <BarChart data={chartData}>

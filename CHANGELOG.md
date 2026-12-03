@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Administrators can set weekday and weekend electricity prices. Job costs use the prices in effect during each print, with the flat price for other times. Enter a grid carbon intensity to see estimated emissions for each print, in the jobs export and in the Analytics energy summary.
 - Connect your slicer from Account to send sliced files to your library, print queue, or teacher for review.
 - Set an earliest start time for a job, or choose a finish time and let ODIN calculate when to start.
 - Set a bed-clear time for each printer or use the farm default.
