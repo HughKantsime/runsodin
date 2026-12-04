@@ -22,7 +22,7 @@ from core.display_names import name_printers, human_name
 from core.db import get_db
 from core.dependencies import get_current_user, log_audit
 from core.rbac import (
-    AGENT_READ_SCOPE, AGENT_WRITE_SCOPE, check_org_access, get_org_scope, require_org_write,
+    AGENT_READ_SCOPE, AGENT_WRITE_SCOPE, check_org_access, check_org_write, get_org_scope, require_org_write,
     require_action, require_any_scope, require_role, should_filter_org,
 )
 import core.crypto as crypto
@@ -156,6 +156,7 @@ def create_printer(
         except Exception as e:
             log.debug(f"Failed to sync go2rtc config: {e}")
     enrich_response_opt_ins(db, [db_printer])
+    db_printer.org_write_allowed = check_org_write(current_user, db_printer.org_id)
     return db_printer
 
 
@@ -329,6 +330,7 @@ def update_printer(
 
     enrich_controls(db, [printer])
     enrich_response_opt_ins(db, [printer])
+    printer.org_write_allowed = check_org_write(current_user, printer.org_id)
     return printer
 
 

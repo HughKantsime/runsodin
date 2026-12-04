@@ -596,6 +596,23 @@ def first_layer_support(db, actor):
     return visible_support(db, actor)
 
 
+def camera_pickup_refusal(protocol, enabled, has_explicit_source, validation_error=None):
+    """Classify the printer state and the result of the existing URL policy check."""
+    from modules.printers.camera_urls import DifferentCameraHost
+
+    if not enabled:
+        return "camera_off"
+    if has_explicit_source:
+        return "already_set"
+    if protocol not in {"moonraker", "prusalink", "octoprint", "elegoo", "anycubic_lan", "ultimaker", "elegoo_cc2"}:
+        return "not_supported"
+    if isinstance(validation_error, DifferentCameraHost):
+        return "different_host"
+    if validation_error is not None:
+        return "invalid"
+    return None
+
+
 def discovered_camera_for_storage(url, configured_host, *, answering_ip=None, list_authority=None):
     from modules.printers.camera_urls import DifferentCameraHost, encode_validated_camera_url, validated_discovery_url
     from modules.printers.moonraker_webcam import moonraker_endpoint

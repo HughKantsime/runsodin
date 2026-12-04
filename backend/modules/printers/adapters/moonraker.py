@@ -41,7 +41,7 @@ from urllib.request import Request
 # Moonraker API transport validates and pins device requests, without redirects or proxies.
 from core.webhook_utils import device_urlopen as urlopen
 from urllib.error import URLError, HTTPError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import anyio
 import httpcore
@@ -654,7 +654,7 @@ class MoonrakerPrinter:
                 snapshot = snapshots[min(index, len(snapshots) - 1)] if snapshots else ""
                 return WebcamResult(url, snapshot, legacy if legacy != url else None, answering_ip=answering_ip)
             except DifferentCameraHost:
-                return WebcamResult(reason="not_same_host")
+                return WebcamResult(reason="not_same_host", refused_host=urlsplit(url).hostname)
             except DeviceHostUnresolved:
                 continue
             except (ItarOutboundBlocked, DeviceDestinationBlocked, HTTPException, ValueError):

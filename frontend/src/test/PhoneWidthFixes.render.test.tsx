@@ -284,6 +284,28 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     } finally { await page.close() }
   })
 
+  it('fits the camera recovery button and clearing warning at 390px', async () => {
+    vi.spyOn(apiModule, 'getPlugConfig').mockResolvedValue({ configured: false, type: null })
+    mount(<PrinterModal isOpen onClose={noop} onSubmit={noop}
+      printer={{ id: 7, name: 'Klipper', slot_count: 1, camera_enabled: false, org_write_allowed: true,
+        camera_url: 'http://printer.test/live' }} />)
+    fireEvent.change(screen.getByPlaceholderText('e.g. rtsp://192.168.1.50/live'), { target: { value: '' } })
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${document.body.innerHTML}`)
+      const button = page.getByRole('button', { name: 'Turn camera on' })
+      for (const element of [button, page.getByText('Camera is off for this printer.'),
+        page.getByText('Saving with this field empty turns the camera off for this printer.')]) {
+        await element.scrollIntoViewIfNeeded()
+        const box = (await element.boundingBox())!
+        expect(box.x).toBeGreaterThanOrEqual(0)
+        expect(box.x + box.width).toBeLessThanOrEqual(390)
+      }
+      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    } finally { await page.close() }
+  })
+
   it.each(['classic', 'foundry'])('%s: job timing and printer bed-clear fields fit at 390px', async family => {
     const client = new QueryClient()
     client.setQueryData(['config'], { farm_timezone_effective: { zone: 'America/New_York' } })

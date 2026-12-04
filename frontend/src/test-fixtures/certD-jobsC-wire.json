@@ -4094,6 +4094,7 @@
    "nozzle_temp": null,
    "nozzle_type": null,
    "org_id": 1,
+   "org_write_allowed": true,
    "pending_control": null,
    "plate_clear": {
     "has_waiting_job": false,
@@ -4208,6 +4209,7 @@
    "nozzle_temp": null,
    "nozzle_type": null,
    "org_id": 1,
+   "org_write_allowed": true,
    "pending_control": null,
    "plate_clear": {
     "has_waiting_job": false,

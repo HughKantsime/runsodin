@@ -360,6 +360,7 @@ class PrinterResponse(PrinterBase):
     has_api_key: bool = False  # Safe boolean — never exposes the actual credential
     # NULL is reported as disabled: go2rtc and /cameras only stream TRUE.
     camera_enabled: bool = True
+    org_write_allowed: bool = False
     # camera_url is the camera actually streamed: the configured URL, or the one
     # generated from credentials (Bambu RTSPS or a credential-free chamber marker). Always masked.
     camera_source: Optional[str] = None  # 'configured' | 'auto' | None

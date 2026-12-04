@@ -95,8 +95,10 @@ export type CameraSearchReason = 'printer_unreachable' | 'no_webcam_listed' | 'n
   | 'not_same_host' | 'no_answer' | 'blocked_by_policy'
 
 export const printers = {
+  toggleCamera: (id: number) => fetchAPI<{ camera_enabled: boolean }>(`/cameras/${id}/toggle`, { method: 'PATCH' }),
   rediscoverCamera: (id: number) => fetchAPI<
-    { found: true; camera_url: string; reason: null } | { found: false; camera_url: null; reason: CameraSearchReason }
+    { found: true; camera_url: string; camera_enabled: true; reason: null }
+    | { found: false; camera_url: null; camera_enabled: boolean; reason: CameraSearchReason; pickup_reason?: 'different_host'; host?: string }
   >(`/printers/${id}/camera/rediscover`, { method: 'POST' }),
   plateCleared: (id: number, expected: { expected_release_job_id: number | null } | { expected_has_waiting_job: boolean }) => fetchAPI<{ success: boolean; message: string; plate_clear_confirmed_at?: string }>(`/printers/${id}/plate-cleared`, { method: 'POST', body: JSON.stringify(expected), quiet: true }),
   recoverDispatch: (id: number, action: DispatchRecoveryAction, body: Record<string, unknown>): Promise<DispatchRecoveryDecision> => fetchAPI(`/printers/${id}/dispatch-recovery/${action}`, { method: 'POST', body: JSON.stringify(body) }),

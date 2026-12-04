@@ -22,6 +22,8 @@ interface PrinterLike {
   api_host?: string | null
   api_key?: string | null
   camera_url?: string | null
+  camera_enabled?: boolean
+  org_write_allowed?: boolean
   nozzle_diameter?: number | null
   nozzle_type?: string | null
   tags?: string[]
@@ -174,37 +176,75 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
     access_code: '',
   })
   const cameraRequest = useRef(0)
-  const [findingCamera, setFindingCamera] = useState(false)
+  const [cameraAction, setCameraAction] = useState<'find' | 'enable' | null>(null)
+  const [cameraWritable, setCameraWritable] = useState(printer?.org_write_allowed)
+  const [cameraEnabled, setCameraEnabled] = useState(printer?.camera_enabled)
   const [cameraMessage, setCameraMessage] = useState('')
   const [foundCamera, setFoundCamera] = useState<string | null>(null)
 
   useEffect(() => {
     setCameraMessage('')
-    setFindingCamera(false)
+    setCameraAction(null)
+    setCameraWritable(printer?.org_write_allowed)
+    setCameraEnabled(printer?.camera_enabled)
     setFoundCamera(null)
     return () => { cameraRequest.current += 1 }
   }, [printer, isOpen])
 
   async function findCamera() {
-    if (!printer || findingCamera) return
+    if (!printer || cameraAction) return
     const request = ++cameraRequest.current
-    setFindingCamera(true)
+    setCameraAction('find')
     setCameraMessage('')
     try {
       const result = await printers.rediscoverCamera(printer.id)
       if (result.found) onCameraFound?.()
       if (request !== cameraRequest.current) return
-      if (result.found) {
+      setCameraEnabled(result.camera_enabled)
+      if (result.found === true) {
         setFormData(prev => ({ ...prev, camera_url: result.camera_url }))
         setFoundCamera(result.camera_url)
         setCameraMessage('Camera address updated.')
+      } else if (result.pickup_reason === 'different_host' && result.host) {
+        setCameraMessage(`The printer lists a camera on another address (${result.host}). Enter the camera address by hand.`)
       } else {
         setCameraMessage(cameraMessages[result.reason])
       }
     } catch {
       if (request === cameraRequest.current) setCameraMessage('The camera search could not finish. Try again.')
     } finally {
-      if (request === cameraRequest.current) setFindingCamera(false)
+      if (request === cameraRequest.current) setCameraAction(null)
+    }
+  }
+
+  const canTurnCameraOn = cameraEnabled === false && cameraWritable === true && canDo('printers.edit')
+
+  async function turnCameraOn() {
+    if (!printer || !canTurnCameraOn || cameraAction) return
+    const request = ++cameraRequest.current
+    setCameraAction('enable')
+    setCameraMessage('')
+    try {
+      // The endpoint flips the flag. Someone may have enabled it since the form opened.
+      const current = await printers.get(printer.id)
+      if (request !== cameraRequest.current) return
+      setCameraWritable(current.org_write_allowed)
+      if (!current.org_write_allowed) {
+        setCameraMessage('You do not have permission to change this camera.')
+        onCameraFound?.()
+        return
+      }
+      const enabled = current.camera_enabled === false
+        ? (await printers.toggleCamera(printer.id)).camera_enabled
+        : current.camera_enabled
+      onCameraFound?.()
+      if (request !== cameraRequest.current) return
+      setCameraEnabled(enabled)
+      setCameraMessage(enabled ? 'Camera is on.' : 'The camera could not be turned on.')
+    } catch {
+      if (request === cameraRequest.current) setCameraMessage('The camera could not be turned on. Try again.')
+    } finally {
+      if (request === cameraRequest.current) setCameraAction(null)
     }
   }
 
@@ -351,6 +391,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
   const connectionUnverified = !!formData.api_type && connectionKey(formData) !== verifiedConnection
 
   const cameraHint = formData.api_type === 'bambu' ? bambuCameraHint(formData.model) : undefined
+  const savedCamera = foundCamera ?? (printer?.camera_source === 'auto' ? '' : printer?.camera_url || '')
   const rack = isH3C({ ...formData, machine_type: printer?.machine_type })
   const slotCount = rack ? 9 : formData.slot_count
 
@@ -358,7 +399,6 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
     e.preventDefault()
     setSubmitError(null)
     const cameraUrl = formData.camera_url || ''
-    const savedCamera = foundCamera ?? (printer?.camera_source === 'auto' ? '' : printer?.camera_url || '')
     const cameraChanged = cameraUrl !== savedCamera
     const maskedCamera = cameraUrl.includes('***@')
       || /[?&](?:user|username|usr|login|password|pass|passwd|pwd|token|auth|key|secret|api_key|apikey|access_code|sig)=\*\*\*(?:[&#]|$)/i.test(cameraUrl.trim())
@@ -677,14 +717,25 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
         <div className="border-t border-[var(--brand-card-border)] pt-4 mt-4">
           <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Camera URL (optional)</label>
           <input type="text" value={formData.camera_url} onChange={(e) => setFormData(prev => ({ ...prev, camera_url: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g. rtsp://192.168.1.50/live" />
-          {printer?.api_type === 'moonraker' && formData.api_type === 'moonraker' && canDo('printers.edit') && (
-            <div className="mt-1">
-              <button type="button" className="min-h-11 underline" onClick={findCamera} disabled={findingCamera}>
-                {findingCamera ? 'Finding camera…' : 'Find camera again'}
+          {savedCamera && formData.camera_url === '' && (
+            <p className="mt-1 text-sm">Saving with this field empty turns the camera off for this printer.</p>
+          )}
+          {canTurnCameraOn && (
+            <div className="mt-1 text-sm">
+              <p>Camera is off for this printer.</p>
+              <button type="button" className="min-h-11 underline" disabled={!!cameraAction} onClick={turnCameraOn}>
+                Turn camera on
               </button>
-              <p role="status" className="text-xs text-[var(--brand-text-secondary)]">{cameraMessage}</p>
             </div>
           )}
+          {printer?.api_type === 'moonraker' && formData.api_type === 'moonraker' && canDo('printers.edit') && (
+            <div className="mt-1">
+              <button type="button" className="min-h-11 underline" onClick={findCamera} disabled={!!cameraAction}>
+                {cameraAction === 'find' ? 'Finding camera…' : 'Find camera again'}
+              </button>
+            </div>
+          )}
+          {cameraMessage && <p role="status" className="text-xs text-[var(--brand-text-secondary)]">{cameraMessage}</p>}
           {cameraHint === 'chamber' ? (
             <p className="text-xs text-[var(--brand-text-muted)] mt-1">Leave blank to auto-detect the built-in camera on P1P, P1S, A1 and A1 Mini. These cameras run at about 1 frame every 2 seconds. ODIN uses one of the printer's two camera connections. For a separate camera, enter its rtsp:// or rtsps:// address.</p>
           ) : cameraHint === 'automatic' ? (

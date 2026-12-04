@@ -2378,15 +2378,15 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 127,
+      "line": 129,
       "path": "backend/modules/notifications/printer_health.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
-      "source": "\"SELECT api_type, api_host, camera_url FROM printers \""
+      "source": "\"SELECT api_type, api_host, camera_url, camera_enabled FROM printers \""
     },
     {
       "classification": "dialect-neutral",
-      "line": 144,
+      "line": 153,
       "path": "backend/modules/notifications/printer_health.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2394,7 +2394,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 170,
+      "line": 179,
       "path": "backend/modules/notifications/printer_health.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2402,7 +2402,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 190,
+      "line": 199,
       "path": "backend/modules/notifications/printer_health.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2410,7 +2410,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 210,
+      "line": 219,
       "path": "backend/modules/notifications/printer_health.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
