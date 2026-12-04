@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { orders } from '../../api'
-import type { OwedComponent } from '../../api/orders'
+import type { ExpectedOwedComponent, OwedComponent } from '../../api/orders'
 import { Button } from '../ui'
 
 function printPlan(component: OwedComponent) {
@@ -25,7 +25,7 @@ export default function OrderOwed({ orderId, items, maySchedule, onUpdated }: {
   const { data, error } = useQuery({ queryKey: key, queryFn: () => orders.owed(orderId) })
   const busy = useRef(false)
   const queue = useMutation({
-    mutationFn: () => orders.queueOwed(orderId),
+    mutationFn: (expected: ExpectedOwedComponent[]) => orders.queueOwed(orderId, expected),
     onSuccess: async () => {
       await Promise.all([
         client.invalidateQueries({ queryKey: ['orders', orderId] }),
@@ -69,7 +69,9 @@ export default function OrderOwed({ orderId, items, maySchedule, onUpdated }: {
     {showAction && <div className="hidden md:block"><Button disabled={queue.isPending} onClick={() => {
       if (busy.current) return
       busy.current = true
-      queue.mutate()
+      queue.mutate(data.items.flatMap(line => line.components
+        .filter(component => component.owed > 0)
+        .map(({ model_id, owed }) => ({ order_item_id: line.order_item_id, model_id, owed }))))
     }}>Queue what is still owed</Button></div>}
     {error && <p role="alert">{error.message}</p>}
     {queue.error && <p role="alert">{queue.error.message}</p>}

@@ -2,15 +2,15 @@
 from core.base import JobStatus
 
 JOB_PIECE_STATUS = {
-    JobStatus.PENDING: "in_hand",
-    JobStatus.SUBMITTED: "in_hand",
-    JobStatus.SCHEDULED: "in_hand",
-    JobStatus.PRINTING: "in_hand",
-    JobStatus.PAUSED: "in_hand",
-    JobStatus.COMPLETED: "completed",
-    JobStatus.FAILED: "lost",
-    JobStatus.CANCELLED: "lost",
-    JobStatus.REJECTED: "lost",
+    JobStatus.PENDING.value: "in_hand",
+    JobStatus.SUBMITTED.value: "in_hand",
+    JobStatus.SCHEDULED.value: "in_hand",
+    JobStatus.PRINTING.value: "in_hand",
+    JobStatus.PAUSED.value: "in_hand",
+    JobStatus.COMPLETED.value: "completed",
+    JobStatus.FAILED.value: "lost",
+    JobStatus.CANCELLED.value: "lost",
+    JobStatus.REJECTED.value: "lost",
 }
 
 NO_WORK = "Nothing owed"
@@ -45,7 +45,10 @@ def component_counts(adapter, item_id):
             "model_id": row["model_id"], "pieces_per_unit": row["pieces_per_unit"],
             "completed": 0, "in_hand": 0, "lost": 0,
         })
-        component[JOB_PIECE_STATUS.get(row["matching_status"], "lost")] += row["pieces"]
+        status = row["matching_status"]
+        if isinstance(status, JobStatus):
+            status = status.value
+        component[JOB_PIECE_STATUS.get(status, "lost")] += row["pieces"]
     return list(counts.values())
 
 
@@ -104,8 +107,8 @@ def queue_plan(db, order, actor):
     for line in result["items"]:
         product = db.get(Product, products[line["order_item_id"]]) if line["order_item_id"] in products else None
         if not product or not check_org_access(actor, product.org_id):
-            reason = reason or "An ordered product is missing or you cannot view it."
-            line.update(components=[], reason=reason)
+            line.update(components=[], reason="An ordered product is missing or you cannot view it.")
+            reason = reason or line["reason"]
             continue
         visible = []
         for component in line["components"]:

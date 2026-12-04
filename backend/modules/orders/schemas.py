@@ -108,6 +108,25 @@ class OrderItemUpdate(BaseModel):
     unit_price: Optional[float] = None
 
 
+class ExpectedOwedComponent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    order_item_id: StrictInt = Field(gt=0)
+    model_id: StrictInt = Field(gt=0)
+    owed: StrictInt = Field(gt=0)
+
+
+class QueueOwedRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected: list[ExpectedOwedComponent]
+
+    @field_validator("expected")
+    @classmethod
+    def unique_components(cls, components):
+        if len({(c.order_item_id, c.model_id) for c in components}) != len(components):
+            raise ValueError("Each owed component must appear once.")
+        return components
+
+
 class OrderProductionConfirmation(BaseModel):
     quantity: StrictInt = Field(ge=0)
 

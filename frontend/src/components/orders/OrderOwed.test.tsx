@@ -45,7 +45,9 @@ it('shows the saved counts and plate sizes before sending one request, then refr
   fireEvent.click(button)
   expect(await screen.findByText('Nothing owed')).toBeInTheDocument()
   expect(screen.queryByRole('button')).not.toBeInTheDocument()
-  expect(send.mock.calls.filter(([, options]) => options.method === 'POST')).toHaveLength(1)
+  const posts = send.mock.calls.filter(([, options]) => options.method === 'POST')
+  expect(posts).toHaveLength(1)
+  expect(JSON.parse(String(posts[0][1].body))).toEqual({ expected: [{ order_item_id: 9, model_id: 7, owed: 3 }] })
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['orders', 12] })
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['jobs'] })
   await waitFor(() => expect(updated).toHaveBeenCalledOnce())
@@ -64,4 +66,23 @@ it('shows counts without a queue button for a viewer', async () => {
   mount(false)
   expect(await screen.findByText('Bracket')).toBeInTheDocument()
   expect(screen.queryByRole('button')).not.toBeInTheDocument()
+})
+
+it('shows the conflict sentence and refreshed plan without queuing it', async () => {
+  const message = 'What is still owed has changed. Check the new numbers and try again.'
+  const changed = { ...view, items: [{ ...view.items[0], components: [{ ...component, in_hand: 0, lost: 6, owed: 6, jobs_needed: 2 }] }] }
+  let posts = 0
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+    if (url === '/api/orders/12/owed') return Response.json(posts ? changed : view)
+    if (url === '/api/orders/12/queue-owed' && options.method === 'POST') {
+      posts++
+      return Response.json({ detail: message }, { status: 409 })
+    }
+    throw new Error('Unexpected order request')
+  }))
+  mount()
+  fireEvent.click(await screen.findByRole('button', { name: 'Queue what is still owed' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(message)
+  expect(await screen.findByText('6 pieces of Bracket are still owed: 1 print of 4 and 1 print of 2')).toBeInTheDocument()
+  expect(posts).toBe(1)
 })

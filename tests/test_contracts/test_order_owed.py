@@ -6,11 +6,12 @@ import pytest
 from sqlalchemy import select, text
 
 from core.base import JobStatus
+from core.db import get_db
 from core.models import AuditLog
 from core.registry import registry
 from modules.jobs.routes import jobs_lifecycle
 from modules.orders.owed import JOB_PIECE_STATUS
-from modules.orders.production import OrderFulfillmentService
+from modules.orders.production import Execution, OrderFulfillmentService
 from modules.organizations.services import EducationPolicyService
 from tests.test_contracts.test_education_review_workflow import review_db as sqlite_db, review_session
 from tests.test_contracts.test_post027_migration_033_postgres import pg_engine
@@ -50,10 +51,23 @@ def owed(client, order_id):
     return response.json()
 
 
+def shown_plan(view):
+    return {"expected": [
+        {"order_item_id": line["order_item_id"], "model_id": component["model_id"], "owed": component["owed"]}
+        for line in view["items"] for component in line["components"] if component["owed"] > 0
+    ]}
+
+
+def queue_shown(client, order_id):
+    response = client.post(f"/orders/{order_id}/queue-owed", json=shown_plan(owed(client, order_id)))
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
 def refused(client, order_id):
     view = owed(client, order_id)
     assert not view["can_queue"] and view["reason"]
-    response = client.post(f"/orders/{order_id}/queue-owed")
+    response = client.post(f"/orders/{order_id}/queue-owed", json=shown_plan(view))
     assert response.status_code == 409 and response.json()["detail"] == view["reason"]
     return view["reason"]
 
@@ -80,7 +94,7 @@ def test_failed_plate_and_replacement_fulfill_exactly_once(order, review_db):
     # Later product edits must not change the order's scheduled requirements.
     review_db.execute(text("UPDATE product_components SET quantity_needed=7 WHERE product_id=101"))
     review_db.commit()
-    result = post(client, f"/orders/{order_id}/queue-owed")
+    result = queue_shown(client, order_id)
     assert result["order_id"] == order_id and result["jobs_created"] == 1
     replacement, = result["details"]
     assert replacement["model"] == "Own model" and replacement["quantity_on_bed"] == 4
@@ -103,13 +117,13 @@ def test_repeated_loss_and_current_plate_size(order, review_db):
     post(client, f"/jobs/{first}/fail")
     review_db.execute(text("UPDATE models SET quantity_per_bed=3 WHERE id=101"))
     review_db.commit()
-    result = post(client, f"/orders/{order_id}/queue-owed")
+    result = queue_shown(client, order_id)
     assert [j["quantity_on_bed"] for j in result["details"]] == [3, 1]
     first_replacement = result["details"][0]["job_id"]
     post(client, f"/jobs/{first_replacement}/fail")
     component, = owed(client, order_id)["items"][0]["components"]
     assert (component["lost"], component["in_hand"], component["owed"]) == (7, 7, 3)
-    assert [j["quantity_on_bed"] for j in post(client, f"/orders/{order_id}/queue-owed")["details"]] == [3]
+    assert [j["quantity_on_bed"] for j in queue_shown(client, order_id)["details"]] == [3]
     assert refused(client, order_id) == "Nothing owed"
 
 
@@ -121,12 +135,13 @@ def test_only_short_component_is_replaced(order, review_db):
     review_db.commit()
     a, b = owed(client, order_id)["items"][0]["components"]
     assert (a["needed"], a["owed"], b["needed"], b["in_hand"], b["owed"]) == (10, 10, 20, 20, 0)
-    assert {j["model"] for j in post(client, f"/orders/{order_id}/queue-owed")["details"]} == {"Own model"}
+    assert {j["model"] for j in queue_shown(client, order_id)["details"]} == {"Own model"}
 
 
 def test_every_job_state_is_classified():
-    assert set(JOB_PIECE_STATUS) == set(JobStatus)
-    assert {state.value for state, category in JOB_PIECE_STATUS.items() if category == "lost"} == {"rejected", "cancelled", "failed"}
+    assert all(type(key) is str for key in JOB_PIECE_STATUS)
+    assert set(JOB_PIECE_STATUS) == {state.value for state in JobStatus}
+    assert {state for state, category in JOB_PIECE_STATUS.items() if category == "lost"} == {"rejected", "cancelled", "failed"}
 
 
 @pytest.mark.parametrize("job_status", ["pending", "submitted", "scheduled", "printing", "paused"])
@@ -147,6 +162,9 @@ def test_closed_order_refuses(order, review_db, state):
     review_db.execute(text("UPDATE orders SET status=:status WHERE id=:id"), {"status": state, "id": order_id})
     review_db.commit()
     assert state in refused(client, order_id)
+    response = client.post(f"/orders/{order_id}/schedule")
+    assert response.status_code == 409
+    assert response.json()["detail"] == f"This order is {state}."
 
 
 @pytest.mark.parametrize("mode", ["unscheduled", "consumable_only", "historical"])
@@ -180,17 +198,18 @@ def test_permissions_and_controlled_model(order, review_db):
     schedule(order, review_db)
     review_db.execute(text("UPDATE jobs SET status='rejected'"))
     review_db.commit()
+    body = shown_plan(owed(client, order_id))
     actor["role"] = "viewer"
     view = owed(client, order_id)
     assert view["items"][0]["components"][0]["lost"] == 10
     assert not view["can_queue"] and "permission" in view["reason"]
-    assert client.post(f"/orders/{order_id}/queue-owed").status_code == 403
+    assert client.post(f"/orders/{order_id}/queue-owed", json=body).status_code == 403
     actor.update(role="operator", _auth_kind="user_api_token", _token_scopes=["read"])
     assert not owed(client, order_id)["can_queue"]
-    assert client.post(f"/orders/{order_id}/queue-owed").status_code == 403
+    assert client.post(f"/orders/{order_id}/queue-owed", json=body).status_code == 403
     actor.update(_auth_kind="session_jwt", _token_scopes=[], group_id=2)
     assert client.get(f"/orders/{order_id}/owed").status_code == 404
-    assert client.post(f"/orders/{order_id}/queue-owed").status_code == 404
+    assert client.post(f"/orders/{order_id}/queue-owed", json=body).status_code == 404
     actor["group_id"] = 1
     review_db.execute(text("INSERT INTO controlled_audiences(id,name) VALUES(501,'Restricted')"))
     review_db.execute(text("INSERT INTO print_files(id,model_id,filename,org_id) VALUES(501,101,'part.3mf',1)"))
@@ -224,7 +243,7 @@ def test_deleted_jobs_still_have_a_snapshot(order, review_db):
     assert (component["completed"], component["in_hand"], component["lost"], component["owed"]) == (0, 0, 10, 10)
     response = client.post(f"/orders/{order_id}/schedule")
     assert response.status_code == 409 and "Queue what is still owed" in response.json()["detail"]
-    assert post(client, f"/orders/{order_id}/queue-owed")["jobs_created"] == 3
+    assert queue_shown(client, order_id)["jobs_created"] == 3
 
 
 @pytest.mark.parametrize("review_db", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
@@ -232,6 +251,7 @@ def test_concurrent_posts_queue_one_set(order, review_db, monkeypatch):
     client, _, order_id = order
     first, *_ = schedule(order, review_db)
     post(client, f"/jobs/{first}/fail")
+    body = shown_plan(owed(client, order_id))
     barrier = Barrier(2)
     original = OrderFulfillmentService.lock_orders
 
@@ -241,6 +261,120 @@ def test_concurrent_posts_queue_one_set(order, review_db, monkeypatch):
 
     monkeypatch.setattr(OrderFulfillmentService, "lock_orders", together)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        responses = list(pool.map(lambda _: client.post(f"/orders/{order_id}/queue-owed"), range(2)))
+        responses = list(pool.map(lambda _: client.post(f"/orders/{order_id}/queue-owed", json=body), range(2)))
     assert sorted(r.status_code for r in responses) == [200, 409]
     assert [job["quantity_on_bed"] for job in snapshot(review_db, order_id)["jobs"]] == [4, 4, 2, 4]
+
+
+def test_changed_plan_requires_new_confirmation(order, review_db):
+    client, _, order_id = order
+    first, second, _ = schedule(order, review_db)
+    post(client, f"/jobs/{first}/fail")
+    body = shown_plan(owed(client, order_id))
+    post(client, f"/jobs/{second}/fail")
+    before = snapshot(review_db, order_id)
+    response = client.post(f"/orders/{order_id}/queue-owed", json=body)
+    assert response.status_code == 409
+    assert response.json()["detail"] == "What is still owed has changed. Check the new numbers and try again."
+    assert snapshot(review_db, order_id) == before
+    assert [job["quantity_on_bed"] for job in queue_shown(client, order_id)["details"]] == [4, 4]
+    response = client.post(f"/orders/{order_id}/queue-owed", json=body)
+    assert response.status_code == 409
+    assert response.json()["detail"] == "What is still owed has changed. Check the new numbers and try again."
+
+
+def test_newly_owed_component_requires_confirmation_even_if_first_is_unchanged(order, review_db):
+    client, _, order_id = order
+    assert client.post("/products/101/components", json={"model_id": 103, "quantity_needed": 1}).status_code == 200
+    post(client, f"/orders/{order_id}/schedule")
+    review_db.execute(text("UPDATE jobs SET status='failed' WHERE model_id=101"))
+    review_db.commit()
+    body = shown_plan(owed(client, order_id))
+    review_db.execute(text("UPDATE jobs SET status='failed' WHERE model_id=103"))
+    review_db.commit()
+    before = snapshot(review_db, order_id)
+    path = f"/orders/{order_id}/queue-owed"
+    response = client.post(path, json=body)
+    assert response.status_code == 409
+    assert response.json()["detail"] == "What is still owed has changed. Check the new numbers and try again."
+    assert snapshot(review_db, order_id) == before
+    fresh = shown_plan(owed(client, order_id))
+    fresh["expected"].reverse()
+    response = client.post(path, json=fresh)
+    assert response.status_code == 200
+    assert response.json()["jobs_created"] == 13
+
+
+def test_invalid_queue_plan_has_readable_refusal(order, review_db):
+    client, _, order_id = order
+    first, *_ = schedule(order, review_db)
+    post(client, f"/jobs/{first}/fail")
+    entry, = shown_plan(owed(client, order_id))["expected"]
+    before = snapshot(review_db, order_id)
+    path = f"/orders/{order_id}/queue-owed"
+    for request in ({}, {"content": "{", "headers": {"Content-Type": "application/json"}},
+                    {"json": {}}, {"json": {"expected": {}}}, {"json": {"expected": [entry, entry]}},
+                    {"json": {"expected": [dict(entry, owed=True)]}}):
+        response = client.post(path, **request)
+        assert response.status_code == 422
+        assert isinstance(response.json()["detail"], str) and response.json()["detail"].endswith(".")
+    assert snapshot(review_db, order_id) == before
+
+
+def test_closed_order_with_hidden_product_gives_both_reasons(order, review_db):
+    client, _, order_id = order
+    schedule(order, review_db)
+    review_db.execute(text("UPDATE orders SET status='shipped' WHERE id=:id"), {"id": order_id})
+    review_db.execute(text("UPDATE products SET org_id=2 WHERE id=101"))
+    review_db.commit()
+    view = owed(client, order_id)
+    assert view["reason"] == "This order is shipped."
+    line, = view["items"]
+    assert line["reason"] == "An ordered product is missing or you cannot view it."
+    assert line["components"] == []
+
+
+def test_second_component_bind_failure_rolls_back_request(order, review_db, monkeypatch):
+    client, _, order_id = order
+    assert client.post("/products/101/components", json={"model_id": 103, "quantity_needed": 1}).status_code == 200
+    post(client, f"/orders/{order_id}/schedule")
+    review_db.execute(text("UPDATE jobs SET status='failed'"))
+    review_db.commit()
+    body = shown_plan(owed(client, order_id))
+    before = review_db.execute(text("SELECT id FROM jobs ORDER BY id")).scalars().all()
+    original = OrderFulfillmentService.bind_job
+    bound = []
+
+    def fail_second_component(self, db, job):
+        if job.model_id == 103:
+            assert bound
+            raise RuntimeError("second component failed")
+        original(self, db, job)
+        bound.append(job.id)
+
+    # Observe the request transaction before Session.close() can roll it back.
+    monkeypatch.setitem(client.app.dependency_overrides, get_db, lambda: review_db)
+    monkeypatch.setattr(OrderFulfillmentService, "bind_job", fail_second_component)
+    with pytest.raises(RuntimeError, match="second component failed"):
+        client.post(f"/orders/{order_id}/queue-owed", json=body)
+    assert review_db.execute(text("SELECT id FROM jobs ORDER BY id")).scalars().all() == before
+
+
+@pytest.mark.parametrize("status_type", [str, JobStatus])
+def test_reconciliation_counts_completed_status_from_adapter(order, review_db, monkeypatch, status_type):
+    client, _, order_id = order
+    first, *_ = schedule(order, review_db)
+    review_db.execute(text("UPDATE jobs SET status='completed' WHERE id=:id"), {"id": first})
+    rows = Execution.rows
+
+    def typed_status(self, statement, params=None):
+        result = rows(self, statement, params)
+        for row in result:
+            if row.get("matching_status") is not None:
+                row["matching_status"] = status_type(row["matching_status"])
+        return result
+
+    monkeypatch.setattr(Execution, "rows", typed_status)
+    OrderFulfillmentService().reconcile_orders(review_db, [order_id])
+    quantity = review_db.execute(text("SELECT fulfilled_quantity FROM order_items WHERE order_id=:id"), {"id": order_id})
+    assert quantity.scalar_one() == 4
