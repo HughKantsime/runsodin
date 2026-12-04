@@ -21,6 +21,7 @@ import { purchaseAudience, type PurchasePrincipal } from '../../components/inven
 import { EditSpoolModal } from '../../components/inventory/SpoolEditModals'
 import { RfidMatches } from '../../components/inventory/RfidMatchNotice'
 import RfidOnboarding from '../../components/inventory/RfidOnboarding'
+import FilamentDemand from '../../components/inventory/FilamentDemand'
 import StockReliability from '../../components/inventory/StockReliability'
 import InventoryConflicts from '../../components/inventory/InventoryConflicts'
 import SpoolmanLinkConflicts from '../../components/inventory/SpoolmanLinkConflicts'
@@ -35,13 +36,21 @@ import {
 
 export default function Spools() {
   const org = useOrg()
+  const [params] = useSearchParams()
+  const { data: createPrincipal } = useQuery<PurchasePrincipal | null>({ queryKey: ['auth', 'me'], enabled: false })
+  if (params.get('view') === 'demand') {
+    return <FilamentDemand orgId={org.orgId} audience={purchaseAudience(createPrincipal)} />
+  }
+  return <SpoolInventory org={org} createPrincipal={createPrincipal} />
+}
+
+function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOrg>; createPrincipal?: PurchasePrincipal | null }) {
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
   const [view, setView] = useState('spools') // 'spools' | 'library'
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [showSpoolmanImport, setShowSpoolmanImport] = useState(false)
   const [showFindByTag, setShowFindByTag] = useState(false)
-  const { data: createPrincipal } = useQuery<PurchasePrincipal | null>({ queryKey: ['auth', 'me'], enabled: false })
   const createOwner = purchaseAudience(createPrincipal)
   const createInstance = useRef(0)
   const createOpen = useRef(false)
@@ -317,6 +326,7 @@ export default function Spools() {
             />
           </div>
 
+          <Link className="inline-block mb-2 underline" to="/spools?view=demand">Demand</Link>
           <StockReliability key={`${createOwner}:${org.orgId}`} orgId={org.orgId} />
           <SpoolmanLinkConflicts />
           {/* Low warning */}

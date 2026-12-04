@@ -7,9 +7,11 @@ import hashlib
 from sqlalchemy import and_, String, case, cast, literal_column, text
 from sqlalchemy.orm import joinedload
 
-from core.filament_color import hex_color
+from core.filament_color import hex_color, same_color
 from core.material_identity import canonical_reported_material
 from core.rbac import check_org_write, get_org_scope, should_filter_org
+from core.base import SpoolStatus
+from core.print_payload import canonical_loaded_material, canonical_material
 from core.models import SystemConfig
 from core.print_attempts import sqlalchemy_runner
 from core.spool_seals import break_spool_seal, seal_key
@@ -142,3 +144,59 @@ def policy_key(org, material, color):
 
 def break_seal(db, spool_id):
     break_spool_seal(sqlalchemy_runner(db), spool_id)
+
+
+def stock_rollup(db, current_user, org, *, aliases=None):
+    query = db.query(Spool).options(joinedload(Spool.filament)).filter(Spool.status == SpoolStatus.ACTIVE)
+    if should_filter_org(current_user, org):
+        query = query.filter((Spool.org_id == org) | Spool.org_id.is_(None))
+    policies = {stock_identity(r.value['material'], r.value['color']): r.value['threshold_g']
+                for r in db.query(SystemConfig).filter(SystemConfig.key.startswith(policy_prefix(org))).all()}
+    seals = {r.key for r in db.query(SystemConfig).filter(SystemConfig.key.startswith('inventory.sealed.')).all() if r.value is True}
+    groups = {}
+    def group(key):
+        return groups.setdefault(key, dict(material=key[0], color=key[1], color_name=key[1], sealed_rolls=0, sealed_g=0, open_g=0, total_g=0, threshold_g=policies.get(key, 1000)))
+    for key in policies:
+        group(key)  # Keep configured groups visible even at zero stock.
+    for spool in query.order_by(Spool.id):
+        filament = spool.filament
+        key = stock_identity(filament.material if filament else None, spool.color_name or spool.color_hex or (filament.color_hex if filament else None) or 'unknown color')
+        if aliases is not None:
+            rgb = spool_color_hex(spool.color_hex, spool.color_name, filament.color_hex if filament else None)
+            aliases.setdefault(key, set()).add(hex_color(rgb))
+        row = group(key)
+        if spool.color_name:
+            row['color_name'] = spool.color_name
+        grams = max(0, spool.remaining_weight_g or 0)
+        sealed = seal_key(spool.id) in seals and spool.location_printer_id is None and grams == spool.initial_weight_g
+        row['sealed_rolls'] += int(sealed)
+        row['sealed_g' if sealed else 'open_g'] += grams
+        row['total_g'] += grams
+    return [{**row, 'reorder': row['total_g'] < row['threshold_g'], 'shortfall_g': max(0, row['threshold_g'] - row['total_g'])}
+            for _, row in sorted(groups.items())]
+
+
+def source_stock_key(material, color, aliases):
+    """Match against spool-backed keys before falling back to the source identity."""
+    material = canonical_material(material)
+    if not material or not isinstance(color, str) or color.strip().lower() in {
+        '', 'unknown', 'unknown color', 'none', 'other',
+    }:
+        return None
+    color = color.strip()
+    rgb = hex_color(color)
+    if color.startswith('#') and rgb is None:
+        return None
+    key = stock_identity(material, rgb or color)
+    if key in aliases:
+        return key
+    matches = []
+    for candidate, colors in aliases.items():
+        if canonical_loaded_material(candidate[0]) != material:
+            continue
+        if any(same_color(color, {'color': candidate[1], 'color_hex': value})
+               for value in colors | {candidate[1]}):
+            matches.append(candidate)
+    if len(matches) > 1:
+        return None
+    return matches[0] if matches else key

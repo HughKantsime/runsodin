@@ -163,3 +163,8 @@ def stored_print_objects(row):
         return objects_for_row(row), None
     except Busy as exc:
         return None, exc.retry_after
+
+
+def cached_plate_facts(file_hash):
+    from modules.models_library.plate_cache import read_facts
+    return read_facts(file_hash)

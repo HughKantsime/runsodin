@@ -3,13 +3,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 from core.db import get_db
-from core.base import SpoolStatus
 from core.dependencies import log_audit
 from core.errors import ErrorCode, OdinError
 from core.models import SystemConfig
-from core.rbac import require_action, require_role, require_org_write, get_org_scope, should_filter_org, _get_org_filter
+from core.rbac import require_action, require_role, require_org_write, get_org_scope, _get_org_filter
 from modules.inventory.models import Spool, FilamentLibrary
-from modules.inventory.stock import stock_identity, policy_prefix, policy_key, seal_key, spool_seal_refusal
+from modules.inventory.stock import stock_rollup, stock_identity, policy_key, seal_key, spool_seal_refusal
 from modules.inventory.slot_assignments import lock_slot_graph
 from ._helpers import SpoolCreate
 from .spools import _create_spool_record
@@ -113,32 +112,30 @@ def set_reorder_policy(body: ReorderPolicy,
     return value
 
 
+def _stock_org(current_user, org_id):
+    return _get_org_filter(current_user, org_id) if org_id is not None else get_org_scope(current_user)
+
+
 @router.get('/reorder')
 def reorder_rollup(org_id: int | None = None,
                    current_user=Depends(require_role('viewer', scope='read:spools')),
                    db: Session = Depends(get_db)):
-    org = _get_org_filter(current_user, org_id) if org_id is not None else get_org_scope(current_user)
-    query = db.query(Spool).filter(Spool.status == SpoolStatus.ACTIVE)
-    if should_filter_org(current_user, org):
-        query = query.filter((Spool.org_id == org) | Spool.org_id.is_(None))
-    policies = {stock_identity(r.value['material'], r.value['color']): r.value['threshold_g']
-                for r in db.query(SystemConfig).filter(SystemConfig.key.startswith(policy_prefix(org))).all()}
-    seals = {r.key for r in db.query(SystemConfig).filter(SystemConfig.key.startswith('inventory.sealed.')).all() if r.value is True}
-    groups = {}
-    def group(key):
-        return groups.setdefault(key, dict(material=key[0], color=key[1], color_name=key[1], sealed_rolls=0, sealed_g=0, open_g=0, total_g=0, threshold_g=policies.get(key, 1000)))
-    for key in policies:
-        group(key)  # Keep configured groups visible even at zero stock.
-    for spool in query.all():
-        filament = spool.filament
-        key = stock_identity(filament.material if filament else None, spool.color_name or spool.color_hex or (filament.color_hex if filament else None) or 'unknown color')
-        row = group(key)
-        if spool.color_name:
-            row['color_name'] = spool.color_name
-        grams = max(0, spool.remaining_weight_g or 0)
-        sealed = seal_key(spool.id) in seals and spool.location_printer_id is None and grams == spool.initial_weight_g
-        row['sealed_rolls'] += int(sealed)
-        row['sealed_g' if sealed else 'open_g'] += grams
-        row['total_g'] += grams
-    return [{**row, 'reorder': row['total_g'] < row['threshold_g'], 'shortfall_g': max(0, row['threshold_g'] - row['total_g'])}
-            for _, row in sorted(groups.items())]
+    org = _stock_org(current_user, org_id)
+    return stock_rollup(db, current_user, org)
+
+
+@router.get('/demand')
+def filament_demand(org_id: int | None = None,
+                    current_user=Depends(require_role('viewer', scope='read:spools')),
+                    db: Session = Depends(get_db)):
+    from license_manager import get_license
+    from core.rbac import is_scoped_token, token_scope_granted, _is_platform_superadmin
+    from core.rbac_policy import page_roles
+    from modules.inventory.demand import demand_plan
+
+    org = _stock_org(current_user, org_id)
+    includes_orders = (get_license(persist_clock=False).has_feature('orders')
+                       and (not is_scoped_token(current_user)
+                            or token_scope_granted(current_user.get('_token_scopes') or [], 'read'))
+                       and (_is_platform_superadmin(current_user) or current_user['role'] in page_roles(db, 'orders')))
+    return demand_plan(db, current_user, org, includes_orders)

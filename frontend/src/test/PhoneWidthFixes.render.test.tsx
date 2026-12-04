@@ -11,6 +11,7 @@ import postcss from 'postcss'
 import tailwind from '@tailwindcss/postcss'
 import { CreateJobModal, EditJobModal } from '../components/jobs/JobModals'
 import PrinterModal from '../components/printers/PrinterModal'
+import FilamentDemand from '../components/inventory/FilamentDemand'
 import LabelDesigner from '../pages/inventory/LabelDesigner'
 import { labelDesigns } from '../api/labelDesigns'
 import CataloguePicker from '../components/inventory/CataloguePicker'
@@ -162,6 +163,25 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
         expect(await block.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       }
+    } finally { await page.close() }
+  })
+
+  it('shows filament demand and the first affected job at 390px without overflow', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+    const longName = 'VeryLongBracketName'.repeat(12)
+    client.setQueryData(['spools', 'demand', 1, 'viewer'], { includes_orders: true,
+      rows: [{ material: 'PLA', color: 'BLACK', color_name: longName, stock_g: 100, queued_g: 180,
+        owed_g: 60, queued_jobs: 2, after_g: -140, short: true, shortfall_g: 140,
+        first_short_job: { job_id: 8, name: longName, scheduled_start: null } }], notes: [], unknown: [] })
+    const view = mount(<FilamentDemand orgId={1} audience="viewer" />, client)
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${view.container.innerHTML}`)
+      const panel = page.getByRole('region', { name: 'Filament demand' })
+      expect(await panel.getByText(/Short by 140 g/).isVisible()).toBe(true)
+      expect(await panel.getByText('Owed for orders', { exact: true }).last().isVisible()).toBe(true)
+      expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     } finally { await page.close() }
   })
 

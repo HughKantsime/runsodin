@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Spools has a Demand view: filament needed by queued prints and open orders against stock, by material and color, with what will run short first.
 - Orders show what is made, in progress and still owed, and can queue replacement prints for failed or cancelled plates in one step.
 - Run a job by hand on a printer ODIN can only watch or cannot reach: choose the printer, press Start by hand when the print begins and Mark complete when it ends. Filament, quota and the order update as for any print.
 - Find camera again on a Klipper printer’s edit form re-reads the printer’s webcam list and says why when no camera can be used.
