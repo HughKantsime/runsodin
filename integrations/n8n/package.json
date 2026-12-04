@@ -1,0 +1,23 @@
+{
+  "name": "n8n-nodes-odin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Start workflows when ODIN sends a farm event",
+  "license": "BUSL-1.1",
+  "keywords": ["n8n-community-node-package"],
+  "files": ["dist"],
+  "scripts": {
+    "test": "node --test",
+    "build": "tsc",
+    "postbuild": "node -e \"require('node:fs').copyFileSync('nodes/OdinTrigger/odin.svg', 'dist/nodes/OdinTrigger/odin.svg')\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  },
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "credentials": ["dist/credentials/OdinApi.credentials.js"],
+    "nodes": ["dist/nodes/OdinTrigger/OdinTrigger.node.js"]
+  }
+}
