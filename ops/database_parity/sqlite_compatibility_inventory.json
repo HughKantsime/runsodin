@@ -1330,7 +1330,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 294,
+      "line": 295,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1338,7 +1338,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 631,
+      "line": 642,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1346,7 +1346,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 657,
+      "line": 668,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1354,7 +1354,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 659,
+      "line": 670,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1362,7 +1362,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 669,
+      "line": 680,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1370,7 +1370,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 684,
+      "line": 695,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1378,7 +1378,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 686,
+      "line": 697,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -2426,7 +2426,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 270,
+      "line": 271,
       "path": "backend/modules/organizations/education_policy_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Static source-discovery regex contains SQL vocabulary and regex question marks; it executes no database statement",

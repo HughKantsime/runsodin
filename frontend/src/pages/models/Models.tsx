@@ -530,7 +530,9 @@ export default function Models() {
     .sort((a, b) => b.job_statistics.completed_job_count - a.job_statistics.completed_job_count || a.id - b.id)[0] : null
 
   // Filter by search query
+  const selectedModelId = Number(searchParams.get('model'))
   const filteredModels = modelsData?.filter(m => {
+    if (selectedModelId && selectedModelId !== m.id) return false
     if (showFavoritesOnly && !m.is_favorite) return false
     if (searchQuery && ![m.name, m.default_filament_type].some(value =>
       value?.toLowerCase().includes(searchQuery.toLowerCase()))) return false

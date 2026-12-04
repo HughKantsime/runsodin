@@ -73,7 +73,8 @@ export default function Orders() {
   const [statusFilter, setStatusFilter] = useState('')
   const [showModal, setShowModal] = useState(false)
   const client = useQueryClient()
-  const [detailId, setDetailId] = useState<number | null>(null)
+  const [detailId, setDetailId] = useState<number | null>(() =>
+    Number(new URLSearchParams(window.location.search).get('order')) || null)
   const { data: selectedOrder } = useQuery({
     queryKey: ['orders', detailId],
     queryFn: () => orders.get(detailId!),

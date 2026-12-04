@@ -281,7 +281,7 @@ export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, o
               <div key={item.id} className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-1">
                 <div className="text-[var(--brand-text)]">
                   <span className="font-medium">{item.quantity}x</span> {item.product_name || `Product #${item.product_id}`}
-                  {item.serials?.length > 0 && hasFeature('traceability') && canDo('jobs.traceability') && <PieceSerials values={item.serials} />}
+                  {item.serials?.length > 0 && hasFeature('traceability') && canDo('jobs.traceability') && <PieceSerials values={item.serials} groups={item.serial_groups} />}
                   {item.product_sku && <span className="text-sm ml-2 text-[var(--brand-muted)]">({item.product_sku})</span>}
                 </div>
                 {item.can_confirm_production && canDo('orders.ship') && (

@@ -11,7 +11,7 @@ from core.dependencies import log_audit
 from core.rbac import _get_org_filter, _is_platform_superadmin, check_org_write, require_action, require_org_write, require_role, should_filter_org
 from core.rbac_policy import action_roles
 from modules.inventory.custom_fields import definitions_for_org, load_spool_definitions_index
-from modules.inventory.label_layout import BUILTIN, DesignInput, Layout, NewDesign, builtin_layout, field_names
+from modules.inventory.label_layout import BUILTIN, PIECE_FIELDS, DesignInput, Layout, NewDesign, builtin_layout, field_names
 from modules.inventory.label_render import label_image, max_labels_per_request, png, render_pages
 from modules.inventory.models import LabelDesign, Spool
 
@@ -35,15 +35,15 @@ def _describe(row, user):
             "builtin": False, "editable": check_org_write(user, row.org_id)}
 
 
-def _design(db, user, design_id, org, write=False):
-    if design_id in BUILTIN:
+def _design(db, user, design_id, org, write=False, subject="spool"):
+    if design_id in (BUILTIN if subject == "spool" else ("serial",)):
         if write:
             raise HTTPException(403, "Built-in label designs are read-only.")
         return {"id": design_id, "name": design_id.capitalize(), "org_id": None, "builtin": True,
                 "editable": False, "spec": builtin_layout(design_id).model_dump()}
     row = None
     if design_id.isascii() and design_id.isdigit() and len(design_id) <= 10:
-        query = _visible(db, LabelDesign, user, org).filter(LabelDesign.id == int(design_id))
+        query = _visible(db, LabelDesign, user, org).filter(LabelDesign.subject == subject, LabelDesign.id == int(design_id))
         row = (query.with_for_update() if write else query).first()
     if row is None:
         raise HTTPException(404, "Label design not found.")
@@ -56,15 +56,15 @@ def _fields(db, org):
     return field_names(definitions_for_org(db, "spool", org), definitions_for_org(db, "filament", None))
 
 
-def _check_layout(layout, db, org):
+def _check_layout(layout, db, org, subject="spool"):
     try:
-        layout.check_fields(_fields(db, org))
+        layout.check_fields(PIECE_FIELDS if subject == "piece" else _fields(db, org), subject)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
 
 def _save(row, data, user, db):
-    _check_layout(data.spec, db, row.org_id)
+    _check_layout(data.spec, db, row.org_id, row.subject)
     is_new = row.id is None
     values = {"name": data.name, "spec": data.spec.model_dump()}
     try:
@@ -93,7 +93,7 @@ def _owned_row(db, row):
 @router.get("/designs")
 def designs(user: Reader, db: Database, org_id: int | None = None):
     org = _get_org_filter(user, org_id)
-    rows = _visible(db, LabelDesign, user, org).order_by(LabelDesign.name, LabelDesign.id)
+    rows = _visible(db, LabelDesign, user, org).filter(LabelDesign.subject == "spool").order_by(LabelDesign.name, LabelDesign.id)
     catalogue = [*(_design(db, user, key, org) for key in BUILTIN), *(_describe(row, user) for row in rows)]
     can_edit = _is_platform_superadmin(user) or user.get("role") in action_roles(db, "spools.edit")
     for design in catalogue:
@@ -121,7 +121,7 @@ def create_design(data: NewDesign, user: Editor, db: Database):
             text("SELECT 1 FROM groups WHERE id = :id AND is_org IS TRUE"), {"id": data.org_id}
         ):
             raise HTTPException(422, "Choose an existing organisation.")
-    return _save(LabelDesign(org_id=data.org_id), data, user, db)
+    return _save(LabelDesign(org_id=data.org_id, subject="spool"), data, user, db)
 
 
 @router.put("/designs/{design_id}")
@@ -132,6 +132,10 @@ def update_design(design_id: str, data: DesignInput, user: Editor, db: Database)
 @router.delete("/designs/{design_id}", status_code=204)
 def delete_design(design_id: str, user: Editor, db: Database):
     row = _design(db, user, design_id, _get_org_filter(user), write=True)
+    _delete(db, row)
+
+
+def _delete(db, row):
     if not _owned_row(db, row).delete(synchronize_session=False):
         raise HTTPException(404, "Label design not found.")
     log_audit(db, "label_design.deleted", "label_design", row.id)

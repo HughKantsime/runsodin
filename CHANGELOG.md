@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Serial labels: design a label for printed pieces and print one per serial from a completed print, with a QR code that opens the piece's record (Enterprise).
 - Automation hooks: subscribe a web address to farm events from Settings or the API. Deliveries carry the printer and job, are signed, retried and logged (Pro, Education, Enterprise).
 - Serial numbers: define a numbering sequence and every piece of a completed print gets its own serial, such as `WID-202612-0042`, kept on the print's traceability record (Enterprise). Deleting an undelivered job removes its serials and the sequence continues from the next number. Delivered records keep their serials and still prevent deletion of the job or its organization.
 - Spools has a Demand view: filament needed by queued prints and open orders against stock, by material and color, with what will run short first.

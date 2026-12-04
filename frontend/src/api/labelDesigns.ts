@@ -27,15 +27,21 @@ export interface Design {
 export interface Designs {
   designs: Design[]; fields: string[]; shared_fields: string[]; can_share: boolean; org_id: number | null
 }
+function designCrud(subject: 'spool' | 'piece') {
+  const base = subject === 'piece' ? '/serials/labels/designs' : '/spools/labels/designs'
+  return {
+    list: (orgId: number | null) => fetchAPI<Designs>(base + (orgId == null ? '' : '?org_id=' + orgId)),
+    create: (name: string, spec: Layout, orgId: number | null) => fetchAPI<Design>(base, {
+      method: 'POST', body: JSON.stringify({ name, spec, org_id: orgId }),
+    }),
+    update: (id: string, name: string, spec: Layout) => fetchAPI<Design>(`${base}/${id}`, {
+      method: 'PUT', body: JSON.stringify({ name, spec }),
+    }),
+    remove: (id: string) => fetchAPI<void>(`${base}/${id}`, { method: 'DELETE' }),
+  }
+}
 export const labelDesigns = {
-  list: (orgId: number | null) => fetchAPI<Designs>('/spools/labels/designs' + (orgId == null ? '' : '?org_id=' + orgId)),
-  create: (name: string, spec: Layout, orgId: number | null) => fetchAPI<Design>('/spools/labels/designs', {
-    method: 'POST', body: JSON.stringify({ name, spec, org_id: orgId }),
-  }),
-  update: (id: string, name: string, spec: Layout) => fetchAPI<Design>(`/spools/labels/designs/${id}`, {
-    method: 'PUT', body: JSON.stringify({ name, spec }),
-  }),
-  remove: (id: string) => fetchAPI<void>(`/spools/labels/designs/${id}`, { method: 'DELETE' }),
+  ...designCrud('spool'),
   preview: (spec: Layout, spool: number, scope: { orgId: number | null; shared: boolean }, signal: AbortSignal) =>
     fetchAPI<Blob>(`/spools/labels/preview?spool_id=${spool}${scope.shared ? '&shared=true' : ''}${scope.orgId == null ? '' : '&org_id=' + scope.orgId}`, {
       method: 'POST', body: JSON.stringify(spec), signal, quiet: true,
@@ -51,4 +57,29 @@ export function renderUrl(...args: Parameters<typeof renderPath>) {
 
 export function renderLabelPage(design: string, ids: number[], page: number, orgId: number | null) {
   return fetchAPI<Blob>(renderPath(design, ids, 'png', page, orgId), { quiet: true }, 'blob')
+}
+
+export const pieceLabelDesigns = {
+  ...designCrud('piece'),
+  preview: (spec: Layout, serial: string, orgId: number | null, signal: AbortSignal) => {
+    const query = new URLSearchParams()
+    if (serial) query.set('serial', serial)
+    if (orgId !== null) query.set('org_id', String(orgId))
+    return fetchAPI<Blob>('/serials/labels/preview?' + query, {
+      method: 'POST', body: JSON.stringify(spec), signal, quiet: true,
+    }, 'blob')
+  },
+}
+
+export interface SerialGroup { job_id: number; attempt: number; serials: string[] }
+
+export function serialRenderPath(id: string, group: SerialGroup, format: 'pdf' | 'png', page?: number) {
+  const query = new URLSearchParams({ design_id: id, job_id: String(group.job_id), attempt: String(group.attempt),
+    serials: group.serials.join(','), format })
+  if (page) query.set('page', String(page))
+  return '/serials/labels/render?' + query
+}
+
+export function renderSerialPage(id: string, group: SerialGroup, page: number) {
+  return fetchAPI<Blob>(serialRenderPath(id, group, 'png', page), { quiet: true }, 'blob')
 }

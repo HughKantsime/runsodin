@@ -19,6 +19,7 @@ import { useState, useEffect } from "react"
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { useCloseOnNavigate } from './hooks/useCloseOnNavigate'
 import Toast from './components/ui/Toast'
+import SerialLookup from './pages/jobs/SerialLookup'
 import FoundryPage from './components/foundry/Page'
 import ProGate from './components/shared/ProGate'
 import AlertBell from './components/notifications/AlertBell'
@@ -165,6 +166,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<FoundryPage name="/"><MfaSignInNotice /><RoleGate page="dashboard"><Dashboard /></RoleGate></FoundryPage>} />
             <Route path="/timeline" element={<FoundryPage name="/timeline"><RoleGate page="timeline"><Timeline /></RoleGate></FoundryPage>} />
+            <Route path="/serials/:serial" element={<FoundryPage name="/serials/:serial"><SerialLookup /></FoundryPage>} />
             <Route path="/jobs" element={<FoundryPage name="/jobs"><RoleGate page="jobs"><Jobs /></RoleGate></FoundryPage>} />
             <Route path="/printers" element={<FoundryPage name="/printers"><RoleGate page="printers"><Printers /></RoleGate></FoundryPage>} />
             <Route path="/printers/:id" element={<FoundryPage name="/printers/:id"><RoleGate page="printers"><PrinterDetail /></RoleGate></FoundryPage>} />

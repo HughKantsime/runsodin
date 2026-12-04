@@ -10,7 +10,9 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient, useInfiniteQuery } from '@tanstack/react-query'
 import { Plus, Filter, ShoppingCart, Layers, Zap, RefreshCw, Clock, Briefcase } from 'lucide-react'
 import { jobs, models, printers as printersApi, scheduler, getApprovalSetting, presets, bulkOps, pricingConfig } from '../../api'
-import { canDo } from '../../permissions'
+import LabelDesigner from '../inventory/LabelDesigner'
+import { useLicense } from '../../LicenseContext'
+import { canDo, getCurrentUser } from '../../permissions'
 import { useOrg } from '../../contexts/OrgContext'
 import FailureReasonModal from '../../components/jobs/FailureReasonModal'
 import { updateJobFailure } from '../../api'
@@ -42,6 +44,22 @@ const jobTypeTabs = [
 const BULK_BATCH = 100 // POST /jobs/bulk-update refuses more
 
 export default function Jobs() {
+  const [params] = useSearchParams()
+  if (params.get('view') === 'serial-label-designer') return <SerialDesigner org={Number(params.get('org_id')) || null} />
+  return <JobQueue />
+}
+
+function SerialDesigner({ org }: { org: number | null }) {
+  const compact = useMediaQuery('(max-width: 639px)')
+  const licensed = useLicense().hasFeature('traceability')
+  const user = getCurrentUser()
+  if (!licensed || user?.role !== 'admin' || !canDo('jobs.inspection_policy')) return <p role="alert">You need permission to manage serial labels.</p>
+  if (compact) return <p>Open the serial label designer on a larger screen.</p>
+  const audience = JSON.stringify([user.id, user.group_id, user.role])
+  return <LabelDesigner key={audience + org} subject="piece" audience={audience} orgId={user.group_id ?? org} />
+}
+
+function JobQueue() {
   const foundry = useFoundry()
   const compact = useMediaQuery('(max-width: 639px)')
   const org = useOrg()

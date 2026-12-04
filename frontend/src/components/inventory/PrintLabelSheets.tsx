@@ -2,11 +2,19 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { canDo } from '../../permissions'
 import { Link } from 'react-router-dom'
-import { labelDesigns, renderLabelPage, renderUrl } from '../../api/labelDesigns'
+import { labelDesigns, pieceLabelDesigns, renderLabelPage, renderSerialPage, renderUrl, serialRenderPath, type SerialGroup } from '../../api/labelDesigns'
 
-export default function PrintLabelSheets({ ids, audience, orgId = null }: { ids: number[]; audience: string; orgId?: number | null }) {
-  const { data, error } = useQuery({ queryKey: ['label-designs', audience, orgId], queryFn: () => labelDesigns.list(orgId) })
-  const [id, setId] = useState('')
+type Props = { audience: string; orgId?: number | null } & (
+  { subject?: 'spool'; ids: number[] } | { subject: 'piece'; groups: SerialGroup[] }
+)
+
+export default function PrintLabelSheets(props: Props) {
+  const { audience, orgId = null } = props
+  const piece = props.subject === 'piece'
+  const { data, error } = useQuery({ queryKey: [piece ? 'piece-label-designs' : 'label-designs', audience, orgId],
+    queryFn: () => (piece ? pieceLabelDesigns : labelDesigns).list(orgId) })
+  const [id, setId] = useState(piece ? 'serial' : '')
+  const [format, setFormat] = useState<'pdf' | 'png'>('pdf')
   const [printing, setPrinting] = useState(false)
   const [problem, setProblem] = useState('')
   const frame = useRef<HTMLIFrameElement | null>(null)
@@ -25,10 +33,10 @@ export default function PrintLabelSheets({ ids, audience, orgId = null }: { ids:
   const size = sheet?.paper === 'a4' ? [210, 297] : sheet || !design ? [215.9, 279.4] : [design.spec.page.width, design.spec.page.height]
   const legacy = (items: number[]) => `/api/spools/labels/batch?spool_ids=${items.join(',')}&size=small`
 
-  async function print(items: number[]) {
+  async function print(items: number[], group?: SerialGroup) {
     clearFrame()
     const iframe = document.createElement('iframe')
-    iframe.title = 'Printable spool labels'
+    iframe.title = piece ? 'Printable serial labels' : 'Printable spool labels'
     iframe.style.cssText = 'position:fixed;left:-10000px;top:0;width:1px;height:1px;border:0'
     document.body.appendChild(iframe)
     frame.current = iframe
@@ -38,11 +46,11 @@ export default function PrintLabelSheets({ ids, audience, orgId = null }: { ids:
       const style = doc.createElement('style')
       style.textContent = `@page {size:${size[0]}mm ${size[1]}mm;margin:0}html,body{margin:0} img{display:block;width:${size[0]}mm;height:${size[1]}mm}img+img{break-before:page}`
       doc.head.appendChild(style)
-      for (let n = 1; n <= Math.ceil(items.length / capacity); n++) {
+      for (let n = 1; n <= Math.ceil((group?.serials.length ?? items.length) / capacity); n++) {
         const image = doc.createElement('img')
-        image.alt = 'Spool labels, page ' + n
+        image.alt = (piece ? 'Serial labels, page ' : 'Spool labels, page ') + n
         if (design) {
-          const blob = await renderLabelPage(design.id, items, n, orgId)
+          const blob = group ? await renderSerialPage(design.id, group, n) : await renderLabelPage(design.id, items, n, orgId)
           if (!iframe.isConnected) return
           const url = URL.createObjectURL(blob)
           pageUrls.current.push(url)
@@ -61,22 +69,48 @@ export default function PrintLabelSheets({ ids, audience, orgId = null }: { ids:
     } finally { setPrinting(false) }
   }
 
+  const batches: { ids: number[]; group?: SerialGroup; count: number }[] = []
+  if (props.subject === 'piece') {
+    const limit = Math.min(200, design?.max_labels_per_request ?? 200)
+    const chunk = Math.max(1, Math.floor(limit / capacity) * capacity || limit)
+    for (const group of props.groups) {
+      for (let i = 0; i < group.serials.length; i += chunk) {
+        const serials = group.serials.slice(i, i + chunk)
+        batches.push({ ids: [], group: { ...group, serials }, count: serials.length })
+      }
+    }
+  } else {
+    for (let i = 0; i < props.ids.length; i += batch) {
+      const ids = props.ids.slice(i, i + batch)
+      batches.push({ ids, count: ids.length })
+    }
+  }
+
   return <div className="space-y-3">
     <label>Label design<select className="block w-full border rounded p-2 bg-[var(--brand-surface)]" value={id}
       disabled={printing} onChange={e => { setId(e.target.value); setProblem('') }}>
-      <option value="">Small labels on Letter paper</option>
+      {!piece && <option value="">Small labels on Letter paper</option>}
       {data?.designs.map(row => <option key={row.id} value={row.id}>{row.name}{row.builtin ? ' (built-in)' : ''}</option>)}
     </select></label>
-    {canDo('spools.edit') && <Link className="underline" to="/spools?view=label-designer">Label designer</Link>}
-    <p className="text-sm">Print at 100% scale. All {ids.length} selected spools are included.</p>
-    {Array.from({ length: Math.ceil(ids.length / batch) }, (_, i) => {
-      const items = ids.slice(i * batch, (i + 1) * batch)
+    {!piece && canDo('spools.edit') && <Link className="underline" to="/spools?view=label-designer">Label designer</Link>}
+    {piece && <label>File format<select value={format} onChange={e => setFormat(e.target.value as 'pdf' | 'png')}>
+      <option value="pdf">PDF</option><option value="png">PNG</option>
+    </select></label>}
+    <p className="text-sm">Print at 100% scale. All {batches.reduce((sum, b) => sum + b.count, 0)} selected {piece ? 'pieces' : 'spools'} are included.</p>
+    {batches.map(({ ids, group, count }, i) => {
+      if (group && !design) return null
+      const href = group ? '/api' + serialRenderPath(id, group, format)
+        : design ? renderUrl(design.id, ids, 'pdf', undefined, orgId) : legacy(ids)
       return <div key={i} className="flex flex-wrap gap-3 items-center">
-        {design?.max_labels_per_request && items.length > design.max_labels_per_request
+        {group && <details><summary>Preview labels for job {group.job_id}, attempt {group.attempt}</summary>
+          <img loading="lazy" className="max-w-full max-h-72" alt="First sheet of serial labels"
+            src={'/api' + serialRenderPath(id, group, 'png', 1)} />
+        </details>}
+        {design?.max_labels_per_request && count > design.max_labels_per_request
           ? <p role="alert">Print fewer labels at a time: this design allows {design.max_labels_per_request} per request.</p>
-          : <a href={design ? renderUrl(design.id, items, 'pdf', undefined, orgId) : legacy(items)} target="_blank" rel="noopener noreferrer"
-          className="underline">Open label sheet {i + 1} ({items.length} labels)</a>}
-        <button className="border rounded px-3 py-1" disabled={printing} onClick={() => print(items)}>Print {i + 1}</button>
+          : <a href={href} target="_blank" rel="noopener noreferrer"
+          className="underline">Open label sheet {i + 1} ({count} labels)</a>}
+        <button className="border rounded px-3 py-1" disabled={printing} onClick={() => print(ids, group)}>Print {i + 1}</button>
       </div>
     })}
     {(error || problem) && <p role="alert">{problem || error?.message}</p>}

@@ -30,6 +30,11 @@
     "finalPath": "/timeline"
   },
   {
+    "route": "/serials/:serial",
+    "url": "/serials/W-0042",
+    "finalPath": "/serials/W-0042"
+  },
+  {
     "route": "/jobs",
     "url": "/jobs",
     "finalPath": "/jobs"

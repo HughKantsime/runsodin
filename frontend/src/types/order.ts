@@ -72,6 +72,7 @@ export interface ProductUpdate {
 // ---- Order ----
 
 export interface OrderItem {
+  serial_groups?: import('../api/labelDesigns').SerialGroup[];
   serials?: string[] | null;
   id: number;
   order_id: number;

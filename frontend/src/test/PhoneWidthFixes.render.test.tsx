@@ -1,5 +1,7 @@
 import AutomationHooks from '../components/admin/AutomationHooks'
 import SerialNumberSettings from '../components/jobs/SerialNumberSettings'
+import SerialLookup from '../pages/jobs/SerialLookup'
+import { Routes, Route } from 'react-router-dom'
 import PieceSerials from '../components/jobs/PieceSerials'
 import { serialSequences } from '../api/serialSequences'
 import { OrderDetailModal } from '../components/orders/OrderModals'
@@ -90,10 +92,27 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     } finally { await page.close() }
   })
 
+  it('fits the piece record and its long print name at 390 px', async () => {
+    const serial = 'LONG-PREFIX-20261204-000000000099'
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+    vi.spyOn(serialSequences, 'lookup').mockResolvedValue({ serial, job_id: 2, job_name: 'Bracket'.repeat(30),
+      attempt: 0, piece_index: 4, piece_count: 8 })
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/serials/' + serial]}>
+      <Routes><Route path="/serials/:serial" element={<SerialLookup />} /></Routes>
+    </MemoryRouter></QueryClientProvider>)
+    await screen.findByText('4 of 8')
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${document.body.innerHTML}`)
+      expect(await page.getByRole('heading', { name: serial }).isVisible()).toBe(true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    } finally { await page.close() }
+  })
+
   it('shows serial numbers and hides sequence setup at 390 px', async () => {
     vi.spyOn(serialSequences, 'list').mockResolvedValue([{ id: 7, org_id: null, name: 'Widgets', scope_kind: 'all',
       scope_id: null, prefix: 'W-', date_part: '', reset: 'never', next_value: 1, pad: 2, active: true }])
-    mount(<><SerialNumberSettings /><PieceSerials values={['W-01', 'W-02']} /></>)
+    mount(<><SerialNumberSettings /><PieceSerials values={['W-01', 'W-02']} groups={[{ job_id: 1, attempt: 0, serials: ['W-01', 'W-02'] }]} /></>)
     fireEvent.click(screen.getByText('Serial numbers', { selector: 'summary' }))
     await screen.findByText('Widgets · All prints · Active')
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
@@ -101,6 +120,8 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${document.body.innerHTML}`)
       expect(await page.getByText('W-01', { exact: true }).isVisible()).toBe(true)
       expect(await page.getByText('Widgets · All prints · Active').isVisible()).toBe(true)
+      expect(await page.getByRole('button', { name: 'Print labels' }).isVisible()).toBe(true)
+      expect(await page.getByText('Serial label designs').isVisible()).toBe(false)
       for (const label of ['Add sequence', 'Edit', 'Deactivate']) {
         expect(await page.getByText(label, { exact: true }).isVisible()).toBe(false)
       }
