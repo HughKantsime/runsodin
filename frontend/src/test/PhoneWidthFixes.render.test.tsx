@@ -1,5 +1,7 @@
 import AutomationHooks from '../components/admin/AutomationHooks'
 import SerialNumberSettings from '../components/jobs/SerialNumberSettings'
+import PackByScan from '../components/orders/PackByScan'
+import type { OrderItem } from '../types/order'
 import SerialLookup from '../pages/jobs/SerialLookup'
 import { Routes, Route } from 'react-router-dom'
 import PieceSerials from '../components/jobs/PieceSerials'
@@ -101,10 +103,31 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       <Routes><Route path="/serials/:serial" element={<SerialLookup />} /></Routes>
     </MemoryRouter></QueryClientProvider>)
     await screen.findByText('4 of 8')
+    fireEvent.click(screen.getByRole('button', { name: 'Pack for an order' }))
+    await screen.findByLabelText('Order tag or order number')
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
     try {
       await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${document.body.innerHTML}`)
       expect(await page.getByRole('heading', { name: serial }).isVisible()).toBe(true)
+      expect(await page.getByLabel('Order tag or order number').isVisible()).toBe(true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    } finally { await page.close() }
+  })
+
+  it('fits the packing dialog, long serials and manual entry at 390 px', async () => {
+    const item = { id: 2, product_name: 'Gear'.repeat(50), quantity: 2, packed_count: 1,
+      packed_serials: ['G'.repeat(64)] } as OrderItem
+    mount(<PackByScan order={{ id: 1, order_number: '42', items: [item] }} onClose={() => {}} />)
+    await screen.findByLabelText('Piece serial')
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${document.body.innerHTML}`)
+      for (const label of ['Undo', 'Pack piece']) {
+        const box = await page.getByRole('button', { name: label }).boundingBox()
+        expect(box).toBeTruthy()
+        expect(box!.x + box!.width).toBeLessThanOrEqual(390)
+      }
+      expect(await page.getByRole('dialog').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
     } finally { await page.close() }
   })

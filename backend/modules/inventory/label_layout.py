@@ -129,7 +129,7 @@ def field_names(spool_defs, filament_defs):
 
 
 def builtin_layout(design_id):
-    width, height = (76.2, 25.4) if design_id == "serial" else BUILTIN[design_id]
+    width, height = (76.2, 25.4) if design_id in ("serial", "order") else BUILTIN[design_id]
     qr = min(width * 0.46, height - 2)
     x = qr + 2
     text_width = width - x - 1
@@ -138,6 +138,11 @@ def builtin_layout(design_id):
         return TextBox(type="text", x=x + inset, y=y, width=text_width - inset, height=box_height,
                        template=template, font_size=font_size, bold=bold)
 
+    if design_id == "order":
+        return Layout(page=Page(width=width, height=height), elements=[
+            QRBox(type="qr", x=1, y=1, width=qr, height=qr, payload="code"),
+            caption(2, "Order {order.number}", bold=True, box_height=height - 3),
+        ])
     if design_id == "serial":
         return Layout(page=Page(width=width, height=height), elements=[
             QRBox(type="qr", x=1, y=1, width=qr, height=qr, payload="code"),

@@ -38,7 +38,7 @@ def test_live_current_trigger_union_uses_table_name_keys_and_native_power_shape(
 def test_live_executable_counts():
     # Update together with the migration that adds a PostgreSQL function or trigger.
     functions, triggers = canonical_functions(), canonical_triggers()
-    assert (len(functions), len(triggers)) == (39, 60)
+    assert (len(functions), len(triggers)) == (41, 62)
     assert "power_target_operation_guard" in functions and "spool_purchase_evidence_guard" in functions
     assert all(value[6] == "" for value in functions.values())
 
@@ -140,6 +140,7 @@ POST027_RAW_TABLES = {
     "python:081-serial-sequences": {},  # Both tables are ORM-managed.
     "python:082-automation-hooks": {},  # Both tables are ORM-managed.
     "python:083-label-subject": {},  # Column on an ORM-managed table.
+    "python:084-serial-packing": {},  # Columns on an ORM-managed table.
     "python:080-first-layer-done-alert": {},  # Enum label only.
     "python:070-printer-delete-history": {},  # Columns on existing raw tables.
     "python:069-alert-send-claims": {},  # The claims table belongs to the shared ORM inventory.
@@ -215,6 +216,9 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
     global_recovery=importlib.import_module('core.schema.migrations.056_dispatch_recovery_global')
     added_functions = {**retained.pg_functions(), **recovery.pg_functions(), **global_recovery.pg_functions()}
     added_triggers = {**retained.pg_triggers(), **recovery.pg_triggers(), **global_recovery.pg_triggers()}
+    packing=importlib.import_module('core.schema.migrations.084_serial_packing')
+    added_functions.update(packing.pg_functions())
+    added_triggers.update(packing.pg_triggers())
     functions=canonical_functions();triggers=canonical_triggers()
     measured=importlib.import_module('core.schema.migrations.039_measured_filament')
     added_functions.update(measured.pg_functions())

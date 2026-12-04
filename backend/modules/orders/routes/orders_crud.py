@@ -2,12 +2,13 @@
 
 from core.rbac import should_filter_org, require_action
 
-from fastapi import APIRouter, Depends, HTTPException, status, Response, Request
+from fastapi import APIRouter, Depends, HTTPException, status, Response, Request, Query
 from fastapi.responses import Response as FastAPIResponse
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import update, text
 import math
-from typing import List, Optional
+from typing import List, Literal, Optional
+from license_manager import feature_gate
 from datetime import datetime, timezone
 import logging
 
@@ -250,6 +251,30 @@ def create_order(data: OrderCreate, current_user: dict = Depends(require_action(
     return _enrich_order_response(order, db)
 
 
+def _packing_order(db, user, match):
+    query = db.query(Order.id, Order.order_number).filter(match)
+    org = get_org_scope(user)
+    if should_filter_org(user, org):
+        query = query.filter((Order.org_id == org) | Order.org_id.is_(None))
+    matches = query.limit(2).all()
+    if not matches:
+        raise HTTPException(404, "Order not found.")
+    if len(matches) > 1:
+        raise HTTPException(409, "More than one order has that number. Scan the order tag.")
+    return matches[0]
+
+
+@router.get("/packing-reference", dependencies=[Depends(feature_gate("traceability"))])
+def packing_reference(response: Response, order_id: int | None = Query(None, gt=0, lt=2**63),
+                      order_number: str | None = Query(None, min_length=1, max_length=100),
+                      current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):
+    if (order_id is None) == (order_number is None):
+        raise HTTPException(422, "Scan one order tag or enter an order number.")
+    order = _packing_order(db, current_user, Order.id == order_id if order_id is not None else Order.order_number == order_number)
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"id": order.id, "order_number": order.order_number or str(order.id)}
+
+
 @router.get("/{order_id}", response_model=OrderResponse)
 def get_order(order_id: int, current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):
     """Get an order with items and P&L calculation."""
@@ -262,11 +287,27 @@ def get_order(order_id: int, current_user: dict = Depends(require_role("viewer")
     from modules.jobs.services import order_line_piece_groups
     result = _enrich_order_response(order, db)
     by_line = order_line_piece_groups(db, order_id, current_user)
+    packed = order_line_piece_groups(db, order_id, current_user, packed=True)
+    if packed is not None:
+        result.packing_org_id = order.org_id or 0
     for item in result.items:
+        if packed is not None:
+            item.packed_serials = [s for group in packed.get(item.id, []) for s in group["serials"]]
+            item.packed_count = len(item.packed_serials)
         if groups := by_line.get(item.id):
             item.serial_groups = [OrderLineSerialGroup(**group) for group in groups]
             item.serials = [serial for group in groups for serial in group["serials"]]
     return result
+
+
+@router.get("/{order_id}/tag", dependencies=[Depends(feature_gate("traceability"))])
+def order_tag(order_id: int, format: Literal["png", "pdf"] = "png",
+              current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):
+    from modules.inventory.services import render_order_tag
+    order = _packing_order(db, current_user, Order.id == order_id)
+    raw = render_order_tag(order.id, order.order_number or str(order.id), format)
+    return Response(raw, media_type="image/png" if format == "png" else "application/pdf",
+                    headers={"Cache-Control": "private, no-store", "Content-Disposition": f'inline; filename="order-tag.{format}"'})
 
 
 @router.patch("/{order_id}", response_model=OrderResponse)
@@ -360,6 +401,10 @@ def update_order_item(order_id: int, item_id: int, data: OrderItemUpdate, curren
     guard_structure(db,order_id)
     if "quantity" in data.model_fields_set:
         _fulfillment().assert_order_structure_edit_allowed(db,order_id)
+        packed = db.execute(text("SELECT count(*) FROM piece_serials WHERE packed_order_id=:oid AND packed_order_item_id=:iid"),
+                            {"oid": order_id, "iid": item_id}).scalar_one()
+        if packed > (data.quantity or 0):
+            raise HTTPException(409, "Unpack pieces before reducing the order quantity.")
 
     item = db.query(OrderItem).filter(
         OrderItem.id == item_id,

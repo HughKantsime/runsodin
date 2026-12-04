@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import PiecePacking from '../../components/jobs/PiecePacking'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
 import { serialSequences } from '../../api/serialSequences'
 import { useLicense } from '../../LicenseContext'
@@ -11,7 +12,9 @@ export default function SerialLookup() {
   const allowed = useLicense().hasFeature('traceability') && canDo('jobs.traceability')
   const [org, setOrg] = useState<number>()
   const [owner, setOwner] = useState('')
-  const query = useQuery({ queryKey: ['serial-record', user?.id, user?.group_id, user?.role, serial, org],
+  const client = useQueryClient()
+  const queryKey = ['serial-record', user?.id, user?.group_id, user?.role, serial, org]
+  const query = useQuery({ queryKey,
     queryFn: () => serialSequences.lookup(serial, org), enabled: allowed, retry: false })
   if (!allowed) return <p role="alert">You need traceability access to view this piece.</p>
   const record = query.isError ? undefined : query.data
@@ -32,5 +35,7 @@ export default function SerialLookup() {
       {record.model_id && <div><dt>Model</dt><dd><Link className="underline" to={'/models?model=' + record.model_id}>{record.model_name || record.model_id}</Link></dd></div>}
       {record.order_id && <div><dt>Order</dt><dd><Link className="underline" to={'/orders?order=' + record.order_id}>{record.order_number || record.order_id}</Link></dd></div>}
     </dl>}
+    {record && <PiecePacking key={JSON.stringify(queryKey)} record={record} org={org} canPack={canDo('orders.ship')}
+      onChange={piece => client.setQueryData(queryKey, piece)} />}
   </section>
 }

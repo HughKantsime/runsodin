@@ -92,7 +92,7 @@ def test_mapped_routes_exist_and_declare_require_action(table, key):
     for method, path in ACTION_ROUTES[key]:
         assert (method, path) in table, (key, method, path)
         actions = [value for attr, value in table[(method, path)] if attr == "__odin_rbac_action__"]
-        assert actions and actions[0] == [key, ACTION_FALLBACKS.get((method, path))], (key, method, path, table[(method, path)])
+        assert [key, ACTION_FALLBACKS.get((method, path))] in actions, (key, method, path, table[(method, path)])
         # the /api/v1 alias is the same handler and is enforced the same way
         alias = (method, "/api/v1" + path[len("/api"):])
         if alias in table:
@@ -106,13 +106,13 @@ def test_page_routes_declare_require_page(table, page):
 
 
 def test_no_route_declares_a_key_it_is_not_mapped_to(table):
-    mapped = {(m, p): key for key, rs in ACTION_ROUTES.items() for m, p in rs}
+    mapped = {(m, p, key) for key, routes in ACTION_ROUTES.items() for m, p in routes}
     for (method, path), marks in table.items():
         if not path.startswith("/api/") or path.startswith("/api/v1/"):
             continue
         for attr, value in marks:
             if attr == "__odin_rbac_action__":
-                assert mapped.get((method, path)) == value[0], (method, path, value)
+                assert (method, path, value[0]) in mapped, (method, path, value)
 
 
 def test_every_write_route_has_a_key_or_a_documented_exemption(table):

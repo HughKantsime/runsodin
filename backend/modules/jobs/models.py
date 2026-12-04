@@ -24,7 +24,7 @@ from core.base import DEFAULT_JOB_PRIORITY, Base, JobStatus, FilamentType, _ENUM
 from importlib import import_module
 
 
-_serial_tables = import_module("core.schema.migrations.081_serial_sequences").tables(Base.metadata)
+_serial_tables = import_module("core.schema.migrations.084_serial_packing").tables(Base.metadata)
 
 
 class SerialSequence(Base):

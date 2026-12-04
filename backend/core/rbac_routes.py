@@ -39,7 +39,7 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
     "education.classes_submit": [('POST', '/api/education/classes/assignments/{assignment_id}/submissions')],
     "education.classes_assess": [('PUT', '/api/education/classes/assignments/{assignment_id}/submissions/{submission_id}')],
 
-    "jobs.traceability": [("GET", "/api/serials/labels/designs"), ("GET", "/api/serials/labels/render"), ("GET", "/api/jobs/{job_id}/serials"), ("GET", "/api/serials/{serial}"), ("GET", "/api/jobs/{job_id}/traceability"), ("GET", "/api/jobs/{job_id}/certificate"), ("GET", "/api/jobs/{job_id}/certificate.sig"), ("GET", "/api/jobs/traceability/export")],
+    "jobs.traceability": [("POST", "/api/serials/{serial}/pack"), ("DELETE", "/api/serials/{serial}/pack"), ("GET", "/api/serials/labels/designs"), ("GET", "/api/serials/labels/render"), ("GET", "/api/jobs/{job_id}/serials"), ("GET", "/api/serials/{serial}"), ("GET", "/api/jobs/{job_id}/traceability"), ("GET", "/api/jobs/{job_id}/certificate"), ("GET", "/api/jobs/{job_id}/certificate.sig"), ("GET", "/api/jobs/traceability/export")],
     "jobs.inspect": [("PUT", "/api/jobs/{job_id}/inspection")],
     "jobs.deliver": [("POST", "/api/jobs/{job_id}/deliver")],
     "jobs.inspection_policy": [("POST", "/api/serials/labels/designs"), ("PUT", "/api/serials/labels/designs/{design_id}"), ("DELETE", "/api/serials/labels/designs/{design_id}"), ("POST", "/api/serials/labels/preview"), ("GET", "/api/serial-sequences"), ("POST", "/api/serial-sequences"), ("PUT", "/api/serial-sequences/{sequence_id}"), ("POST", "/api/serial-sequences/preview"), ("GET", "/api/jobs/traceability/policies"), ("PUT", "/api/jobs/traceability/policies")],
@@ -300,6 +300,7 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
         ("DELETE", "/api/orders/{order_id}/items/{item_id}"),
     ],
     "orders.ship": [
+        ("POST", "/api/serials/{serial}/pack"), ("DELETE", "/api/serials/{serial}/pack"),
         ("POST", "/api/orders/{order_id}/show-fulfillment/dispatch"),
         ("PATCH", "/api/orders/{order_id}/ship"),
         ("POST", "/api/orders/{order_id}/items/{item_id}/confirm-production"),
@@ -336,6 +337,8 @@ ACTION_FALLBACKS: dict[tuple[str, str], str] = {
 
 # Fixed-role reads with side effects, deliberately not delegable via the matrix.
 ROLE_ROUTES: dict[tuple[str, str], str] = {
+    ("GET", "/api/orders/packing-reference"): "viewer",
+    ("GET", "/api/orders/{order_id}/tag"): "viewer",
     ("GET", "/api/orders/{order_id}/owed"): "viewer",
     ("GET", "/api/spools/labels/designs"): "viewer",
     ("GET", "/api/spools/labels/render"): "viewer",

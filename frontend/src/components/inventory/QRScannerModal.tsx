@@ -2,9 +2,9 @@ import { CustomFieldsDisplay, useCustomFieldDefinitions } from './CustomFieldsIn
 import { materialLabel, spoolSlotNumbers } from '../../utils/shared'
 import { useFoundry } from '../../hooks/themePreferences'
 import SlotTile from '../foundry/SlotTile'
-import jsQR from 'jsqr';
-import { useState, useEffect, useRef } from 'react';
-import { QrCode, Camera, X, Check, Package, Printer } from 'lucide-react';
+import CodeScanner from '../ui/CodeScanner'
+import { useState, useEffect } from 'react';
+import { Check } from 'lucide-react';
 import { spools, printers } from '../../api';
 import type { SpoolLookup } from '../../types/inventory';
 import { getColorName } from '../../utils/colorNames';
@@ -30,12 +30,7 @@ function ScannedCustomFields({ spool }: { spool: SpoolLookup }) {
 }
 
 export default function QRScannerModal({ isOpen, onClose, onAssigned, preselectedPrinter = null, preselectedSlot = null }: { isOpen: boolean; onClose: () => void; onAssigned?: (result: any) => void; preselectedPrinter?: number | null; preselectedSlot?: number | null }) {
-  const videoRef = useRef(null);
-  const canvasRef = useRef(null);
-  const streamRef = useRef(null);
-
   const foundry = useFoundry()
-  const [scanning, setScanning] = useState(false);
   const [scannedCode, setScannedCode] = useState(null);
   const [spoolData, setSpoolData] = useState<SpoolLookup | null>(null);
   const [printerList, setPrinterList] = useState([]);
@@ -43,34 +38,12 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
   const [selectedSlot, setSelectedSlot] = useState(preselectedSlot);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
-  const [manualCode, setManualCode] = useState('');
-  const [useManual, setUseManual] = useState(false);
-
   // Load printers on mount
   useEffect(() => {
     if (isOpen) {
       loadPrinters();
     }
   }, [isOpen]);
-
-  // Start camera when modal opens
-  useEffect(() => {
-    if (isOpen && !useManual) {
-      startCamera();
-    }
-    return () => stopCamera();
-  }, [isOpen, useManual]);
-
-  // Scan loop
-  useEffect(() => {
-    if (!scanning || !videoRef.current || !canvasRef.current) return;
-
-    const interval = setInterval(() => {
-      scanFrame();
-    }, 200); // Scan 5 times per second
-
-    return () => clearInterval(interval);
-  }, [scanning]);
 
   const loadPrinters = async () => {
     try {
@@ -81,65 +54,12 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
     }
   };
 
-  const startCamera = async () => {
-    try {
-      setError(null);
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' } // Prefer back camera on mobile
-      });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.play();
-        setScanning(true);
-      }
-    } catch (err: any) {
-      console.error('Camera error:', err);
-      setError('Could not access camera. Use manual entry instead.');
-      setUseManual(true);
-    }
-  };
-
-  const stopCamera = () => {
-    setScanning(false);
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach(track => track.stop());
-      streamRef.current = null;
-    }
-  };
-
-  const scanFrame = async () => {
-    if (!videoRef.current || !canvasRef.current) return;
-
-    const video = videoRef.current;
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext('2d');
-
-    // Match canvas to video dimensions
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    ctx.drawImage(video, 0, 0);
-
-    // Get image data for QR scanning
-    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-
-    // Use jsQR library if available, otherwise we'll need to add it
-    {
-      const code = jsQR(imageData.data, imageData.width, imageData.height);
-      if (code && code.data) {
-        handleScannedCode(code.data);
-      }
-    }
-  };
-
   const handleScannedCode = async (code) => {
     // Check if it looks like our spool code format
     if (!code.startsWith('SPL-')) {
       return; // Not a spool QR code
     }
 
-    setScanning(false);
-    stopCamera();
     setScannedCode(code);
 
     // Look up spool details
@@ -149,13 +69,6 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
     } catch (err: any) {
       setError(`Spool not found: ${code}`);
       setSpoolData(null);
-    }
-  };
-
-  const handleManualSubmit = () => {
-    const code = manualCode.trim().toUpperCase();
-    if (code) {
-      handleScannedCode(code.startsWith('SPL-') ? code : `SPL-${code}`);
     }
   };
 
@@ -187,15 +100,12 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
   };
 
   const handleClose = () => {
-    stopCamera();
     setScannedCode(null);
     setSpoolData(null);
     setSelectedPrinter(preselectedPrinter);
     setSelectedSlot(preselectedSlot);
     setError(null);
     setSuccess(null);
-    setManualCode('');
-    setUseManual(false);
     onClose();
   };
 
@@ -204,9 +114,6 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
     setSpoolData(null);
     setError(null);
     setSuccess(null);
-    if (!useManual) {
-      startCamera();
-    }
   };
 
   const selectedPrinterData = printerList.find(p => p.id === selectedPrinter);
@@ -230,59 +137,11 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
         )}
 
         {/* Camera / Scanner view */}
-        {!scannedCode && !success && (
-          <>
-            {!useManual ? (
-              <div className="relative">
-                <video
-                  ref={videoRef}
-                  className="w-full rounded-md bg-black aspect-square object-cover"
-                  playsInline
-                  muted
-                />
-                <canvas ref={canvasRef} className="hidden" />
-
-                {/* Scanning overlay */}
-                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                  <div className="w-48 h-48 border-2 border-[var(--brand-primary)] rounded-md opacity-50" />
-                </div>
-
-                {scanning && (
-                  <div className="absolute bottom-2 left-1/2 -translate-x-1/2 bg-black/70 px-3 py-1 rounded-full text-sm">
-                    Scanning...
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="space-y-3">
-                <label className="block text-sm text-[var(--brand-text-muted)]">Enter spool code manually:</label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={manualCode}
-                    onChange={(e) => setManualCode(e.target.value)}
-                    placeholder="SPL-XXXXXXXX"
-                    className="flex-1 bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm"
-                    onKeyDown={(e) => e.key === 'Enter' && handleManualSubmit()}
-                  />
-                  <button
-                    onClick={handleManualSubmit}
-                    className="px-4 py-2 bg-[var(--brand-primary)] hover:opacity-90 rounded-md text-sm"
-                  >
-                    Look Up
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <button
-              onClick={() => setUseManual(!useManual)}
-              className="w-full text-center text-sm text-[var(--brand-text-muted)] hover:text-[var(--brand-text-secondary)]"
-            >
-              {useManual ? '← Use camera instead' : 'Enter code manually →'}
-            </button>
-          </>
-        )}
+        <CodeScanner active={isOpen && !scannedCode && !success} label="Enter spool code manually:" placeholder="SPL-XXXXXXXX"
+          submitLabel="Look Up" onCode={handleScannedCode} normalizeTyped={text => {
+            const upper = text.toUpperCase()
+            return upper.startsWith('SPL-') ? upper : 'SPL-' + upper
+          }} />
 
         {/* Scanned spool info */}
         {scannedCode && spoolData && !success && (

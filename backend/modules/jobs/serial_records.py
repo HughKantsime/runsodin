@@ -70,6 +70,16 @@ def find_piece(db, user, serial, org_id=None):
     return visible[0]
 
 
+def readable_order(db, user, order_id):
+    if order_id is None or not can_read(user, "read"):
+        return None
+    order = one(db, "SELECT id, org_id, order_number, status FROM orders WHERE id=:id", id=order_id)
+    if order and check_org_access(user, order["org_id"]):
+        order["order_number"] = order["order_number"] or str(order["id"])
+        return order
+    return None
+
+
 def visible_piece_references(db, user, piece, job):
     result = {}
     model = one(db, "SELECT id,org_id,name FROM models WHERE id=:id", id=piece["model_id"])
@@ -106,6 +116,10 @@ def piece_record(db, user, piece, job, *, details):
     refs = visible_piece_references(db, user, piece, job)
     if not details:
         return result | {k: v for k, v in refs.items() if k.endswith("_id")}
+    if piece["packed_order_id"] is not None:
+        order = readable_order(db, user, piece["packed_order_id"])
+        result["packed"] = ({"order_id": order["id"], "order_number": order["order_number"]}
+                            if order else {"packed": True})
     count = one(db, """SELECT count(*) AS n FROM piece_serials WHERE job_id=:id AND attempt=:attempt
         AND COALESCE(org_id,0)=:owner""", id=piece["job_id"], attempt=piece["attempt"], owner=piece["org_id"] or 0)
     return result | refs | print_facts(db, job, piece["attempt"]) | {"piece_count": count["n"]}

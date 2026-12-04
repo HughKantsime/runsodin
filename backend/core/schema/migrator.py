@@ -144,6 +144,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.081_serial_sequences",
         "core.schema.migrations.082_automation_hooks",
         "core.schema.migrations.083_label_subject",
+        "core.schema.migrations.084_serial_packing",
         "core.schema.migrations.036_ctec_pilot",
     }
 )
@@ -539,12 +540,16 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
     )
     if prior and prior != (checksum, dialect) and not superseded_055:
         raise MigrationError(f"Migration history mismatch: {migration_id}")
-    label_successor = None
+    table_successor = None
     if migration_id == "python:077-label-designs":
         schema = inspect(connection)
         if schema.has_table("label_designs") and any(c["name"] == "subject" for c in schema.get_columns("label_designs")):
             # Adopt the expanded table even if its DDL preceded the ledger entry.
-            label_successor = importlib.import_module("core.schema.migrations.083_label_subject")
+            table_successor = importlib.import_module("core.schema.migrations.083_label_subject")
+    if migration_id == "python:081-serial-sequences":
+        schema = inspect(connection)
+        if schema.has_table("piece_serials") and any(c["name"] == "packed_order_id" for c in schema.get_columns("piece_serials")):
+            table_successor = importlib.import_module("core.schema.migrations.084_serial_packing")
     offline_successor = None
     if migration_id == 'python:067-printer-offline-alert' and dialect == 'postgresql':
         offline_successor = importlib.import_module('core.schema.migrations.080_first_layer_done_alert')
@@ -554,8 +559,8 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
     context_token = _ACTIVE_PYTHON_MIGRATION.set(migration_id)
 
     def validate():
-        if label_successor:
-            label_successor.validate(connection)
+        if table_successor:
+            table_successor.validate(connection)
         elif offline_successor:
             # 080 only appends a label. Reflect once to validate either exact state,
             # including restores where the enum advanced before the ledger.
@@ -615,8 +620,8 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
             # as the schema objects checked by validate() before adopting 047.
             from core.schema.audit_after_offline import validate_audit_backfill
             validate_audit_backfill(module, connection)
-        elif label_successor:
-            pass  # Adopt after validating the original columns, indexes and subject below.
+        elif table_successor:
+            pass  # The successor validates the expanded table below.
         elif offline_successor and module.shape(connection) == offline_successor.CURRENT:
             pass  # Adopt the pre-applied enum after validation below.
         elif migration_id == 'python:024-audit-actor' and inspect(connection).has_table('audit_chain_state'):

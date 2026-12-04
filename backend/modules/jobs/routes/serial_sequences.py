@@ -6,6 +6,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from modules.jobs.serial_packing import pack_piece, unpack_piece
 from modules.jobs.serial_records import can_read, find_piece, job_pieces, owner_access, piece_record, visible_model
 from core.db import get_db
 from core.traceability import lock_policy_scope
@@ -173,3 +174,19 @@ def lookup(serial: str, response: Response, details: bool=False, org_id: int | N
     log_audit(db, "serial_number.read", "job", piece["job_id"], {"attempt": piece["attempt"], "piece_index": piece["piece_index"]})
     db.commit()
     return result
+
+
+class PackRequest(BaseModel):
+    order_id: int = Field(gt=0, lt=2**63)
+
+
+@router.post("/serials/{serial}/pack", dependencies=[read])
+def pack(serial: str, data: PackRequest, org_id: int | None = Query(None, ge=0, lt=2**63),
+         user=Depends(require_action("orders.ship", scope="write")), db: Session=Depends(get_db)):
+    return pack_piece(db, user, serial, org_id, data.order_id)
+
+
+@router.delete("/serials/{serial}/pack", status_code=204, dependencies=[read])
+def unpack(serial: str, order_id: int | None = Query(None, gt=0, lt=2**63), org_id: int | None = Query(None, ge=0, lt=2**63),
+           user=Depends(require_action("orders.ship", scope="write")), db: Session=Depends(get_db)):
+    unpack_piece(db, user, serial, org_id, order_id)

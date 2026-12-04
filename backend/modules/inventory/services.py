@@ -228,3 +228,15 @@ def spool_metric_lines(db, user, label):
 def delete_org_label_designs(db, org_id: int):
     from modules.inventory.models import LabelDesign
     db.query(LabelDesign).filter(LabelDesign.org_id == org_id).delete(synchronize_session=False)
+
+
+def render_order_tag(order_id, number, fmt):
+    from modules.inventory.label_layout import builtin_layout
+    from modules.inventory.label_render import draw_label, render_pages
+    layout = builtin_layout("order")
+    base = (settings.odin_public_url or "").rstrip("/")
+    payload = f"{base}/orders?order={order_id}" if base else f"ODIN-ORDER-{order_id}"
+    def paint(value):
+        return draw_label(layout, {"order.number": value}, lambda _: payload)
+    raw, _ = render_pages(layout, [number], paint, fmt, None)
+    return raw

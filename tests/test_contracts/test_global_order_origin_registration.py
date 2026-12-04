@@ -37,8 +37,8 @@ def test_source_pin_refusal_leaves_no026_footprint(tmp_path,monkeypatch):
 
 def test_exact_current_canonical29_47_shared_truncate_map():
     functions=canonical_functions();triggers=canonical_triggers()
-    # Migration 070 adds the printer existence guard function and its two triggers.
-    assert (len(functions), len(triggers)) == (39, 60)
+    # Migration 084 adds two packing cleanup functions and their triggers.
+    assert (len(functions), len(triggers)) == (41, 62)
     intervals = importlib.import_module('core.schema.migrations.068_maintenance_intervals')
     assert functions['odin_maintenance_filament_charge'][:2] == (intervals.PG_BODY, None)
     assert functions['odin_maintenance_completed_print'][:2] == (intervals.PRINT_BODY, None)
