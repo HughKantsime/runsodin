@@ -43,7 +43,7 @@ def snapshot(engine, job=1):
         return json.loads(db.execute(text("SELECT snapshot FROM traceability_records WHERE job_id=:id"), {"id": job}).scalar_one())
 
 
-@pytest.mark.parametrize("part,expected", [("", "99"), ("YYYY", "202699"), ("YYYYMM", "20261299"), ("YYYYMMDD", "2026120499")])
+@pytest.mark.parametrize("part,expected", [("", "99"), ("YYYY", "2026-99"), ("YYYYMM", "202612-99"), ("YYYYMMDD", "20261204-99")])
 def test_date_parts_and_padding_overflow(part, expected):
     rule = {**RULE, "date_part": part, "reset": "never", "next_value": 99}
     values, following, _ = number_range(rule, date(2026, 12, 4), 2)
@@ -51,7 +51,7 @@ def test_date_parts_and_padding_overflow(part, expected):
     assert following == 101
 
 
-@pytest.mark.parametrize("reset,part,old", [("yearly", "YYYY", "2025"), ("monthly", "YYYYMM", "202611"), ("daily", "YYYYMMDD", "20261203")])
+@pytest.mark.parametrize("reset,part,old", [("yearly", "YYYY", "20251231"), ("monthly", "YYYYMM", "20261130"), ("daily", "YYYYMMDD", "20261203")])
 def test_period_change_preview_and_allocation(farm, monkeypatch, reset, part, old):
     client, engine, *_ = farm
     monkeypatch.setattr("modules.jobs.serials.local_day", lambda db: date(2026,12,4))
@@ -271,7 +271,7 @@ def test_old_physical_completion_cannot_number_a_new_attempt(farm):
 
 
 @pytest.mark.parametrize("pieces", [1, 1001])
-def test_deferred_evidence_retains_original_allocation_decision(farm, pieces):
+def test_deferred_capture_reuses_only_issued_serials(farm, pieces):
     from tests.test_contracts.test_traceability_round2 import physical
     client, engine, *_ = farm
     key = create(client)
@@ -280,16 +280,19 @@ def test_deferred_evidence_retains_original_allocation_decision(farm, pieces):
         db.execute(text("UPDATE jobs SET quantity_on_bed=:n WHERE id=1"), {"n":pieces})
         capture_completion(db, 1)
         db.commit()
-    assert client.put(f"{BASE}/{key}", json={"active":False}).status_code == 200
     with engine.begin() as db:
+        assert db.execute(text("SELECT count(*) FROM system_config WHERE key LIKE 'serial-capture:%'")).scalar_one() == 0
         db.execute(text("UPDATE jobs SET quantity_on_bed=3 WHERE id=1"))
+    if pieces == 1:
+        assert client.put(f"{BASE}/{key}", json={"active":False}).status_code == 200
     capture(engine)
     result = client.get("/api/jobs/1/traceability").json()
     assert result["captured_after_completion"]
     if pieces == 1:
         assert result["serials"] == ["W-01"]
     else:
-        assert result["serials"] == [] and "1,000" in result["serial_assignment_error"]
+        assert result["serials"] == ["W-01", "W-02", "W-03"]
+        assert not result.get("serial_assignment_error")
 
 
 def test_organization_namespaces_and_retention(farm):
@@ -324,7 +327,7 @@ def test_installation_date_uses_configured_farm_zone(farm, monkeypatch):
                    {"tz":json.dumps("America/New_York")})
     create(client, date_part="YYYYMMDD")
     capture(engine)
-    assert snapshot(engine)["serials"] == ["W-2026123101"]
+    assert snapshot(engine)["serials"] == ["W-20261231-01"]
 
 
 def test_order_detail_rechecks_visibility_for_each_jobs_pieces(farm):
@@ -379,3 +382,175 @@ def test_admin_changes_audited_and_preview_leaves_no_rows(farm):
     with engine.connect() as db:
         assert db.execute(text("SELECT action FROM audit_logs WHERE entity_type='serial_sequence' ORDER BY id")).scalars().all() == [
             "serial_sequence.created", "serial_sequence.updated"]
+
+
+@pytest.mark.parametrize("reset", ["daily", "monthly", "never"])
+def test_timezone_change_keeps_last_allocation_day(farm, monkeypatch, reset):
+    from datetime import datetime, timezone
+    from modules.jobs import serials
+    client, engine, *_ = farm
+
+    class Boundary(datetime):
+        @classmethod
+        def now(cls, tz):
+            return cls(2027, 1, 1, 1, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(serials, "datetime", Boundary)
+    draft = {**RULE, "org_id": None, "date_part": "YYYYMMDD", "reset": reset}
+    key = create(client, **draft)
+    with engine.begin() as db:
+        assert db.execute(text("SELECT period_key FROM serial_sequences")).scalar_one() == ""
+        db.execute(text("INSERT INTO system_config(key,value) VALUES ('farm_timezone',:zone)"), {"zone": json.dumps("UTC")})
+    capture(engine)
+    with engine.begin() as db:
+        assert db.execute(text("SELECT period_key FROM serial_sequences")).scalar_one() == "20270101"
+        db.execute(text("UPDATE system_config SET value=:zone WHERE key='farm_timezone'"), {"zone": json.dumps("America/New_York")})
+    for next_value in (2, 42):
+        preview = client.post(BASE + "/preview", params={"sequence_id": key}, json={**draft, "next_value": next_value})
+        assert preview.json()["serials"][0] == f"W-20270101-{next_value:02}"
+    capture(engine, 2)
+    assert snapshot(engine)["serials"] == ["W-20270101-01"]
+    assert snapshot(engine, 2)["serials"] == ["W-20270101-02"]
+    client.put(f"{BASE}/{key}", json={"next_value": 42}).raise_for_status()
+    with engine.connect() as db:
+        assert db.execute(text("SELECT period_key FROM serial_sequences")).scalar_one() == "20270101"
+
+
+@pytest.mark.parametrize("org", [1, None])
+def test_limit_and_edits_at_exhaustion(farm, org):
+    client, engine, *_ = farm
+    limit = 9007199254740991
+    assert client.post(BASE, json={**RULE, "org_id": org, "next_value": limit + 1}).status_code == 422
+    key = create(client, org_id=org, next_value=limit - 1)
+    assert client.put(f"{BASE}/{key}", json={"next_value": limit + 1}).status_code == 422
+    capture(engine)
+    assert snapshot(engine)["serials"] == [f"W-{limit - 1}"]
+    with engine.begin() as db:
+        db.execute(text("UPDATE jobs SET charged_to_org_id=1 WHERE id=2"))
+    capture(engine, 2)
+    assert snapshot(engine, 2)["serial_assignment_error"] == "No serials assigned: The counter has reached its limit."
+    for edit in ({"name": "Finished"}, {"active": False}, {"next_value": limit}):
+        result = client.put(f"{BASE}/{key}", json=edit)
+        assert result.status_code == 200 and result.json()["next_value"] == limit
+
+
+@pytest.mark.parametrize("org", [1, None])
+def test_edit_locks_before_read_and_detects_changed_counter(farm, monkeypatch, org):
+    from sqlalchemy import event
+    from modules.jobs.routes import serial_sequences as routes
+    client, engine, *_ = farm
+    key = create(client, org_id=org)
+    locks = []
+    original = routes.lock_policy_scope
+
+    def lock(db, owner):
+        result = original(db, owner)
+        locks.append(owner)
+        return result
+
+    monkeypatch.setattr(routes, "lock_policy_scope", lock)
+
+    def advance_after_read(conn, cursor, statement, params, context, many):
+        if statement.startswith("SELECT") and "serial_sequences.next_value" in statement:
+            assert locks == [org]
+            conn.exec_driver_sql("UPDATE serial_sequences SET next_value=100")
+
+    event.listen(engine, "after_cursor_execute", advance_after_read)
+    try:
+        result = client.put(f"{BASE}/{key}", json={"name": "Overwritten", "next_value": 10})
+    finally:
+        event.remove(engine, "after_cursor_execute", advance_after_read)
+    assert result.status_code == 409 and "changed" in result.json()["detail"]
+    assert client.get(BASE, params={"org_id": org or 0}).json()[0]["name"] == RULE["name"]
+
+
+def test_ungrouped_operator_reads_single_tenant_pieces(farm):
+    from modules.orders.routes.orders_crud import router as orders_router
+    client, engine, user, _ = farm
+    client.app.include_router(orders_router, prefix="/api")
+    with engine.begin() as db:
+        seed_order(db)
+        db.execute(text("UPDATE groups SET is_org=FALSE"))
+        db.execute(text("UPDATE orders SET status='pending', org_id=NULL"))
+        db.execute(text("UPDATE products SET org_id=NULL"))
+        db.execute(text("UPDATE jobs SET charged_to_org_id=NULL WHERE id=1"))
+    create(client, org_id=None)
+    capture(engine)
+    user.update(role="operator", group_id=None)
+    assert client.get("/api/jobs/1/traceability").json()["serials"] == ["W-01"]
+    assert client.get("/api/jobs/1/serials").json()["serials"] == ["W-01"]
+    assert client.get("/api/serials/W-01").json()["serial"] == "W-01"
+    assert client.get("/api/serials/W-01?org_id=0").json()["serial"] == "W-01"
+    assert client.get("/api/orders/12").json()["items"][0]["serials"] == ["W-01"]
+    with engine.begin() as db:
+        db.execute(text("UPDATE groups SET is_org=TRUE WHERE id=2"))
+    for path in ("/api/jobs/1/traceability", "/api/jobs/1/serials", "/api/serials/W-01"):
+        assert client.get(path).status_code == 404
+    assert "serials" not in client.get("/api/orders/12").json()["items"][0]
+
+
+def test_platform_predicate_and_unauthorized_put(farm):
+    from modules.jobs.routes.serial_sequences import SequenceChanges, update_sequence
+    from fastapi import HTTPException
+    client, engine, user, _ = farm
+    user.update(group_id=0)
+    key = create(client, org_id=None)
+    capture(engine)
+    assert client.get(BASE).json()[0]["id"] == key
+    assert client.get("/api/serials/W-01").json()["job_id"] == 1
+    user.update(role="operator", group_id=None)
+    with Session(engine) as db:
+        for sequence_id in (key, key + 1):
+            with pytest.raises(HTTPException) as error:
+                update_sequence(sequence_id, SequenceChanges(active=False), user, db)
+            assert error.value.status_code == 403
+    user.update(role="admin", group_id=1)
+    denied = client.put(f"{BASE}/{key}", json={"active": False})
+    missing = client.put(f"{BASE}/{key + 1}", json={"active": False})
+    assert denied.status_code == missing.status_code == 404
+    assert denied.json() == missing.json()
+
+
+@pytest.mark.parametrize("old,linked", [(False, False), (True, False), (True, True)])
+def test_link_finished_print_numbers_only_current_attempt_once(farm, old, linked):
+    from core.print_attempts import bind_print_attempt, bump_print_attempt, sqlalchemy_runner
+    from modules.jobs.routes.jobs_lifecycle import router as jobs_router
+    client, engine, *_ = farm
+    client.app.include_router(jobs_router, prefix="/api")
+    create(client)
+    with Session(engine) as db:
+        db.execute(text("UPDATE jobs SET status='printing',quantity_on_bed=2 WHERE id=1"))
+        db.execute(text("INSERT INTO print_jobs(id,printer_id,status,started_at) VALUES(9,1,'completed','2020-01-01')"))
+        if linked:
+            db.execute(text("UPDATE print_jobs SET scheduled_job_id=1 WHERE id=9"))
+            bind_print_attempt(sqlalchemy_runner(db), 9, 1)
+        if old:
+            bump_print_attempt(sqlalchemy_runner(db), 1)
+        db.commit()
+    for _ in range(2):
+        response = client.post("/api/jobs/1/link-print", params={"print_job_id": 9})
+        assert response.status_code == (409 if old and not linked else 200), response.text
+    expected = [] if old else ["W-01", "W-02"]
+    assert client.get(BASE, params={"org_id": 1}).json()[0]["next_value"] == 1 + len(expected)
+    with engine.connect() as db:
+        assert db.execute(text("SELECT serial FROM piece_serials ORDER BY piece_index")).scalars().all() == expected
+    if not old:
+        assert snapshot(engine)["serials"] == expected
+
+
+@pytest.mark.parametrize("issued", [False, True])
+def test_org_deletion_retains_pieces_and_matches_undelivered_record(farm, issued):
+    from modules.organizations.routes import router as org_router
+    client, engine, *_ = farm
+    client.app.include_router(org_router, prefix="/api")
+    with engine.begin() as db:
+        db.exec_driver_sql("PRAGMA foreign_keys=ON")
+        db.execute(text("UPDATE groups SET is_org=TRUE WHERE id=1"))
+    create(client, active=issued)
+    capture(engine)
+    assert snapshot(engine)["serials"] == (["W-01"] if issued else [])
+    response = client.delete("/api/orgs/1")
+    assert response.status_code == 200, response.text
+    with engine.connect() as db:
+        assert db.execute(text("SELECT count(*) FROM groups WHERE id=1")).scalar_one() == 0
+        assert db.execute(text("SELECT serial FROM piece_serials")).scalars().all() == (["W-01"] if issued else [])

@@ -57,6 +57,7 @@ function SequenceForm({ org, existing, onSaved, onCancel }: {
         {(['never','yearly','monthly','daily'] as const).map(v => <option value={v} key={v}>{v[0].toUpperCase() + v.slice(1)}</option>)}</select></label>
       <label><input type="checkbox" checked={draft.active} onChange={e => change('active', e.target.checked)} /> Active</label>
     </div>
+    <p>A date is followed by a dash, as in WID-202612-0042.</p>
     {preview && <p className="break-all" aria-live="polite">{preview}</p>}
     {error && <p role="alert">{error}</p>}
     <button disabled={saving} className={button}>Save sequence</button> <button type="button" className={button} onClick={onCancel}>Cancel</button>

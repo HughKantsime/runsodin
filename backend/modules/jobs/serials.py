@@ -11,9 +11,8 @@ from core.traceability import decoded, deferred_serial_evidence, lock_policy_sco
 from core.scheduler_settings import BLACKOUT_KEY
 
 log = logging.getLogger("odin.serials")
-DATES = {"": "", "YYYY": "%Y", "YYYYMM": "%Y%m", "YYYYMMDD": "%Y%m%d"}
 PERIODS = {"never": "", "yearly": "YYYY", "monthly": "YYYYMM", "daily": "YYYYMMDD"}
-MAX_COUNTER = 2**63 - 1
+MAX_COUNTER = 2**53 - 1
 
 
 class AllocationError(ValueError):
@@ -29,15 +28,19 @@ def local_day(db):
 
 
 def number_range(sequence, day, count):
-    period = day.strftime(DATES[PERIODS[sequence["reset"]]])
+    last_day = sequence.get("period_key") or ""
+    effective_day = max(day.isoformat().replace("-", ""), last_day)
+    period_length = len(PERIODS[sequence["reset"]])
     start = sequence["next_value"]
-    if period and sequence.get("period_key") and period != sequence["period_key"]:
+    if last_day and effective_day[:period_length] > last_day[:period_length]:
         start = 1
     if start + count > MAX_COUNTER:
         raise AllocationError("The counter has reached its limit.")
-    prefix = sequence["prefix"] + day.strftime(DATES[sequence["date_part"]])
+    prefix = sequence["prefix"]
+    if sequence["date_part"]:
+        prefix += effective_day[:len(sequence["date_part"])] + "-"
     values = [prefix + str(n).zfill(sequence["pad"]) for n in range(start, start + count)]
-    return values, start + count, period
+    return values, start + count, effective_day
 
 
 def select_sequence(db, owner, model, product):
@@ -72,10 +75,10 @@ def _allocate(db, job, attempt):
     quantity = job["quantity_on_bed"] if job["quantity_on_bed"] is not None else 1
     if not 1 <= quantity <= 1000:
         raise AllocationError("A print must have between 1 and 1,000 pieces.")
-    serials, following, period = number_range(seq, local_day(db), quantity)
-    changed = db.execute(text("""UPDATE serial_sequences SET next_value=:following,period_key=:period,
+    serials, following, allocation_day = number_range(seq, local_day(db), quantity)
+    changed = db.execute(text("""UPDATE serial_sequences SET next_value=:following,period_key=:day,
         updated_at=CURRENT_TIMESTAMP WHERE id=:id AND next_value=:previous AND active"""),
-        dict(following=following, period=period, id=seq["id"], previous=seq["next_value"]))
+        dict(following=following, day=allocation_day, id=seq["id"], previous=seq["next_value"]))
     if changed.rowcount != 1:
         raise AllocationError("The numbering sequence changed during completion.")
     for index, serial in enumerate(serials, 1):
@@ -125,7 +128,7 @@ def order_line_serials(db, order_id, user):
     pieces = rows(db, """SELECT p.order_item_id,p.job_id,p.attempt,p.serial FROM piece_serials p
         JOIN order_items i ON i.id=p.order_item_id AND i.product_id=p.product_id
         JOIN jobs j ON j.id=p.job_id AND j.order_item_id=i.id AND COALESCE(j.charged_to_org_id,0)=COALESCE(p.org_id,0)
-        WHERE i.order_id=:id AND (:platform=1 OR p.org_id=:owner)
+        WHERE i.order_id=:id AND (:platform=1 OR COALESCE(p.org_id,0)=:owner)
         ORDER BY p.job_id,p.attempt,p.piece_index""", id=order_id,
         platform=int(_is_platform_superadmin(user)), owner=user.get("group_id") or 0)
     by_line = {}

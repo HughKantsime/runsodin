@@ -6,7 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
-- Serial numbers: define a numbering sequence and every piece of a completed print gets its own serial, kept on the print's traceability record (Enterprise).
+- Serial numbers: define a numbering sequence and every piece of a completed print gets its own serial, such as `WID-202612-0042`, kept on the print's traceability record (Enterprise).
 - Spools has a Demand view: filament needed by queued prints and open orders against stock, by material and color, with what will run short first.
 - Orders show what is made, in progress and still owed, and can queue replacement prints for failed or cancelled plates in one step.
 - Run a job by hand on a printer ODIN can only watch or cannot reach: choose the printer, press Start by hand when the print begins and Mark complete when it ends. Filament, quota and the order update as for any print.

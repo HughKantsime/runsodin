@@ -47,8 +47,12 @@ def owned_job(db, job_id, user, *, mutate=False, attempt=None):
     # Unlike generic queue visibility, NULL owner does not disclose platform work
     # to a tenant through a detailed manufacturing export.
     job = one(db, 'SELECT * FROM jobs WHERE id=:id', id=job_id)
-    platform = user.get('role') == 'admin' and user.get('group_id') is None
-    if not job or (not platform and (job['charged_to_org_id'] is None or job['charged_to_org_id'] != user.get('group_id'))):
+    from core.rbac import _is_platform_superadmin
+    from core.tenancy_mode import install_has_organizations
+    platform = _is_platform_superadmin(user)
+    if not job or (not platform and job['charged_to_org_id'] != user.get('group_id')):
+        raise HTTPException(404, 'Job not found')
+    if not platform and job['charged_to_org_id'] is None and (mutate or install_has_organizations(db)):
         raise HTTPException(404, 'Job not found')
     if not one(db, 'SELECT id FROM users WHERE id=:id AND is_active IS TRUE', id=user.get('id')):
         raise HTTPException(401, 'Not authenticated')
@@ -160,8 +164,7 @@ def deferred_serial_evidence(db, job_id, attempt):
                    id=job_id, seq=attempt)
     if serials:
         return {'serials': [row['serial'] for row in serials]}
-    saved = one(db, 'SELECT value FROM system_config WHERE key=:key', key=f'serial-capture:{job_id}:{attempt}')
-    return decoded(saved['value'], {}) if saved else None
+    return None
 
 
 def record(db, job, *, attempt=None, completed_now=False, serial_evidence=None):

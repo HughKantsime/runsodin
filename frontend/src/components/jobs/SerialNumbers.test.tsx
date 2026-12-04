@@ -24,6 +24,8 @@ it('lists, previews, creates, edits and deactivates a sequence', async () => {
   fireEvent.click(screen.getByText('Serial numbers'))
   await screen.findByText('No sequences yet.')
   fireEvent.click(screen.getByRole('button', { name: 'Add sequence' }))
+  expect(screen.getByText(/WID-202612-0042/)).toBeInTheDocument()
+  expect(screen.getByLabelText('Next number')).toHaveAttribute('max', String(Number.MAX_SAFE_INTEGER))
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Widgets' } })
   fireEvent.change(screen.getByLabelText('Prefix'), { target: { value: 'W-' } })
   expect(await screen.findByText('Next: W-0001, W-0002, W-0003')).toBeInTheDocument()

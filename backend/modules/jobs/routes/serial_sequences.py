@@ -2,19 +2,19 @@
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.controlled_parts import allowed
 from core.db import get_db
 from core.dependencies import log_audit
-from core.rbac import check_org_access, is_scoped_token, require_action, token_scope_granted
+from core.rbac import _is_platform_superadmin, check_org_access, is_scoped_token, require_action, token_scope_granted
 from core.traceability import lock_policy_scope, one, owned_job, rows
 from license_manager import feature_gate
 from modules.jobs.education_guard import assert_generic_model_reference_allowed
 from modules.jobs.models import SerialSequence
-from modules.jobs.serials import AllocationError, DATES, MAX_COUNTER, PERIODS, local_day, number_range
+from modules.jobs.serials import AllocationError, MAX_COUNTER, PERIODS, local_day, number_range
 
 router = APIRouter(tags=["Traceability"], dependencies=[Depends(feature_gate("traceability"))])
 read = Depends(require_action("jobs.traceability", scope="read:jobs"))
@@ -32,7 +32,7 @@ class SequenceDraft(BaseModel):
     date_part: Literal["", "YYYY", "YYYYMM", "YYYYMMDD"] = ""
     pad: int = Field(default=4, ge=1, le=12)
     reset: Literal["never", "yearly", "monthly", "daily"] = "never"
-    next_value: int = Field(default=1, ge=1, lt=MAX_COUNTER)
+    next_value: int = Field(default=1, ge=1, le=MAX_COUNTER)
     active: bool = True
 
     @model_validator(mode="after")
@@ -60,7 +60,7 @@ class SequenceChanges(BaseModel):
 def owner_access(db, user, org, *, lock=False):
     if user["role"] != "admin":
         raise HTTPException(403, "Only an administrator can manage serial numbers.")
-    if user.get("group_id") is not None and user["group_id"] != org:
+    if not _is_platform_superadmin(user) and user.get("group_id") != org:
         raise HTTPException(404, "Organization not found")
     if lock:
         exists = lock_policy_scope(db, org)
@@ -116,7 +116,7 @@ def save(db, seq, action):
 
 @router.get("/serial-sequences")
 def list_sequences(org_id: int | None = Query(None, ge=0), user=manage_read, db: Session=Depends(get_db)):
-    org = user.get("group_id") if org_id is None else org_id or None
+    org = (user.get("group_id") if org_id is None else org_id) or None
     owner_access(db, user, org)
     query = select(SerialSequence).where(SerialSequence.org_id == org).order_by(SerialSequence.name, SerialSequence.id)
     result = [public(seq) for seq in db.scalars(query)]
@@ -129,7 +129,7 @@ def list_sequences(org_id: int | None = Query(None, ge=0), user=manage_read, db:
 def create_sequence(body: SequenceDraft, user=manage_write, db: Session=Depends(get_db)):
     owner_access(db, user, body.org_id, lock=True)
     check_target(db, user, body)
-    seq = SerialSequence(**body.model_dump(), period_key=local_day(db).strftime(DATES[PERIODS[body.reset]]))
+    seq = SerialSequence(**body.model_dump(), period_key="")
     db.add(seq)
     return save(db, seq, "serial_sequence.created")
 
@@ -143,8 +143,7 @@ def preview(body: SequenceDraft, sequence_id: PositiveInt | None=None, user=mana
         seq = db.get(SerialSequence, sequence_id)
         if not seq or seq.org_id != body.org_id:
             raise HTTPException(404, "Sequence not found")
-        if body.reset == seq.reset and body.next_value == seq.next_value:
-            draft["period_key"] = seq.period_key
+        draft["period_key"] = seq.period_key
     try:
         return {"serials": number_range(draft, local_day(db), 3)[0]}
     except AllocationError as exc:
@@ -153,11 +152,15 @@ def preview(body: SequenceDraft, sequence_id: PositiveInt | None=None, user=mana
 
 @router.put("/serial-sequences/{sequence_id}")
 def update_sequence(sequence_id: int, body: SequenceChanges, user=manage_write, db: Session=Depends(get_db)):
-    seq = db.get(SerialSequence, sequence_id)
+    org = user.get("group_id")
+    if _is_platform_superadmin(user):
+        # The id-only API needs the immutable owner to select the allocator's lock.
+        org = db.scalar(select(SerialSequence.org_id).where(SerialSequence.id == sequence_id))
+    owner_access(db, user, org, lock=True)
+    seq = db.scalar(select(SerialSequence).where(
+        SerialSequence.id == sequence_id, SerialSequence.org_id == org).execution_options(populate_existing=True))
     if not seq:
         raise HTTPException(404, "Sequence not found")
-    owner_access(db, user, seq.org_id, lock=True)
-    db.refresh(seq)
     changes = body.model_dump(exclude_unset=True)
     try:
         saved = {key: getattr(seq, key) for key in SequenceDraft.model_fields}
@@ -166,9 +169,13 @@ def update_sequence(sequence_id: int, body: SequenceChanges, user=manage_write, 
         raise HTTPException(422, exc.errors()[0]["msg"]) from None
     if rule.next_value < seq.next_value:
         raise HTTPException(422, "The next number can only be raised.")
-    if rule.reset != seq.reset or rule.next_value > seq.next_value:
-        seq.period_key = local_day(db).strftime(DATES[PERIODS[rule.reset]])
-    for key in changes:
+    if "next_value" in changes:
+        changed = db.execute(update(SerialSequence).where(
+            SerialSequence.id == sequence_id, SerialSequence.next_value == seq.next_value
+        ).values(next_value=rule.next_value))
+        if changed.rowcount != 1:
+            raise HTTPException(409, "The next number changed during this edit. Reload the sequence and try again.")
+    for key in changes.keys() - {"next_value"}:
         setattr(seq, key, getattr(rule, key))
     seq.updated_at = func.now()
     return save(db, seq, "serial_sequence.updated")
@@ -190,16 +197,14 @@ def job_serials(job_id: int, response: Response, attempt: int | None=Query(None,
 @router.get("/serials/{serial}")
 def lookup(serial: str, response: Response, org_id: int | None=Query(None, ge=0), user=read, db: Session=Depends(get_db)):
     org = user.get("group_id")
-    platform = user["role"] == "admin" and org is None
-    if org_id is not None and not platform and org_id != org:
+    platform = _is_platform_superadmin(user)
+    if org_id is not None and not platform and org_id != (org or 0):
         raise HTTPException(404, "Serial number not found")
     candidates = rows(db, """SELECT * FROM piece_serials WHERE serial=:serial AND
         (:all_owners=1 OR COALESCE(org_id,0)=:owner) ORDER BY org_id,id""",
         serial=serial, all_owners=int(platform and org_id is None), owner=org_id or org or 0)
     visible = []
     for piece in candidates:
-        if not platform and (org is None or org != piece["org_id"]):
-            continue
         try:
             job = owned_job(db, piece["job_id"], user, attempt=piece["attempt"])
         except HTTPException as exc:

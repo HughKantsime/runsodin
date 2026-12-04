@@ -1,5 +1,4 @@
 """Retained per-attempt evidence; no credentials or guessed live tray assignments."""
-import json
 import logging
 
 from core.print_attempts import bound_print_attempt, sqlalchemy_runner, moment
@@ -164,10 +163,5 @@ def _capture_completion(executor, job_id, print_job_id, allocate):
     except Exception as exc:
         db.execute(text('ROLLBACK TO SAVEPOINT completion_record'))
         logging.getLogger('odin.traceability').warning('Traceability capture deferred for job %s (%s)', job_id, type(exc).__name__)
-        if serial_evidence is not None and not serial_evidence.get('serials'):
-            # Preserve even an empty decision so retry cannot number a previously
-            # completed print after a license or sequence configuration change.
-            db.execute(text("INSERT INTO system_config(key,value) VALUES(:key,:reason) ON CONFLICT(key) DO NOTHING"),
-                       {'key': f'serial-capture:{job_id}:{attempt}', 'reason': json.dumps(serial_evidence)})
     finally:
         db.execute(text('RELEASE SAVEPOINT completion_record'))
