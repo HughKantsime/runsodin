@@ -192,6 +192,7 @@ def clear_job_attempts(run, job_id) -> None:
             run("DELETE FROM system_config WHERE key=:key", {"key":key})
     for (print_job,) in run("SELECT id FROM print_jobs WHERE scheduled_job_id = :jid", {"jid": jid}).fetchall():
         run("DELETE FROM system_config WHERE key = :k", {"k": _print_seq_key(print_job)})
+    run("DELETE FROM system_config WHERE key LIKE :serial", {"serial": f"serial-capture:{jid}:%"})
     run("DELETE FROM system_config WHERE key = :seq OR key LIKE :job OR key LIKE :filament OR key LIKE :started",
         {"seq": _seq_key(jid), "job": f"{PREFIX}job:{jid}:%", "filament": f"{PREFIX}filament:job:{jid}:%",
          "started": f"{PREFIX}started:{jid}:%"})

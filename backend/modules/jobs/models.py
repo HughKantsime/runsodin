@@ -21,6 +21,20 @@ from sqlalchemy.sql import func
 from core.base import DEFAULT_JOB_PRIORITY, Base, JobStatus, FilamentType, _ENUM_VALUES
 
 
+from importlib import import_module
+
+
+_serial_tables = import_module("core.schema.migrations.081_serial_sequences").tables(Base.metadata)
+
+
+class SerialSequence(Base):
+    __table__ = _serial_tables[0]
+
+
+class PieceSerial(Base):
+    __table__ = _serial_tables[1]
+
+
 class Job(Base):
     """
     A print job in the queue.

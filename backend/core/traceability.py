@@ -155,7 +155,16 @@ def snapshot_digest(snapshot):
     return hashlib.sha256(snapshot_bytes(snapshot).encode()).hexdigest()
 
 
-def record(db, job, *, attempt=None, completed_now=False):
+def deferred_serial_evidence(db, job_id, attempt):
+    serials = rows(db, 'SELECT serial FROM piece_serials WHERE job_id=:id AND attempt=:seq ORDER BY piece_index',
+                   id=job_id, seq=attempt)
+    if serials:
+        return {'serials': [row['serial'] for row in serials]}
+    saved = one(db, 'SELECT value FROM system_config WHERE key=:key', key=f'serial-capture:{job_id}:{attempt}')
+    return decoded(saved['value'], {}) if saved else None
+
+
+def record(db, job, *, attempt=None, completed_now=False, serial_evidence=None):
     seq = attempt_seq(sqlalchemy_runner(db), job['id']) if attempt is None else attempt
     params = {'id': job['id'], 'seq': seq}
     existing = one(db, 'SELECT * FROM traceability_records WHERE job_id=:id AND attempt=:seq', **params)
@@ -163,6 +172,9 @@ def record(db, job, *, attempt=None, completed_now=False):
         if seq != attempt_seq(sqlalchemy_runner(db), job['id']) or job['status'] != 'completed':
             raise HTTPException(404, 'No retained traceability for this attempt')
         snapshot = capture(db, job, seq, completed_now=completed_now)
+        if serial_evidence is None:
+            serial_evidence = deferred_serial_evidence(db, job['id'], seq)
+        snapshot.update(serial_evidence or {})
         db.execute(text('''INSERT INTO traceability_records(job_id,attempt,snapshot,snapshot_sha256,captured_at)
             VALUES(:id,:seq,:snapshot,:digest,:at) ON CONFLICT(job_id,attempt) DO NOTHING'''),
             {**params, 'snapshot':snapshot_bytes(snapshot), 'digest':snapshot_digest(snapshot), 'at':now()})

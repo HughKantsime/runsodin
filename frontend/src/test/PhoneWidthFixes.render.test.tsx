@@ -1,3 +1,6 @@
+import SerialNumberSettings from '../components/jobs/SerialNumberSettings'
+import PieceSerials from '../components/jobs/PieceSerials'
+import { serialSequences } from '../api/serialSequences'
 import { OrderDetailModal } from '../components/orders/OrderModals'
 import EnergyTariffSetting from '../components/admin/EnergyTariffSetting'
 import { readFile } from 'node:fs/promises'
@@ -69,6 +72,24 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it('shows serial numbers and hides sequence setup at 390 px', async () => {
+    vi.spyOn(serialSequences, 'list').mockResolvedValue([{ id: 7, org_id: null, name: 'Widgets', scope_kind: 'all',
+      scope_id: null, prefix: 'W-', date_part: '', reset: 'never', next_value: 1, pad: 2, active: true }])
+    mount(<><SerialNumberSettings /><PieceSerials values={['W-01', 'W-02']} /></>)
+    fireEvent.click(screen.getByText('Serial numbers', { selector: 'summary' }))
+    await screen.findByText('Widgets · All prints · Active')
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${document.body.innerHTML}`)
+      expect(await page.getByText('W-01', { exact: true }).isVisible()).toBe(true)
+      expect(await page.getByText('Widgets · All prints · Active').isVisible()).toBe(true)
+      for (const label of ['Add sequence', 'Edit', 'Deactivate']) {
+        expect(await page.getByText(label, { exact: true }).isVisible()).toBe(false)
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    } finally { await page.close() }
+  })
 
   it.each([['pending', 'Start by hand'], ['printing', 'Mark complete']] as const)('shows the %s manual action at 375 px', async (status, label) => {
     const page = await browser.newPage({ viewport: { width: 375, height: 667 } })

@@ -8,9 +8,11 @@ from .jobs_lifecycle import router as jobs_lifecycle_router
 from .jobs_agent import router as jobs_agent_router
 from .presets import router as presets_router
 
+from .serial_sequences import router as serial_sequences_router
 from .traceability import router as traceability_router
 
 router = APIRouter()
+router.include_router(serial_sequences_router)
 router.include_router(traceability_router)
 router.include_router(recent_terminal_router)
 # Register static bulk creation paths before the /jobs/{job_id} routes.

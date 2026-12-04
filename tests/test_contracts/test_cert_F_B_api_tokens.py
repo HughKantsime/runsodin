@@ -163,6 +163,7 @@ def test_unrelated_scope_cannot_read_admin_data(odin):
 
 # Non-GET routes whose declared scope is a read scope (a read token may reach them).
 READ_SCOPED_POSTS = {
+    "POST /api/serial-sequences/preview",  # Read-only preview for administrators.
     "POST /api/system/diagnostics",  # read-only diagnostics; logs require interactive acknowledgement
     "POST /api/cameras/{printer_id}/webrtc",  # WebRTC signaling to view a camera (read:printers)
     "POST /api/auth/ws-token",                # short-lived telemetry socket token (read)
@@ -195,6 +196,11 @@ def test_census_every_mutating_route_refuses_read_only_token(odin, tmp_path_fact
     subprocess.run([sys.executable, "-c", SNAPSHOT, str(d / "s.json")], cwd=ROOT / "backend", env=env, check=True,
                    capture_output=True, timeout=300)
     pairs = json.loads((d / "s.json").read_text())["pairs"]
+    assert {
+        ("GET", "/api/serial-sequences"), ("POST", "/api/serial-sequences"),
+        ("PUT", "/api/serial-sequences/{sequence_id}"), ("POST", "/api/serial-sequences/preview"),
+        ("GET", "/api/jobs/{job_id}/serials"), ("GET", "/api/serials/{serial}"),
+    } <= {tuple(pair) for pair in pairs}
     ro = odin.mint(odin.admin_bearer, ["read"])["token"]
     rows = []
     for m, p in pairs:

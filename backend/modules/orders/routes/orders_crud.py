@@ -259,7 +259,12 @@ def get_order(order_id: int, current_user: dict = Depends(require_role("viewer")
     if not check_org_access(current_user, order.org_id):
         raise HTTPException(status_code=404, detail="Order not found")
 
-    return _enrich_order_response(order, db)
+    from modules.jobs.services import order_line_serials
+    result = _enrich_order_response(order, db)
+    by_line = order_line_serials(db, order_id, current_user)
+    for item in result.items:
+        item.serials = by_line.get(item.id)
+    return result
 
 
 @router.patch("/{order_id}", response_model=OrderResponse)

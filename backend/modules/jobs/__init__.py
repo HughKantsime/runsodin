@@ -13,6 +13,8 @@ TABLES = [
     "print_presets",
     "print_jobs",
     "print_files",
+    "serial_sequences",
+    "piece_serials",
     "traceability_records",
     "traceability_policies",
 ]
