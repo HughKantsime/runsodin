@@ -28,6 +28,7 @@ def packing(labels):
     client, engine, user, _ = labels
     client.app.include_router(router, prefix="/api")
     with engine.begin() as db:
+        db.exec_driver_sql("INSERT INTO product_components(product_id,model_id,quantity_needed) VALUES(11,14,1)")
         db.execute(text("UPDATE orders SET order_number='Original' WHERE id=12"))
         db.execute(text("INSERT INTO orders(id,org_id,order_number) VALUES(22,1,'Second'),(32,2,'Other farm')"))
         db.execute(text("INSERT INTO order_items(id,order_id,product_id,quantity,fulfilled_quantity) VALUES(23,22,11,1,0),(24,22,11,2,0)"))
@@ -110,6 +111,19 @@ def test_resolve_order_number_without_customer_fields(packing):
     assert client.get(path, params={"order_id": 12}).status_code == 403
 
 
+def test_serial_lookup_omits_customer_fields(packing):
+    client, engine, *_ = packing
+    with engine.begin() as db:
+        db.exec_driver_sql("""UPDATE orders SET customer_name='Packing Test Customer',
+            customer_email='packing-test@example.invalid' WHERE id=12""")
+    assert pack(client).status_code == 200
+    response = client.get("/api/serials/W-01?details=true")
+    assert response.status_code == 200
+    assert response.json()["packed"] == {"order_id": 12, "order_number": "Original"}
+    for private in ("customer_name", "customer_email", "Packing Test Customer", "packing-test@example.invalid"):
+        assert private not in response.text
+
+
 def test_printed_piece_and_undo(packing):
     client, engine, user, _ = packing
     user.update(role="operator", group_id=1)
@@ -117,17 +131,17 @@ def test_printed_piece_and_undo(packing):
     response = pack(client)
     assert response.status_code == 200, response.text
     data = response.json()
-    assert data["serial"] == "W-01" and data["packed_count"] == data["quantity"] == 1
+    assert data["serial"] == "W-01" and data["packed_count"] == data["pieces_needed"] == data["quantity"] == 1
     assert data["packed"] == {"order_id": 12, "order_number": "Original", "order_item_id": 13, "packed_at": data["packed"]["packed_at"]}
     assert data["packed"]["packed_at"]
     assert pack(client).json()["detail"] == "This piece is already packed for order Original."
     assert pack(client, "W-02").json()["detail"] == "This order line has no room for another piece."
     assert client.get("/api/serials/W-01?details=true").json()["packed"] == {"order_id":12, "order_number":"Original"}
     item, = client.get("/api/orders/12").json()["items"]
-    assert item["packed_count"] == 1 and item["packed_serials"] == ["W-01"]
+    assert item["packed_count"] == item["pieces_needed"] == 1 and item["packed_serials"] == ["W-01"]
     user.update(role="viewer")
     item, = client.get("/api/orders/12").json()["items"]
-    assert "packed_count" not in item and "packed_serials" not in item
+    assert "packed_count" not in item and "packed_serials" not in item and "pieces_needed" not in item
     user.update(role="operator", _auth_kind="user_api_token", _token_scopes=["read:jobs"])
     assert client.get("/api/serials/W-01?details=true").json()["packed"] == {"packed": True}
     user.update(_token_scopes=["read", "write"])
@@ -145,7 +159,7 @@ def test_printed_piece_and_undo(packing):
 def test_stock_capacity_and_deletion(packing):
     client, engine, *_ = packing
     with engine.begin() as db:
-        db.exec_driver_sql("UPDATE piece_serials SET order_item_id=NULL")
+        db.exec_driver_sql("UPDATE piece_serials SET order_item_id=NULL,product_id=NULL")
     for serial, line in [("W-01",23), ("W-02",24)]:
         assert pack(client, serial, 22).json()["packed"]["order_item_id"] == line
     items = client.get("/api/orders/22").json()["items"]
@@ -155,10 +169,62 @@ def test_stock_capacity_and_deletion(packing):
         assert db.exec_driver_sql("SELECT packed_order_id,packed_order_item_id,packed_at,packed_by FROM piece_serials").all() == [(None,)*4]*2
 
 
+@pytest.mark.parametrize("historical", [False, True])
+def test_stock_packing_uses_ordered_quantity_times_bom(packing, historical):
+    client, engine, *_ = packing
+    with engine.begin() as db:
+        db.exec_driver_sql("UPDATE order_items SET quantity=3 WHERE id=13")
+        if historical:  # A hand-confirmed line has no production components.
+            db.exec_driver_sql("""INSERT INTO order_production_items(order_item_id,order_id,product_id,ordered_quantity,mode,confirmed_quantity)
+                VALUES(13,12,11,3,'historical',0)""")
+        db.exec_driver_sql("UPDATE product_components SET quantity_needed=2 WHERE product_id=11")
+        db.exec_driver_sql("UPDATE piece_serials SET order_item_id=NULL, product_id=NULL")
+        for index in range(3, 8):
+            db.execute(text("""INSERT INTO piece_serials(serial,org_id,sequence_id,job_id,attempt,piece_index,model_id)
+                SELECT :serial,org_id,sequence_id,job_id,attempt,:index,model_id FROM piece_serials WHERE serial='W-01'"""),
+                {"serial": f"W-{index:02}", "index": index})
+    for count in range(1, 7):
+        response = pack(client, f"W-{count:02}")
+        assert response.status_code == 200, response.text
+        line = response.json()
+        assert (line["packed_count"], line["pieces_needed"], line["quantity"]) == (count, 6, 3)
+    refused = pack(client, "W-07")
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "This order has no open line for this piece."
+    item, = client.get("/api/orders/12").json()["items"]
+    assert (item["packed_count"], item["pieces_needed"], item["quantity"]) == (6, 6, 3)
+
+
+def test_packing_limits_each_scheduled_model_on_its_line(packing):
+    client, engine, *_ = packing
+    with engine.begin() as db:
+        db.exec_driver_sql("INSERT INTO models(id,name,org_id) VALUES(15,'Base',1),(16,'Extra',1)")
+        db.exec_driver_sql("""INSERT INTO order_production_items(order_item_id,order_id,product_id,ordered_quantity,mode,confirmed_quantity)
+            VALUES(13,12,11,1,'printed',0)""")
+        db.exec_driver_sql("""INSERT INTO order_production_components(order_item_id,model_id,pieces_per_unit)
+            VALUES(13,14,1),(13,15,1)""")
+        db.exec_driver_sql("UPDATE product_components SET model_id=16 WHERE product_id=11")
+    first = pack(client)
+    assert first.status_code == 200
+    assert first.json()["pieces_needed"] == 2
+    assert pack(client, "W-02").status_code == 409  # Model 14 is full, model 15 is still needed.
+    with engine.begin() as db:
+        db.exec_driver_sql("UPDATE piece_serials SET model_id=16 WHERE serial='W-02'")
+    refused = pack(client, "W-02")
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "This order has no open line for this piece."
+    with engine.begin() as db:
+        db.exec_driver_sql("UPDATE piece_serials SET model_id=15 WHERE serial='W-02'")
+    second = pack(client, "W-02").json()
+    assert (second["packed_count"], second["pieces_needed"], second["quantity"]) == (2, 2, 1)
+    item, = client.get("/api/orders/12").json()["items"]
+    assert (item["packed_count"], item["pieces_needed"], item["quantity"]) == (2, 2, 1)
+
+
 def test_stock_order_line_edit_and_delete(packing):
     client, engine, *_ = packing
     with engine.begin() as db:
-        db.exec_driver_sql("UPDATE piece_serials SET order_item_id=NULL")
+        db.exec_driver_sql("UPDATE piece_serials SET order_item_id=NULL,product_id=NULL")
         db.exec_driver_sql("UPDATE order_items SET quantity=2 WHERE id=23")
     assert pack(client, "W-01", 22).status_code == pack(client, "W-02", 22).status_code == 200
     assert client.patch("/api/orders/22/items/23", json={"quantity": 1}).status_code == 409
@@ -175,11 +241,13 @@ def test_refusals_and_isolation(packing):
     assert pack(client, order=32).status_code == 404
     user.update(group_id=1)
     with engine.begin() as db:
-        db.exec_driver_sql("UPDATE piece_serials SET order_item_id=NULL,product_id=NULL")
-    assert pack(client).json()["detail"] == "This piece has no product and cannot be packed for an order."
+        db.exec_driver_sql("UPDATE piece_serials SET order_item_id=NULL,product_id=NULL,model_id=NULL")
+    response = pack(client)
+    assert response.status_code == 409
+    assert response.json()["detail"] == "This piece has no model and cannot be packed for an order."
     with engine.begin() as db:
-        db.exec_driver_sql("UPDATE piece_serials SET product_id=101")
-    assert pack(client).json()["detail"] == "This order has no open line for this product."
+        db.exec_driver_sql("UPDATE piece_serials SET model_id=14,product_id=101")
+    assert pack(client).json()["detail"] == "This order has no open line for this piece."
     with engine.begin() as db:
         db.exec_driver_sql("UPDATE piece_serials SET packed_order_id=32")
     assert pack(client).json()["detail"] == "This piece is already packed."
@@ -220,10 +288,11 @@ def test_two_packers_one_place(native_engine, monkeypatch):
         db.exec_driver_sql("INSERT INTO users(id,username,password_hash,role,is_active) VALUES(1,'packer','x','admin',true)")
         db.exec_driver_sql("INSERT INTO jobs(id,item_name,status,charged_to_org_id) VALUES(1,'Widget','completed',1)")
         seed_order(db)
+        db.exec_driver_sql("INSERT INTO product_components(product_id,model_id,quantity_needed) VALUES(11,14,1)")
         db.exec_driver_sql("""INSERT INTO serial_sequences(id,name,scope_kind,prefix,date_part,pad,next_value,reset,period_key,active)
             VALUES(1,'Pieces','all','','',2,3,'never','',true)""")
-        db.exec_driver_sql("""INSERT INTO piece_serials(serial,org_id,sequence_id,job_id,attempt,piece_index,product_id)
-            VALUES('01',1,1,1,0,1,11),('02',1,1,1,0,2,11)""")
+        db.exec_driver_sql("""INSERT INTO piece_serials(serial,org_id,sequence_id,job_id,attempt,piece_index,model_id)
+            VALUES('01',1,1,1,0,1,14),('02',1,1,1,0,2,14)""")
     gate = Barrier(2)
     def attempt(serial):
         with Session(native_engine) as db:

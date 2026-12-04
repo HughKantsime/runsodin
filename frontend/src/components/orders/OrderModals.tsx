@@ -292,7 +292,7 @@ export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, o
                   <span className="font-medium">{item.quantity}x</span> {item.product_name || `Product #${item.product_id}`}
                   {item.serials?.length > 0 && hasFeature('traceability') && canDo('jobs.traceability') && <PieceSerials values={item.serials} groups={item.serial_groups} />}
                   {trace && canDo('jobs.traceability') && item.packed_count != null && <div className="break-all">
-                    <p>Packed {item.packed_count} of {item.quantity}</p>
+                    <p>Packed {item.packed_count} of {item.pieces_needed} pieces</p>
                     <ul>{item.packed_serials?.map(serial => <li key={serial}>{serial}</li>)}</ul>
                   </div>}
                   {item.product_sku && <span className="text-sm ml-2 text-[var(--brand-muted)]">({item.product_sku})</span>}

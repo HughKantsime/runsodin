@@ -140,6 +140,7 @@ class OrderLineSerialGroup(BaseModel):
 class OrderItemResponse(OrderItemBase):
     serials: Optional[List[str]] = None
     packed_count: Optional[int] = None
+    pieces_needed: Optional[int] = None
     packed_serials: Optional[List[str]] = None
     serial_groups: Optional[List[OrderLineSerialGroup]] = None
     _legacy_quantity = field_validator('quantity', mode='before')(read_null_as_default)
@@ -157,6 +158,7 @@ class OrderItemResponse(OrderItemBase):
         data = serialize(self)
         if self.packed_count is None:
             data.pop("packed_count", None)
+            data.pop("pieces_needed", None)
             data.pop("packed_serials", None)
         if self.serials is None:
             data.pop("serials", None)

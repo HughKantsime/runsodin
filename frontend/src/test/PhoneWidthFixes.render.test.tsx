@@ -115,13 +115,14 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   })
 
   it('fits the packing dialog, long serials and manual entry at 390 px', async () => {
-    const item = { id: 2, product_name: 'Gear'.repeat(50), quantity: 2, packed_count: 1,
+    const item = { id: 2, product_name: 'Gear'.repeat(50), quantity: 2, pieces_needed: 6, packed_count: 1,
       packed_serials: ['G'.repeat(64)] } as OrderItem
     mount(<PackByScan order={{ id: 1, order_number: '42', items: [item] }} onClose={() => {}} />)
     await screen.findByLabelText('Piece serial')
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
     try {
       await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${document.body.innerHTML}`)
+      expect(await page.getByText('Packed 1 of 6 pieces').isVisible()).toBe(true)
       for (const label of ['Undo', 'Pack piece']) {
         const box = await page.getByRole('button', { name: label }).boundingBox()
         expect(box).toBeTruthy()

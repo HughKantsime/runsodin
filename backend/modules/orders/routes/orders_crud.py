@@ -26,7 +26,7 @@ from core.rbac import (
     require_role,
 )
 from core.base import OrderStatus, JobStatus
-from modules.orders.owed import plate_sizes
+from modules.orders.owed import order_piece_requirements, plate_sizes, product_component_demands
 from modules.orders.models import Product, ProductComponent, Order, OrderItem, OrderProductionItem
 from modules.orders.product_costing import estimated_order_financials
 from modules.inventory.models import Consumable, ConsumableUsage, ProductConsumable
@@ -289,11 +289,13 @@ def get_order(order_id: int, current_user: dict = Depends(require_role("viewer")
     by_line = order_line_piece_groups(db, order_id, current_user)
     packed = order_line_piece_groups(db, order_id, current_user, packed=True)
     if packed is not None:
+        requirements = order_piece_requirements(db, order_id)
         result.packing_org_id = order.org_id or 0
     for item in result.items:
         if packed is not None:
             item.packed_serials = [s for group in packed.get(item.id, []) for s in group["serials"]]
             item.packed_count = len(item.packed_serials)
+            item.pieces_needed = sum(requirements.get(item.id, {}).values())
         if groups := by_line.get(item.id):
             item.serial_groups = [OrderLineSerialGroup(**group) for group in groups]
             item.serials = [serial for group in groups for serial in group["serials"]]
@@ -507,7 +509,7 @@ def schedule_order(order_id: int, current_user: dict = Depends(require_action("o
         if item.quantity <= 0:
             raise HTTPException(status_code=409, detail="Order quantities must be positive")
         requirements[item.id]={}
-        for component in product.components:
+        for component, pieces_needed in product_component_demands(item):
             model = component.model
             if not model or not check_org_access(current_user, model.org_id):
                 raise HTTPException(status_code=404, detail="Model not found")
@@ -516,7 +518,6 @@ def schedule_order(order_id: int, current_user: dict = Depends(require_action("o
             if component.quantity_needed <= 0:
                 raise HTTPException(status_code=409, detail="BOM quantities must be positive")
             requirements[item.id][model.id]=requirements[item.id].get(model.id,0)+component.quantity_needed
-            pieces_needed = item.quantity * component.quantity_needed
             pieces_per_job = model.quantity_per_bed if model.quantity_per_bed is not None else 1
             if pieces_per_job <= 0:
                 raise HTTPException(status_code=409, detail="Model bed quantity must be positive")

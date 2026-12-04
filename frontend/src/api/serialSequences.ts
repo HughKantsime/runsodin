@@ -40,6 +40,7 @@ function packParams(org?: number, order?: number) {
 export interface PackResult extends PieceRecord {
   packed: { order_id: number; order_number: string; order_item_id: number; packed_at: string }
   packed_count: number
+  pieces_needed: number
   quantity: number
 }
 

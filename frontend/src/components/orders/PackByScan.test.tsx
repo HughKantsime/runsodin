@@ -16,10 +16,10 @@ vi.mock('./MeasuredFilamentCost', () => ({ default: () => null }))
 vi.mock('./ShowFulfillment', () => ({ default: () => null }))
 
 const order = { id: 12, packing_org_id: 1, order_number: 'ABC-123', status: 'pending',
-  items: [{ id: 3, product_id: 7, product_name: 'Gear', quantity: 2, packed_serials: [], packed_count: 0 }] } as Order
+  items: [{ id: 3, product_id: 7, product_name: 'Gear', quantity: 2, pieces_needed: 6, packed_serials: [], packed_count: 0 }] } as Order
 const record = { serial: 'W-01', job_id: 1, job_name: 'Gear plate', attempt: 0, piece_index: 1, piece_count: 2 }
 const result: PackResult = { ...record, packed: { order_id: 12, order_number: 'ABC-123', order_item_id: 3, packed_at: '2026-12-04' },
-  packed_count: 1, quantity: 2 }
+  packed_count: 1, quantity: 2, pieces_needed: 8 }
 let client: QueryClient
 function mount(page: React.ReactNode) {
   render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/serials/W-01']}>
@@ -45,17 +45,19 @@ afterEach(() => { cleanup(); client.clear(); vi.restoreAllMocks() })
 it('packs a page QR under its line, keeps scanning after a refusal and undoes the assignment', async () => {
   detail()
   expect(screen.getByRole('link', { name: 'Order tag' })).toHaveAttribute('href', '/api/orders/12/tag?format=pdf')
+  expect(screen.getByText('Packed 0 of 6 pieces')).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: 'Pack by scan' }))
+  expect(screen.getByText('Packed 0 of 6 pieces')).toBeVisible()
   await enter('Piece serial', 'https://example.invalid/farm/serials/W%2D01', 'Pack piece')
-  expect(await screen.findByText('Packed 1 of 2')).toBeVisible()
+  expect(await screen.findByText('Packed 1 of 8 pieces')).toBeVisible()
   expect(screen.getByText('W-01')).toBeVisible()
   expect(serialSequences.pack).toHaveBeenCalledWith('W-01', 12, 1)
-  vi.mocked(serialSequences.pack).mockRejectedValueOnce(new Error('This order has no open line for this product.'))
+  vi.mocked(serialSequences.pack).mockRejectedValueOnce(new Error('This order has no open line for this piece.'))
   await enter('Piece serial', 'Bad', 'Pack piece')
-  expect(await screen.findByRole('alert')).toHaveTextContent('This order has no open line for this product.')
+  expect(await screen.findByRole('alert')).toHaveTextContent('This order has no open line for this piece.')
   expect(screen.getByLabelText('Piece serial')).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
-  expect(await screen.findByText('Packed 0 of 2')).toBeVisible()
+  expect(await screen.findByText('Packed 0 of 8 pieces')).toBeVisible()
   expect(serialSequences.unpack).toHaveBeenCalledWith('W-01', 1, 12)
 })
 

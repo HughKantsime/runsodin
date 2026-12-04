@@ -95,6 +95,33 @@ def owed_production(executor, order_id):
     return {"order_id": order_id, "items": items, "reason": reason}
 
 
+def product_component_demands(item):
+    """Live BOM demand for an unscheduled line, in pieces of each component."""
+    for component in item.product.components:
+        yield component, (item.quantity or 0) * (component.quantity_needed or 0)
+
+
+def order_piece_requirements(db, order_id):
+    """Required pieces by line and model, independent of how many jobs have completed."""
+    from sqlalchemy.orm import joinedload
+    from modules.orders.models import OrderItem, Product
+
+    scheduled = owed_production(db, order_id)["items"]
+    if any(line["components"] for line in scheduled):
+        return {line["order_item_id"]: {c["model_id"]: c["needed"] for c in line["components"]}
+                for line in scheduled}
+
+    requirements = {}
+    items = db.query(OrderItem).options(joinedload(OrderItem.product).selectinload(Product.components)).filter(
+        OrderItem.order_id == order_id)
+    for item in items:
+        models = requirements[item.id] = {}
+        if item.product:
+            for component, pieces in product_component_demands(item):
+                models[component.model_id] = models.get(component.model_id, 0) + pieces
+    return requirements
+
+
 def plate_sizes(pieces, capacity):
     for printed in range(0, pieces, capacity):
         yield min(capacity, pieces - printed)

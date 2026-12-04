@@ -15,7 +15,7 @@ export default function PackByScan({ order, onClose, onUpdated }: {
   onUpdated?: () => void | Promise<void>
 }) {
   const [lines, setLines] = useState(() => order.items.map(item => ({
-    id: item.id, label: item.product_name || 'Product #' + item.product_id, quantity: item.quantity,
+    id: item.id, label: item.product_name || 'Product #' + item.product_id, piecesNeeded: item.pieces_needed,
     count: item.packed_count ?? 0, serials: item.packed_serials ?? [],
   })))
   const [busy, setBusy] = useState(false)
@@ -32,7 +32,7 @@ export default function PackByScan({ order, onClose, onUpdated }: {
     try {
       const result = await serialSequences.pack(pieceCode(code), order.id, org)
       setLines(previous => previous.map(line => line.id === result.packed.order_item_id
-        ? { ...line, count: result.packed_count, quantity: result.quantity,
+        ? { ...line, count: result.packed_count, piecesNeeded: result.pieces_needed,
           serials: [...line.serials.filter(s => s !== result.serial), result.serial] } : line))
       await refreshOrder()
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not pack this piece.') }
@@ -54,7 +54,7 @@ export default function PackByScan({ order, onClose, onUpdated }: {
       <CodeScanner label="Piece serial" onCode={pack} disabled={busy} submitLabel="Pack piece" />
       {error && <p role="alert">{error}</p>}
       <div aria-live="polite">{lines.map(line => <section key={line.id} className="my-2">
-        <h3 className="font-medium">{line.label}</h3><p>Packed {line.count} of {line.quantity}</p>
+        <h3 className="font-medium">{line.label}</h3><p>Packed {line.count} of {line.piecesNeeded} pieces</p>
         <ul>{line.serials.map(serial => <li key={serial}>{serial}{' '}
           <button type="button" className="underline" disabled={busy} onClick={() => undo(serial, line.id)}>Undo</button>
         </li>)}</ul>

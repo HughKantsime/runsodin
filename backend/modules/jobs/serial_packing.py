@@ -4,7 +4,8 @@ from sqlalchemy import text
 
 from core.dependencies import log_audit
 from core.rbac import require_org_write
-from core.traceability import one
+from core.traceability import one, rows
+from modules.orders.services import order_piece_requirements
 from modules.jobs.serial_records import find_piece, piece_record, readable_order, visible_piece_references
 
 
@@ -48,23 +49,32 @@ def pack_piece(db, user, serial, org_id, order_id):
             number = refs.get("order_number") or refs.get("order_id")
             raise HTTPException(409, f"This piece was printed for order {number}." if number else
                                 "This piece was printed for a different order.")
-    if piece["product_id"] is None:
-        raise HTTPException(409, "This piece has no product and cannot be packed for an order.")
-    line = one(db, """SELECT i.id, i.quantity, count(p.id) AS packed_count FROM order_items i
+    model = piece["model_id"]
+    if model is None:
+        raise HTTPException(409, "This piece has no model and cannot be packed for an order.")
+    requirements = order_piece_requirements(db, order_id)
+    candidates = rows(db, """SELECT i.id, i.quantity, count(p.id) AS packed_count,
+        count(CASE WHEN p.model_id=:model THEN 1 END) AS model_count FROM order_items i
         LEFT JOIN piece_serials p ON p.packed_order_id=i.order_id AND p.packed_order_item_id=i.id
-        WHERE i.order_id=:order AND i.product_id=:product AND (:source=0 OR i.id=:source)
-        GROUP BY i.id,i.quantity HAVING count(p.id)<i.quantity ORDER BY i.id LIMIT 1""",
-        order=order_id, product=piece["product_id"], source=source or 0)
-    if not line:
-        raise HTTPException(409, "This order line has no room for another piece." if source else
-                            "This order has no open line for this product.")
+        WHERE i.order_id=:order AND i.product_id=COALESCE(:product,i.product_id) AND (:source=0 OR i.id=:source)
+        GROUP BY i.id,i.quantity ORDER BY i.id""",
+        order=order_id, product=piece["product_id"], source=source or 0, model=model)
+    for line in candidates:
+        needed = requirements.get(line["id"], {}).get(model, 0)
+        if line["model_count"] < needed:
+            break
+        if source is not None and needed:
+            raise HTTPException(409, "This order line has no room for another piece.")
+    else:
+        raise HTTPException(409, "This order has no open line for this piece.")
     saved = one(db, """UPDATE piece_serials SET packed_order_id=:order, packed_order_item_id=:line,
         packed_at=CURRENT_TIMESTAMP, packed_by=:actor WHERE id=:id RETURNING *""",
         order=order_id, line=line["id"], actor=user["id"], id=piece["id"])
     log_audit(db, "piece.packed", "piece_serial", piece["id"], {"order_id": order_id, "order_item_id": line["id"]})
     result = piece_record(db, user, saved, job, details=True)
     result["packed"].update(order_item_id=line["id"], packed_at=saved["packed_at"])
-    result.update(packed_count=line["packed_count"] + 1, quantity=line["quantity"])
+    result.update(packed_count=line["packed_count"] + 1, quantity=line["quantity"],
+                  pieces_needed=sum(requirements[line["id"]].values()))
     db.commit()
     return result
 
