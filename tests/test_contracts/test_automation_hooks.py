@@ -5,7 +5,7 @@ from hashlib import sha256
 import hmac
 from importlib import import_module
 import json
-from threading import Barrier
+from threading import Barrier, Event
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -389,7 +389,7 @@ def test_blocked_hook_does_not_delay_outbox_replay(monkeypatch):
     started, release = Event(), Event()
     replayed_while_blocked = Event()
 
-    def block(engine):
+    def block(engine, *, stop_event=None):
         started.set()
         release.wait(3)
 
@@ -434,6 +434,119 @@ def test_hook_sweep_budget_leaves_due_rows_for_next_pass(farm, monkeypatch):
     assert [r["attempts"] for r in records(engine)] == [1, 1, 1, 1, 0]
     automation_sender.sweep(engine)
     assert [r["status"] for r in records(engine)] == ["delivered"] * 5
+
+
+def test_shutdown_during_first_send_leaves_second_row_due(farm, monkeypatch):
+    client, engine, *_ = farm
+    url = f"{HOOKS}/{create(client)['id']}/test"
+    for _ in range(2):
+        assert client.post(url).status_code == 200
+    stop = Event()
+
+    def post(*args, **kwargs):
+        stop.set()
+        return SimpleNamespace(status_code=204)
+
+    monkeypatch.setattr(automation_sender, "safe_post", post)
+    automation_sender.sweep(engine, stop_event=stop)
+    assert [(r["status"], r["attempts"]) for r in records(engine)] == [("delivered", 1), ("pending", 0)]
+
+
+def test_expired_fifth_claim_fails_once_without_another_post(farm, monkeypatch):
+    client, engine, _, license = farm
+    url = f"{HOOKS}/{create(client)['id']}"
+    identifier = client.post(url + "/test").json()["id"]
+    with engine.begin() as db:
+        db.execute(update(deliveries).values(attempts=4))
+        db.execute(update(hooks).values(consecutive_failures=19))
+    post = Mock(side_effect=SystemExit)
+    monkeypatch.setattr(automation_sender, "safe_post", post)
+    with pytest.raises(SystemExit):
+        automation_sender.send_one(engine, identifier)
+    post.assert_called_once()
+    post.reset_mock()
+    post.side_effect = None
+    post.return_value = SimpleNamespace(status_code=204)
+    automation_sender.sweep(engine)
+    assert records(engine)[0]["status"] == "pending"
+    with engine.begin() as db:
+        db.execute(update(deliveries).values(next_attempt_at=datetime.now(timezone.utc) - timedelta(seconds=1)))
+    automation_sender.send_one(engine, identifier)
+    license.has_feature.return_value = False
+    automation_sender.sweep(engine)
+    assert records(engine)[0]["status"] == "pending"
+    license.has_feature.return_value = True
+    automation_sender.sweep(engine)
+    automation_sender.sweep(engine)
+    post.assert_not_called()
+    row, = records(engine)
+    assert (row["attempts"], row["status"], row["last_status_code"], row["last_error"]) == (
+        5, "failed", None, "ODIN could not confirm the last attempt.")
+    with engine.connect() as db:
+        assert db.scalar(select(hooks.c.consecutive_failures)) == 20
+    assert not client.get(url).json()["is_enabled"]
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
+def test_success_survives_concurrent_disabling_failure(farm, native_engine, monkeypatch):
+    engine = native_engine
+    bootstrap_database(engine)
+    with engine.begin() as db:
+        hook_id = db.scalar(insert(hooks).values(name="Farm", target_url=DRAFT["target_url"],
+            secret="example", events=[], consecutive_failures=19).returning(hooks.c.id))
+        failed, succeeded = [automation_hooks.enqueue(db, hook_id, automation_hooks.occurrence("test", None, "info"))
+                             for _ in range(2)]
+    together = Barrier(2)
+    failure_recorded = Event()
+
+    def post(*args, headers, **kwargs):
+        success = int(headers["X-ODIN-Delivery"]) == succeeded
+        together.wait(timeout=5)
+        # Exercise both transactions racing on PostgreSQL. On SQLite force the
+        # ordering where disable retires the successful worker's claimed row.
+        if success and engine.dialect.name == "sqlite":
+            if not failure_recorded.wait(5):
+                raise TimeoutError
+        return SimpleNamespace(status_code=204 if success else 503)
+
+    monkeypatch.setattr(automation_sender, "safe_post", post)
+    with ThreadPoolExecutor(2) as pool:
+        failure = pool.submit(automation_sender.send_one, engine, failed)
+        success = pool.submit(automation_sender.send_one, engine, succeeded)
+        try:
+            failure.result(timeout=10)
+        finally:
+            failure_recorded.set()
+        success.result(timeout=10)
+    first, second = records(engine)
+    assert first["last_status_code"] == 503
+    assert (second["status"], second["last_status_code"]) == ("delivered", 204)
+
+
+def test_malformed_hook_port_returns_existing_bad_request(farm):
+    client, *_ = farm
+    target = "https://host:abc/x"
+    response = client.post(HOOKS, json={**DRAFT, "target_url": target})
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Enter a valid web address without a username or password."
+    with pytest.raises(HTTPException) as error:
+        webhook_utils._validate_webhook_url(target, allow_hook_private=False)
+    assert (error.value.status_code, error.value.detail) == (400, "Invalid webhook URL")
+
+
+def test_deadline_accepts_anyio_3_resolver_signature(monkeypatch):
+    import anyio
+    import httpx
+
+    async def legacy_run_sync(func, *, cancellable=False):
+        assert cancellable
+        return func()
+
+    monkeypatch.setattr(anyio.to_thread, "run_sync", legacy_run_sync)
+    transport = httpx.MockTransport(lambda request: httpx.Response(204))
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: client(transport=transport, **kwargs))
+    assert webhook_utils.safe_post("https://8.8.8.8/", status_deadline=1).status_code == 204
 
 
 def test_hook_sender_uses_shared_decryption(farm, monkeypatch):

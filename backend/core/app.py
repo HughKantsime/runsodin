@@ -6,6 +6,7 @@ import logging
 import os
 import pathlib
 from contextlib import asynccontextmanager
+from threading import Event
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from core.license_lock import LicenseLockError
@@ -552,7 +553,8 @@ def create_app() -> FastAPI:
         from modules.notifications.alert_outbox import run_sweeper
         from modules.notifications.automation_sender import run_sweeper as run_hook_sweeper
         outbox_task = asyncio.create_task(run_sweeper())
-        hook_task = asyncio.create_task(run_hook_sweeper())
+        hook_stop = Event()
+        hook_task = asyncio.create_task(run_hook_sweeper(stop_event=hook_stop))
         from modules.system.audit_integrity_job import run as audit_maintenance
         audit_task = asyncio.create_task(audit_maintenance())
         # Raises maintenance due-soon / overdue alerts once per stage change (hourly).
@@ -572,6 +574,7 @@ def create_app() -> FastAPI:
             try:
                 yield
             finally:
+                hook_stop.set()
                 await asyncio.to_thread(drain, 30)
         finally:
             shutdown()

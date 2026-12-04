@@ -144,10 +144,11 @@ def change_hook(hook_id: int, body: Changes, user=admin, db: Session = Depends(g
         hook.disabled_reason = None
     elif body.is_enabled is False and not hook.disabled_reason:
         hook.disabled_reason = "An administrator disabled this hook."
-    # Also retire pending rows left by older versions when re-enabling a hook.
-    if body.is_enabled is not None and (not was_enabled or not body.is_enabled):
-        fail_pending(db, hook_id)
     hook.updated_at = datetime.now(timezone.utc)
+    # Flush the hook update before retiring deliveries, as in the sender.
+    if body.is_enabled is not None and (not was_enabled or not body.is_enabled):
+        db.flush()
+        fail_pending(db, hook_id)
     log_audit(db, "automation_hook.changed", "automation_hook", hook_id)
     db.commit()
     return details(hook)

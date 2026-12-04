@@ -90,7 +90,10 @@ def _validate_webhook_url(url: str, *, allow_hook_private=None) -> None:
     # Only automation hooks supply the installation's private-network setting.
     hook_port = None
     if allow_hook_private is not None:
-        hook_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        try:
+            hook_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid webhook URL") from None
 
     from core.itar import is_itar_mode
     if is_itar_mode():
@@ -332,7 +335,7 @@ async def _post_status(target, resolve, timeout, deadline, kwargs):
     try:
         with anyio.fail_after(deadline):
             # A stalled OS resolver may finish later. Only this task can start the POST.
-            ips, port, host, _ = await anyio.to_thread.run_sync(resolve, abandon_on_cancel=True)
+            ips, port, host, _ = await anyio.to_thread.run_sync(resolve, cancellable=True)
             async with httpx.AsyncClient(trust_env=False, timeout=timeout) as client:
                 kwargs["follow_redirects"] = False  # A redirect target is outside this pin.
                 headers = httpx.Headers(kwargs.pop("headers", {}))
