@@ -17,6 +17,7 @@ import re
 import socket
 import ssl
 import urllib.parse
+from functools import partial
 
 from fastapi import HTTPException
 
@@ -36,12 +37,19 @@ class WebhookSSRFError(Exception):
 _BLOCKED_HOSTNAME_PREFIXES = ("localhost", "127.", "169.254.", "0.", "::1")
 
 
-def _is_disallowed_address(addr_str: str) -> bool:
+_HOOK_PRIVATE_RANGES = tuple(ipaddress.ip_network(cidr) for cidr in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7",
+))
+
+
+def _is_disallowed_address(addr_str: str, *, allow_hook_private=False, port=None) -> bool:
     """Return True if the given IP string is in a disallowed range."""
     try:
         addr = ipaddress.ip_address(addr_str)
     except ValueError:
         return False
+    if allow_hook_private and any(addr in network for network in _HOOK_PRIVATE_RANGES):
+        return is_blocked_device_address(addr) or _is_odin_service(addr_str, port)
     return (
         addr.is_loopback
         or addr.is_link_local
@@ -52,7 +60,7 @@ def _is_disallowed_address(addr_str: str) -> bool:
     )
 
 
-def _validate_webhook_url(url: str) -> None:
+def _validate_webhook_url(url: str, *, allow_hook_private=None) -> None:
     """Validate a webhook URL is not targeting internal infrastructure (SSRF prevention).
 
     Allows http:// and https:// schemes only.
@@ -79,6 +87,14 @@ def _validate_webhook_url(url: str) -> None:
     if any(host.startswith(p) for p in _BLOCKED_HOSTNAME_PREFIXES):
         raise HTTPException(status_code=400, detail="Webhook URL targets a blocked host")
 
+    # Only automation hooks supply the installation's private-network setting.
+    hook_port = None
+    if allow_hook_private is not None:
+        try:
+            hook_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid webhook URL") from None
+
     from core.itar import is_itar_mode
     if is_itar_mode():
         # The only webhook ITAR mode can send goes to the local network, so a literal
@@ -91,9 +107,11 @@ def _validate_webhook_url(url: str) -> None:
             raise HTTPException(
                 status_code=400,
                 detail="ITAR mode is on: a webhook address must be on the local network")
+        if hook_port is not None and _is_odin_service(literal, hook_port):
+            raise HTTPException(status_code=400, detail="Webhook URL targets a blocked host")
         return
 
-    if _is_disallowed_address(host):
+    if _is_disallowed_address(host, allow_hook_private=allow_hook_private, port=hook_port):
         raise HTTPException(status_code=400, detail="Webhook URL targets a blocked host")
 
 
@@ -142,7 +160,7 @@ def _is_odin_service(ip_str: str, port: int) -> bool:
     return address in {_plain_address(own) for own in own_interface_addresses()}
 
 
-def _resolve_and_pin(url: str, local_only: bool = False) -> tuple[list[str], int, str, str]:
+def _resolve_and_pin(url: str, local_only: bool = False, *, allow_hook_private=False) -> tuple[list[str], int, str, str]:
     """Resolve the URL's hostname, validate every returned address, and
     return the tuple needed to pin the upcoming connection:
         (validated_ips, port, original_hostname, scheme)
@@ -160,7 +178,8 @@ def _resolve_and_pin(url: str, local_only: bool = False) -> tuple[list[str], int
     def refusal(ip_str):
         if itar:
             return _itar_webhook_refusal(ip_str)
-        return "private/reserved" if _is_disallowed_address(ip_str) else None
+        if _is_disallowed_address(ip_str, allow_hook_private=allow_hook_private, port=port):
+            return "private/reserved"
     if not url:
         raise WebhookSSRFError("Empty webhook URL")
     parsed = urllib.parse.urlparse(url)
@@ -181,7 +200,7 @@ def _resolve_and_pin(url: str, local_only: bool = False) -> tuple[list[str], int
         if itar and (_itar_webhook_refusal(ip_str) or _is_odin_service(ip_str, port)):
             reason = _itar_webhook_refusal(ip_str) or "it is one of ODIN's own services"
             raise WebhookSSRFError(f"Webhook URL {host} refused: {reason}")
-        if not itar and _is_disallowed_address(ip_str):
+        if not itar and refusal(ip_str):
             raise WebhookSSRFError(
                 f"Webhook URL targets a private/reserved address: {host}"
             )
@@ -308,7 +327,35 @@ def _pin_dns(hostname: str, port: int, ips: list[str]):
         _dns_pin_state.reset(token)
 
 
-def safe_post(url: str, **kwargs):
+async def _post_status(target, resolve, timeout, deadline, kwargs):
+    """Cancel network I/O at the deadline and close the response at its headers."""
+    import anyio
+    import httpx
+
+    try:
+        with anyio.fail_after(deadline):
+            # A stalled OS resolver may finish later. Only this task can start the POST.
+            ips, port, host, _ = await anyio.to_thread.run_sync(resolve, cancellable=True)
+            async with httpx.AsyncClient(trust_env=False, timeout=timeout) as client:
+                kwargs["follow_redirects"] = False  # A redirect target is outside this pin.
+                headers = httpx.Headers(kwargs.pop("headers", {}))
+                headers["Host"] = target.netloc.decode("ascii")
+                for ip in ips:
+                    # Connect to a validated literal while preserving HTTP Host and TLS identity.
+                    try:
+                        async with client.stream(
+                            "POST", target.copy_with(host=ip, port=port), headers=headers,
+                            extensions={"sni_hostname": normalize_hostname(host)}, **kwargs
+                        ) as response:
+                            return response
+                    except (httpx.ConnectError, httpx.ConnectTimeout):
+                        if ip == ips[-1]:
+                            raise
+    except TimeoutError as exc:
+        raise httpx.TimeoutException("Webhook deadline exceeded") from exc
+
+
+def safe_post(url: str, *, allow_hook_private=False, status_deadline=None, **kwargs):
     """SSRF-safe POST for USER-SUPPLIED webhook URLs (Discord, Slack,
     ntfy, generic, org webhooks).
 
@@ -319,6 +366,9 @@ def safe_post(url: str, **kwargs):
 
     trust_env=False prevents a proxy from doing a second, unpinned lookup.
     Context-local pins let concurrent dispatches proceed independently.
+
+    With status_deadline, return a closed, unbuffered response as soon as its
+    headers arrive. The deadline in seconds includes DNS and all network I/O.
 
     When `ODIN_ITAR_MODE=1` the rule applied to that same single answer is the
     opposite one: every address must be on the local network (RFC 1918 or IPv6
@@ -338,8 +388,14 @@ def safe_post(url: str, **kwargs):
 
     # One lookup. _resolve_and_pin applies the ITAR rule or the SSRF rule to that one
     # answer; a separate ITAR lookup before it let a second, different answer be pinned.
-    validated_ips, port, hostname, _scheme = _resolve_and_pin(url, local_only=is_itar_mode())
+    private_options = {"allow_hook_private": True} if allow_hook_private else {}
     timeout = kwargs.pop("timeout", 10)
+    if status_deadline is not None:
+        import anyio
+        target = _httpx.URL(url)
+        resolve = partial(_resolve_and_pin, str(target), local_only=is_itar_mode(), **private_options)
+        return anyio.run(_post_status, target, resolve, timeout, status_deadline, kwargs)
+    validated_ips, port, hostname, _scheme = _resolve_and_pin(url, local_only=is_itar_mode(), **private_options)
     with _pin_dns(hostname, port, validated_ips):
         with _httpx.Client(trust_env=False, timeout=timeout) as client:
             return client.post(url, **kwargs)

@@ -147,6 +147,9 @@ def dispatch_alert(
                                           alert_type=alert_type, org_id=resource_org_id, printer_id=printer_id,
                                           job_id=job_id, spool_id=spool_id, title=title, message=message,
                                           metadata=metadata)
+            if webhook and not shared_duplicate:
+                from modules.notifications.automation_hooks import stage_occurrence
+                stage_occurrence(conn, alert_type, severity, resource_org_id, printer_id, job_id)
             webhook_claims = None
             if not suppress and webhook and daily_claim:
                 webhook_claims = claim_webhooks(

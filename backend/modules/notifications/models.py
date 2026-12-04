@@ -16,6 +16,17 @@ from sqlalchemy.sql import func
 from core.base import Base, AlertType, AlertSeverity, _ENUM_VALUES
 
 
+hooks, deliveries = import_module("core.schema.migrations.082_automation_hooks").tables(Base.metadata)
+
+
+class AutomationHook(Base):
+    __table__ = hooks
+
+
+class AutomationHookDelivery(Base):
+    __table__ = deliveries
+
+
 def stored_classification_matches(column, *values):
     """Case-insensitive comparison against a stored alert_type or severity column."""
     normalized = func.lower(cast(column, String))

@@ -565,7 +565,10 @@ def stage_alert(
                 webhook=defer_webhook,
                 alert_type=atype, severity=severity.value if hasattr(severity, "value") else severity,
                 title=title, message=message, printer_id=printer_id, job_id=job_id, spool_id=spool_id)
-    return StagedAlert(alerts_created, attempted_claim or attempted_webhook_claim or seeded_preferences or alerts_created > 0 or deferred_recorded > 0 or
+    from modules.notifications.automation_hooks import stage_occurrence
+    queued = not shared_duplicate and stage_occurrence(
+        db, alert_type, severity, _printer_org_id, printer_id, job_id)
+    return StagedAlert(alerts_created, queued or attempted_claim or attempted_webhook_claim or seeded_preferences or alerts_created > 0 or deferred_recorded > 0 or
                        (job_id is not None and alert_type in (AlertType.QUEUE_SKIPPED, AlertType.QUEUE_FAILED_START)), alert_type, severity, title, message,
                        printer_id, job_id, spool_id, _printer_org_id,
                        _suppress_external or (shared_duplicate and not (push_users or email_users)), tuple(push_users), tuple(email_users), tuple(in_app_users), admin_database_alert, tuple(claims.values()), suppress_webhook, webhook_claims)

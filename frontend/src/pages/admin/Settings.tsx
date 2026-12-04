@@ -8,6 +8,7 @@ import Permissions from './Permissions'
 import Branding from './Branding'
 import OIDCSettings from '../../components/admin/OIDCSettings'
 import RosterSettings from '../../components/admin/RosterSettings'
+import AutomationHooks from '../../components/admin/AutomationHooks'
 import WebhookSettings from '../../components/admin/WebhookSettings'
 import GroupManager from '../../components/admin/GroupManager'
 import { getCurrentUser } from '../../permissions'
@@ -141,6 +142,7 @@ export default function Settings() {
       {/* ==================== INTEGRATIONS TAB (Webhooks) ==================== */}
       {shownTab === 'integrations' && <div className="max-w-4xl">
         <WebhookSettings />
+        <AutomationHooks />
         <AuditIntegritySettings />
         {lic.hasFeature('roster_sync') && getCurrentUser()?.role === 'admin' && getCurrentUser()?.group_id != null && <RosterSettings />}
       </div>}

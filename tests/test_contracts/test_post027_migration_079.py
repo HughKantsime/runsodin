@@ -14,7 +14,7 @@ migration = import_module("core.schema.migrations.079_slicer_arrival")
 
 @pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
 def test_fresh_and_upgraded_destinations(native_engine):
-    assert CURRENT_ORM_BASELINE == "serial_sequences_081"
+    assert CURRENT_ORM_BASELINE == "automation_hooks_082"
     assert (migration.MIGRATION_ID, migration.__name__) in POST027_MIGRATIONS
     fresh = bootstrap_database(native_engine)
     assert migration.MIGRATION_ID in fresh["applied"]

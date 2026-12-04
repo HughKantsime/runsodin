@@ -212,6 +212,7 @@ ITAR_FILES = (
     "modules/inventory/open_catalogue.py",           # administrator download, refused before DNS in ITAR mode
     "modules/inventory/services.py",                 # Spoolman, through core.spoolman_client.spoolman_request
     "modules/notifications/alert_dispatcher.py", "modules/notifications/channels.py",
+    "modules/notifications/automation_sender.py",
     "modules/notifications/mqtt_republish.py", "modules/notifications/routes/webhooks.py",
     "modules/orders/square_client.py", "modules/orders/square_delivery_client.py",
     "modules/organizations/classroom_service.py", "modules/organizations/education_roster_providers.py",
