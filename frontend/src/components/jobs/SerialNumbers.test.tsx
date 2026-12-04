@@ -40,6 +40,20 @@ it('lists, previews, creates, edits and deactivates a sequence', async () => {
   expect(await screen.findByText('Widgets · All prints · Inactive')).toBeInTheDocument()
 })
 
+it('can rename a sequence after its last counter was issued', async () => {
+  const exhausted = { ...saved, next_value: Number.MAX_SAFE_INTEGER + 1 }
+  vi.mocked(serialSequences.list).mockResolvedValue([exhausted])
+  vi.mocked(serialSequences.edit).mockImplementation(async (_, changes) => ({ ...exhausted, ...changes }))
+  render(<TraceabilityPanel />)
+  fireEvent.click(screen.getByText('Part traceability & certificates'))
+  fireEvent.click(screen.getByText('Serial numbers'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Finished' } })
+  fireEvent.click(screen.getByText('Save sequence'))
+  expect(await screen.findByText('Finished · All prints · Active')).toBeInTheDocument()
+  expect(vi.mocked(serialSequences.edit).mock.calls[0][1]).not.toHaveProperty('next_value')
+})
+
 it('hides serial setup without traceability', () => {
   access.licensed = false
   render(<TraceabilityPanel />)

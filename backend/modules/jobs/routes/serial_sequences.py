@@ -163,16 +163,20 @@ def update_sequence(sequence_id: int, body: SequenceChanges, user=manage_write, 
         raise HTTPException(404, "Sequence not found")
     changes = body.model_dump(exclude_unset=True)
     try:
-        saved = {key: getattr(seq, key) for key in SequenceDraft.model_fields}
+        # An exhausted sequence stores MAX_COUNTER + 1. Only validate a counter supplied by the caller.
+        saved = {key: getattr(seq, key) for key in SequenceDraft.model_fields if key != "next_value"}
         rule = SequenceDraft(**(saved | changes))
     except ValidationError as exc:
         raise HTTPException(422, exc.errors()[0]["msg"]) from None
-    if rule.next_value < seq.next_value:
-        raise HTTPException(422, "The next number can only be raised.")
     if "next_value" in changes:
+        if rule.next_value < seq.next_value:
+            raise HTTPException(422, "The next number can only be raised.")
+        values = {"next_value": rule.next_value}
+        if rule.next_value > seq.next_value:
+            values["period_key"] = max(local_day(db).strftime("%Y%m%d"), seq.period_key)
         changed = db.execute(update(SerialSequence).where(
             SerialSequence.id == sequence_id, SerialSequence.next_value == seq.next_value
-        ).values(next_value=rule.next_value))
+        ).values(**values))
         if changed.rowcount != 1:
             raise HTTPException(409, "The next number changed during this edit. Reload the sequence and try again.")
     for key in changes.keys() - {"next_value"}:

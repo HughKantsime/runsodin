@@ -52,7 +52,8 @@ function SequenceForm({ org, existing, onSaved, onCancel }: {
       <label>Date in serial<select className={field} value={draft.date_part} onChange={e => change('date_part', e.target.value as SequenceDraft['date_part'])}>
         <option value="">None</option>{['YYYY', 'YYYYMM', 'YYYYMMDD'].map(v => <option key={v}>{v}</option>)}</select></label>
       <label>Minimum counter digits<input className={field} type="number" required min={1} max={12} value={draft.pad || ''} onChange={e => change('pad', Number(e.target.value))} /></label>
-      <label>Next number<input className={field} type="number" required min={existing?.next_value ?? 1} max={Number.MAX_SAFE_INTEGER} value={draft.next_value || ''} onChange={e => change('next_value', Number(e.target.value))} /></label>
+      <label>Next number<input className={field} type="number" required min={existing?.next_value ?? 1} max={Number.MAX_SAFE_INTEGER}
+        disabled={!!existing && existing.next_value > Number.MAX_SAFE_INTEGER} value={draft.next_value || ''} onChange={e => change('next_value', Number(e.target.value))} /></label>
       <label>Reset counter<select className={field} value={draft.reset} onChange={e => change('reset', e.target.value as SequenceDraft['reset'])}>
         {(['never','yearly','monthly','daily'] as const).map(v => <option value={v} key={v}>{v[0].toUpperCase() + v.slice(1)}</option>)}</select></label>
       <label><input type="checkbox" checked={draft.active} onChange={e => change('active', e.target.checked)} /> Active</label>

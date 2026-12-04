@@ -68,6 +68,24 @@ def test_period_change_preview_and_allocation(farm, monkeypatch, reset, part, ol
     assert client.get(BASE + "?org_id=1").json()[0]["next_value"] == 2
 
 
+@pytest.mark.parametrize("edit,expected", [
+    ({"next_value": 42}, "42"), ({"next_value": 8}, "01"), ({"name": "Renamed"}, "01"),
+])
+def test_edit_daily_counter_after_rollover(farm, monkeypatch, edit, expected):
+    client, engine, *_ = farm
+    monkeypatch.setattr("modules.jobs.serials.local_day", lambda db: date(2026, 12, 4))
+    monkeypatch.setattr("modules.jobs.routes.serial_sequences.local_day", lambda db: date(2026, 12, 4))
+    key = create(client, reset="daily", date_part="YYYYMMDD", next_value=8)
+    with engine.begin() as db:
+        db.execute(text("UPDATE serial_sequences SET period_key='20261203'"))
+    client.put(f"{BASE}/{key}", json=edit).raise_for_status()
+    with engine.connect() as db:
+        stored_day = db.execute(text("SELECT period_key FROM serial_sequences")).scalar_one()
+        assert stored_day == ("20261204" if expected == "42" else "20261203")
+    capture(engine)
+    assert snapshot(engine)["serials"] == [f"W-20261204-{expected}"]
+
+
 @pytest.mark.parametrize("prefix", ["aB-_.09", "", "x" * 16, "x" * 17, "é", "a/b", "x\n"])
 def test_prefix_and_draft_preview(farm, prefix):
     client, *_ = farm
@@ -429,12 +447,30 @@ def test_limit_and_edits_at_exhaustion(farm, org):
     capture(engine)
     assert snapshot(engine)["serials"] == [f"W-{limit - 1}"]
     with engine.begin() as db:
-        db.execute(text("UPDATE jobs SET charged_to_org_id=1 WHERE id=2"))
+        db.execute(text("UPDATE jobs SET charged_to_org_id=1,quantity_on_bed=2 WHERE id=2"))
     capture(engine, 2)
     assert snapshot(engine, 2)["serial_assignment_error"] == "No serials assigned: The counter has reached its limit."
     for edit in ({"name": "Finished"}, {"active": False}, {"next_value": limit}):
         result = client.put(f"{BASE}/{key}", json=edit)
         assert result.status_code == 200 and result.json()["next_value"] == limit
+
+
+@pytest.mark.parametrize("pieces", [1, 2])
+def test_allocation_can_issue_last_counter(farm, pieces):
+    client, engine, *_ = farm
+    limit = 9007199254740991
+    first = limit - pieces + 1
+    key = create(client, org_id=None, next_value=first)
+    with engine.begin() as db:
+        db.execute(text("UPDATE jobs SET quantity_on_bed=:pieces WHERE id=1"), {"pieces": pieces})
+    capture(engine)
+    assert snapshot(engine)["serials"] == [f"W-{n}" for n in range(first, limit + 1)]
+    capture(engine, 2)
+    assert snapshot(engine, 2)["serial_assignment_error"] == "No serials assigned: The counter has reached its limit."
+    assert client.put(f"{BASE}/{key}", json={"next_value": limit}).status_code == 422
+    result = client.put(f"{BASE}/{key}", json={"active": False})
+    result.raise_for_status()
+    assert result.json()["next_value"] == limit + 1
 
 
 @pytest.mark.parametrize("org", [1, None])
@@ -564,6 +600,28 @@ def test_deleting_numbered_job_continues_sequence(farm):
         assert db.execute(text("SELECT next_value FROM serial_sequences")).scalar_one() == 3
     client.post("/api/jobs/2/complete").raise_for_status()
     assert snapshot(engine, 2)["serials"] == ["W-03"]
+
+
+def test_delivered_job_refuses_deletion_and_retains_piece_rows(farm):
+    from modules.jobs.routes.jobs_crud import router as jobs_router
+    client, engine, *_ = farm
+    client.app.include_router(jobs_router, prefix="/api")
+    with engine.begin() as db:
+        db.exec_driver_sql("PRAGMA foreign_keys=ON")
+        db.execute(text("UPDATE jobs SET quantity_on_bed=2 WHERE id=1"))
+    create(client)
+    capture(engine)
+    client.post("/api/jobs/1/deliver").raise_for_status()
+    pieces = text("SELECT * FROM piece_serials WHERE job_id=1 ORDER BY piece_index")
+    with engine.connect() as db:
+        before = db.execute(pieces).all()
+    assert [row.serial for row in before] == ["W-01", "W-02"]
+    response = client.delete("/api/jobs/1")
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Delivered traceability records must be retained"
+    with engine.connect() as db:
+        assert db.execute(pieces).all() == before
+        assert db.execute(text("SELECT delivered_at FROM traceability_records WHERE job_id=1")).scalar_one() is not None
 
 
 @pytest.mark.parametrize("issued", [False, True])

@@ -34,7 +34,7 @@ def number_range(sequence, day, count):
     start = sequence["next_value"]
     if last_day and effective_day[:period_length] > last_day[:period_length]:
         start = 1
-    if start + count > MAX_COUNTER:
+    if start + count - 1 > MAX_COUNTER:
         raise AllocationError("The counter has reached its limit.")
     prefix = sequence["prefix"]
     if sequence["date_part"]:
