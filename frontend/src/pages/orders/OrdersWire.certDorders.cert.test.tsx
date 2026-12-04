@@ -2,6 +2,7 @@
 // HTTP responses captured from the backend routers (certDorders.wire.json, produced by
 // tests/test_contracts/test_cert_D_orders_wire_fixture.py). Only window.fetch is stubbed.
 import React from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithCurrency as render } from '../../test/renderWithCurrency'
@@ -27,6 +28,10 @@ function route(method: string, url: string): Response {
   if (path === '/api/auth/me') return json({ id: 3, username: 'wire-user', role, group_id: 1 })
   if (path === '/api/permissions') return json(wire.permissions)
   if (path === '/api/products') return json(wire.products)
+  if (method === 'GET' && url === `/api/jobs?order_id=${ids.fulfilled}&limit=25`) {
+    return json([1, 2].map(id => ({ id, item_name: 'Own model (Order #WIRE-ETSY-1)', status: 'completed' })))
+  }
+  if (method === 'GET' && url === `/api/jobs?order_id=${ids.pending}&limit=25` && stage === 'initial') return json([])
   if (path === '/api/orders' && method === 'GET') return json(stage === 'initial' ? wire.list_initial : stage === 'scheduled' ? wire.list_after_schedule : wire.list_after_ship)
   const detail = path.match(/^\/api\/orders\/(\d+)$/)
   if (detail && method === 'GET') {
@@ -57,7 +62,10 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 async function mount(as = 'admin') {
   role = as
   expect(await refreshPermissions()).not.toBeNull()
-  const view = render(<MemoryRouter initialEntries={['/orders']}><Orders /></MemoryRouter>)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const view = render(<QueryClientProvider client={client}>
+    <MemoryRouter initialEntries={['/orders']}><Orders /></MemoryRouter>
+  </QueryClientProvider>)
   await screen.findAllByTitle('View Details')
   return view
 }
@@ -97,6 +105,17 @@ describe('certD orders wire contract', () => {
     expect(dialog).toHaveTextContent('2x Own product')
     expect(dialog).toHaveTextContent('EUR 60.00')               // line subtotal 2 x 30
     expect(calls.some(c => c.method === 'GET' && c.url === `/api/orders/${ids.fulfilled}`)).toBe(true)
+  })
+
+  it('loads linked jobs for each opened order', async () => {
+    await mount()
+    const fulfilled = await openDetail(rowIndex('WIRE-ETSY-1'), 'WIRE-ETSY-1')
+    const linked = await within(fulfilled).findByRole('region', { name: 'Linked jobs' })
+    expect(within(linked).getAllByRole('link')).toHaveLength(2)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    const pending = await openDetail(rowIndex('WIRE-AMZ-2'), 'WIRE-AMZ-2')
+    await waitFor(() => expect(calls.some(c => c.method === 'GET' && c.url === `/api/jobs?order_id=${ids.pending}&limit=25`)).toBe(true))
+    expect(within(pending).queryByRole('region', { name: 'Linked jobs' })).toBeNull()
   })
 
   it('F09-9.3 detail P&L shows revenue, estimated BOM COGS, estimated profit/margin per order and unknown actuals', async () => {

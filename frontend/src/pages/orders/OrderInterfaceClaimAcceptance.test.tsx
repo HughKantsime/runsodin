@@ -1,17 +1,28 @@
 import React from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import Orders from './Orders'
 const api = vi.hoisted(() => ({ role: 'admin', list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), updateItem: vi.fn(), addItem: vi.fn(), removeItem: vi.fn(), ship: vi.fn() }))
-vi.mock('../../api', () => ({ orders: { list: api.list, get: api.get, create: api.create, update: api.update, updateItem: api.updateItem, addItem: api.addItem, removeItem: api.removeItem, ship: api.ship }, products: { list: vi.fn().mockResolvedValue([{ id: 11, name: 'Fixture gear', sku: 'FG', price: 10 }, { id: 12, name: 'Fixture spacer', sku: 'FS', price: 5 }, { id: 13, name: 'Fixture bracket', sku: 'FB', price: 4 }]) }, orderInvoice: vi.fn() }))
+vi.mock('../../api', () => ({
+  jobs: { list: vi.fn().mockResolvedValue([
+    { id: 21, item_name: 'Fixture gear', status: 'completed' },
+    { id: 22, item_name: 'Fixture spacer', status: 'completed' },
+  ]) },
+  orders: { list: api.list, get: api.get, create: api.create, update: api.update, updateItem: api.updateItem, addItem: api.addItem, removeItem: api.removeItem, ship: api.ship }, products: { list: vi.fn().mockResolvedValue([{ id: 11, name: 'Fixture gear', sku: 'FG', price: 10 }, { id: 12, name: 'Fixture spacer', sku: 'FS', price: 5 }, { id: 13, name: 'Fixture bracket', sku: 'FB', price: 4 }]) }, orderInvoice: vi.fn() }))
 vi.mock('../../permissions', () => ({ getCurrentUser:()=>({role:api.role}),canDo: (action: string) => action === 'orders.edit' ? api.role === 'admin' : ['admin','operator'].includes(api.role) }))
 const order = { id: 71, order_number: 'ORDER-FIXTURE', customer_name: 'Fixture customer', customer_email: 'fixture@example.test', platform: 'direct', status: 'fulfilled', revenue: 25, platform_fees: 0, payment_fees: 0, shipping_charged: 0, tracking_number: null, item_count: 2, jobs_complete: 2, jobs_total: 2, notes: 'Original note', items: [
   { id: 100, product_id: 11, product_name: 'Fixture gear', product_sku: 'FG', quantity: 2, unit_price: 10, subtotal: 20, fulfilled_quantity: 2, is_fulfilled: true },
   { id: 101, product_id: 12, product_name: 'Fixture spacer', product_sku: 'FS', quantity: 1, unit_price: 5, subtotal: 5, fulfilled_quantity: 1, is_fulfilled: true },
 ] }
-function mount() { return render(<MemoryRouter initialEntries={['/orders']}><Orders /></MemoryRouter>) }
+function mount(withShortcuts = false) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(<QueryClientProvider client={client}>
+    <MemoryRouter initialEntries={['/orders']}>{withShortcuts && <Shortcuts />}<Orders /></MemoryRouter>
+  </QueryClientProvider>)
+}
 async function ready() { const view = mount(); await screen.findAllByTitle('View Details'); return view }
 function dialog() { return screen.getByRole('dialog') }
 function field(label: string) { return within(dialog()).getByText(label, { selector: 'label', exact: true }).parentElement!.querySelector('input,select,textarea') as HTMLInputElement }
@@ -25,6 +36,8 @@ it('F09-9.1-02 actual list/detail show customer, order reference and Product lin
   await ready(); expect(screen.getByRole('cell', { name: 'Fixture customer' })).toBeInTheDocument(); expect(screen.getAllByRole('button', { name: 'ORDER-FIXTURE' })).toHaveLength(2)
   fireEvent.click(screen.getAllByTitle('View Details')[0]); await screen.findByRole('dialog', { name: 'Order ORDER-FIXTURE' })
   expect(dialog()).toHaveTextContent('Fixture customer'); expect(dialog()).toHaveTextContent('2x Fixture gear(FG)'); expect(dialog()).toHaveTextContent('Fixture spacer(FS)'); expect(api.get).toHaveBeenCalledWith(71)
+  const linked = await within(dialog()).findByRole('region', { name: 'Linked jobs' })
+  expect(within(linked).getByRole('link', { name: 'Fixture gear' })).toHaveAttribute('href', '/jobs?job=21')
 })
 it('F09-9.1-02 create sends customer/reference and numeric Product quantity/price', async () => {
   api.role = 'operator'; await ready(); fireEvent.click(screen.getByRole('button', { name: 'New Order', exact: true })); fireEvent.change(field('Customer Name'), { target: { value: 'New customer' } }); fireEvent.change(field('Order Number'), { target: { value: 'NEW-REF' } })
@@ -97,16 +110,15 @@ it('F09-9.5-01 failed list refresh preserves committed shipping status and track
 // F16-16.3-03: the real N shortcut (useKeyboardShortcuts) opens the real Orders create dialog.
 import useKeyboardShortcuts from '../../hooks/useKeyboardShortcuts'
 function Shortcuts() { useKeyboardShortcuts(); return null }
-function mountWithShortcuts() { return render(<MemoryRouter initialEntries={['/orders']}><Shortcuts /><Orders /></MemoryRouter>) }
 it('F16-16.3-03 N on /orders opens the New Order dialog for a user who can create orders', async () => {
-  api.role = 'operator'; mountWithShortcuts(); await screen.findAllByTitle('View Details')
+  api.role = 'operator'; mount(true); await screen.findAllByTitle('View Details')
   expect(screen.queryByRole('dialog')).toBeNull()
   fireEvent.keyDown(document, { key: 'n' })
   expect(await screen.findByRole('button', { name: 'Create Order' })).toBeInTheDocument()
   expect(screen.getByRole('dialog')).toBeInTheDocument()
 })
 it('F16-16.3-03 N does nothing for a user without order create permission', async () => {
-  api.role = 'viewer'; mountWithShortcuts(); await screen.findAllByTitle('View Details')
+  api.role = 'viewer'; mount(true); await screen.findAllByTitle('View Details')
   fireEvent.keyDown(document, { key: 'n' })
   await new Promise(r => setTimeout(r, 50))
   expect(screen.queryByRole('dialog')).toBeNull()
