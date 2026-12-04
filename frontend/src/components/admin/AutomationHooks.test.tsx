@@ -47,7 +47,7 @@ it('shows scoped hooks, sends a test and expands the recent delivery', async () 
 })
 
 it('creates with selected events and shows the secret once', async () => {
-  vi.mocked(automationHooks.create).mockResolvedValue({ id: 4, secret: 'example-one-time-value' })
+  vi.mocked(automationHooks.create).mockResolvedValue({ id: 4, secret: 'shown-once' })
   mount()
   fireEvent.click(screen.getByText('Add hook'))
   fireEvent.change(screen.getByLabelText('Web address'), { target: { value: 'https://example.test/events' } })
@@ -55,16 +55,16 @@ it('creates with selected events and shows the secret once', async () => {
   fireEvent.click(screen.getByText('Create hook'))
   await screen.findByText('This is shown once. ODIN signs every delivery with it.')
   expect(automationHooks.create).toHaveBeenCalledWith(5, { target_url: 'https://example.test/events', events: ['print_failed'], name: undefined })
-  expect(screen.getByText('example-one-time-value')).toBeTruthy()
+  expect(screen.getByText('shown-once')).toBeTruthy()
   const copy = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText: copy } }))
   try {
     fireEvent.click(screen.getByText('Copy secret'))
     await screen.findByText('Secret copied.')
-    expect(copy).toHaveBeenCalledWith('example-one-time-value')
+    expect(copy).toHaveBeenCalledWith('shown-once')
   } finally { vi.unstubAllGlobals() }
   fireEvent.click(screen.getByText('Dismiss'))
-  expect(screen.queryByText('example-one-time-value')).toBeNull()
+  expect(screen.queryByText('shown-once')).toBeNull()
 })
 
 it('shows the disabled reason and can re-enable or delete with confirmation', async () => {
