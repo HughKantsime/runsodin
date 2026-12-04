@@ -22,8 +22,13 @@ function cleanupError(entries: HookRef[]) {
   return new Error(`Could not remove ODIN ${hooks}. Delete this hook in ODIN under Settings, Automation hooks.`);
 }
 
-async function retire(client: Client | undefined, state: Subscription, entry: Registration, reportFailure = false) {
+function markRetired(state: Subscription, entry: Registration) {
+  if (state.retired?.includes(entry.registration)) return;
   state.retired = [...(state.retired ?? []), entry.registration].slice(-20);
+}
+
+async function retire(client: Client | undefined, state: Subscription, entry: Registration, reportFailure = false) {
+  markRetired(state, entry);
   if (!client || entry.apiRoot !== client.apiRoot) return;
   try {
     await client.deleteHook(entry.hookId);
@@ -57,11 +62,8 @@ export async function deleteSubscription(getClient: () => Promise<Client>, state
 export async function checkSubscription(client: Client, state: Subscription, url: string, events: string[]) {
   const entry = state.registrations?.[url];
   if (!entry) return false;
-  if (entry.apiRoot !== client.apiRoot) {
-    delete state.registrations![url];
-    await retire(client, state, entry);
-    return false;
-  }
+  // Another farm's registration stays active until create has made its replacement.
+  if (entry.apiRoot !== client.apiRoot) return false;
   if (!entry.secret || !entry.registration) return false;
   try {
     const hook = await client.getHook(entry.hookId);
@@ -95,6 +97,8 @@ export async function createSubscription(client: Client, state: Subscription, we
   if (state[legacyKey]?.hookId !== undefined) obsolete.push(state[legacyKey]);
   delete state[legacyKey];
   registrations[webhookUrl] = { apiRoot: client.apiRoot, hookId: hook.id, secret: hook.secret, registration, isTest: testCallback };
+  // Mark all first: a delivery for an old hook during the cleanup below is answered 410, not 503.
+  for (const entry of obsolete) markRetired(state, entry);
   for (const entry of obsolete) await retire(client, state, entry);
   return true;
 }

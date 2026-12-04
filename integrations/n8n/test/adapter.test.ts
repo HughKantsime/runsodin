@@ -190,7 +190,9 @@ for (const retry of ['check', 'create', 'remove'] as const) {
     await f[retry]();
     assert.ok(f.calls.every(call => call.split(' ')[1].startsWith(otherFarm + '/api/')));
     assert.ok(!f.calls.includes('DELETE ' + otherFarm + '/api/automation/hooks/1'));
-    assert.deepEqual(f.data.retired, [previous]);
+    // The check alone leaves the previous farm's registration working; create and remove retire it.
+    assert.deepEqual(f.data.retired, retry === 'check' ? undefined : [previous]);
+    if (retry === 'check') assert.equal(f.data.registrations![prod].registration, previous);
     assert.equal(f.hooks.has(old), true);
     assert.equal(f.hooks.size, retry === 'create' ? 2 : 1);
   });

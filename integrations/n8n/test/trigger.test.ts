@@ -80,8 +80,16 @@ test('changing the ODIN address never deletes a different subscription with the 
   const state: Subscription = { registrations: {
     [url]: { apiRoot: old.apiRoot, hookId: 14, secret: 'old', registration: 'old' },
   } };
+  const before = structuredClone(state);
   assert.equal(await checkSubscription(client, state, url, ['a', 'b']), false);
+  assert.deepEqual(state, before);
+  const create = client.createHook;
+  client.createHook = async () => { throw new OdinError(409, 'Hook limit reached.'); };
+  await assert.rejects(createSubscription(client, state, url, ['a', 'b'], 'Local'), { status: 409 });
+  assert.deepEqual(state, before);
+  client.createHook = create;
   await createSubscription(client, state, url, ['a', 'b'], 'Local');
+  assert.deepEqual(state.retired, ['old']);
   assert.deepEqual(old.calls, []);
   assert.equal(client.calls.length, 1);
   assert.equal(state.registrations![url].apiRoot, client.apiRoot);
@@ -141,6 +149,21 @@ test('create keeps only the newest callback for the other mode and retires older
   assert.equal(state.registrations![url].hookId, client.hook.id);
   assert.deepEqual(client.calls.slice(1), ['delete 1']);
   assert.deepEqual(state.retired, ['older']);
+});
+
+test('every obsolete registration is retired before the first cleanup request', async () => {
+  const client = fakeClient();
+  const url = 'https://workflow.example/';
+  const hook = { apiRoot: client.apiRoot, secret: 'fixture' };
+  const state: Subscription = { registrations: {
+    'https://moved.example/one': { ...hook, hookId: 1, registration: 'one' },
+    'https://moved.example/two': { ...hook, hookId: 2, registration: 'two' },
+  } };
+  let seen: number[] = [];
+  client.deleteHook = async () => { seen.push(receiveDelivery(state, 'two', undefined, undefined, 0).status); };
+  await createSubscription(client, state, url, ['a', 'b'], 'Local');
+  assert.deepEqual(seen, [410, 410]);
+  assert.deepEqual(state.retired, ['one', 'two']);
 });
 
 test('reactivating a legacy registration retires its id and preserves the other registration', async () => {
