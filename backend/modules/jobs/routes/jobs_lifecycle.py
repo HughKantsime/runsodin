@@ -205,7 +205,7 @@ def complete_job(job_id: int, current_user: dict = Depends(require_action("jobs.
                     slot.color = color
 
     from modules.jobs.completion_materials import deduct_completion_materials
-    slot_grams, deductions, accounting_skip = deduct_completion_materials(db, job)
+    slot_grams, deductions, accounting_skip, audit_rows = deduct_completion_materials(db, job)
 
     if deductions:
         deduct_summary = "; ".join(
@@ -220,6 +220,8 @@ def complete_job(job_id: int, current_user: dict = Depends(require_action("jobs.
     db.flush()
     record_print_consumption(sqlalchemy_runner(db), job.id, grams=sum(slot_grams.values()))
 
+    for audit_row in audit_rows:
+        log_audit(db, *audit_row)
     log_audit(db, "job.completed", "job", job.id, {"printer_id": job.printer_id, "deductions": len(deductions),
                "accounting_skip": accounting_skip, "manual": True, "linked_print_id": linked})
     from core.traceability_evidence import capture_completion

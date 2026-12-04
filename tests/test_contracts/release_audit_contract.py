@@ -6,7 +6,13 @@ SQUARE = ORG + 'square_setup_grants.py'
 BIOMETRIC = 'modules/push/routes/biometric.py'
 RECOVERY = 'modules/system/allowlist_recovery.py'
 STARTUP = 'core/app_maintenance.py'
+MOONRAKER = 'modules/printers/monitors/moonraker_job_tracking.py'
+MQTT = 'modules/printers/monitors/mqtt_job_lifecycle.py'
+NOTIFICATIONS = 'modules/notifications/job_events.py'
 PROTOCOLS = {
+    (MOONRAKER, '_job_ended'): {MOONRAKER: ('engine.begin()', {'_job_ended'})},
+    (MQTT, 'record_job_ended'): {MQTT: ('get_db()', {'record_job_ended'})},
+    (NOTIFICATIONS, 'job_completed'): {NOTIFICATIONS: ('get_db()', {'job_completed'})},
     ('modules/orders/stock_settlement.py', 'record'): {
         'modules/orders/stock_recovery.py': ('record', {'reconcile_unknown'}),
     },
@@ -79,6 +85,38 @@ def _returns_through_biometric_commit(statement, tree):
             and len(_calls(issuer, 'db.commit')) == 1 and not _calls(issuer, 'db.rollback'))
 
 
+def _monitor_completion_is_atomic(fn, boundary):
+    audits = _calls(fn, 'log_audit')
+    if len(audits) != 1 or not audits[0].args or ast.unparse(audits[0].args[0]) != 'db':
+        return False
+    deductions = _calls(fn, 'deduct_manual_print_end')
+    if len(deductions) != 1 or not deductions[0].args or ast.unparse(deductions[0].args[0]) != 'conn':
+        return False
+    for block in ast.walk(fn):
+        if (not isinstance(block, ast.With) or ast.unparse(block.items[-1]) != boundary + ' as conn'
+                or deductions[0] not in ast.walk(block)):
+            continue
+        for index, stmt in enumerate(block.body):
+            if not isinstance(stmt, ast.If) or audits[0] not in ast.walk(stmt):
+                continue
+            # The session must flush into this connection before its owner commits.
+            session = stmt.body[-1]
+            if any(deductions[0].lineno <= call.lineno <= stmt.end_lineno
+                   for op in ('db.commit', 'conn.commit', 'db.rollback', 'conn.rollback')
+                   for call in _calls(block, op)):
+                return False
+            if not (isinstance(session, ast.With) and len(session.items) == 1
+                    and ast.unparse(session.items[0]) == 'completion_session(conn) as db'
+                    and audits[0] in ast.walk(session)
+                    and ast.unparse(session.body[-1]) == 'db.flush()'):
+                return False
+            following = block.body[index + 1:]
+            if boundary == 'engine.begin()':
+                return not following
+            return bool(following) and ast.unparse(following[0]) == 'conn.commit()'
+    return False
+
+
 def caller_owned_audit_is_atomic(key, sources):
     """Require the shared session, no helper commit, and a later caller commit.
 
@@ -86,6 +124,11 @@ def caller_owned_audit_is_atomic(key, sources):
     boundaries. Each invocation must reach a commit in its enclosing statement
     blocks, never merely in an unrelated conditional branch.
     """
+    boundary, _ = PROTOCOLS[key].get(key[0], (None, None))
+    if boundary in ('engine.begin()', 'get_db()'):
+        fn = next(n for n in ast.walk(ast.parse(sources[key[0]]))
+                  if isinstance(n, ast.FunctionDef) and n.name == key[1])
+        return _monitor_completion_is_atomic(fn, boundary)
     if key == (SQUARE, 'set_scopes'):
         tree = ast.parse(sources[SQUARE])
         revoke = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'revoke_owner_grants')

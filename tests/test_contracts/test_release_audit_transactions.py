@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 import re
 from tests.test_contracts.release_audit_contract import (
-    BIOMETRIC, PROTOCOLS, RECOVERY, STARTUP, caller_owned_audit_is_atomic,
+    BIOMETRIC, MOONRAKER, MQTT, NOTIFICATIONS, PROTOCOLS, RECOVERY, STARTUP, caller_owned_audit_is_atomic,
 )
 
 ROOT = Path(__file__).resolve().parents[2] / 'backend'
@@ -35,6 +35,10 @@ def test_each_caller_must_commit_the_same_session(key, path):
     before, after = 'db.commit()', 'other_session.commit()'
     if path in (RECOVERY, STARTUP):
         before, after = 'as db, db.begin():', 'as db, other_session.begin():'
+    elif path == MOONRAKER:
+        before, after = 'engine.begin() as conn:', 'other_engine.begin() as conn:'
+    elif path in (MQTT, NOTIFICATIONS):
+        before, after = 'conn.commit()', 'other_connection.commit()'
     assert before in sources[path]
     sources[path] = sources[path].replace(before, after)
     assert not caller_owned_audit_is_atomic(key, sources)

@@ -86,10 +86,10 @@ def completion_slot_grams(db, job):
 
 def deduct_completion_materials(db, job):
     """Attribute and claim this job attempt using its currently bound spools."""
-    from core.audit import log_audit
     from modules.printers.models import Printer
     # ---- Auto-deduct filament from spools ----
     deductions = []
+    unattributed = []
     slot_grams = completion_slot_grams(db, job)
 
     # Apply deductions to spools loaded on this printer through the filament
@@ -121,7 +121,6 @@ def deduct_completion_materials(db, job):
             # The physical archive owns deferred attribution and its one-use ledger claim.
             # Never partially claim this attempt before every used tray is known.
             grams_by_spool = {}
-            log_audit(db, 'filament.unattributed', 'job', job.id, {'consumption': unattributed})
         outcome = record_job_filament(accounting_run, job.id, source="operator_complete",
                                       _job_accounting=accounting_policy,
                                       grams_by_spool=grams_by_spool,
@@ -144,26 +143,16 @@ def deduct_completion_materials(db, job):
     elif job.printer_id and not accounting_skip:
         from modules.printers.services import is_kobra_s1
         if is_kobra_s1(db.get(Printer, job.printer_id)):
-            log_audit(db, 'filament.unattributed', 'job', job.id, {'consumption': [dict(reason='unknown_material_quantity')]})
+            unattributed = [dict(reason='unknown_material_quantity')]
 
-    return slot_grams, deductions, accounting_skip
+    audit_rows = [('filament.unattributed', 'job', job.id, {'consumption': unattributed})] if unattributed else []
+    return slot_grams, deductions, accounting_skip, audit_rows
 
 
-def deduct_manual_print_end(executor, job_id, printer_id, print_id, adopted_job_id):
-    """Apply the operator's material claim only to a print bound by a manual run."""
+def completion_session(executor):
+    """Borrow the monitor transaction for ORM work; the monitor owns its commit."""
     from sqlalchemy.engine import Connection
     from sqlalchemy.orm import Session
-    from core.dispatch_observation_executor import TransactionView
-    from modules.jobs.manual_run import manual_start_audit
-    from modules.jobs.models import Job
-
-    view = TransactionView(executor)
-    if adopted_job_id != job_id:
-        started = view.execute(text("SELECT actual_start FROM jobs WHERE id=:id AND printer_id=:printer"),
-                               {'id': job_id, 'printer': printer_id}).scalar()
-        audit = manual_start_audit(view, job_id, printer_id, started)
-        if not audit or audit[0].get('linked_print_id') != print_id:
-            return False
 
     if isinstance(executor, Connection):
         connection = executor
@@ -175,7 +164,24 @@ def deduct_manual_print_end(executor, job_id, printer_id, print_id, adopted_job_
         pooled = getattr(executor, '_connection', executor)
         connection = Connection(engine, connection=pooled)
         connection.begin()
-    with Session(bind=connection, join_transaction_mode='rollback_only') as db:
-        deduct_completion_materials(db, db.get(Job, job_id))
+    return Session(bind=connection, join_transaction_mode='rollback_only')
+
+
+def deduct_manual_print_end(executor, job_id, printer_id, print_id, adopted_job_id):
+    """Return audit rows for a manual run, or None when the monitor owns deduction."""
+    from core.dispatch_observation_executor import TransactionView
+    from modules.jobs.manual_run import manual_start_audit
+    from modules.jobs.models import Job
+
+    view = TransactionView(executor)
+    if adopted_job_id != job_id:
+        started = view.execute(text("SELECT actual_start FROM jobs WHERE id=:id AND printer_id=:printer"),
+                               {'id': job_id, 'printer': printer_id}).scalar()
+        audit = manual_start_audit(view, job_id, printer_id, started)
+        if not audit or audit[0].get('linked_print_id') != print_id:
+            return None
+
+    with completion_session(executor) as db:
+        _, _, _, audit_rows = deduct_completion_materials(db, db.get(Job, job_id))
         db.flush()
-    return True
+    return audit_rows

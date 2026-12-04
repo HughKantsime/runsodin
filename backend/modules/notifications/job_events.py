@@ -161,7 +161,8 @@ def job_completed(
                     return education_result
 
             # Update print_jobs record
-            from modules.jobs.services import adopt_at_end, deduct_manual_print_end
+            from modules.jobs.services import adopt_at_end, completion_session, deduct_manual_print_end
+            audit_rows = None
             adopted_job_id = adopt_at_end(conn, printer_id, print_job_id)
             linked_id, production_orders = prepare_print_job_write(conn, print_job_id)
             current = cur.execute(
@@ -203,7 +204,7 @@ def job_completed(
                 job_applied = transition_job(cur, scheduled_job_id, status, 'monitor',
                                              extra_fields={'actual_end': ended_at})
                 if job_applied and success:
-                    deduct_manual_print_end(conn, scheduled_job_id, printer_id, print_job_id, adopted_job_id)
+                    audit_rows = deduct_manual_print_end(conn, scheduled_job_id, printer_id, print_job_id, adopted_job_id)
                     # Charge the print's material and measured time to the
                     # owner's grams/hours quota in the completion transaction,
                     # only when this end actually completed the job.
@@ -232,6 +233,12 @@ def job_completed(
             claim_terminal(conn, print_job_id, alert_job_id=scheduled_job_id if job_applied else None)
             timeline_item=terminal_event(conn, print_job_id)
             reconcile_job_write(conn, production_orders)
+            if audit_rows:
+                from core.audit import log_audit
+                with completion_session(conn) as db:
+                    for audit_row in audit_rows:
+                        log_audit(db, *audit_row)
+                    db.flush()
             conn.commit()
             from core.job_timeline import enqueue
             if timeline_item is not None:enqueue(timeline_item)

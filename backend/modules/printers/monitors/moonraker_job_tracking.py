@@ -160,7 +160,8 @@ class MoonrakerJobTracking:
                         self._last_filename = ""
                         return True
 
-                from modules.jobs.services import adopt_at_end, deduct_manual_print_end
+                from modules.jobs.services import adopt_at_end, completion_session, deduct_manual_print_end
+                audit_rows = None
                 adopted_job_id = adopt_at_end(conn, self.printer_id, self._current_job_db_id, now_utc)
                 _, production_orders = prepare_print_job_write(conn, self._current_job_db_id)
                 prior = conn.execute(text('SELECT status FROM print_jobs WHERE id=:id'),
@@ -202,7 +203,8 @@ class MoonrakerJobTracking:
 
                     # Auto-deduct filament if completed
                     if end_status == "completed" and ended:
-                        if not deduct_manual_print_end(conn, row[0], self.printer_id, self._current_job_db_id, adopted_job_id):
+                        audit_rows = deduct_manual_print_end(conn, row[0], self.printer_id, self._current_job_db_id, adopted_job_id)
+                        if audit_rows is None:
                             self._auto_deduct_filament(conn, row[0], observed_grams=filament_used_g)
                 else:
                     from core.observed_jobs import link_ended_print
@@ -216,6 +218,12 @@ class MoonrakerJobTracking:
                                alert_cancelled=True)
                 timeline_item=terminal_event(conn, self._current_job_db_id)
                 reconcile_job_write(conn, production_orders)
+                if audit_rows:
+                    from core.audit import log_audit
+                    with completion_session(conn) as db:
+                        for audit_row in audit_rows:
+                            log_audit(db, *audit_row)
+                        db.flush()
             from core.job_timeline import enqueue
             if timeline_item is not None:enqueue(timeline_item)
             # Physical completion always; the job only when its transition applied.

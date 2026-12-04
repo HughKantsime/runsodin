@@ -448,7 +448,8 @@ def record_job_ended(
                             log.warning(f"[{printer_name}] Failed to create print archive: {ae}")
                     return education_result.get("job_id") or linked_job_id
 
-            from modules.jobs.services import adopt_at_end, deduct_manual_print_end
+            from modules.jobs.services import adopt_at_end, completion_session, deduct_manual_print_end
+            audit_rows = None
             adopted_job_id = adopt_at_end(conn, printer_id, current_job_id)
             linked_job_id, production_orders = prepare_print_job_write(conn, current_job_id)
             # The first read was only a hint. Another callback may have
@@ -504,7 +505,7 @@ def record_job_ended(
                     'actual_start': Expr('COALESCE(actual_start, :pj_started)', pj_started=pj_row[0] if pj_row else None),
                     'duration_hours': Expr('COALESCE(duration_hours, :measured)', measured=duration_hours)})
                 if job_applied and job_status == "completed":
-                    deduct_manual_print_end(conn, linked_job_id, printer_id, current_job_id, adopted_job_id)
+                    audit_rows = deduct_manual_print_end(conn, linked_job_id, printer_id, current_job_id, adopted_job_id)
                 if job_applied:
                     log.info(f"[{printer_name}] Updated linked job {linked_job_id} to '{job_status}' (duration={duration_hours}h)")
                 else:
@@ -520,6 +521,12 @@ def record_job_ended(
             claim_terminal(conn, current_job_id, alert_job_id=linked_job_id if job_applied else None, alert_cancelled=True)
             timeline_item=terminal_event(conn, current_job_id)
             reconcile_job_write(conn, production_orders)
+            if audit_rows:
+                from core.audit import log_audit
+                with completion_session(conn) as db:
+                    for audit_row in audit_rows:
+                        log_audit(db, *audit_row)
+                    db.flush()
             conn.commit()
             from core.job_timeline import enqueue
             if timeline_item is not None:enqueue(timeline_item)

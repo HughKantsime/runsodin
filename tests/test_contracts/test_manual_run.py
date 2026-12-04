@@ -499,14 +499,51 @@ def test_legacy_start_binds_visible_running_print_on_its_assignment(manual, moni
     assert (details['printer_assigned'], details['linked_print_id']) == (False, pid)
 
 
+@pytest.mark.parametrize('path', ['operator', 'notification'])
+def test_completion_records_unattributed_material_once(manual, monitor_boundary, path):
+    from modules.notifications import job_events
+    client, db = manual
+    db.execute(text('UPDATE filament_slots SET assigned_spool_id=NULL WHERE printer_id=9'))
+    db.commit()
+    assert start(client).status_code == 200
+    if path == 'notification':
+        pid = job_events.job_started(9, 'part.gcode')
+        job_events.job_completed(9, pid)
+    assert client.post('/jobs/111/complete').status_code == 200
+    actions = db.execute(text("SELECT action FROM audit_logs WHERE entity_type='job' AND entity_id=111 "
+                              "AND action IN ('filament.unattributed', 'job.completed') ORDER BY id")).scalars().all()
+    expected = ['filament.unattributed', 'job.completed'] if path == 'operator' else ['filament.unattributed']
+    assert actions == expected
+    assert audit(db, 'filament.unattributed') == {
+        'consumption': [{'grams': 10, 'slot_number': 1, 'reason': 'no_bound_spool'}]}
+    assert _spool(db) == (100, 0)
+
+
+def test_material_helper_returns_unstaged_kobra_audit(manual):
+    from modules.jobs.completion_materials import deduct_completion_materials
+    from modules.jobs.models import Job
+    client, db = manual
+    db.execute(text("UPDATE printers SET api_type='moonraker',model='Kobra S1' WHERE id=9"))
+    db.execute(text('UPDATE models SET color_requirements=NULL WHERE id=111'))
+    db.commit()
+    assert start(client).status_code == 200
+    _, _, _, rows = deduct_completion_materials(db, db.get(Job, 111))
+    assert rows == [('filament.unattributed', 'job', 111, {'consumption': [{'reason': 'unknown_material_quantity'}]})]
+    db.flush()
+    assert not db.execute(text("SELECT id FROM audit_logs WHERE action='filament.unattributed'")).first()
+
+
 @pytest.mark.parametrize('protocol', ['moonraker', 'bambu'])
-def test_native_monitor_deducts_the_manual_attempt(manual, monitor_boundary, monkeypatch, protocol):
+@pytest.mark.parametrize('spool_bound', [True, False])
+def test_native_monitor_deducts_the_manual_attempt(manual, monitor_boundary, monkeypatch, protocol, spool_bound):
     from types import SimpleNamespace
     from modules.notifications import alert_dispatch, event_dispatcher
     from modules.printers import committed_terminal_events
     from modules.printers.monitors import moonraker_monitor, mqtt_job_lifecycle
     client, db = manual
     db.execute(text('UPDATE printers SET api_type=:kind WHERE id=9'), {'kind': protocol})
+    if not spool_bound:
+        db.execute(text('UPDATE filament_slots SET assigned_spool_id=NULL WHERE printer_id=9'))
     if protocol == 'bambu':
         db.execute(text("UPDATE jobs SET ams_mapping='[0]' WHERE id=111"))
     db.execute(text("INSERT INTO print_jobs(id,printer_id,filename,job_name,started_at,status) "
@@ -523,11 +560,41 @@ def test_native_monitor_deducts_the_manual_attempt(manual, monitor_boundary, mon
         monitor = moonraker_monitor.MoonrakerMonitor(9, 'Fixture', '127.0.0.1')
         monitor._current_job_db_id = 191
         monitor._last_filename = 'part.gcode'
-        monitor._job_ended('completed', SimpleNamespace(filename='part.gcode', filament_used_mm=0, error_message=None))
+        status = SimpleNamespace(filename='part.gcode', filament_used_mm=0, error_message=None)
+        # Fail after all work on the actual connection, just before engine.begin() commits.
+        from contextlib import contextmanager
+        begin = db.get_bind().begin
+        staged = []
+
+        @contextmanager
+        def rollback_at_exit():
+            with begin() as conn:
+                yield conn
+                staged.append((
+                    conn.execute(text('SELECT count(*) FROM spool_usage WHERE job_id=111')).scalar_one(),
+                    conn.execute(text("SELECT count(*) FROM audit_logs WHERE entity_id=111 "
+                                      "AND action='filament.unattributed'")).scalar_one(),
+                ))
+                raise RuntimeError('fixture failure before commit')
+
+        with monkeypatch.context() as patch:
+            patch.setattr(db.get_bind(), 'begin', rollback_at_exit)
+            monitor._job_ended('completed', status)
+        assert staged == ([(1, 0)] if spool_bound else [(0, 1)])
+        assert _spool(db) == (100, 0)
+        assert not db.execute(text("SELECT id FROM audit_logs WHERE action='filament.unattributed'")).first()
+        assert db.execute(text('SELECT status FROM print_jobs WHERE id=191')).scalar_one() == 'running'
+        assert db.execute(text('SELECT status FROM jobs WHERE id=111')).scalar_one() == 'printing'
+        monitor._job_ended('completed', status)
     else:
         mqtt_job_lifecycle.record_job_ended(9, 'Fixture', 191, 111, 'completed', {}, {}, lambda **kwargs: None)
     assert db.execute(text('SELECT status FROM jobs WHERE id=111')).scalar_one() == 'completed'
-    assert _spool(db) == (90, 1)
+    if spool_bound:
+        assert _spool(db) == (90, 1)
+    else:
+        assert _spool(db) == (100, 0)
+        assert audit(db, 'filament.unattributed') == {
+            'consumption': [{'grams': 10, 'slot_number': 1, 'reason': 'no_bound_spool'}]}
 
 
 @pytest.mark.parametrize(('scope', 'expected'), [('read:jobs', 200), ('read:printers', 403)])

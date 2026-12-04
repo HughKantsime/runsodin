@@ -2210,7 +2210,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 168,
+      "line": 169,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2218,7 +2218,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 174,
+      "line": 175,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2226,7 +2226,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 183,
+      "line": 184,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2234,7 +2234,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 194,
+      "line": 195,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2242,7 +2242,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 374,
+      "line": 381,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2250,7 +2250,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 380,
+      "line": 387,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2258,7 +2258,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 388,
+      "line": 395,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2266,7 +2266,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 398,
+      "line": 405,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2274,7 +2274,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 463,
+      "line": 470,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2282,7 +2282,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 466,
+      "line": 473,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2290,7 +2290,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 469,
+      "line": 476,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2298,7 +2298,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 481,
+      "line": 488,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2306,7 +2306,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 638,
+      "line": 645,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2746,7 +2746,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 456,
+      "line": 457,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2754,7 +2754,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 483,
+      "line": 484,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2762,7 +2762,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 557,
+      "line": 564,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
