@@ -29,10 +29,12 @@ it.each([
   expect(screen.queryByRole('button', { name: 'Turn camera on' })).toBeNull()
 })
 
-it.each([false, true])('checks whether the camera is already on (%s) and refreshes the printer', async alreadyOn => {
-  const fetch = vi.fn()
-    .mockResolvedValueOnce(Response.json({ ...offPrinter, camera_enabled: alreadyOn }))
-    .mockResolvedValueOnce(Response.json({ camera_enabled: true }))
+it.each([false, true])('requests enable once and refreshes when server state is %s', async initialState => {
+  let enabled = initialState
+  const fetch = vi.fn(async (_url, options) => {
+    enabled = options.body ? JSON.parse(options.body).enabled : !enabled
+    return Response.json({ camera_enabled: enabled })
+  })
   vi.stubGlobal('fetch', fetch)
   const refresh = vi.fn()
   render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={vi.fn()} onCameraFound={refresh} printer={offPrinter} />)
@@ -41,9 +43,11 @@ it.each([false, true])('checks whether the camera is already on (%s) and refresh
   fireEvent.click(enable)
   fireEvent.click(enable)
   expect(await screen.findByText('Camera is on.')).toBeVisible()
-  expect(fetch.mock.calls.map(([url, options]) => [url, options.method || 'GET'])).toEqual([
-    ['/api/printers/7', 'GET'], ...(alreadyOn ? [] : [['/api/cameras/7/toggle', 'PATCH']]),
-  ])
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(fetch).toHaveBeenCalledWith('/api/cameras/7/toggle', expect.objectContaining({
+    method: 'PATCH', body: JSON.stringify({ enabled: true }),
+  }))
+  expect(enabled).toBe(true)
   expect(refresh).toHaveBeenCalledOnce()
   expect(screen.queryByText(offLine)).toBeNull()
   expect(screen.queryByRole('button', { name: 'Turn camera on' })).toBeNull()
@@ -51,7 +55,7 @@ it.each([false, true])('checks whether the camera is already on (%s) and refresh
 
 it('shows the clearing warning only while a saved camera address is empty', () => {
   const url = 'http://printer.test/live'
-  render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={vi.fn()} printer={{ ...saved, camera_url: url }} />)
+  render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={vi.fn()} printer={{ ...saved, camera_enabled: true, camera_url: url }} />)
   expect(screen.queryByText(clearingWarning)).toBeNull()
   fireEvent.change(field(), { target: { value: '' } })
   expect(screen.getByText(clearingWarning)).toBeVisible()
@@ -59,8 +63,15 @@ it('shows the clearing warning only while a saved camera address is empty', () =
   expect(screen.queryByText(clearingWarning)).toBeNull()
 })
 
-it('withdraws the button if the printer is no longer writable when clicked', async () => {
-  const fetch = vi.fn().mockResolvedValue(Response.json({ ...offPrinter, org_write_allowed: false }))
+it('does not warn about turning off a camera that is already off', () => {
+  render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={vi.fn()} printer={{ ...offPrinter, camera_url: 'http://printer.test/live' }} />)
+  fireEvent.change(field(), { target: { value: '' } })
+  expect(screen.queryByText(clearingWarning)).toBeNull()
+  expect(screen.getByText(offLine)).toBeVisible()
+})
+
+it.each([403, 404])('withdraws the button if the printer is no longer writable (%s)', async status => {
+  const fetch = vi.fn().mockResolvedValue(Response.json({}, { status }))
   vi.stubGlobal('fetch', fetch)
   render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={vi.fn()} printer={offPrinter} />)
   fireEvent.click(screen.getByRole('button', { name: 'Turn camera on' }))
@@ -78,6 +89,16 @@ it('shows the refused host and preserves the typed address', async () => {
   expect(await screen.findByText('The printer lists a camera on another address (camera.test). Enter the camera address by hand.')).toBeVisible()
   expect(field()).toHaveValue('http://manual.test/live')
   expect(screen.getByText(offLine)).toBeVisible()
+})
+
+it('explains an invalid listed camera address and preserves the typed address', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ found: false, camera_enabled: false,
+    camera_url: null, reason: 'blocked_by_policy', pickup_reason: 'invalid' })))
+  render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={vi.fn()} printer={offPrinter} />)
+  fireEvent.change(field(), { target: { value: 'http://manual.test/live' } })
+  fireEvent.click(button())
+  expect(await screen.findByText('The printer lists a camera address O.D.I.N. cannot use. Enter the camera address by hand.')).toBeVisible()
+  expect(field()).toHaveValue('http://manual.test/live')
 })
 
 it('removes the off line after rediscovery and warns before clearing the found address', async () => {

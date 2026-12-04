@@ -3,6 +3,7 @@ import { Lock, CheckCircle, XCircle } from 'lucide-react'
 import clsx from 'clsx'
 import { printers, getPlugConfig } from '../../api'
 import type { CameraSearchReason } from '../../api/printers'
+import type { ApiError } from '../../api/client'
 import type { PlugConfig } from '../../types'
 import { canDo } from '../../permissions'
 import { PRINTER_TYPE_OPTIONS, printerTypeLabel, supportLevelOfType, experimentalWarning } from '../../utils/supportLevels'
@@ -207,6 +208,8 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
         setCameraMessage('Camera address updated.')
       } else if (result.pickup_reason === 'different_host' && result.host) {
         setCameraMessage(`The printer lists a camera on another address (${result.host}). Enter the camera address by hand.`)
+      } else if (result.pickup_reason === 'invalid') {
+        setCameraMessage('The printer lists a camera address O.D.I.N. cannot use. Enter the camera address by hand.')
       } else {
         setCameraMessage(cameraMessages[result.reason])
       }
@@ -225,24 +228,21 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
     setCameraAction('enable')
     setCameraMessage('')
     try {
-      // The endpoint flips the flag. Someone may have enabled it since the form opened.
-      const current = await printers.get(printer.id)
-      if (request !== cameraRequest.current) return
-      setCameraWritable(current.org_write_allowed)
-      if (!current.org_write_allowed) {
-        setCameraMessage('You do not have permission to change this camera.')
-        onCameraFound?.()
-        return
-      }
-      const enabled = current.camera_enabled === false
-        ? (await printers.toggleCamera(printer.id)).camera_enabled
-        : current.camera_enabled
+      const { camera_enabled: enabled } = await printers.toggleCamera(printer.id, true)
       onCameraFound?.()
       if (request !== cameraRequest.current) return
       setCameraEnabled(enabled)
       setCameraMessage(enabled ? 'Camera is on.' : 'The camera could not be turned on.')
-    } catch {
-      if (request === cameraRequest.current) setCameraMessage('The camera could not be turned on. Try again.')
+    } catch (error) {
+      if (request !== cameraRequest.current) return
+      const status = (error as ApiError)?.status
+      if (status === 403 || status === 404) {
+        setCameraWritable(false)
+        setCameraMessage('You do not have permission to change this camera.')
+        onCameraFound?.()
+      } else {
+        setCameraMessage('The camera could not be turned on. Try again.')
+      }
     } finally {
       if (request === cameraRequest.current) setCameraAction(null)
     }
@@ -717,7 +717,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
         <div className="border-t border-[var(--brand-card-border)] pt-4 mt-4">
           <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Camera URL (optional)</label>
           <input type="text" value={formData.camera_url} onChange={(e) => setFormData(prev => ({ ...prev, camera_url: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g. rtsp://192.168.1.50/live" />
-          {savedCamera && formData.camera_url === '' && (
+          {cameraEnabled === true && savedCamera && formData.camera_url === '' && (
             <p className="mt-1 text-sm">Saving with this field empty turns the camera off for this printer.</p>
           )}
           {canTurnCameraOn && (

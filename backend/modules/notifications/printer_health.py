@@ -147,7 +147,7 @@ def discover_camera(printer_id: int, rtsp_url: str, *, replaces: str | None = No
                                                               answering_ip=answering_ip if protocol == "moonraker" else None)
                 except (ValueError, DeviceDestinationBlocked, HTTPException) as exc:
                     reason = camera_pickup_refusal(protocol, enabled, has_explicit_source, exc)
-                    log.warning("Camera pickup for printer %s declined: %s", printer_id, reason)
+                    log.debug("Camera pickup for printer %s declined: %s", printer_id, reason)
                     return
                 cur.execute(
                     "UPDATE printers SET camera_url = ? WHERE id = ? "

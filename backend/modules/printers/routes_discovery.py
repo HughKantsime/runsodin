@@ -87,4 +87,5 @@ def rediscover_camera(
     return {"found": bool(result.stream), "camera_url": sanitize_camera_url(result.stream) or None,
             "camera_enabled": enabled,
             "reason": result.reason,
-            **({"pickup_reason": "different_host", "host": result.refused_host} if result.refused_host else {})}
+            **({"pickup_reason": result.pickup_reason} if result.pickup_reason else {}),
+            **({"host": result.refused_host} if result.refused_host else {})}
