@@ -1,4 +1,9 @@
 import '@testing-library/jest-dom'
+import { configure } from '@testing-library/react'
+
+// Load-proof (register D180): findBy* and waitFor give up after 1 s by default, which a busy machine
+// exceeds on tests that pass alone. A missing element still fails; it only waits longer to say so.
+configure({ asyncUtilTimeout: 5000 })
 
 // Node 25 exposes an experimental `localStorage` object without the Storage
 // methods unless --localstorage-file is configured. Vitest can inherit that
