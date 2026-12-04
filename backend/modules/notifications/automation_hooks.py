@@ -65,8 +65,11 @@ def public_name(value, fallback, protected):
 
 def enqueue(db, hook_id, payload):
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    # The sender compares next_attempt_at with this process's clock, so set it from the same clock
+    # (a database default a moment ahead would hide a new row from the first sweep).
     return db.execute(insert(deliveries).values(hook_id=hook_id, event_id=payload["id"],
-                      event=payload["event"], payload=body).returning(deliveries.c.id)).scalar_one()
+                      event=payload["event"], payload=body, next_attempt_at=datetime.now(timezone.utc)
+                      ).returning(deliveries.c.id)).scalar_one()
 
 
 def stage_occurrence(db, event, severity, org_id, printer_id, job_id):
