@@ -41,7 +41,7 @@ export default function TraceabilityPanel() {
       {busy && <p role="status">Working…</p>}
       {record && <section aria-label="Part traceability record" className="space-y-3">
         <h3 className="font-semibold">Job {record.job_id} · Attempt {record.attempt}</h3>
-        <PieceSerials values={record.serials ?? []} />
+        <PieceSerials values={record.serials ?? []} groups={[{ job_id: record.job_id, attempt: record.attempt, serials: record.serials ?? [] }]} />
         {record.serial_assignment_error && <p>{record.serial_assignment_error}</p>}
         <p>File: {record.file.name || 'Not recorded'}</p>
         <p className="break-all">SHA-256: {record.file.sha256 || 'Not recorded'}</p>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { labelDesigns, renderUrl, type Design, type Element, type Layout, type Sheet } from '../../api/labelDesigns'
+import { labelDesigns, pieceLabelDesigns, renderUrl, type Design, type Element, type Layout, type Sheet } from '../../api/labelDesigns'
 import LabelCanvas from '../../components/inventory/LabelCanvas'
 
 const initial: Layout = { page: { width: 50.8, height: 25.4 }, elements: [] }
@@ -19,7 +19,7 @@ function fieldLabel(field: string) {
   const names: Record<string, string> = { id: 'ID', qr_code: 'ODIN code', color_hex: 'Color hex',
     remaining_weight_g: 'Remaining weight (g)', initial_weight_g: 'Initial weight (g)', diameter_mm: 'Diameter (mm)' }
   const description = names[key] || key.replace(/_/g, ' ')
-  return [entity === 'spool' ? 'Spool' : 'Filament', ...(path.length > 1 ? ['custom field'] : []), description].join(' · ')
+  return [entity[0].toUpperCase() + entity.slice(1), ...(path.length > 1 ? ['custom field'] : []), description].join(' · ')
 }
 
 function NumberInput({ label, value, update, min = 0, max = 300, step = 'any' }: {
@@ -29,11 +29,15 @@ function NumberInput({ label, value, update, min = 0, max = 300, step = 'any' }:
     value={Number.isFinite(value) ? value : ''} onChange={e => update(e.target.valueAsNumber)} /></label>
 }
 
-export default function LabelDesigner({ audience, spools, orgId = null }: {
-  audience: string; orgId?: number | null; spools: { id: number; org_id?: number | null; qr_code?: string | null }[]
+export default function LabelDesigner({ audience, spools = [], orgId = null, subject = 'spool' }: {
+  audience: string; subject?: 'spool' | 'piece'; orgId?: number | null; spools?: { id: number; org_id?: number | null; qr_code?: string | null }[]
 }) {
+  const piece = subject === 'piece'
+  const api = piece ? pieceLabelDesigns : labelDesigns
+  const key = piece ? 'piece-label-designs' : 'label-designs'
+  const [serial, setSerial] = useState('')
   const cache = useQueryClient()
-  const catalogue = useQuery({ queryKey: ['label-designs', audience, orgId], queryFn: () => labelDesigns.list(orgId) })
+  const catalogue = useQuery({ queryKey: [key, audience, orgId], queryFn: () => api.list(orgId) })
   const [design, setDesign] = useState<Design | null>(null)
   const [name, setName] = useState('')
   const [layout, setLayout] = useState<Layout>(initial)
@@ -49,9 +53,10 @@ export default function LabelDesigner({ audience, spools, orgId = null }: {
   const builtin = design?.builtin
   const editable = !design || design.editable
   const owner = design ? design.org_id : shared ? null : catalogue.data?.org_id
+  const previewOrg = owner ?? (catalogue.data?.can_share ? 0 : orgId)
   const otherOwner = owner != null && owner !== catalogue.data?.org_id
-  const ownerCatalogue = useQuery({ queryKey: ['label-designs', audience, owner],
-    queryFn: () => labelDesigns.list(owner ?? null), enabled: otherOwner })
+  const ownerCatalogue = useQuery({ queryKey: [key, audience, owner],
+    queryFn: () => api.list(owner ?? null), enabled: otherOwner })
   const fieldCatalogue = otherOwner ? ownerCatalogue.data : catalogue.data
   const fields = (owner == null ? fieldCatalogue?.shared_fields : fieldCatalogue?.fields) || []
   const samples = spools.filter(spool => owner == null || spool.org_id == null || spool.org_id === owner)
@@ -62,12 +67,13 @@ export default function LabelDesigner({ audience, spools, orgId = null }: {
 
   useEffect(() => {
     setPreviewError('')
-    if (!spoolId || builtin || owner === undefined) { setImage(''); return }
+    if ((!piece && (!spoolId || builtin)) || owner === undefined) { setImage(''); return }
     let url = ''
     const controller = new AbortController()
     const timer = setTimeout(async () => {
       try {
-        const blob = await labelDesigns.preview(layout, spoolId, { orgId: owner ?? orgId, shared: owner === null }, controller.signal)
+        const blob = piece ? await pieceLabelDesigns.preview(layout, serial.trim(), previewOrg, controller.signal)
+          : await labelDesigns.preview(layout, spoolId!, { orgId: owner ?? orgId, shared: owner === null }, controller.signal)
         if (controller.signal.aborted) return
         url = URL.createObjectURL(blob)
         setImage(url)
@@ -76,7 +82,7 @@ export default function LabelDesigner({ audience, spools, orgId = null }: {
       }
     }, 220)
     return () => { clearTimeout(timer); controller.abort(); if (url) URL.revokeObjectURL(url) }
-  }, [layout, spoolId, builtin, owner, orgId])
+  }, [layout, spoolId, builtin, owner, orgId, previewOrg, piece, serial])
 
   function open(row: Design | null) {
     setCountDraft({})
@@ -96,14 +102,14 @@ export default function LabelDesigner({ audience, spools, orgId = null }: {
   function add(type: Element['type']) {
     const size = Math.min(15, page.width, page.height)
     const bounds = { x: 0, y: 0, width: type === 'text' ? page.width : size, height: type === 'line' ? 0.5 : size }
-    const el: Element = type === 'text' ? { ...bounds, type, template: '{filament.name}', font_size: 10, bold: false, align: 'left' }
+    const el: Element = type === 'text' ? { ...bounds, type, template: piece ? '{piece.serial}' : '{filament.name}', font_size: 10, bold: false, align: 'left' }
       : type === 'qr' ? { ...bounds, type, payload: 'code' } : { ...bounds, type }
     select(layout.elements.length); setLayout(v => ({ ...v, elements: [...v.elements, el] }))
   }
   async function persist(remove = false) {
     setBusy(true); setError('')
     try {
-      if (remove && design) { await labelDesigns.remove(design.id); open(null) }
+      if (remove && design) { await api.remove(design.id); open(null) }
       else {
         let spec = layout
         if (sheet) {
@@ -111,14 +117,14 @@ export default function LabelDesigner({ audience, spools, orgId = null }: {
           const columns = clampCount(Number(countDraft.columns ?? sheet.columns))
           spec = { ...layout, page: { ...page, sheet: { ...sheet, rows, columns } } }
         }
-        open(design ? await labelDesigns.update(design.id, name, spec) : await labelDesigns.create(name, spec, owner ?? null))
+        open(design ? await api.update(design.id, name, spec) : await api.create(name, spec, owner ?? null))
       }
-      await cache.invalidateQueries({ queryKey: ['label-designs', audience] })
+      await cache.invalidateQueries({ queryKey: [key, audience] })
     } catch (e) { setError(message(e)) } finally { setBusy(false) }
   }
   return <section className="max-w-5xl mx-auto p-4 space-y-4">
-    <Link className="underline" to="/spools">Back to spools</Link>
-    <h1 className="text-2xl font-bold">Label designer</h1>
+    <Link className="underline" to={piece ? "/jobs" : "/spools"}>{piece ? "Back to jobs" : "Back to spools"}</Link>
+    <h1 className="text-2xl font-bold">{piece ? "Serial label designer" : "Label designer"}</h1>
     {catalogue.error && <p role="alert">{message(catalogue.error)}</p>}
     <fieldset disabled={busy} className="min-w-0 space-y-4">
       <label>Design<select aria-label="Design" className={inputStyle} value={design?.id || ''} onChange={e => open(catalogue.data?.designs.find(d => d.id === e.target.value) || null)}>
@@ -151,7 +157,7 @@ export default function LabelDesigner({ audience, spools, orgId = null }: {
                 <NumberInput key={key} label={label} value={sheet[key]} update={n => setSheet({ [key]: n })} />)}
             </div>}
             {!builtin && <div className="flex flex-wrap gap-2">
-              {(Object.keys(elementNames) as Element['type'][]).map(type => <button className={button} key={type}
+              {(Object.keys(elementNames) as Element['type'][]).filter(type => !piece || type !== 'swatch').map(type => <button className={button} key={type}
                 disabled={layout.elements.length >= 20} onClick={() => add(type)}>Add {type === 'qr' ? 'QR code' : elementNames[type].toLowerCase()}</button>)}
             </div>}
           </fieldset>
@@ -175,16 +181,17 @@ export default function LabelDesigner({ audience, spools, orgId = null }: {
               <label className="block"><input type="checkbox" checked={box.bold} onChange={e => change(selected, { bold: e.target.checked })} /> Bold</label>
             </>}
             {box.type === 'qr' && <label>QR code opens<select className={inputStyle} value={box.payload} onChange={e => change(selected, { payload: e.target.value as 'code' | 'page' })}>
-              <option value="code">ODIN spool code</option><option value="page">Spool page</option>
+              <option value="code">{piece ? "Serial number" : "ODIN spool code"}</option><option value="page">{piece ? "Piece record" : "Spool page"}</option>
             </select></label>}
             <button className={button} onClick={() => { setLayout({ ...layout, elements: layout.elements.filter((_, i) => i !== selected) }); select(Math.max(0, selected-1)) }}>Remove element</button>
           </fieldset>}
         </div>
         <div className="min-w-0 space-y-3">
-          <label>Preview spool<select className={inputStyle} value={spoolId || ''} onChange={e => setSampleId(Number(e.target.value))}>
+          {piece ? <label>Preview serial number<input className={inputStyle} placeholder="Use a sample piece"
+            value={serial} onChange={e => setSerial(e.target.value)} /></label> : <label>Preview spool<select className={inputStyle} value={spoolId || ''} onChange={e => setSampleId(Number(e.target.value))}>
             {!samples.length && <option value="">No spools available</option>}
             {samples.map(s => <option key={s.id} value={s.id}>{s.qr_code || 'Spool ' + s.id}</option>)}
-          </select></label>
+          </select></label>}
           <LabelCanvas layout={layout} image={builtin && spoolId ? renderUrl(design.id, [spoolId], 'png', undefined, orgId) : image}
             selected={selected} select={select} editable={editable} change={change} />
           {previewError && <p role="status">{previewError}</p>}

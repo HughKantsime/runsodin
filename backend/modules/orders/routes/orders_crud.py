@@ -32,7 +32,7 @@ from modules.inventory.models import Consumable, ConsumableUsage, ProductConsuma
 from modules.jobs.models import Job
 from modules.orders.schemas import (
     OrderResponse, OrderCreate, OrderUpdate, OrderSummary,
-    OrderItemResponse, OrderItemCreate, OrderItemUpdate, OrderShipRequest, OrderProductionConfirmation,
+    OrderLineSerialGroup, OrderItemResponse, OrderItemCreate, OrderItemUpdate, OrderShipRequest, OrderProductionConfirmation,
 )
 
 log = logging.getLogger("odin.api")
@@ -259,11 +259,13 @@ def get_order(order_id: int, current_user: dict = Depends(require_role("viewer")
     if not check_org_access(current_user, order.org_id):
         raise HTTPException(status_code=404, detail="Order not found")
 
-    from modules.jobs.services import order_line_serials
+    from modules.jobs.services import order_line_piece_groups
     result = _enrich_order_response(order, db)
-    by_line = order_line_serials(db, order_id, current_user)
+    by_line = order_line_piece_groups(db, order_id, current_user)
     for item in result.items:
-        item.serials = by_line.get(item.id)
+        if groups := by_line.get(item.id):
+            item.serial_groups = [OrderLineSerialGroup(**group) for group in groups]
+            item.serials = [serial for group in groups for serial in group["serials"]]
     return result
 
 

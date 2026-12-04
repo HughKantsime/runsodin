@@ -7,7 +7,7 @@ Owns tables: spools, filament_library, spool_usage, drying_logs,
 
 from datetime import datetime
 from sqlalchemy import (
-    Column, Integer, String, Float, DateTime, Boolean,
+    CheckConstraint, Column, Integer, String, Float, DateTime, Boolean,
     ForeignKey, Enum as SQLEnum, Text, JSON, Index, event, inspect as sa_inspect, text
 )
 from sqlalchemy.orm import relationship, backref
@@ -281,6 +281,7 @@ class LabelDesign(Base):
 
     id = Column(Integer, primary_key=True)
     org_id = Column(Integer, nullable=True)
+    subject = Column(String(10), CheckConstraint("subject IN ('spool','piece')", name="ck_label_design_subject"), nullable=False, server_default="spool")
     name = Column(String(60), nullable=False)
     spec = Column(JSON, nullable=False)
     created_at = Column(DateTime, nullable=False, server_default=func.now())

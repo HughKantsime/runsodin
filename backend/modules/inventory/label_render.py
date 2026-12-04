@@ -4,6 +4,7 @@ from io import BytesIO
 from pathlib import Path
 import re
 from struct import pack
+from urllib.parse import quote
 
 from fpdf import FPDF
 from PIL import Image, ImageDraw, ImageFont, PngImagePlugin
@@ -124,10 +125,34 @@ def qr_payload(spool, mode):
     return spool.qr_code
 
 
+def piece_values(record):
+    fields = {"piece.serial": "serial", "piece.index": "piece_index", "piece.count": "piece_count",
+              "job.id": "job_id", "job.name": "job_name", "job.completed_at": "completed_at",
+              "printer.name": "printer_name", "model.name": "model_name", "product.name": "product_name",
+              "product.sku": "product_sku", "order.number": "order_number"}
+    return {key: _label_text(record.get(attr)) for key, attr in fields.items()}
+
+
+def piece_qr_payload(serial, mode):
+    if mode == "code":
+        return serial
+    if not settings.odin_public_url:
+        raise ValueError("Set the public address before printing a piece page QR code.")
+    return f"{settings.odin_public_url.rstrip('/')}/serials/{quote(serial, safe='')}"
+
+
+def piece_image(layout, record):
+    return draw_label(layout, piece_values(record), lambda mode: piece_qr_payload(record["serial"], mode))
+
+
 def label_image(layout, spool, spool_defs, filament_defs):
+    color = spool.color_hex or getattr(spool.filament, "color_hex", "") or ""
+    return draw_label(layout, _values(spool, spool_defs, filament_defs), lambda mode: qr_payload(spool, mode), color)
+
+
+def draw_label(layout, values, payload, color=""):
     page = layout.page
     label = Image.new("RGB", (px(page.width), px(page.height)), "white")
-    values = _values(spool, spool_defs, filament_defs)
     for box in layout.elements:
         x, y = px(box.x), px(box.y)
         w, h = _box_size(box)
@@ -136,14 +161,14 @@ def label_image(layout, spool, spool_defs, filament_defs):
             _draw_text(tile, box, values)
         elif box.type == "qr":
             code = qrcode.QRCode(box_size=1, border=4)
-            code.add_data(qr_payload(spool, box.payload))
+            code.add_data(payload(box.payload))
             bitmap = code.make_image().convert("RGB")
             side = min(w, h) // bitmap.width * bitmap.width
             if side == 0:
                 raise ValueError("Enlarge the QR code so it can be scanned.")
             tile.paste(bitmap.resize((side, side), Image.Resampling.NEAREST), ((w-side)//2, (h-side)//2))
         elif box.type == "swatch":
-            color = (spool.color_hex or getattr(spool.filament, "color_hex", "") or "").lstrip("#")
+            color = color.lstrip("#")
             if re.fullmatch("[a-fA-F0-9]{6}", color):
                 tile.paste("#" + color, (0, 0, w, h))
         else:

@@ -20,7 +20,7 @@ import { DialogSurface } from '../../components/ui'
 
 export default function Products() {
   const money = useMoney()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const requestedInspection = Number(searchParams.get('inspect'))
   const inspectJobId = Number.isSafeInteger(requestedInspection) && requestedInspection > 0 ? requestedInspection : undefined
   const [productList, setProductList] = useState([])
@@ -31,6 +31,9 @@ export default function Products() {
   const [formData, setFormData] = useState({ name: '', sku: '', price: '', description: '' })
   const [components, setComponents] = useState([])
   const [expandedProduct, setExpandedProduct] = useState(null)
+  const linkedProduct = Number(searchParams.get('product'))
+  const hasProductFilter = searchParams.has('product')
+  const visibleProducts = hasProductFilter ? productList.filter(product => product.id === linkedProduct) : productList
   const [consumableList, setConsumableList] = useState([])
   const [addingConsumable, setAddingConsumable] = useState(null) // product id
   const [newConsumable, setNewConsumable] = useState({ consumable_id: '', quantity_per_product: 1 as string | number })
@@ -41,6 +44,14 @@ export default function Products() {
   const priceTotal = knownPrices ? productList.reduce((sum, product) => sum + product.price, 0) : null
   const averagePrice = priceTotal != null && Number.isFinite(priceTotal)
     ? money(priceTotal / productList.length) : 'Unknown'
+
+  useEffect(() => {
+    if (!linkedProduct) return
+    let active = true
+    products.get(linkedProduct).then(product => { if (active) setExpandedProduct(product) })
+      .catch(() => { if (active) toast.error('Could not open this product.') })
+    return () => { active = false }
+  }, [linkedProduct])
 
   const editRequest = useRef(0)
   const closeModal = () => {
@@ -240,6 +251,12 @@ export default function Products() {
       <AssortmentPolicyPanel />
 
       {/* Product Summary */}
+      {hasProductFilter && <p className="mb-3">Showing one product. {!loading && visibleProducts.length === 0 && 'Not found. '}Totals cover all products.{' '}
+        <button className="underline" onClick={() => {
+          const next = new URLSearchParams(searchParams)
+          next.delete('product')
+          setSearchParams(next, { replace: true })
+        }}>Show all</button></p>}
       {productList.length > 0 && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-3 mb-6">
           <div className="bg-blue-400/10 rounded-md p-3 text-center border border-[var(--brand-card-border)]">
@@ -273,7 +290,7 @@ export default function Products() {
         <div tabIndex={0} role="region" aria-label="Products" className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] overflow-hidden">
           {/* Mobile card view */}
           <div className="block md:hidden divide-y divide-[var(--brand-card-border)]">
-            {productList.map(product => (
+            {visibleProducts.map(product => (
               <div key={product.id} className="p-4">
                 <div className="flex justify-between items-start mb-2">
                   <button
@@ -365,7 +382,7 @@ export default function Products() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--brand-card-border)]">
-              {productList.map(product => (
+              {visibleProducts.map(product => (
                 <Fragment key={product.id}>
                   <tr className="hover:bg-[var(--brand-input-bg)]/50 transition-colors">
                     <td className="px-4 py-3">

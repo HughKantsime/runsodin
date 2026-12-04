@@ -110,3 +110,15 @@ it('F16-16.3-03 N on /products opens the New Product dialog', async () => {
   fireEvent.keyDown(document, { key: 'n' })
   expect(await screen.findByRole('dialog', { name: 'New Product' })).toBeTruthy()
 })
+
+it.each(['1', '999', 'missing'])('shows the linked product filter and can clear it (%s)', async id => {
+  vi.mocked(products.list).mockResolvedValue([product, { ...product, id: 2, name: 'Second product' }] as any)
+  render(<MemoryRouter initialEntries={['/products?product=' + id]}><Products /></MemoryRouter>)
+  const notice = await screen.findByText(/Showing one product\./)
+  expect(notice).toHaveTextContent('Totals cover all products.')
+  expect(screen.queryByText(/Not found\./) !== null).toBe(id !== '1')
+  expect(screen.queryByText('Second product')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
+  expect((await screen.findAllByText('Second product')).length).toBeGreaterThan(0)
+  expect(screen.queryByText(/Showing one product\./)).toBeNull()
+})

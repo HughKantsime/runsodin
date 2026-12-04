@@ -94,7 +94,7 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
       <JobNoStart key={job.id} job={job} inTimeline />
       <JobAmsMapping job={job} />
       <JobTimeline jobId={block.job_id} />
-      {showSerials && pieces.data && <PieceSerials values={pieces.data.serials} />}
+      {showSerials && pieces.data && <PieceSerials values={pieces.data.serials} groups={[pieces.data]} />}
       {showSerials && pieces.error && <p role="alert">{pieces.error.message}</p>}
       {/* Color swatches */}
       {block.colors?.length > 0 && (

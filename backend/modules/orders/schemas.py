@@ -131,8 +131,15 @@ class OrderProductionConfirmation(BaseModel):
     quantity: StrictInt = Field(ge=0)
 
 
+class OrderLineSerialGroup(BaseModel):
+    job_id: int
+    attempt: int
+    serials: List[str]
+
+
 class OrderItemResponse(OrderItemBase):
     serials: Optional[List[str]] = None
+    serial_groups: Optional[List[OrderLineSerialGroup]] = None
     _legacy_quantity = field_validator('quantity', mode='before')(read_null_as_default)
     model_config = ConfigDict(from_attributes=True)
 
@@ -148,6 +155,8 @@ class OrderItemResponse(OrderItemBase):
         data = serialize(self)
         if self.serials is None:
             data.pop("serials", None)
+        if self.serial_groups is None:
+            data.pop("serial_groups", None)
         return data
 
     # Include product name for display

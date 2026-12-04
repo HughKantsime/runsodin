@@ -3,6 +3,7 @@ import PageState from '../../components/ui/PageState'
 import ShowCommitments from '../../components/orders/ShowCommitments'
 import {getCurrentUser} from '../../permissions'
 import { useState, useEffect, useRef } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Order } from '../../types'
 import { useNewItemShortcut } from '../../hooks/useNewItemShortcut'
@@ -73,7 +74,14 @@ export default function Orders() {
   const [statusFilter, setStatusFilter] = useState('')
   const [showModal, setShowModal] = useState(false)
   const client = useQueryClient()
-  const [detailId, setDetailId] = useState<number | null>(null)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const detailId = Number(searchParams.get('order')) || null
+  const setDetailId = (id: number | null) => {
+    const next = new URLSearchParams(searchParams)
+    if (id === null) next.delete('order')
+    else next.set('order', String(id))
+    setSearchParams(next, { replace: true })
+  }
   const { data: selectedOrder } = useQuery({
     queryKey: ['orders', detailId],
     queryFn: () => orders.get(detailId!),

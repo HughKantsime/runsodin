@@ -19,12 +19,17 @@ class AllocationError(ValueError):
     """A reason safe to show on a print record."""
 
 
-def local_day(db):
+def local_day(db, instant=None):
     settings = {r["key"]: decoded(r["value"], r["value"]) for r in rows(db,
         "SELECT key,value FROM system_config WHERE key IN ('farm_timezone',:blackout)", blackout=BLACKOUT_KEY)}
     quiet = settings.get(BLACKOUT_KEY)
     name, _ = resolve_farm_zone(settings.get("farm_timezone"), quiet.get("timezone") if isinstance(quiet, dict) else None)
-    return datetime.now(timezone.utc).astimezone(ZoneInfo(name)).date()
+    if isinstance(instant, str):
+        instant = datetime.fromisoformat(instant)
+    instant = instant or datetime.now(timezone.utc)
+    if instant.tzinfo is None:
+        instant = instant.replace(tzinfo=timezone.utc)
+    return instant.astimezone(ZoneInfo(name)).date()
 
 
 def number_range(sequence, day, count):
@@ -113,7 +118,7 @@ def allocate_for_completion(executor, job, attempt):
         executor.execute(text("RELEASE SAVEPOINT piece_allocation"))
 
 
-def order_line_serials(db, order_id, user):
+def order_line_piece_groups(db, order_id, user):
     """Project retained pieces for the authorized order through each job's read policy."""
     from fastapi import HTTPException
     from core.rbac import _is_platform_superadmin, is_scoped_token, token_scope_granted
@@ -139,6 +144,12 @@ def order_line_serials(db, order_id, user):
             if exc.status_code not in (403, 404, 409):
                 raise
             continue
-        for piece in group:
-            by_line.setdefault(piece["order_item_id"], []).append(piece["serial"])
+        pieces = list(group)
+        by_line.setdefault(pieces[0]["order_item_id"], []).append({
+            "job_id": job, "attempt": attempt, "serials": [p["serial"] for p in pieces]})
     return by_line
+
+
+def order_line_serials(db, order_id, user):
+    return {line: [serial for group in groups for serial in group["serials"]]
+            for line, groups in order_line_piece_groups(db, order_id, user).items()}

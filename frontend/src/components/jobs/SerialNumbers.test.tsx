@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { OrderDetailModal } from '../orders/OrderModals'
 import { serialSequences, type Sequence } from '../../api/serialSequences'
@@ -19,7 +20,7 @@ it('lists, previews, creates, edits and deactivates a sequence', async () => {
   vi.mocked(serialSequences.preview).mockResolvedValue({ serials: ['W-0001', 'W-0002', 'W-0003'] })
   vi.mocked(serialSequences.create).mockResolvedValue(saved)
   vi.mocked(serialSequences.edit).mockImplementation(async (_, changes) => ({ ...saved, ...changes }))
-  render(<TraceabilityPanel />)
+  render(<TraceabilityPanel />, { wrapper: MemoryRouter })
   fireEvent.click(screen.getByText('Part traceability & certificates'))
   fireEvent.click(screen.getByText('Serial numbers'))
   await screen.findByText('No sequences yet.')
@@ -44,7 +45,7 @@ it('can rename a sequence after its last counter was issued', async () => {
   const exhausted = { ...saved, next_value: Number.MAX_SAFE_INTEGER + 1 }
   vi.mocked(serialSequences.list).mockResolvedValue([exhausted])
   vi.mocked(serialSequences.edit).mockImplementation(async (_, changes) => ({ ...exhausted, ...changes }))
-  render(<TraceabilityPanel />)
+  render(<TraceabilityPanel />, { wrapper: MemoryRouter })
   fireEvent.click(screen.getByText('Part traceability & certificates'))
   fireEvent.click(screen.getByText('Serial numbers'))
   fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
@@ -56,7 +57,7 @@ it('can rename a sequence after its last counter was issued', async () => {
 
 it('hides serial setup without traceability', () => {
   access.licensed = false
-  render(<TraceabilityPanel />)
+  render(<TraceabilityPanel />, { wrapper: MemoryRouter })
   expect(screen.queryByText('Serial numbers')).toBeNull()
   expect(serialSequences.list).not.toHaveBeenCalled()
 })

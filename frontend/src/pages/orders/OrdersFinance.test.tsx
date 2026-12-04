@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithCurrency } from '../../test/renderWithCurrency'
 import Orders from './Orders'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { orders } from '../../api'
 import toast from 'react-hot-toast'
 vi.mock('../../permissions', () => ({canDo: () => true,getCurrentUser:()=>({role:'admin'})}))
@@ -210,4 +210,19 @@ it.each([
   const label = screen.getByText('Average Margin', { exact: true })
   expect(label.parentElement!.nextElementSibling!.textContent).toBe(expected)
   expect(screen.getByText(`Revenue-weighted estimate · ${count} orders`)).toBeInTheDocument()
+})
+
+it('opens, replaces and clears the order in the router search parameters', async () => {
+  function Location() { return <output>{useLocation().search}</output> }
+  const second = { ...order, id: 2, order_number: 'Second order' }
+  vi.mocked(orders.list).mockResolvedValue([order, second] as any)
+  vi.mocked(orders.get).mockImplementation(async id => (id === 1 ? order : second) as any)
+  render(<MemoryRouter initialEntries={['/orders?other=keep&order=1']}><Location /><Orders /></MemoryRouter>)
+  await screen.findByRole('heading', { name: 'Order Synthetic zero order' })
+  fireEvent.click(screen.getAllByText('Second order')[0])
+  await screen.findByRole('heading', { name: 'Order Second order' })
+  expect(screen.getByText('?other=keep&order=2', { selector: 'output' })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+  expect(screen.getByText('?other=keep', { selector: 'output' })).toBeVisible()
+  expect(screen.queryByRole('dialog')).toBeNull()
 })
