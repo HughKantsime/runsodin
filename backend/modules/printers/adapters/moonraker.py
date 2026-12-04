@@ -41,7 +41,7 @@ from urllib.request import Request
 # Moonraker API transport validates and pins device requests, without redirects or proxies.
 from core.webhook_utils import device_urlopen as urlopen
 from urllib.error import URLError, HTTPError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import anyio
 import httpcore
@@ -50,6 +50,7 @@ from core.webhook_utils import DeviceDestinationBlocked, DeviceHostUnresolved
 from modules.printers.camera_relay import _allowed_content_type
 from modules.printers.camera_urls import DifferentCameraHost, validated_discovery_url
 from modules.printers.moonraker_webcam import WebcamResult, choose_webcam, webcam_candidates
+from modules.printers.services import camera_address_refusal
 from modules.printers.parsing.moonraker import parse_status as parse_moonraker_status
 
 log = logging.getLogger("moonraker_adapter")
@@ -636,8 +637,8 @@ class MoonrakerPrinter:
         listed = cam.get("stream_url")
         try:
             candidates = webcam_candidates(listed, self.host, self.port)
-        except ValueError:
-            return WebcamResult(reason="blocked_by_policy")
+        except ValueError as exc:
+            return WebcamResult(reason="blocked_by_policy", pickup_reason=camera_address_refusal(exc))
         try:
             snapshots = webcam_candidates(cam.get("snapshot_url"), self.host, self.port)
         except ValueError:
@@ -646,6 +647,7 @@ class MoonrakerPrinter:
         if self.port != 80 and isinstance(listed, str) and listed.startswith("/") and not listed.startswith("//"):
             legacy = self.base_url + listed
         reason = "no_answer"
+        pickup_reason = None
         for index, url in enumerate(candidates):
             try:
                 url = anyio.run(_probe_webcam, url, self.authority, answering_ip)
@@ -653,15 +655,19 @@ class MoonrakerPrinter:
                     continue
                 snapshot = snapshots[min(index, len(snapshots) - 1)] if snapshots else ""
                 return WebcamResult(url, snapshot, legacy if legacy != url else None, answering_ip=answering_ip)
-            except DifferentCameraHost:
-                return WebcamResult(reason="not_same_host")
+            except DifferentCameraHost as exc:
+                return WebcamResult(reason="not_same_host", refused_host=urlsplit(url).hostname,
+                                    pickup_reason=camera_address_refusal(exc))
             except DeviceHostUnresolved:
                 continue
-            except (ItarOutboundBlocked, DeviceDestinationBlocked, HTTPException, ValueError):
+            except ValueError as exc:
+                reason = "blocked_by_policy"
+                pickup_reason = camera_address_refusal(exc)
+            except (ItarOutboundBlocked, DeviceDestinationBlocked, HTTPException):
                 reason = "blocked_by_policy"
             except (OSError, httpcore.NetworkError, httpcore.ProtocolError, httpcore.TimeoutException):
                 continue
-        return WebcamResult(snapshot=snapshots[0] if snapshots else "", reason=reason)
+        return WebcamResult(snapshot=snapshots[0] if snapshots else "", reason=reason, pickup_reason=pickup_reason)
 
     def get_webcam_urls(self) -> Dict[str, str]:
         """Return cached webcam URLs."""

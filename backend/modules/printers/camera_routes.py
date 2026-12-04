@@ -366,18 +366,26 @@ def list_cameras(db: Session = Depends(get_db), current_user: dict = Depends(req
     return sorted(cameras, key=lambda x: x.get("display_order", 0))
 
 
+class CameraToggleRequest(BaseModel):
+    enabled: StrictBool
+
+
 @router.patch("/cameras/{printer_id}/toggle", tags=["Cameras"])
-def toggle_camera(printer_id: int, current_user: dict = Depends(require_action("printers.edit", scope="write:printers")), db: Session = Depends(get_db)):
-    """Toggle camera on/off for a printer."""
+def toggle_camera(
+    printer_id: int,
+    current_user: dict = Depends(require_action("printers.edit", scope="write:printers")),
+    db: Session = Depends(get_db),
+    body: CameraToggleRequest | None = None,
+):
+    """Set the requested state, or toggle the camera when no body is supplied."""
     printer = db.query(Printer).filter(Printer.id == printer_id).first()
     if not printer:
         raise HTTPException(status_code=404, detail="Printer not found")
     # Changing the camera is a change to the printer: org ownership only. Sharing grants viewing.
     require_org_write(current_user, printer.org_id, "printer")
 
-    # Toggle the camera_enabled flag
     # NULL streams nowhere (go2rtc and /cameras select TRUE only), so it is "off".
-    new_state = not bool(printer.camera_enabled)
+    new_state = body.enabled if body is not None else not bool(printer.camera_enabled)
     db.execute(text("UPDATE printers SET camera_enabled = :enabled WHERE id = :id"),
                {"enabled": new_state, "id": printer_id})
     db.commit()

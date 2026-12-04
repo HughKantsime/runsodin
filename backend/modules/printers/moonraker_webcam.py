@@ -15,6 +15,8 @@ class WebcamResult:
     replaces: str | None = None
     reason: str | None = None
     answering_ip: str | None = None
+    refused_host: str | None = None
+    pickup_reason: str | None = None
 
 
 def moonraker_endpoint(configured_host):

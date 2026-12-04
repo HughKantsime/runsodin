@@ -186,7 +186,8 @@ def test_route_result(route, review_db, transport, resolver, monkeypatch, cams, 
     body = response.json()
     assert body["found"] == (reason is None) and body["reason"] == reason
     stored, enabled = review_db.execute(text("SELECT camera_url,camera_enabled FROM printers WHERE id=302")).one()
-    assert not enabled and bool(syncs) == (reason is None)
+    assert bool(enabled) == body["camera_enabled"] == (reason is None)
+    assert bool(syncs) == (reason is None)
     if reason:
         assert stored == before and body["camera_url"] is None
         if reason != "no_answer":

@@ -94,6 +94,16 @@ def test_discovery_disabled_printer_does_not_persist(discovery_store, field, val
     assert not configs
 
 
+@pytest.mark.parametrize("authority,reason", [("192.168.50.21", "different_host"), ("192.168.50.20:bad", "invalid")])
+def test_address_refusal_is_debug_only(discovery_store, caplog, authority, reason):
+    from modules.notifications.printer_health import discover_camera
+    with caplog.at_level("DEBUG", logger="printer_events"):
+        discover_camera(199, f"http://{authority}/video")
+    assert [(r.levelname, r.getMessage()) for r in caplog.records if r.name == "printer_events"] == [
+        ("DEBUG", f"Camera pickup for printer 199 declined: {reason}")
+    ]
+
+
 def test_discovery_preserves_explicit_source(discovery_store):
     from core import crypto
     from modules.notifications.printer_health import discover_camera

@@ -119,27 +119,36 @@ def discover_camera(printer_id: int, rtsp_url: str, *, replaces: str | None = No
     """
     try:
         from core import crypto
-        from modules.printers.services import discovered_camera_for_storage, sync_discovered_cameras
+        from core.webhook_utils import DeviceDestinationBlocked
+        from fastapi import HTTPException
+        from modules.printers.services import camera_pickup_refusal, discovered_camera_for_storage, sync_discovered_cameras
 
         with get_db() as conn:
             cur = conn.cursor()
             row = cur.execute(
-                "SELECT api_type, api_host, camera_url FROM printers "
-                "WHERE id = ? AND is_active IS TRUE AND camera_enabled IS TRUE",
+                "SELECT api_type, api_host, camera_url, camera_enabled FROM printers "
+                "WHERE id = ? AND is_active IS TRUE",
                 (printer_id,),
             ).fetchone()
             if not row:
                 return
-            protocol, configured_host, existing_source = row
-            if protocol != "bambu":
-                if existing_source and not (
-                        protocol == "moonraker" and replaces and replaces != rtsp_url
-                        and crypto.decrypt(existing_source) == replaces):
+            protocol, configured_host, existing_source, enabled = row
+            # Bambu reports only trigger a relay sync for an enabled camera.
+            if protocol != "bambu" or not enabled:
+                has_explicit_source = bool(existing_source) and not (
+                    enabled and protocol == "moonraker" and replaces and replaces != rtsp_url
+                    and crypto.decrypt(existing_source) == replaces)
+                reason = camera_pickup_refusal(protocol, enabled, has_explicit_source)
+                if reason:
+                    log.debug("Camera pickup for printer %s declined: %s", printer_id, reason)
                     return
-                if protocol not in {"moonraker", "prusalink", "octoprint", "elegoo", "anycubic_lan", "ultimaker", "elegoo_cc2"}:
+                try:
+                    encrypted = discovered_camera_for_storage(rtsp_url, configured_host, list_authority=list_authority,
+                                                              answering_ip=answering_ip if protocol == "moonraker" else None)
+                except (ValueError, DeviceDestinationBlocked, HTTPException) as exc:
+                    reason = camera_pickup_refusal(protocol, enabled, has_explicit_source, exc)
+                    log.debug("Camera pickup for printer %s declined: %s", printer_id, reason)
                     return
-                encrypted = discovered_camera_for_storage(rtsp_url, configured_host, list_authority=list_authority,
-                                                          answering_ip=answering_ip if protocol == "moonraker" else None)
                 cur.execute(
                     "UPDATE printers SET camera_url = ? WHERE id = ? "
                     "AND api_type = ? AND api_host = ? "

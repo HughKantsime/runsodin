@@ -72,13 +72,20 @@ def rediscover_camera(
         # configuration and organization that authorized this request.
         updated = db.query(Printer).filter_by(
             id=printer_id, api_type="moonraker", api_host=printer.api_host, org_id=printer.org_id,
-            camera_url=printer.camera_url,
-        ).update({Printer.camera_url: encode_validated_camera_url(result.stream, encrypt_all=True)}, synchronize_session=False)
+            camera_url=printer.camera_url, camera_enabled=printer.camera_enabled,
+        ).update({
+            Printer.camera_url: encode_validated_camera_url(result.stream, encrypt_all=True),
+            Printer.camera_enabled: True,
+        }, synchronize_session=False)
         if not updated:
             raise HTTPException(409, "The printer changed during the search. Try again.")
+    enabled = bool(result.stream or printer.camera_enabled)
     log_audit(db, "printer.camera_rediscovered", "printer", printer_id, {"reason": result.reason or "found"})
     db.commit()
     if result.stream:
         sync_go2rtc_config(db)
     return {"found": bool(result.stream), "camera_url": sanitize_camera_url(result.stream) or None,
-            "reason": result.reason}
+            "camera_enabled": enabled,
+            "reason": result.reason,
+            **({"pickup_reason": result.pickup_reason} if result.pickup_reason else {}),
+            **({"host": result.refused_host} if result.refused_host else {})}
