@@ -846,6 +846,7 @@ class PrinterMonitor:
             state=self._state,
             start_spool_weights=getattr(self, '_start_spool_weights', {}),
             dispatch_alert_fn=self._dispatch_alert,
+            ended_at=getattr(self, '_state_observed_at', None),
             # Whatever a reconciled print did after the last report ODIN saw went unobserved.
             tray_evidence_incomplete=(self._current_job_id == getattr(self, '_reconciled_row', None)
                                       or (getattr(self, '_tray_attempt_id', None) == self._current_job_id

@@ -15,7 +15,8 @@ from core.order_production import prepare_job_write, ProductionLinkageChanged
 from core.print_attempts import _print_seq_key, bind_print_attempt, sqlalchemy_runner
 from core.print_file_binding import job_file_id, require_bound_target
 from core.printer_display_facts import may_read
-from core.rbac import check_org_access
+from core.rbac import check_org_access, has_permission
+from modules.printers.models import Printer
 from modules.jobs.write_access import require_job_write
 from modules.jobs.pinning import can_operate_move_printer, move_destination_refusal, parse_target, pin_columns, ISSUE_DELETED
 
@@ -29,21 +30,17 @@ class ManualStart(BaseModel):
 async def read_manual_start(request: Request) -> ManualStart | None:
     """Decode the optional body only after the job's Education guard has run."""
     try:
-        body = await request.body()
-        if not body:
-            return None
         media = request.headers.get('content-type', '').partition(';')[0].strip().lower()
-        if media == 'application/json' or (media.startswith('application/') and media.endswith('+json')):
-            body = await request.json()
-    except json.JSONDecodeError as exc:
-        error = {'type': 'json_invalid', 'loc': ('body', exc.pos), 'msg': 'JSON decode error',
-                 'input': {}, 'ctx': {'error': exc.msg}}
-        raise RequestValidationError([error], body=exc.doc) from exc
+        if media and media != 'application/json' and not (media.startswith('application/') and media.endswith('+json')):
+            return None
+        body = await request.json()
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(400, 'There was an error parsing the body') from exc
-    if body is None:
+    if not isinstance(body, dict) or not {'printer_id', 'print_id'}.intersection(body):
         return None
     try:
         return ManualStart.model_validate(body, from_attributes=True)
@@ -60,6 +57,10 @@ def lock_printer(view, printer_id):
     view.execute(text(statement), {'printer': printer_id})
 
 
+def stale_preview():
+    return HTTPException(409, 'That print has just finished. Check the Jobs list before starting by hand.')
+
+
 def assign_printer(db, job, actor, printer, expected_id):
     if not can_operate_move_printer(actor, printer):
         raise HTTPException(404, 'Printer not found')
@@ -69,10 +70,10 @@ def assign_printer(db, job, actor, printer, expected_id):
         raise HTTPException(404, 'Printer not found')
     db.refresh(job, with_for_update=True)
     require_job_write(actor, job)
-    linked = bind_running_print(db, job.id, printer.id, actor, starting=True, expected_id=expected_id)
-    if expected_id is not None and linked != expected_id:
-        db.rollback()
-        raise HTTPException(409, 'That print has just finished. Check the Jobs list before starting by hand.')
+    if expected_id is not None:
+        candidate = visible_running_candidate(db, job.id, printer.id, actor)
+        if candidate is None or candidate['id'] != expected_id:
+            raise stale_preview()
     refusal = move_destination_refusal(job, printer)
     if refusal:
         raise HTTPException(409, refusal)
@@ -82,14 +83,17 @@ def assign_printer(db, job, actor, printer, expected_id):
                       {'printer': printer.id, 'job': job.id}).first()
     if busy:
         detail = f'{printer.name} already has a job printing'
-        if check_org_access(actor, busy.charged_to_org_id) and allowed(db, 'job', busy.id, actor):
+        if (has_permission(actor['role'], 'viewer') and may_read(actor, 'jobs')
+                and check_org_access(actor, busy.charged_to_org_id) and allowed(db, 'job', busy.id, actor)):
             detail += f': {busy.item_name}'
+        else:
+            detail += '.'
         raise HTTPException(409, detail)
     fields = {'printer_id': printer.id}
     pin, problem = parse_target(job.target_type, job.target_filter)
     if pin is not None or problem == ISSUE_DELETED:
         fields.update(pin_columns(printer.id))
-    return fields, linked
+    return fields
 
 
 def running_candidate(view, job_id, printer_id):
@@ -111,17 +115,17 @@ def running_candidate(view, job_id, printer_id):
     return rows[0]
 
 
-def _bind(view, job_id, printer_id, row, *, starting=False):
+def _bind(view, job_id, printer_id, row, *, completing=False):
     same = 'IS NOT DISTINCT FROM' if view.dialect.name == 'postgresql' else 'IS'
     changed = view.execute(text(
         "UPDATE print_jobs SET scheduled_job_id=:job WHERE id=:id AND printer_id=:printer "
         "AND status='running' AND scheduled_job_id IS NULL "
         f"AND filename {same} :filename AND job_name {same} :name "
-        "AND EXISTS (SELECT 1 FROM jobs WHERE id=:job AND ((:starting AND status IN ('pending','scheduled')) "
-        "OR (NOT :starting AND status='printing' AND printer_id=:printer))) "
+        "AND EXISTS (SELECT 1 FROM jobs WHERE id=:job AND printer_id=:printer AND (status='printing' "
+        "OR (:completing AND (status IN ('scheduled','pending','paused') OR status IS NULL)))) "
         "AND NOT EXISTS (SELECT 1 FROM printer_dispatch_claims WHERE printer_id=:printer OR job_id=:job)"),
         {'job': job_id, 'printer': printer_id, 'id': row['id'], 'filename': row['filename'],
-         'name': row['job_name'], 'starting': starting})
+         'name': row['job_name'], 'completing': completing})
     if changed.rowcount == 1:
         bind_print_attempt(sqlalchemy_runner(view), row['id'], job_id)
         return row['id']
@@ -135,10 +139,24 @@ def visible_running_candidate(db, job_id, printer_id, actor):
         return row
 
 
-def bind_running_print(db, job_id, printer_id, actor, *, starting=False, expected_id=None):
+def bind_running_print(db, job_id, printer_id, actor, *, expected_id=None):
     row = visible_running_candidate(db, job_id, printer_id, actor)
     if row and (expected_id is None or row['id'] == expected_id):
-        return _bind(TransactionView(db), job_id, printer_id, row, starting=starting)
+        return _bind(TransactionView(db), job_id, printer_id, row)
+
+
+def bind_on_completion(db, job, actor):
+    view = TransactionView(db)
+    if job.actual_start is not None:
+        audit = manual_start_audit(view, job.id, job.printer_id, job.actual_start)
+        actor = recorded_reader(view, job.printer_id, audit) if audit else None
+        if actor is None:
+            return
+    elif not can_operate_move_printer(actor, db.get(Printer, job.printer_id)):
+        return
+    row = visible_running_candidate(db, job.id, job.printer_id, actor)
+    if row:
+        return _bind(view, job.id, job.printer_id, row, completing=True)
 
 
 def start_stamp(value):
@@ -149,7 +167,7 @@ def manual_start_audit(view, job_id, printer_id, started):
     if not started:
         return None
     audit = view.execute(text(
-        "SELECT details,actor_user_id,actor_auth_kind FROM audit_logs WHERE entity_type='job' AND entity_id=:id "
+        "SELECT details,actor_user_id FROM audit_logs WHERE entity_type='job' AND entity_id=:id "
         "AND action='job.started' ORDER BY id DESC LIMIT 1"), {'id': job_id}).first()
     if not audit:
         return None
@@ -157,10 +175,21 @@ def manual_start_audit(view, job_id, printer_id, started):
         details = json.loads(audit[0]) if isinstance(audit[0], str) else audit[0]
         if (isinstance(details, dict) and details.get('manual') is True
                 and details.get('printer_id') == printer_id and details.get('actual_start') == start_stamp(started)):
-            return details, audit[1], audit[2]
+            return details, audit[1]
     except (TypeError, ValueError):
         pass
     return None
+
+
+def recorded_reader(view, printer_id, audit):
+    details, user_id = audit
+    if not user_id or details.get('may_read_print') is not True:
+        return None
+    actor = view.execute(text("SELECT id,role,group_id FROM users WHERE id=:id AND is_active IS TRUE"),
+                         {'id': user_id}).mappings().first()
+    printer = view.execute(text("SELECT org_id,shared FROM printers WHERE id=:id"), {'id': printer_id}).first()
+    if actor and printer and (printer[1] or check_org_access(actor, printer[0])):
+        return actor
 
 
 def _manual_candidate(view, printer_id, print_id, end):
@@ -173,47 +202,35 @@ def _manual_candidate(view, printer_id, print_id, end):
     audit = manual_start_audit(view, job_id, printer_id, started)
     if not audit:
         return None
-    details, user_id, auth_kind = audit
-    # Older audits checked printer operation only. A scoped token's read
-    # grant cannot be reconstructed from those rows.
-    legacy_read = details.get('may_link') and auth_kind in ('session_jwt', 'bearer_jwt')
-    if not user_id or not details.get('may_read_print', legacy_read):
-        return None
-    actor = view.execute(text("SELECT id,role,group_id FROM users WHERE id=:id AND is_active IS TRUE"),
-                         {'id': user_id}).mappings().first()
-    printer = view.execute(text("SELECT org_id,shared FROM printers WHERE id=:id"), {'id': printer_id}).first()
-    if (not actor or not printer or not (printer[1] or check_org_access(actor, printer[0]))
-            or not allowed(view, 'print_job', print_id, actor)):
+    actor = recorded_reader(view, printer_id, audit)
+    if not actor or not allowed(view, 'print_job', print_id, actor):
         return None
     try:
         started_at = as_utc_datetime(started)
         cutoff = as_utc_datetime(end)
     except (TypeError, ValueError):
         return None
-    # SQLite monitor timestamps have second precision. Compare like precision there.
-    comparable = started_at.replace(microsecond=0) if view.dialect.name == 'sqlite' and not cutoff.microsecond else started_at
-    if comparable > cutoff:
+    if started_at > cutoff:
         return None
     if view.execute(text("SELECT 1 FROM education_submissions WHERE job_id=:job"), {'job': job_id}).first():
         return None
     return job_id
 
 
-def adopt_at_end(executor, printer_id, print_job_id, ended_at=None):
+def adopt_at_end(executor, printer_id, print_job_id, ended_at):
     """Prelock the order before the printer and print, as in an operator start."""
     view = TransactionView(executor)
     physical = view.execute(text("SELECT scheduled_job_id,status,printer_id FROM print_jobs WHERE id=:id"),
                             {'id': print_job_id}).first()
     if not physical or tuple(physical) != (None, 'running', printer_id):
         return
-    end = ended_at or view.execute(text('SELECT CURRENT_TIMESTAMP')).scalar()
-    candidate = _manual_candidate(view, printer_id, print_job_id, end)
+    candidate = _manual_candidate(view, printer_id, print_job_id, ended_at)
     if candidate:
         prepare_job_write(executor, [candidate])
     lock_printer(view, printer_id)
     if candidate:
         view.execute(text('UPDATE jobs SET id=id WHERE id=:job'), {'job': candidate})
-    if _manual_candidate(view, printer_id, print_job_id, end) != candidate:
+    if _manual_candidate(view, printer_id, print_job_id, ended_at) != candidate:
         raise ProductionLinkageChanged()
     if candidate:
         row = running_candidate(view, candidate, printer_id)

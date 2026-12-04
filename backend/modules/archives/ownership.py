@@ -67,6 +67,20 @@ def capture_content_owner(connection, scheduled_job_id):
             'education_submission_id': marker}
 
 
+def manual_measurement_without_file_owner(connection, job_id, snapshot):
+    """Allow job-side AMS accounting only when a file owner is missing for this print."""
+    current = capture_content_owner(connection, job_id)
+    if current.get('education_submission_id') is not None or current['source'] not in ('missing_job_file', 'job_file'):
+        return False
+    captured = snapshot.get('content_owner') if isinstance(snapshot, dict) else None
+    if isinstance(captured, dict):
+        return (captured.get('state') == 'unresolved' and captured.get('source') == 'missing_job_file'
+                and captured.get('print_file_id') is None
+                and captured.get('scheduled_job_id') in (None, job_id)
+                and captured.get('education_submission_id') is None)
+    return current['source'] == 'missing_job_file'
+
+
 def capture_sharing(value):
     if value is None:
         return False

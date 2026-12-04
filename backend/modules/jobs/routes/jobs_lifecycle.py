@@ -18,13 +18,14 @@ from core.dependencies import get_current_user, log_audit
 from core.rbac import require_role, require_action, check_org_write
 from core.base import JobStatus, AlertType, AlertSeverity
 from modules.jobs.manual_run import (
-    ManualStart, assign_printer, bind_running_print, lock_printer, read_manual_start, start_stamp, visible_running_candidate,
+    ManualStart, assign_printer, bind_on_completion, bind_running_print, lock_printer,
+    read_manual_start, stale_preview, start_stamp, visible_running_candidate,
 )
 from modules.jobs.models import Job
 from modules.jobs.write_access import require_job_write
 from modules.printers.models import Printer
 from modules.jobs.schemas import JobResponse
-from modules.jobs.state_machine import transition_job, Expr
+from modules.jobs.state_machine import LIVE, transition_job, Expr
 from core.models import SystemConfig
 from license_manager import require_feature
 
@@ -93,7 +94,7 @@ def start_job(job_id: int, current_user: dict = Depends(require_action("jobs.sta
     assigned, linked = {}, None
     printer_id = request.printer_id if request else job.printer_id
     if request:
-        assigned, linked = assign_printer(db, job, current_user, db.get(Printer, printer_id), request.print_id)
+        assigned = assign_printer(db, job, current_user, db.get(Printer, printer_id), request.print_id)
     legacy_candidate = (not request and can_bind_on_printer(db, printer_id, current_user)
                         and visible_running_candidate(db, job.id, printer_id, current_user) is not None)
     if legacy_candidate:
@@ -112,8 +113,11 @@ def start_job(job_id: int, current_user: dict = Depends(require_action("jobs.sta
     # A concurrent move may have changed the assignment before the legacy start
     # won the job transition. Only bind on the printer we actually serialized.
     may_link = can_bind_on_printer(db, job.printer_id, current_user)
-    if legacy_candidate and job.printer_id == printer_id and may_link:
-        linked = bind_running_print(db, job.id, printer_id, current_user)
+    if (request or legacy_candidate) and job.printer_id == printer_id and may_link:
+        linked = bind_running_print(db, job.id, printer_id, current_user, expected_id=request.print_id if request else None)
+    if request and request.print_id is not None and linked != request.print_id:
+        db.rollback()
+        raise stale_preview()
 
     log_audit(db, "job.started", "job", job.id, {"printer_id": job.printer_id, "manual": True,
               "may_read_print": may_link, "actual_start": start_stamp(job.actual_start), "printer_assigned": bool(request), "linked_print_id": linked})
@@ -163,13 +167,12 @@ def complete_job(job_id: int, current_user: dict = Depends(require_action("jobs.
     # Decision: a legacy row with NULL status may still be completed (as before
     # the state machine); no other transition accepts NULL.
     linked = None
-    if job.status == JobStatus.PRINTING and can_bind_on_printer(db, job.printer_id, current_user):
+    if job.printer_id and (job.status in LIVE or job.status is None):
         printer_id = job.printer_id
         lock_printer(db, printer_id)
         db.refresh(job)
-        if (job.status == JobStatus.PRINTING and job.printer_id == printer_id
-                and can_bind_on_printer(db, printer_id, current_user)):
-            linked = bind_running_print(db, job.id, printer_id, current_user)
+        if job.printer_id == printer_id and (job.status in LIVE or job.status is None):
+            linked = bind_on_completion(db, job, current_user)
     applied = transition_job(db, job_id, JobStatus.COMPLETED, "operator",
                              extra_fields={"actual_end": now, "is_locked": True}, include_null=True)
     if not applied:
@@ -204,8 +207,12 @@ def complete_job(job_id: int, current_user: dict = Depends(require_action("jobs.
                 if slot:
                     slot.color = color
 
-    from modules.jobs.completion_materials import deduct_completion_materials
-    slot_grams, deductions, accounting_skip, audit_rows = deduct_completion_materials(db, job)
+    from modules.jobs.completion_materials import completion_slot_grams, deduct_completion_materials, pending_native_measurement
+    deferred = pending_native_measurement(db, job, linked)
+    if deferred is None:
+        slot_grams, deductions, accounting_skip, audit_rows = deduct_completion_materials(db, job)
+    else:
+        slot_grams, deductions, accounting_skip, audit_rows = completion_slot_grams(db, job), [], 'awaiting_print_end', []
 
     if deductions:
         deduct_summary = "; ".join(
@@ -223,7 +230,8 @@ def complete_job(job_id: int, current_user: dict = Depends(require_action("jobs.
     for audit_row in audit_rows:
         log_audit(db, *audit_row)
     log_audit(db, "job.completed", "job", job.id, {"printer_id": job.printer_id, "deductions": len(deductions),
-               "accounting_skip": accounting_skip, "manual": True, "linked_print_id": linked})
+               "accounting_skip": accounting_skip, "manual": True, "linked_print_id": linked,
+               **({"deferred_print_id": deferred} if deferred is not None else {})})
     from core.traceability_evidence import capture_completion
     capture_completion(db, job.id)
     reconcile_job_write(db, production_orders)

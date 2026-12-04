@@ -7,6 +7,8 @@ monitor compatibility wrappers used by PrusaLink and Elegoo monitors.
 
 from core.base import AlertType, AlertSeverity
 
+from datetime import datetime, timezone
+from core.datetime_wire import to_storage_utc
 import logging
 from typing import Optional
 
@@ -116,12 +118,14 @@ def job_completed(
     success: bool = True,
     duration_seconds: float = None,
     fail_reason: str = None,
+    *, ended_at=None,
 ):
     """
     Called when a print job finishes on any printer.
     Updates care counters if successful.
     Creates alerts for completion/failure.
     """
+    observed_end = to_storage_utc(ended_at or datetime.now(timezone.utc))
     status = "completed" if success else "failed"
     committed_completion = False
     completion_job_id = None
@@ -138,6 +142,7 @@ def job_completed(
                     print_job_id=print_job_id,
                     printer_id=printer_id,
                     terminal_status=status,
+                    ended_at=observed_end,
                     duration_seconds=duration_seconds,
                     error_code=fail_reason,
                 )
@@ -163,7 +168,7 @@ def job_completed(
             # Update print_jobs record
             from modules.jobs.services import adopt_at_end, completion_session, deduct_manual_print_end
             audit_rows = None
-            adopted_job_id = adopt_at_end(conn, printer_id, print_job_id)
+            adopted_job_id = adopt_at_end(conn, printer_id, print_job_id, observed_end)
             linked_id, production_orders = prepare_print_job_write(conn, print_job_id)
             current = cur.execute(
                 'SELECT printer_id,status FROM print_jobs WHERE id=?', (print_job_id,)
@@ -171,13 +176,8 @@ def job_completed(
             if current is None or current[0] != printer_id or current[1] != 'running':
                 return None
 
-            cur.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- verified safe — params bound via ?, f-string interpolates only sql.* dialect helpers or allowlisted symbols
-                f"""UPDATE print_jobs SET
-                    status = ?,
-                    ended_at = {sql.now()}
-                WHERE id = ?""",
-                (status, print_job_id)
-            )
+            cur.execute("UPDATE print_jobs SET status=?, ended_at=? WHERE id=?",
+                        (status, observed_end, print_job_id))
 
             # Get job details for alert
             cur.execute(
@@ -204,7 +204,7 @@ def job_completed(
                 job_applied = transition_job(cur, scheduled_job_id, status, 'monitor',
                                              extra_fields={'actual_end': ended_at})
                 if job_applied and success:
-                    audit_rows = deduct_manual_print_end(conn, scheduled_job_id, printer_id, print_job_id, adopted_job_id)
+                    _, audit_rows = deduct_manual_print_end(conn, scheduled_job_id, printer_id, print_job_id, adopted_job_id)
                     # Charge the print's material and measured time to the
                     # owner's grams/hours quota in the completion transaction,
                     # only when this end actually completed the job.
@@ -344,11 +344,13 @@ def _archive_physical_end(printer_id, print_job_id, status):
 def job_cancelled(
     printer_id: int,
     print_job_id: int,
+    *, ended_at=None,
 ):
     """
     Called when a print job is cancelled on any printer.
     Updates print_jobs status and publishes JOB_CANCELLED event.
     """
+    observed_end = to_storage_utc(ended_at or datetime.now(timezone.utc))
     try:
         with get_db() as conn:
             cur = conn.cursor()
@@ -360,6 +362,7 @@ def job_cancelled(
                     print_job_id=print_job_id,
                     printer_id=printer_id,
                     terminal_status="cancelled",
+                    ended_at=observed_end,
                 )
                 if education_result.get("education_owned") or education_result.get(
                     "education_reserved"
@@ -375,7 +378,7 @@ def job_cancelled(
                     return education_result
 
             from modules.jobs.services import adopt_at_end
-            adopt_at_end(conn, printer_id, print_job_id)
+            adopt_at_end(conn, printer_id, print_job_id, observed_end)
             linked_id, production_orders = prepare_print_job_write(conn, print_job_id)
             current = cur.execute(
                 "SELECT printer_id,status FROM print_jobs WHERE id=?", (print_job_id,)
@@ -383,13 +386,8 @@ def job_cancelled(
             if current is None or current[0] != printer_id or current[1] != "running":
                 return None
 
-            cur.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- verified safe — params bound via ?, f-string interpolates only sql.* dialect helpers or allowlisted symbols
-                f"""UPDATE print_jobs SET
-                    status = 'cancelled',
-                    ended_at = {sql.now()}
-                WHERE id = ?""",
-                (print_job_id,)
-            )
+            cur.execute("UPDATE print_jobs SET status='cancelled', ended_at=? WHERE id=?",
+                        (observed_end, print_job_id))
 
             cur.execute(
                 "SELECT job_name, scheduled_job_id, ended_at FROM print_jobs WHERE id = ?",
@@ -584,37 +582,43 @@ def on_print_name_learned(printer_id: int, physical_job_id: Optional[str], filen
 
 
 def on_print_complete(printer_id: int, filename: str,
-                      duration_seconds: float = None, filament_used_g: float = None):
+                      duration_seconds: float = None, filament_used_g: float = None, *, ended_at=None):
     """Called by PrusaLink/Elegoo monitors when a print completes."""
+    observed_end = ended_at or datetime.now(timezone.utc)
     pj_id = _active_print_jobs.pop(printer_id, None) or _resolve_education_print_job(printer_id, filename)
     if pj_id:
         job_completed(
             printer_id=printer_id,
             print_job_id=pj_id,
+            ended_at=observed_end,
             success=True,
             duration_seconds=duration_seconds,
         )
 
 
-def on_print_failed(printer_id: int, filename: str, reason: str = None):
+def on_print_failed(printer_id: int, filename: str, reason: str = None, *, ended_at=None):
     """Called by PrusaLink/Elegoo monitors when a print fails."""
+    observed_end = ended_at or datetime.now(timezone.utc)
     pj_id = _active_print_jobs.pop(printer_id, None) or _resolve_education_print_job(printer_id, filename)
     if pj_id:
         job_completed(
             printer_id=printer_id,
             print_job_id=pj_id,
+            ended_at=observed_end,
             success=False,
             fail_reason=reason,
         )
 
 
-def on_print_cancelled(printer_id: int, filename: str = None):
+def on_print_cancelled(printer_id: int, filename: str = None, *, ended_at=None):
     """Called by PrusaLink/Elegoo monitors when a print is cancelled."""
+    observed_end = ended_at or datetime.now(timezone.utc)
     pj_id = _active_print_jobs.pop(printer_id, None) or _resolve_education_print_job(printer_id, filename)
     if pj_id:
         job_cancelled(
             printer_id=printer_id,
             print_job_id=pj_id,
+            ended_at=observed_end,
         )
 
 

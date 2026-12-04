@@ -607,3 +607,215 @@ def test_order_filter_keeps_jobs_list_scope(manual, scope, expected):
         'id': 3, 'role': 'viewer', 'group_id': 1, '_auth_kind': 'user_api_token', '_token_scopes': [scope],
     }
     assert client.get('/jobs?order_id=77').status_code == expected
+
+
+@pytest.mark.parametrize(('media', 'body'), [
+    ('application/json', b''), ('application/json', b'{}'), ('application/json', b'null'),
+    ('text/plain', b'legacy client'), ('application/json', b'{"unrelated": 1}'),
+    ('application/json', b'["printer_id"]'), ('application/json', b'incomplete json'),
+])
+def test_start_ignores_bodies_without_assignment(manual, media, body):
+    client, _ = manual
+    response = client.post('/jobs/111/start', content=body, headers={'content-type': media})
+    assert response.status_code == 200, response.text
+    assert (response.json()['status'], response.json()['printer_id']) == ('printing', None)
+
+
+def test_busy_name_requires_job_read_scope(manual):
+    from core.dependencies import get_current_user
+    client, db = manual
+    db.execute(text("INSERT INTO jobs(item_name,status,printer_id) VALUES('Other plate','printing',9)"))
+    name = db.execute(text('SELECT name FROM printers WHERE id=9')).scalar_one()
+    db.commit()
+    client.app.dependency_overrides[get_current_user] = lambda: {
+        'id': 3, 'role': 'operator', 'group_id': 1, '_auth_kind': 'user_api_token', '_token_scopes': ['write:jobs']}
+    response = start(client)
+    assert (response.status_code, response.json()['detail']) == (409, f'{name} already has a job printing.')
+
+
+@pytest.mark.parametrize('refusal', ['inactive', 'hold', 'bound'])
+def test_refusal_precedes_physical_binding(manual, monitor_boundary, monkeypatch, refusal):
+    from modules.notifications import job_events
+    from modules.jobs import manual_run
+    from core.print_file_binding import bind_file
+    client, db = manual
+    pid = job_events.job_started(9, 'part.gcode')
+    if refusal == 'inactive':
+        db.execute(text('UPDATE printers SET is_active=false WHERE id=9'))
+    elif refusal == 'hold':
+        db.execute(text('UPDATE jobs SET hold=true WHERE id=111'))
+    else:
+        db.execute(text("INSERT INTO print_files(id,filename,stored_path) VALUES(111,'part','part')"))
+        db.execute(text('UPDATE jobs SET print_file_id=111 WHERE id=111'))
+        bind_file(db, 111, 10)
+    db.commit()
+    from unittest.mock import Mock
+    bind = Mock(wraps=manual_run._bind)
+    monkeypatch.setattr(manual_run, '_bind', bind)
+    assert client.post('/jobs/111/start', json={'printer_id': 9, 'print_id': pid}).status_code == 409
+    bind.assert_not_called()
+
+
+@pytest.mark.parametrize('restricted', ['starter', 'completer', 'stale_start'])
+def test_completion_uses_recorded_starter_authority(manual, monitor_boundary, restricted):
+    from core.dependencies import get_current_user
+    from modules.notifications import job_events
+    client, db = manual
+    def actor(scoped):
+        return {'id': 3, 'role': 'operator', 'group_id': 1, **(
+            {'_auth_kind': 'user_api_token', '_token_scopes': ['write:jobs']} if scoped else {})}
+    client.app.dependency_overrides[get_current_user] = lambda: actor(restricted != 'completer')
+    assert start(client).status_code == 200
+    if restricted == 'stale_start':
+        db.execute(text("UPDATE jobs SET actual_start='2026-01-01' WHERE id=111"))
+        db.commit()
+    pid = job_events.job_started(9, 'part.gcode')
+    client.app.dependency_overrides[get_current_user] = lambda: actor(restricted == 'completer')
+    assert client.post('/jobs/111/complete').status_code == 200
+    assert audit(db, 'job.completed')['linked_print_id'] == (pid if restricted == 'completer' else None)
+
+
+@pytest.mark.parametrize('initial', ['scheduled', 'pending', 'paused', None])
+def test_transitioning_completion_owns_one_job(manual, monitor_boundary, initial):
+    from modules.notifications import job_events
+    client, db = manual
+    db.execute(text('UPDATE jobs SET status=:initial,printer_id=9 WHERE id=111'), {'initial': initial})
+    db.commit()
+    pid = job_events.job_started(9, 'part.gcode')
+    assert client.post('/jobs/111/complete').status_code == 200
+    job_events.job_completed(9, pid)
+    assert db.execute(text('SELECT scheduled_job_id FROM print_jobs WHERE id=:p'), {'p': pid}).scalar_one() == 111
+    assert db.execute(text("SELECT id FROM jobs WHERE status='completed'")).scalars().all() == [111]
+
+
+@pytest.mark.parametrize('path', ['notification', 'cancel', 'mqtt', 'same_second'])
+def test_late_end_cannot_adopt_later_start(manual, monitor_boundary, path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from modules.notifications import job_events
+    from modules.printers.monitors import mqtt_job_lifecycle
+    client, db = manual
+    if path == 'same_second':
+        from unittest.mock import Mock
+        from modules.jobs.routes import jobs_lifecycle
+        clock = Mock(wraps=datetime)
+        clock.now.return_value = datetime.now(timezone.utc).replace(microsecond=500000)
+        monkeypatch.setattr(jobs_lifecycle, 'datetime', clock)
+    assert start(client).status_code == 200
+    pid = job_events.job_started(9, 'part.gcode')
+    end = datetime.now(timezone.utc) - timedelta(minutes=2)
+    if path == 'same_second':
+        end = datetime.fromisoformat(audit(db, 'job.started')['actual_start']).replace(microsecond=0)
+    db.execute(text('UPDATE print_jobs SET started_at=:start WHERE id=:p'),
+               {'p': pid, 'start': (end - timedelta(hours=1)).replace(tzinfo=None)})
+    db.commit()
+    if path in ('notification', 'same_second'):
+        job_events.job_completed(9, pid, ended_at=end)
+    elif path == 'cancel':
+        job_events.job_cancelled(9, pid, ended_at=end)
+    else:
+        mqtt_job_lifecycle.record_job_ended(9, 'Fixture', pid, None, 'completed', {}, {}, lambda **kw: None, ended_at=end)
+    from core.db_compat import as_utc_datetime
+    owner, stored = db.execute(text('SELECT scheduled_job_id,ended_at FROM print_jobs WHERE id=:p'), {'p': pid}).one()
+    assert owner is not None and owner != 111
+    assert as_utc_datetime(stored) == end
+
+
+def test_dbapi_completion_closes_borrowed_wrappers(monitor_boundary, review_db):
+    from core.db_utils import get_db
+    from modules.jobs.completion_materials import completion_session
+    wrappers = []
+    with get_db() as executor:
+        executor.execute("UPDATE printers SET name='in flight' WHERE id=9")
+        for _ in range(2):
+            with completion_session(executor) as db:
+                connection = db.connection()
+                wrappers.append((connection, connection.get_transaction()))
+                assert db.execute(text('SELECT name FROM printers WHERE id=9')).scalar_one() == 'in flight'
+            assert sum(not conn.closed for conn, _ in wrappers) == 0
+            assert all(not tx.is_active for _, tx in wrappers)
+        assert executor.execute('SELECT name FROM printers WHERE id=9').fetchone()[0] == 'in flight'
+        executor.rollback()
+    assert review_db.execute(text('SELECT name FROM printers WHERE id=9')).scalar_one() != 'in flight'
+
+
+@pytest.mark.parametrize(('protocol', 'estimate', 'file_owner', 'operator_first', 'measured'), [
+    ('moonraker', None, False, False, 15), ('moonraker', 10, False, True, 15),
+    ('bambu', 10, False, False, 12), ('bambu', 10, True, False, 12),
+    ('bambu', 10, False, True, 12), ('bambu', 10, True, True, 12),
+    ('bambu', 10, False, True, None), ('bambu', 10, 'foreign', False, 12),
+])
+def test_native_measurement_wins_once(manual, monitor_boundary, monkeypatch, protocol, estimate, file_owner,
+                                      operator_first, measured):
+    from types import SimpleNamespace
+    from modules.notifications import alert_dispatch, event_dispatcher
+    from modules.printers.monitors import moonraker_monitor, mqtt_job_lifecycle
+    from modules.printers import committed_terminal_events
+    from modules.archives.services import capture_attempt_spools
+    client, db = manual
+    db.execute(text('UPDATE printers SET api_type=:kind WHERE id=9'), {'kind': protocol})
+    if estimate is None:
+        db.execute(text('UPDATE models SET color_requirements=NULL WHERE id=111'))
+    if protocol == 'bambu':
+        db.execute(text("UPDATE jobs SET ams_mapping='[0]' WHERE id=111"))
+    if file_owner:
+        db.execute(text("INSERT INTO print_files(id,filename,stored_path,model_id,org_id,filament_weight_grams,filaments_json) "
+                        "VALUES(111,'part.gcode','/synthetic/part.gcode',111,1,10,:materials)"),
+                   {'materials': json.dumps([{'slot': 1, 'used_grams': 10}])})
+        db.execute(text('UPDATE jobs SET print_file_id=111 WHERE id=111'))
+    db.execute(text("INSERT INTO print_jobs(id,printer_id,filename,job_name,started_at,status) "
+                    "VALUES(191,9,'part.gcode','part.gcode',CURRENT_TIMESTAMP,'running')"))
+    if file_owner == 'foreign':
+        db.execute(text('UPDATE print_files SET org_id=2 WHERE id=111'))
+    db.commit()
+    assert start(client).status_code == 200
+    assert capture_attempt_spools(db.connection(), 191, 9, source='bambu' if file_owner else protocol)
+    db.commit()
+    if operator_first:
+        assert client.post('/jobs/111/complete').status_code == 200
+    monkeypatch.setattr(committed_terminal_events, 'publish_committed_completion', lambda *args: None)
+    monkeypatch.setattr(event_dispatcher, 'dispatch_alert', lambda **kwargs: None)
+    monkeypatch.setattr(alert_dispatch, 'dispatch_alert', lambda **kwargs: None)
+    monkeypatch.setattr(alert_dispatch, '_start_bed_cooled_monitor', lambda *args: None)
+    if protocol == 'moonraker':
+        monkeypatch.setattr(moonraker_monitor, 'engine', db.get_bind())
+        monitor = moonraker_monitor.MoonrakerMonitor(9, 'Fixture', '127.0.0.1')
+        monitor._current_job_db_id = 191
+        monitor._last_filename = 'part.gcode'
+        monitor._job_ended('completed', SimpleNamespace(filename='part.gcode', filament_used_mm=measured / 2.98 * 1000,
+                                                         error_message=None))
+    else:
+        state = {'_ams_remain': {1: 88}} if measured else {}
+        weights = {111: {'slot': 1, 'initial_weight_g': 100, 'remain_pct': 100}}
+        mqtt_job_lifecycle.record_job_ended(9, 'Fixture', 191, 111, 'completed', state, weights, lambda **kw: None)
+    from modules.archives.archive import create_print_archive
+    assert create_print_archive(191, 9, True)
+    assert client.post('/jobs/111/complete').status_code == 200
+    if file_owner == 'foreign':
+        assert _spool(db) == (100, 0)
+    else:
+        assert _spool(db) == (100 - (measured or estimate), 1)
+    if protocol == 'bambu':
+        state, reason = db.execute(text('SELECT ownership_state,accounting_reason FROM print_archives WHERE print_job_id=191')).one()
+        if file_owner is True:
+            assert state == 'known' and reason != 'already_deducted'
+            assert 'archive' in db.execute(text('SELECT notes FROM spool_usage WHERE job_id=111')).scalar_one()
+        else:
+            assert (state, reason) == ('unresolved', 'archive_ownership_unresolved')
+
+
+def test_missing_recorded_read_grant_cannot_authorize_adoption(manual, monitor_boundary, monkeypatch):
+    from modules.jobs.routes import jobs_lifecycle
+    from modules.notifications import job_events
+    client, db = manual
+    log_audit = jobs_lifecycle.log_audit
+
+    def legacy_details(session, action, kind, identifier, details):
+        if action == 'job.started':
+            details['may_link'] = details.pop('may_read_print')
+        return log_audit(session, action, kind, identifier, details)
+
+    monkeypatch.setattr(jobs_lifecycle, 'log_audit', legacy_details)
+    assert start(client).status_code == 200
+    pid = job_events.job_started(9, 'part.gcode')
+    job_events.job_completed(9, pid)
+    assert db.execute(text('SELECT scheduled_job_id FROM print_jobs WHERE id=:p'), {'p': pid}).scalar_one() != 111
