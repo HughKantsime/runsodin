@@ -319,7 +319,8 @@
       "unproven_controls": [],
       "unavailable_controls": [],
       "support_level": "supported",
-      "support_source": "Bambu Lab LAN-mode MQTT and FTPS. Skipping objects was verified on a P2S. Other supported controls were verified on real hardware."
+      "support_source": "Bambu Lab LAN-mode MQTT and FTPS. Skipping objects was verified on a P2S. Other supported controls were verified on real hardware.",
+      "org_write_allowed": true
     },
     {
       "bed_clear_minutes": null,
@@ -405,7 +406,8 @@
       "unproven_controls": [],
       "unavailable_controls": [],
       "support_level": "supported",
-      "support_source": "Moonraker REST API; verified on real hardware"
+      "support_source": "Moonraker REST API; verified on real hardware",
+      "org_write_allowed": true
     },
     {
       "bed_clear_minutes": null,
@@ -489,7 +491,8 @@
       "unproven_controls": [],
       "unavailable_controls": [],
       "support_level": "supported",
-      "support_source": "PrusaLink REST API; verified on real hardware"
+      "support_source": "PrusaLink REST API; verified on real hardware",
+      "org_write_allowed": true
     },
     {
       "bed_clear_minutes": null,
@@ -573,7 +576,8 @@
       "unproven_controls": [],
       "unavailable_controls": [],
       "support_level": "supported",
-      "support_source": "Elegoo SDCP (port 3030); monitoring, pause, resume, speed and stop; job sending is Experimental (public SDCP documentation, not verified on real hardware) and need the per-printer opt-in"
+      "support_source": "Elegoo SDCP (port 3030); monitoring, pause, resume, speed and stop; job sending is Experimental (public SDCP documentation, not verified on real hardware) and need the per-printer opt-in",
+      "org_write_allowed": true
     }
   ],
   "telemetry_301": [
