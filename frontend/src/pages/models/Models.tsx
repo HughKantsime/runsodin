@@ -632,7 +632,7 @@ export default function Models() {
         </details>
       )}
 
-      {selectedModelId !== null && <p className="mb-3">Showing one model. {!isLoading && !modelsError && !filteredModels?.length && 'Not found. '}
+      {selectedModelId !== null && <p className="mb-3">Showing one model. {!isLoading && !modelsError && !modelsData?.some(m => m.id === Number(selectedModelId)) && 'Not found. '}
         <button className="underline" onClick={() => updateSearchParams({ model: '' })}>Show all</button></p>}
       {isLoading ? (
         <PageState kind="loading" className="text-center py-12 text-[var(--brand-muted)] text-sm">Loading models...</PageState>

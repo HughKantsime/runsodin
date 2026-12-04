@@ -251,7 +251,7 @@ export default function Products() {
       <AssortmentPolicyPanel />
 
       {/* Product Summary */}
-      {hasProductFilter && <p className="mb-3">Showing one product. {visibleProducts.length === 0 && 'Not found. '}Totals cover all products.{' '}
+      {hasProductFilter && <p className="mb-3">Showing one product. {!loading && visibleProducts.length === 0 && 'Not found. '}Totals cover all products.{' '}
         <button className="underline" onClick={() => {
           const next = new URLSearchParams(searchParams)
           next.delete('product')
