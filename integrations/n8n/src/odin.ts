@@ -44,10 +44,6 @@ export class OdinClient {
     this.fetcher = fetcher;
   }
 
-  atRoot(apiRoot: string) {
-    return apiRoot === this.apiRoot ? this : new OdinClient(apiRoot, this.token, this.fetcher);
-  }
-
   private async request<T>(path: string, method = 'GET', body?: object): Promise<T> {
     const headers: Record<string, string> = { 'X-API-Key': this.token };
     if (body) headers['Content-Type'] = 'application/json';

@@ -31,3 +31,5 @@ Run the package tests with `node --test` from this directory using Node.js 25. T
 ## Known limits
 
 If you copy a workflow together with its static data, the copy shares the original workflow’s hook registration until re-activation. Re-activate both workflows so each has its own registration.
+
+Moving a credential to another farm or organization can leave a hook behind. This can also happen if ODIN refuses to delete the hook. A disabled orphan stays in ODIN until you delete it under **Settings → Automation hooks**. An enabled orphan removes itself on its next delivery when the node recognizes its retired registration and answers HTTP 410. The node remembers the last 20 retired registrations.

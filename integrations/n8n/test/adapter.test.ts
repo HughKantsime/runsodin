@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { beforeEach, test } from 'node:test';
 import { OdinTrigger } from '../nodes/OdinTrigger/OdinTrigger.node.ts';
+import type { Subscription } from '../src/trigger.ts';
 import { OdinApi } from '../credentials/OdinApi.credentials.ts';
 
 beforeEach(t => {
@@ -83,9 +85,11 @@ test('the webhook adapter sends HTTP responses and emits only authenticated raw 
   assert.deepEqual(await trigger.webhook.call(context), { noWebhookResponse: true });
   assert.equal(statusCode, 503);
   request.query.registration = 'testing';
-  request.headers['x-odin-signature'] = signature(testSubscription.secret);
+  request.headers['x-odin-signature'] = signature(subscription.secret);
   assert.deepEqual(await trigger.webhook.call(context), { noWebhookResponse: true });
-  assert.equal(statusCode, 503);
+  assert.equal(statusCode, 401);
+  request.headers['x-odin-signature'] = signature(testSubscription.secret);
+  assert.equal((await trigger.webhook.call(context)).workflowData?.[0][0].json.id, 'event');
   callback = testing;
   context.getResponseObject = () => { throw new Error('Response already owned by n8n'); };
   assert.equal((await trigger.webhook.call(context)).workflowData?.[0][0].json.id, 'event');
@@ -99,10 +103,10 @@ const otherFarm = 'https://other.example';
 function lifecycle() {
   const hooks = new Map<string, { target_url: string; events: string[]; is_enabled: boolean }>();
   const calls: string[] = [];
-  const data = {};
+  const data: Subscription = {};
   let id = 0;
   const fixture = {
-    callback: prod, mode: 'webhook', farm, credentials: true, refuse: false, calls, hooks, data,
+    callback: prod, mode: 'webhook', farm, credentials: true, refuse: false, hookLimit: Infinity, calls, hooks, data,
   };
   const methods = new OdinTrigger().webhookMethods.default;
   const context = {
@@ -123,6 +127,9 @@ function lifecycle() {
         assert.equal(options.disableFollowRedirect, true);
         assert.equal(new Headers(options.headers).get('X-API-Key'), 'tok-fix');
         if (method === 'POST') {
+          if (hooks.size >= fixture.hookLimit) {
+            return { statusCode: 409, body: { detail: 'You already have 20 automation hooks here. Delete one to add another.' } };
+          }
           const hook = { ...JSON.parse(body), is_enabled: true };
           hooks.set(url + '/' + ++id, hook);
           return { statusCode: 201, body: JSON.stringify({ ...hook, id, secret: 'fixture' }) };
@@ -151,11 +158,14 @@ test('test teardown in a different mode deletes only the hook for its callback',
   await f.create();
   f.mode = 'trigger';
   await f.remove();
-  await f.remove();
   assert.deepEqual(f.calls.filter(call => call.startsWith('DELETE')), ['DELETE ' + farm + '/api/automation/hooks/2']);
   assert.equal(f.hooks.size, 1);
   f.callback = prod;
   assert.equal(await f.check(), true);
+  f.callback = testing;
+  await f.remove();
+  assert.deepEqual(f.calls.filter(call => call.startsWith('DELETE')), [2, 1].map(id => 'DELETE ' + farm + '/api/automation/hooks/' + id));
+  assert.equal(f.hooks.size, 0);
 });
 
 test('moving the callback registers the new address and removes obsolete hooks', async () => {
@@ -169,25 +179,71 @@ test('moving the callback registers the new address and removes obsolete hooks',
 });
 
 for (const retry of ['check', 'create', 'remove'] as const) {
-  test('farm change retries failed old-farm deletion on ' + retry, async () => {
+  test('farm change makes no request to the previous farm during ' + retry, async () => {
     const f = lifecycle();
     await f.create();
     const old = farm + '/api/automation/hooks/1';
     f.hooks.get(old)!.is_enabled = false;
+    const previous = f.data.registrations![prod].registration;
     f.farm = otherFarm;
-    assert.equal(await f.check(), false);
-    f.refuse = true;
-    await f.create();
-    assert.equal(f.calls.filter(call => call === 'DELETE ' + old).length, 1);
-    assert.equal(f.hooks.size, 2);
-    f.refuse = false;
+    f.calls.length = 0;
     await f[retry]();
-    assert.equal(f.calls.filter(call => call === 'DELETE ' + old).length, 2);
-    assert.equal(f.hooks.has(old), false);
-    assert.equal(f.hooks.size, retry === 'remove' ? 0 : 1);
-    assert.equal(f.calls.includes('DELETE ' + otherFarm + '/api/automation/hooks/1'), false);
+    assert.ok(f.calls.every(call => call.split(' ')[1].startsWith(otherFarm + '/api/')));
+    assert.ok(!f.calls.includes('DELETE ' + otherFarm + '/api/automation/hooks/1'));
+    assert.deepEqual(f.data.retired, [previous]);
+    assert.equal(f.hooks.has(old), true);
+    assert.equal(f.hooks.size, retry === 'create' ? 2 : 1);
   });
 }
+
+test('refused replacement cleanup retires the id without retrying on later lifecycle calls', async () => {
+  const f = lifecycle();
+  await f.create();
+  const old = f.data.registrations![prod].registration;
+  f.refuse = true;
+  await f.create();
+  assert.deepEqual(f.data.retired, [old]);
+  f.refuse = false;
+  assert.equal(await f.check(), true);
+  await f.create();
+  await f.remove();
+  assert.equal(f.calls.filter(call => call === 'DELETE ' + farm + '/api/automation/hooks/1').length, 1);
+  assert.equal(f.hooks.size, 1);
+});
+
+test('a 409 on replacement preserves the working hook and static data', async () => {
+  const f = lifecycle();
+  await f.create();
+  const state = structuredClone(f.data);
+  const hooks = structuredClone(f.hooks);
+  f.hookLimit = f.hooks.size;
+  f.calls.length = 0;
+  await assert.rejects(f.create(), {
+    status: 409, message: 'You already have 20 automation hooks here. Delete one to add another.',
+  });
+  assert.deepEqual(f.calls, ['POST ' + farm + '/api/automation/hooks']);
+  assert.deepEqual(f.data, state);
+  assert.deepEqual(f.hooks, hooks);
+  assert.equal(await f.check(), true);
+});
+
+test('deactivation after a callback move cleans every stored callback even if deletion is refused', async () => {
+  for (const refused of [false, true]) {
+    const f = lifecycle();
+    await f.create();
+    f.mode = 'manual';
+    f.callback = testing;
+    await f.create();
+    const previous = [prod, testing].map(url => f.data.registrations![url].registration);
+    f.refuse = refused;
+    f.callback = 'https://moved.example/production';
+    assert.equal(await f.remove(), true);
+    assert.deepEqual(f.calls.slice(2), [1, 2].map(id => 'DELETE ' + farm + '/api/automation/hooks/' + id));
+    assert.deepEqual(f.data.registrations, {});
+    assert.deepEqual(f.data.retired, previous);
+    assert.equal(f.hooks.size, refused ? 2 : 0);
+  }
+});
 
 test('teardown identifies the stored farm and hook even when credentials or deletion fail', async () => {
   const f = lifecycle();
@@ -195,7 +251,7 @@ test('teardown identifies the stored farm and hook even when credentials or dele
   assert.equal(await f.remove(), true);
   f.credentials = true;
   await f.create();
-  f.farm = otherFarm;
+  const old = f.data.registrations![prod].registration;
   for (const available of [false, true]) {
     f.credentials = available;
     f.refuse = true;
@@ -210,7 +266,9 @@ test('teardown identifies the stored farm and hook even when credentials or dele
   }
   f.refuse = false;
   await f.remove();
-  assert.equal(f.hooks.size, 0);
+  assert.deepEqual(f.data.retired, [old]);
+  assert.deepEqual(f.data.registrations, {});
+  assert.equal(f.hooks.size, 1);
 });
 
 test('moving to another host retires both callbacks on the previous host', async () => {
@@ -232,4 +290,10 @@ test('an upstream helper error keeps the ODIN status and redacts its token', asy
   };
   await assert.rejects(new OdinTrigger().methods.loadOptions.loadEvents.call(context),
     { status: 403, message: 'Denied …' });
+});
+
+test('known limits explain how to remove disabled and enabled orphan hooks', () => {
+  const limits = readFileSync(new URL('../README.md', import.meta.url), 'utf8').split('## Known limits')[1];
+  for (const term of [/disabled/i, /farm/i, /organi[sz]ation/i, /refus/i, /Settings.*Automation hooks/i,
+    /enabled/i, /next delivery/i, /410/]) assert.match(limits, term);
 });

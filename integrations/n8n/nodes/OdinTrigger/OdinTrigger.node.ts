@@ -26,7 +26,7 @@ function subscription(context: IHookFunctions | IWebhookFunctions): Subscription
   return context.getWorkflowStaticData('node') as Subscription;
 }
 
-function callbackUrl(context: IHookFunctions | IWebhookFunctions) {
+function callbackUrl(context: IHookFunctions) {
   const url = context.getNodeWebhookUrl('default');
   if (!url) throw new Error('n8n could not create a webhook address for this workflow.');
   return url;
@@ -77,9 +77,8 @@ export class OdinTrigger implements INodeType {
   async webhook(this: IWebhookFunctions): Promise<IWebhookResponseData> {
     const request = this.getRequestObject();
     const state = subscription(this);
-    const legacyTest = Boolean(state.subscription || state.testSubscription) && this.getMode() === 'manual';
-    const result = receiveDelivery(state, callbackUrl(this), request.query.registration, request.headers['x-odin-signature'],
-      await rawDeliveryBody(request), Math.floor(Date.now() / 1000), legacyTest);
+    const result = receiveDelivery(state, request.query.registration, request.headers['x-odin-signature'],
+      await rawDeliveryBody(request), Math.floor(Date.now() / 1000));
     if (result.status !== 200) {
       this.getResponseObject().status(result.status).end();
       return { noWebhookResponse: true };

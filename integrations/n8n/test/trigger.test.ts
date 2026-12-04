@@ -11,7 +11,6 @@ function fakeClient() {
   return {
     apiRoot: 'https://odin.example/api',
     hook, calls,
-    atRoot(root: string) { assert.equal(root, this.apiRoot); return this; },
     async events() { return [{ event: 'added_later', label: 'Added later', sample: {} }]; },
     async getHook(id: number) { assert.equal(id, hook.id); return hook; },
     async createHook(url: string, events: string[], name?: string) {
@@ -28,7 +27,7 @@ test('options use the live event codes and labels', async () => {
   assert.deepEqual(await eventOptions(fakeClient()), [{ name: 'Added later', value: 'added_later' }]);
 });
 
-test('a changed selection replaces the old hook first and delete clears its state', async () => {
+test('a changed selection creates the replacement before removing the old hook and delete clears its state', async () => {
   const client = fakeClient();
   const state: Subscription = {};
   const url = 'https://workflow.example/callback?existing=yes';
@@ -45,17 +44,17 @@ test('a changed selection replaces the old hook first and delete clears its stat
   client.hook.is_enabled = false;
   assert.equal(await checkSubscription(client, state, url, ['a', 'b']), false);
   await createSubscription(client, state, url, ['a', 'b'], 'Local');
-  assert.equal(client.calls[1], 'delete 14');
-  assert.notEqual(new URL(client.calls[2]).searchParams.get('registration'), callback.searchParams.get('registration'));
+  assert.equal(client.calls[2], 'delete 14');
+  assert.notEqual(new URL(client.calls[1]).searchParams.get('registration'), callback.searchParams.get('registration'));
   await deleteSubscription(async () => client, state, url);
   await deleteSubscription(async () => client, state, url);
   assert.deepEqual(state.registrations, {});
-  assert.deepEqual(state.retired, [callback.searchParams.get('registration'), new URL(client.calls[2]).searchParams.get('registration')]);
+  assert.deepEqual(state.retired, [callback.searchParams.get('registration'), new URL(client.calls[1]).searchParams.get('registration')]);
   assert.equal(client.calls.at(-1), 'delete 14');
   assert.equal(client.calls.length, 4);
 });
 
-test('a missing hook can be replaced, while lookup or cleanup failures preserve the retry state', async () => {
+test('lookup and create failures preserve the entry, and failed teardown retires it', async () => {
   const client = fakeClient();
   const url = 'https://workflow.example';
   const entry = { apiRoot: client.apiRoot, hookId: 14, secret: 'fixture-key', registration: 'current' };
@@ -64,12 +63,13 @@ test('a missing hook can be replaced, while lookup or cleanup failures preserve 
   assert.equal(await checkSubscription(client, state, url, ['a']), false);
   client.getHook = async () => { throw new OdinError(403, 'Access denied.'); };
   await assert.rejects(checkSubscription(client, state, url, ['a']), { status: 403 });
-  client.deleteHook = async () => { throw new OdinError(503, 'Try again later.'); };
-  await assert.rejects(deleteSubscription(async () => client, state, url), /hook 14 at https:\/\/odin.example/);
   client.createHook = async () => { throw new OdinError(503, 'Try again later.'); };
   await assert.rejects(createSubscription(client, state, url, ['a', 'b'], 'Local'), { status: 503 });
   assert.deepEqual(state, { registrations: { [url]: entry } });
   assert.deepEqual(client.calls, []);
+  client.deleteHook = async () => { throw new Error('Offline'); };
+  await assert.rejects(deleteSubscription(async () => client, state, url), /hook 14 at https:\/\/odin.example/);
+  assert.deepEqual(state, { registrations: {}, retired: ['current'] });
 });
 
 test('changing the ODIN address never deletes a different subscription with the same id', async () => {
@@ -80,10 +80,9 @@ test('changing the ODIN address never deletes a different subscription with the 
   const state: Subscription = { registrations: {
     [url]: { apiRoot: old.apiRoot, hookId: 14, secret: 'old', registration: 'old' },
   } };
-  client.atRoot = root => root === old.apiRoot ? old : client;
   assert.equal(await checkSubscription(client, state, url, ['a', 'b']), false);
   await createSubscription(client, state, url, ['a', 'b'], 'Local');
-  assert.deepEqual(old.calls, ['delete 14']);
+  assert.deepEqual(old.calls, []);
   assert.equal(client.calls.length, 1);
   assert.equal(state.registrations![url].apiRoot, client.apiRoot);
   assert.notEqual(state.registrations![url].registration, 'old');
@@ -100,18 +99,18 @@ test('only a valid signed delivery to the active registration produces an item',
     return 't=' + now + ',v1=' + createHmac('sha256', state.registrations![url].secret).update(now + '.').update(raw).digest('hex');
   }
   const header = sign(raw);
-  const delivery = receiveDelivery(state, url, 'current', header, raw, now);
+  const delivery = receiveDelivery(state, 'current', header, raw, now);
   assert.equal(delivery.status, 200);
   assert.equal(delivery.item.id, 'occurrence');
   assert.equal(delivery.item.job_name, null);
-  assert.deepEqual(receiveDelivery(state, url, 'current', header, Buffer.from(JSON.stringify(JSON.parse(raw.toString()))), now), { status: 401 });
-  assert.deepEqual(receiveDelivery(state, url, 'current', header, JSON.parse(raw.toString()), now), { status: 401 });
-  assert.deepEqual(receiveDelivery(state, url, 'current', undefined, raw, now), { status: 401 });
-  assert.deepEqual(receiveDelivery(state, url, undefined, header, raw, now), { status: 401 });
-  assert.deepEqual(receiveDelivery(state, url, 'retired', header, raw, now), { status: 410 });
-  assert.deepEqual(receiveDelivery({}, url, 'current', header, raw, now), { status: 503 });
+  assert.deepEqual(receiveDelivery(state, 'current', header, Buffer.from(JSON.stringify(JSON.parse(raw.toString()))), now), { status: 401 });
+  assert.deepEqual(receiveDelivery(state, 'current', header, JSON.parse(raw.toString()), now), { status: 401 });
+  assert.deepEqual(receiveDelivery(state, 'current', undefined, raw, now), { status: 401 });
+  assert.deepEqual(receiveDelivery(state, undefined, header, raw, now), { status: 401 });
+  assert.deepEqual(receiveDelivery(state, 'retired', header, raw, now), { status: 410 });
+  assert.deepEqual(receiveDelivery({}, 'current', header, raw, now), { status: 503 });
   const invalid = Buffer.from('{');
-  assert.deepEqual(receiveDelivery(state, url, 'current', sign(invalid), invalid, now), { status: 400 });
+  assert.deepEqual(receiveDelivery(state, 'current', sign(invalid), invalid, now), { status: 400 });
 });
 
 test('only the twenty most recently retired registrations can remove an ODIN hook', async () => {
@@ -125,8 +124,23 @@ test('only the twenty most recently retired registrations can remove an ODIN hoo
     await deleteSubscription(async () => client, state, url);
   }
   assert.deepEqual(state.retired, retired.slice(-20));
-  assert.equal(receiveDelivery(state, url, retired[1], undefined, undefined, 0).status, 503);
-  assert.equal(receiveDelivery(state, url, retired[2], undefined, undefined, 0).status, 410);
+  assert.equal(receiveDelivery(state, retired[1], undefined, undefined, 0).status, 503);
+  assert.equal(receiveDelivery(state, retired[2], undefined, undefined, 0).status, 410);
+});
+
+test('create keeps only the newest callback for the other mode and retires older entries', async () => {
+  const client = fakeClient();
+  const url = 'https://workflow.example/';
+  const testHook = { apiRoot: client.apiRoot, secret: 'fixture', isTest: true };
+  const older = { ...testHook, hookId: 1, registration: 'older' };
+  const newer = { ...testHook, hookId: 2, registration: 'newer' };
+  const state: Subscription = { registrations: { [url + 'one']: older, [url + 'two']: newer } };
+  await createSubscription(client, state, url, ['a', 'b'], 'Local');
+  assert.deepEqual(Object.keys(state.registrations!), [url + 'two', url]);
+  assert.deepEqual(state.registrations![url + 'two'], newer);
+  assert.equal(state.registrations![url].hookId, client.hook.id);
+  assert.deepEqual(client.calls.slice(1), ['delete 1']);
+  assert.deepEqual(state.retired, ['older']);
 });
 
 test('reactivating a legacy registration retires its id and preserves the other registration', async () => {
@@ -137,7 +151,7 @@ test('reactivating a legacy registration retires its id and preserves the other 
   const url = 'https://workflow.example';
   assert.equal(await checkSubscription(client, state, url, ['a', 'b']), false);
   await createSubscription(client, state, url, ['a', 'b'], 'Local');
-  assert.equal(client.calls[0], 'delete 14');
+  assert.equal(client.calls[1], 'delete 14');
   assert.equal(state.subscription, undefined);
   assert.deepEqual(state.testSubscription, testSubscription);
   assert.deepEqual(state.retired, ['old']);
