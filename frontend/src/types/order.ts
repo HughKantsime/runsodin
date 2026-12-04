@@ -72,6 +72,7 @@ export interface ProductUpdate {
 // ---- Order ----
 
 export interface OrderItem {
+  serials?: string[] | null;
   id: number;
   order_id: number;
   product_id: number;

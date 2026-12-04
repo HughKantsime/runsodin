@@ -53,7 +53,11 @@ def set_farm_timezone(db: Session, name: str | None) -> str | None:
 
 def farm_zone_source(db: Session) -> tuple[str, str]:
     """(IANA name, rule that gave it): "setting", "quiet_hours", "server" or "utc"."""
-    for source, name in (("setting", get_farm_timezone(db)), ("quiet_hours", get_blackout_timezone(db)),
+    return resolve_farm_zone(get_farm_timezone(db), get_blackout_timezone(db))
+
+
+def resolve_farm_zone(setting, quiet_hours) -> tuple[str, str]:
+    for source, name in (("setting", setting), ("quiet_hours", quiet_hours),
                          ("server", os.environ.get("TZ"))):
         if not name:
             continue

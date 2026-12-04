@@ -5,6 +5,7 @@ export interface TraceabilityRecord {
   inspection: { inspection_result: 'pass' | 'fail' | null; inspection_notes: string | null; inspected_by: number | null; inspected_at: string | null };
   delivery: { delivered_at: string | null; delivered_by: number | null };
   file: { name: string | null; sha256: string | null };
+  serials?: string[]; serial_assignment_error?: string;
   [key: string]: unknown;
 }
 export interface InspectionPolicy { org_id: number; target_kind: 'printer_tag' | 'product'; target_key: string; required: boolean }

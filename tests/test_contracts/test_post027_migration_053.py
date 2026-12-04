@@ -130,7 +130,7 @@ def test_preserved046_orm_baseline_is_byte_exact():
     assert set(catalog) - set(json.loads((root/'overlay/core/schema/orm_baselines.json').read_text())) == {
         'slot_feed_policy_057_20261112', 'filament_catalogue_058_20261114', 'maintenance_task_targets_066',
         'maintenance_intervals_068', 'alert_send_claims_069', 'filament_record_072', 'spoolman_filament_id_073',
-        'open_catalogue_074', 'custom_fields_075', 'spool_tags_076', 'label_designs_077', 'job_not_before_printer_bed_clear_078', 'slicer_arrival_079'}
+        'open_catalogue_074', 'custom_fields_075', 'spool_tags_076', 'label_designs_077', 'job_not_before_printer_bed_clear_078', 'slicer_arrival_079', 'serial_sequences_081'}
     del catalog['slot_feed_policy_057_20261112']
     del catalog['filament_catalogue_058_20261114']
     del catalog['maintenance_task_targets_066']
@@ -144,4 +144,5 @@ def test_preserved046_orm_baseline_is_byte_exact():
     del catalog['label_designs_077']
     del catalog['job_not_before_printer_bed_clear_078']
     del catalog['slicer_arrival_079']
+    del catalog['serial_sequences_081']
     assert (root/'overlay/core/schema/orm_baselines.json').read_bytes() == (json.dumps(catalog, indent=2) + '\n').encode()

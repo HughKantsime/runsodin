@@ -13,6 +13,9 @@ import { canDo } from '../../permissions'
 import type { Printer, TimelineSlot } from '../../types'
 import { TimelineMove, movableStatus } from './TimelineMove'
 import JobTimeline from './JobTimeline'
+import PieceSerials from './PieceSerials'
+import { useLicense } from '../../LicenseContext'
+import { serialSequences } from '../../api/serialSequences'
 import JobAmsMapping from './JobAmsMapping'
 import JobCost from './JobCost'
 import ManualRun from './ManualRun'
@@ -54,6 +57,13 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
     refetchInterval: 5000,
   })
 
+  const { hasFeature } = useLicense()
+  const showSerials = job?.status === 'completed' && hasFeature('traceability') && canDo('jobs.traceability')
+  const pieces = useQuery({
+    queryKey: ['job-serials', job?.id, job?.actual_end],
+    queryFn: () => serialSequences.job(job.id),
+    enabled: showSerials,
+  })
   if (isLoading) return <p className="text-[var(--brand-text-muted)] text-sm">Loading...</p>
   if (!job) return <p className="text-[var(--brand-text-muted)] text-sm">Job not found.</p>
 
@@ -84,6 +94,8 @@ function ScheduledJobDetail({ block, attendedEnabled, printers = [], onMoved }: 
       <JobNoStart key={job.id} job={job} inTimeline />
       <JobAmsMapping job={job} />
       <JobTimeline jobId={block.job_id} />
+      {showSerials && pieces.data && <PieceSerials values={pieces.data.serials} />}
+      {showSerials && pieces.error && <p role="alert">{pieces.error.message}</p>}
       {/* Color swatches */}
       {block.colors?.length > 0 && (
         <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] p-4">

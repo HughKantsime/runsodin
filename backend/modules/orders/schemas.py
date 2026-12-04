@@ -4,7 +4,7 @@ modules/orders/schemas.py — Pydantic schemas for the orders domain.
 
 from datetime import datetime
 from typing import Annotated, Optional, List, Any
-from pydantic import BaseModel, BeforeValidator, Field, ConfigDict, StrictInt, field_validator
+from pydantic import BaseModel, BeforeValidator, Field, ConfigDict, StrictInt, field_validator, model_serializer
 
 from core.base import OrderStatus
 from core.schemas import read_null_as_default, reject_explicit_null
@@ -132,6 +132,7 @@ class OrderProductionConfirmation(BaseModel):
 
 
 class OrderItemResponse(OrderItemBase):
+    serials: Optional[List[str]] = None
     _legacy_quantity = field_validator('quantity', mode='before')(read_null_as_default)
     model_config = ConfigDict(from_attributes=True)
 
@@ -141,6 +142,13 @@ class OrderItemResponse(OrderItemBase):
     production_mode: Optional[str] = None
     can_confirm_production: bool = False
     created_at: datetime
+
+    @model_serializer(mode="wrap")
+    def omit_unassigned_serials(self, serialize):
+        data = serialize(self)
+        if self.serials is None:
+            data.pop("serials", None)
+        return data
 
     # Include product name for display
     product_name: Optional[str] = None

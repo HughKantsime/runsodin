@@ -17,7 +17,7 @@ def claim_terminal(executor, print_job_id, *, deliver_alerts=True,
     uid, birth, job, printer, outcome, org = row
     if outcome == "completed" and job is not None:
         from core.traceability_evidence import capture_completion
-        capture_completion(executor, job)
+        capture_completion(executor, job, print_job_id=print_job_id)
     # Historical/unlinked attempts have no economic identity. Never invent one
     # from a reusable integer ID, or attach their outcome to a newer attempt.
     if uid is None or birth is None:

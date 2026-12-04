@@ -4,7 +4,7 @@ import TraceabilityPanel from './TraceabilityPanel'
 import { traceability } from '../../api/traceability'
 const access = vi.hoisted(() => ({ licensed: true, allowed: true }))
 vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ hasFeature: () => access.licensed }) }))
-vi.mock('../../permissions', () => ({ canDo: () => access.allowed }))
+vi.mock('../../permissions', () => ({ canDo: () => access.allowed, getCurrentUser: () => ({ role: "admin", group_id: 1 }) }))
 vi.mock('../../api/traceability', () => ({ traceability: { get: vi.fn(), inspect: vi.fn(), deliver: vi.fn(), certificate: vi.fn(), batch: vi.fn(), policies: vi.fn(), policy: vi.fn() } }))
 const record = { job_id: 12, attempt: 0, captured_at: '2026-11-05', inspection_required: true, inspection: { inspection_result: null, inspection_notes: null, inspected_by: null, inspected_at: null }, delivery: { delivered_at: null, delivered_by: null }, file: { name: 'part.gcode', sha256: 'a'.repeat(64) } }
 beforeEach(() => { access.licensed = true; access.allowed = true; vi.mocked(traceability.get).mockResolvedValue(record) })

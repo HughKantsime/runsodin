@@ -535,7 +535,7 @@ def link_job_to_print(job_id: int, print_job_id: int, current_user: dict = Depen
         status_applied = transition_job(db, job_id, new_status, "monitor")
 
     from core.traceability_evidence import capture_completion
-    capture_completion(db, job_id)
+    capture_completion(db, job_id, print_job_id=print_job_id, allocate=bool(status_applied and new_status == 'completed'))
     reconcile_job_write(db, production_orders)
     db.commit()
     return {"message": "Linked", "job_id": job_id, "print_job_id": print_job_id,

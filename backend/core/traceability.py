@@ -47,8 +47,12 @@ def owned_job(db, job_id, user, *, mutate=False, attempt=None):
     # Unlike generic queue visibility, NULL owner does not disclose platform work
     # to a tenant through a detailed manufacturing export.
     job = one(db, 'SELECT * FROM jobs WHERE id=:id', id=job_id)
-    platform = user.get('role') == 'admin' and user.get('group_id') is None
-    if not job or (not platform and (job['charged_to_org_id'] is None or job['charged_to_org_id'] != user.get('group_id'))):
+    from core.rbac import _is_platform_superadmin
+    from core.tenancy_mode import install_has_organizations
+    platform = _is_platform_superadmin(user)
+    if not job or (not platform and job['charged_to_org_id'] != user.get('group_id')):
+        raise HTTPException(404, 'Job not found')
+    if not platform and job['charged_to_org_id'] is None and (mutate or install_has_organizations(db)):
         raise HTTPException(404, 'Job not found')
     if not one(db, 'SELECT id FROM users WHERE id=:id AND is_active IS TRUE', id=user.get('id')):
         raise HTTPException(401, 'Not authenticated')
@@ -155,7 +159,15 @@ def snapshot_digest(snapshot):
     return hashlib.sha256(snapshot_bytes(snapshot).encode()).hexdigest()
 
 
-def record(db, job, *, attempt=None, completed_now=False):
+def deferred_serial_evidence(db, job_id, attempt):
+    serials = rows(db, 'SELECT serial FROM piece_serials WHERE job_id=:id AND attempt=:seq ORDER BY piece_index',
+                   id=job_id, seq=attempt)
+    if serials:
+        return {'serials': [row['serial'] for row in serials]}
+    return None
+
+
+def record(db, job, *, attempt=None, completed_now=False, serial_evidence=None):
     seq = attempt_seq(sqlalchemy_runner(db), job['id']) if attempt is None else attempt
     params = {'id': job['id'], 'seq': seq}
     existing = one(db, 'SELECT * FROM traceability_records WHERE job_id=:id AND attempt=:seq', **params)
@@ -163,6 +175,9 @@ def record(db, job, *, attempt=None, completed_now=False):
         if seq != attempt_seq(sqlalchemy_runner(db), job['id']) or job['status'] != 'completed':
             raise HTTPException(404, 'No retained traceability for this attempt')
         snapshot = capture(db, job, seq, completed_now=completed_now)
+        if serial_evidence is None:
+            serial_evidence = deferred_serial_evidence(db, job['id'], seq)
+        snapshot.update(serial_evidence or {})
         db.execute(text('''INSERT INTO traceability_records(job_id,attempt,snapshot,snapshot_sha256,captured_at)
             VALUES(:id,:seq,:snapshot,:digest,:at) ON CONFLICT(job_id,attempt) DO NOTHING'''),
             {**params, 'snapshot':snapshot_bytes(snapshot), 'digest':snapshot_digest(snapshot), 'at':now()})

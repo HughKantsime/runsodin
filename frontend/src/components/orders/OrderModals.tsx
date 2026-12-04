@@ -3,6 +3,8 @@ import OrderJobs from './OrderJobs'
 import { useMoney } from '../../contexts/DisplayCurrency'
 import MeasuredFilamentCost from './MeasuredFilamentCost'
 import ShowFulfillment from './ShowFulfillment'
+import { useLicense } from '../../LicenseContext'
+import PieceSerials from '../jobs/PieceSerials'
 import {getCurrentUser} from '../../permissions'
 import { useState } from 'react'
 import { Plus, Truck } from 'lucide-react'
@@ -213,6 +215,7 @@ export function ProductionConfirmation({ item, onConfirm }: { item: any; onConfi
 
 export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, onCancel, onDownloadInvoice, onConfirmProduction, onShowUpdated, onJobsUpdated, STATUS_CLASSES, canDo }: { isOpen: boolean; order: any; onClose: () => void; onSchedule: (id: number) => void; onShip: (order: any) => void; onCancel: (order: any) => void; onDownloadInvoice: (order: any) => void; onConfirmProduction: (itemId: number, quantity: number) => Promise<void>; onShowUpdated?: (id:number)=>void; onJobsUpdated?: () => void; STATUS_CLASSES: Record<string, string>; canDo: (action: string) => boolean }) {
   const money = useMoney()
+  const { hasFeature } = useLicense()
   if (!isOpen || !order) return null
 
   return (
@@ -278,6 +281,7 @@ export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, o
               <div key={item.id} className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-1">
                 <div className="text-[var(--brand-text)]">
                   <span className="font-medium">{item.quantity}x</span> {item.product_name || `Product #${item.product_id}`}
+                  {item.serials?.length > 0 && hasFeature('traceability') && canDo('jobs.traceability') && <PieceSerials values={item.serials} />}
                   {item.product_sku && <span className="text-sm ml-2 text-[var(--brand-muted)]">({item.product_sku})</span>}
                 </div>
                 {item.can_confirm_production && canDo('orders.ship') && (

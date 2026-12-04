@@ -3,6 +3,9 @@ import { useLicense } from '../../LicenseContext'
 import { canDo } from '../../permissions'
 import { traceability, type TraceabilityRecord, type InspectionPolicy } from '../../api/traceability'
 
+import PieceSerials from './PieceSerials'
+import SerialNumberSettings from './SerialNumberSettings'
+
 export default function TraceabilityPanel() {
   const { hasFeature } = useLicense()
   const [jobId, setJobId] = useState('')
@@ -38,6 +41,8 @@ export default function TraceabilityPanel() {
       {busy && <p role="status">Working…</p>}
       {record && <section aria-label="Part traceability record" className="space-y-3">
         <h3 className="font-semibold">Job {record.job_id} · Attempt {record.attempt}</h3>
+        <PieceSerials values={record.serials ?? []} />
+        {record.serial_assignment_error && <p>{record.serial_assignment_error}</p>}
         <p>File: {record.file.name || 'Not recorded'}</p>
         <p className="break-all">SHA-256: {record.file.sha256 || 'Not recorded'}</p>
         <p>Inspection: {record.inspection.inspection_result || 'Not inspected'}{record.inspection_required ? ' (required)' : ' (optional)'}</p>
@@ -58,6 +63,7 @@ export default function TraceabilityPanel() {
         <label>Until (exclusive, UTC)<input type="date" required className={`${input} block`} value={end} min={start} onChange={e => setEnd(e.target.value)} /></label>
         <button className={button} disabled={busy || !start || !end || start >= end}>Export date range</button>
       </form>
+      {canDo('jobs.inspection_policy') && <SerialNumberSettings />}
       {canDo('jobs.inspection_policy') && <details><summary>Inspection policies</summary>
         <p className="text-sm">Require a passing inspection for jobs matching a printer tag or an order item’s product. Either policy can require inspection.</p>
         <form className="flex flex-wrap items-end gap-2 mt-2" onSubmit={e => { e.preventDefault(); void run(async () => { await traceability.policy({ org_id: Number(orgId), target_kind: kind, target_key: target, required }); setPolicies(await traceability.policies(Number(orgId))) }) }}>

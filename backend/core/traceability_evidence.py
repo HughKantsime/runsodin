@@ -1,4 +1,6 @@
 """Retained per-attempt evidence; no credentials or guessed live tray assignments."""
+import logging
+
 from core.print_attempts import bound_print_attempt, sqlalchemy_runner, moment
 
 LIFECYCLE = frozenset(('job.created', 'job.submitted', 'job.dispatched', 'job.dispatch_requested',
@@ -75,9 +77,8 @@ def attempt_evidence(db, job, seq, reset, *, strict=False):
             'attempt_material_evidence': material_evidence}
 
 
-def capture_completion(executor, job_id):
+def capture_completion(executor, job_id, *, print_job_id=None, allocate=True):
     """Best-effort capture must never roll back a committed physical outcome."""
-    import logging
     from sqlalchemy import text
     from sqlalchemy.orm import Session
     from core.dispatch_observation_executor import TransactionView
@@ -95,7 +96,7 @@ def capture_completion(executor, job_id):
             db.execute(text('BEGIN'))
     db.execute(text('SAVEPOINT traceability_capture'))
     try:
-        _capture_completion(executor, job_id)
+        _capture_completion(executor, job_id, print_job_id, allocate)
     except Exception as exc:
         db.execute(text('ROLLBACK TO SAVEPOINT traceability_capture'))
         # Do not log raw spool snapshots, credentials or statement parameters.
@@ -105,7 +106,7 @@ def capture_completion(executor, job_id):
         db.execute(text('RELEASE SAVEPOINT traceability_capture'))
 
 
-def _capture_completion(executor, job_id):
+def _capture_completion(executor, job_id, print_job_id, allocate):
     """Called inside the terminal transaction; archive accounting may arrive later.
 
     Older preserved schema producers and small protocol test doubles may not yet
@@ -142,4 +143,25 @@ def _capture_completion(executor, job_id):
             # Do not preserve unauthorized facts in a record that later reads
             # correctly serve without consulting mutable source-file metadata.
             return
-    record(db, job, completed_now=True)
+    from core.print_attempts import attempt_seq
+    from modules.jobs.services import allocate_for_completion
+    attempt = attempt_seq(sqlalchemy_runner(db), job_id)
+    if one(db, 'SELECT job_id FROM traceability_records WHERE job_id=:id AND attempt=:attempt',
+           id=job_id, attempt=attempt):
+        return
+    if print_job_id is not None:
+        from core.filament_ledger import current_attempt, print_attempt
+        run = sqlalchemy_runner(db)
+        if not print_attempt(run, job_id, print_job_id).same_attempt(current_attempt(run, job_id)):
+            return
+    serial_evidence = allocate_for_completion(db, job, attempt) if allocate else None
+    # Malformed unrelated spool evidence can defer the snapshot. Keep the issued
+    # numbers in the outer completion transaction and recover them on first read.
+    db.execute(text('SAVEPOINT completion_record'))
+    try:
+        record(db, job, attempt=attempt, completed_now=True, serial_evidence=serial_evidence)
+    except Exception as exc:
+        db.execute(text('ROLLBACK TO SAVEPOINT completion_record'))
+        logging.getLogger('odin.traceability').warning('Traceability capture deferred for job %s (%s)', job_id, type(exc).__name__)
+    finally:
+        db.execute(text('RELEASE SAVEPOINT completion_record'))
