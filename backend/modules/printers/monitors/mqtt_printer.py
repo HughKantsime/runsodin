@@ -345,7 +345,6 @@ class PrinterMonitor:
                     "WHERE printer_id = ? AND status = 'running' ORDER BY id",
                     (self.printer_id,)
                 ).fetchall()
-                from modules.jobs.services import settle_deferred_estimate
                 if not rows:
                     return None
                 gcode_state = self._state.get('gcode_state', '')
@@ -454,11 +453,8 @@ class PrinterMonitor:
                             )
                             continue
                         cur.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- verified safe — params bound via ?, f-string interpolates only sql.* dialect helpers or allowlisted symbols
-                            f"UPDATE print_jobs SET status = 'cancelled', ended_at = {sql.now()} WHERE id = ? AND status = 'running'",
+                            f"UPDATE print_jobs SET status = 'cancelled', ended_at = {sql.now()} WHERE id = ?",
                             (row[0],))
-                        if not cur.rowcount:
-                            continue
-                        settle_deferred_estimate(conn, row[4], row[0])
                         log.info(f"[{self.name}] Closed stale duplicate job {row[0]} ({row[1]})")
                 else:
                     # Printer is idle — close all orphaned jobs
@@ -503,11 +499,8 @@ class PrinterMonitor:
                                 )
                             continue
                         cur.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- verified safe — params bound via ?, f-string interpolates only sql.* dialect helpers or allowlisted symbols
-                            f"UPDATE print_jobs SET status = ?, ended_at = {sql.now()} WHERE id = ? AND status = 'running'",
+                            f"UPDATE print_jobs SET status = ?, ended_at = {sql.now()} WHERE id = ?",
                             ("completed",row[0]))
-                        if not cur.rowcount:
-                            continue
-                        settle_deferred_estimate(conn, row[4], row[0])
                         log.info(f"[{self.name}] Closed orphaned job {row[0]} ({row[1]}) — printer is {gcode_state or 'idle'}")
                 from core.job_terminal_observations import claim_terminal, terminal_event
                 recovered_events=[]

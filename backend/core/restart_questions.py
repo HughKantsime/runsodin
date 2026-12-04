@@ -254,8 +254,6 @@ def end_unanswered(db, printer_id, question, row, state):
                 'progress': None if unknown else state.get('mc_percent'),
                 'layer': None if unknown else state.get('layer_num'),
                 'remaining': None if unknown else state.get('mc_remaining_time')})
-    from modules.jobs.services import settle_deferred_estimate
-    settle_deferred_estimate(db.executor, row['scheduled_job_id'], row['id'])
     save(db, f'restart_print:{row["id"]}', {'question_id': question['id'], 'outcome': 'ended_unconfirmed',
          'duration_verified': False, 'usage_verified': False, 'reported_result': 'unknown' if unknown else outcome, 'end_received_at': ended})
     retire(db, printer_id, question, 'The printer is idle; the print outcome and end time are unknown. The question closed unanswered. Duration and filament use are unverified.' if unknown else
@@ -334,8 +332,6 @@ def answer(db, printer_id, actor, question_id, decision):
                 prepare_print_job_write(db, row['id'])
                 view.execute(text("UPDATE print_jobs SET status='cancelled',ended_at=NULL,error_code=:reason WHERE id=:id"),
                              {'id': row['id'], 'reason': CLOSED_UNKNOWN})
-                from modules.jobs.services import settle_deferred_estimate
-                settle_deferred_estimate(db.connection(), row['scheduled_job_id'], row['id'])
                 created = observe_start(db.connection(), printer_id=printer_id, protocol='bambu', filename='', job_name=name,
                                         physical_values={'started_at': answered_at}, source='bambu-operator-first-seen-mid-print')
                 if not created.fresh or created.linked_job_id is not None:

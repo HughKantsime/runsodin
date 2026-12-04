@@ -3,10 +3,10 @@
 Implementations remain within this module. Callers retain transaction ownership.
 """
 from .attempt_accounting import capture_attempt_spools
-from .ownership import manual_measurement_without_file_owner
+from .ownership import manual_estimate_without_file_owner
 from .access import archive_visibility, assert_archive_access
 
-__all__ = ["manual_measurement_without_file_owner", "capture_attempt_spools", "assert_archive_access", "archive_visibility"]
+__all__ = ["manual_estimate_without_file_owner", "capture_attempt_spools", "assert_archive_access", "archive_visibility"]
 
 
 def create_print_archive(*args, **kwargs):

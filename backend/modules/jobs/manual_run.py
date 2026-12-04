@@ -71,7 +71,7 @@ def assign_printer(db, job, actor, printer, expected_id):
     db.refresh(job, with_for_update=True)
     require_job_write(actor, job)
     if expected_id is not None:
-        candidate = visible_running_candidate(db, job.id, printer.id, actor)
+        candidate = visible_running_candidate(db, job.id, printer.id, actor, expected_id=expected_id)
         if candidate is None or candidate['id'] != expected_id:
             raise stale_preview()
     refusal = move_destination_refusal(job, printer)
@@ -131,16 +131,19 @@ def _bind(view, job_id, printer_id, row, *, completing=False):
         return row['id']
 
 
-def visible_running_candidate(db, job_id, printer_id, actor):
-    if not may_read(actor, 'printers') or not may_read(actor, 'jobs'):
-        return None
-    row = running_candidate(db, job_id, printer_id)
-    if row and allowed(db, 'print_job', row['id'], actor):
-        return row
+def visible_running_candidate(db, job_id, printer_id, actor, *, expected_id=None):
+    if may_read(actor, 'printers') and may_read(actor, 'jobs'):
+        row = running_candidate(db, job_id, printer_id)
+        if row is None or allowed(db, 'print_job', row['id'], actor):
+            return row
+        if row['id'] != expected_id:
+            return None
+    if expected_id is not None:
+        raise HTTPException(403, 'You do not have permission to view that print.')
 
 
 def bind_running_print(db, job_id, printer_id, actor, *, expected_id=None):
-    row = visible_running_candidate(db, job_id, printer_id, actor)
+    row = visible_running_candidate(db, job_id, printer_id, actor, expected_id=expected_id)
     if row and (expected_id is None or row['id'] == expected_id):
         return _bind(TransactionView(db), job_id, printer_id, row)
 

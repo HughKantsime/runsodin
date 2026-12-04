@@ -202,11 +202,11 @@ class MoonrakerJobTracking:
                              + (f"marked {sched_status}" if ended else "already terminal; kept operator status"))
 
                     # Auto-deduct filament if completed
-                    if end_status == "completed" or not ended:
-                        native_deduction, audit_rows = deduct_manual_print_end(
+                    if end_status == "completed" and ended:
+                        audit_rows = deduct_manual_print_end(
                             conn, row[0], self.printer_id, self._current_job_db_id, adopted_job_id,
-                            transitioned=ended, observed_grams=filament_used_g)
-                        if native_deduction and (filament_used_g is not None or not audit_rows):
+                            observed_grams=filament_used_g)
+                        if audit_rows is None:
                             self._auto_deduct_filament(conn, row[0], observed_grams=filament_used_g)
                 else:
                     from core.observed_jobs import link_ended_print

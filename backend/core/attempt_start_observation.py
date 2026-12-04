@@ -33,7 +33,6 @@ def observe_start(executor,*,printer_id,filename,job_name,physical_values,source
     They never supply a financially authorized scheduled_job_id to the factory.
     """
     from core import auth
-    from modules.jobs.services import settle_deferred_estimate
     from modules.archives.services import capture_attempt_spools
     with start_transaction(executor) as scope:
         scope.fence_dispatch_membership(executor,education=True)
@@ -77,20 +76,11 @@ def observe_start(executor,*,printer_id,filename,job_name,physical_values,source
                     if policy and policy.terminal_monitor_observation(view.executor,print_job_id=row['id'],printer_id=printer_id,terminal_status='cancelled',error_code=CLOSED_UNKNOWN).get('transitioned'):
                         view.execute(text('UPDATE print_jobs SET ended_at=NULL WHERE id=:id'),{'id':row['id']})
                 elif row['id'] != resume_id:
-                    # Retire the physical record and settle any deferred hand completion.
-                    closed = view.execute(text("UPDATE print_jobs SET status='cancelled',ended_at=NULL,error_code=:reason WHERE id=:id AND status='running'"),{'id':row['id'],'reason':CLOSED_UNKNOWN})
-                    if closed.rowcount:
-                        settle_deferred_estimate(executor, row['scheduled_job_id'], row['id'])
+                    # Physical bookkeeping only: no scheduled-job transition,
+                    # accounting, archive or alert for an unknown historical end.
+                    view.execute(text("UPDATE print_jobs SET status='cancelled',ended_at=NULL,error_code=:reason WHERE id=:id AND status='running'"),{'id':row['id'],'reason':CLOSED_UNKNOWN})
             if resume_id is not None:
                 return ObservedStart(resume_id,None,False,False,False,candidates,parents)
-        # A confirmed fresh start also ends the measurement window on protocols
-        # that retain the old running row for a possible late callback.
-        previous = view.execute(text(
-            "SELECT p.scheduled_job_id,p.id FROM print_jobs p JOIN jobs j ON j.id=p.scheduled_job_id "
-            "WHERE p.printer_id=:printer AND p.status='running' AND j.status='completed' ORDER BY p.id"
-        ), {'printer': printer_id}).all()
-        for job_id, print_id in previous:
-            settle_deferred_estimate(executor, job_id, print_id)
         identifier=create_start(executor,scope,plan,physical_values)
         if not capture_attempt_spools(executor,identifier,printer_id,source=source,start_scope=scope,start_plan=plan):
             raise RuntimeError('Fresh observed-start snapshot refused')

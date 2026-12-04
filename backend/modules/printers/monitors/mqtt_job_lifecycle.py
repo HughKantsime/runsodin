@@ -466,7 +466,6 @@ def record_job_ended(
 
             # Calculate filament used by comparing AMS remain percentages
             filament_used_g = None
-            measured_slots = {}
             if start_spool_weights:
                 try:
                     total_used = 0.0
@@ -476,9 +475,7 @@ def record_job_ended(
                         if end_pct is not None:
                             delta_pct = snap['remain_pct'] - end_pct
                             if delta_pct > 0:
-                                grams = snap['initial_weight_g'] * delta_pct / 100.0
-                                measured_slots[slot_num] = (spool_id, grams)
-                                total_used += grams
+                                total_used += snap['initial_weight_g'] * delta_pct / 100.0
                     if total_used > 0:
                         filament_used_g = round(total_used, 2)
                 except Exception as e:
@@ -508,9 +505,10 @@ def record_job_ended(
                     'actual_end': now_utc,
                     'actual_start': Expr('COALESCE(actual_start, :pj_started)', pj_started=pj_row[0] if pj_row else None),
                     'duration_hours': Expr('COALESCE(duration_hours, :measured)', measured=duration_hours)})
-                if job_status == "completed" or not job_applied:
-                    _, audit_rows = deduct_manual_print_end(conn, linked_job_id, printer_id, current_job_id, adopted_job_id,
-                                                         transitioned=job_applied, measured_slots=measured_slots if filament_used_g else None)
+                if job_applied and job_status == "completed":
+                    audit_rows = deduct_manual_print_end(
+                        conn, linked_job_id, printer_id, current_job_id, adopted_job_id,
+                        observed_grams=filament_used_g, archive_measurement=True)
                 if job_applied:
                     log.info(f"[{printer_name}] Updated linked job {linked_job_id} to '{job_status}' (duration={duration_hours}h)")
                 else:

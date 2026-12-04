@@ -207,12 +207,10 @@ def complete_job(job_id: int, current_user: dict = Depends(require_action("jobs.
                 if slot:
                     slot.color = color
 
-    from modules.jobs.completion_materials import completion_slot_grams, deduct_completion_materials, pending_native_measurement
-    deferred = pending_native_measurement(db, job, linked)
-    if deferred is None:
-        slot_grams, deductions, accounting_skip, audit_rows = deduct_completion_materials(db, job)
-    else:
-        slot_grams, deductions, accounting_skip, audit_rows = completion_slot_grams(db, job), [], 'awaiting_print_end', []
+    from modules.jobs.completion_materials import deduct_completion_materials, record_unattributed_hand_completion
+    slot_grams, deductions, accounting_skip, audit_rows = deduct_completion_materials(db, job)
+    if job.printer_id and not deductions and not accounting_skip:
+        record_unattributed_hand_completion(db, job, linked)
 
     if deductions:
         deduct_summary = "; ".join(
@@ -230,8 +228,7 @@ def complete_job(job_id: int, current_user: dict = Depends(require_action("jobs.
     for audit_row in audit_rows:
         log_audit(db, *audit_row)
     log_audit(db, "job.completed", "job", job.id, {"printer_id": job.printer_id, "deductions": len(deductions),
-               "accounting_skip": accounting_skip, "manual": True, "linked_print_id": linked,
-               **({"deferred_print_id": deferred} if deferred is not None else {})})
+               "accounting_skip": accounting_skip, "manual": True, "linked_print_id": linked})
     from core.traceability_evidence import capture_completion
     capture_completion(db, job.id)
     reconcile_job_write(db, production_orders)

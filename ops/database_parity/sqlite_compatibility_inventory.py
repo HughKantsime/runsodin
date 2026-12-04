@@ -19,10 +19,12 @@ AUDIT_MIGRATION = runpy.run_path(str(BACKEND / 'core/schema/audit_integrity_vers
 
 
 # Include every SQLAlchemy text() site in these explicitly audited dual-provider modules.
-AUDITED_TEXT_SQL = {"backend/modules/jobs/manual_run.py"}
+AUDITED_TEXT_SQL = {"backend/modules/jobs/manual_run.py", "backend/modules/jobs/completion_materials.py"}
 
 
 CLASSIFICATIONS: dict[str, tuple[str, str]] = {
+    "backend/modules/jobs/completion_materials.py": (
+        "dialect-neutral", "Completion reads file quantities and the tied job start with bound SQLAlchemy parameters in the caller transaction."),
     "backend/modules/jobs/manual_run.py": (
         "dialect-neutral", "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling."),
     "backend/modules/printers/bambu_slots.py": (

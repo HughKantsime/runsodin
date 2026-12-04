@@ -180,7 +180,8 @@ def handle_status(self, status, generation, runtime):
             if value is not None:
                 self._state[key] = value
         if raw.get('gcode_state') is not None:
-            self._state_observed_at = receipt_time(getattr(status, 'mqtt_received_at', None))
+            received_at = getattr(status, 'mqtt_received_at', None)
+            self._state_observed_at = receipt_time(received_at) if received_at is not None else None
             self._state_retained = getattr(status, 'mqtt_retained', None) is True
         gcode_state = self._state.get('gcode_state')
         if self._state_retained and gcode_state in ('FINISH', 'FAILED', 'IDLE'):

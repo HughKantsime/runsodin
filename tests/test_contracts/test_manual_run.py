@@ -336,6 +336,8 @@ def test_manual_binding_uses_print_policy(manual, monitor_boundary, monkeypatch,
     pid = job_events.job_started(9, 'walk-up.gcode')
     if when == 'start':
         assert client.get('/jobs/111?manual_printer_id=9').json()['manual_print_name'] is None
+        refused = client.post('/jobs/111/start', json={'printer_id': 9, 'print_id': pid})
+        assert (refused.status_code, refused.json()['detail']) == (403, 'You do not have permission to view that print.')
         assert start(client).status_code == 200
         assert audit(db, 'job.started')['linked_print_id'] is None
     elif when == 'complete':
@@ -482,6 +484,8 @@ def test_write_only_start_cannot_bind_or_authorize_later_adoption(manual, monito
         'id': 3, 'role': 'operator', 'group_id': 1, '_auth_kind': 'user_api_token', '_token_scopes': ['write:jobs'],
     }
     pid = job_events.job_started(9, 'walk-up.gcode')
+    refused = client.post('/jobs/111/start', json={'printer_id': 9, 'print_id': pid})
+    assert (refused.status_code, refused.json()['detail']) == (403, 'You do not have permission to view that print.')
     assert start(client).status_code == 200
     assert audit(db, 'job.started')['linked_print_id'] is None
     job_events.job_completed(9, pid)
@@ -611,7 +615,7 @@ def test_order_filter_keeps_jobs_list_scope(manual, scope, expected):
 
 @pytest.mark.parametrize(('media', 'body'), [
     ('application/json', b''), ('application/json', b'{}'), ('application/json', b'null'),
-    ('text/plain', b'legacy client'), ('application/json', b'{"unrelated": 1}'),
+    ('text/plain', b'legacy client'), ('text/plain', b'{"printer_id": 5}'), ('application/json', b'{"unrelated": 1}'),
     ('application/json', b'["printer_id"]'), ('application/json', b'incomplete json'),
 ])
 def test_start_ignores_bodies_without_assignment(manual, media, body):
@@ -739,14 +743,16 @@ def test_dbapi_completion_closes_borrowed_wrappers(monitor_boundary, review_db):
     assert review_db.execute(text('SELECT name FROM printers WHERE id=9')).scalar_one() != 'in flight'
 
 
-@pytest.mark.parametrize(('protocol', 'estimate', 'file_owner', 'operator_first', 'measured'), [
-    ('moonraker', None, False, False, 15), ('moonraker', 10, False, True, 15),
-    ('bambu', 10, False, False, 12), ('bambu', 10, True, False, 12),
-    ('bambu', 10, False, True, 12), ('bambu', 10, True, True, 12),
-    ('bambu', 10, False, True, None), ('bambu', 10, 'foreign', False, 12),
+@pytest.mark.parametrize(('protocol', 'estimate', 'file_owner', 'first', 'measured'), [
+    ('moonraker', None, False, 'telemetry', 15), ('moonraker', 10, False, 'operator', 15),
+    ('bambu', 10, False, 'telemetry', 12), ('bambu', 10, True, 'telemetry', 12),
+    ('bambu', 10, False, 'operator', 12), ('bambu', 10, True, 'operator', 12),
+    ('bambu', 10, False, 'operator', None), ('bambu', 10, 'foreign', 'telemetry', 12),
+    ('bambu', 10, True, 'telemetry', None), ('bambu', 10, True, 'operator_unloaded', 12),
+    ('elegoo_cc2', 10, True, 'operator', 12), ('elegoo_cc2', 10, True, 'telemetry', 12),
 ])
-def test_native_measurement_wins_once(manual, monitor_boundary, monkeypatch, protocol, estimate, file_owner,
-                                      operator_first, measured):
+def test_first_completion_accounts_once(manual, monitor_boundary, monkeypatch, protocol, estimate, file_owner,
+                                        first, measured):
     from types import SimpleNamespace
     from modules.notifications import alert_dispatch, event_dispatcher
     from modules.printers.monitors import moonraker_monitor, mqtt_job_lifecycle
@@ -769,13 +775,19 @@ def test_native_measurement_wins_once(manual, monitor_boundary, monkeypatch, pro
         db.execute(text('UPDATE print_files SET org_id=2 WHERE id=111'))
     db.commit()
     assert start(client).status_code == 200
-    assert capture_attempt_spools(db.connection(), 191, 9, source='bambu' if file_owner else protocol)
+    assert capture_attempt_spools(db.connection(), 191, 9, source=protocol)
     db.commit()
+    operator_first = first != 'telemetry'
     if operator_first:
+        if first == 'operator_unloaded':
+            db.execute(text('UPDATE filament_slots SET assigned_spool_id=NULL WHERE printer_id=9'))
+            db.commit()
         assert client.post('/jobs/111/complete').status_code == 200
+        assert _spool(db) == ((100, 0) if first == 'operator_unloaded' else (100 - estimate, 1))
+        assert 'deferred_print_id' not in audit(db, 'job.completed')
     monkeypatch.setattr(committed_terminal_events, 'publish_committed_completion', lambda *args: None)
-    monkeypatch.setattr(event_dispatcher, 'dispatch_alert', lambda **kwargs: None)
-    monkeypatch.setattr(alert_dispatch, 'dispatch_alert', lambda **kwargs: None)
+    monkeypatch.setattr(event_dispatcher, 'dispatch_alert', lambda *args, **kwargs: None)
+    monkeypatch.setattr(alert_dispatch, 'dispatch_alert', lambda *args, **kwargs: None)
     monkeypatch.setattr(alert_dispatch, '_start_bed_cooled_monitor', lambda *args: None)
     if protocol == 'moonraker':
         monkeypatch.setattr(moonraker_monitor, 'engine', db.get_bind())
@@ -784,22 +796,35 @@ def test_native_measurement_wins_once(manual, monitor_boundary, monkeypatch, pro
         monitor._last_filename = 'part.gcode'
         monitor._job_ended('completed', SimpleNamespace(filename='part.gcode', filament_used_mm=measured / 2.98 * 1000,
                                                          error_message=None))
+    elif protocol == 'elegoo_cc2':
+        from modules.notifications import job_events
+        db.execute(text('UPDATE print_jobs SET filament_used_g=:grams WHERE id=191'), {'grams': measured})
+        db.commit()
+        job_events.job_completed(9, 191)
     else:
         state = {'_ams_remain': {1: 88}} if measured else {}
         weights = {111: {'slot': 1, 'initial_weight_g': 100, 'remain_pct': 100}}
         mqtt_job_lifecycle.record_job_ended(9, 'Fixture', 191, 111, 'completed', state, weights, lambda **kw: None)
+    if protocol == 'bambu' and (file_owner is False or measured is None):
+        assert _spool(db) == (100 - estimate, 1)
     from modules.archives.archive import create_print_archive
     assert create_print_archive(191, 9, True)
     assert client.post('/jobs/111/complete').status_code == 200
-    if file_owner == 'foreign':
+    if file_owner == 'foreign' or first == 'operator_unloaded':
         assert _spool(db) == (100, 0)
     else:
-        assert _spool(db) == (100 - (measured or estimate), 1)
+        charged = estimate if operator_first or measured is None or (protocol == 'bambu' and not file_owner) else measured
+        assert _spool(db) == (100 - charged, 1)
     if protocol == 'bambu':
         state, reason = db.execute(text('SELECT ownership_state,accounting_reason FROM print_archives WHERE print_job_id=191')).one()
         if file_owner is True:
-            assert state == 'known' and reason != 'already_deducted'
-            assert 'archive' in db.execute(text('SELECT notes FROM spool_usage WHERE job_id=111')).scalar_one()
+            assert state == 'known'
+            if first == 'operator_unloaded':
+                assert reason == 'job_usage_unattributed'
+            elif operator_first or measured is None:
+                assert reason == 'attempt_already_accounted'
+            else:
+                assert 'archive' in db.execute(text('SELECT notes FROM spool_usage WHERE job_id=111')).scalar_one()
         else:
             assert (state, reason) == ('unresolved', 'archive_ownership_unresolved')
 
@@ -836,66 +861,46 @@ def test_preview_without_an_observed_print(manual, protocol, state):
     assert response.json()['manual_print_name'] is None
 
 
-@pytest.mark.parametrize('ending', ['idle_after_reconnect', 'next_start', 'next_start_closes_old',
-                                    'unconfirmed', 'cancelled', 'generic_end'])
-def test_deferred_hand_completion_settles_estimate_once(manual, monitor_boundary, ending, monkeypatch):
-    from modules.notifications import job_events
-    from modules.printers.monitors import mqtt_job_lifecycle, mqtt_printer
-    client, db = manual
-    db.execute(text("UPDATE printers SET api_type='bambu' WHERE id=9"))
-    db.execute(text("UPDATE jobs SET ams_mapping='[0]' WHERE id=111"))
-    db.commit()
-    pid = job_events.job_started(9, 'first.gcode')
-    assert start(client).status_code == 200
-    assert client.post('/jobs/111/complete').status_code == 200
-    assert audit(db, 'job.completed')['deferred_print_id'] == pid
-    assert _spool(db) == (100, 0)
+def test_dispatched_moonraker_end_uses_native_measurement(review_db, monitor_boundary, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from modules.notifications import event_dispatcher
+    from core.registry import registry
+    from modules.orders.production import OrderFulfillmentService
+    from modules.printers import dispatch
+    from modules.printers.monitors import moonraker_monitor
+    from tests.test_contracts.dispatch_test_support import configure_dispatch
 
-    if ending == 'idle_after_reconnect':
-        db.execute(text("UPDATE printers SET gcode_state='OFFLINE' WHERE id=9"))
-        db.commit()
-        monitor = mqtt_printer.PrinterMonitor(9, 'Fixture', '', '', '')
-        monitor._state = {'gcode_state': 'IDLE'}
-        monitor._recover_rows()
-        assert db.execute(text('SELECT status FROM print_jobs WHERE id=:id'), {'id': pid}).scalar_one() == 'completed'
-    elif ending.startswith('next_start'):
-        from modules.archives import services as archive_services
-        assert job_events.job_started(9, 'first.gcode', observed_elapsed=1) == pid
-        with monkeypatch.context() as failure:
-            failure.setattr(archive_services, 'capture_attempt_spools', lambda *args, **kwargs: False)
-            assert job_events.job_started(9, 'aborted.gcode') is None
-        assert _spool(db) == (100, 0)
-        elapsed = 0 if ending == 'next_start_closes_old' else None
-        assert job_events.job_started(9, 'second.gcode', observed_elapsed=elapsed) > pid
-    elif ending == 'unconfirmed':
-        monkeypatch.setitem(job_events._active_print_jobs, 9, pid)
-        assert job_events.reconcile_unconfirmed_end(9, None, unknown=True)
-    elif ending == 'cancelled':
-        job_events.job_cancelled(9, pid)
-    else:
-        job_events.job_completed(9, pid)
-    assert _spool(db) == (90, 1)
-
-    weights = {111: {'slot': 1, 'initial_weight_g': 100, 'remain_pct': 100}}
-    mqtt_job_lifecycle.record_job_ended(9, 'Fixture', pid, 111, 'completed',
-                                       {'_ams_remain': {1: 85}}, weights, lambda **kw: None)
-    assert _spool(db) == (90, 1)
+    monkeypatch.setitem(registry._providers, 'OrderFulfillmentProvider', OrderFulfillmentService())
+    engine, _ = configure_dispatch(review_db, tmp_path, monkeypatch)
+    names = []
+    def accept(job_id, path, name, credentials):
+        names.append(name)
+        return True, 'Accepted'
+    monkeypatch.setattr(dispatch, '_dispatch_moonraker', accept)
+    monkeypatch.setattr(moonraker_monitor, 'engine', engine)
+    monkeypatch.setattr(event_dispatcher, 'dispatch_alert', lambda **kwargs: None)
+    review_db.execute(text("INSERT INTO filament_library(id,brand,name) VALUES (111,'Fixture','PLA')"))
+    review_db.execute(text("INSERT INTO spools(id,filament_id,status,location_printer_id,remaining_weight_g,org_id) "
+                           "VALUES(111,111,'active',59,100,1)"))
+    review_db.commit()
+    assert dispatch.dispatch_job(59, 53)[0]
+    monitor = moonraker_monitor.MoonrakerMonitor(59, 'Fixture', '127.0.0.1')
+    status = SimpleNamespace(filename=names[0], total_layers=10, bed_target=60, nozzle_target=200,
+                             filament_used_mm=5000, error_message=None)
+    monitor._job_started(status)
+    physical = monitor._current_job_db_id
+    assert physical is not None
+    assert review_db.execute(text('SELECT observed_print_job_id FROM dispatch_attempt_receipts '
+                                  'WHERE job_id=53')).scalar_one() == physical
+    monitor._job_ended('completed', status)
+    assert review_db.execute(text('SELECT status FROM jobs WHERE id=53')).scalar_one() == 'completed'
+    assert review_db.execute(text('SELECT remaining_weight_g FROM spools WHERE id=111')).scalar_one() == pytest.approx(85.1)
+    assert review_db.execute(text('SELECT print_job_id,weight_used_g FROM spool_usage WHERE job_id=53')).all() == [
+        (physical, 14.9)]
 
 
-def test_deferred_estimate_without_an_assigned_spool_stays_open_for_reconciliation(manual, monitor_boundary):
-    from core.filament_ledger import print_evidence
-    from core.print_attempts import sqlalchemy_runner
-    from modules.notifications import job_events
-    client, db = manual
-    db.execute(text("UPDATE printers SET api_type='moonraker' WHERE id=9"))
-    db.execute(text('UPDATE filament_slots SET assigned_spool_id=NULL WHERE printer_id=9'))
-    db.commit()
-    pid = job_events.job_started(9, 'first.gcode')
-    assert start(client).status_code == 200
-    assert client.post('/jobs/111/complete').status_code == 200
-    for name in ['second.gcode', 'third.gcode']:
-        assert job_events.job_started(9, name) > pid
-    assert _spool(db) == (100, 0)
-    state, evidence = print_evidence(sqlalchemy_runner(db), [pid])[pid]
-    assert state == 'ask'
-    assert [entry['kind'] for entry in evidence] == ['unattributed']
+@pytest.mark.parametrize('job_id', [None, 111])
+def test_monitor_owns_filament_without_a_hand_run(manual, job_id):
+    from modules.jobs.completion_materials import deduct_manual_print_end
+    _, db = manual
+    assert deduct_manual_print_end(db.connection(), job_id, 9, 191, None) is None
