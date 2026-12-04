@@ -111,7 +111,9 @@ def _validate_webhook_url(url: str, *, allow_hook_private=None) -> None:
             raise HTTPException(status_code=400, detail="Webhook URL targets a blocked host")
         return
 
-    if _is_disallowed_address(host, allow_hook_private=allow_hook_private, port=hook_port):
+    # Notification webhooks keep the one-argument call; only the hook path passes its options.
+    hook_options = {} if allow_hook_private is None else {"allow_hook_private": allow_hook_private, "port": hook_port}
+    if _is_disallowed_address(host, **hook_options):
         raise HTTPException(status_code=400, detail="Webhook URL targets a blocked host")
 
 
@@ -178,7 +180,8 @@ def _resolve_and_pin(url: str, local_only: bool = False, *, allow_hook_private=F
     def refusal(ip_str):
         if itar:
             return _itar_webhook_refusal(ip_str)
-        if _is_disallowed_address(ip_str, allow_hook_private=allow_hook_private, port=port):
+        hook_options = {"allow_hook_private": True, "port": port} if allow_hook_private else {}
+        if _is_disallowed_address(ip_str, **hook_options):
             return "private/reserved"
     if not url:
         raise WebhookSSRFError("Empty webhook URL")
