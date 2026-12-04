@@ -1,6 +1,7 @@
 """Per-owner numbering rules and immutable serials for completed pieces."""
 from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Column, DateTime, ForeignKey,
                         Index, Integer, MetaData, String, Table, UniqueConstraint, func, inspect, text)
+from sqlalchemy.schema import CreateTable
 from core.schema.migrator import MigrationError
 
 MIGRATION_ID = "python:081-serial-sequences"
@@ -55,7 +56,11 @@ def tables(metadata):
 
 def apply(connection):
     for table in tables(MetaData()):
-        table.create(connection, checkfirst=True)
+        if not inspect(connection).has_table(table.name):
+            connection.execute(CreateTable(table))
+        # Table.indexes is a set: create in name order so every database gets the same page layout.
+        for index in sorted(table.indexes, key=lambda index: index.name):
+            index.create(connection, checkfirst=True)
     validate(connection)
 
 
