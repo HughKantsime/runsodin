@@ -62,6 +62,16 @@ def test_layer_sequence(detector, layers, fires):
         sent.assert_not_called()
 
 
+def test_first_layer_dispatch_uses_enum_members(detector):
+    _, sent = detector
+    first_layer.observe(1, 1)
+    first_layer.observe(1, 2)
+    drain_detector()
+    alert_type, severity = sent.call_args.args[:2]
+    assert alert_type is AlertType.FIRST_LAYER_DONE
+    assert severity is AlertSeverity.INFO
+
+
 def test_restart_reset_and_newest_running_attempt(detector):
     engine, sent = detector
     for layer in (1, 2, 0, 2):
