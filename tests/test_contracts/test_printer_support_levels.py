@@ -509,7 +509,7 @@ def test_printer_list_statement_count_constant_for_2_vs_20_bambu_printers(graph)
 
     views_20, stmts_20 = count_statements()
     assert len(views_20) == 20
-    # 19 on the 2.10.0 train: F35 and F46 part A each added one fleet-wide (not per-printer) statement.
+    # 19 since F40: the last-print outcome is read for the whole fleet in one statement (not per printer).
     assert len(stmts_20) == len(stmts_2) == 19
     assert all(not v.experimental_actions_enabled for v in views_20)
 
