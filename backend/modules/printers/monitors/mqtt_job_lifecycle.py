@@ -350,7 +350,7 @@ def record_job_ended(
     state: dict,
     start_spool_weights: dict,
     dispatch_alert_fn,
-    *, tray_evidence_incomplete: bool = False, ended_at=None,
+    *, tray_evidence_incomplete: bool = False,
 ) -> Optional[int]:
     """
     Record a print job ending, update care counters, dispatch alerts.
@@ -387,8 +387,7 @@ def record_job_ended(
                          f"(status={existing[0]}), skipping duplicate end")
                 return linked_job_id
 
-            from core.datetime_wire import to_storage_utc
-            now_utc = to_storage_utc(ended_at or datetime.now(timezone.utc))
+            now_utc = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
 
             # Calculate duration
             pj_row = cur.execute("SELECT started_at FROM print_jobs WHERE id = ?",

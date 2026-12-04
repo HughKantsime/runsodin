@@ -1,5 +1,8 @@
 """Manual starts through HTTP and observed physical ends on an isolated SQLite farm."""
 import json
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import text
@@ -13,8 +16,18 @@ from tests.test_contracts.test_order_production_behavior import production_order
 from tests.test_contracts.test_product_bom_integrity import bom_client
 
 
+def freeze_clock(monkeypatch, module, instant):
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = instant
+    monkeypatch.setattr(module, 'datetime', clock)
+
+
 @pytest.fixture
-def manual(lifecycle_client):
+def manual(lifecycle_client, monkeypatch):
+    from modules.jobs.routes import jobs_lifecycle
+    # Model a start before the terminal callback even when both run in the
+    # same SQLite clock tick. The late-end cases set their own start instant.
+    freeze_clock(monkeypatch, jobs_lifecycle, datetime.now(timezone.utc).replace(microsecond=0))
     from core.app_errors import register_error_handlers
     client, db = lifecycle_client
     # The small lifecycle app overrides authentication. Stage its verified fixture
@@ -738,36 +751,110 @@ def test_transitioning_completion_owns_one_job(manual, monitor_boundary, initial
     assert db.execute(text("SELECT id FROM jobs WHERE status='completed'")).scalars().all() == [111]
 
 
-@pytest.mark.parametrize('path', ['notification', 'cancel', 'mqtt', 'same_second'])
+def freeze_notification_clock(monkeypatch, instant):
+    from modules.notifications import job_events
+    # Keep SQLite's datetime() formatting when substituting its clock.
+    monkeypatch.setattr(job_events.sql, 'now', lambda: f"datetime('{instant.isoformat()}')")
+
+
+@pytest.mark.parametrize('path', ['notification', 'cancel', 'mqtt', 'same_second', 'mqtt_same_second'])
 def test_late_end_cannot_adopt_later_start(manual, monitor_boundary, path, monkeypatch):
-    from datetime import datetime, timedelta, timezone
+    from core.db_compat import as_utc_datetime
+    from modules.jobs.routes import jobs_lifecycle
     from modules.notifications import job_events
     from modules.printers.monitors import mqtt_job_lifecycle
     client, db = manual
-    if path == 'same_second':
-        from unittest.mock import Mock
-        from modules.jobs.routes import jobs_lifecycle
-        clock = Mock(wraps=datetime)
-        clock.now.return_value = datetime.now(timezone.utc).replace(microsecond=500000)
-        monkeypatch.setattr(jobs_lifecycle, 'datetime', clock)
+    end = datetime(2026, 10, 14, 11, 30, tzinfo=timezone.utc)
+    later = timedelta(microseconds=500000) if path.endswith('same_second') else timedelta(minutes=2)
+    freeze_clock(monkeypatch, jobs_lifecycle, end + later)
     assert start(client).status_code == 200
     pid = job_events.job_started(9, 'part.gcode')
-    end = datetime.now(timezone.utc) - timedelta(minutes=2)
-    if path == 'same_second':
-        end = datetime.fromisoformat(audit(db, 'job.started')['actual_start']).replace(microsecond=0)
     db.execute(text('UPDATE print_jobs SET started_at=:start WHERE id=:p'),
                {'p': pid, 'start': (end - timedelta(hours=1)).replace(tzinfo=None)})
     db.commit()
+    freeze_notification_clock(monkeypatch, end)
     if path in ('notification', 'same_second'):
-        job_events.job_completed(9, pid, ended_at=end)
+        job_events.job_completed(9, pid)
     elif path == 'cancel':
-        job_events.job_cancelled(9, pid, ended_at=end)
+        job_events.job_cancelled(9, pid)
     else:
-        mqtt_job_lifecycle.record_job_ended(9, 'Fixture', pid, None, 'completed', {}, {}, lambda **kw: None, ended_at=end)
-    from core.db_compat import as_utc_datetime
+        freeze_clock(monkeypatch, mqtt_job_lifecycle, end + timedelta(microseconds=750000))
+        mqtt_job_lifecycle.record_job_ended(9, 'Fixture', pid, None, 'completed', {}, {}, lambda **kw: None)
     owner, stored = db.execute(text('SELECT scheduled_job_id,ended_at FROM print_jobs WHERE id=:p'), {'p': pid}).one()
     assert owner is not None and owner != 111
     assert as_utc_datetime(stored) == end
+
+
+@pytest.mark.parametrize('protocol', ['bambu', 'moonraker', 'notification'])
+@pytest.mark.parametrize('kind', ['dispatched', 'unmatched', 'hand_run'])
+def test_print_and_job_store_lifecycle_end(manual, monitor_boundary, monkeypatch, tmp_path, protocol, kind):
+    from modules.jobs.routes import jobs_lifecycle
+    from modules.notifications import event_dispatcher, job_events
+    from modules.printers import dispatch
+    from modules.printers.monitors import moonraker_monitor, mqtt_job_lifecycle, mqtt_printer
+    from tests.test_contracts.dispatch_test_support import configure_dispatch
+
+    client, db = manual
+    end = datetime(2026, 10, 14, 11, 30, 0, 654321, tzinfo=timezone.utc)
+    began = end - timedelta(hours=1)
+    printer_id, job_id, filename = 9, None, 'part.gcode'
+    adapter = 'prusalink' if protocol == 'notification' else protocol
+    if kind == 'dispatched':
+        from core.registry import registry
+        from modules.orders.production import OrderFulfillmentService
+        monkeypatch.setitem(registry._providers, 'OrderFulfillmentProvider', OrderFulfillmentService())
+        configure_dispatch(db, tmp_path, monkeypatch, protocol=adapter)
+        accept = Mock(return_value=(True, 'Accepted'))
+        monkeypatch.setattr(dispatch, '_dispatch_' + adapter, accept)
+        printer_id, job_id = 59, 53
+        assert dispatch.dispatch_job(printer_id, job_id)[0]
+        filename = accept.call_args.args[2]
+    else:
+        db.execute(text('UPDATE printers SET api_type=:adapter WHERE id=9'), {'adapter': adapter})
+        db.commit()
+
+    pid = job_events.job_started(printer_id, filename)
+    assert pid is not None
+    if kind == 'dispatched':
+        assert db.execute(text('SELECT observed_print_job_id FROM dispatch_attempt_receipts WHERE job_id=:job'),
+                          {'job': job_id}).scalar_one() == pid
+    elif kind == 'hand_run':
+        freeze_clock(monkeypatch, jobs_lifecycle, began)
+        assert start(client).status_code == 200
+        assert audit(db, 'job.started')['linked_print_id'] == pid
+        job_id = 111
+    db.execute(text('UPDATE print_jobs SET started_at=:start WHERE id=:p'),
+               {'start': began.replace(tzinfo=None), 'p': pid})
+    db.commit()
+
+    if protocol == 'bambu':
+        freeze_clock(monkeypatch, mqtt_job_lifecycle, end)
+        monitor = mqtt_printer.PrinterMonitor(printer_id, 'Fixture', '127.0.0.1', 'Fixture', '')
+        monitor._current_job_id, monitor._linked_job_id = pid, job_id
+        monitor._state_observed_at = end + timedelta(days=1)
+        monkeypatch.setattr(monitor, '_dispatch_alert', lambda **kw: None)
+        monitor._job_ended('completed')
+    elif protocol == 'moonraker':
+        freeze_clock(monkeypatch, moonraker_monitor, end)
+        monkeypatch.setattr(moonraker_monitor, 'engine', db.get_bind())
+        monkeypatch.setattr(event_dispatcher, 'dispatch_alert', lambda **kw: None)
+        monitor = moonraker_monitor.MoonrakerMonitor(printer_id, 'Fixture', '127.0.0.1')
+        monitor._current_job_db_id = pid
+        monitor._job_ended('completed', SimpleNamespace(filename=filename, filament_used_mm=0, error_message=None))
+    else:
+        freeze_notification_clock(monkeypatch, end)
+        monkeypatch.setitem(job_events._active_print_jobs, printer_id, pid)
+        job_events.on_print_complete(printer_id, filename)
+
+    owner, physical_end, job_end = db.execute(text(
+        "SELECT j.id,p.ended_at,j.actual_end FROM print_jobs p JOIN jobs j ON j.id=p.scheduled_job_id "
+        "WHERE p.id=:p AND p.status='completed' AND j.status='completed'"), {'p': pid}).one()
+    if kind == 'unmatched':
+        assert owner != 111
+    else:
+        assert owner == job_id
+    expected = '2026-10-14 11:30:00.654321' if protocol == 'moonraker' else '2026-10-14 11:30:00'
+    assert physical_end == job_end == expected
 
 
 def test_dbapi_completion_closes_borrowed_wrappers(monitor_boundary, review_db):
