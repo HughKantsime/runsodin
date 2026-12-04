@@ -174,8 +174,9 @@ class MoonrakerJobTracking:
                 # Calculate filament used (Klipper reports mm extruded)
                 # Convert mm to grams: PLA ~1.24 g/cm³, 1.75mm filament ≈ 2.98g/m
                 filament_used_g = None
-                if status.filament_used_mm and status.filament_used_mm > 0:
-                    filament_used_g = round(status.filament_used_mm / 1000.0 * 2.98, 2)
+                extruded_mm = status.filament_used_mm
+                if type(extruded_mm) in (int, float) and extruded_mm > 0:
+                    filament_used_g = round(extruded_mm / 1000.0 * 2.98, 2)
 
                 conn.execute(text("""
                     UPDATE print_jobs

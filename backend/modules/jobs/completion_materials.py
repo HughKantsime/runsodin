@@ -1,6 +1,7 @@
 """Source quantity attribution for operator job completion."""
 from contextlib import contextmanager
 import json
+import math
 from sqlalchemy import text
 from modules.models_library.models import Model
 
@@ -64,7 +65,6 @@ def completion_slot_grams(db, job):
         ), {"id": file_id or job.id}).first()
         if pf_row and (pf_row[0] or kobra_s1):
             try:
-                import math
                 if kobra_s1:
                     from modules.printers.services import stored_or_file_materials
                     pf_filaments = stored_or_file_materials(pf_row[0], pf_row[1])
@@ -223,12 +223,12 @@ def deduct_manual_print_end(executor, job_id, printer_id, print_id, adopted_job_
         if not audit or audit[0].get('linked_print_id') != print_id:
             return None
 
-    if observed_grams is not None:
-        if not archive_measurement:
-            return None  # Moonraker owns measured extrusion.
+    if archive_measurement and observed_grams is not None:
         from modules.archives.services import manual_estimate_without_file_owner
         if not manual_estimate_without_file_owner(executor, job_id, print_id):
             return None  # Archive settlement owns the measurement.
+    elif type(observed_grams) in (int, float) and math.isfinite(observed_grams) and observed_grams > 0:
+        return None  # Moonraker owns positive measured extrusion.
 
     with completion_session(executor) as db:
         _, _, _, audit_rows = deduct_completion_materials(db, db.get(Job, job_id))

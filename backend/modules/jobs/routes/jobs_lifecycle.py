@@ -209,7 +209,7 @@ def complete_job(job_id: int, current_user: dict = Depends(require_action("jobs.
 
     from modules.jobs.completion_materials import deduct_completion_materials, record_unattributed_hand_completion
     slot_grams, deductions, accounting_skip, audit_rows = deduct_completion_materials(db, job)
-    if job.printer_id and not deductions and not accounting_skip:
+    if job.printer_id and not deductions and not accounting_skip and any(grams > 0 for grams in slot_grams.values()):
         record_unattributed_hand_completion(db, job, linked)
 
     if deductions:

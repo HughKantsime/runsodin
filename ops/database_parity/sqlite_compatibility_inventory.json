@@ -1986,7 +1986,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 42,
+      "line": 43,
       "path": "backend/modules/jobs/completion_materials.py",
       "pattern": "audited-text-sql",
       "reason": "Completion reads file quantities and the tied job start with bound SQLAlchemy parameters in the caller transaction.",
@@ -1994,7 +1994,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 61,
+      "line": 62,
       "path": "backend/modules/jobs/completion_materials.py",
       "pattern": "audited-text-sql",
       "reason": "Completion reads file quantities and the tied job start with bound SQLAlchemy parameters in the caller transaction.",

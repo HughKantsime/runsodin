@@ -523,6 +523,51 @@ def test_completion_records_unattributed_material_once(manual, monitor_boundary,
     assert _spool(db) == (100, 0)
 
 
+@pytest.mark.parametrize('estimate', [None, 0, 10])
+def test_hand_completion_flags_only_an_unattributable_estimate(manual, monitor_boundary, estimate):
+    from modules.notifications import job_events
+    client, db = manual
+    requirements = json.dumps({'slot1': {'grams': estimate}}) if estimate is not None else None
+    db.execute(text('UPDATE models SET color_requirements=:req WHERE id=111'), {'req': requirements})
+    db.execute(text('UPDATE filament_slots SET assigned_spool_id=NULL WHERE printer_id=9'))
+    db.commit()
+    pid = job_events.job_started(9, 'part.gcode')
+    assert start(client).status_code == 200
+    assert audit(db, 'job.started')['linked_print_id'] == pid
+    for _ in range(2):
+        assert client.post('/jobs/111/complete').status_code == 200
+    reasons = db.execute(text('SELECT reason FROM print_filament_evidence WHERE print_job_id=:pid'),
+                         {'pid': pid}).scalars().all()
+    assert reasons == (['unattributed_estimate'] if estimate else [])
+    assert _spool(db) == (100, 0)
+
+
+@pytest.mark.parametrize(('extruded_mm', 'charged_g'), [
+    (0, 10), (-1, 10), (1, 10), ('unknown', 10), (float('nan'), 10), (float('inf'), 10), (5000, 14.9),
+])
+def test_tied_moonraker_end_uses_only_positive_measured_grams(manual, monitor_boundary, monkeypatch,
+                                                             extruded_mm, charged_g):
+    from types import SimpleNamespace
+    from modules.notifications import event_dispatcher, job_events
+    from modules.printers.monitors import moonraker_monitor
+    client, db = manual
+    db.execute(text("UPDATE printers SET api_type='moonraker' WHERE id=9"))
+    db.commit()
+    pid = job_events.job_started(9, 'part.gcode')
+    assert start(client).status_code == 200
+    assert audit(db, 'job.started')['linked_print_id'] == pid
+    monkeypatch.setattr(moonraker_monitor, 'engine', db.get_bind())
+    monkeypatch.setattr(event_dispatcher, 'dispatch_alert', lambda **kwargs: None)
+    monitor = moonraker_monitor.MoonrakerMonitor(9, 'Fixture', '127.0.0.1')
+    monitor._current_job_db_id = pid
+    monitor._job_ended('completed', SimpleNamespace(filename='part.gcode', filament_used_mm=extruded_mm,
+                                                     error_message=None))
+    assert db.execute(text('SELECT status FROM jobs WHERE id=111')).scalar_one() == 'completed'
+    assert _spool(db) == (100 - charged_g, 1)
+    assert client.post('/jobs/111/complete').status_code == 200
+    assert _spool(db) == (100 - charged_g, 1)
+
+
 def test_material_helper_returns_unstaged_kobra_audit(manual):
     from modules.jobs.completion_materials import deduct_completion_materials
     from modules.jobs.models import Job
