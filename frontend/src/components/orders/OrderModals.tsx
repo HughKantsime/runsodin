@@ -1,3 +1,4 @@
+import OrderOwed from './OrderOwed'
 import OrderJobs from './OrderJobs'
 import { useMoney } from '../../contexts/DisplayCurrency'
 import MeasuredFilamentCost from './MeasuredFilamentCost'
@@ -292,6 +293,9 @@ export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, o
             ))}
           </div>
         </div>
+
+        {order.status === 'in_progress' && <OrderOwed key={order.id} orderId={order.id}
+          items={order.items ?? []} maySchedule={canDo('orders.create')} onUpdated={onJobsUpdated} />}
 
         {/* Jobs Progress */}
         <div>

@@ -287,6 +287,7 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
         ("POST", "/api/orders"),
         ("POST", "/api/orders/{order_id}/items"),
         ("POST", "/api/orders/{order_id}/schedule"),
+        ("POST", "/api/orders/{order_id}/queue-owed"),
     ],
     "orders.edit": [
         ("PUT", "/api/orders/{order_id}/show-fulfillment"),
@@ -335,6 +336,7 @@ ACTION_FALLBACKS: dict[tuple[str, str], str] = {
 
 # Fixed-role reads with side effects, deliberately not delegable via the matrix.
 ROLE_ROUTES: dict[tuple[str, str], str] = {
+    ("GET", "/api/orders/{order_id}/owed"): "viewer",
     ("GET", "/api/spools/labels/designs"): "viewer",
     ("GET", "/api/spools/labels/render"): "viewer",
     ("GET", "/api/spools/groups"): "viewer",

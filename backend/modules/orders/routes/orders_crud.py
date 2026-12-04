@@ -25,7 +25,8 @@ from core.rbac import (
     require_role,
 )
 from core.base import OrderStatus, JobStatus
-from modules.orders.models import Product, ProductComponent, Order, OrderItem
+from modules.orders.owed import plate_sizes
+from modules.orders.models import Product, ProductComponent, Order, OrderItem, OrderProductionItem
 from modules.orders.product_costing import estimated_order_financials
 from modules.inventory.models import Consumable, ConsumableUsage, ProductConsumable
 from modules.jobs.models import Job
@@ -398,6 +399,19 @@ def delete_order_item(order_id: int, item_id: int, current_user: dict = Depends(
 
 # -------------- Order Actions --------------
 
+def _create_order_job(db, provider, order, item_id, model, quantity, current_user):
+    job = Job(model_id=model.id,
+        item_name=f"{model.name} (Order #{order.order_number or order.id})",
+        quantity=1, order_item_id=item_id, quantity_on_bed=quantity,
+        status=JobStatus.PENDING, duration_hours=model.build_time_hours,
+        filament_type=model.default_filament_type,
+        charged_to_org_id=order.org_id, charged_to_user_id=current_user.get("id"),
+        submitted_by=current_user.get("id"))
+    _stage_prospective_order_resource(db, job, "job", current_user, order.org_id)
+    provider.bind_job(db, job)
+    return job
+
+
 @router.post("/{order_id}/schedule")
 def schedule_order(order_id: int, current_user: dict = Depends(require_action("orders.create", scope="write")), db: Session = Depends(get_db)):
     """Generate jobs for an order based on BOM."""
@@ -416,12 +430,19 @@ def schedule_order(order_id: int, current_user: dict = Depends(require_action("o
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
     require_org_write(current_user, order.org_id, "order")
-    if order.status != OrderStatus.PENDING:
-        raise HTTPException(status_code=409, detail="Only a pending order can generate production")
     historical_jobs = db.query(Job.id).join(OrderItem).filter(OrderItem.order_id == order.id).first()
     historical_usage = db.query(ConsumableUsage.id).filter(ConsumableUsage.order_id == order.id).first()
-    if historical_jobs or historical_usage:
-        raise HTTPException(status_code=409, detail="This order already has production history. Review its existing jobs and usage before creating replacement work.")
+    scheduled_item = db.query(OrderProductionItem.order_item_id).filter_by(order_id=order.id).first()
+    if historical_jobs or historical_usage or scheduled_item:
+        if order.status in (OrderStatus.SHIPPED, OrderStatus.CANCELLED, OrderStatus.FULFILLED):
+            raise HTTPException(409, f"This order is {order.status.value}.")
+        detail = "This order has already been scheduled."
+        if order.status == OrderStatus.IN_PROGRESS:
+            detail += " Use Queue what is still owed to replace failed or cancelled prints."
+        raise HTTPException(409, detail)
+
+    if order.status != OrderStatus.PENDING:
+        raise HTTPException(status_code=409, detail="Only a pending order can generate production")
 
     # Resolve the complete authorized graph and demand before any writes.
     planned_jobs = []
@@ -447,9 +468,7 @@ def schedule_order(order_id: int, current_user: dict = Depends(require_action("o
             pieces_per_job = model.quantity_per_bed if model.quantity_per_bed is not None else 1
             if pieces_per_job <= 0:
                 raise HTTPException(status_code=409, detail="Model bed quantity must be positive")
-            jobs_needed = -(-pieces_needed // pieces_per_job)
-            for index in range(jobs_needed):
-                quantity = min(pieces_per_job, pieces_needed - index * pieces_per_job)
+            for quantity in plate_sizes(pieces_needed, pieces_per_job):
                 planned_jobs.append((item, model, quantity))
         for link in product.consumable_links:
             consumable = link.consumable
@@ -516,15 +535,7 @@ def schedule_order(order_id: int, current_user: dict = Depends(require_action("o
         for item in order.items:
             provider.record_item(db,item,requirements[item.id],bool(item.product.consumable_links))
         for item, model, quantity in planned_jobs:
-            job=Job(model_id=model.id,
-                item_name=f"{model.name} (Order #{order.order_number or order.id})",
-                quantity=1, order_item_id=item.id, quantity_on_bed=quantity,
-                status=JobStatus.PENDING, duration_hours=model.build_time_hours,
-                filament_type=model.default_filament_type,
-                charged_to_org_id=order.org_id, charged_to_user_id=current_user.get("id"),
-                submitted_by=current_user.get("id"))
-            _stage_prospective_order_resource(db, job, "job", current_user, order.org_id)
-            provider.bind_job(db,job)
+            _create_order_job(db, provider, order, item.id, model, quantity, current_user)
             jobs_created.append({"model": model.name, "quantity_on_bed": quantity})
         db.commit()
     except Exception:

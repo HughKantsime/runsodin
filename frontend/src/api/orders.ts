@@ -32,7 +32,32 @@ export const products = {
 }
 
 // Orders (v0.14.0)
+export interface OwedComponent {
+  model_id: number
+  model: string
+  needed: number
+  completed: number
+  in_hand: number
+  lost: number
+  owed: number
+  pieces_per_unit: number
+  pieces_per_plate: number
+  jobs_needed: number
+}
+
+export type ExpectedOwedComponent = Pick<OwedComponent, 'model_id' | 'owed'> & { order_item_id: number }
+
+export interface OrderOwed {
+  order_id: number
+  items: { order_item_id: number; components: OwedComponent[]; reason: string | null }[]
+  can_queue: boolean
+  reason: string | null
+}
+
 export const orders = {
+  owed: (id: number): Promise<OrderOwed> => fetchAPI(`/orders/${id}/owed`),
+  queueOwed: (id: number, expected: ExpectedOwedComponent[]): Promise<{ order_id: number; jobs_created: number; details: { model: string; quantity_on_bed: number; job_id: number }[] }> =>
+    fetchAPI(`/orders/${id}/queue-owed`, { method: 'POST', body: JSON.stringify({ expected }) }),
   measuredCosts: (id: number): Promise<OrderMeasuredCosts> => fetchAPI(`/orders/${id}/measured-costs`),
   list: (status?: string, platform?: string): Promise<Order[]> => {
     const params = new URLSearchParams()
