@@ -1,3 +1,4 @@
+import AutomationHooks from '../components/admin/AutomationHooks'
 import SerialNumberSettings from '../components/jobs/SerialNumberSettings'
 import PieceSerials from '../components/jobs/PieceSerials'
 import { serialSequences } from '../api/serialSequences'
@@ -72,6 +73,22 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it('shows hook history and hides hook setup at 390 px', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+    client.setQueryData(['automation-hooks', null], [{ id: 2, name: 'Farm events', events: ['print_failed'],
+      is_enabled: true, target_url: 'https://' + 'long-destination'.repeat(12) + '.example', last_delivery_at: null }])
+    mount(<AutomationHooks />, client)
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${document.body.innerHTML}`)
+      expect(await page.getByRole('button', { name: 'Recent deliveries' }).isVisible()).toBe(true)
+      for (const label of ['Add hook', 'Disable', 'Delete', 'Send test']) {
+        expect(await page.getByRole('button', { name: label, includeHidden: true }).isVisible()).toBe(false)
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    } finally { await page.close() }
+  })
 
   it('shows serial numbers and hides sequence setup at 390 px', async () => {
     vi.spyOn(serialSequences, 'list').mockResolvedValue([{ id: 7, org_id: null, name: 'Widgets', scope_kind: 'all',

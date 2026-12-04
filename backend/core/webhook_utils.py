@@ -36,12 +36,19 @@ class WebhookSSRFError(Exception):
 _BLOCKED_HOSTNAME_PREFIXES = ("localhost", "127.", "169.254.", "0.", "::1")
 
 
-def _is_disallowed_address(addr_str: str) -> bool:
+_HOOK_PRIVATE_RANGES = tuple(ipaddress.ip_network(cidr) for cidr in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7",
+))
+
+
+def _is_disallowed_address(addr_str: str, *, allow_hook_private=False) -> bool:
     """Return True if the given IP string is in a disallowed range."""
     try:
         addr = ipaddress.ip_address(addr_str)
     except ValueError:
         return False
+    if allow_hook_private and any(addr in network for network in _HOOK_PRIVATE_RANGES):
+        return is_blocked_device_address(addr)
     return (
         addr.is_loopback
         or addr.is_link_local
@@ -52,7 +59,7 @@ def _is_disallowed_address(addr_str: str) -> bool:
     )
 
 
-def _validate_webhook_url(url: str) -> None:
+def _validate_webhook_url(url: str, *, allow_hook_private=False) -> None:
     """Validate a webhook URL is not targeting internal infrastructure (SSRF prevention).
 
     Allows http:// and https:// schemes only.
@@ -93,7 +100,7 @@ def _validate_webhook_url(url: str) -> None:
                 detail="ITAR mode is on: a webhook address must be on the local network")
         return
 
-    if _is_disallowed_address(host):
+    if _is_disallowed_address(host, allow_hook_private=allow_hook_private):
         raise HTTPException(status_code=400, detail="Webhook URL targets a blocked host")
 
 
@@ -142,7 +149,7 @@ def _is_odin_service(ip_str: str, port: int) -> bool:
     return address in {_plain_address(own) for own in own_interface_addresses()}
 
 
-def _resolve_and_pin(url: str, local_only: bool = False) -> tuple[list[str], int, str, str]:
+def _resolve_and_pin(url: str, local_only: bool = False, *, allow_hook_private=False) -> tuple[list[str], int, str, str]:
     """Resolve the URL's hostname, validate every returned address, and
     return the tuple needed to pin the upcoming connection:
         (validated_ips, port, original_hostname, scheme)
@@ -160,7 +167,7 @@ def _resolve_and_pin(url: str, local_only: bool = False) -> tuple[list[str], int
     def refusal(ip_str):
         if itar:
             return _itar_webhook_refusal(ip_str)
-        return "private/reserved" if _is_disallowed_address(ip_str) else None
+        return "private/reserved" if _is_disallowed_address(ip_str, allow_hook_private=allow_hook_private) else None
     if not url:
         raise WebhookSSRFError("Empty webhook URL")
     parsed = urllib.parse.urlparse(url)
@@ -181,7 +188,7 @@ def _resolve_and_pin(url: str, local_only: bool = False) -> tuple[list[str], int
         if itar and (_itar_webhook_refusal(ip_str) or _is_odin_service(ip_str, port)):
             reason = _itar_webhook_refusal(ip_str) or "it is one of ODIN's own services"
             raise WebhookSSRFError(f"Webhook URL {host} refused: {reason}")
-        if not itar and _is_disallowed_address(ip_str):
+        if not itar and refusal(ip_str):
             raise WebhookSSRFError(
                 f"Webhook URL targets a private/reserved address: {host}"
             )
@@ -308,7 +315,7 @@ def _pin_dns(hostname: str, port: int, ips: list[str]):
         _dns_pin_state.reset(token)
 
 
-def safe_post(url: str, **kwargs):
+def safe_post(url: str, *, allow_hook_private=False, **kwargs):
     """SSRF-safe POST for USER-SUPPLIED webhook URLs (Discord, Slack,
     ntfy, generic, org webhooks).
 
@@ -338,7 +345,8 @@ def safe_post(url: str, **kwargs):
 
     # One lookup. _resolve_and_pin applies the ITAR rule or the SSRF rule to that one
     # answer; a separate ITAR lookup before it let a second, different answer be pinned.
-    validated_ips, port, hostname, _scheme = _resolve_and_pin(url, local_only=is_itar_mode())
+    private_options = {"allow_hook_private": True} if allow_hook_private else {}
+    validated_ips, port, hostname, _scheme = _resolve_and_pin(url, local_only=is_itar_mode(), **private_options)
     timeout = kwargs.pop("timeout", 10)
     with _pin_dns(hostname, port, validated_ips):
         with _httpx.Client(trust_env=False, timeout=timeout) as client:

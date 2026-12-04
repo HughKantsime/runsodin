@@ -11,6 +11,8 @@ TABLES = [
     "alert_preferences",
     "push_subscriptions",
     "webhooks",
+    "automation_hooks",
+    "automation_hook_deliveries",
 ]
 
 PUBLISHES = []

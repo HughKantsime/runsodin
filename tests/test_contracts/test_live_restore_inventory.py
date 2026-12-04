@@ -138,6 +138,7 @@ POST027_RAW_TABLES = {
     "python:078-job-not-before-printer-bed-clear": {},  # ORM columns.
     "python:079-slicer-arrival": {},  # Destination columns on api_tokens.
     "python:081-serial-sequences": {},  # Both tables are ORM-managed.
+    "python:082-automation-hooks": {},  # Both tables are ORM-managed.
     "python:080-first-layer-done-alert": {},  # Enum label only.
     "python:070-printer-delete-history": {},  # Columns on existing raw tables.
     "python:069-alert-send-claims": {},  # The claims table belongs to the shared ORM inventory.
