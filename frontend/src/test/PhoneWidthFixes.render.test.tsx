@@ -1,3 +1,4 @@
+import { OrderDetailModal } from '../components/orders/OrderModals'
 import EnergyTariffSetting from '../components/admin/EnergyTariffSetting'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -161,6 +162,33 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
         expect(await block.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       }
+    } finally { await page.close() }
+  })
+
+  it('shows order piece counts at 390px and keeps queueing on the larger screen', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+    client.setQueryData(['orders', 12, 'owed'], { can_queue: true, items: [{ order_item_id: 9,
+      components: [{ model_id: 7, model: 'Bracket'.repeat(20), completed: 4, in_hand: 3, owed: 3, lost: 3, pieces_per_plate: 4 }] }] })
+    vi.spyOn(apiModule.orders, 'measuredCosts').mockRejectedValue(new Error('Unavailable'))
+    const order = { id: 12, status: 'in_progress', items: [{ id: 9, product_name: 'Tool kit', quantity: 10,
+      fulfilled_quantity: 4 }] }
+    const view = mount(<OrderDetailModal isOpen order={order} onClose={noop} onSchedule={noop} onShip={noop}
+      onCancel={noop} onDownloadInvoice={noop} onConfirmProduction={async () => {}} STATUS_CLASSES={{}}
+      canDo={action => action.startsWith('orders.')} />, client)
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${view.container.innerHTML}`)
+      const dialog = page.getByRole('dialog', { name: 'Order #12' })
+      expect(await dialog.locator(':scope > div').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      const region = dialog.getByRole('region', { name: 'Order print progress' })
+      const table = region.getByRole('table', { name: 'Print progress for Tool kit' })
+      expect(await table.getByRole('columnheader', { name: 'Printing or queued' }).isVisible()).toBe(true)
+      expect(await table.getByRole('cell').allTextContents()).toEqual(['4', '3', '3', '3'])
+      expect(await region.getByRole('button').count()).toBe(0)
+      expect(await region.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      await page.setViewportSize({ width: 1024, height: 768 })
+      expect(await region.getByRole('button', { name: 'Queue what is still owed' }).isVisible()).toBe(true)
     } finally { await page.close() }
   })
 

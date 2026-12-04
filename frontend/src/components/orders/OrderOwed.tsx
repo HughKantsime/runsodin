@@ -1,0 +1,78 @@
+import { useRef } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { orders } from '../../api'
+import type { OwedComponent } from '../../api/orders'
+import { Button } from '../ui'
+
+function printPlan(component: OwedComponent) {
+  const { owed, pieces_per_plate: capacity, model } = component
+  const full = Math.floor(owed / capacity)
+  const remainder = owed % capacity
+  const plates = []
+  if (full) plates.push(`${full} ${full === 1 ? 'print' : 'prints'} of ${capacity}`)
+  if (remainder) plates.push(`1 print of ${remainder}`)
+  return `${owed} ${owed === 1 ? 'piece' : 'pieces'} of ${model} ${owed === 1 ? 'is' : 'are'} still owed: ${plates.join(' and ')}`
+}
+
+export default function OrderOwed({ orderId, items, maySchedule, onUpdated }: {
+  orderId: number
+  items: { id: number; product_name?: string | null }[]
+  maySchedule: boolean
+  onUpdated?: () => void
+}) {
+  const client = useQueryClient()
+  const key = ['orders', orderId, 'owed']
+  const { data, error } = useQuery({ queryKey: key, queryFn: () => orders.owed(orderId) })
+  const busy = useRef(false)
+  const queue = useMutation({
+    mutationFn: () => orders.queueOwed(orderId),
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['orders', orderId] }),
+        client.invalidateQueries({ queryKey: ['jobs'] }),
+      ])
+      onUpdated?.()
+    },
+    onError: () => client.invalidateQueries({ queryKey: key }),
+    onSettled: () => { busy.current = false },
+  })
+  if (error && !data) return <p role="alert">{error.message}</p>
+  if (!data) return <p>Loading print counts…</p>
+  const showAction = maySchedule && data.can_queue && !error
+  return <section aria-label="Order print progress" className="min-w-0 space-y-2 break-words text-sm">
+    <h3 className="font-medium">Print progress</h3>
+    {data.items.map(line => {
+      const name = items.find(item => item.id === line.order_item_id)?.product_name || `Order item #${line.order_item_id}`
+      return <div key={line.order_item_id}>
+        <h4 className="font-medium">{name}</h4>
+        {line.components.length > 0 && <table aria-label={`Print progress for ${name}`} className="w-full table-fixed text-left">
+          <thead className="text-xs"><tr>
+            <th scope="col" className="w-1/3">Model</th>
+            <th scope="col">Made</th>
+            <th scope="col" className="w-1/4">Printing or queued</th>
+            <th scope="col">Lost</th>
+            <th scope="col">Still owed</th>
+          </tr></thead>
+          <tbody>{line.components.map(component => <tr key={component.model_id}>
+            <th scope="row" className="py-1 pr-1 font-normal">{component.model}</th>
+            <td>{component.completed}</td><td>{component.in_hand}</td><td>{component.lost}</td><td>{component.owed}</td>
+          </tr>)}</tbody>
+        </table>}
+        {line.reason && <p>{line.reason}</p>}
+        {!line.reason && line.components.length > 0 && line.components.every(component => component.owed === 0) && <p>Nothing owed</p>}
+        {showAction && line.components.filter(component => component.owed > 0).map(component =>
+          <p key={component.model_id} className="hidden md:block">{printPlan(component)}</p>)}
+      </div>
+    })}
+    {data.reason && !data.items.some(line => line.reason === data.reason ||
+      (data.reason === 'Nothing owed' && !line.reason && line.components.length > 0)) && <p>{data.reason}</p>}
+    {showAction && <div className="hidden md:block"><Button disabled={queue.isPending} onClick={() => {
+      if (busy.current) return
+      busy.current = true
+      queue.mutate()
+    }}>Queue what is still owed</Button></div>}
+    {error && <p role="alert">{error.message}</p>}
+    {queue.error && <p role="alert">{queue.error.message}</p>}
+    {queue.data && <p role="status">{queue.data.jobs_created} {queue.data.jobs_created === 1 ? 'print' : 'prints'} queued.</p>}
+  </section>
+}

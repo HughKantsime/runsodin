@@ -179,15 +179,16 @@ it('F12-12.7-06 census: scope="col" exists only on a minority of table headers',
   // The archive material column adds one scoped header.
   // Spoolman import adds four scoped column headers.
   // Electricity bands share one mapped, scoped header element.
-  expect(summary.th_scope_col).toBe(30)
+  // Order print progress adds five scoped column headers and one model row header.
+  expect(summary.th_scope_col).toBe(35)
   // 2.0.13 adds one unscoped header (inventory reorder table).
   // Bulk receiving adds one mapped header element. Foundry adds one mapped column header and one row header.
   // 2.3.0: the readable audit log shows one "What happened" column where four raw columns were.
   // Maintenance combines its intervals in one column.
-  expect(summary.th_total).toBe(134)
+  expect(summary.th_total).toBe(140)
   expect(summary.th_scope_col * 2).toBeLessThan(summary.th_total)
   expect(summary.th_scope_col_files).toEqual(['components/admin/ChargebackReport.tsx', 'components/admin/EnergyTariffSetting.tsx', 'components/foundry/PrinterRows.tsx', 'components/inventory/SpoolmanImportModal.tsx', 'components/jobs/JobTableHeader.tsx',
-    'pages/analytics/Analytics.tsx', 'pages/analytics/CostPerPrint.tsx', 'pages/archives/Archives.tsx'])
+    'components/orders/OrderOwed.tsx', 'pages/analytics/Analytics.tsx', 'pages/analytics/CostPerPrint.tsx', 'pages/archives/Archives.tsx'])
 })
 
 it('F12-12.7-07 census: role="progressbar" is on every progress-style bar', () => {

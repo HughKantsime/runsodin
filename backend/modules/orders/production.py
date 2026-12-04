@@ -1,4 +1,5 @@
 """Transactional production accounting from immutable scheduled requirements."""
+from modules.orders.owed import component_counts, line_matches, scheduled_lines
 import re
 from fastapi import HTTPException
 from sqlalchemy import text
@@ -157,22 +158,17 @@ class OrderFulfillmentService:
         for identifier in sorted(set(order_ids)):
             order=adapter.one('SELECT id,status FROM orders WHERE id=:id',{'id':identifier})
             if not order:raise HTTPException(409,'Production order no longer exists')
-            snapshots=adapter.rows('''SELECT s.*,i.quantity AS current_quantity,i.product_id AS current_product,i.order_id AS current_order
-                FROM order_production_items s LEFT JOIN order_items i ON i.id=s.order_item_id WHERE s.order_id=:id''',{'id':identifier})
+            snapshots=scheduled_lines(adapter, identifier)
             if not snapshots:continue  # Historical production cannot be reconstructed.
             for snapshot in snapshots:
-                if (snapshot['current_quantity']!=snapshot['ordered_quantity'] or snapshot['current_product']!=snapshot['product_id'] or snapshot['current_order']!=identifier):
+                if not line_matches(snapshot):
                     raise HTTPException(409,'Production line item no longer matches its scheduled requirements')
                 if snapshot['mode'] in ('historical','consumable_only'):
                     fulfilled=snapshot['confirmed_quantity']
                 else:
-                    components=adapter.rows('''SELECT c.model_id,c.pieces_per_unit,COALESCE(SUM(CASE WHEN j.status='completed'
-                        AND j.model_id=b.model_id AND j.order_item_id=b.order_item_id AND j.quantity_on_bed=b.piece_count AND j.quantity=1
-                        THEN b.piece_count ELSE 0 END),0) AS completed_pieces
-                        FROM order_production_components c LEFT JOIN order_production_jobs b ON b.order_item_id=c.order_item_id AND b.model_id=c.model_id
-                        LEFT JOIN jobs j ON j.id=b.job_id WHERE c.order_item_id=:item GROUP BY c.model_id,c.pieces_per_unit''',{'item':snapshot['order_item_id']})
+                    components=component_counts(adapter, snapshot["order_item_id"])
                     if not components:raise HTTPException(409,'Printed production requirements are missing')
-                    fulfilled=min(snapshot['ordered_quantity'],min(c['completed_pieces']//c['pieces_per_unit'] for c in components))
+                    fulfilled=min(snapshot['ordered_quantity'],min(c['completed']//c['pieces_per_unit'] for c in components))
                 adapter.execute('UPDATE order_items SET fulfilled_quantity=:quantity WHERE id=:id',{'quantity':fulfilled,'id':snapshot['order_item_id']})
             if order['status'] not in ('cancelled','shipped'):
                 items=adapter.rows('SELECT quantity,fulfilled_quantity FROM order_items WHERE order_id=:id',{'id':identifier})
