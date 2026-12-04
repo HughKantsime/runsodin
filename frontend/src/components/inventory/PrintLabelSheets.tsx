@@ -74,9 +74,18 @@ export default function PrintLabelSheets(props: Props) {
     const limit = Math.min(200, design?.max_labels_per_request ?? 200)
     const chunk = Math.max(1, Math.floor(limit / capacity) * capacity || limit)
     for (const group of props.groups) {
-      for (let i = 0; i < group.serials.length; i += chunk) {
-        const serials = group.serials.slice(i, i + chunk)
+      for (let i = 0; i < group.serials.length;) {
+        let serials = group.serials.slice(i, i + chunk)
+        // The last PNG page has the longest URL of any request for this batch.
+        while (serials.length > 1) {
+          const pages = Math.ceil(serials.length / capacity)
+          const path = serialRenderPath(id, { ...group, serials }, 'png', pages)
+          if (path.slice(path.indexOf('?') + 1).length <= 4000) break
+          const half = pages > 1 ? Math.floor(pages / 2) * capacity : Math.ceil(serials.length / 2)
+          serials = serials.slice(0, half)
+        }
         batches.push({ ids: [], group: { ...group, serials }, count: serials.length })
+        i += serials.length
       }
     }
   } else {
@@ -99,8 +108,8 @@ export default function PrintLabelSheets(props: Props) {
     <p className="text-sm">Print at 100% scale. All {batches.reduce((sum, b) => sum + b.count, 0)} selected {piece ? 'pieces' : 'spools'} are included.</p>
     {batches.map(({ ids, group, count }, i) => {
       if (group && !design) return null
-      const href = group ? '/api' + serialRenderPath(id, group, format)
-        : design ? renderUrl(design.id, ids, 'pdf', undefined, orgId) : legacy(ids)
+      const png = group && format === 'png'
+      const pages = png ? Math.ceil(count / capacity) : 1
       return <div key={i} className="flex flex-wrap gap-3 items-center">
         {group && <details><summary>Preview labels for job {group.job_id}, attempt {group.attempt}</summary>
           <img loading="lazy" className="max-w-full max-h-72" alt="First sheet of serial labels"
@@ -108,8 +117,12 @@ export default function PrintLabelSheets(props: Props) {
         </details>}
         {design?.max_labels_per_request && count > design.max_labels_per_request
           ? <p role="alert">Print fewer labels at a time: this design allows {design.max_labels_per_request} per request.</p>
-          : <a href={href} target="_blank" rel="noopener noreferrer"
-          className="underline">Open label sheet {i + 1} ({count} labels)</a>}
+          : Array.from({ length: pages }, (_, n) => {
+            const href = group ? '/api' + serialRenderPath(id, group, format, pages > 1 ? n + 1 : undefined)
+              : design ? renderUrl(design.id, ids, 'pdf', undefined, orgId) : legacy(ids)
+            return <a key={n} href={href} target="_blank" rel="noopener noreferrer" className="underline">
+              Open label sheet {i + 1}{png ? `, page ${n + 1}` : ` (${count} labels)`}</a>
+          })}
         <button className="border rounded px-3 py-1" disabled={printing} onClick={() => print(ids, group)}>Print {i + 1}</button>
       </div>
     })}

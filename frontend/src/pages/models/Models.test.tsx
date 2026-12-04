@@ -20,3 +20,13 @@ test('material search loaded from URL preserves matching library result',()=>{
 test('favorites filter displays only persisted favorite models',()=>{
  mount('/models?favorites=true');expect(screen.getByRole('heading',{name:'Synthetic ornament'})).toBeInTheDocument();expect(screen.queryByRole('heading',{name:'Synthetic gear'})).not.toBeInTheDocument()
 })
+
+test.each(['9', '999', 'missing'])('can clear the linked model filter (%s)', id => {
+  mount('/models?model=' + id)
+  expect(screen.getByText(/Showing one model\./)).toBeVisible()
+  expect(screen.queryByText(/Not found\./) !== null).toBe(id !== '9')
+  expect(screen.queryByRole('heading', { name: 'Synthetic ornament' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
+  expect(screen.getByRole('heading', { name: 'Synthetic ornament' })).toBeVisible()
+  expect(screen.queryByText(/Showing one model\./)).toBeNull()
+})

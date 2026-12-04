@@ -14,7 +14,7 @@ export default function SerialLookup() {
   const query = useQuery({ queryKey: ['serial-record', user?.id, user?.group_id, user?.role, serial, org],
     queryFn: () => serialSequences.lookup(serial, org), enabled: allowed, retry: false })
   if (!allowed) return <p role="alert">You need traceability access to view this piece.</p>
-  const record = query.data
+  const record = query.isError ? undefined : query.data
   const status = (query.error as { status?: number } | null)?.status
   return <section className="p-4 max-w-2xl min-w-0 [overflow-wrap:anywhere] space-y-3">
     <h1 className="text-2xl font-bold break-all">{status === 404 ? 'Serial not found' : serial}</h1>

@@ -4,6 +4,7 @@ from io import BytesIO
 from pathlib import Path
 import re
 from struct import pack
+from urllib.parse import quote
 
 from fpdf import FPDF
 from PIL import Image, ImageDraw, ImageFont, PngImagePlugin
@@ -137,7 +138,7 @@ def piece_qr_payload(serial, mode):
         return serial
     if not settings.odin_public_url:
         raise ValueError("Set the public address before printing a piece page QR code.")
-    return f"{settings.odin_public_url.rstrip('/')}/serials/{serial}"
+    return f"{settings.odin_public_url.rstrip('/')}/serials/{quote(serial, safe='')}"
 
 
 def piece_image(layout, record):

@@ -200,3 +200,40 @@ def test_grouped_order_output_respects_job_and_attempt(labels):
     user.update(group_id=1, role="viewer")
     item, = client.get("/api/orders/12").json()["items"]
     assert "serials" not in item and "serial_groups" not in item
+
+
+def test_render_trims_serial_selection_and_rejects_empty_entries(labels):
+    client, *_ = labels
+    for selection, status in [("W-01, W-02", 200), ("W-01, ", 404), ("", 404)]:
+        assert client.get(BASE + "/render", params=DRAW | {"serials": selection}).status_code == status
+
+
+def test_superadmin_render_uses_job_owner_for_designs(labels):
+    client, _, user, _ = labels
+    assert user["group_id"] is None
+    for owner, status in [(None, 200), (1, 200), (2, 404)]:
+        saved = client.post(BASE + "/designs", json={"org_id": owner, "name": f"Owner {owner}", "spec": layout()})
+        assert saved.status_code == 201
+        assert client.get(BASE + "/render", params=DRAW | {"design_id": saved.json()["id"]}).status_code == status
+
+
+@pytest.mark.parametrize("product,model", [("Widget", "Bracket"), (None, "Bracket"), (None, None)])
+def test_builtin_piece_captions(product, model):
+    from modules.inventory.label_render import piece_image, px
+    design = builtin_layout("serial")
+    image = piece_image(design, {"serial": "W-01", "product_name": product, "model_name": model})
+    captions = [box for box in design.elements if box.type == "text"]
+    assert [box.template for box in captions] == ["{piece.serial}", "{product.name}", "{model.name}"]
+    bottom = 0
+    for box, visible in zip(captions, [True, bool(product), bool(model)]):
+        assert bottom <= box.y
+        bottom = box.y + box.height
+        assert bottom <= design.page.height
+        tile = image.crop((px(box.x), px(box.y), px(box.x + box.width), px(bottom)))
+        assert (tile.convert("L").getextrema()[0] < 255) == visible
+
+
+def test_page_qr_encodes_one_path_segment(monkeypatch):
+    monkeypatch.setattr(settings, "odin_public_url", "https://farm.example")
+    assert piece_qr_payload("W._01", "page") == "https://farm.example/serials/W._01"
+    assert piece_qr_payload("W._01#2", "page") == "https://farm.example/serials/W._01%232"

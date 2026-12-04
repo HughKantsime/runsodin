@@ -20,7 +20,7 @@ import { DialogSurface } from '../../components/ui'
 
 export default function Products() {
   const money = useMoney()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const requestedInspection = Number(searchParams.get('inspect'))
   const inspectJobId = Number.isSafeInteger(requestedInspection) && requestedInspection > 0 ? requestedInspection : undefined
   const [productList, setProductList] = useState([])
@@ -32,7 +32,8 @@ export default function Products() {
   const [components, setComponents] = useState([])
   const [expandedProduct, setExpandedProduct] = useState(null)
   const linkedProduct = Number(searchParams.get('product'))
-  const visibleProducts = linkedProduct ? productList.filter(product => product.id === linkedProduct) : productList
+  const hasProductFilter = searchParams.has('product')
+  const visibleProducts = hasProductFilter ? productList.filter(product => product.id === linkedProduct) : productList
   const [consumableList, setConsumableList] = useState([])
   const [addingConsumable, setAddingConsumable] = useState(null) // product id
   const [newConsumable, setNewConsumable] = useState({ consumable_id: '', quantity_per_product: 1 as string | number })
@@ -250,6 +251,12 @@ export default function Products() {
       <AssortmentPolicyPanel />
 
       {/* Product Summary */}
+      {hasProductFilter && <p className="mb-3">Showing one product. {visibleProducts.length === 0 && 'Not found. '}Totals cover all products.{' '}
+        <button className="underline" onClick={() => {
+          const next = new URLSearchParams(searchParams)
+          next.delete('product')
+          setSearchParams(next, { replace: true })
+        }}>Show all</button></p>}
       {productList.length > 0 && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-3 mb-6">
           <div className="bg-blue-400/10 rounded-md p-3 text-center border border-[var(--brand-card-border)]">

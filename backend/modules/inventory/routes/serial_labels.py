@@ -82,8 +82,10 @@ def render(design_id: str, job_id: int, user: Reader, db: Database, attempt: Ann
            serials: str | None = None, format: Literal["png", "pdf"] = "png", page: Annotated[int | None, Query(ge=1)] = None):
     job, seq, pieces = job_pieces(db, user, job_id, attempt)
     design = _design(db, user, design_id, _get_org_filter(user), subject="piece")
+    if design["org_id"] is not None and design["org_id"] != job["charged_to_org_id"]:
+        raise HTTPException(404, "Label design not found.")
     count = len(pieces)
-    selected = serials.split(",") if serials is not None else [p["serial"] for p in pieces]
+    selected = [s.strip() for s in serials.split(",")] if serials is not None else [p["serial"] for p in pieces]
     if len(selected) > 200:
         raise HTTPException(422, "Select at most 200 pieces at a time.")
     indexed = {piece["serial"]: piece for piece in pieces}

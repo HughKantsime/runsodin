@@ -53,6 +53,7 @@ export default function LabelDesigner({ audience, spools = [], orgId = null, sub
   const builtin = design?.builtin
   const editable = !design || design.editable
   const owner = design ? design.org_id : shared ? null : catalogue.data?.org_id
+  const previewOrg = owner ?? (catalogue.data?.can_share ? 0 : orgId)
   const otherOwner = owner != null && owner !== catalogue.data?.org_id
   const ownerCatalogue = useQuery({ queryKey: [key, audience, owner],
     queryFn: () => api.list(owner ?? null), enabled: otherOwner })
@@ -71,7 +72,7 @@ export default function LabelDesigner({ audience, spools = [], orgId = null, sub
     const controller = new AbortController()
     const timer = setTimeout(async () => {
       try {
-        const blob = piece ? await pieceLabelDesigns.preview(layout, serial.trim(), orgId, controller.signal)
+        const blob = piece ? await pieceLabelDesigns.preview(layout, serial.trim(), previewOrg, controller.signal)
           : await labelDesigns.preview(layout, spoolId!, { orgId: owner ?? orgId, shared: owner === null }, controller.signal)
         if (controller.signal.aborted) return
         url = URL.createObjectURL(blob)
@@ -81,7 +82,7 @@ export default function LabelDesigner({ audience, spools = [], orgId = null, sub
       }
     }, 220)
     return () => { clearTimeout(timer); controller.abort(); if (url) URL.revokeObjectURL(url) }
-  }, [layout, spoolId, builtin, owner, orgId, piece, serial])
+  }, [layout, spoolId, builtin, owner, orgId, previewOrg, piece, serial])
 
   function open(row: Design | null) {
     setCountDraft({})

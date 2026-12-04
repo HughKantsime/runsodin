@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import LabelDesigner from '../inventory/LabelDesigner'
 import PieceSerials from '../../components/jobs/PieceSerials'
 import SerialLookup from './SerialLookup'
 import Jobs from './Jobs'
+import TraceabilityPanel from '../../components/jobs/TraceabilityPanel'
 import SerialNumberSettings from '../../components/jobs/SerialNumberSettings'
 import { pieceLabelDesigns } from '../../api/labelDesigns'
 import { serialSequences } from '../../api/serialSequences'
@@ -114,4 +115,75 @@ it.each(['read', 'licensed'] as const)('requires %s access before fetching', key
   mount(<SerialLookup />)
   expect(lookup).not.toHaveBeenCalled()
   expect(screen.getByRole('alert')).toBeVisible()
+})
+
+it('offers a PNG link for each page in a piece batch', async () => {
+  const group = { ...groups[1], serials: ['W-01', 'W-02'] }
+  mount(<PieceSerials values={[...groups[0].serials, ...group.serials]} groups={[groups[0], group]} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Print labels' }))
+  await screen.findByRole('link', { name: 'Open label sheet 2 (2 labels)' })
+  fireEvent.change(screen.getByLabelText('File format'), { target: { value: 'png' } })
+  expect(screen.getByRole('link', { name: 'Open label sheet 1, page 1' })).toBeVisible()
+  for (const page of [1, 2]) {
+    const link = screen.getByRole('link', { name: 'Open label sheet 2, page ' + page }) as HTMLAnchorElement
+    const params = new URL(link.href).searchParams
+    expect([params.get('serials'), params.get('page')]).toEqual(['W-01,W-02', String(page)])
+  }
+})
+
+it('splits long serial selections within the encoded query budget', async () => {
+  const serials = Array.from({ length: 200 }, (_, i) => String(i).padStart(33, 'W'))
+  mount(<PieceSerials values={serials} groups={[{ ...groups[0], serials }]} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Print labels' }))
+  const pdfs = (await screen.findAllByRole('link')).map(a => new URL((a as HTMLAnchorElement).href))
+  expect(pdfs.flatMap(url => url.searchParams.get('serials')!.split(','))).toEqual(serials)
+  expect(pdfs.every(url => url.search.slice(1).length <= 4000)).toBe(true)
+  fireEvent.change(screen.getByLabelText('File format'), { target: { value: 'png' } })
+  const pages = screen.getAllByRole('link') as HTMLAnchorElement[]
+  expect(pages).toHaveLength(serials.length)
+  expect(pages.every(a => new URL(a.href).search.slice(1).length <= 4000)).toBe(true)
+})
+
+it('clears the cached record when a refetch returns 404', async () => {
+  vi.spyOn(serialSequences, 'lookup').mockResolvedValueOnce({ serial: 'A-17', job_id: 7, job_name: 'Bracket',
+    attempt: 1, piece_index: 1, piece_count: 2 }).mockRejectedValue(Object.assign(new Error(), { status: 404 }))
+  mount(<SerialLookup />)
+  await screen.findByRole('link', { name: 'Bracket' })
+  await act(() => client.invalidateQueries({ queryKey: ['serial-record'] }))
+  expect(await screen.findByRole('heading', { name: 'Serial not found' })).toBeVisible()
+  expect(screen.queryByRole('link')).toBeNull()
+  expect(screen.queryByText('1 of 2')).toBeNull()
+})
+
+it('previews the selected owner and installation-wide designs from an organization catalogue', async () => {
+  const preview = vi.spyOn(pieceLabelDesigns, 'preview').mockResolvedValue(new Blob())
+  const catalogue = await pieceLabelDesigns.list(2)
+  const spec = catalogue.designs[0].spec
+  vi.mocked(pieceLabelDesigns.list).mockResolvedValue({ ...catalogue, can_share: true, designs: [
+    { id: '3', name: 'Owned', builtin: false, editable: true, org_id: 3, spec },
+    { id: '4', name: 'Shared', builtin: false, editable: true, org_id: null, spec },
+  ] })
+  mount(<LabelDesigner subject="piece" audience="admin" orgId={2} />)
+  await screen.findByRole('option', { name: 'Owned' })
+  for (const [id, scope] of [['3', 3], ['4', 0]] as const) {
+    fireEvent.change(screen.getByLabelText('Design'), { target: { value: id } })
+    await waitFor(() => expect(preview).toHaveBeenLastCalledWith(spec, '', scope, expect.any(AbortSignal)))
+  }
+})
+
+it('omits the designer entry along with serial settings without traceability', () => {
+  access.licensed = false
+  mount(<TraceabilityPanel />)
+  expect(screen.queryByText('Serial numbers')).toBeNull()
+  expect(screen.queryByText('Serial label designs')).toBeNull()
+})
+
+it('navigates to the serial designer through the router', async () => {
+  vi.spyOn(serialSequences, 'list').mockResolvedValue([])
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/settings']}>
+    <Routes><Route path="/settings" element={<SerialNumberSettings />} /><Route path="/jobs" element={<Jobs />} /></Routes>
+  </MemoryRouter></QueryClientProvider>)
+  fireEvent.click(screen.getByText('Serial numbers'))
+  fireEvent.click(await screen.findByRole('link', { name: 'Serial label designs' }))
+  expect(await screen.findByRole('heading', { name: 'Serial label designer' })).toBeVisible()
 })

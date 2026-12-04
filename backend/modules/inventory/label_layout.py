@@ -141,7 +141,8 @@ def builtin_layout(design_id):
     if design_id == "serial":
         return Layout(page=Page(width=width, height=height), elements=[
             QRBox(type="qr", x=1, y=1, width=qr, height=qr, payload="code"),
-            caption(2, "{piece.serial}", bold=True, box_height=11), caption(14, "{product.name}", box_height=10),
+            caption(2, "{piece.serial}", bold=True, box_height=10),
+            caption(13, "{product.name}"), caption(19, "{model.name}"),
         ])
     return Layout(page=Page(width=width, height=height), elements=[
         QRBox(type="qr", x=1, y=(height-qr)/2, width=qr, height=qr, payload="code"),

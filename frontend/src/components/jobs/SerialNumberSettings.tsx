@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { getCurrentUser } from '../../permissions'
 import { serialSequences, type Sequence, type SequenceDraft } from '../../api/serialSequences'
 
@@ -103,7 +104,7 @@ export default function SerialNumberSettings() {
   if (actor?.role !== 'admin') return null
   return <details onToggle={e => setOpened(e.currentTarget.open)}><summary>Serial numbers</summary>
     {opened && <div className="mt-3 space-y-3">
-      <a className="hidden sm:inline underline" href={'/jobs?view=serial-label-designer' + (Number(org) ? '&org_id=' + Number(org) : '')}>Serial label designs</a>
+      <Link className="hidden sm:inline underline" to={'/jobs?view=serial-label-designer' + (Number(org) ? '&org_id=' + Number(org) : '')}>Serial label designs</Link>
       {actor.group_id == null && <label>Organization ID (0 for installation-wide)<input className={field} type="number" min="0" value={org} onChange={e => setOrg(e.target.value)} /></label>}
       {/^\d+$/.test(org) && <SequenceList key={org} org={Number(org)} />}
     </div>}
