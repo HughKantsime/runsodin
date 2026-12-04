@@ -10,6 +10,7 @@ from .square import router as square_router
 from .batches import router as batches_router
 from .replenishment import router as replenishment_router
 from .operations import router as operations_router
+from .packing import router as packing_router
 from .orders_crud import router as orders_crud_router
 from .orders_owed import router as orders_owed_router
 from .show_orders import router as show_orders_router
@@ -28,6 +29,7 @@ router.include_router(square_router, dependencies=[Depends(feature_gate("product
 router.include_router(products_router, dependencies=[Depends(feature_gate("products", keep_existing_records=True))])
 router.include_router(finance_settings_router)
 router.include_router(show_orders_router, dependencies=[Depends(feature_gate("orders", keep_existing_records=True))])
+router.include_router(packing_router, dependencies=[Depends(feature_gate("orders", keep_existing_records=True))])
 router.include_router(orders_crud_router, dependencies=[Depends(feature_gate("orders", keep_existing_records=True))])
 router.include_router(orders_owed_router, dependencies=[Depends(feature_gate("orders", keep_existing_records=True))])
 router.include_router(materials_router, dependencies=[Depends(feature_gate("products", keep_existing_records=True))])

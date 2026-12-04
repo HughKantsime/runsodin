@@ -1,7 +1,7 @@
 """Cross-module order lifecycle services; caller owns authorization and transaction."""
 
 
-from modules.orders.owed import IN_HAND, open_components
+from modules.orders.owed import IN_HAND, open_components, order_piece_requirements
 
 
 def lock_tenant_for_deletion(db, owner):

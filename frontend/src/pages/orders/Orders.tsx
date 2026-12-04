@@ -383,7 +383,7 @@ export default function Orders() {
         onDownloadInvoice={handleDownloadInvoice}
         onConfirmProduction={handleConfirmProduction}
         onJobsUpdated={loadData}
-        onShowUpdated={async id => { cacheOrder(await orders.get(id)); await loadData() }}
+        onShowUpdated={async (id, fresh) => { cacheOrder(fresh ?? await orders.get(id)); await loadData() }}
         STATUS_CLASSES={STATUS_CLASSES}
         canDo={canDo}
       />

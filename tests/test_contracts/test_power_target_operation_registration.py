@@ -32,8 +32,8 @@ def test_current_bootstrap_registers_power_storage_and_survives_restart(tmp_path
 
 def test_current_canonical_power_guards_are_exact_source_owned_union():
     functions, triggers = canonical_functions(), canonical_triggers()
-    # Migration 070 adds the printer existence guard function and its two triggers.
-    assert (len(functions), len(triggers)) == (39, 60)
+    # Migration 084 adds two packing cleanup functions and their triggers.
+    assert (len(functions), len(triggers)) == (41, 62)
     intervals = importlib.import_module('core.schema.migrations.068_maintenance_intervals')
     filament = intervals.triggers('postgresql')
     for name in ('maintenance_filament_insert', 'maintenance_filament_update', 'maintenance_filament_delete'):

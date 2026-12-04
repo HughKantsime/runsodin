@@ -139,6 +139,9 @@ class OrderLineSerialGroup(BaseModel):
 
 class OrderItemResponse(OrderItemBase):
     serials: Optional[List[str]] = None
+    packed_count: Optional[int] = None
+    pieces_needed: Optional[int] = None
+    packed_serials: Optional[List[str]] = None
     serial_groups: Optional[List[OrderLineSerialGroup]] = None
     _legacy_quantity = field_validator('quantity', mode='before')(read_null_as_default)
     model_config = ConfigDict(from_attributes=True)
@@ -153,6 +156,10 @@ class OrderItemResponse(OrderItemBase):
     @model_serializer(mode="wrap")
     def omit_unassigned_serials(self, serialize):
         data = serialize(self)
+        if self.packed_count is None:
+            data.pop("packed_count", None)
+            data.pop("pieces_needed", None)
+            data.pop("packed_serials", None)
         if self.serials is None:
             data.pop("serials", None)
         if self.serial_groups is None:
@@ -214,6 +221,15 @@ StoredOrderStatus = Annotated[OrderStatus, BeforeValidator(lambda value: OrderSt
 
 
 class OrderResponse(OrderBase):
+    packing_org_id: Optional[int] = None
+
+    @model_serializer(mode="wrap")
+    def omit_packing_scope(self, serialize):
+        data = serialize(self)
+        if self.packing_org_id is None:
+            data.pop("packing_org_id", None)
+        return data
+
     has_show_fulfillment: bool = False
     model_config = ConfigDict(from_attributes=True)
 

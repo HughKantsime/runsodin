@@ -210,6 +210,8 @@ def test_census_every_mutating_route_refuses_read_only_token(odin, tmp_path_fact
         ("POST", "/api/serials/labels/preview"),
         ("GET", "/api/serial-sequences"), ("POST", "/api/serial-sequences"),
         ("PUT", "/api/serial-sequences/{sequence_id}"), ("POST", "/api/serial-sequences/preview"),
+        ("GET", "/api/orders/packing-reference"), ("GET", "/api/orders/{order_id}/tag"),
+        ("POST", "/api/serials/{serial}/pack"), ("DELETE", "/api/serials/{serial}/pack"),
         ("GET", "/api/jobs/{job_id}/serials"), ("GET", "/api/serials/{serial}"),
     } <= {tuple(pair) for pair in pairs}
     ro = odin.mint(odin.admin_bearer, ["read"])["token"]

@@ -118,7 +118,7 @@ def allocate_for_completion(executor, job, attempt):
         executor.execute(text("RELEASE SAVEPOINT piece_allocation"))
 
 
-def order_line_piece_groups(db, order_id, user):
+def order_line_piece_groups(db, order_id, user, *, packed=False):
     """Project retained pieces for the authorized order through each job's read policy."""
     from fastapi import HTTPException
     from core.rbac import _is_platform_superadmin, is_scoped_token, token_scope_granted
@@ -129,10 +129,12 @@ def order_line_piece_groups(db, order_id, user):
     if (not get_license().has_feature("traceability")
             or (is_scoped_token(user) and not token_scope_granted(user.get("_token_scopes", []), "read:jobs"))
             or (not _is_platform_superadmin(user) and user.get("role") not in action_roles(db, "jobs.traceability"))):
-        return {}
-    pieces = rows(db, """SELECT p.order_item_id,p.job_id,p.attempt,p.serial FROM piece_serials p
-        JOIN order_items i ON i.id=p.order_item_id AND i.product_id=p.product_id
-        JOIN jobs j ON j.id=p.job_id AND j.order_item_id=i.id AND COALESCE(j.charged_to_org_id,0)=COALESCE(p.org_id,0)
+        return None if packed else {}
+    relation = ("i.id=p.packed_order_item_id AND i.order_id=p.packed_order_id" if packed else
+                "i.id=p.order_item_id AND j.order_item_id=i.id AND i.product_id=p.product_id")
+    pieces = rows(db, f"""SELECT i.id AS line_id,p.job_id,p.attempt,p.serial FROM piece_serials p
+        JOIN jobs j ON j.id=p.job_id AND COALESCE(j.charged_to_org_id,0)=COALESCE(p.org_id,0)
+        JOIN order_items i ON {relation}
         WHERE i.order_id=:id AND (:platform=1 OR COALESCE(p.org_id,0)=:owner)
         ORDER BY p.job_id,p.attempt,p.piece_index""", id=order_id,
         platform=int(_is_platform_superadmin(user)), owner=user.get("group_id") or 0)
@@ -144,9 +146,11 @@ def order_line_piece_groups(db, order_id, user):
             if exc.status_code not in (403, 404, 409):
                 raise
             continue
-        pieces = list(group)
-        by_line.setdefault(pieces[0]["order_item_id"], []).append({
-            "job_id": job, "attempt": attempt, "serials": [p["serial"] for p in pieces]})
+        lines = {}
+        for piece in group:
+            lines.setdefault(piece["line_id"], []).append(piece["serial"])
+        for line, serials in lines.items():
+            by_line.setdefault(line, []).append({"job_id": job, "attempt": attempt, "serials": serials})
     return by_line
 
 

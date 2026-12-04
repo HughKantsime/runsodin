@@ -1,3 +1,4 @@
+import PackByScan from './PackByScan'
 import OrderOwed from './OrderOwed'
 import OrderJobs from './OrderJobs'
 import { useMoney } from '../../contexts/DisplayCurrency'
@@ -6,7 +7,8 @@ import ShowFulfillment from './ShowFulfillment'
 import { useLicense } from '../../LicenseContext'
 import PieceSerials from '../jobs/PieceSerials'
 import {getCurrentUser} from '../../permissions'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import type { Order } from '../../types/order'
 import { Plus, Truck } from 'lucide-react'
 import { Modal } from '../ui'
 import { ORDER_PLATFORMS, orderPlatformLabel, orderStatusLabel } from '../../utils/orderLabels'
@@ -213,10 +215,18 @@ export function ProductionConfirmation({ item, onConfirm }: { item: any; onConfi
 }
 
 
-export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, onCancel, onDownloadInvoice, onConfirmProduction, onShowUpdated, onJobsUpdated, STATUS_CLASSES, canDo }: { isOpen: boolean; order: any; onClose: () => void; onSchedule: (id: number) => void; onShip: (order: any) => void; onCancel: (order: any) => void; onDownloadInvoice: (order: any) => void; onConfirmProduction: (itemId: number, quantity: number) => Promise<void>; onShowUpdated?: (id:number)=>void; onJobsUpdated?: () => void; STATUS_CLASSES: Record<string, string>; canDo: (action: string) => boolean }) {
+export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, onCancel, onDownloadInvoice, onConfirmProduction, onShowUpdated, onJobsUpdated, STATUS_CLASSES, canDo }: { isOpen: boolean; order: any; onClose: () => void; onSchedule: (id: number) => void; onShip: (order: any) => void; onCancel: (order: any) => void; onDownloadInvoice: (order: any) => void; onConfirmProduction: (itemId: number, quantity: number) => Promise<void>; onShowUpdated?: (id:number, fresh?: Order)=>void; onJobsUpdated?: () => void; STATUS_CLASSES: Record<string, string>; canDo: (action: string) => boolean }) {
   const money = useMoney()
   const { hasFeature } = useLicense()
+  const [packingOrder, setPackingOrder] = useState<number | null>(null)
+  useEffect(() => {
+    if (!isOpen || !order) setPackingOrder(null)
+  }, [isOpen, order])
   if (!isOpen || !order) return null
+  const trace = hasFeature('traceability')
+  const mayPack = trace && canDo('jobs.traceability') && canDo('orders.ship')
+  if (mayPack && packingOrder === order.id) return <PackByScan key={order.id} order={order}
+    onClose={() => setPackingOrder(null)} onUpdated={fresh => onShowUpdated?.(order.id, fresh)} />
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={`Order ${order.order_number || `#${order.id}`}`} size="xl" mobileSheet={false}>
@@ -229,7 +239,10 @@ export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, o
           <span className={`px-3 py-1 rounded-md text-sm ${STATUS_CLASSES[order.status] || 'bg-[var(--brand-card-border)] text-[var(--brand-text-secondary)]'}`}>
             {orderStatusLabel(order.status)}
           </span>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {trace && <a className="underline" href={`/api/orders/${order.id}/tag?format=pdf`} target="_blank" rel="noopener noreferrer">Order tag</a>}
+            {mayPack && !['shipped', 'cancelled'].includes(order.status) &&
+              <button type="button" className="underline" onClick={() => setPackingOrder(order.id)}>Pack by scan</button>}
             {canDo('orders.edit') && order.status === 'pending' && (
               <button
                 onClick={() => onSchedule(order.id)}
@@ -282,6 +295,10 @@ export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, o
                 <div className="text-[var(--brand-text)]">
                   <span className="font-medium">{item.quantity}x</span> {item.product_name || `Product #${item.product_id}`}
                   {item.serials?.length > 0 && hasFeature('traceability') && canDo('jobs.traceability') && <PieceSerials values={item.serials} groups={item.serial_groups} />}
+                  {trace && canDo('jobs.traceability') && item.packed_count != null && <div className="break-all">
+                    <p>Packed {item.packed_count} of {item.pieces_needed} pieces</p>
+                    <ul>{item.packed_serials?.map(serial => <li key={serial}>{serial}</li>)}</ul>
+                  </div>}
                   {item.product_sku && <span className="text-sm ml-2 text-[var(--brand-muted)]">({item.product_sku})</span>}
                 </div>
                 {item.can_confirm_production && canDo('orders.ship') && (

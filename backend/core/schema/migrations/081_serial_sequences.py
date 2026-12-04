@@ -72,6 +72,8 @@ def validate(connection):
     schema = inspect(connection)
     for table in tables(MetaData()):
         columns = schema.get_columns(table.name) if schema.has_table(table.name) else []
+        # Migration 084 adds the packed_* columns and validates them there.
+        columns = [c for c in columns if not c["name"].startswith("packed_")]
         if ([(c["name"], c["type"].compile(dialect=connection.dialect), c["nullable"]) for c in columns]
                 != [(c.name, c.type.compile(dialect=connection.dialect), c.nullable) for c in table.columns]
                 or schema.get_pk_constraint(table.name)["constrained_columns"] != ["id"]):
@@ -90,7 +92,8 @@ def validate(connection):
         if unique != {tuple(c.columns.keys()) for c in table.constraints if isinstance(c, UniqueConstraint)}:
             raise MigrationError("Serial number uniqueness constraint differs")
         actual = {(tuple(f["constrained_columns"]), f["referred_table"], tuple(f["referred_columns"]),
-                   f.get("options", {}).get("ondelete")) for f in schema.get_foreign_keys(table.name)}
+                   f.get("options", {}).get("ondelete")) for f in schema.get_foreign_keys(table.name)
+                  if not f["constrained_columns"][0].startswith("packed_")}
         expected = {((f.parent.name,), f.column.table.name, (f.column.name,), f.ondelete) for f in table.foreign_keys}
         if actual != expected:
             raise MigrationError("Serial number foreign key differs")

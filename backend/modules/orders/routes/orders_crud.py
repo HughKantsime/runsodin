@@ -2,7 +2,7 @@
 
 from core.rbac import should_filter_org, require_action
 
-from fastapi import APIRouter, Depends, HTTPException, status, Response, Request
+from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.responses import Response as FastAPIResponse
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import update, text
@@ -25,7 +25,7 @@ from core.rbac import (
     require_role,
 )
 from core.base import OrderStatus, JobStatus
-from modules.orders.owed import plate_sizes
+from modules.orders.owed import live_piece_requirements, order_piece_requirements, plate_sizes, product_component_demands
 from modules.orders.models import Product, ProductComponent, Order, OrderItem, OrderProductionItem
 from modules.orders.product_costing import estimated_order_financials
 from modules.inventory.models import Consumable, ConsumableUsage, ProductConsumable
@@ -262,7 +262,18 @@ def get_order(order_id: int, current_user: dict = Depends(require_role("viewer")
     from modules.jobs.services import order_line_piece_groups
     result = _enrich_order_response(order, db)
     by_line = order_line_piece_groups(db, order_id, current_user)
-    for item in result.items:
+    packed = order_line_piece_groups(db, order_id, current_user, packed=True)
+    if packed is not None:
+        requirements = order_piece_requirements(db, order_id)
+        counts = dict(db.execute(text("""SELECT packed_order_item_id, count(*) FROM piece_serials
+            WHERE packed_order_id=:id GROUP BY packed_order_item_id"""), {"id": order_id}).all())
+        result.packing_org_id = order.org_id or 0
+    for stored_item, item in zip(order.items, result.items):
+        if packed is not None:
+            item.packed_serials = [s for group in packed.get(item.id, []) for s in group["serials"]]
+            item.packed_count = counts.get(item.id, 0)
+            models = requirements.get(item.id, {})
+            item.pieces_needed = sum(models.values()) if models else (stored_item.quantity or 0)
         if groups := by_line.get(item.id):
             item.serial_groups = [OrderLineSerialGroup(**group) for group in groups]
             item.serials = [serial for group in groups for serial in group["serials"]]
@@ -368,6 +379,17 @@ def update_order_item(order_id: int, item_id: int, data: OrderItemUpdate, curren
     if not item:
         raise HTTPException(status_code=404, detail="Order item not found")
 
+    if data.quantity is not None and data.quantity < (item.quantity or 0):
+        packed = db.execute(text("""SELECT model_id, count(*) FROM piece_serials
+            WHERE packed_order_id=:oid AND packed_order_item_id=:iid GROUP BY model_id"""),
+            {"oid": order_id, "iid": item_id}).all()
+        # The structure guard above excludes orders with saved production history.
+        models = live_piece_requirements(item, data.quantity)
+        exceeds = (any(count > models.get(model, 0) for model, count in packed) if models
+                   else sum(count for _, count in packed) > data.quantity)
+        if exceeds or data.quantity < 0:
+            raise HTTPException(409, "Unpack pieces before reducing the order quantity.")
+
     for key, value in data.model_dump(exclude_unset=True).items():
         setattr(item, key, value)
 
@@ -462,7 +484,7 @@ def schedule_order(order_id: int, current_user: dict = Depends(require_action("o
         if item.quantity <= 0:
             raise HTTPException(status_code=409, detail="Order quantities must be positive")
         requirements[item.id]={}
-        for component in product.components:
+        for component, pieces_needed in product_component_demands(item):
             model = component.model
             if not model or not check_org_access(current_user, model.org_id):
                 raise HTTPException(status_code=404, detail="Model not found")
@@ -471,7 +493,6 @@ def schedule_order(order_id: int, current_user: dict = Depends(require_action("o
             if component.quantity_needed <= 0:
                 raise HTTPException(status_code=409, detail="BOM quantities must be positive")
             requirements[item.id][model.id]=requirements[item.id].get(model.id,0)+component.quantity_needed
-            pieces_needed = item.quantity * component.quantity_needed
             pieces_per_job = model.quantity_per_bed if model.quantity_per_bed is not None else 1
             if pieces_per_job <= 0:
                 raise HTTPException(status_code=409, detail="Model bed quantity must be positive")

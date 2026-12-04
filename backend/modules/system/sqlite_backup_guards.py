@@ -33,7 +33,7 @@ _LATE_TRIGGER_MODULES = (
 )
 
 
-def _canonical_sqlite_triggers(*, retained_print_history=True):
+def _canonical_sqlite_triggers(*, retained_print_history=True, serial_packing=True):
     from modules.system.backup_service import BackupValidationError
     allowed = {name: ("education_audit_events", definition)
                for name, definition in _ALLOWED_SQLITE_TRIGGERS.items()}
@@ -55,6 +55,11 @@ def _canonical_sqlite_triggers(*, retained_print_history=True):
             add(name, 'spool_usage', definition)
         for name, definition in intervals.print_triggers('sqlite').items():
             add(name, 'print_jobs', definition)
+        if serial_packing:
+            packing = importlib.import_module('core.schema.migrations.084_serial_packing')
+            triggers = packing.sqlite_triggers()
+            for table, _, name in packing.DESTINATIONS:
+                add(name, table, triggers[name])
         if retained_print_history:
             history = importlib.import_module('core.schema.migrations.070_printer_delete_history')
             for name, definition in history.triggers('sqlite').items():

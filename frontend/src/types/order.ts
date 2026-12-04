@@ -72,6 +72,9 @@ export interface ProductUpdate {
 // ---- Order ----
 
 export interface OrderItem {
+  packed_count?: number;
+  pieces_needed?: number;
+  packed_serials?: string[];
   serial_groups?: import('../api/labelDesigns').SerialGroup[];
   serials?: string[] | null;
   id: number;
@@ -101,6 +104,7 @@ export interface OrderItemUpdate {
 }
 
 export interface Order {
+  packing_org_id?: number;
   has_show_fulfillment?: boolean
   id: number;
   order_number: string | null;

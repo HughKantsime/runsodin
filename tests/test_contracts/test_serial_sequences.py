@@ -233,16 +233,25 @@ def test_migrate_restart_rollback_and_concurrent_completions(native_engine, monk
     monkeypatch.setattr("license_manager.get_license", lambda: Mock(has_feature=lambda feature: feature == "traceability"))
     engine = native_engine
     migration = import_module("core.schema.migrations.081_serial_sequences")
+    packing = import_module("core.schema.migrations.084_serial_packing")
     bootstrap_database(engine)
     with engine.begin() as db:
         db.exec_driver_sql("DROP TABLE piece_serials")
         db.exec_driver_sql("DROP TABLE serial_sequences")
-        db.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id=:id"), {"id":migration.MIGRATION_ID})
-    assert bootstrap_database(engine)["applied"] == [migration.MIGRATION_ID]
+        db.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id IN (:serial,:packing)"),
+                   {"serial": migration.MIGRATION_ID, "packing": packing.MIGRATION_ID})
+    assert bootstrap_database(engine)["applied"] == [migration.MIGRATION_ID, packing.MIGRATION_ID]
     assert bootstrap_database(engine)["applied"] == []
-    foreign_keys = inspect(engine).get_foreign_keys("piece_serials")
-    assert {fk["constrained_columns"][0]: fk["options"]["ondelete"] for fk in foreign_keys} == {
-        "org_id": "CASCADE", "job_id": "RESTRICT", "sequence_id": "RESTRICT"}
+    if engine.dialect.name == "sqlite":
+        with engine.connect() as db:
+            foreign_keys = db.exec_driver_sql("PRAGMA foreign_key_list(piece_serials)").mappings()
+            delete_rules = {fk["from"]: fk["on_delete"] for fk in foreign_keys}
+    else:
+        foreign_keys = inspect(engine).get_foreign_keys("piece_serials")
+        delete_rules = {fk["constrained_columns"][0]: fk["options"]["ondelete"] for fk in foreign_keys}
+    assert delete_rules == {
+        "org_id": "CASCADE", "job_id": "RESTRICT", "sequence_id": "RESTRICT",
+        "packed_order_id": "SET NULL", "packed_order_item_id": "SET NULL", "packed_by": "SET NULL"}
     with engine.begin() as db:
         for owner in (1, 2):
             db.execute(text("INSERT INTO groups(id,name) VALUES(:id,:name)"), {"id":owner, "name":f"Group {owner}"})
