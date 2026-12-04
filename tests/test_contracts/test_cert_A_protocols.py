@@ -120,7 +120,10 @@ class MoonrakerHTTP:
         else:
             raise AssertionError(f"unexpected Moonraker request {path}")
         payload = json.dumps(body).encode()
-        return _Response(payload)
+        response = _Response(payload)
+        if path == "/server/webcams/list":
+            response.fp = SimpleNamespace(raw=SimpleNamespace(_sock=SimpleNamespace(getpeername=lambda: ("192.0.2.41", 80))))
+        return response
 
 
 class _Response:
@@ -144,6 +147,8 @@ class _Response:
 def moonraker(proto, monkeypatch):
     from modules.printers.adapters import moonraker as adapter
     from modules.printers.monitors import moonraker_monitor as module
+    from tests.test_contracts.test_camera_discovery_claim_acceptance import webcam_response
+    webcam_response(monkeypatch)
     http = MoonrakerHTTP()
     monkeypatch.setattr(adapter, "urlopen", http)
     trap = SimpleNamespace(WebSocketApp=lambda *a, **k: (_ for _ in ()).throw(AssertionError("websocket used")),

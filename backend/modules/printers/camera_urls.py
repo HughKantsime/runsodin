@@ -1,4 +1,5 @@
 """Camera URL validation, derivation, and credential masking."""
+import ipaddress
 import logging
 import re
 from urllib.parse import quote as urlquote, urlsplit
@@ -17,9 +18,13 @@ _CAMERA_SHELL_METACHAR_RE = re.compile(r'[;|$`\\]')
 _CAMERA_DIRECTIVE_RE = re.compile(r'[;&|$`\\]')
 
 
+def valid_discovery_characters(url: str) -> bool:
+    return (isinstance(url, str) and "#" not in url and not _CAMERA_DIRECTIVE_RE.search(url)
+            and not any(c.isspace() or ord(c) < 32 or 127 <= ord(c) <= 159 for c in url))
+
+
 def _check_http_camera_characters(url: str) -> None:
-    if (_CAMERA_DIRECTIVE_RE.search(url) or "#" in url
-            or any(c.isspace() or ord(c) < 32 or 127 <= ord(c) <= 159 for c in url)):
+    if not valid_discovery_characters(url):
         raise HTTPException(status_code=400, detail=(
             "Remove spaces, control characters and special characters from the HTTP camera address."))
 
@@ -81,9 +86,51 @@ def _validate_camera_url(url: str, *, allow_http: bool = False, resolve: bool = 
     return sanitized
 
 
+class DifferentCameraHost(ValueError):
+    pass
+
+
+def _peer_address(value):
+    address = ipaddress.ip_address(value.partition("%")[0])
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        return address.ipv4_mapped
+    return address
+
+
+def validated_discovery_url(url, configured_host, *, answering_ip=None):
+    """Return a safe stream URL for both discovery and subsequent relay connections."""
+    from core.webhook_utils import device_destination_ips, split_device_host
+    from modules.printers.route_utils import _validate_camera_url
+
+    if not valid_discovery_characters(url):
+        raise ValueError("Invalid camera address")
+    parsed = urlsplit(url)
+    if (parsed.scheme not in {"http", "https", "rtsp", "rtsps"} or not parsed.hostname
+            or parsed.username is not None):
+        raise ValueError("Invalid camera address")
+    host, _ = split_device_host(configured_host)
+    same_name = parsed.hostname.rstrip(".").lower() == host.rstrip(".").lower()
+    if not same_name and not answering_ip:
+        raise DifferentCameraHost
+    cleaned = _validate_camera_url(url, allow_http=True)
+    if answering_ip:
+        port = parsed.port or _DEFAULT_PORTS[parsed.scheme]
+        # The list peer may be on an allowed API port but a blocked camera port.
+        device_destination_ips(answering_ip, port)
+        if not same_name:
+            peer = _peer_address(answering_ip)
+            if all(_peer_address(ip) != peer for ip in device_destination_ips(parsed.hostname, port)):
+                raise DifferentCameraHost
+    return cleaned
+
+
 def camera_url_for_storage(url: str, api_type: str | None) -> str:
     url = _validate_camera_url(url, allow_http=not matches_protocol_target(api_type, "bambu"))
-    if url.startswith(("http://", "https://")) or camera_url_has_credentials(url):
+    return encode_validated_camera_url(url)
+
+
+def encode_validated_camera_url(url: str, *, encrypt_all=False) -> str:
+    if encrypt_all or url.startswith(("http://", "https://")) or camera_url_has_credentials(url):
         return crypto.encrypt(url)
     return url
 

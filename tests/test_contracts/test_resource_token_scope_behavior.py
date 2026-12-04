@@ -267,3 +267,10 @@ def test_live_status_retains_explicit_shared_and_superadmin_visibility(foreign_a
     response=client.get('/printers/live-status',headers=issue(['read:printers']))
     assert response.status_code==200
     assert fetched==[71]
+
+
+def test_read_token_cannot_rediscover_camera(token_client):
+    from modules.printers.routes_discovery import router
+    client, issue = token_client
+    client.app.include_router(router)
+    assert client.post('/printers/9/camera/rediscover', headers=issue(['read:printers'])).status_code == 403
