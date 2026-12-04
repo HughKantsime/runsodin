@@ -1,5 +1,5 @@
 import type {
-  IDataObject, IHookFunctions, ILoadOptionsFunctions, INodeType, INodeTypeDescription,
+  IDataObject, IHookFunctions, IHttpRequestOptions, ILoadOptionsFunctions, INodeType, INodeTypeDescription,
   IWebhookFunctions, IWebhookResponseData,
 } from 'n8n-workflow';
 import { OdinClient } from '../../src/odin.ts';
@@ -8,14 +8,28 @@ import type { Subscription } from '../../src/trigger.ts';
 
 async function client(context: IHookFunctions | ILoadOptionsFunctions) {
   const credentials = await context.getCredentials('odinApi');
-  return new OdinClient(credentials.baseUrl as string, credentials.apiToken as string);
+  return new OdinClient(credentials.baseUrl as string, credentials.apiToken as string, async (url, init) => {
+    const response = await context.helpers.httpRequest({
+      url: String(url), method: init?.method as IHttpRequestOptions['method'],
+      headers: Object.fromEntries(new Headers(init?.headers)),
+      body: typeof init?.body === 'string' ? init.body : undefined,
+      encoding: 'text',
+      returnFullResponse: true, ignoreHttpStatusErrors: true, disableFollowRedirect: true,
+    });
+    const body = typeof response.body === 'string' ? response.body : JSON.stringify(response.body);
+    const empty = [204, 205, 304].includes(response.statusCode);
+    return new Response(empty ? null : body, { status: response.statusCode });
+  });
 }
 
 function subscription(context: IHookFunctions | IWebhookFunctions): Subscription {
-  const data = context.getWorkflowStaticData('node');
-  const key = context.getMode() === 'manual' ? 'testSubscription' : 'subscription';
-  data[key] ??= {};
-  return data[key] as Subscription;
+  return context.getWorkflowStaticData('node') as Subscription;
+}
+
+function callbackUrl(context: IHookFunctions | IWebhookFunctions) {
+  const url = context.getNodeWebhookUrl('default');
+  if (!url) throw new Error('n8n could not create a webhook address for this workflow.');
+  return url;
 }
 
 export class OdinTrigger implements INodeType {
@@ -48,26 +62,28 @@ export class OdinTrigger implements INodeType {
   webhookMethods = {
     default: {
       async checkExists(this: IHookFunctions) {
-        return checkSubscription(await client(this), subscription(this), this.getNodeParameter('events') as string[]);
+        return checkSubscription(await client(this), subscription(this), callbackUrl(this), this.getNodeParameter('events') as string[]);
       },
       async create(this: IHookFunctions) {
-        const callback = this.getNodeWebhookUrl('default');
-        if (!callback) throw new Error('n8n could not create a webhook address for this workflow.');
-        return createSubscription(await client(this), subscription(this), callback,
-          this.getNodeParameter('events') as string[], this.getNodeParameter('name') as string);
+        return createSubscription(await client(this), subscription(this), callbackUrl(this),
+          this.getNodeParameter('events') as string[], this.getNodeParameter('name') as string, this.getMode() === 'manual');
       },
       async delete(this: IHookFunctions) {
-        return deleteSubscription(await client(this), subscription(this));
+        return deleteSubscription(() => client(this), subscription(this), callbackUrl(this));
       },
     },
   };
 
   async webhook(this: IWebhookFunctions): Promise<IWebhookResponseData> {
     const request = this.getRequestObject();
-    const result = receiveDelivery(subscription(this), request.query.registration,
-      request.headers['x-odin-signature'], await rawDeliveryBody(request), Math.floor(Date.now() / 1000));
-    this.getResponseObject().status(result.status).end();
-    if (result.status !== 200) return { noWebhookResponse: true };
-    return { noWebhookResponse: true, workflowData: [[{ json: result.item as IDataObject }]] };
+    const state = subscription(this);
+    const legacyTest = Boolean(state.subscription || state.testSubscription) && this.getMode() === 'manual';
+    const result = receiveDelivery(state, callbackUrl(this), request.query.registration, request.headers['x-odin-signature'],
+      await rawDeliveryBody(request), Math.floor(Date.now() / 1000), legacyTest);
+    if (result.status !== 200) {
+      this.getResponseObject().status(result.status).end();
+      return { noWebhookResponse: true };
+    }
+    return { workflowData: [[{ json: result.item as IDataObject }]] };
   }
 }

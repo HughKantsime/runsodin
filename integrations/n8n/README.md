@@ -22,6 +22,12 @@ Automation hooks are available on Pro, Education and Enterprise. Use an ODIN adm
 
 ODIN signs each delivery with HMAC-SHA256 over the timestamp, a period and the exact request body. n8n checks the signature and accepts timestamps within five minutes of its clock. Keep both hosts' clocks in sync. An invalid signature returns HTTP 401. Each subscription has a unique callback address. A delivery to a retired registration on the same trigger returns HTTP 410, which tells ODIN to remove that hook.
 
+An unknown registration returns HTTP 503 so ODIN can retry.
+
 ODIN makes up to five attempts, waiting 1, 5, 30 and 120 minutes between attempts. A workflow can receive the same event more than once. Use the item's `id` to recognize repeats before taking an action that should happen only once.
 
 Run the package tests with `node --test` from this directory using Node.js 25. The tests use built-in modules and make no network requests.
+
+## Known limits
+
+If you copy a workflow together with its static data, the copy shares the original workflow’s hook registration until re-activation. Re-activate both workflows so each has its own registration.

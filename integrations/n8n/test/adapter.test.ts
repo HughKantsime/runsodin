@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { test } from 'node:test';
+import { beforeEach, test } from 'node:test';
 import { OdinTrigger } from '../nodes/OdinTrigger/OdinTrigger.node.ts';
 import { OdinApi } from '../credentials/OdinApi.credentials.ts';
 
-test('the configured event picker displays new ODIN events without a package update', async t => {
+beforeEach(t => {
+  t.mock.method(globalThis, 'fetch', () => { throw new Error('Unexpected global fetch'); });
+});
+
+test('the configured event picker displays new ODIN events without a package update', async () => {
   const trigger = new OdinTrigger();
   const picker = trigger.description.properties.find(option => option.name === 'events');
   assert.equal(picker?.type, 'multiOptions');
@@ -13,12 +17,14 @@ test('the configured event picker displays new ODIN events without a package upd
   const loader = picker?.typeOptions?.loadOptionsMethod;
   assert.equal(typeof loader, 'string');
   const credential = new OdinApi();
-  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
-    assert.equal(url, 'https://odin.example/api/automation/events');
-    assert.equal(new Headers(init.headers).get('X-API-Key'), 'tok-fix');
-    return Response.json([{ label: 'New on this installation', event: 'new_on_this_installation', sample: {} }]);
-  });
   const options = await trigger.methods.loadOptions[loader].call({
+    helpers: {
+      async httpRequest(options) {
+        assert.equal(options.url, 'https://odin.example/api/automation/events');
+        assert.equal(new Headers(options.headers).get('X-API-Key'), 'tok-fix');
+        return { statusCode: 200, body: [{ label: 'New on this installation', event: 'new_on_this_installation', sample: {} }] };
+      },
+    },
     async getCredentials(name: string) {
       assert.equal(name, credential.name);
       return { baseUrl: 'https://odin.example', apiToken: 'tok-fix' };
@@ -34,9 +40,13 @@ test('the webhook adapter sends HTTP responses and emits only authenticated raw 
   const raw = Buffer.from('{ "id": "event" }');
   const now = Math.floor(Date.now() / 1000);
   const signature = (key: string) => 't=' + now + ',v1=' + createHmac('sha256', key).update(now + '.').update(raw).digest('hex');
+  let callback = prod;
   let statusCode;
   let ended = false;
-  let mode = 'webhook';
+  const data = {
+    registrations: { [prod]: subscription, [testing]: testSubscription },
+    retired: ['retired'],
+  };
   const request = {
     query: { registration: 'active' },
     headers: { 'x-odin-signature': signature(subscription.secret) },
@@ -44,10 +54,11 @@ test('the webhook adapter sends HTTP responses and emits only authenticated raw 
     async readRawBody() { this.rawBody = raw; },
   };
   const context = {
-    getMode: () => mode,
+    getNodeWebhookUrl: () => callback,
+    getMode: () => callback === testing ? 'manual' : 'webhook',
     getWorkflowStaticData: (scope: string) => {
       assert.equal(scope, 'node');
-      return { subscription, testSubscription };
+      return data;
     },
     getRequestObject: () => request,
     getResponseObject: () => ({
@@ -56,19 +67,169 @@ test('the webhook adapter sends HTTP responses and emits only authenticated raw 
     }),
   };
   const good = await trigger.webhook.call(context);
-  assert.ok(ended);
-  assert.equal(statusCode, 200);
-  assert.equal(good.noWebhookResponse, true);
+  assert.equal(ended, false);
+  assert.equal(statusCode, undefined);
+  assert.equal(good.noWebhookResponse, undefined);
+  assert.equal(trigger.description.webhooks[0].responseMode, 'onReceived');
   assert.equal(good.workflowData?.[0][0].json.id, 'event');
   request.headers['x-odin-signature'] = 'invalid';
   assert.deepEqual(await trigger.webhook.call(context), { noWebhookResponse: true });
   assert.equal(statusCode, 401);
+  assert.equal(ended, true);
   request.query.registration = 'retired';
   assert.deepEqual(await trigger.webhook.call(context), { noWebhookResponse: true });
   assert.equal(statusCode, 410);
-  mode = 'manual';
+  request.query.registration = 'unknown';
+  assert.deepEqual(await trigger.webhook.call(context), { noWebhookResponse: true });
+  assert.equal(statusCode, 503);
   request.query.registration = 'testing';
   request.headers['x-odin-signature'] = signature(testSubscription.secret);
+  assert.deepEqual(await trigger.webhook.call(context), { noWebhookResponse: true });
+  assert.equal(statusCode, 503);
+  callback = testing;
+  context.getResponseObject = () => { throw new Error('Response already owned by n8n'); };
   assert.equal((await trigger.webhook.call(context)).workflowData?.[0][0].json.id, 'event');
-  assert.equal(statusCode, 200);
+});
+
+const prod = 'https://workflow.example/custom/live';
+const testing = 'https://workflow.example/custom/test';
+const farm = 'https://farm.example';
+const otherFarm = 'https://other.example';
+
+function lifecycle() {
+  const hooks = new Map<string, { target_url: string; events: string[]; is_enabled: boolean }>();
+  const calls: string[] = [];
+  const data = {};
+  let id = 0;
+  const fixture = {
+    callback: prod, mode: 'webhook', farm, credentials: true, refuse: false, calls, hooks, data,
+  };
+  const methods = new OdinTrigger().webhookMethods.default;
+  const context = {
+    getNodeWebhookUrl(name: string) { assert.equal(name, 'default'); return fixture.callback; },
+    getMode: () => fixture.mode,
+    getWorkflowStaticData: () => data,
+    getNodeParameter: (name: string) => name === 'events' ? ['a'] : 'Local',
+    async getCredentials() {
+      if (!fixture.credentials) throw new Error('missing tok-fix');
+      return { baseUrl: fixture.farm, apiToken: 'tok-fix' };
+    },
+    helpers: {
+      async httpRequest(options) {
+        const { method, url, body } = options;
+        calls.push(method + ' ' + url);
+        assert.equal(options.returnFullResponse, true);
+        assert.equal(options.ignoreHttpStatusErrors, true);
+        assert.equal(options.disableFollowRedirect, true);
+        assert.equal(new Headers(options.headers).get('X-API-Key'), 'tok-fix');
+        if (method === 'POST') {
+          const hook = { ...JSON.parse(body), is_enabled: true };
+          hooks.set(url + '/' + ++id, hook);
+          return { statusCode: 201, body: JSON.stringify({ ...hook, id, secret: 'fixture' }) };
+        }
+        if (!hooks.has(url)) return { statusCode: 404, body: '{"detail":"Missing."}' };
+        if (method === 'DELETE') {
+          if (fixture.refuse) return { statusCode: 403, body: { detail: 'Rejected tok-fix' } };
+          hooks.delete(url);
+          return { statusCode: 204, body: '' };
+        }
+        return { statusCode: 200, body: hooks.get(url) };
+      },
+    },
+  };
+  return Object.assign(fixture, {
+    create: () => methods.create.call(context), check: () => methods.checkExists.call(context),
+    remove: () => methods.delete.call(context),
+  });
+}
+
+test('test teardown in a different mode deletes only the hook for its callback', async () => {
+  const f = lifecycle();
+  await f.create();
+  f.callback = testing;
+  f.mode = 'manual';
+  await f.create();
+  f.mode = 'trigger';
+  await f.remove();
+  await f.remove();
+  assert.deepEqual(f.calls.filter(call => call.startsWith('DELETE')), ['DELETE ' + farm + '/api/automation/hooks/2']);
+  assert.equal(f.hooks.size, 1);
+  f.callback = prod;
+  assert.equal(await f.check(), true);
+});
+
+test('moving the callback registers the new address and removes obsolete hooks', async () => {
+  const f = lifecycle();
+  await f.create();
+  f.callback = prod.replace('/custom/', '/new/');
+  assert.equal(await f.check(), false);
+  await f.create();
+  assert.deepEqual([...f.hooks.values()].map(h => h.target_url.split('?')[0]), [f.callback]);
+  assert.equal(await f.check(), true);
+});
+
+for (const retry of ['check', 'create', 'remove'] as const) {
+  test('farm change retries failed old-farm deletion on ' + retry, async () => {
+    const f = lifecycle();
+    await f.create();
+    const old = farm + '/api/automation/hooks/1';
+    f.hooks.get(old)!.is_enabled = false;
+    f.farm = otherFarm;
+    assert.equal(await f.check(), false);
+    f.refuse = true;
+    await f.create();
+    assert.equal(f.calls.filter(call => call === 'DELETE ' + old).length, 1);
+    assert.equal(f.hooks.size, 2);
+    f.refuse = false;
+    await f[retry]();
+    assert.equal(f.calls.filter(call => call === 'DELETE ' + old).length, 2);
+    assert.equal(f.hooks.has(old), false);
+    assert.equal(f.hooks.size, retry === 'remove' ? 0 : 1);
+    assert.equal(f.calls.includes('DELETE ' + otherFarm + '/api/automation/hooks/1'), false);
+  });
+}
+
+test('teardown identifies the stored farm and hook even when credentials or deletion fail', async () => {
+  const f = lifecycle();
+  f.credentials = false;
+  assert.equal(await f.remove(), true);
+  f.credentials = true;
+  await f.create();
+  f.farm = otherFarm;
+  for (const available of [false, true]) {
+    f.credentials = available;
+    f.refuse = true;
+    await assert.rejects(f.remove(), error => {
+      assert.ok(error.message.includes(farm + '/api'));
+      assert.match(error.message, /\b1\b/);
+      assert.ok(error.message.includes('Delete this hook in ODIN under Settings, Automation hooks.'));
+      assert.ok(!error.message.includes('tok-fix'));
+      return true;
+    });
+    assert.equal(f.hooks.size, 1);
+  }
+  f.refuse = false;
+  await f.remove();
+  assert.equal(f.hooks.size, 0);
+});
+
+test('moving to another host retires both callbacks on the previous host', async () => {
+  const f = lifecycle();
+  await f.create();
+  f.mode = 'manual';
+  f.callback = testing;
+  await f.create();
+  f.mode = 'trigger';
+  f.callback = prod.replace('workflow.example', 'moved.example');
+  await f.create();
+  assert.deepEqual([...f.hooks.values()].map(h => h.target_url.split('?')[0]), [f.callback]);
+});
+
+test('an upstream helper error keeps the ODIN status and redacts its token', async () => {
+  const context = {
+    async getCredentials() { return { baseUrl: farm, apiToken: 'tok-fix' }; },
+    helpers: { async httpRequest() { return { statusCode: 403, body: '{"detail":"Denied tok-fix"}' }; } },
+  };
+  await assert.rejects(new OdinTrigger().methods.loadOptions.loadEvents.call(context),
+    { status: 403, message: 'Denied …' });
 });
