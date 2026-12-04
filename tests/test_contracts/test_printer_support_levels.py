@@ -509,7 +509,8 @@ def test_printer_list_statement_count_constant_for_2_vs_20_bambu_printers(graph)
 
     views_20, stmts_20 = count_statements()
     assert len(views_20) == 20
-    assert len(stmts_20) == len(stmts_2) == 18
+    # 19 since F40: the last-print outcome is read for the whole fleet in one statement (not per printer).
+    assert len(stmts_20) == len(stmts_2) == 19
     assert all(not v.experimental_actions_enabled for v in views_20)
 
     # Request-scoped read for gated types: a setting change shows on the next request without process cache.

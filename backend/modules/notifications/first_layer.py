@@ -8,6 +8,7 @@ from time import monotonic
 from sqlalchemy import JSON, bindparam, text
 
 from core.alert_preferences import preferences_for
+from core.base import AlertSeverity, AlertType
 from core.db import live_engine
 from modules.notifications.alert_copy import human_name
 from modules.notifications.alert_dispatch import dispatch_alert
@@ -116,7 +117,7 @@ def _claim_and_dispatch(printer_id, crossing):
         if name == "print":
             name = "The print"
         dispatch_alert(
-            "first_layer_done", "info", f"First layer done: {attempt.printer_name}",
+            AlertType.FIRST_LAYER_DONE, AlertSeverity.INFO, f"First layer done: {attempt.printer_name}",
             f"{name} has started its second layer.",
             printer_id=printer_id, job_id=attempt.scheduled_job_id,
         )

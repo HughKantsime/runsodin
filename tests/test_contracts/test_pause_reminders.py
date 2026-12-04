@@ -11,7 +11,6 @@ from tests.test_contracts.test_temperature_alerts import farm, execute, alerts, 
 
 @pytest.fixture
 def paused(farm):
-    execute(farm, "UPDATE alert_preferences SET alert_type='print_paused'")
     execute(farm, "INSERT INTO printers(id,name,api_type,is_active,gcode_state,last_seen) "
                   "VALUES(1,'Printer One','moonraker',1,'PAUSE',:at)", at=BASE)
     execute(farm, "INSERT INTO print_jobs(id,printer_id,job_name,filename,status,started_at) "
@@ -118,7 +117,7 @@ def test_each_cause_and_day_copy(paused, cause, expected):
 
 
 def test_humanize_preserves_reminder_title_and_preferences(paused):
-    execute(paused, 'UPDATE alert_preferences SET in_app=0 WHERE user_id=2')
+    execute(paused, "UPDATE alert_preferences SET in_app=0 WHERE user_id=2 AND alert_type='print_paused'")
     assert paused.run(2) == [1]
     rows = alerts(paused)
     assert len(rows) == 1 and rows[0]['user_id'] == 1
@@ -131,8 +130,8 @@ def test_humanize_preserves_reminder_title_and_preferences(paused):
 def test_quiet_hours_keep_inbox_and_defer_channels(paused, monkeypatch):
     monkeypatch.setattr(alert_dispatcher, 'should_suppress_notification', lambda **_: True)
     monkeypatch.setattr('modules.notifications.deferred_deliveries.webhook_destination_exists', lambda *_: True)
-    execute(paused, 'UPDATE alert_preferences SET browser_push=1,email=1')
-    execute(paused, 'UPDATE alert_preferences SET in_app=0 WHERE user_id=2')
+    execute(paused, "UPDATE alert_preferences SET browser_push=1,email=1 WHERE alert_type='print_paused'")
+    execute(paused, "UPDATE alert_preferences SET in_app=0 WHERE user_id=2 AND alert_type='print_paused'")
     assert paused.run(2) == [1]
     assert [row['user_id'] for row in alerts(paused)] == [1]
     assert paused.delivered[0].suppress_external is True
