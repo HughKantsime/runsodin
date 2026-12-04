@@ -95,10 +95,20 @@ def owed_production(executor, order_id):
     return {"order_id": order_id, "items": items, "reason": reason}
 
 
-def product_component_demands(item):
+def product_component_demands(item, quantity=None):
     """Live BOM demand for an unscheduled line, in pieces of each component."""
+    if quantity is None:
+        quantity = item.quantity or 0
     for component in item.product.components:
-        yield component, (item.quantity or 0) * (component.quantity_needed or 0)
+        yield component, quantity * (component.quantity_needed or 0)
+
+
+def live_piece_requirements(item, quantity=None):
+    models = {}
+    if item.product:
+        for component, pieces in product_component_demands(item, quantity):
+            models[component.model_id] = models.get(component.model_id, 0) + pieces
+    return models
 
 
 def order_piece_requirements(db, order_id):
@@ -107,18 +117,13 @@ def order_piece_requirements(db, order_id):
     from modules.orders.models import OrderItem, Product
 
     scheduled = owed_production(db, order_id)["items"]
-    if any(line["components"] for line in scheduled):
-        return {line["order_item_id"]: {c["model_id"]: c["needed"] for c in line["components"]}
-                for line in scheduled}
-
-    requirements = {}
+    requirements = {line["order_item_id"]: {c["model_id"]: c["needed"] for c in line["components"]}
+                    for line in scheduled if line["components"]}
     items = db.query(OrderItem).options(joinedload(OrderItem.product).selectinload(Product.components)).filter(
         OrderItem.order_id == order_id)
     for item in items:
-        models = requirements[item.id] = {}
-        if item.product:
-            for component, pieces in product_component_demands(item):
-                models[component.model_id] = models.get(component.model_id, 0) + pieces
+        if item.id not in requirements:
+            requirements[item.id] = live_piece_requirements(item)
     return requirements
 
 

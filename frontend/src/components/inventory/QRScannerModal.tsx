@@ -69,6 +69,7 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
     } catch (err: any) {
       setError(`Spool not found: ${code}`);
       setSpoolData(null);
+      return false;
     }
   };
 
@@ -137,8 +138,8 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
         )}
 
         {/* Camera / Scanner view */}
-        <CodeScanner active={isOpen && !scannedCode && !success} label="Enter spool code manually:" placeholder="SPL-XXXXXXXX"
-          submitLabel="Look Up" onCode={handleScannedCode} normalizeTyped={text => {
+        <CodeScanner active={isOpen} hidden={Boolean(scannedCode || success)} label="Enter spool code manually:" placeholder="SPL-XXXXXXXX"
+          onCameraError={setError} submitLabel="Look Up" onCode={handleScannedCode} normalizeTyped={text => {
             const upper = text.toUpperCase()
             return upper.startsWith('SPL-') ? upper : 'SPL-' + upper
           }} />

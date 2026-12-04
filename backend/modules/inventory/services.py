@@ -233,10 +233,10 @@ def delete_org_label_designs(db, org_id: int):
 def render_order_tag(order_id, number, fmt):
     from modules.inventory.label_layout import builtin_layout
     from modules.inventory.label_render import draw_label, render_pages
-    layout = builtin_layout("order")
+    layout = builtin_layout("order", numbered_order=bool(number))
     base = (settings.odin_public_url or "").rstrip("/")
     payload = f"{base}/orders?order={order_id}" if base else f"ODIN-ORDER-{order_id}"
     def paint(value):
         return draw_label(layout, {"order.number": value}, lambda _: payload)
-    raw, _ = render_pages(layout, [number], paint, fmt, None)
+    raw, _ = render_pages(layout, [number or str(order_id)], paint, fmt, None)
     return raw

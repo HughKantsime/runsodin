@@ -2,17 +2,19 @@ import jsQR from 'jsqr'
 import { useEffect, useId, useRef, useState } from 'react'
 
 interface Props {
-  onCode: (text: string) => void | Promise<void>
+  onCode: (text: string) => void | boolean | Promise<void | boolean>
+  onCameraError?: (message: string) => void
   label: string
   placeholder?: string
   submitLabel?: string
   active?: boolean
+  hidden?: boolean
   disabled?: boolean
   normalizeTyped?: (text: string) => string
 }
 
 export default function CodeScanner({ onCode, label, placeholder, submitLabel = 'Use code',
-  active = true, disabled = false, normalizeTyped }: Props) {
+  active = true, hidden = false, disabled = false, onCameraError, normalizeTyped }: Props) {
   const inputId = useId()
   const video = useRef<HTMLVideoElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -29,12 +31,19 @@ export default function CodeScanner({ onCode, label, placeholder, submitLabel = 
   async function submit(code: string) {
     if (!code || busy.current || paused.current) return
     busy.current = true
-    try { await handle.current(code) }
+    try { return await handle.current(code) !== false }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not read this code.'); return false }
     finally { busy.current = false }
   }
 
   useEffect(() => {
-    if (!active || manual) return
+    if (!active) {
+      setManual(false)
+      setValue('')
+      setError('')
+      return
+    }
+    if (hidden || manual) return
     let closed = false
     let stream: MediaStream | undefined
     let interval: ReturnType<typeof setInterval> | undefined
@@ -62,27 +71,31 @@ export default function CodeScanner({ onCode, label, placeholder, submitLabel = 
           lastCode = code
         }, 200)
       } catch {
-        if (!closed) { setError('Could not access camera. Use manual entry instead.'); setManual(true) }
+        if (!closed) {
+          const report = onCameraError ?? setError
+          report('Could not access camera. Use manual entry instead.')
+          setManual(true)
+        }
       }
     }
     void start()
     return () => { closed = true; clearInterval(interval); stream?.getTracks().forEach(track => track.stop()); setScanning(false) }
-  }, [active, manual])
+  }, [active, hidden, manual, onCameraError])
 
-  if (!active) return null
+  if (!active || hidden) return null
   return <div className="min-w-0 space-y-2">
     {error && <p role="status">{error}</p>}
-    {manual ? <form className="space-y-2" onSubmit={e => {
+    {manual ? <form className="space-y-2" onSubmit={async e => {
       e.preventDefault()
       const code = value.trim()
-      if (code && !busy.current && !disabled) { setValue(''); void submit(normalizeTyped ? normalizeTyped(code) : code) }
+      if (code && await submit(normalizeTyped ? normalizeTyped(code) : code)) {
+        setValue(current => current === value ? '' : current)
+      }
     }}>
       <label htmlFor={inputId} className="block text-sm">{label}</label>
       <div className="flex flex-wrap gap-2">
         <input id={inputId} className="min-w-0 flex-1 rounded-md border px-3 py-2" value={value} placeholder={placeholder}
-          onChange={e => setValue(e.target.value)} onKeyDown={e => {
-            if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.form?.requestSubmit() }
-          }} />
+          onChange={e => setValue(e.target.value)} />
         <button type="submit" disabled={disabled} className="rounded-md bg-[var(--brand-primary)] px-4 py-2">{submitLabel}</button>
       </div>
     </form> : <div className="relative">
@@ -93,7 +106,7 @@ export default function CodeScanner({ onCode, label, placeholder, submitLabel = 
       </div>
       {scanning && <span className="absolute bottom-2 left-1/2 -translate-x-1/2 bg-black/70 px-3 rounded-full">Scanning...</span>}
     </div>}
-    <button type="button" className="w-full text-sm underline" onClick={() => { setError(''); setManual(!manual) }}>
+    <button type="button" className="w-full text-sm underline" onClick={() => { setError(''); onCameraError?.(''); setManual(!manual) }}>
       {manual ? '← Use camera instead' : 'Enter code manually →'}
     </button>
   </div>

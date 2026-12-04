@@ -26,7 +26,7 @@ from core.rbac import (
     require_role,
 )
 from core.base import OrderStatus, JobStatus
-from modules.orders.owed import order_piece_requirements, plate_sizes, product_component_demands
+from modules.orders.owed import live_piece_requirements, order_piece_requirements, plate_sizes, product_component_demands
 from modules.orders.models import Product, ProductComponent, Order, OrderItem, OrderProductionItem
 from modules.orders.product_costing import estimated_order_financials
 from modules.inventory.models import Consumable, ConsumableUsage, ProductConsumable
@@ -264,7 +264,8 @@ def _packing_order(db, user, match):
     return matches[0]
 
 
-@router.get("/packing-reference", dependencies=[Depends(feature_gate("traceability"))])
+@router.get("/packing-reference", dependencies=[Depends(feature_gate("traceability")),
+                                                Depends(require_action("jobs.traceability", scope="read"))])
 def packing_reference(response: Response, order_id: int | None = Query(None, gt=0, lt=2**63),
                       order_number: str | None = Query(None, min_length=1, max_length=100),
                       current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):
@@ -290,12 +291,15 @@ def get_order(order_id: int, current_user: dict = Depends(require_role("viewer")
     packed = order_line_piece_groups(db, order_id, current_user, packed=True)
     if packed is not None:
         requirements = order_piece_requirements(db, order_id)
+        counts = dict(db.execute(text("""SELECT packed_order_item_id, count(*) FROM piece_serials
+            WHERE packed_order_id=:id GROUP BY packed_order_item_id"""), {"id": order_id}).all())
         result.packing_org_id = order.org_id or 0
     for item in result.items:
         if packed is not None:
             item.packed_serials = [s for group in packed.get(item.id, []) for s in group["serials"]]
-            item.packed_count = len(item.packed_serials)
-            item.pieces_needed = sum(requirements.get(item.id, {}).values())
+            item.packed_count = counts.get(item.id, 0)
+            models = requirements.get(item.id, {})
+            item.pieces_needed = sum(models.values()) if models else item.quantity
         if groups := by_line.get(item.id):
             item.serial_groups = [OrderLineSerialGroup(**group) for group in groups]
             item.serials = [serial for group in groups for serial in group["serials"]]
@@ -307,7 +311,7 @@ def order_tag(order_id: int, format: Literal["png", "pdf"] = "png",
               current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):
     from modules.inventory.services import render_order_tag
     order = _packing_order(db, current_user, Order.id == order_id)
-    raw = render_order_tag(order.id, order.order_number or str(order.id), format)
+    raw = render_order_tag(order.id, order.order_number, format)
     return Response(raw, media_type="image/png" if format == "png" else "application/pdf",
                     headers={"Cache-Control": "private, no-store", "Content-Disposition": f'inline; filename="order-tag.{format}"'})
 
@@ -403,10 +407,6 @@ def update_order_item(order_id: int, item_id: int, data: OrderItemUpdate, curren
     guard_structure(db,order_id)
     if "quantity" in data.model_fields_set:
         _fulfillment().assert_order_structure_edit_allowed(db,order_id)
-        packed = db.execute(text("SELECT count(*) FROM piece_serials WHERE packed_order_id=:oid AND packed_order_item_id=:iid"),
-                            {"oid": order_id, "iid": item_id}).scalar_one()
-        if packed > (data.quantity or 0):
-            raise HTTPException(409, "Unpack pieces before reducing the order quantity.")
 
     item = db.query(OrderItem).filter(
         OrderItem.id == item_id,
@@ -414,6 +414,17 @@ def update_order_item(order_id: int, item_id: int, data: OrderItemUpdate, curren
     ).first()
     if not item:
         raise HTTPException(status_code=404, detail="Order item not found")
+
+    if data.quantity is not None and data.quantity < (item.quantity or 0):
+        packed = db.execute(text("""SELECT model_id, count(*) FROM piece_serials
+            WHERE packed_order_id=:oid AND packed_order_item_id=:iid GROUP BY model_id"""),
+            {"oid": order_id, "iid": item_id}).all()
+        # The structure guard above excludes orders with saved production history.
+        models = live_piece_requirements(item, data.quantity)
+        exceeds = (any(count > models.get(model, 0) for model, count in packed) if models
+                   else sum(count for _, count in packed) > data.quantity)
+        if exceeds or data.quantity < 0:
+            raise HTTPException(409, "Unpack pieces before reducing the order quantity.")
 
     for key, value in data.model_dump(exclude_unset=True).items():
         setattr(item, key, value)

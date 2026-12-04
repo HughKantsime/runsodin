@@ -10,20 +10,20 @@ from modules.jobs.serial_records import find_piece, piece_record, readable_order
 
 
 def lock_destination(db, user, piece, order_id):
-    order = readable_order(db, user, order_id)
-    if not order or order["org_id"] != piece["org_id"]:
+    order = readable_order(db, user, order_id, piece["org_id"])
+    if not order:
         raise HTTPException(404, "Order not found.")
     require_org_write(user, order["org_id"], "order")
     # Same parent row as shipping. The write also takes SQLite's writer lock.
     db.execute(text("UPDATE orders SET status=status WHERE id=:id"), {"id": order_id})
-    order = readable_order(db, user, order_id)
-    if not order or order["org_id"] != piece["org_id"]:
+    order = readable_order(db, user, order_id, piece["org_id"])
+    if not order:
         raise HTTPException(404, "Order not found.")
     return order
 
 
 def already_packed(db, user, piece):
-    order = readable_order(db, user, piece["packed_order_id"])
+    order = readable_order(db, user, piece["packed_order_id"], piece["org_id"])
     if order:
         return HTTPException(409, f"This piece is already packed for order {order['order_number']}.")
     return HTTPException(409, "This piece is already packed.")
@@ -60,10 +60,13 @@ def pack_piece(db, user, serial, org_id, order_id):
         GROUP BY i.id,i.quantity ORDER BY i.id""",
         order=order_id, product=piece["product_id"], source=source or 0, model=model)
     for line in candidates:
-        needed = requirements.get(line["id"], {}).get(model, 0)
-        if line["model_count"] < needed:
+        models = requirements[line["id"]]
+        if models:
+            if line["model_count"] < models.get(model, 0):
+                break
+        elif source is not None and line["packed_count"] < (line["quantity"] or 0):
             break
-        if source is not None and needed:
+        if source is not None and (not models or model in models):
             raise HTTPException(409, "This order line has no room for another piece.")
     else:
         raise HTTPException(409, "This order has no open line for this piece.")
@@ -74,7 +77,7 @@ def pack_piece(db, user, serial, org_id, order_id):
     result = piece_record(db, user, saved, job, details=True)
     result["packed"].update(order_item_id=line["id"], packed_at=saved["packed_at"])
     result.update(packed_count=line["packed_count"] + 1, quantity=line["quantity"],
-                  pieces_needed=sum(requirements[line["id"]].values()))
+                  pieces_needed=sum(models.values()) if models else line["quantity"])
     db.commit()
     return result
 

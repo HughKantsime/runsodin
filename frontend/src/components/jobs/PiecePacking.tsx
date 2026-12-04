@@ -1,12 +1,14 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { serialSequences, type PieceRecord } from '../../api/serialSequences'
+import { decodeLabelPart } from '../../utils/scanCodes'
 import CodeScanner from '../ui/CodeScanner'
 
 async function readOrder(text: string) {
   const tag = /^ODIN-ORDER-(\d+)$/i.exec(text)
   let id = tag?.[1]
   if (!id && /^(?:https?:\/\/|\/)/i.test(text)) {
+    decodeLabelPart(text)
     const url = new URL(text, window.location.origin)
     id = url.searchParams.get('order') ?? undefined
     if (!/\/orders\/?$/.test(url.pathname) || !id || !/^\d+$/.test(id)) throw new Error('Scan an order tag or enter an order number.')
@@ -51,7 +53,7 @@ export default function PiecePacking({ record, org, canPack, onChange }: {
         <CodeScanner label="Order tag or order number" submitLabel="Find order" disabled={busy} onCode={async text => {
           setError(''); setBusy(true)
           try { const order = await readOrder(text); setDestination({ id: order.id, number: order.order_number || String(order.id) }) }
-          catch (e) { setError(e instanceof Error ? e.message : 'Could not find the order.') }
+          catch (e) { setError(e instanceof Error ? e.message : 'Could not find the order.'); return false }
           finally { setBusy(false) }
         }} />}
       <button type="button" className="underline" disabled={busy} onClick={() => { setScanning(false); setDestination(null); setError('') }}>Cancel</button>

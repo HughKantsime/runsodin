@@ -156,6 +156,7 @@ def canonical_triggers(*, _contract=None):
             triggers[key]=(definition,'odin_print_filament_evidence_immutable','public','O')
         packing=importlib.import_module('core.schema.migrations.084_serial_packing')
         for key,definition in packing.pg_triggers().items():
+            if key in triggers:raise BackupValidationError('Canonical trigger registry collision')
             triggers[key]=(definition,key[1],'public','O')
         intervals=importlib.import_module('core.schema.migrations.068_maintenance_intervals')
         history=importlib.import_module('core.schema.migrations.070_printer_delete_history')

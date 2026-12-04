@@ -7,7 +7,8 @@ import ShowFulfillment from './ShowFulfillment'
 import { useLicense } from '../../LicenseContext'
 import PieceSerials from '../jobs/PieceSerials'
 import {getCurrentUser} from '../../permissions'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import type { Order } from '../../types/order'
 import { Plus, Truck } from 'lucide-react'
 import { Modal } from '../ui'
 import { ORDER_PLATFORMS, orderPlatformLabel, orderStatusLabel } from '../../utils/orderLabels'
@@ -214,15 +215,18 @@ export function ProductionConfirmation({ item, onConfirm }: { item: any; onConfi
 }
 
 
-export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, onCancel, onDownloadInvoice, onConfirmProduction, onShowUpdated, onJobsUpdated, STATUS_CLASSES, canDo }: { isOpen: boolean; order: any; onClose: () => void; onSchedule: (id: number) => void; onShip: (order: any) => void; onCancel: (order: any) => void; onDownloadInvoice: (order: any) => void; onConfirmProduction: (itemId: number, quantity: number) => Promise<void>; onShowUpdated?: (id:number)=>void; onJobsUpdated?: () => void; STATUS_CLASSES: Record<string, string>; canDo: (action: string) => boolean }) {
+export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, onCancel, onDownloadInvoice, onConfirmProduction, onShowUpdated, onJobsUpdated, STATUS_CLASSES, canDo }: { isOpen: boolean; order: any; onClose: () => void; onSchedule: (id: number) => void; onShip: (order: any) => void; onCancel: (order: any) => void; onDownloadInvoice: (order: any) => void; onConfirmProduction: (itemId: number, quantity: number) => Promise<void>; onShowUpdated?: (id:number, fresh?: Order)=>void; onJobsUpdated?: () => void; STATUS_CLASSES: Record<string, string>; canDo: (action: string) => boolean }) {
   const money = useMoney()
   const { hasFeature } = useLicense()
   const [packingOrder, setPackingOrder] = useState<number | null>(null)
+  useEffect(() => {
+    if (!isOpen || !order) setPackingOrder(null)
+  }, [isOpen, order])
   if (!isOpen || !order) return null
   const trace = hasFeature('traceability')
   const mayPack = trace && canDo('jobs.traceability') && canDo('orders.ship')
   if (mayPack && packingOrder === order.id) return <PackByScan key={order.id} order={order}
-    onClose={() => setPackingOrder(null)} onUpdated={() => onShowUpdated?.(order.id)} />
+    onClose={() => setPackingOrder(null)} onUpdated={fresh => onShowUpdated?.(order.id, fresh)} />
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={`Order ${order.order_number || `#${order.id}`}`} size="xl" mobileSheet={false}>

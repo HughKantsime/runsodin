@@ -323,3 +323,12 @@ def test_trigger_qualification_uses_catalog_function_identity():
     for source in ('charge()', 'public.charge()'):
         assert canonical_trigger_definition(ddl + source, 'charge', 'public') == ddl + 'charge()'
     assert canonical_trigger_definition(ddl + 'other.charge()', 'charge', 'other') == ddl + 'other.charge()'
+
+
+def test_packing_trigger_registry_rejects_existing_key(monkeypatch):
+    from importlib import import_module
+    packing = import_module("core.schema.migrations.084_serial_packing")
+    evidence = import_module("core.schema.migrations.061_print_filament_evidence")
+    monkeypatch.setattr(packing, "pg_triggers", evidence.pg_triggers)
+    with pytest.raises(BackupValidationError, match="Canonical trigger registry collision"):
+        canonical_triggers()

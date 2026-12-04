@@ -70,11 +70,11 @@ def find_piece(db, user, serial, org_id=None):
     return visible[0]
 
 
-def readable_order(db, user, order_id):
+def readable_order(db, user, order_id, piece_org):
     if order_id is None or not can_read(user, "read"):
         return None
     order = one(db, "SELECT id, org_id, order_number, status FROM orders WHERE id=:id", id=order_id)
-    if order and check_org_access(user, order["org_id"]):
+    if order and order["org_id"] == piece_org and check_org_access(user, piece_org):
         order["order_number"] = order["order_number"] or str(order["id"])
         return order
     return None
@@ -91,7 +91,8 @@ def visible_piece_references(db, user, piece, job):
             result.update(product_id=product["id"], product_name=product["name"], product_sku=product["sku"])
         order = one(db, """SELECT o.id,o.org_id,o.order_number FROM orders o JOIN order_items i ON i.order_id=o.id
             WHERE i.id=:id AND i.product_id=:product""", id=piece["order_item_id"], product=piece["product_id"])
-        if order and job["order_item_id"] == piece["order_item_id"] and check_org_access(user, order["org_id"]):
+        if (order and order["org_id"] == piece["org_id"] and job["order_item_id"] == piece["order_item_id"]
+                and check_org_access(user, order["org_id"])):
             result.update(order_id=order["id"], order_number=order["order_number"], order_item_id=piece["order_item_id"])
     return result
 
@@ -117,7 +118,7 @@ def piece_record(db, user, piece, job, *, details):
     if not details:
         return result | {k: v for k, v in refs.items() if k.endswith("_id")}
     if piece["packed_order_id"] is not None:
-        order = readable_order(db, user, piece["packed_order_id"])
+        order = readable_order(db, user, piece["packed_order_id"], piece["org_id"])
         result["packed"] = ({"order_id": order["id"], "order_number": order["order_number"]}
                             if order else {"packed": True})
     count = one(db, """SELECT count(*) AS n FROM piece_serials WHERE job_id=:id AND attempt=:attempt

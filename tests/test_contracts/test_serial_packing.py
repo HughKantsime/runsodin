@@ -306,3 +306,124 @@ def test_two_packers_one_place(native_engine, monkeypatch):
         assert sorted(pool.map(attempt, ["01","02"])) == [200,409]
     with native_engine.connect() as db:
         assert db.exec_driver_sql("SELECT count(*) FROM piece_serials WHERE packed_order_id=12").scalar_one() == 1
+
+
+def test_mixed_scheduled_and_hand_confirmed_lines(packing):
+    client, engine, *_ = packing
+    with engine.begin() as db:
+        db.exec_driver_sql("""INSERT INTO order_production_items
+            (order_item_id,order_id,product_id,ordered_quantity,mode,confirmed_quantity)
+            VALUES(23,22,11,1,'printed',0),(24,22,11,2,'historical',2)""")
+        db.exec_driver_sql("INSERT INTO order_production_components(order_item_id,model_id,pieces_per_unit) VALUES(23,14,1)")
+        db.exec_driver_sql("UPDATE piece_serials SET order_item_id=NULL,product_id=NULL")
+    for serial, line, needed in [("W-01", 23, 1), ("W-02", 24, 2)]:
+        response = pack(client, serial, 22)
+        assert response.status_code == 200, response.text
+        assert (response.json()["packed"]["order_item_id"], response.json()["pieces_needed"]) == (line, needed)
+
+
+def test_componentless_line_accepts_only_its_own_pieces(packing):
+    client, engine, *_ = packing
+    with engine.begin() as db:
+        db.exec_driver_sql("DELETE FROM product_components WHERE product_id=11")
+        db.exec_driver_sql("UPDATE piece_serials SET order_item_id=NULL, product_id=NULL WHERE serial='W-02'")
+    assert pack(client, "W-02").status_code == 409
+    response = pack(client)
+    assert response.status_code == 200, response.text
+    assert response.json()["pieces_needed"] == 1
+    item, = client.get("/api/orders/12").json()["items"]
+    assert (item["packed_count"], item["pieces_needed"]) == (1, 1)
+    with engine.begin() as db:
+        db.exec_driver_sql("UPDATE piece_serials SET order_item_id=13,product_id=11 WHERE serial='W-02'")
+    assert pack(client, "W-02").status_code == 409
+
+
+@pytest.mark.parametrize("packed,quantity,status", [(6, 5, 200), (6, 3, 200), (6, 2, 409), (3, 2, 200)])
+def test_edit_uses_proposed_model_capacity(packing, packed, quantity, status):
+    client, engine, *_ = packing
+    with engine.begin() as db:
+        db.exec_driver_sql("UPDATE order_items SET quantity=3 WHERE id=23")
+        db.exec_driver_sql("UPDATE product_components SET quantity_needed=2")
+        for index in range(packed):
+            db.execute(text("""INSERT INTO piece_serials
+                (serial,org_id,sequence_id,job_id,attempt,piece_index,model_id,packed_order_id,packed_order_item_id)
+                SELECT :serial,org_id,sequence_id,job_id,attempt,:idx,model_id,22,23
+                FROM piece_serials WHERE serial='W-01'"""), {"serial": f"stock-{index}", "idx": 3 + index})
+    response = client.patch("/api/orders/22/items/23", json={"quantity": quantity})
+    assert response.status_code == status, response.text
+    expected = quantity if status == 200 else 3
+    item = next(i for i in client.get("/api/orders/22").json()["items"] if i["id"] == 23)
+    assert (item["quantity"], item["pieces_needed"]) == (expected, expected * 2)
+
+
+def test_packed_count_includes_unreadable_job(packing):
+    client, engine, user, _ = packing
+    with engine.begin() as db:
+        db.exec_driver_sql("UPDATE piece_serials SET packed_order_id=12,packed_order_item_id=13")
+        db.exec_driver_sql("UPDATE jobs SET charged_to_org_id=1,print_file_id=NULL WHERE id=2")
+        db.exec_driver_sql("UPDATE piece_serials SET job_id=2 WHERE serial='W-02'")
+        db.exec_driver_sql("INSERT INTO controlled_audiences(id,name) VALUES(80,'Restricted')")
+        db.exec_driver_sql("""INSERT INTO controlled_jobs(job_id,label,audience_id,printer_tag,retention_days,reason,marked_at)
+            VALUES(2,'Restricted',80,'Lab',7,'Fixture',CURRENT_TIMESTAMP)""")
+        db.execute(text("INSERT INTO system_config(key,value) VALUES('rbac_permissions',:config)"),
+                   {"config": json.dumps({"action_access": {"jobs.traceability": ["viewer"]}})})
+    user.update(role="viewer", group_id=1)
+    item, = client.get("/api/orders/12").json()["items"]
+    assert (item["packed_serials"], item["packed_count"]) == (["W-01"], 2)
+
+
+def test_cross_org_order_references_hidden_from_platform_reader(packing):
+    client, engine, *_ = packing
+    with engine.begin() as db:
+        db.exec_driver_sql("UPDATE orders SET org_id=2 WHERE id=12")
+        db.exec_driver_sql("UPDATE piece_serials SET packed_order_id=32 WHERE serial='W-01'")
+    lookup = client.get("/api/serials/W-01?details=true").json()
+    assert lookup["packed"] == {"packed": True}
+    assert "order_id" not in lookup and "order_number" not in lookup
+    assert pack(client, order=22).json()["detail"] == "This piece is already packed."
+
+
+def test_unnumbered_order_tag_caption(packing, monkeypatch):
+    from modules.inventory import label_render
+    client, engine, *_ = packing
+    with engine.begin() as db:
+        db.exec_driver_sql("UPDATE orders SET order_number=NULL WHERE id=12")
+    draw = label_render.draw_label
+    captions = []
+    def capture(layout, values, payload):
+        for box in layout.elements:
+            if box.type == "text":
+                captions.append(label_render.TOKEN.sub(lambda m: values[m[1]], box.template))
+        return draw(layout, values, payload)
+    monkeypatch.setattr(label_render, "draw_label", capture)
+    assert client.get("/api/orders/12/tag").status_code == 200
+    assert captions == ["ODIN-ORDER-12"]
+
+
+def test_packing_reference_requires_traceability_action_and_order_read(packing):
+    client, _, user, _ = packing
+    path = "/api/orders/packing-reference"
+    user.update(role="viewer", group_id=1)
+    assert client.get(path, params={"order_id": 12}).status_code == 403
+    user.update(role="operator", _auth_kind="user_api_token", _token_scopes=["read:jobs"])
+    assert client.get(path, params={"order_id": 12}).status_code == 403
+    user.update(_token_scopes=["read"])
+    assert client.get(path, params={"order_id": 32}).status_code == 404
+    assert client.get(path, params={"order_id": 12}).json() == {"id": 12, "order_number": "Original"}
+
+
+@pytest.mark.parametrize("has_models", [True, False])
+def test_reduction_checks_each_model_or_componentless_total(packing, has_models):
+    client, engine, *_ = packing
+    with engine.begin() as db:
+        db.exec_driver_sql("UPDATE order_items SET quantity=3 WHERE id=23")
+        db.exec_driver_sql("UPDATE piece_serials SET packed_order_id=22,packed_order_item_id=23")
+        db.exec_driver_sql("INSERT INTO models(id,name,org_id) VALUES(15,'Base',1)")
+        if has_models:
+            db.exec_driver_sql("INSERT INTO product_components(product_id,model_id,quantity_needed) VALUES(11,15,1)")
+        else:
+            db.exec_driver_sql("DELETE FROM product_components")
+            db.exec_driver_sql("UPDATE piece_serials SET model_id=15 WHERE serial='W-02'")
+    path = "/api/orders/22/items/23"
+    assert client.patch(path, json={"quantity": 1}).status_code == 409
+    assert client.patch(path, json={"quantity": 2}).status_code == 200

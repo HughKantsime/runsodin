@@ -1,30 +1,39 @@
 import { useState } from 'react'
 import { serialSequences } from '../../api/serialSequences'
 import type { Order } from '../../types/order'
+import { orders } from '../../api/orders'
+import { decodeLabelPart } from '../../utils/scanCodes'
 import Modal from '../ui/Modal'
 import CodeScanner from '../ui/CodeScanner'
 
 function pieceCode(text: string) {
   const page = text.match(/^(?:https?:\/\/[^/?#]+)?(?:\/[^?#]*)?\/serials\/([^/?#]+)(?:[?#].*)?$/i)
-  return page ? decodeURIComponent(page[1]) : text
+  return page ? decodeLabelPart(page[1]) : text
+}
+
+function packingLines(items: Order['items']) {
+  return items.map(item => ({
+    id: item.id, label: item.product_name || 'Product #' + item.product_id, piecesNeeded: item.pieces_needed,
+    count: item.packed_count ?? 0, serials: item.packed_serials ?? [],
+  }))
 }
 
 export default function PackByScan({ order, onClose, onUpdated }: {
   order: Pick<Order, 'id' | 'order_number' | 'packing_org_id' | 'items'>
   onClose: () => void
-  onUpdated?: () => void | Promise<void>
+  onUpdated?: (fresh?: Order) => void | Promise<void>
 }) {
-  const [lines, setLines] = useState(() => order.items.map(item => ({
-    id: item.id, label: item.product_name || 'Product #' + item.product_id, piecesNeeded: item.pieces_needed,
-    count: item.packed_count ?? 0, serials: item.packed_serials ?? [],
-  })))
+  const [lines, setLines] = useState(() => packingLines(order.items))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const org = order.packing_org_id
 
-  async function refreshOrder() {
-    try { await onUpdated?.() }
-    catch { setError('The packing change was saved. Reopen the order to refresh its totals.') }
+  async function refreshOrder(afterUndo = false) {
+    try {
+      const fresh = afterUndo ? await orders.get(order.id) : undefined
+      if (fresh) setLines(packingLines(fresh.items))
+      await onUpdated?.(fresh)
+    } catch { setError('The packing change was saved. Reopen the order to refresh its totals.') }
   }
 
   async function pack(code: string) {
@@ -35,17 +44,15 @@ export default function PackByScan({ order, onClose, onUpdated }: {
         ? { ...line, count: result.packed_count, piecesNeeded: result.pieces_needed,
           serials: [...line.serials.filter(s => s !== result.serial), result.serial] } : line))
       await refreshOrder()
-    } catch (e) { setError(e instanceof Error ? e.message : 'Could not pack this piece.') }
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not pack this piece.'); return false }
     finally { setBusy(false) }
   }
 
-  async function undo(serial: string, id: number) {
+  async function undo(serial: string) {
     setBusy(true); setError('')
     try {
       await serialSequences.unpack(serial, org, order.id)
-      setLines(previous => previous.map(line => line.id === id
-        ? { ...line, count: line.count - 1, serials: line.serials.filter(s => s !== serial) } : line))
-      await refreshOrder()
+      await refreshOrder(true)
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not unpack this piece.') }
     finally { setBusy(false) }
   }
@@ -56,7 +63,7 @@ export default function PackByScan({ order, onClose, onUpdated }: {
       <div aria-live="polite">{lines.map(line => <section key={line.id} className="my-2">
         <h3 className="font-medium">{line.label}</h3><p>Packed {line.count} of {line.piecesNeeded} pieces</p>
         <ul>{line.serials.map(serial => <li key={serial}>{serial}{' '}
-          <button type="button" className="underline" disabled={busy} onClick={() => undo(serial, line.id)}>Undo</button>
+          <button type="button" className="underline" disabled={busy} onClick={() => undo(serial)}>Undo</button>
         </li>)}</ul>
       </section>)}</div>
       <button type="button" className="underline" onClick={onClose}>Done</button>
