@@ -35,7 +35,8 @@ def validate(connection):
         raise MigrationError("Label designs table is missing or unsupported")
     expected = _table()
     columns = {c["name"]: c for c in schema.get_columns(TABLE)}
-    if set(columns) != set(expected.columns.keys()):
+    # Migration 083 adds `subject` and validates it there; this table's own columns must be intact.
+    if set(columns) - {"subject"} != set(expected.columns.keys()):
         raise MigrationError("Label design columns differ")
     for col in expected.columns:
         found = columns[col.name]
