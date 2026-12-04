@@ -211,6 +211,7 @@ POLICY_INVENTORY = (
     _entry("orders.operations", "jobs/readiness", "job/model/file", "read readiness", "interactive tenant operator; exact charged tenant and explicit Education submission exclusion; generic file/model admission remains caller policy", ("operations preparation UI",), "test_operations_preparation.py", "batch2_required"),
     _entry("archives.routes.archives_crud", "archive read/edit/reprint", "job/model/file/archive", "read/mutate", "archive audience and scoped material evidence; members may reprint visible unscoped archives but cannot edit or delete them", (), "test_unscoped_stock_orders_archives.py", "batch2_required"),
     _entry("orders.routes.orders_crud", "order routes", "job/model/order", "read/mutate", "central Education resource-policy audience; organization members can reference but cannot edit or delete unscoped orders", (), "test_unscoped_stock_orders_archives.py", "batch2_required"),
+    _entry("orders.routes.orders_owed", "get_owed/queue_owed", "job/model/order", "read/create", "order and model audience checks; replacement jobs use the schedule route's prospective resource policy", (), "test_order_owed.py", "batch2_required"),
     _entry("orders.routes.products", "product routes", "job/model/product", "read/mutate", "central Education resource-policy audience; organization members can reference but cannot edit or delete unscoped products", (), "test_unscoped_stock_orders_archives.py", "batch2_required"),
     _entry("orders.owed", "component_counts/queue_plan", "job/model/order-item", "read counts", "order access, immutable production bindings and model audience", (), "test_order_owed.py", "guarded"),
     _entry("orders.production", "immutable order production reconciliation", "job/model/order-item", "mutate", "caller Education lifecycle guard plus immutable generic-production bindings", (), "test_order_fulfillment_behavior.py", "batch2_required"),
@@ -268,6 +269,7 @@ _SENSITIVE_SQL = re.compile(
     re.IGNORECASE,
 )
 _EXPLICIT_SURFACE_PATHS = (
+    "modules/orders/routes/orders_owed.py",  # Delegates replacement job creation to the schedule helper.
     "modules/models_library/routes/slicer.py",  # Delegates queue and Education writes.
     "modules/inventory/routes/label_designs.py",
     "modules/printers/routes_print_objects.py",

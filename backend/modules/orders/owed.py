@@ -87,6 +87,12 @@ def plate_sizes(pieces, capacity):
         yield min(capacity, pieces - printed)
 
 
+def closed_order_reason(status):
+    if status in ("shipped", "cancelled", "fulfilled"):
+        return f"This order is {status.value}."
+    return None
+
+
 def queue_plan(db, order, actor):
     """Apply caller visibility before exposing model details or planning writes."""
     from core.controlled_parts import allowed
@@ -97,11 +103,10 @@ def queue_plan(db, order, actor):
     from modules.orders.models import Product
 
     result = owed_production(db, order.id)
-    reason = result["reason"]
-    if order.status in ("shipped", "cancelled", "fulfilled"):
-        reason = f"This order is {order.status.value}."
-    elif not check_org_write(actor, order.org_id):
+    reason = closed_order_reason(order.status)
+    if not reason and not check_org_write(actor, order.org_id):
         reason = unscoped_write_detail("order")
+    reason = reason or result["reason"]
     products = {item.id: item.product_id for item in order.items}
     planned = []
     for line in result["items"]:

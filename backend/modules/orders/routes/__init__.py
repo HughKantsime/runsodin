@@ -11,6 +11,7 @@ from .batches import router as batches_router
 from .replenishment import router as replenishment_router
 from .operations import router as operations_router
 from .orders_crud import router as orders_crud_router
+from .orders_owed import router as orders_owed_router
 from .show_orders import router as show_orders_router
 from .consumables import router as consumables_router
 from .materials import router as materials_router
@@ -28,5 +29,6 @@ router.include_router(products_router, dependencies=[Depends(feature_gate("produ
 router.include_router(finance_settings_router)
 router.include_router(show_orders_router, dependencies=[Depends(feature_gate("orders", keep_existing_records=True))])
 router.include_router(orders_crud_router, dependencies=[Depends(feature_gate("orders", keep_existing_records=True))])
+router.include_router(orders_owed_router, dependencies=[Depends(feature_gate("orders", keep_existing_records=True))])
 router.include_router(materials_router, dependencies=[Depends(feature_gate("products", keep_existing_records=True))])
 router.include_router(consumables_router, dependencies=[Depends(feature_gate("products", keep_existing_records=True))])

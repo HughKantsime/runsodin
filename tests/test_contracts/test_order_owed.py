@@ -12,6 +12,7 @@ from core.registry import registry
 from modules.jobs.routes import jobs_lifecycle
 from modules.orders.owed import JOB_PIECE_STATUS
 from modules.orders.production import Execution, OrderFulfillmentService
+from modules.orders.routes import orders_owed
 from modules.organizations.services import EducationPolicyService
 from tests.test_contracts.test_education_review_workflow import review_db as sqlite_db, review_session
 from tests.test_contracts.test_post027_migration_033_postgres import pg_engine
@@ -31,6 +32,7 @@ def review_db(request):
 @pytest.fixture
 def order(production_order, review_db, monkeypatch):
     client, actor, order_id = production_order
+    client.app.include_router(orders_owed.router)
     client.app.include_router(jobs_lifecycle.router)
     monkeypatch.setitem(registry._providers, "EducationPolicyProvider", EducationPolicyService())
     review_db.execute(text("UPDATE product_components SET quantity_needed=1 WHERE product_id=101"))
@@ -77,6 +79,19 @@ def schedule(order, db):
     result = post(client, f"/orders/{order_id}/schedule")
     assert [job["quantity_on_bed"] for job in result["details"]] == [4, 4, 2]
     return [job["id"] for job in snapshot(db, order_id)["jobs"]]
+
+
+def test_orders_router_registers_the_dedicated_owed_routes_once():
+    from modules.orders.routes import router
+
+    expected = {
+        "/orders/{order_id}/owed": {"GET"},
+        "/orders/{order_id}/queue-owed": {"POST"},
+    }
+    routes = [route for route in router.routes if route.path in expected]
+    assert len(routes) == len(expected)
+    assert {route.path: route.methods for route in routes} == expected
+    assert all(route.endpoint.__module__ == "modules.orders.routes.orders_owed" for route in routes)
 
 
 def test_failed_plate_and_replacement_fulfill_exactly_once(order, review_db):
@@ -163,6 +178,21 @@ def test_closed_order_refuses(order, review_db, state):
     review_db.commit()
     assert state in refused(client, order_id)
     response = client.post(f"/orders/{order_id}/schedule")
+    assert response.status_code == 409
+    assert response.json()["detail"] == f"This order is {state}."
+
+
+@pytest.mark.parametrize("state", ["shipped", "cancelled", "fulfilled"])
+def test_closed_order_status_precedes_stale_plan(order, review_db, state):
+    client, _, order_id = order
+    first, *_ = schedule(order, review_db)
+    post(client, f"/jobs/{first}/fail")
+    body = shown_plan(owed(client, order_id))
+    queue_shown(client, order_id)
+    review_db.execute(text("UPDATE orders SET status=:state WHERE id=:id"), {"state": state, "id": order_id})
+    review_db.commit()
+
+    response = client.post(f"/orders/{order_id}/queue-owed", json=body)
     assert response.status_code == 409
     assert response.json()["detail"] == f"This order is {state}."
 
