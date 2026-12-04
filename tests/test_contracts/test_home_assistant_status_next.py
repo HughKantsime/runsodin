@@ -38,8 +38,10 @@ def _print(db, printer, status, started, ended, job=None):
 
 
 def _error(db, printer, seconds_ago, message='m'):
-    db.execute(text("UPDATE printers SET hms_errors='[]', last_error_code='PRINT_FAILED', last_error_message=:m, "
-                    "last_error_at=:at WHERE id=:id"), {'m': message, 'at': _at(seconds_ago), 'id': printer})
+    # Isolate resolution by print history from adapters that can also resolve via a live fault list.
+    db.execute(text("UPDATE printers SET api_type='moonraker', hms_errors='[]', last_error_code='PRINT_FAILED', "
+                    "last_error_message=:m, last_error_at=:at WHERE id=:id"),
+               {'m': message, 'at': _at(seconds_ago), 'id': printer})
 
 
 def _spool(db, spool_id, remaining, initial=1000.0):

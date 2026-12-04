@@ -262,6 +262,85 @@ def test_error_resolves_once_a_later_print_starts(ha_client, review_db):
     assert printer['status'] == 'error' and printer['last_error']['unresolved'] is True
 
 
+@pytest.mark.parametrize('api_type,state,minutes,entries,status,unresolved', [
+    ('bambu', 'IDLE', 11, [], 'idle', False),
+    ('bambu', 'IDLE', 9, [], 'error', True),
+    ('bambu', 'IDLE', 10, [], 'idle', False),
+    ('bambu', 'FINISH', 11, [{'severity': 'info'}], 'idle', False),
+    ('bambu', 'IDLE', 11, [{'severity': 'warning'}], 'error', True),
+    ('bambu', 'FAILED', 11, [], 'error', True),
+    ('bambu', 'PAUSE', 11, [], 'paused', True),
+    ('bambu', 'RUNNING', 11, [], 'printing', True),
+    ('bambu', 'PREPARE', 11, [], 'error', True),
+    ('moonraker', 'IDLE', 11, [], 'error', True),
+    ('elegoo_cc2', 'IDLE', 11, [], 'error', True),
+])
+def test_idle_live_fault_clear(ha_client, review_db, api_type, state, minutes, entries, status, unresolved):
+    client, issue = ha_client
+    # At the 9-minute case the wall clock is past 10 minutes, but the heartbeat is not.
+    seen = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=65)
+    at = seen - timedelta(minutes=minutes)
+    review_db.execute(text("UPDATE printers SET api_type=:kind, gcode_state=:state, hms_errors=:entries, "
+                           "last_seen=:seen, last_error_at=:at, last_error_code='PRINT_FAILED', "
+                           "last_error_message='Nozzle clog' WHERE id=10"),
+                      dict(kind=api_type, state=state, entries=json.dumps(entries), seen=seen, at=at))
+    review_db.commit()
+    body = client.get(URL, headers=issue(['read'])).json()
+    printer = next(p for p in body['printers'] if p['id'] == 10)
+    assert printer['status'] == status
+    assert printer['last_error'] == {'code': 'PRINT_FAILED', 'message': 'Nozzle clog',
+                                     'at': at.isoformat() + 'Z', 'unresolved': unresolved}
+    assert body['fleet']['error'] == int(status == 'error')
+    if status == 'paused':
+        assert printer['bench']['pause_cause'] == 'error'
+        assert printer['bench']['reason'] == 'Nozzle clog'
+
+
+def test_idle_error_waits_for_an_online_heartbeat(ha_client, review_db):
+    client, issue = ha_client
+    headers = issue(['read'])
+    review_db.execute(text("UPDATE printers SET api_type='bambu', gcode_state='IDLE', hms_errors='[]', "
+                           "last_error_code='PRINT_FAILED', last_error_at=:at, last_seen=:seen WHERE id=10"),
+                      {'at': _stamp(900), 'seen': _stamp(180)})
+    review_db.commit()
+
+    def current():
+        body = client.get(URL, headers=headers).json()
+        return next(p for p in body['printers'] if p['id'] == 10)
+
+    offline = current()
+    assert offline['status'] == 'offline' and offline['last_error']['unresolved'] is True
+    review_db.execute(text("UPDATE printers SET last_seen=:seen WHERE id=10"), {'seen': _stamp(1)})
+    review_db.commit()
+    online = current()
+    assert online['status'] == 'idle'
+    assert online['last_error'] == {**offline['last_error'], 'unresolved': False}
+
+
+@pytest.mark.parametrize('api_type', ['bambu', 'moonraker', 'prusalink', 'octoprint', 'elegoo',
+                                      'elegoo_cc2', 'anycubic_lan', 'ultimaker', None])
+@pytest.mark.parametrize('later_start', [True, False], ids=['start', 'completion'])
+def test_later_print_resolves_error_during_live_clear_wait(api_type, later_start):
+    from modules.printers.routes_integrations import unresolved_error
+    at = datetime(2026, 11, 8, 10)
+    later = at + timedelta(minutes=1)
+    assert not unresolved_error(at, later if later_start else None, None if later_start else later,
+                                gcode_state='IDLE', api_type=api_type, online=True, hms_count=0, last_seen=later)
+
+
+@pytest.mark.parametrize('start,completed,expected', [
+    (None, None, True), (-1, None, True), (1, None, False), (None, -1, True), (None, 1, False), (-1, 1, False),
+])
+def test_recorded_error_rule_without_live_arguments_is_the_print_history_rule(start, completed, expected):
+    """Callers that pass no live-fault arguments (the pause reminder) keep the rule from before B204."""
+    from modules.printers.routes_integrations import unresolved_error
+    at = datetime(2026, 11, 8, 10)
+    when = lambda minutes: None if minutes is None else at + timedelta(minutes=minutes)
+    assert unresolved_error(at, when(start), when(completed)) is expected
+    assert unresolved_error(at, when(start), when(completed), gcode_state='IDLE') is expected
+    assert unresolved_error(None, when(start), when(completed)) is False
+
+
 def test_query_count_does_not_grow_with_the_fleet(ha_client, review_db):
     from sqlalchemy import event
     from sqlalchemy.orm import Session

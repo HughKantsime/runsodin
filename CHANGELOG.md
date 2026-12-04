@@ -48,6 +48,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- A Bambu printer that is idle and reports no fault no longer keeps showing an old error.
 - A job you start by hand on a monitored printer is no longer listed twice when the printer reports the same print.
 - Klipper (Moonraker) printers added with the Moonraker port (for example :7125) now get their camera picked up. ODIN looks for the camera on the printer’s web interface address instead of the Moonraker port.
 - A camera address ODIN picked up wrongly for such a printer is corrected the next time the printer connects.

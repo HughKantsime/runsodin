@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from core.db import get_db
 from core.printer_presence import is_online
+from core.printer_utils import is_idle_state
 from core.display_names import display_names
 from core.hms_state import distinct_entries, is_notice, historical_hms_notice
 from core.rbac import get_org_scope, require_role, require_scope, should_filter_org
@@ -27,6 +28,7 @@ from modules.printers.route_utils import get_camera_url
 router = APIRouter()
 
 SCHEMA_VERSION = 2
+LIVE_CLEAR_AFTER = timedelta(minutes=10)
 PRINTING_STATES = frozenset({"RUNNING", "PRINTING"})
 PAUSED_STATES = frozenset({"PAUSE", "PAUSED"})
 ERROR_STATES = frozenset({"FAILED", "ERROR"})
@@ -60,13 +62,13 @@ def _odin_version() -> str:
         return "0.0.0"
 
 
-def unresolved_error(last_error_at, latest_print_start, last_completed_at=None, *, bambu_code=None, gcode_state=None) -> bool:
-    """A recorded error stays unresolved until a print starts, or completes, after it.
+def has_live_fault_list(api_type) -> bool:
+    return api_type == "bambu"
 
-    ODIN keeps a printer's last error indefinitely; a later print (a retry, a
-    calibration, the next job) shows the printer was dealt with, and so does the
-    same print going on to complete after the error was recorded.
-    """
+
+def unresolved_error(last_error_at, latest_print_start, last_completed_at=None, *, bambu_code=None,
+                     gcode_state=None, api_type=None, online=False, hms_count=None, last_seen=None) -> bool:
+    """A later print start, completion, or fault-free idle heartbeat can resolve a recorded error."""
     at = _utc(last_error_at)
     if at is None:
         return False
@@ -76,7 +78,13 @@ def unresolved_error(last_error_at, latest_print_start, last_completed_at=None, 
     if started is not None and started > at:
         return False
     completed = _utc(last_completed_at)
-    return completed is None or completed <= at
+    if completed is not None and completed > at:
+        return False
+    if has_live_fault_list(api_type) and online and is_idle_state(gcode_state) and hms_count == 0:
+        seen = _utc(last_seen)
+        if seen is not None and seen - at >= LIVE_CLEAR_AFTER:
+            return False
+    return True
 
 
 def derive_status(gcode_state, online: bool, hms_count: int, error_unresolved: bool = False) -> str:
@@ -184,6 +192,8 @@ def home_assistant_status(
         hms_count, notices = hms_counts(printer.hms_errors)
         error_unresolved = unresolved_error(printer.last_error_at, latest_start.get(printer.id),
                                             floor.completed_at(printer.id), gcode_state=printer.gcode_state,
+                                            api_type=printer.api_type, online=online,
+                                            hms_count=hms_count, last_seen=printer.last_seen,
                                             bambu_code=printer.last_error_code if printer.api_type == "bambu" else None)
         status = derive_status(printer.gcode_state, online, hms_count, error_unresolved)
         counts[status] += 1
