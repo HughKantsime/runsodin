@@ -39,6 +39,11 @@ it('shows amounts, first affected job and missing estimates, and folds sufficien
   expect(screen.getByText(/· Blue/)).toBeVisible()
 })
 
+it('shows the order number and reason when the order cannot be estimated', async () => {
+  mount({ unknown: [{ kind: 'order', id: 12, name: 'Order #B12', reason: 'A required model is missing or you cannot view it.' }] })
+  expect(await screen.findByText('Order #B12 — A required model is missing or you cannot view it.')).toBeVisible()
+})
+
 it('omits order amounts for a queue-only reader and explains an empty queue', async () => {
   mount({ includes_orders: false, rows: [{ ...short, queued_jobs: 0, queued_g: 0, owed_g: 0,
     owed_plates: 0, demand_g: 0, after_g: 100, short: false, threshold_g: 200, first_short_job: null }] })

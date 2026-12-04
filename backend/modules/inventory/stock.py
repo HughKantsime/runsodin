@@ -177,7 +177,7 @@ def stock_rollup(db, current_user, org, *, aliases=None):
 
 
 def source_stock_key(material, color, aliases):
-    """Prefer the exact reorder key, then a unique recorded name or hex match."""
+    """Match against spool-backed keys before falling back to the source identity."""
     material = canonical_material(material)
     if not material or not isinstance(color, str) or color.strip().lower() in {
         '', 'unknown', 'unknown color', 'none', 'other',

@@ -161,7 +161,7 @@ export interface DemandPlan {
   generated_at: string
   includes_orders: boolean
   rows: DemandRow[]
-  unknown: { kind: 'job' | 'order_component'; id: number; name: string; reason: string }[]
+  unknown: { kind: 'job' | 'order_component' | 'order'; id: number; name: string; reason: string }[]
   notes: string[]
 }
 

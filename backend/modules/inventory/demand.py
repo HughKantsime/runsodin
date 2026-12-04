@@ -9,7 +9,7 @@ from sqlalchemy import bindparam, text
 
 from core.base import DEFAULT_JOB_PRIORITY
 from core.controlled_parts import any_controlled_data, job_visibility
-from core.display_names import job_name
+from core.display_names import display_names, job_name
 from core.dispatch_payload_selection import SELECTED_PRINT_FILE_JOIN_SQL
 from core.filament_estimates import as_json, model_grams, positive, source_grams
 from core.filament_sources import indexed_materials
@@ -41,19 +41,31 @@ def job_demand(db, actor, org, scoped):
         ORDER BY COALESCE(j.priority,:priority), (j.queue_position IS NULL), j.queue_position,
         j.created_at,j.id""").bindparams(bindparam('live', expanding=True))
     rows = db.execute(query, dict(params, live=IN_HAND, org=org, priority=DEFAULT_JOB_PRIORITY)).mappings().all()
+    # The dispatch file can differ from the file used to name a job in the Jobs list.
+    foreign_jobs = [r['id'] for r in rows if not check_org_access(actor, r['model_org'])]
+    foreign_names = display_names(db, 'job', foreign_jobs, actor, visibility_checked=True)
     for r in education_order(rows, {r['id'] for r in rows if r['submission_id']}, lambda r, k: r[k]):
         model_visible = check_org_access(actor, r['model_org'])
         file_visible = check_org_access(actor, r['file_org'])
-        name = job_name(r['item_name'], model_name=r['model_name'] if model_visible else None,
-                        original_filename=r['original_filename'] if file_visible else None,
-                        project_name=r['project_name'] if file_visible else None)
+        if model_visible:
+            name = job_name(r['item_name'], model_name=r['model_name'],
+                            original_filename=r['original_filename'] if file_visible else None,
+                            project_name=r['project_name'] if file_visible else None)
+        else:
+            if r['id'] not in foreign_names:  # Deleted between the queue and name reads.
+                continue
+            name = foreign_names[r['id']]
         yield dict(r, name=name, kind='job', accessible=model_visible and file_visible)
 
 
 def order_demand(db, actor, org, scoped):
     for r in open_components(db, actor, org, scoped):
+        name = f"Order #{r['order_number'] or r['order_id']}"
+        if 'reason' in r:
+            yield dict(kind='order', id=r['order_id'], name=name, reason=r['reason'])
+            continue
         yield dict(r, kind='order_component', id=r['order_item_id'], accessible=check_org_access(actor, r['file_org']),
-                   name=f"Order #{r['order_number'] or r['order_id']} · {r['name']}")
+                   name=f"{name} · {r['name']}")
 
 
 def _sources(row, cached):
@@ -95,7 +107,6 @@ def demand_plan(db, actor, org, includes_orders):
     rows = {}
     for stock in stock_rollup(db, actor, org, aliases=aliases):
         key = stock['material'], stock['color']
-        aliases.setdefault(key, set())
         rows[key] = _row(key, stock['color_name'], stock['total_g'], stock['threshold_g'])
     scoped = should_filter_org(actor, org)
     jobs = job_demand(db, actor, org, scoped)
@@ -103,6 +114,9 @@ def demand_plan(db, actor, org, includes_orders):
     cached = lru_cache(maxsize=64)(cached_plate_facts)
     unknown = []
     for line in chain(jobs, orders):
+        if line['kind'] == 'order':
+            unknown.append(line)
+            continue
         totals = defaultdict(Decimal)
         reasons = set()
         count = line['plates']

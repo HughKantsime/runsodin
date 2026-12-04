@@ -3,14 +3,15 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import text
 
+from core.rbac_routes import ACTION_FALLBACKS, ACTION_ROUTES, PAGE_ROUTES, ROLE_ROUTES
 from modules.inventory.demand import demand_plan
-from modules.inventory.routes.stock import filament_demand, reorder_rollup
+from modules.inventory.routes.stock import ReorderPolicy, filament_demand, reorder_rollup, set_reorder_policy
 from modules.models_library import plate_cache
 from tests.test_contracts.test_controlled_request_fast_path import statements
 from tests.test_contracts.test_inventory_reliability import stock_client, token_client
-from tests.test_contracts.test_order_owed import bom_client, order, production_order, queue_shown, schedule
+from tests.test_contracts.test_order_owed import bom_client, order, owed, production_order, queue_shown, schedule
 from tests.test_contracts.test_spool_slot_prevention import graph, review_db, USER
 
 
@@ -72,6 +73,21 @@ def test_source_colors_share_exact_reorder_identity_or_get_zero_stock(stock):
     reorder, = reorder_rollup(None, USER, stock)
     assert (black['material'], black['color'], black['stock_g']) == (reorder['material'], reorder['color'], reorder['total_g'])
     assert black['queued_jobs'] == 1 and black['queued_g'] == 40
+
+
+def test_hex_policy_uses_unique_spool_backed_color(stock):
+    set_reorder_policy(ReorderPolicy(material='PLA', color='#000000', threshold_g=75), USER, stock)
+    job(stock, 20)
+    rows = {r['color']: r for r in plan(stock)['rows']}
+    assert (rows['BLACK']['queued_g'], rows['BLACK']['after_g']) == (200, 800)
+    assert rows['000000']['demand_g'] == 0 and not rows['000000']['short']
+
+    stock.execute(text("""INSERT INTO spools(id,filament_id,color_name,color_hex,status,org_id)
+        VALUES(201,199,'Onyx','#000000','active',1)"""))
+    result = plan(stock)
+    assert result['unknown'] == [dict(kind='job', id=20, name='Print 20',
+                                      reason='Filament material or color is unknown or ambiguous')]
+    assert all(r['demand_g'] == 0 for r in result['rows'])
 
 
 def test_later_plate_only_uses_its_cached_sources(stock, tmp_path, monkeypatch):
@@ -144,6 +160,32 @@ def test_http_scoping_matches_reorder_and_order_access(stock_client, review_db, 
         assert client.get('/spools/' + route, headers=issue(['write'])).status_code == 403
 
 
+@pytest.mark.parametrize('role,group_id,colors', [
+    ('viewer', 1, {'BLACK', 'SHARED'}),
+    ('viewer', None, {'SHARED'}),
+    ('admin', None, {'BLACK', 'SHARED', 'FOREIGN'}),
+])
+def test_omitted_org_matches_reorder_stock(stock, monkeypatch, role, group_id, colors):
+    monkeypatch.setattr('license_manager.get_license', lambda **_: SimpleNamespace(has_feature=lambda key: False))
+    stock.execute(text("""INSERT INTO spools(id,filament_id,color_name,status,org_id,remaining_weight_g)
+        VALUES(201,199,'Shared','active',NULL,50),(202,199,'Foreign','active',2,75)"""))
+    actor = dict(role=role, group_id=group_id)
+    reorder = reorder_rollup(current_user=actor, db=stock)
+    demand = filament_demand(current_user=actor, db=stock)['rows']
+    assert {r['color'] for r in reorder} == colors
+    assert {(r['material'], r['color'], r['stock_g']) for r in demand} == {
+        (r['material'], r['color'], r['total_g']) for r in reorder}
+
+
+def test_demand_uses_reorder_permission_registration():
+    def registration(path):
+        route = ('GET', '/api/spools/' + path)
+        return (ROLE_ROUTES.get(route), ACTION_FALLBACKS.get(route),
+                [key for key, routes in ACTION_ROUTES.items() if route in routes],
+                [key for key, routes in PAGE_ROUTES.items() if route in routes])
+    assert registration('demand') == registration('reorder')
+
+
 def test_bounded_read_only_statements_for_200_jobs(stock, monkeypatch):
     monkeypatch.setattr('license_manager.get_license', lambda **_: SimpleNamespace(has_feature=lambda key: True))
     job(stock, 20)
@@ -172,6 +214,22 @@ def test_explicit_job_file_wins_over_newest_variant_and_missing_binding_is_unkno
     result = plan(stock)
     assert result['rows'][0]['queued_g'] == 35 + 113
     assert result['unknown'] == [dict(kind='job', id=22, name='Print 22', reason='No filament estimate for this file')]
+
+
+def test_foreign_model_job_shows_only_the_jobs_list_name(order, review_db):
+    client, actor, oid = order
+    jid, *_ = schedule(order, review_db)
+    review_db.execute(text("""UPDATE jobs SET model_id=102, print_file_id=NULL, item_name='Custom bracket'
+        WHERE id=:id"""), {'id': jid})
+    review_db.execute(text("""INSERT INTO print_files(id,filename,original_filename,project_name,model_id)
+        VALUES(70,'variant.3mf','Other plate.3mf','Custom bracket',102)"""))
+    review_db.commit()
+    response = client.get('/jobs', params={'q': f'#{jid}'})
+    assert response.status_code == 200
+    listed, = response.json()
+    assert listed['item_name'] == listed['display_name'] == 'Custom bracket'
+    unknown, = [u for u in demand_plan(review_db, actor, 1, False)['unknown'] if u['id'] == jid]
+    assert unknown['name'] == listed['display_name']
 
 
 def test_controlled_and_archived_jobs_are_excluded(stock):
@@ -208,9 +266,33 @@ def test_order_unknown_access_and_stale_requirements(order, review_db, monkeypat
     assert not any(u['kind'] == 'order_component' for u in read()['unknown'])
 
 
-def test_read_snapshot_keeps_owed_plates_when_queueing_during_the_read(order, review_db, monkeypatch):
+@pytest.mark.parametrize('change,reason', [
+    ("UPDATE order_items SET quantity=11 WHERE product_id=101", "The order items have changed since scheduling."),
+    ("INSERT INTO order_items(order_id,product_id,quantity,unit_price) "
+     "SELECT order_id,product_id,1,20 FROM order_items WHERE product_id=101",
+     "The order items have changed since scheduling."),
+    ("UPDATE products SET org_id=2 WHERE id=101", "An ordered product is missing or you cannot view it."),
+    ("UPDATE models SET org_id=2 WHERE id=103", "A required model is missing or you cannot view it."),
+    ("UPDATE models SET quantity_per_bed=0 WHERE id=103", "Set the model's pieces per plate to a positive number."),
+])
+def test_invalid_order_has_one_reason_and_no_grams(order, review_db, change, reason):
     client, actor, oid = order
-    review_db.execute(text('PRAGMA journal_mode=WAL'))
+    assert client.post('/products/101/components', json={'model_id': 103, 'quantity_needed': 1}).status_code == 200
+    assert client.post(f'/orders/{oid}/schedule').status_code == 200
+    review_db.execute(text("UPDATE jobs SET status='failed' WHERE order_item_id IS NOT NULL"))
+    review_db.execute(text("UPDATE models SET color_requirements=:r WHERE id=101"),
+                      {'r': json.dumps({'slot1': {'color': 'Blue', 'grams': 80}})})
+    review_db.execute(text(change))
+    review_db.commit()
+    assert owed(client, oid)['reason'] == reason
+    result = demand_plan(review_db, actor, 1, True)
+    assert [u for u in result['unknown'] if u['kind'] != 'job'] == [
+        dict(kind='order', id=oid, name='Order #Synthetic production', reason=reason)]
+    assert all(r['owed_g'] == 0 for r in result['rows'])
+
+
+def test_request_session_reads_before_and_after_queueing(order, review_db, monkeypatch):
+    client, actor, oid = order
     review_db.execute(text("UPDATE models SET color_requirements=:r WHERE id=101"),
                       {'r': json.dumps({'slot1': {'color': 'Blue', 'grams': 80}})})
     review_db.commit()
@@ -218,24 +300,14 @@ def test_read_snapshot_keeps_owed_plates_when_queueing_during_the_read(order, re
     review_db.execute(text("UPDATE jobs SET status='failed' WHERE order_item_id IS NOT NULL"))
     review_db.commit()
     monkeypatch.setattr('license_manager.get_license', lambda **_: SimpleNamespace(has_feature=lambda key: True))
-    queued = []
-
-    def queue_between_reads(conn, cursor, statement, *args):
-        if 'FROM orders o JOIN order_items i' in statement and not queued:
-            queued.append(queue_shown(client, oid)['jobs_created'])
-
-    engine = review_db.get_bind()
-    event.listen(engine, 'before_cursor_execute', queue_between_reads)
-    try:
-        during = filament_demand(None, actor, review_db)
-    finally:
-        event.remove(engine, 'before_cursor_execute', queue_between_reads)
-        review_db.rollback()
-    assert queued == [3]
-    row, = during['rows']
-    assert (row['queued_g'], row['owed_g']) == (0, 240)
+    with statements(review_db) as queries:
+        before, = filament_demand(None, actor, review_db)['rows']
+    assert all(q.lstrip().upper().startswith('SELECT') for q in queries)
+    assert queue_shown(client, oid)['jobs_created'] == 3
     after, = filament_demand(None, actor, review_db)['rows']
+    assert (before['queued_g'], before['owed_g']) == (0, 240)
     assert (after['queued_g'], after['owed_g']) == (240, 0)
+    assert before['demand_g'] == after['demand_g'] == 240
 
 
 def test_model_color_requirements_keep_their_own_material_and_job_fallback(stock):

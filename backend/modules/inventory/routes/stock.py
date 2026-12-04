@@ -112,11 +112,15 @@ def set_reorder_policy(body: ReorderPolicy,
     return value
 
 
+def _stock_org(current_user, org_id):
+    return _get_org_filter(current_user, org_id) if org_id is not None else get_org_scope(current_user)
+
+
 @router.get('/reorder')
 def reorder_rollup(org_id: int | None = None,
                    current_user=Depends(require_role('viewer', scope='read:spools')),
                    db: Session = Depends(get_db)):
-    org = _get_org_filter(current_user, org_id) if org_id is not None else get_org_scope(current_user)
+    org = _stock_org(current_user, org_id)
     return stock_rollup(db, current_user, org)
 
 
@@ -127,19 +131,9 @@ def filament_demand(org_id: int | None = None,
     from license_manager import get_license
     from core.rbac import is_scoped_token, token_scope_granted, _is_platform_superadmin
     from core.rbac_policy import page_roles
-    from core.controlled_cache import invalidate
     from modules.inventory.demand import demand_plan
 
-    # Queueing owed work changes two parts of this report in one commit. Read all
-    # parts in one snapshot so a concurrent queue action cannot hide or double a plate.
-    from sqlalchemy import text
-    if db.get_bind().dialect.name == 'postgresql':
-        db.rollback()  # end the request's authentication read transaction
-        db.execute(text('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY'))
-    elif not db.connection().connection.driver_connection.in_transaction:
-        db.execute(text('BEGIN'))
-    invalidate(db)  # Recheck any controlled-data visibility cached before this read snapshot.
-    org = _get_org_filter(current_user, org_id)
+    org = _stock_org(current_user, org_id)
     includes_orders = (get_license(persist_clock=False).has_feature('orders')
                        and (not is_scoped_token(current_user)
                             or token_scope_granted(current_user.get('_token_scopes') or [], 'read'))
