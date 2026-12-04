@@ -1,21 +1,29 @@
-"""Deliver stored bytes outside the alert transaction. Driven by the alert outbox sweep."""
+"""Deliver stored bytes at least once. The payload id identifies repeat deliveries.
+
+If a worker dies after posting, its committed attempt is retried when its lease expires.
+"""
+import asyncio
 import hashlib
 import hmac
+import logging
 import time
-from contextlib import nullcontext
+from time import monotonic
 from datetime import datetime, timedelta, timezone
 
 from httpx import TimeoutException
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 import license_manager
 from core.audit import log_audit
-from core.crypto import get_fernet
+from core.crypto import decrypt
 from core.webhook_utils import safe_post
+from modules.notifications.alert_outbox import SWEEP_INTERVAL_SECONDS
 from modules.notifications.automation_hooks import private_enabled
 from modules.notifications.models import deliveries, hooks
 
+SEND_DEADLINE_SECONDS = 15
+SWEEP_BUDGET_SECONDS = 60
 RETRY_MINUTES = (1, 5, 30, 120)
 DISABLED_REASON = "ODIN disabled this hook after 20 consecutive delivery failures."
 
@@ -23,27 +31,14 @@ DISABLED_REASON = "ODIN disabled this hook after 20 consecutive delivery failure
 def send_one(engine, delivery_id):
     if not license_manager.get_license().has_feature("webhooks"):
         return
-    if engine.dialect.name == "postgresql":
-        with engine.begin() as conn:
-            # One active sender per hook, including a slow response or a concurrent 410.
-            # This advisory lock does not lock the parent row used by alert insertions.
-            locked = conn.scalar(select(func.pg_try_advisory_xact_lock(47082, deliveries.c.hook_id))
-                                 .where(deliveries.c.id == delivery_id))
-            if locked:
-                _attempt(lambda: nullcontext(conn), delivery_id)
-    else:
-        _attempt(engine.begin, delivery_id)
-
-
-def _attempt(transaction, delivery_id):
     now = datetime.now(timezone.utc)
-    with transaction() as db:
-        # A short committed lease avoids holding SQLite's writer lock across HTTP.
+    with engine.begin() as db:
+        # Commit the two-minute lease before HTTP on both databases.
         # The attempt number fences results from a worker that lost its lease.
         row = db.execute(update(deliveries).where(deliveries.c.id == delivery_id,
             deliveries.c.status == "pending", deliveries.c.next_attempt_at <= now,
             deliveries.c.hook_id.in_(select(hooks.c.id).where(hooks.c.is_enabled))
-        ).values(attempts=deliveries.c.attempts + 1, next_attempt_at=now + timedelta(minutes=10))
+        ).values(attempts=deliveries.c.attempts + 1, next_attempt_at=now + timedelta(minutes=2))
             .returning(deliveries.c.hook_id, deliveries.c.attempts, deliveries.c.payload, deliveries.c.event)).first()
         if row is None:
             return
@@ -53,13 +48,12 @@ def _attempt(transaction, delivery_id):
     code = None
     error = "ODIN could not send to this address."
     try:
-        cipher = get_fernet()
-        url = cipher.decrypt(hook.target_url.encode()).decode()
-        secret = cipher.decrypt(hook.secret.encode())
+        url = decrypt(hook.target_url)
+        secret = decrypt(hook.secret).encode()
         timestamp = str(int(time.time()))
         body = row.payload.encode()
         signature = hmac.new(secret, timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()
-        response = safe_post(url, content=body, timeout=10, follow_redirects=False,
+        response = safe_post(url, content=body, timeout=10, status_deadline=SEND_DEADLINE_SECONDS, follow_redirects=False,
             allow_hook_private=allow_private, headers={"Content-Type": "application/json", "User-Agent": "ODIN-Hooks",
             "X-ODIN-Event": row.event, "X-ODIN-Delivery": str(delivery_id),
             "X-ODIN-Signature": f"t={timestamp},v1={signature}"})
@@ -77,7 +71,7 @@ def _attempt(transaction, delivery_id):
                   last_error=None if success else error)
     if not success and row.attempts <= len(RETRY_MINUTES):
         values.update(status="pending", next_attempt_at=finished + timedelta(minutes=RETRY_MINUTES[row.attempts - 1]))
-    with transaction() as db:
+    with engine.begin() as db:
         if not db.execute(update(deliveries).where(deliveries.c.id == delivery_id,
                 deliveries.c.attempts == row.attempts, deliveries.c.status == "pending").values(**values)).rowcount:
             return
@@ -92,6 +86,7 @@ def _attempt(transaction, delivery_id):
             disabled = db.execute(update(hooks).where(hooks.c.id == row.hook_id, hooks.c.is_enabled).values(
                 is_enabled=False, disabled_reason=DISABLED_REASON, updated_at=finished))
             if disabled.rowcount:
+                fail_pending(db, row.hook_id)
                 audit_automatic_change(db, row.hook_id, "automation_hook.disabled", DISABLED_REASON)
 
 
@@ -102,6 +97,11 @@ def audit_automatic_change(connection, hook_id, action, reason):
         db.commit()
 
 
+def fail_pending(db, hook_id):
+    db.execute(update(deliveries).where(deliveries.c.hook_id == hook_id, deliveries.c.status == "pending")
+               .values(status="failed", last_error="The hook was disabled."))
+
+
 def delete_hook(db, hook_id):
     # SQLite connections may have FK enforcement off. Remove history atomically on both engines.
     db.execute(delete(deliveries).where(deliveries.c.hook_id == hook_id))
@@ -109,6 +109,7 @@ def delete_hook(db, hook_id):
 
 
 def sweep(engine, limit=20):
+    deadline = monotonic() + SWEEP_BUDGET_SECONDS
     now = datetime.now(timezone.utc)
     with engine.begin() as db:
         expired = deliveries.c.created_at < now - timedelta(days=7)
@@ -118,4 +119,16 @@ def sweep(engine, limit=20):
             deliveries.c.status == "pending", deliveries.c.next_attempt_at <= now
         ).order_by(deliveries.c.next_attempt_at, deliveries.c.id).limit(limit)).scalars().all()
     for delivery_id in due:
+        if monotonic() >= deadline:
+            break
         send_one(engine, delivery_id)
+
+
+async def run_sweeper(interval: float = SWEEP_INTERVAL_SECONDS):
+    from core.db import current_engine
+    while True:
+        try:
+            await asyncio.to_thread(sweep, current_engine())
+        except Exception:
+            logging.getLogger(__name__).warning("Automation hook sweep failed; it runs again at the next interval")
+        await asyncio.sleep(interval)

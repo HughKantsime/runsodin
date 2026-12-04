@@ -19,7 +19,7 @@ from core.traceability import lock_policy_scope
 from core.webhook_utils import _validate_webhook_url
 from license_manager import feature_gate
 from modules.notifications.automation_hooks import EVENTS, PRIVATE_SETTING, enqueue, occurrence, private_enabled, sample
-from modules.notifications.automation_sender import delete_hook
+from modules.notifications.automation_sender import delete_hook, fail_pending
 from modules.notifications.models import AutomationHook, deliveries
 
 router = APIRouter(prefix="/automation", tags=["Automation hooks"], dependencies=[Depends(feature_gate("webhooks"))])
@@ -133,6 +133,7 @@ def get_hook(hook_id: int, user=admin, db: Session = Depends(get_db)):
 @router.patch("/hooks/{hook_id}")
 def change_hook(hook_id: int, body: Changes, user=admin, db: Session = Depends(get_db)):
     hook = find_hook(db, user, hook_id)
+    was_enabled = hook.is_enabled
     for key in body.model_fields_set:
         value = getattr(body, key)
         if value is None:
@@ -143,6 +144,9 @@ def change_hook(hook_id: int, body: Changes, user=admin, db: Session = Depends(g
         hook.disabled_reason = None
     elif body.is_enabled is False and not hook.disabled_reason:
         hook.disabled_reason = "An administrator disabled this hook."
+    # Also retire pending rows left by older versions when re-enabling a hook.
+    if body.is_enabled is not None and (not was_enabled or not body.is_enabled):
+        fail_pending(db, hook_id)
     hook.updated_at = datetime.now(timezone.utc)
     log_audit(db, "automation_hook.changed", "automation_hook", hook_id)
     db.commit()

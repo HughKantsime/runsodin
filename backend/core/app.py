@@ -550,7 +550,9 @@ def create_app() -> FastAPI:
         cleanup_task = asyncio.create_task(_periodic_cleanup())
         # Replays job alerts a crash or a failed dispatch left in the outbox (migration 034).
         from modules.notifications.alert_outbox import run_sweeper
+        from modules.notifications.automation_sender import run_sweeper as run_hook_sweeper
         outbox_task = asyncio.create_task(run_sweeper())
+        hook_task = asyncio.create_task(run_hook_sweeper())
         from modules.system.audit_integrity_job import run as audit_maintenance
         audit_task = asyncio.create_task(audit_maintenance())
         # Raises maintenance due-soon / overdue alerts once per stage change (hourly).
@@ -576,13 +578,14 @@ def create_app() -> FastAPI:
         broadcast_task.cancel()
         cleanup_task.cancel()
         outbox_task.cancel()
+        hook_task.cancel()
         audit_task.cancel()
         maintenance_alert_task.cancel()
         offline_task.cancel()
         temperature_task.cancel()
         pause_reminder_task.cancel()
         quiet_dispatch_task.cancel()
-        await asyncio.gather(audit_task, maintenance_alert_task, offline_task, temperature_task, pause_reminder_task, quiet_dispatch_task, return_exceptions=True)
+        await asyncio.gather(hook_task, audit_task, maintenance_alert_task, offline_task, temperature_task, pause_reminder_task, quiet_dispatch_task, return_exceptions=True)
         app.state.branding_assets.close()
 
     # FastAPI instance

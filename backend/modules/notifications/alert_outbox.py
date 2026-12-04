@@ -169,11 +169,6 @@ async def run_sweeper(interval: float = SWEEP_INTERVAL_SECONDS) -> None:
                 logger.info("Alert outbox replayed %d row(s)", replayed)
         except Exception:
             logger.warning("Alert outbox sweep failed; it runs again at the next interval")
-        try:
-            from modules.notifications.automation_sender import sweep as sweep_automation
-            await asyncio.to_thread(sweep_automation, current_engine())
-        except Exception:
-            logger.warning("Automation hook sweep failed; it runs again at the next interval")
         older_than = REPLAY_AFTER_SECONDS
         await asyncio.sleep(interval)
 

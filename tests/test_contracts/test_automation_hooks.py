@@ -221,6 +221,7 @@ def test_deliveries_sign_retry_disable_reset_and_gone(farm, monkeypatch):
     kwargs = post.call_args.kwargs
     body, headers = kwargs["content"], kwargs["headers"]
     assert body == row["payload"].encode() and kwargs["timeout"] == 10
+    assert kwargs["status_deadline"] == 15
     assert headers["X-ODIN-Event"] == "test" and headers["X-ODIN-Delivery"] == str(delivery)
     assert headers["Content-Type"] == "application/json" and headers["User-Agent"] == "ODIN-Hooks"
     stamp, sig = headers["X-ODIN-Signature"].split(",v1=")
@@ -323,7 +324,7 @@ def test_explicit_opt_in_uses_caller_transaction_and_redacts_education_names(far
 def test_history_and_samples_bounds_and_setting_applied_on_each_send(farm, monkeypatch):
     client, engine, *_ = farm
     hook_id = create(client, 1)["id"]
-    private_url = "http://192.168.1.8/trigger"
+    private_url = "https://destination.example.test/trigger"
     with engine.begin() as db:
         db.execute(update(hooks).values(target_url=crypto.encrypt(private_url)))
         for _ in range(52):
@@ -335,14 +336,32 @@ def test_history_and_samples_bounds_and_setting_applied_on_each_send(farm, monke
     assert len(samples) == 3 and samples[0]["id"] == payload["id"]
     # Only the HTTP transport is replaced. The sender still resolves and validates the address.
     import httpx
-    from tests.test_contracts.test_itar_webhook_single_resolution import Client
-    Client.made = []
-    monkeypatch.setattr(httpx, "Client", Client)
+    from tests.test_contracts.test_itar_webhook_single_resolution import Resolver
+    Resolver(monkeypatch, ("192.168.1.8",))
+    requests, closed = [], []
+
+    class UnreadBody(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            pytest.fail("a hook sender read the response body")
+            yield b""
+
+        async def aclose(self):
+            closed.append(True)
+
+    def receive(request):
+        requests.append(request)
+        return httpx.Response(200, stream=UnreadBody())
+
+    async_client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: async_client(transport=httpx.MockTransport(receive), **kw))
     automation_sender.send_one(engine, history[1]["id"])
-    assert not Client.made
+    assert not requests
     assert client.put(ROOT + "/settings", json={"allow_private": True}).status_code == 200
     automation_sender.send_one(engine, history[0]["id"])
-    assert len(Client.made) == 1 and Client.made[0].connected == ["192.168.1.8"]
+    request, = requests
+    assert request.url.host == "192.168.1.8"
+    assert request.headers["host"] == request.extensions["sni_hostname"] == "destination.example.test"
+    assert closed == [True]
     result = client.get(f"{HOOKS}/{hook_id}/deliveries").json()
     assert result[0]["status"] == "delivered" and result[1]["status"] == "pending"
 
@@ -360,3 +379,224 @@ def test_registered_routes_with_both_personal_token_headers(token_client, monkey
         assert client.patch(path + "/99999", headers=headers, json={"name": "Updated"}).status_code == 403
         assert client.delete(path + "/99999", headers=headers).status_code == 403
         assert client.post(path + "/99999/test", headers=headers).status_code == 403
+
+
+def test_blocked_hook_does_not_delay_outbox_replay(monkeypatch):
+    import asyncio
+    from threading import Event
+    from modules.notifications import alert_outbox
+
+    started, release = Event(), Event()
+    replayed_while_blocked = Event()
+
+    def block(engine):
+        started.set()
+        release.wait(3)
+
+    def replay(engine, *, older_than_seconds):
+        if started.is_set() and not release.is_set() and older_than_seconds > 0:
+            replayed_while_blocked.set()
+        return 0
+
+    monkeypatch.setattr(automation_sender, "sweep", block)
+    monkeypatch.setattr(alert_outbox, "sweep", replay)
+    monkeypatch.setattr("core.db.current_engine", lambda: None)
+
+    async def run():
+        tasks = [asyncio.create_task(alert_outbox.run_sweeper(0.01)),
+                 asyncio.create_task(automation_sender.run_sweeper(0.01))]
+        try:
+            assert await asyncio.to_thread(replayed_while_blocked.wait, 1)
+        finally:
+            release.set()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    asyncio.run(run())
+
+
+def test_hook_sweep_budget_leaves_due_rows_for_next_pass(farm, monkeypatch):
+    client, engine, *_ = farm
+    url = f"{HOOKS}/{create(client)['id']}/test"
+    for _ in range(5):
+        assert client.post(url).status_code == 200
+    elapsed = 0
+
+    def post(*args, **kwargs):
+        nonlocal elapsed
+        elapsed += 15
+        return SimpleNamespace(status_code=204)
+
+    monkeypatch.setattr(automation_sender, "monotonic", lambda: elapsed)
+    monkeypatch.setattr(automation_sender, "safe_post", post)
+    automation_sender.sweep(engine)
+    assert [r["attempts"] for r in records(engine)] == [1, 1, 1, 1, 0]
+    automation_sender.sweep(engine)
+    assert [r["status"] for r in records(engine)] == ["delivered"] * 5
+
+
+def test_hook_sender_uses_shared_decryption(farm, monkeypatch):
+    client, engine, *_ = farm
+    hook = create(client)
+    identifier = client.post(f"{HOOKS}/{hook['id']}/test").json()["id"]
+    with engine.begin() as db:
+        # The shared reader supports older plaintext fields as well as encrypted values.
+        db.execute(update(hooks).values(target_url=DRAFT["target_url"], secret=hook["secret"]))
+    post = Mock(return_value=SimpleNamespace(status_code=204))
+    monkeypatch.setattr(automation_sender, "safe_post", post)
+    automation_sender.send_one(engine, identifier)
+    post.assert_called_once()
+    assert post.call_args.args == (DRAFT["target_url"],)
+    assert records(engine)[0]["status"] == "delivered"
+
+
+@pytest.mark.parametrize("automatic", [False, True])
+def test_disable_retires_only_pending_rows_for_this_hook(farm, monkeypatch, automatic):
+    client, engine, *_ = farm
+    hook_id = create(client)["id"]
+    url = f"{HOOKS}/{hook_id}"
+    other = f"{HOOKS}/{create(client)['id']}"
+    first, second = [client.post(url + "/test").json()["id"] for _ in range(2)]
+    client.post(other + "/test")
+    post = Mock(return_value=SimpleNamespace(status_code=503))
+    monkeypatch.setattr(automation_sender, "safe_post", post)
+    if automatic:
+        with engine.begin() as db:
+            db.execute(update(hooks).where(hooks.c.id == hook_id).values(consecutive_failures=19))
+        automation_sender.send_one(engine, first)
+    else:
+        assert client.patch(url, json={"is_enabled": False}).status_code == 200
+    assert [(r["status"], r["last_error"]) for r in records(engine)] == [
+        ("failed", "The hook was disabled."), ("failed", "The hook was disabled."), ("pending", None)]
+    assert client.patch(url, json={"is_enabled": True}).status_code == 200
+    post.reset_mock()
+    automation_sender.send_one(engine, second)
+    post.assert_not_called()
+
+
+def test_private_setting_rejects_odin_services_at_save_and_send(farm, monkeypatch):
+    from tests.test_contracts.test_itar_webhook_single_resolution import Resolver
+
+    client, *_ = farm
+    assert client.put(ROOT + "/settings", json={"allow_private": True}).status_code == 200
+    monkeypatch.setattr(webhook_utils, "configured_service_ports", lambda: {5432})
+    monkeypatch.setattr(webhook_utils, "own_service_ports", lambda: {8000})
+    monkeypatch.setattr(webhook_utils, "own_interface_addresses", lambda: {"10.0.0.2"})
+    for target in ("http://10.0.0.8:5432", "http://10.0.0.2:8000"):
+        assert client.post(HOOKS, json={**DRAFT, "target_url": target}).status_code == 400
+        with pytest.raises(webhook_utils.WebhookSSRFError):
+            webhook_utils._resolve_and_pin(target, allow_hook_private=True)
+    Resolver(monkeypatch, ("10.0.0.3", "10.0.0.2"))
+    with pytest.raises(webhook_utils.WebhookSSRFError):
+        webhook_utils.safe_post("http://example.test:8000", allow_hook_private=True)
+
+
+@pytest.mark.parametrize("allow_private", [True, False])
+def test_itar_hook_save_rejects_own_service_regardless_of_setting(farm, monkeypatch, allow_private):
+    client, *_ = farm
+    monkeypatch.setenv("ODIN_ITAR_MODE", "1")
+    monkeypatch.setattr(webhook_utils, "configured_service_ports", lambda: {5432})
+    assert client.put(ROOT + "/settings", json={"allow_private": allow_private}).status_code == 200
+    target = "http://10.0.0.8:5432"
+    assert client.post(HOOKS, json={**DRAFT, "target_url": target}).status_code == 400
+    with pytest.raises(webhook_utils.WebhookSSRFError):
+        webhook_utils.safe_post(target, allow_hook_private=allow_private)
+
+
+def test_reenable_retires_pending_rows_of_previously_disabled_hook(farm):
+    client, engine, *_ = farm
+    hook_id = create(client)["id"]
+    url = f"{HOOKS}/{hook_id}"
+    client.post(url + "/test")
+    # Simulate a hook disabled before pending deliveries were retired on disable.
+    with engine.begin() as db:
+        db.execute(update(hooks).where(hooks.c.id == hook_id).values(is_enabled=False))
+    assert client.patch(url, json={"is_enabled": True}).status_code == 200
+    row, = records(engine)
+    assert (row["status"], row["last_error"]) == ("failed", "The hook was disabled.")
+
+
+def test_committed_two_minute_lease_fences_stale_result(farm, monkeypatch):
+    client, engine, *_ = farm
+    identifier = client.post(f"{HOOKS}/{create(client)['id']}/test").json()["id"]
+    lease = []
+
+    def replace_claim(*args, **kwargs):
+        with engine.begin() as db:
+            row = db.execute(select(deliveries)).one()
+            lease.append((row.attempts, row.next_attempt_at.replace(tzinfo=timezone.utc)))
+            db.execute(update(deliveries).values(attempts=row.attempts + 1))
+        return SimpleNamespace(status_code=204)
+
+    monkeypatch.setattr(automation_sender, "safe_post", replace_claim)
+    start = datetime.now(timezone.utc)
+    automation_sender.send_one(engine, identifier)
+    assert lease[0][0] == 1 and 119 < (lease[0][1] - start).total_seconds() < 121
+    row, = records(engine)
+    assert row["attempts"] == 2 and row["status"] == "pending"
+
+
+def test_hook_deadline_stops_trickling_headers_and_records_timeout(farm, monkeypatch):
+    import asyncio
+    import httpx
+
+    client, engine, *_ = farm
+    identifier = client.post(f"{HOOKS}/{create(client)['id']}/test").json()["id"]
+    with engine.begin() as db:
+        db.execute(update(hooks).values(target_url=crypto.encrypt("https://8.8.8.8/hook")))
+    received = bytearray()
+    status_headers = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+
+    async def trickle(request):
+        for byte in status_headers:
+            received.append(byte)
+            await asyncio.sleep(0.01)
+        return httpx.Response(200)
+
+    async_client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: async_client(transport=httpx.MockTransport(trickle), **kw))
+    monkeypatch.setattr(httpx, "Client", Mock(side_effect=AssertionError("unexpected synchronous request")))
+    monkeypatch.setattr(automation_sender, "SEND_DEADLINE_SECONDS", 0.15)
+    automation_sender.send_one(engine, identifier)
+    row, = records(engine)
+    assert 0 < len(received) < len(status_headers) and row["status"] == "pending"
+    assert row["last_error"] == "The destination took too long to respond."
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
+def test_delete_returns_during_send(farm, native_engine, monkeypatch):
+    from threading import Event
+    from core.db import get_db
+
+    client, *_ = farm
+    engine = native_engine
+    bootstrap_database(engine)
+
+    def session():
+        with Session(engine) as db:
+            yield db
+
+    client.app.dependency_overrides[get_db] = session
+    with engine.begin() as db:
+        hook = db.scalar(insert(hooks).values(name="Farm", target_url=crypto.encrypt(DRAFT["target_url"]),
+                         secret=crypto.encrypt("example"), events=[]).returning(hooks.c.id))
+        identifier = automation_hooks.enqueue(db, hook, automation_hooks.occurrence("test", None, "info"))
+    started, release = Event(), Event()
+
+    def post(*args, **kwargs):
+        started.set()
+        release.wait(8)
+        return SimpleNamespace(status_code=204)
+
+    monkeypatch.setattr(automation_sender, "safe_post", post)
+    with ThreadPoolExecutor(2) as pool:
+        sender = pool.submit(automation_sender.send_one, engine, identifier)
+        try:
+            assert started.wait(3)
+            response = pool.submit(client.delete, f"{HOOKS}/{hook}").result(timeout=2)
+            assert response.status_code == 204
+        finally:
+            release.set()
+        sender.result(timeout=3)
+    assert records(engine) == []
