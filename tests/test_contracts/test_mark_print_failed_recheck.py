@@ -134,10 +134,15 @@ def test_null_archive_audience_cannot_disclose_note(client, review_db, monkeypat
     assert annotate(review_db, [row], user={'id': 3, 'role': 'admin', 'group_id': 1})[0]['failure_correction'] is None
 
 
-def test_null_education_predicate_refuses_mutation(client, monkeypatch):
-    from core.interfaces import education_policy
-    monkeypatch.setattr(education_policy, 'generic_archive_audience_sql', lambda: 'NULL')
-    assert mark(client).status_code == 409
+def test_null_education_predicate_refuses_mutation(client, review_db, monkeypatch):
+    from modules.jobs import print_failure
+    monkeypatch.setattr(print_failure, 'generic_archive_audience_sql', lambda: 'NULL')
+    before = tables(review_db)
+    response = mark(client)
+    assert response.status_code == 409
+    assert response.json()['detail'] == 'This print must be managed through its Education workflow.'
+    assert tables(review_db) == before
+    assert print_failure.record(review_db, 902) is None
 
 
 def test_crlf_plain_note_normalized(client, review_db):

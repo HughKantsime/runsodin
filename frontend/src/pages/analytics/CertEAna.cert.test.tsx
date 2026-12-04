@@ -112,7 +112,10 @@ test('F10-10.5-01 wording: per-model failure rates are rendered on the Analytics
 })
 
 // ---------- F10.4 Energy ----------
-test('F10-10.4-02 EnergyWidget in Analytics totals producer kWh and cost', async () => {
+test('F10-10.4-02 EnergyWidget counts measured jobs with no outcome answer and totals their stored cost', async () => {
+  for (const row of energyWire.rows) {
+    expect(row).toMatchObject({ outcome_answer: null, outcome_answer_allowed: false })
+  }
   show(<Analytics />); const widget = (await screen.findByRole('heading', { name: 'Energy Consumption' })).parentElement!.parentElement!.parentElement!
   await within(widget).findByRole('button', { name: /EUR 0\.20\/kWh/ })
   expect(within(widget).getByText('Total kWh').previousSibling).toHaveTextContent('0.8')
