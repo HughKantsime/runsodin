@@ -581,6 +581,9 @@ def test_caller_owned_audit_needs_each_route_commit(service, helper, route, comm
     ("_audit", "biometric.py", "db.commit()\n    return BiometricRefreshResponse", "return BiometricRefreshResponse"),
     ("_audit", "biometric.py", "_audit(db, row, action, now, age)\n        db.commit()",
      "_audit(db, row, action, now, age)"),
+    ("_job_ended", "moonraker_job_tracking.py", "engine.begin() as conn:", "engine.connect() as conn:"),
+    ("_job_ended", "moonraker_job_tracking.py", "                if audit_rows:",
+     "                conn.commit()\n                if audit_rows:"),
     ("_run", "allowlist_recovery.py", "as db, db.begin():", "as db:"),
     ("_check_signing_secret", "app_maintenance.py", "as db, db.begin():", "as db:"),
 ])
@@ -593,6 +596,18 @@ def test_release_audits_require_their_transaction_boundaries(operation, file, or
     assert original in sources[path]
     sources[path] = sources[path].replace(original, changed)
     assert not caller_owned_audit_is_atomic(key, sources)
+
+
+def test_moonraker_audit_outside_engine_transaction_is_rejected():
+    from textwrap import indent, dedent
+    from tests.test_contracts.release_audit_contract import MOONRAKER, caller_owned_audit_is_atomic
+    key = (MOONRAKER, '_job_ended')
+    source = (BACKEND_DIR / MOONRAKER).read_text()
+    start = source.index('                if audit_rows:')
+    end = source.index('            from core.job_timeline import enqueue', start)
+    outside = source[:start] + indent(dedent(source[start:end]), ' ' * 12) + source[end:]
+    assert caller_owned_audit_is_atomic(key, {MOONRAKER: source})
+    assert not caller_owned_audit_is_atomic(key, {MOONRAKER: outside})
 
 
 class TestEveryCallSiteCommitsAfter:

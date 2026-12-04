@@ -178,7 +178,8 @@ def test_job_creation_census_requires_shared_allocator():
                     constructors[relative] = constructors.get(relative, 0) + 1
     assert raw == expected_raw
     assert constructors == {
-        'modules/jobs/routes/jobs_crud.py': 3,
+        'modules/jobs/routes/jobs_bulk_creation.py': 2,
+        'modules/jobs/routes/jobs_crud.py': 1,
         'modules/jobs/routes/presets.py': 1,
         'modules/jobs/queue_creation.py': 1,
         'modules/jobs/repeat.py': 1,

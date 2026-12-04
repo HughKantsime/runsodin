@@ -82,6 +82,7 @@ describe('Jobs phone cards vs desktop table', () => {
     h.dispatch.mockReturnValue(new Promise(() => {})) // stays in flight
     show('/jobs?job=999')
     const card = (await screen.findByText('Far away job')).closest('[data-testid="job-card"]') as HTMLElement
+    expect(within(card).getByRole('button', { name: 'Start by hand' })).toBeVisible()
     expect(card).toHaveAttribute('data-job-id', '999')
     expect(card.className).toContain('ring-2')
     expect(within(card).getByText('Job 999')).toBeInTheDocument()

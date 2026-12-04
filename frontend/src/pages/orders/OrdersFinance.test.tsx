@@ -1,7 +1,8 @@
-import React from 'react'
+import type { ReactNode } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
-import { renderWithCurrency as render } from '../../test/renderWithCurrency'
+import { renderWithCurrency } from '../../test/renderWithCurrency'
 import Orders from './Orders'
 import { MemoryRouter } from 'react-router-dom'
 import { orders } from '../../api'
@@ -9,6 +10,9 @@ import toast from 'react-hot-toast'
 vi.mock('../../permissions', () => ({canDo: () => true,getCurrentUser:()=>({role:'admin'})}))
 vi.mock('../../api', () => ({orders: {list:vi.fn(),get:vi.fn(),create:vi.fn(),update:vi.fn(),updateItem:vi.fn()},products:{list:vi.fn()},orderInvoice:vi.fn()}))
 import { products } from '../../api'
+function render(ui: ReactNode) {
+  return renderWithCurrency(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>)
+}
 const order={id:1,order_number:'Synthetic zero order',status:'pending',revenue:0,platform_fees:0,payment_fees:0,shipping_charged:0,customer_email:'synthetic@example.test',notes:'Synthetic existing note',tracking_number:'SYNTHETIC-TRACKING',items:[{id:3,product_id:5,quantity:2,unit_price:0,subtotal:0,fulfilled_quantity:0,product_name:'Synthetic free product'}]}
 beforeEach(()=>{
   vi.mocked(orders.list).mockResolvedValue([{id:order.id,order_number:order.order_number,status:order.status,revenue:order.revenue,customer_name:'Synthetic customer'}] as any)

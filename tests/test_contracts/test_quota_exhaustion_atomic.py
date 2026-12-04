@@ -95,15 +95,16 @@ def test_real_ordinary_route_gates(quota_engine, route, kind, monkeypatch, tmp_p
     monkeypatch.setattr(registry, '_providers', registry.providers | {'EducationPolicyProvider': EducationPolicyService()})
     from modules.jobs import register_providers
     register_providers(registry)
-    from modules.jobs.routes import jobs_crud, presets
+    from modules.jobs.routes import jobs_bulk_creation, jobs_crud, presets
     from modules.models_library.routes import models_crud
     from modules.jobs.models import Job, PrintPreset
     from modules.models_library.models import Model
     from modules.printers.models import Printer
     from modules.jobs.schemas import JobCreate
     # External delivery is never contacted by this disposable contract fixture.
-    monkeypatch.setattr(jobs_crud, '_stage_queue_entries', lambda *args: [])
-    monkeypatch.setattr(jobs_crud, '_deliver_queue_entries', lambda *args: None)
+    for module in (jobs_bulk_creation, jobs_crud):
+        monkeypatch.setattr(module, '_stage_queue_entries', lambda *args: [])
+        monkeypatch.setattr(module, '_deliver_queue_entries', lambda *args: None)
     from modules.notifications import alert_dispatcher
     monkeypatch.setattr(alert_dispatcher, 'stage_alert', lambda *args,**kwargs: None)
     monkeypatch.setattr(alert_dispatcher, 'deliver_staged_alert', lambda *args: None)
@@ -135,8 +136,11 @@ def test_real_ordinary_route_gates(quota_engine, route, kind, monkeypatch, tmp_p
             if route=='file':
                 from modules.models_library.file_management import schedule_generic_file
                 return schedule_generic_file(db, invocation[0], None, who)
-            if route=='bulk':return jobs_crud.create_jobs_bulk([JobCreate(item_name='bulk',quantity=99)],who,db)
-            if route=='batch':return jobs_crud.create_jobs_batch(jobs_crud.JobBatchRequest(item_name='batch',printer_ids=[1]),who,db)
+            if route == 'bulk':
+                return jobs_bulk_creation.create_jobs_bulk([JobCreate(item_name='bulk', quantity=99)], who, db)
+            if route == 'batch':
+                batch = jobs_bulk_creation.JobBatchRequest(item_name='batch', printer_ids=[1])
+                return jobs_bulk_creation.create_jobs_batch(batch, who, db)
             if route=='preset':return presets.schedule_from_preset(1,who,db)
             if route=='model':return models_crud.schedule_from_model(1,printer_id=None,current_user=who,db=db)
             return asyncio.run(jobs_crud.repeat_job(1,who,db))
@@ -152,27 +156,27 @@ def test_real_ordinary_route_gates(quota_engine, route, kind, monkeypatch, tmp_p
         assert db.scalar(text('SELECT count(*) FROM jobs')) == 2
 
 def test_bulk_failure_rolls_back_jobs_charge_and_prevents_delivery(quota_engine, monkeypatch):
-    from modules.jobs.routes import jobs_crud
+    from modules.jobs.routes import jobs_bulk_creation
     from modules.jobs.schemas import JobCreate
     delivered=[]
     def fail_stage(db, jobs, user):
         db.flush()
         raise RuntimeError('owned injected audit/notification failure')
-    monkeypatch.setattr(jobs_crud, '_stage_queue_entries', fail_stage)
-    monkeypatch.setattr(jobs_crud, '_deliver_queue_entries', lambda *args:delivered.append(True))
+    monkeypatch.setattr(jobs_bulk_creation, '_stage_queue_entries', fail_stage)
+    monkeypatch.setattr(jobs_bulk_creation, '_deliver_queue_entries', lambda *args:delivered.append(True))
     with Session(quota_engine) as db:
         with pytest.raises(RuntimeError):
-            jobs_crud.create_jobs_bulk([JobCreate(item_name='first'),JobCreate(item_name='second')],actor(quota_jobs=2),db)
+            jobs_bulk_creation.create_jobs_bulk([JobCreate(item_name='first'),JobCreate(item_name='second')],actor(quota_jobs=2),db)
         db.rollback()
     assert usage(quota_engine)==[] and delivered==[]
     with quota_engine.connect() as conn:assert conn.scalar(text('SELECT count(*) FROM jobs'))==0
 
 def test_bulk_over_allowance_creates_nothing(quota_engine):
-    from modules.jobs.routes import jobs_crud
+    from modules.jobs.routes import jobs_bulk_creation
     from modules.jobs.schemas import JobCreate
     with Session(quota_engine) as db:
         with pytest.raises(OdinError):
-            jobs_crud.create_jobs_bulk([JobCreate(item_name='first'),JobCreate(item_name='second')],actor(quota_jobs=1),db)
+            jobs_bulk_creation.create_jobs_bulk([JobCreate(item_name='first'),JobCreate(item_name='second')],actor(quota_jobs=1),db)
         db.rollback()
     assert usage(quota_engine)==[]
     with quota_engine.connect() as conn:assert conn.scalar(text('SELECT count(*) FROM jobs'))==0
@@ -188,7 +192,7 @@ def test_bulk_education_guard_precedes_quota_http(review_db, monkeypatch, exhaus
     from core.dependencies import get_current_user
     from core.registry import registry
     from modules.organizations.services import EducationPolicyService
-    from modules.jobs.routes import jobs_crud
+    from modules.jobs.routes import jobs_bulk_creation
     monkeypatch.setattr(registry, '_providers', registry.providers | {'EducationPolicyProvider': EducationPolicyService()})
     identity=dict(id=3,username='admin',role='admin',group_id=1,is_active=True,
                   _auth_kind='session_jwt',quota_jobs=1,quota_period='monthly')
@@ -197,7 +201,8 @@ def test_bulk_education_guard_precedes_quota_http(review_db, monkeypatch, exhaus
         review_db.commit()
     before_jobs=review_db.scalar(text('SELECT count(*) FROM jobs'))
     before_quota=review_db.execute(text('SELECT user_id,period_key,jobs_used FROM quota_usage')).all()
-    app=FastAPI();app.include_router(jobs_crud.router)
+    app = FastAPI()
+    app.include_router(jobs_bulk_creation.router)
     def request_db():
         with Session(review_db.get_bind()) as session:yield session
     app.dependency_overrides[get_db]=request_db

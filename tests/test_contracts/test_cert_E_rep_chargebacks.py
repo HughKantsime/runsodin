@@ -26,7 +26,7 @@ def _jwt(username):
 
 @pytest.fixture
 def jobs_client(token_client, review_db, signed_license, monkeypatch):
-    from modules.jobs.routes import jobs_crud
+    from modules.jobs.routes import jobs_bulk_creation, jobs_crud
     from modules.notifications import alert_dispatcher
     from core.registry import registry
     from modules.organizations.services import EducationPolicyService
@@ -34,6 +34,7 @@ def jobs_client(token_client, review_db, signed_license, monkeypatch):
     signed_license(tier='pro', features=[])
     monkeypatch.setattr(alert_dispatcher, 'should_suppress_notification', lambda **_: True)
     client, issue = token_client
+    client.app.include_router(jobs_bulk_creation.router, prefix='/api/v1')
     client.app.include_router(jobs_crud.router, prefix='/api/v1')
     return client, issue
 

@@ -121,7 +121,7 @@ it('F12-12.7-03 census: at least 50 icon-only buttons carry aria-label (exact co
   // Design pass: two became labelled buttons (Schedule print on the model card, Dispatch on the job row).
   // 2.2.0 release merge: two more named icon-only buttons come in with the other 2.2.0 branches.
   // Attended hours adds three labeled removal buttons and the quick-visit close button.
-  expect(summary.icon_only_with_aria_label).toBe(118)
+  expect(summary.icon_only_with_aria_label).toBe(116)
 })
 
 it('F12-12.7-03 census: every icon-only button has an accessible name (aria-label, aria-labelledby or title)', () => {
@@ -136,6 +136,7 @@ it('F12-12.7-04 census: dialog-role modal surfaces include the current shared an
   // 2.3.0 disclosures use the shared named, focus-trapped, Escape-dismissable Modal.
   const disclosures = [
     'components/jobs/PrintOutcomePrompt.tsx', // Reject a completed print
+    'components/jobs/ManualRun.tsx', // Start or complete a job by hand
     'components/jobs/JobNoStart.tsx', // Confirm a start attempt did not begin
     'components/ui/ExpandableNote.tsx', // Full note
     'components/foundry/PrinterCard.tsx', // Filaments
@@ -160,7 +161,7 @@ it('F12-12.7-04 census: dialog-role modal surfaces include the current shared an
   expect(summary.custom_dialog_role_elements).toHaveLength(24)
   const dialogOnly = summary.custom_dialog_role_elements.filter(d => d.endsWith(' dialog')).length
   expect(dialogOnly).toBe(22)
-  expect(summary.shared_modal_call_sites - summary.shared_modal_alertdialog_call_sites + dialogOnly).toBe(71)
+  expect(summary.shared_modal_call_sites - summary.shared_modal_alertdialog_call_sites + dialogOnly).toBe(72)
   expect(summary.shared_modal_call_sites - summary.shared_modal_alertdialog_call_sites + dialogOnly).not.toBe(17)
 })
 

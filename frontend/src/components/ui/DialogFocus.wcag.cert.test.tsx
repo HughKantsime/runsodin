@@ -102,3 +102,25 @@ it('shared Modal keeps its focus behaviour after moving to the shared hook', asy
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(opener).toHaveFocus()
 })
+
+
+it.each([['hidden', ''], ['aria-hidden', 'true'], ['inert', ''], ['style', 'display: none']])(
+  'keeps Tab and Escape in the visible modal when a later sheet is hidden by %s', async (attribute, value) => {
+    const user = userEvent.setup()
+    render(<><SurfaceHarness /><div ref={node => { node?.setAttribute(attribute, value) }}><div role="dialog" aria-modal="true"><button>Sheet action</button></div></div></>)
+    await user.click(screen.getByText('Open surface'))
+    screen.getByText('Done').focus()
+    await user.tab()
+    expect(screen.getByRole('textbox')).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog', { name: 'Edit' })).toBeNull()
+  })
+
+
+it('does not move focus when a hidden dialog surface mounts', () => {
+  const view = render(<SurfaceHarness />)
+  fireEvent.click(screen.getByText('Open surface'))
+  view.rerender(<><SurfaceHarness /><DialogSurface role="dialog" aria-modal="true" aria-hidden="true">
+    <button>Hidden action</button></DialogSurface></>)
+  expect(screen.getByRole('textbox')).toHaveFocus()
+})

@@ -1826,7 +1826,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 11,
+      "line": 13,
       "path": "backend/modules/archives/ownership.py",
       "pattern": "qmark-parameter",
       "reason": "Authoritative job/file/Education graph reads use the shared attempt SQL adapter on SQLite and PostgreSQL; no device-sharing ownership inference",
@@ -1834,7 +1834,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 16,
+      "line": 18,
       "path": "backend/modules/archives/ownership.py",
       "pattern": "qmark-parameter",
       "reason": "Authoritative job/file/Education graph reads use the shared attempt SQL adapter on SQLite and PostgreSQL; no device-sharing ownership inference",
@@ -1842,7 +1842,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 18,
+      "line": 20,
       "path": "backend/modules/archives/ownership.py",
       "pattern": "qmark-parameter",
       "reason": "Authoritative job/file/Education graph reads use the shared attempt SQL adapter on SQLite and PostgreSQL; no device-sharing ownership inference",
@@ -1850,7 +1850,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 28,
+      "line": 30,
       "path": "backend/modules/archives/ownership.py",
       "pattern": "qmark-parameter",
       "reason": "Authoritative job/file/Education graph reads use the shared attempt SQL adapter on SQLite and PostgreSQL; no device-sharing ownership inference",
@@ -1858,7 +1858,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 37,
+      "line": 39,
       "path": "backend/modules/archives/ownership.py",
       "pattern": "qmark-parameter",
       "reason": "Authoritative job/file/Education graph reads use the shared attempt SQL adapter on SQLite and PostgreSQL; no device-sharing ownership inference",
@@ -1866,7 +1866,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 40,
+      "line": 42,
       "path": "backend/modules/archives/ownership.py",
       "pattern": "qmark-parameter",
       "reason": "Authoritative job/file/Education graph reads use the shared attempt SQL adapter on SQLite and PostgreSQL; no device-sharing ownership inference",
@@ -1874,11 +1874,19 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 51,
+      "line": 53,
       "path": "backend/modules/archives/ownership.py",
       "pattern": "qmark-parameter",
       "reason": "Authoritative job/file/Education graph reads use the shared attempt SQL adapter on SQLite and PostgreSQL; no device-sharing ownership inference",
       "source": "'SELECT s.id FROM education_submissions s '"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 77,
+      "path": "backend/modules/archives/ownership.py",
+      "pattern": "qmark-parameter",
+      "reason": "Authoritative job/file/Education graph reads use the shared attempt SQL adapter on SQLite and PostgreSQL; no device-sharing ownership inference",
+      "source": "row = execute(connection, 'SELECT spool_snapshot FROM print_jobs WHERE id=?', (print_id,)).fetchone()"
     },
     {
       "classification": "dialect-neutral",
@@ -1977,12 +1985,140 @@
       "source": "conn.execute('INSERT INTO inventory_repairs(event_id,spool_id,action,before_json,after_json) VALUES(?,?,?,?,?)',"
     },
     {
+      "classification": "dialect-neutral",
+      "line": 43,
+      "path": "backend/modules/jobs/completion_materials.py",
+      "pattern": "audited-text-sql",
+      "reason": "Completion reads file quantities and the tied job start with bound SQLAlchemy parameters in the caller transaction.",
+      "source": "pf_row = db.execute(text("
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 62,
+      "path": "backend/modules/jobs/completion_materials.py",
+      "pattern": "audited-text-sql",
+      "reason": "Completion reads file quantities and the tied job start with bound SQLAlchemy parameters in the caller transaction.",
+      "source": "pf_row = db.execute(text("
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 164,
+      "path": "backend/modules/jobs/completion_materials.py",
+      "pattern": "audited-text-sql",
+      "reason": "Completion reads file quantities and the tied job start with bound SQLAlchemy parameters in the caller transaction.",
+      "source": "running = db.execute(text(\"SELECT 1 FROM print_jobs WHERE id=:id AND scheduled_job_id=:job \""
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 220,
+      "path": "backend/modules/jobs/completion_materials.py",
+      "pattern": "audited-text-sql",
+      "reason": "Completion reads file quantities and the tied job start with bound SQLAlchemy parameters in the caller transaction.",
+      "source": "started = view.execute(text(\"SELECT actual_start FROM jobs WHERE id=:id AND printer_id=:printer\"),"
+    },
+    {
       "classification": "sqlite-provider-only",
       "line": 21,
       "path": "backend/modules/jobs/list_query.py",
       "pattern": "qmark-parameter",
       "reason": "Dialect-guarded: SQLite stores job times as text in more than one shape, so ordering and finished_since compare strftime-normalised UTC seconds plus the stored six fraction digits; PostgreSQL compares real timestamps.",
       "source": "_NUMBER = re.compile(r'^(#|job\\s*#?)?\\s*(\\d{1,15})$', re.IGNORECASE)"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 57,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "view.execute(text(statement), {'printer': printer_id})"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 81,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "busy = db.execute(text(\"SELECT id,item_name,charged_to_org_id FROM jobs WHERE printer_id=:printer \""
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 100,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "rows = view.execute(text("
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 105,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "if view.execute(text("
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 120,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "changed = view.execute(text("
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 172,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "audit = view.execute(text("
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 191,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "actor = view.execute(text(\"SELECT id,role,group_id FROM users WHERE id=:id AND is_active IS TRUE\"),"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 193,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "printer = view.execute(text(\"SELECT org_id,shared FROM printers WHERE id=:id\"), {'id': printer_id}).first()"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 199,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "rows = view.execute(text("
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 218,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "if view.execute(text(\"SELECT 1 FROM education_submissions WHERE job_id=:job\"), {'job': job_id}).first():"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 226,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "physical = view.execute(text(\"SELECT scheduled_job_id,status,printer_id FROM print_jobs WHERE id=:id\"),"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 235,
+      "path": "backend/modules/jobs/manual_run.py",
+      "pattern": "audited-text-sql",
+      "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
+      "source": "view.execute(text('UPDATE jobs SET id=id WHERE id=:job'), {'job': candidate})"
     },
     {
       "classification": "dialect-neutral",
@@ -2106,7 +2242,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 166,
+      "line": 174,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2114,23 +2250,23 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 172,
+      "line": 179,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
-      "source": "f\"\"\"UPDATE print_jobs SET"
+      "source": "cur.execute(\"UPDATE print_jobs SET status=?, ended_at=? WHERE id=?\","
     },
     {
       "classification": "dialect-neutral",
-      "line": 181,
+      "line": 184,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
-      "source": "\"SELECT job_name, scheduled_job_id, ended_at FROM print_jobs WHERE id = ?\","
+      "source": "\"SELECT job_name, scheduled_job_id, ended_at, filament_used_g FROM print_jobs WHERE id = ?\","
     },
     {
       "classification": "dialect-neutral",
-      "line": 192,
+      "line": 195,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2138,7 +2274,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 369,
+      "line": 386,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2146,15 +2282,15 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 375,
+      "line": 391,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
-      "source": "f\"\"\"UPDATE print_jobs SET"
+      "source": "cur.execute(\"UPDATE print_jobs SET status='cancelled', ended_at=? WHERE id=?\","
     },
     {
       "classification": "dialect-neutral",
-      "line": 383,
+      "line": 395,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2162,7 +2298,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 393,
+      "line": 405,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2170,7 +2306,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 458,
+      "line": 470,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2178,7 +2314,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 461,
+      "line": 473,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2186,7 +2322,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 464,
+      "line": 476,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2194,15 +2330,15 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 476,
+      "line": 488,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
-      "source": "f\"UPDATE print_jobs SET {', '.join(updates)} WHERE id = ?\","
+      "source": "f\"\"\"UPDATE print_jobs SET {', '.join(updates)}"
     },
     {
       "classification": "dialect-neutral",
-      "line": 633,
+      "line": 652,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2290,7 +2426,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 262,
+      "line": 264,
       "path": "backend/modules/organizations/education_policy_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Static source-discovery regex contains SQL vocabulary and regex question marks; it executes no database statement",
@@ -2634,7 +2770,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 393,
+      "line": 394,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2642,7 +2778,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 454,
+      "line": 458,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2650,7 +2786,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 481,
+      "line": 485,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2658,7 +2794,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 553,
+      "line": 567,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2746,7 +2882,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 408,
+      "line": 410,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2754,7 +2890,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 432,
+      "line": 434,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2762,7 +2898,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 445,
+      "line": 447,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2770,7 +2906,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 533,
+      "line": 535,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2778,7 +2914,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 560,
+      "line": 562,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2786,7 +2922,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 565,
+      "line": 567,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2794,7 +2930,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 637,
+      "line": 639,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2802,7 +2938,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 707,
+      "line": 709,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2810,7 +2946,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 710,
+      "line": 712,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2818,7 +2954,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 715,
+      "line": 717,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2826,7 +2962,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 752,
+      "line": 754,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2834,7 +2970,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 761,
+      "line": 763,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2842,7 +2978,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 775,
+      "line": 777,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -2850,7 +2986,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 776,
+      "line": 778,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -4050,6 +4186,7 @@
     }
   ],
   "patterns": [
+    "audited-text-sql",
     "delete-json-extraction",
     "sqlite3",
     "PRAGMA",

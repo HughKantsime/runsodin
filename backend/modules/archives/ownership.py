@@ -1,4 +1,6 @@
 """Content ownership from authoritative job/file references, never device sharing."""
+import json
+
 from .attempt_accounting import execute
 
 
@@ -65,6 +67,27 @@ def capture_content_owner(connection, scheduled_job_id):
     return {'state': 'known' , 'org_id': org, 'source': 'job_file',
             'scheduled_job_id': scheduled_job_id, 'print_file_id': file[0],
             'education_submission_id': marker}
+
+
+def manual_estimate_without_file_owner(connection, job_id, print_id):
+    """Allow the hand-run estimate when the archive cannot own the measured quantity."""
+    current = capture_content_owner(connection, job_id)
+    if current.get('education_submission_id') is not None or current['source'] not in ('missing_job_file', 'job_file'):
+        return False
+    row = execute(connection, 'SELECT spool_snapshot FROM print_jobs WHERE id=?', (print_id,)).fetchone()
+    snapshot = row[0] if row else None
+    if isinstance(snapshot, str):
+        try:
+            snapshot = json.loads(snapshot)
+        except ValueError:
+            snapshot = None
+    captured = snapshot.get('content_owner') if isinstance(snapshot, dict) else None
+    if isinstance(captured, dict):
+        return (captured.get('state') == 'unresolved' and captured.get('source') == 'missing_job_file'
+                and captured.get('print_file_id') is None
+                and captured.get('scheduled_job_id') in (None, job_id)
+                and captured.get('education_submission_id') is None)
+    return current['source'] == 'missing_job_file'
 
 
 def capture_sharing(value):

@@ -33,7 +33,7 @@ def main():
         from core.registry import registry
         from modules.organizations.services import EducationPolicyService
         from modules.inventory.routes import spools
-        from modules.jobs.routes import jobs_crud
+        from modules.jobs.routes import jobs_bulk_creation, jobs_crud
         from modules.inventory.models import Spool
         from modules.inventory.routes._helpers import SpoolCreate
         from core.base import SpoolStatus
@@ -52,7 +52,9 @@ def main():
         original_delivery=alert_dispatcher.deliver_staged_alert
         alert_dispatcher.deliver_staged_alert=lambda db,plan:delivered.append(plan)
         app=FastAPI();app.add_middleware(AuditActorMiddleware)
-        app.include_router(spools.router,prefix='/api');app.include_router(jobs_crud.router,prefix='/api')
+        app.include_router(spools.router, prefix='/api')
+        app.include_router(jobs_bulk_creation.router, prefix='/api')
+        app.include_router(jobs_crud.router, prefix='/api')
         @app.exception_handler(OdinError)
         async def error(request,exc):return JSONResponse(status_code=exc.status,content=exc.to_envelope())
         def database(request:Request):

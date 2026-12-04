@@ -13,7 +13,7 @@ def approval_client(review_db,signed_license,monkeypatch):
     from core.db import get_db
     from core.dependencies import get_current_user
     from core.errors import OdinError
-    from modules.jobs.routes import jobs_crud,jobs_lifecycle
+    from modules.jobs.routes import jobs_bulk_creation, jobs_crud, jobs_lifecycle
     from modules.notifications import alert_dispatcher
     from core.registry import registry
     from modules.organizations.services import EducationPolicyService
@@ -24,7 +24,9 @@ def approval_client(review_db,signed_license,monkeypatch):
     monkeypatch.setattr(alert_dispatcher,'_deliver_email',forbidden)
     monkeypatch.setattr(alert_dispatcher,'_deliver_browser_push',forbidden)
     review_db.execute(text("INSERT INTO system_config(key,value) VALUES('require_job_approval','true')"));review_db.commit()
-    app=FastAPI();app.include_router(jobs_crud.router,prefix="/api/v1");app.include_router(jobs_lifecycle.router,prefix="/api/v1")
+    app = FastAPI()
+    for module in (jobs_bulk_creation, jobs_crud, jobs_lifecycle):
+        app.include_router(module.router, prefix="/api/v1")
     from core.middleware.dry_run import dry_run_middleware
     app.middleware("http")(dry_run_middleware)
     @app.exception_handler(OdinError)

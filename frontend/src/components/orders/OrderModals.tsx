@@ -1,3 +1,4 @@
+import OrderJobs from './OrderJobs'
 import { useMoney } from '../../contexts/DisplayCurrency'
 import MeasuredFilamentCost from './MeasuredFilamentCost'
 import ShowFulfillment from './ShowFulfillment'
@@ -209,13 +210,15 @@ export function ProductionConfirmation({ item, onConfirm }: { item: any; onConfi
 }
 
 
-export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, onCancel, onDownloadInvoice, onConfirmProduction, onShowUpdated, STATUS_CLASSES, canDo }: { isOpen: boolean; order: any; onClose: () => void; onSchedule: (id: number) => void; onShip: (order: any) => void; onCancel: (order: any) => void; onDownloadInvoice: (order: any) => void; onConfirmProduction: (itemId: number, quantity: number) => Promise<void>; onShowUpdated?: (id:number)=>void; STATUS_CLASSES: Record<string, string>; canDo: (action: string) => boolean }) {
+export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, onCancel, onDownloadInvoice, onConfirmProduction, onShowUpdated, onJobsUpdated, STATUS_CLASSES, canDo }: { isOpen: boolean; order: any; onClose: () => void; onSchedule: (id: number) => void; onShip: (order: any) => void; onCancel: (order: any) => void; onDownloadInvoice: (order: any) => void; onConfirmProduction: (itemId: number, quantity: number) => Promise<void>; onShowUpdated?: (id:number)=>void; onJobsUpdated?: () => void; STATUS_CLASSES: Record<string, string>; canDo: (action: string) => boolean }) {
   const money = useMoney()
   if (!isOpen || !order) return null
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={`Order ${order.order_number || `#${order.id}`}`} size="xl" mobileSheet={false}>
       <div className="space-y-4">
+        {(order.items?.length ?? 0) > 0 && (canDo('jobs.start') || canDo('jobs.complete')) &&
+          <OrderJobs key={order.id} orderId={order.id} onUpdated={onJobsUpdated} />}
         <MeasuredFilamentCost key={order.id} orderId={order.id} />
         {/* Status & Actions */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">

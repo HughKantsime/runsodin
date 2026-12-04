@@ -178,6 +178,12 @@ def test_capture_jobs_queue_timeline_recent_and_failure_wire(wire_client):
     publish(FIXTURE, wire, indent=1, volatile={'utilization_pct'})  # hours over a wall-clock window
 
 
+@pytest.mark.parametrize('capture', ['job_203', 'job_204', 'job_205', 'pinned_blocked_job'])
+def test_captured_job_detail_without_selected_printer_has_empty_preview(capture):
+    detail = json.loads(FIXTURE.read_text())[capture]
+    assert (detail['manual_print_id'], detail['manual_print_name']) == (None, None)
+
+
 # ---------------- F04-4.3-01 drag-and-drop reorder (backend) ----------------
 
 def test_reorder_persists_only_pending_scheduled_and_skips_foreign(wire_client):

@@ -13,12 +13,12 @@ def client(review_db, monkeypatch):
     from core.dependencies import get_current_user
     from core.registry import registry
     from modules.organizations.services import EducationPolicyService
-    from modules.jobs.routes import jobs_agent, jobs_crud, jobs_lifecycle
+    from modules.jobs.routes import jobs_agent, jobs_bulk_creation, jobs_crud, jobs_lifecycle
     monkeypatch.setattr(registry, '_providers', registry.providers | {'EducationPolicyProvider': EducationPolicyService()})
     monkeypatch.setattr(jobs_agent, 'require_feature', lambda _: None)
     monkeypatch.setattr(jobs_lifecycle, 'require_feature', lambda _: None)
     app = FastAPI()
-    for module in (jobs_agent, jobs_crud, jobs_lifecycle):
+    for module in (jobs_bulk_creation, jobs_agent, jobs_crud, jobs_lifecycle):
         app.include_router(module.router)
     def request_db():
         with Session(review_db.get_bind()) as session:
@@ -47,6 +47,30 @@ def test_education_generic_mutation_denied_without_state_change(client, review_d
     assert review_db.execute(text('SELECT * FROM jobs WHERE id=13')).one() == before
     assert review_db.execute(text('SELECT * FROM education_submissions WHERE job_id=13')).one() == submission
     assert review_db.execute(text('SELECT count(*) FROM jobs')).scalar_one() == 1
+
+
+@pytest.mark.parametrize('payload', [b'{"printer_id":"invalid"}', b'{"printer_id":'])
+def test_education_start_refusal_precedes_body_validation(client, payload):
+    response = client.post('/jobs/13/start', content=payload, headers={'Content-Type': 'application/json'})
+    assert response.status_code == 409
+    assert response.json() == {'detail': 'This job belongs to Education. Use the Education workflow; '
+                                         'an unresolved printer command must be reconciled before further action.'}
+
+
+def test_generic_start_still_validates_the_optional_body(client, review_db):
+    review_db.execute(text("INSERT INTO jobs(id,item_name,status,charged_to_org_id,quantity,hold) "
+                           "VALUES(20,'Generic','pending',1,1,0)"))
+    review_db.commit()
+    response = client.post('/jobs/20/start', json={'printer_id': 'invalid', 'extra': True})
+    assert response.status_code == 422
+    assert [(e['type'], e['loc']) for e in response.json()['detail']] == [
+        ('int_type', ['body', 'printer_id']), ('extra_forbidden', ['body', 'extra']),
+    ]
+    assert review_db.execute(text('SELECT status FROM jobs WHERE id=20')).scalar_one() == 'pending'
+    legacy = client.post('/jobs/20/start', content='{', headers={'Content-Type': 'application/json'})
+    assert legacy.status_code == 200
+    assert legacy.json()['status'] == 'printing'
+    assert review_db.execute(text('SELECT status FROM jobs WHERE id=20')).scalar_one() == 'printing'
 
 
 def test_generic_reset_retains_behavior(client, review_db):

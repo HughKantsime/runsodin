@@ -160,6 +160,7 @@ class WaitingReason(BaseModel):
 class JobResponse(JobBase):
     outcome_correction_blocked: bool = False
     no_start_state: Optional[Literal["needs_check", "recorded"]] = None
+    dispatch_unavailable: bool = False
     printer_has_dispatch_claim: bool = False
 
     @model_serializer(mode='wrap')
@@ -170,6 +171,8 @@ class JobResponse(JobBase):
             result.pop('outcome_correction_blocked', None)
         if self.no_start_state is None:
             result.pop('no_start_state', None)
+        if not self.dispatch_unavailable:
+            result.pop('dispatch_unavailable', None)
         if not self.printer_has_dispatch_claim:
             result.pop('printer_has_dispatch_claim', None)
         return result
@@ -283,6 +286,8 @@ class JobResponse(JobBase):
 
 
 class JobDetailResponse(JobResponse):
+    manual_print_id: Optional[int] = None
+    manual_print_name: Optional[str] = None
     move_printer_ids: Optional[List[int]] = None  # Only pending and scheduled jobs have move destinations.
     ams_preview: Optional[dict] = None
     ams_mapping_editable: bool = False

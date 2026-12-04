@@ -123,9 +123,13 @@ def visible_jobs_query(db, current_user, org_id=None):
 
 
 def list_job_rows(db, current_user, *, statuses, printer_id, unassigned, held, finished_since,
-                  order, org_id, q, limit, offset):
+                  order, org_id, q, limit, offset, order_id=None):
     """(rows, total): the requested page and the number of jobs matching every filter."""
     query = visible_jobs_query(db, current_user, org_id)
+    if order_id is not None:
+        query = query.filter(text("EXISTS (SELECT 1 FROM order_items i JOIN orders o ON o.id=i.order_id "
+                                  "WHERE i.id=jobs.order_item_id AND o.id=:oid AND " + _org_ok(current_user, 'o.org_id') + ")"))
+        query = query.params(oid=order_id, q_org=current_user.get('group_id'))
     if statuses:
         query = query.filter(Job.status == statuses[0]) if len(statuses) == 1 else query.filter(Job.status.in_(statuses))
     if printer_id:

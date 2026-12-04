@@ -32,12 +32,12 @@ def client(review_db, monkeypatch, tmp_path):
     from modules.system import routes_backup, profile_routes, routes_settings, routes_config
     from modules.printers import camera_routes, routes_start_next
     from modules.vision.routes import detections
-    from modules.jobs.routes import jobs_crud, jobs_lifecycle
+    from modules.jobs.routes import jobs_bulk_creation, jobs_crud, jobs_lifecycle
     from modules.organizations import routes_oidc
     monkeypatch.delenv('API_KEY', raising=False)
     monkeypatch.setattr(registry, '_providers', registry.providers | {'EducationPolicyProvider': EducationPolicyService()})
     monkeypatch.setattr(routes_config, 'mqtt_republish', None)
-    monkeypatch.setattr(jobs_crud, '_deliver_queue_entries', lambda *args: None)
+    monkeypatch.setattr(jobs_bulk_creation, '_deliver_queue_entries', lambda *args: None)
     monkeypatch.setattr(routes_settings, '_branding_directory', lambda: tmp_path / 'branding')
     monkeypatch.setenv('PRINT_FILE_STORAGE_ROOT', str(tmp_path))
     payload = tmp_path / 'model.stl'; payload.write_bytes(b'owned design bytes')
@@ -50,7 +50,7 @@ def client(review_db, monkeypatch, tmp_path):
     review_db.execute(text('DELETE FROM audit_logs')); review_db.commit()
     app = FastAPI(); app.add_middleware(AuditActorMiddleware)
     for module in (exports, archives_crud, projects, spool_ops, print_files, routes_backup, profile_routes,
-                   routes_settings, routes_config, camera_routes, routes_start_next, detections, jobs_crud, jobs_lifecycle, routes_oidc):
+                   routes_settings, routes_config, camera_routes, routes_start_next, detections, jobs_bulk_creation, jobs_crud, jobs_lifecycle, routes_oidc):
         app.include_router(module.router)
     def database(request: Request):
         with Session(review_db.get_bind()) as db:

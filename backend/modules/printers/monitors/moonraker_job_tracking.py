@@ -160,6 +160,9 @@ class MoonrakerJobTracking:
                         self._last_filename = ""
                         return True
 
+                from modules.jobs.services import adopt_at_end, completion_session, deduct_manual_print_end
+                audit_rows = None
+                adopted_job_id = adopt_at_end(conn, self.printer_id, self._current_job_db_id, now_utc)
                 _, production_orders = prepare_print_job_write(conn, self._current_job_db_id)
                 prior = conn.execute(text('SELECT status FROM print_jobs WHERE id=:id'),
                                      {'id':self._current_job_db_id}).first()
@@ -171,8 +174,9 @@ class MoonrakerJobTracking:
                 # Calculate filament used (Klipper reports mm extruded)
                 # Convert mm to grams: PLA ~1.24 g/cm³, 1.75mm filament ≈ 2.98g/m
                 filament_used_g = None
-                if status.filament_used_mm and status.filament_used_mm > 0:
-                    filament_used_g = round(status.filament_used_mm / 1000.0 * 2.98, 2)
+                extruded_mm = status.filament_used_mm
+                if type(extruded_mm) in (int, float) and extruded_mm > 0:
+                    filament_used_g = round(extruded_mm / 1000.0 * 2.98, 2)
 
                 conn.execute(text("""
                     UPDATE print_jobs
@@ -200,7 +204,11 @@ class MoonrakerJobTracking:
 
                     # Auto-deduct filament if completed
                     if end_status == "completed" and ended:
-                        self._auto_deduct_filament(conn, row[0], observed_grams=filament_used_g)
+                        audit_rows = deduct_manual_print_end(
+                            conn, row[0], self.printer_id, self._current_job_db_id, adopted_job_id,
+                            observed_grams=filament_used_g)
+                        if audit_rows is None:
+                            self._auto_deduct_filament(conn, row[0], observed_grams=filament_used_g)
                 else:
                     from core.observed_jobs import link_ended_print
                     created_job_id = link_ended_print(conn, self._current_job_db_id)
@@ -213,6 +221,12 @@ class MoonrakerJobTracking:
                                alert_cancelled=True)
                 timeline_item=terminal_event(conn, self._current_job_db_id)
                 reconcile_job_write(conn, production_orders)
+                if audit_rows:
+                    from core.audit import log_audit
+                    with completion_session(conn) as db:
+                        for audit_row in audit_rows:
+                            log_audit(db, *audit_row)
+                        db.flush()
             from core.job_timeline import enqueue
             if timeline_item is not None:enqueue(timeline_item)
             # Physical completion always; the job only when its transition applied.

@@ -243,7 +243,7 @@ def clear_pins_for_deleted_printer(db, printer_id: int, *, chunk: int = 500) -> 
     return DeletedPins(ids, live)
 
 
-# Validated pin helpers for the job creation routes (modules/jobs/routes/jobs_crud.py).
+# Validated pin helpers for the single and bulk job creation routes.
 
 def require_active_pin_printer(printer):
     from fastapi import HTTPException

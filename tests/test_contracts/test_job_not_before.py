@@ -684,7 +684,7 @@ def test_suggestion_offers_next_eligible_job(dispatch_case, now):
 @pytest.mark.parametrize("seconds_until_start", [1, 60])
 def test_due_hold_creation_matches_base_row(wire_client, monkeypatch, now, path, seconds_until_start):
     from core import economic_identity
-    from modules.jobs.routes import jobs_crud
+    from modules.jobs.routes import jobs_bulk_creation, jobs_crud
     from sqlalchemy import event
     from uuid import UUID
 
@@ -702,13 +702,14 @@ def test_due_hold_creation_matches_base_row(wire_client, monkeypatch, now, path,
     def freeze_sql_clock(raw, *_):
         raw.create_function("current_timestamp", 0, lambda: clock.isoformat(sep=" "))
 
-    stage = jobs_crud._stage_prospective_queue_job
+    route_module = jobs_bulk_creation if path == "/jobs/bulk" else jobs_crud
+    stage = route_module._stage_prospective_queue_job
     def stage_then_tick(*args):
         nonlocal clock
         result = stage(*args)
         clock = now + timedelta(seconds=2)
         return result
-    monkeypatch.setattr(jobs_crud, "_stage_prospective_queue_job", stage_then_tick)
+    monkeypatch.setattr(route_module, "_stage_prospective_queue_job", stage_then_tick)
     earliest = now + timedelta(seconds=seconds_until_start)
     due = earliest + timedelta(hours=3, minutes=20)
     body = {"item_name": "Held print", "model_id": 101, "quantity": 2, "printer_id": 9,
