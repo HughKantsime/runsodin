@@ -6,7 +6,7 @@ import json
 from threading import Barrier
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
 from core.schema import bootstrap_database
@@ -222,6 +222,9 @@ def test_migrate_restart_rollback_and_concurrent_completions(native_engine, monk
         db.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id=:id"), {"id":migration.MIGRATION_ID})
     assert bootstrap_database(engine)["applied"] == [migration.MIGRATION_ID]
     assert bootstrap_database(engine)["applied"] == []
+    foreign_keys = inspect(engine).get_foreign_keys("piece_serials")
+    assert {fk["constrained_columns"][0]: fk["options"]["ondelete"] for fk in foreign_keys} == {
+        "org_id": "CASCADE", "job_id": "RESTRICT", "sequence_id": "RESTRICT"}
     with engine.begin() as db:
         for owner in (1, 2):
             db.execute(text("INSERT INTO groups(id,name) VALUES(:id,:name)"), {"id":owner, "name":f"Group {owner}"})
@@ -538,8 +541,34 @@ def test_link_finished_print_numbers_only_current_attempt_once(farm, old, linked
         assert snapshot(engine)["serials"] == expected
 
 
+def test_deleting_numbered_job_continues_sequence(farm):
+    from modules.jobs.routes.jobs_crud import router as jobs_router
+    from modules.jobs.routes.jobs_lifecycle import router as lifecycle_router
+    client, engine, *_ = farm
+    client.app.include_router(jobs_router, prefix="/api")
+    client.app.include_router(lifecycle_router, prefix="/api")
+    with engine.begin() as db:
+        db.exec_driver_sql("PRAGMA foreign_keys=ON")
+        db.execute(text("UPDATE printers SET is_active=TRUE WHERE id=1"))
+        db.execute(text("UPDATE jobs SET quantity_on_bed=2 WHERE id=1"))
+        db.execute(text("UPDATE jobs SET charged_to_org_id=1,status='printing' WHERE id=2"))
+    create(client)
+    capture(engine)
+    assert snapshot(engine)["serials"] == ["W-01", "W-02"]
+    response = client.delete("/api/jobs/1")
+    assert response.status_code == 204, response.text
+    with engine.connect() as db:
+        assert db.execute(text("SELECT count(*) FROM jobs WHERE id=1")).scalar_one() == 0
+        assert db.execute(text("SELECT count(*) FROM traceability_records WHERE job_id=1")).scalar_one() == 0
+        assert db.execute(text("SELECT count(*) FROM piece_serials WHERE job_id=1")).scalar_one() == 0
+        assert db.execute(text("SELECT next_value FROM serial_sequences")).scalar_one() == 3
+    client.post("/api/jobs/2/complete").raise_for_status()
+    assert snapshot(engine, 2)["serials"] == ["W-03"]
+
+
 @pytest.mark.parametrize("issued", [False, True])
-def test_org_deletion_retains_pieces_and_matches_undelivered_record(farm, issued):
+@pytest.mark.parametrize("delivered", [False, True])
+def test_org_deletion_follows_traceability_record(farm, issued, delivered):
     from modules.organizations.routes import router as org_router
     client, engine, *_ = farm
     client.app.include_router(org_router, prefix="/api")
@@ -549,8 +578,14 @@ def test_org_deletion_retains_pieces_and_matches_undelivered_record(farm, issued
     create(client, active=issued)
     capture(engine)
     assert snapshot(engine)["serials"] == (["W-01"] if issued else [])
+    if delivered:
+        client.post("/api/jobs/1/deliver").raise_for_status()
     response = client.delete("/api/orgs/1")
-    assert response.status_code == 200, response.text
+    assert response.status_code == (409 if delivered else 200), response.text
+    if delivered:
+        assert response.json()["detail"] == "Delivered traceability records must be retained"
     with engine.connect() as db:
-        assert db.execute(text("SELECT count(*) FROM groups WHERE id=1")).scalar_one() == 0
-        assert db.execute(text("SELECT serial FROM piece_serials")).scalars().all() == (["W-01"] if issued else [])
+        assert db.execute(text("SELECT count(*) FROM groups WHERE id=1")).scalar_one() == int(delivered)
+        assert db.execute(text("SELECT count(*) FROM jobs WHERE id=1")).scalar_one() == int(delivered)
+        assert db.execute(text("SELECT count(*) FROM traceability_records WHERE job_id=1")).scalar_one() == int(delivered)
+        assert db.execute(text("SELECT serial FROM piece_serials")).scalars().all() == (["W-01"] if issued and delivered else [])

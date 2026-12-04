@@ -36,6 +36,7 @@ def clear_job_links(db, job_ids):
     """Apply the current FK actions to locked jobs, including on older databases."""
     ids = bindparam("ids", expanding=True)
     db.execute(text("DELETE FROM alerts WHERE job_id IN :ids").bindparams(ids), {"ids": job_ids})
+    db.execute(text("DELETE FROM piece_serials WHERE job_id IN :ids").bindparams(ids), {"ids": job_ids})
     db.execute(text("UPDATE spool_usage SET job_id=NULL WHERE job_id IN :ids").bindparams(ids), {"ids": job_ids})
 
 

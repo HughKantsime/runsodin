@@ -41,7 +41,7 @@ def tables(metadata):
             Index(f"uq_serial_scope_{int(shared)}_{int(general)}", *columns, unique=True,
                   sqlite_where=where, postgresql_where=where)
     piece = Table("piece_serials", metadata,
-        Column("id", Integer, primary_key=True), Column("serial", String(64), nullable=False), owner("RESTRICT"),
+        Column("id", Integer, primary_key=True), Column("serial", String(64), nullable=False), owner("CASCADE"),
         Column("sequence_id", Integer, ForeignKey(seq.c.id, ondelete="RESTRICT"), nullable=False),
         Column("job_id", Integer, ForeignKey(jobs.c.id, ondelete="RESTRICT"), nullable=False),
         Column("attempt", Integer, nullable=False), Column("piece_index", Integer, nullable=False),
