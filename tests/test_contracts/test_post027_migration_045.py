@@ -8,6 +8,7 @@ from core.schema.migrator import MigrationError
 from core.schema.audit_integrity_version import MIGRATION_ID as AUDIT_MIGRATION_ID
 
 OFFLINE = importlib.import_module('core.schema.migrations.067_printer_offline_alert')
+FIRST_LAYER = importlib.import_module('core.schema.migrations.080_first_layer_done_alert')
 M = importlib.import_module('core.schema.migrations.045_pause_cancel_alerts')
 
 
@@ -20,8 +21,7 @@ def engine(tmp_path):
 
 def test_fresh_repeat_and_pinned_enum_matches_model(engine):
     from core.base import AlertType
-    later_labels = {'audit_integrity', 'printer_offline'}
-    assert M.CURRENT == tuple(item.value for item in AlertType if item.value not in later_labels)
+    assert M.CURRENT == tuple(item.value for item in AlertType)[:len(M.CURRENT)]
     first = bootstrap_database(engine)
     assert M.MIGRATION_ID in first['applied']
     second = bootstrap_database(engine)
@@ -100,7 +100,7 @@ def test_sqlite_legacy_enum_upgrade(engine):
 
 
 def _upgrade_legacy_enum(engine):
-    from core.base import AlertType
+    enum_migrations = [M.MIGRATION_ID, AUDIT_MIGRATION_ID, OFFLINE.MIGRATION_ID, FIRST_LAYER.MIGRATION_ID]
     bootstrap_database(engine)
     with engine.begin() as c:
         if engine.dialect.name == 'postgresql':
@@ -110,11 +110,11 @@ def _upgrade_legacy_enum(engine):
                 c.exec_driver_sql(f'ALTER TABLE {table} ALTER COLUMN alert_type TYPE public.alerttype USING alert_type::text::public.alerttype')
             c.exec_driver_sql('DROP TYPE public.alerttype_current_test')
         # Rewind every ledger entry whose labels the legacy type removes.
-        for migration_id in (M.MIGRATION_ID, AUDIT_MIGRATION_ID, OFFLINE.MIGRATION_ID):
+        for migration_id in enum_migrations:
             c.execute(text('DELETE FROM odin_schema_migrations WHERE migration_id=:id'), {'id': migration_id})
         c.execute(text("INSERT INTO users(id,username,password_hash,role,is_active) VALUES(901,'pause-test','unused','admin',TRUE)"))
         c.execute(text("INSERT INTO alert_preferences(user_id,alert_type,in_app) VALUES(901,'print_failed',FALSE)"))
-    assert bootstrap_database(engine)['applied'] == [M.MIGRATION_ID, AUDIT_MIGRATION_ID, OFFLINE.MIGRATION_ID]
+    assert bootstrap_database(engine)['applied'] == enum_migrations
     assert bootstrap_database(engine)['applied'] == []
     with engine.begin() as c:
-        assert OFFLINE.shape(c) == tuple(item.value for item in AlertType)
+        FIRST_LAYER.validate(c)
