@@ -3,6 +3,8 @@ import PageState from '../../components/ui/PageState'
 import ShowCommitments from '../../components/orders/ShowCommitments'
 import {getCurrentUser} from '../../permissions'
 import { useState, useEffect, useRef } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import type { Order } from '../../types'
 import { useNewItemShortcut } from '../../hooks/useNewItemShortcut'
 import { orders, products, orderInvoice } from '../../api'
 import { ShoppingCart, Plus, RefreshCw, Clock, TrendingUp, Package, Truck, DollarSign } from 'lucide-react'
@@ -70,8 +72,15 @@ export default function Orders() {
   const [loading, setLoading] = useState(true)
   const [statusFilter, setStatusFilter] = useState('')
   const [showModal, setShowModal] = useState(false)
-  const [showDetailModal, setShowDetailModal] = useState(false)
-  const [selectedOrder, setSelectedOrder] = useState(null)
+  const client = useQueryClient()
+  const [detailId, setDetailId] = useState<number | null>(null)
+  const { data: selectedOrder } = useQuery({
+    queryKey: ['orders', detailId],
+    queryFn: () => orders.get(detailId!),
+    enabled: detailId !== null,
+    staleTime: Infinity,
+  })
+  const cacheOrder = (order: Order) => client.setQueryData(['orders', order.id], order)
   const [formData, setFormData] = useState(EMPTY_ORDER_FORM)
   const [items, setItems] = useState([])
   const [editingOrder, setEditingOrder] = useState(null)
@@ -93,12 +102,6 @@ export default function Orders() {
     loadData()
   }, [statusFilter])
 
-  useEffect(() => {
-    const onKey = (e) => { if (e.key !== 'Escape') return; if (shippingOrder) closeShipping(); else if (editingOrder) closeEdit(); else if (showDetailModal) setShowDetailModal(false); else if (showModal) setShowModal(false) }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [shippingOrder, editingOrder, showDetailModal, showModal])
-
   const loadData = async (committedShipment = null) => {
     try {
       const [ords, prods, all] = await Promise.all([orders.list(statusFilter || null), products.list(), statusFilter ? orders.list(null) : null])
@@ -118,8 +121,8 @@ export default function Orders() {
   const openDetailModal = async (order) => {
     try {
       const full = await orders.get(order.id)
-      setSelectedOrder(full)
-      setShowDetailModal(true)
+      cacheOrder(full)
+      setDetailId(full.id)
     } catch (err: any) {
       console.error('Failed to load order:', err)
     }
@@ -236,13 +239,13 @@ export default function Orders() {
 
   const handleDelete = (id) => setConfirmAction({ title: 'Delete Order', message: 'Delete this order? This cannot be undone.', onConfirm: async () => { try { await orders.delete(id); toast.success('Order deleted'); loadData() } catch { toast.error('Failed to delete order') } setConfirmAction(null) } })
 
-  const handleSchedule = async (id) => { try { const r = await orders.schedule(id); toast.success(`Created ${r.jobs_created} jobs for this order`); loadData(); if (selectedOrder?.id === id) { const full = await orders.get(id); setSelectedOrder(full) } } catch { toast.error('Failed to schedule order') } }
+  const handleSchedule = async (id) => { try { const r = await orders.schedule(id); toast.success(`Created ${r.jobs_created} jobs for this order`); loadData(); if (selectedOrder?.id === id) { const full = await orders.get(id); cacheOrder(full) } } catch { toast.error('Failed to schedule order') } }
 
   const handleConfirmProduction = async (itemId: number, quantity: number) => {
     const orderId = selectedOrder.id
     try {
       const updated = await orders.confirmProduction(orderId, itemId, quantity)
-      setSelectedOrder(current => current?.id === orderId ? updated : current)
+      cacheOrder(updated)
       toast.success('Production quantity confirmed')
       await loadData()
     } catch (error: any) {
@@ -264,13 +267,13 @@ export default function Orders() {
       shipped = true
       setOrderList(current => current.map(row => row.id === orderId ? { ...row, ...committed } : row).filter(row => !statusFilter || row.status === statusFilter))
       setAllOrders(current => current.map(row => row.id === orderId ? { ...row, ...committed } : row))
-      setSelectedOrder(current => current?.id === orderId ? { ...current, ...committed } : current)
+      client.setQueryData<Order>(['orders', orderId], current => current && { ...current, ...committed })
       toast.success('Order marked as shipped')
       setShippingOrder(current => current?.id === orderId ? null : current)
       if (!await loadData(committed)) throw new Error('Shipment refresh failed')
       if (selectedOrder?.id === orderId) {
         const full = await orders.get(orderId)
-        setSelectedOrder(current => current?.id === orderId ? { ...full, status: committed.status, tracking_number: committed.tracking_number, shipped_date: committed.shipped_date } : current)
+        cacheOrder({ ...full, status: committed.status, tracking_number: committed.tracking_number, shipped_date: committed.shipped_date })
       }
     } catch {
       toast.error(shipped ? 'Order shipped, but details could not be refreshed' : 'Failed to mark as shipped')
@@ -280,7 +283,7 @@ export default function Orders() {
     }
   }
 
-  const handleCancel = (order) => setConfirmAction({ title: 'Cancel Order', message: `Cancel order ${order.order_number || '#' + order.id}?`, onConfirm: async () => { try { await orders.update(order.id, { status: 'cancelled' }); toast.success('Order cancelled'); loadData(); if (selectedOrder?.id === order.id) { const full = await orders.get(order.id); setSelectedOrder(full) } } catch { toast.error('Failed to cancel order') } setConfirmAction(null) } })
+  const handleCancel = (order) => setConfirmAction({ title: 'Cancel Order', message: `Cancel order ${order.order_number || '#' + order.id}?`, onConfirm: async () => { try { await orders.update(order.id, { status: 'cancelled' }); toast.success('Order cancelled'); loadData(); if (selectedOrder?.id === order.id) { const full = await orders.get(order.id); cacheOrder(full) } } catch { toast.error('Failed to cancel order') } setConfirmAction(null) } })
 
   const handleDownloadInvoice = async (order) => { try { await orderInvoice(order.id, order.order_number) } catch { toast.error('Failed to download invoice') } }
 
@@ -363,15 +366,16 @@ export default function Orders() {
       />
 
       <OrderDetailModal
-        isOpen={showDetailModal}
+        isOpen={detailId !== null}
         order={selectedOrder}
-        onClose={() => { setShowDetailModal(false); setSelectedOrder(null) }}
+        onClose={() => setDetailId(null)}
         onSchedule={handleSchedule}
         onShip={handleShip}
         onCancel={handleCancel}
         onDownloadInvoice={handleDownloadInvoice}
         onConfirmProduction={handleConfirmProduction}
-        onShowUpdated={async id=>{const full=await orders.get(id);setSelectedOrder(current=>current?.id===id?full:current);await loadData()}}
+        onJobsUpdated={loadData}
+        onShowUpdated={async id => { cacheOrder(await orders.get(id)); await loadData() }}
         STATUS_CLASSES={STATUS_CLASSES}
         canDo={canDo}
       />

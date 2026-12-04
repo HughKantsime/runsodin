@@ -6,7 +6,6 @@ import type {
   RecentTerminalJob,
   JobCreate,
   JobUpdate,
-  JobStatus,
   ScheduleResult,
   TimelineResponse,
   PrintJob,
@@ -67,7 +66,7 @@ export const jobs = {
   startByHand: (id: number, printerId: number, printId?: number): Promise<Job> => fetchAPI('/jobs/' + id + '/start', {
     method: 'POST', body: JSON.stringify({ printer_id: printerId, print_id: printId }),
   }),
-  manualPreview: (id: number, printerId: number): Promise<Job> => fetchAPI('/jobs/' + id + '?manual_printer_id=' + printerId),
+  manualPreview: (id: number, printerId: number, signal?: AbortSignal): Promise<Job> => fetchAPI('/jobs/' + id + '?manual_printer_id=' + printerId, { signal, cache: 'no-store' }),
   complete: (id: number): Promise<Job> => fetchAPI('/jobs/' + id + '/complete', { method: 'POST' }),
   recordNoStart: (id: number): Promise<{ recorded: number }> => fetchAPI(`/jobs/${id}/dispatch-attempts/no-start`, {
     method: 'POST',

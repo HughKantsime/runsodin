@@ -204,8 +204,11 @@ def _fail_active_job_for_hms(printer_id: int, hms_code: str, hms_message: str, o
             # Mark linked scheduled job as failed
             if scheduled_job_id:
                 from modules.jobs.services import transition_job, Expr
-                transition_job(cur, scheduled_job_id, 'failed', 'monitor',
-                               extra_fields={'actual_end': Expr(sql.now())})
+                applied = transition_job(cur, scheduled_job_id, 'failed', 'monitor',
+                                         extra_fields={'actual_end': Expr(sql.now())})
+                if not applied:
+                    from modules.jobs.services import settle_deferred_estimate
+                    settle_deferred_estimate(conn, scheduled_job_id, print_job_id)
 
             from core.job_terminal_observations import claim_terminal, terminal_event
             claim_terminal(conn, print_job_id)

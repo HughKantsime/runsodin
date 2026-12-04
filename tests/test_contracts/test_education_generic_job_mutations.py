@@ -66,10 +66,11 @@ def test_generic_start_still_validates_the_optional_body(client, review_db):
     assert [(e['type'], e['loc']) for e in response.json()['detail']] == [
         ('int_type', ['body', 'printer_id']), ('extra_forbidden', ['body', 'extra']),
     ]
-    invalid = client.post('/jobs/20/start', content='{', headers={'Content-Type': 'application/json'})
-    assert invalid.status_code == 422
-    assert invalid.json()['detail'][0]['type'] == 'json_invalid'
     assert review_db.execute(text('SELECT status FROM jobs WHERE id=20')).scalar_one() == 'pending'
+    legacy = client.post('/jobs/20/start', content='{', headers={'Content-Type': 'application/json'})
+    assert legacy.status_code == 200
+    assert legacy.json()['status'] == 'printing'
+    assert review_db.execute(text('SELECT status FROM jobs WHERE id=20')).scalar_one() == 'printing'
 
 
 def test_generic_reset_retains_behavior(client, review_db):

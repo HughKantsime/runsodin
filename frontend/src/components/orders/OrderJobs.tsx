@@ -5,7 +5,7 @@ import { jobs } from '../../api'
 import ManualRun from '../jobs/ManualRun'
 import { Button } from '../ui'
 
-export default function OrderJobs({ orderId, onUpdated }: { orderId: number; onUpdated: () => void }) {
+export default function OrderJobs({ orderId, onUpdated }: { orderId: number; onUpdated?: () => void }) {
   const [offset, setOffset] = useState(0)
   const size = 25
   const { data, error } = useQuery({

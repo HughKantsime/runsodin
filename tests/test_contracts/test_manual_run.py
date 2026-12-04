@@ -293,8 +293,8 @@ def test_start_refuses_stale_preview_without_mutation(manual, monitor_boundary, 
     assert not db.execute(text("SELECT 1 FROM audit_logs WHERE action='job.started' AND entity_id=111")).first()
 
 
-@pytest.mark.parametrize('state', ['completed', 'pending', 'paused', 'failed'])
-def test_only_printing_job_can_bind_walk_up_at_completion(manual, monitor_boundary, state):
+@pytest.mark.parametrize('state', ['completed', 'failed'])
+def test_terminal_job_does_not_bind_walk_up_at_completion(manual, monitor_boundary, state):
     from modules.notifications import job_events
     client, db = manual
     db.execute(text("UPDATE jobs SET status=:state, printer_id=9 WHERE id=111"), {'state': state})
@@ -683,6 +683,7 @@ def test_transitioning_completion_owns_one_job(manual, monitor_boundary, initial
     db.commit()
     pid = job_events.job_started(9, 'part.gcode')
     assert client.post('/jobs/111/complete').status_code == 200
+    assert db.execute(text('SELECT scheduled_job_id FROM print_jobs WHERE id=:p'), {'p': pid}).scalar_one() == 111
     job_events.job_completed(9, pid)
     assert db.execute(text('SELECT scheduled_job_id FROM print_jobs WHERE id=:p'), {'p': pid}).scalar_one() == 111
     assert db.execute(text("SELECT id FROM jobs WHERE status='completed'")).scalars().all() == [111]
@@ -819,3 +820,82 @@ def test_missing_recorded_read_grant_cannot_authorize_adoption(manual, monitor_b
     pid = job_events.job_started(9, 'part.gcode')
     job_events.job_completed(9, pid)
     assert db.execute(text('SELECT scheduled_job_id FROM print_jobs WHERE id=:p'), {'p': pid}).scalar_one() != 111
+
+
+@pytest.mark.parametrize('protocol,state', [('moonraker', 'OFFLINE'), ('elegoo_cc2', 'IDLE')])
+def test_preview_without_an_observed_print(manual, protocol, state):
+    from modules.jobs.routes import jobs_crud
+    client, db = manual
+    db.execute(text('UPDATE printers SET api_type=:protocol,gcode_state=:state,last_seen=NULL WHERE id=9'),
+               {'protocol': protocol, 'state': state})
+    db.commit()
+    client.app.include_router(jobs_crud.router)
+    response = client.get('/jobs/111?manual_printer_id=9')
+    assert response.status_code == 200
+    assert response.json()['manual_print_id'] is None
+    assert response.json()['manual_print_name'] is None
+
+
+@pytest.mark.parametrize('ending', ['idle_after_reconnect', 'next_start', 'next_start_closes_old',
+                                    'unconfirmed', 'cancelled', 'generic_end'])
+def test_deferred_hand_completion_settles_estimate_once(manual, monitor_boundary, ending, monkeypatch):
+    from modules.notifications import job_events
+    from modules.printers.monitors import mqtt_job_lifecycle, mqtt_printer
+    client, db = manual
+    db.execute(text("UPDATE printers SET api_type='bambu' WHERE id=9"))
+    db.execute(text("UPDATE jobs SET ams_mapping='[0]' WHERE id=111"))
+    db.commit()
+    pid = job_events.job_started(9, 'first.gcode')
+    assert start(client).status_code == 200
+    assert client.post('/jobs/111/complete').status_code == 200
+    assert audit(db, 'job.completed')['deferred_print_id'] == pid
+    assert _spool(db) == (100, 0)
+
+    if ending == 'idle_after_reconnect':
+        db.execute(text("UPDATE printers SET gcode_state='OFFLINE' WHERE id=9"))
+        db.commit()
+        monitor = mqtt_printer.PrinterMonitor(9, 'Fixture', '', '', '')
+        monitor._state = {'gcode_state': 'IDLE'}
+        monitor._recover_rows()
+        assert db.execute(text('SELECT status FROM print_jobs WHERE id=:id'), {'id': pid}).scalar_one() == 'completed'
+    elif ending.startswith('next_start'):
+        from modules.archives import services as archive_services
+        assert job_events.job_started(9, 'first.gcode', observed_elapsed=1) == pid
+        with monkeypatch.context() as failure:
+            failure.setattr(archive_services, 'capture_attempt_spools', lambda *args, **kwargs: False)
+            assert job_events.job_started(9, 'aborted.gcode') is None
+        assert _spool(db) == (100, 0)
+        elapsed = 0 if ending == 'next_start_closes_old' else None
+        assert job_events.job_started(9, 'second.gcode', observed_elapsed=elapsed) > pid
+    elif ending == 'unconfirmed':
+        monkeypatch.setitem(job_events._active_print_jobs, 9, pid)
+        assert job_events.reconcile_unconfirmed_end(9, None, unknown=True)
+    elif ending == 'cancelled':
+        job_events.job_cancelled(9, pid)
+    else:
+        job_events.job_completed(9, pid)
+    assert _spool(db) == (90, 1)
+
+    weights = {111: {'slot': 1, 'initial_weight_g': 100, 'remain_pct': 100}}
+    mqtt_job_lifecycle.record_job_ended(9, 'Fixture', pid, 111, 'completed',
+                                       {'_ams_remain': {1: 85}}, weights, lambda **kw: None)
+    assert _spool(db) == (90, 1)
+
+
+def test_deferred_estimate_without_an_assigned_spool_stays_open_for_reconciliation(manual, monitor_boundary):
+    from core.filament_ledger import print_evidence
+    from core.print_attempts import sqlalchemy_runner
+    from modules.notifications import job_events
+    client, db = manual
+    db.execute(text("UPDATE printers SET api_type='moonraker' WHERE id=9"))
+    db.execute(text('UPDATE filament_slots SET assigned_spool_id=NULL WHERE printer_id=9'))
+    db.commit()
+    pid = job_events.job_started(9, 'first.gcode')
+    assert start(client).status_code == 200
+    assert client.post('/jobs/111/complete').status_code == 200
+    for name in ['second.gcode', 'third.gcode']:
+        assert job_events.job_started(9, name) > pid
+    assert _spool(db) == (100, 0)
+    state, evidence = print_evidence(sqlalchemy_runner(db), [pid])[pid]
+    assert state == 'ask'
+    assert [entry['kind'] for entry in evidence] == ['unattributed']

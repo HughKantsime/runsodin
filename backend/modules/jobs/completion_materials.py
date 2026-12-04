@@ -270,3 +270,26 @@ def deduct_manual_print_end(executor, job_id, printer_id, print_id, adopted_job_
     from core.print_attempts import sqlalchemy_runner
     unclaimed = prior_attempt_usage(sqlalchemy_runner(view), job_id, print_id) is None
     return unclaimed, audit_rows
+
+
+def settle_deferred_estimate(executor, job_id, print_id):
+    """Settle an already hand-completed attempt when no further measurement is expected."""
+    from core.audit import log_audit
+    from core.filament_ledger import flag_reconciliation, prior_attempt_usage
+    from core.print_attempts import sqlalchemy_runner
+    from core.dispatch_observation_executor import TransactionView
+    from modules.jobs.models import Job
+
+    if job_id is None or not deferred_manual_end(TransactionView(executor), job_id, print_id):
+        return
+    with completion_session(executor) as db:
+        run = sqlalchemy_runner(db)
+        if prior_attempt_usage(run, job_id, print_id):
+            return
+        _, deductions, skip, audit_rows = deduct_completion_materials(db, db.get(Job, job_id))
+        if not deductions and not skip and not prior_attempt_usage(run, job_id):
+            flag_reconciliation(run, job_id, print_id, source='operator_complete', reason='unattributed_estimate')
+        for audit_row in audit_rows:
+            log_audit(db, *audit_row)
+        # The rollback_only session flushes into the caller's open transaction.
+        db.commit()

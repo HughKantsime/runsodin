@@ -1,13 +1,14 @@
-import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import Orders from './Orders'
+import JobRow from '../../components/jobs/JobRow'
+import { jobs } from '../../api'
 const api = vi.hoisted(() => ({ role: 'admin', list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), updateItem: vi.fn(), addItem: vi.fn(), removeItem: vi.fn(), ship: vi.fn() }))
 vi.mock('../../api', () => ({
-  jobs: { list: vi.fn().mockResolvedValue([
+  jobs: { complete: vi.fn(), list: vi.fn().mockResolvedValue([
     { id: 21, item_name: 'Fixture gear', status: 'completed' },
     { id: 22, item_name: 'Fixture spacer', status: 'completed' },
   ]) },
@@ -17,10 +18,10 @@ const order = { id: 71, order_number: 'ORDER-FIXTURE', customer_name: 'Fixture c
   { id: 100, product_id: 11, product_name: 'Fixture gear', product_sku: 'FG', quantity: 2, unit_price: 10, subtotal: 20, fulfilled_quantity: 2, is_fulfilled: true },
   { id: 101, product_id: 12, product_name: 'Fixture spacer', product_sku: 'FS', quantity: 1, unit_price: 5, subtotal: 5, fulfilled_quantity: 1, is_fulfilled: true },
 ] }
-function mount(withShortcuts = false) {
+function mount(withShortcuts = false, sibling?: React.ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(<QueryClientProvider client={client}>
-    <MemoryRouter initialEntries={['/orders']}>{withShortcuts && <Shortcuts />}<Orders /></MemoryRouter>
+    <MemoryRouter initialEntries={['/orders']}>{withShortcuts && <Shortcuts />}<Orders />{sibling}</MemoryRouter>
   </QueryClientProvider>)
 }
 async function ready() { const view = mount(); await screen.findAllByTitle('View Details'); return view }
@@ -122,4 +123,43 @@ it('F16-16.3-03 N does nothing for a user without order create permission', asyn
   fireEvent.keyDown(document, { key: 'n' })
   await new Promise(r => setTimeout(r, 50))
   expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+
+it('keeps the order open and displays the new fulfilled quantity after a hand completion', async () => {
+  const printing = { id: 21, item_name: 'Fixture gear', status: 'printing', printer_id: 9 } as const
+  vi.mocked(jobs.list).mockResolvedValueOnce([printing] as Awaited<ReturnType<typeof jobs.list>>)
+  vi.mocked(jobs.complete).mockResolvedValueOnce({ ...printing, status: 'completed' } as Awaited<ReturnType<typeof jobs.complete>>)
+  const partial = (quantity: number) => ({ ...order, items: [{ ...order.items[0], quantity: 3,
+    fulfilled_quantity: quantity, is_fulfilled: false }] })
+  api.get.mockResolvedValueOnce(partial(0)).mockResolvedValueOnce(partial(1))
+  await ready()
+  fireEvent.click(screen.getAllByTitle('View Details')[0])
+  const detail = within(await screen.findByRole('dialog', { name: 'Order ORDER-FIXTURE' }))
+  expect(detail.getByText('0/3')).toBeVisible()
+  fireEvent.click(await detail.findByText('Mark complete'))
+  fireEvent.keyDown(document, { key: 'Escape' })
+  expect(detail.getByText('0/3')).toBeVisible()
+  fireEvent.click(detail.getByText('Mark complete'))
+  const confirmation = within(screen.getByRole('dialog', { name: /Mark complete/ }))
+  fireEvent.click(confirmation.getByText('Mark complete'))
+  expect(await detail.findByText('1/3')).toBeVisible()
+  expect(jobs.complete).toHaveBeenCalledExactlyOnceWith(21)
+})
+
+
+it('refreshes an open order when a separate Jobs row completes the print', async () => {
+  const printing = { id: 31, item_name: 'Batch', status: 'printing', printer_id: 9 } as const
+  vi.mocked(jobs.complete).mockResolvedValueOnce({ ...printing, status: 'completed' } as Awaited<ReturnType<typeof jobs.complete>>)
+  const partial = (quantity: number) => ({ ...order, items: [{ ...order.items[0], quantity: 3,
+    fulfilled_quantity: quantity, is_fulfilled: false }] })
+  api.get.mockResolvedValueOnce(partial(0)).mockResolvedValueOnce(partial(1))
+  mount(false, <table><tbody><JobRow job={printing} isSelected={false} onToggleSelect={vi.fn()} onAction={vi.fn()} /></tbody></table>)
+  fireEvent.click((await screen.findAllByTitle('View Details'))[0])
+  const detail = within(await screen.findByRole('dialog', { name: 'Order ORDER-FIXTURE' }))
+  expect(detail.getByText('0/3')).toBeVisible()
+  fireEvent.click(screen.getByText('Mark complete'))
+  fireEvent.click(within(screen.getByRole('dialog', { name: /Mark complete/ })).getByText('Mark complete'))
+  expect(await detail.findByText('1/3')).toBeVisible()
+  expect(jobs.complete).toHaveBeenCalledExactlyOnceWith(31)
 })

@@ -229,6 +229,10 @@ def job_completed(
                     duration_hours=round(duration_seconds / 3600, 4) if duration_seconds is not None else None)
                 job_applied = scheduled_job_id is not None
 
+            if not job_applied:
+                from modules.jobs.services import settle_deferred_estimate
+                settle_deferred_estimate(conn, scheduled_job_id, print_job_id)
+
             from core.job_terminal_observations import claim_terminal, terminal_event
             claim_terminal(conn, print_job_id, alert_job_id=scheduled_job_id if job_applied else None)
             timeline_item=terminal_event(conn, print_job_id)
@@ -413,6 +417,9 @@ def job_cancelled(
                 from core.observed_jobs import link_ended_print
                 scheduled_job_id = link_ended_print(conn, print_job_id)
                 job_applied = scheduled_job_id is not None
+            if not job_applied:
+                from modules.jobs.services import settle_deferred_estimate
+                settle_deferred_estimate(conn, scheduled_job_id, print_job_id)
             alert_job_id = scheduled_job_id if job_applied else None
 
             from core.job_terminal_observations import claim_terminal, terminal_event
@@ -689,14 +696,14 @@ def reconcile_unconfirmed_end(printer_id, physical_job_id, *, unknown):
     from core.restart_questions import ENDED_UNKNOWN, now, reserved_name, save
     tracked = _active_print_jobs.get(printer_id)
     with live_engine.begin() as conn:
-        rows = conn.execute(text("SELECT id,job_id,filename,job_name FROM print_jobs "
+        rows = conn.execute(text("SELECT id,job_id,filename,job_name,scheduled_job_id FROM print_jobs "
                                  "WHERE printer_id=:pid AND status='running' AND id=COALESCE(:tracked,id) LIMIT 2"),
                             {'pid': printer_id, 'tracked': tracked}).all()
         if len(rows) != 1:
             if not rows and tracked is not None:
                 _active_print_jobs.pop(printer_id, None)
             return unknown or bool(rows) or tracked is not None
-        identifier, recorded_job, filename, name = rows[0]
+        identifier, recorded_job, filename, name, job_id = rows[0]
         if not unknown and not (physical_job_id and recorded_job and physical_job_id != recorded_job):
             return False
         # Leave protected attempts to their owner. An ordinary unknown end carries
@@ -710,6 +717,8 @@ def reconcile_unconfirmed_end(printer_id, physical_job_id, *, unknown):
                 "AND NOT EXISTS (SELECT 1 FROM education_submissions WHERE job_id=print_jobs.scheduled_job_id)"
             ), {'reason': ENDED_UNKNOWN, 'pid': printer_id, 'id': identifier})
             if closed.rowcount:
+                from modules.jobs.services import settle_deferred_estimate
+                settle_deferred_estimate(conn, job_id, identifier)
                 save(conn, f'restart_print:{identifier}', {
                     'outcome': 'ended_unconfirmed', 'duration_verified': False, 'usage_verified': False,
                     'reported_result': 'unknown', 'end_received_at': now()})
