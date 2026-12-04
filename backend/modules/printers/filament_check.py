@@ -20,7 +20,6 @@ The gate runs once per dispatch, in dispatch_orchestration, after options are
 validated and before any Education reservation or admission. A failure of the
 check itself never blocks dispatch.
 """
-import json
 import logging
 import math
 from dataclasses import dataclass
@@ -28,6 +27,7 @@ from typing import Optional
 
 from sqlalchemy import text
 
+from core.filament_estimates import as_json as _as_json, grams as _grams, model_grams as _model_grams, source_grams as _source_grams
 from core.filament_sources import indexed_materials
 from core.system_config_values import config_text, write_config_text
 
@@ -92,47 +92,11 @@ def write_settings(db, *, mode=None, margin_pct=None) -> None:
 
 # ------------------------------------------------------------ small helpers
 
-def _as_json(value):
-    if isinstance(value, (bytes, bytearray)):
-        value = value.decode()
-    if isinstance(value, str):
-        try:
-            return json.loads(value)
-        except ValueError:
-            return None
-    return value
-
-
-def _grams(value) -> Optional[float]:
-    if type(value) in (int, float) and math.isfinite(value) and value >= 0:
-        return float(value)
-    return None
-
-
-def _positive(value) -> Optional[float]:
-    grams = _grams(value)
-    return grams if grams else None  # zero or missing is "no estimate", not "needs nothing"
-
-
 def _mapping(value):
     mapping = _as_json(value)
     if isinstance(mapping, list) and mapping and all(type(i) is int and -1 <= i < 24 for i in mapping):
         return mapping
     return None
-
-
-def _model_grams(value) -> dict:
-    """Legacy fallback, same convention as completion: sorted keys, positional."""
-    requirements = _as_json(value)
-    if not isinstance(requirements, dict):
-        return {}
-    grams = {}
-    for index, key in enumerate(sorted(requirements)):
-        item = requirements[key]
-        amount = _positive(item.get('grams')) if isinstance(item, dict) else None
-        if amount:
-            grams[index] = amount
-    return grams
 
 
 def _material(value) -> Optional[str]:
@@ -162,22 +126,6 @@ def _pending(row) -> bool:
         return bool(isinstance(observed, dict) and observed.get('pending'))
     except Exception:
         return False
-
-
-def _source_grams(index, indexed, model_grams, mapped_count) -> Optional[float]:
-    """Per-plate file facts first; the model fallback only when unambiguous."""
-    if indexed and index in indexed:
-        item = indexed[index]
-        for key in ('used_grams', 'weight_grams'):
-            grams = _positive(item.get(key))
-            if grams:
-                return grams
-    if mapped_count <= 1:
-        if index in model_grams:
-            return model_grams[index]
-        if len(model_grams) == 1:
-            return next(iter(model_grams.values()))
-    return None
 
 
 def _only_loaded_slot(slots) -> Optional[int]:

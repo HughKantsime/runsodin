@@ -13,9 +13,19 @@ JOB_PIECE_STATUS = {
     JobStatus.REJECTED.value: "lost",
 }
 
+IN_HAND = tuple(status for status, category in JOB_PIECE_STATUS.items() if category == "in_hand")
+CLOSED_STATES = ("shipped", "cancelled", "fulfilled")
+MATCHING_JOB = ("j.model_id=b.model_id AND j.order_item_id=b.order_item_id "
+                "AND j.quantity_on_bed=b.piece_count AND j.quantity=1")
+
+
 NO_WORK = "Nothing owed"
 NO_SNAPSHOT = "This order has no scheduled print requirements."
 LINE_CHANGED = "The order items have changed since scheduling."
+
+
+def jobs_needed(owed, capacity):
+    return -(-owed // capacity) if capacity > 0 else 0
 
 
 def scheduled_lines(adapter, order_id):
@@ -32,8 +42,7 @@ def line_matches(line):
 
 def component_counts(adapter, item_id):
     """A job with changed identity can never fulfill its original binding."""
-    groups = adapter.rows("""SELECT c.model_id, c.pieces_per_unit, CASE WHEN j.model_id=b.model_id
-        AND j.order_item_id=b.order_item_id AND j.quantity_on_bed=b.piece_count AND j.quantity=1
+    groups = adapter.rows(f"""SELECT c.model_id, c.pieces_per_unit, CASE WHEN {MATCHING_JOB}
         THEN j.status ELSE NULL END AS matching_status, COALESCE(SUM(b.piece_count),0) AS pieces
         FROM order_production_components c LEFT JOIN order_production_jobs b
         ON b.order_item_id=c.order_item_id AND b.model_id=c.model_id LEFT JOIN jobs j ON j.id=b.job_id
@@ -88,7 +97,7 @@ def plate_sizes(pieces, capacity):
 
 
 def closed_order_reason(status):
-    if status in ("shipped", "cancelled", "fulfilled"):
+    if status in CLOSED_STATES:
         return f"This order is {status.value}."
     return None
 
@@ -124,7 +133,7 @@ def queue_plan(db, order, actor):
                 continue
             capacity = model.quantity_per_bed if model.quantity_per_bed is not None else 1
             owed = component["owed"]
-            jobs = -(-owed // capacity) if capacity > 0 else 0
+            jobs = jobs_needed(owed, capacity)
             visible.append(dict(component, model=model.name, pieces_per_plate=capacity, jobs_needed=jobs))
             if capacity <= 0:
                 reason = reason or "Set the model's pieces per plate to a positive number."
@@ -142,3 +151,62 @@ def queue_plan(db, order, actor):
         reason = "You need permission to schedule prints for this order."
     result.update(reason=reason, can_queue=reason is None)
     return result, planned
+
+
+def open_components(db, actor, org, scoped):
+    """Bulk read the same scheduled requirements and binding identities as queue_plan.
+
+    A stale line or inaccessible requirement invalidates the whole order plan.
+    Read permission suffices here: this projection creates no replacement jobs.
+    """
+    from itertools import groupby
+    from sqlalchemy import bindparam, text
+    from core.controlled_parts import any_controlled_data, model_visibility
+    from core.rbac import check_org_access
+
+    visible, params = model_visibility(actor) if any_controlled_data(db) else ("1=1", {})
+    order_scope = "AND (o.org_id=:org OR o.org_id IS NULL)" if scoped else ""
+    # All interpolated predicates are module-owned. Status values and organization are bound.
+    sql = text(f"""SELECT o.id AS order_id, o.order_number, s.order_item_id, s.ordered_quantity, s.mode,
+        s.order_id AS snapshot_order, s.product_id, i.quantity AS current_quantity,
+        i.product_id AS current_product, p.id AS product_exists, p.org_id AS product_org,
+        models.id, models.name, models.org_id AS model_org, models.color_requirements,
+        models.default_filament_type, models.quantity_per_bed, c.pieces_per_unit,
+        pf.filaments_json, pf.org_id AS file_org, pf.id AS file_id, models.print_file_id,
+        COALESCE(counts.pieces,0) AS credited
+        FROM orders o JOIN order_items i ON i.order_id=o.id
+        LEFT JOIN order_production_items s ON s.order_item_id=i.id
+        LEFT JOIN products p ON p.id=i.product_id
+        LEFT JOIN order_production_components c ON c.order_item_id=s.order_item_id
+        LEFT JOIN (SELECT b.order_item_id, b.model_id, SUM(b.piece_count) AS pieces
+                   FROM order_production_jobs b JOIN jobs j ON j.id=b.job_id
+                   WHERE {MATCHING_JOB} AND j.status IN :credited
+                   GROUP BY b.order_item_id,b.model_id) counts
+          ON counts.order_item_id=c.order_item_id AND counts.model_id=c.model_id
+        LEFT JOIN models ON models.id=c.model_id AND ({visible})
+        LEFT JOIN print_files pf ON pf.model_id=models.id AND pf.id=COALESCE(models.print_file_id,
+          (SELECT MAX(v.id) FROM print_files v WHERE v.model_id=models.id))
+        WHERE (o.status IS NULL OR o.status NOT IN :closed) {order_scope}
+        AND NOT EXISTS (SELECT 1 FROM order_production_items x JOIN order_items xi ON xi.id=x.order_item_id
+                        WHERE x.order_id=o.id AND xi.order_id<>o.id)
+        ORDER BY o.id,i.id,c.model_id""").bindparams(bindparam("credited", expanding=True),
+                                                     bindparam("closed", expanding=True))
+    rows = db.execute(sql, dict(params, org=org, credited=(*IN_HAND, "completed"), closed=CLOSED_STATES)).mappings()
+    for _, lines in groupby(rows, key=lambda r: r["order_id"]):
+        planned = []
+        valid = True
+        for r in lines:
+            if (r["snapshot_order"] != r["order_id"] or r["current_product"] != r["product_id"]
+                    or r["current_quantity"] != r["ordered_quantity"] or r["product_exists"] is None
+                    or not check_org_access(actor, r["product_org"])):
+                valid = False
+            elif r["mode"] not in ("historical", "consumable_only"):
+                capacity = 1 if r["quantity_per_bed"] is None else r["quantity_per_bed"]
+                if not r["id"] or not check_org_access(actor, r["model_org"]) or capacity <= 0:
+                    valid = False
+                    continue
+                owed = max(0, r["ordered_quantity"] * r["pieces_per_unit"] - r["credited"])
+                if owed:
+                    planned.append(dict(r, plates=jobs_needed(owed, capacity)))
+        if valid:
+            yield from planned

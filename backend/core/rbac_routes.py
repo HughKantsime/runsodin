@@ -336,6 +336,7 @@ ACTION_FALLBACKS: dict[tuple[str, str], str] = {
 
 # Fixed-role reads with side effects, deliberately not delegable via the matrix.
 ROLE_ROUTES: dict[tuple[str, str], str] = {
+    ("GET", "/api/spools/demand"): "viewer",
     ("GET", "/api/orders/{order_id}/owed"): "viewer",
     ("GET", "/api/spools/labels/designs"): "viewer",
     ("GET", "/api/spools/labels/render"): "viewer",
