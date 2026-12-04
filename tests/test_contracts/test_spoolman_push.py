@@ -187,8 +187,10 @@ class TestCompleteJobWiring:
     def test_deduction_carries_spoolman_id(self):
         """The deduction dict must include spoolman_spool_id so the helper
         can route pushes to the right Spoolman row."""
-        src = JOBS_LIFECYCLE.read_text()
-        fn = _get_function_source(src, "complete_job")
+        # F60 moved the deduction list out of complete_job into completion_materials.
+        assert "deduct_completion_materials(db, job)" in _get_function_source(JOBS_LIFECYCLE.read_text(), "complete_job")
+        fn = _get_function_source(
+            (JOBS_LIFECYCLE.parent.parent / "completion_materials.py").read_text(), "deduct_completion_materials")
         assert '"spoolman_spool_id":' in fn or "'spoolman_spool_id':" in fn, (
             "deductions entry missing spoolman_spool_id. The helper can't "
             "route pushes without it."

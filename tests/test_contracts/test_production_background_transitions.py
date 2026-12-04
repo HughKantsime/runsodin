@@ -81,12 +81,18 @@ def test_moonraker_auto_link_does_not_reopen_completed_production(linked_job, ra
     instance.printer_id = 9; instance._current_job_db_id = 700
     if race:
         assert client.post(f'/jobs/{identifier}/complete').status_code == 200
+    # F60: completing by hand ties the printer's one running print to the job (status 'running' only).
+    # The auto-link that follows must change nothing on a completed job, whatever completion left.
+    with engine.connect() as connection:
+        before = connection.execute(text('SELECT scheduled_job_id FROM print_jobs WHERE id=700')).scalar_one()
+    assert before == (identifier if race and print_status == 'running' else None)
     with engine.begin() as connection:
-        instance._link_job(connection, identifier)
+        linked = instance._link_job(connection, identifier)
     if race:
+        assert not linked
         assert_completed(engine, order_id, identifier)
     with engine.connect() as connection:
-        assert connection.execute(text('SELECT scheduled_job_id FROM print_jobs WHERE id=700')).scalar_one() == (None if race else identifier)
+        assert connection.execute(text('SELECT scheduled_job_id FROM print_jobs WHERE id=700')).scalar_one() == (before if race else identifier)
         if not race:
             assert connection.execute(text('SELECT status FROM jobs WHERE id=:id'), {'id':identifier}).scalar_one() == 'printing'
 
