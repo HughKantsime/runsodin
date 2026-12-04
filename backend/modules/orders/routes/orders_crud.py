@@ -2,13 +2,12 @@
 
 from core.rbac import should_filter_org, require_action
 
-from fastapi import APIRouter, Depends, HTTPException, status, Response, Request, Query
+from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.responses import Response as FastAPIResponse
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import update, text
 import math
-from typing import List, Literal, Optional
-from license_manager import feature_gate
+from typing import List, Optional
 from datetime import datetime, timezone
 import logging
 
@@ -251,31 +250,6 @@ def create_order(data: OrderCreate, current_user: dict = Depends(require_action(
     return _enrich_order_response(order, db)
 
 
-def _packing_order(db, user, match):
-    query = db.query(Order.id, Order.order_number).filter(match)
-    org = get_org_scope(user)
-    if should_filter_org(user, org):
-        query = query.filter((Order.org_id == org) | Order.org_id.is_(None))
-    matches = query.limit(2).all()
-    if not matches:
-        raise HTTPException(404, "Order not found.")
-    if len(matches) > 1:
-        raise HTTPException(409, "More than one order has that number. Scan the order tag.")
-    return matches[0]
-
-
-@router.get("/packing-reference", dependencies=[Depends(feature_gate("traceability")),
-                                                Depends(require_action("jobs.traceability", scope="read"))])
-def packing_reference(response: Response, order_id: int | None = Query(None, gt=0, lt=2**63),
-                      order_number: str | None = Query(None, min_length=1, max_length=100),
-                      current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):
-    if (order_id is None) == (order_number is None):
-        raise HTTPException(422, "Scan one order tag or enter an order number.")
-    order = _packing_order(db, current_user, Order.id == order_id if order_id is not None else Order.order_number == order_number)
-    response.headers["Cache-Control"] = "private, no-store"
-    return {"id": order.id, "order_number": order.order_number or str(order.id)}
-
-
 @router.get("/{order_id}", response_model=OrderResponse)
 def get_order(order_id: int, current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):
     """Get an order with items and P&L calculation."""
@@ -294,26 +268,16 @@ def get_order(order_id: int, current_user: dict = Depends(require_role("viewer")
         counts = dict(db.execute(text("""SELECT packed_order_item_id, count(*) FROM piece_serials
             WHERE packed_order_id=:id GROUP BY packed_order_item_id"""), {"id": order_id}).all())
         result.packing_org_id = order.org_id or 0
-    for item in result.items:
+    for stored_item, item in zip(order.items, result.items):
         if packed is not None:
             item.packed_serials = [s for group in packed.get(item.id, []) for s in group["serials"]]
             item.packed_count = counts.get(item.id, 0)
             models = requirements.get(item.id, {})
-            item.pieces_needed = sum(models.values()) if models else item.quantity
+            item.pieces_needed = sum(models.values()) if models else (stored_item.quantity or 0)
         if groups := by_line.get(item.id):
             item.serial_groups = [OrderLineSerialGroup(**group) for group in groups]
             item.serials = [serial for group in groups for serial in group["serials"]]
     return result
-
-
-@router.get("/{order_id}/tag", dependencies=[Depends(feature_gate("traceability"))])
-def order_tag(order_id: int, format: Literal["png", "pdf"] = "png",
-              current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):
-    from modules.inventory.services import render_order_tag
-    order = _packing_order(db, current_user, Order.id == order_id)
-    raw = render_order_tag(order.id, order.order_number, format)
-    return Response(raw, media_type="image/png" if format == "png" else "application/pdf",
-                    headers={"Cache-Control": "private, no-store", "Content-Disposition": f'inline; filename="order-tag.{format}"'})
 
 
 @router.patch("/{order_id}", response_model=OrderResponse)

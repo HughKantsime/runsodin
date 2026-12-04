@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from core.config import settings
 from core.schema import bootstrap_database
 from modules.jobs.serial_packing import pack_piece
-from modules.orders.routes.orders_crud import router
+from modules.orders.routes import router
 from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
 from tests.test_contracts.test_serial_labels import labels
 from tests.test_contracts.test_serial_sequences import farm
@@ -37,6 +37,15 @@ def packing(labels):
 
 def pack(client, serial="W-01", order=12):
     return client.post(f"/api/serials/{serial}/pack", json={"order_id": order})
+
+
+def test_packing_routes_registered_before_matching_order_routes():
+    from starlette.routing import Match
+
+    for path in ("/orders/packing-reference", "/orders/12/tag"):
+        scope = {"type": "http", "path": path, "method": "GET"}
+        first = next(route for route in router.routes if route.matches(scope)[0] == Match.FULL)
+        assert first.endpoint.__module__ == "modules.orders.routes.packing"
 
 
 @pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
@@ -336,6 +345,16 @@ def test_componentless_line_accepts_only_its_own_pieces(packing):
     with engine.begin() as db:
         db.exec_driver_sql("UPDATE piece_serials SET order_item_id=13,product_id=11 WHERE serial='W-02'")
     assert pack(client, "W-02").status_code == 409
+
+
+def test_componentless_line_with_null_quantity_needs_zero_pieces(packing):
+    client, engine, *_ = packing
+    with engine.begin() as db:
+        db.exec_driver_sql("DELETE FROM product_components WHERE product_id=11")
+        db.exec_driver_sql("UPDATE order_items SET quantity=NULL WHERE id=13")
+    item, = client.get("/api/orders/12").json()["items"]
+    assert item["quantity"] == 1  # Legacy display default
+    assert item["pieces_needed"] == 0
 
 
 @pytest.mark.parametrize("packed,quantity,status", [(6, 5, 200), (6, 3, 200), (6, 2, 409), (3, 2, 200)])
