@@ -16,7 +16,7 @@ test('addresses resolve to one API root, including behind a reverse proxy', () =
   }
 });
 
-const token = 'fixture-token';
+const token = 'tok-fix';
 test('all client calls use the ODIN wire format and preserve response shapes', async () => {
   const hook = { id: 19, name: 'Job alerts', events: ['job_submitted'], is_enabled: true };
   const created = { ...hook, secret: 'fixture-key' };

@@ -15,13 +15,13 @@ test('the configured event picker displays new ODIN events without a package upd
   const credential = new OdinApi();
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     assert.equal(url, 'https://odin.example/api/automation/events');
-    assert.equal(new Headers(init.headers).get('X-API-Key'), 'fixture-token');
+    assert.equal(new Headers(init.headers).get('X-API-Key'), 'tok-fix');
     return Response.json([{ label: 'New on this installation', event: 'new_on_this_installation', sample: {} }]);
   });
   const options = await trigger.methods.loadOptions[loader].call({
     async getCredentials(name: string) {
       assert.equal(name, credential.name);
-      return { baseUrl: 'https://odin.example', apiToken: 'fixture-token' };
+      return { baseUrl: 'https://odin.example', apiToken: 'tok-fix' };
     },
   });
   assert.deepEqual(options, [{ name: 'New on this installation', value: 'new_on_this_installation' }]);
@@ -30,7 +30,7 @@ test('the configured event picker displays new ODIN events without a package upd
 test('the webhook adapter sends HTTP responses and emits only authenticated raw bytes', async () => {
   const trigger = new OdinTrigger();
   const subscription = { registration: 'active', hookId: 5, secret: 'fixture' };
-  const testSubscription = { registration: 'testing', hookId: 6, secret: 'test-fixture' };
+  const testSubscription = { registration: 'testing', hookId: 6, secret: 'fix-two' };
   const raw = Buffer.from('{ "id": "event" }');
   const now = Math.floor(Date.now() / 1000);
   const signature = (key: string) => 't=' + now + ',v1=' + createHmac('sha256', key).update(now + '.').update(raw).digest('hex');
