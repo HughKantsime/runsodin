@@ -328,6 +328,19 @@ def test_later_print_resolves_error_during_live_clear_wait(api_type, later_start
                                 gcode_state='IDLE', api_type=api_type, online=True, hms_count=0, last_seen=later)
 
 
+@pytest.mark.parametrize('start,completed,expected', [
+    (None, None, True), (-1, None, True), (1, None, False), (None, -1, True), (None, 1, False), (-1, 1, False),
+])
+def test_recorded_error_rule_without_live_arguments_is_the_print_history_rule(start, completed, expected):
+    """Callers that pass no live-fault arguments (the pause reminder) keep the rule from before B204."""
+    from modules.printers.routes_integrations import unresolved_error
+    at = datetime(2026, 11, 8, 10)
+    when = lambda minutes: None if minutes is None else at + timedelta(minutes=minutes)
+    assert unresolved_error(at, when(start), when(completed)) is expected
+    assert unresolved_error(at, when(start), when(completed), gcode_state='IDLE') is expected
+    assert unresolved_error(None, when(start), when(completed)) is False
+
+
 def test_query_count_does_not_grow_with_the_fleet(ha_client, review_db):
     from sqlalchemy import event
     from sqlalchemy.orm import Session
