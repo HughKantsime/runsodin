@@ -19,7 +19,10 @@ pytestmark = pytest.mark.parametrize(
 
 
 @pytest.fixture
-def review_db(native_engine):
+def review_db(native_engine, monkeypatch):
+    # The SQL helpers pick their dialect from a process-wide flag set at import; match it to this engine.
+    from core import db_compat
+    monkeypatch.setattr(db_compat, "IS_SQLITE", native_engine.dialect.name == "sqlite")
     with review_session(native_engine) as db:
         yield db
 
