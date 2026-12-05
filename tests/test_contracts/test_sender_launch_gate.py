@@ -55,6 +55,9 @@ def test_concurrent_arm_starts_only_one_command(tmp_path):
         assert all(r is receipts[0] for r in receipts)
         assert receipts[0].worker_started
         ready(path)
+        # The file exists as soon as the worker opens it; wait for the write itself (D192).
+        deadline=time.monotonic()+3
+        while not path.read_text() and time.monotonic()<deadline:time.sleep(.01)
         assert path.read_text()=='ran\n'
     finally:group.retire();cleanup_for_test(group)
 
