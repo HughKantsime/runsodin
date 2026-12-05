@@ -96,6 +96,10 @@ def native_engine(request, tmp_path):
         with engine.begin() as connection:
             connection.exec_driver_sql('DROP SCHEMA public CASCADE')
             connection.exec_driver_sql('CREATE SCHEMA public')
+        # Each fresh boot writes a full schema of WAL; without a checkpoint a file with many PostgreSQL
+        # cases fills the 512 MB tmpfs and the server stops (D193).
+        with engine.connect().execution_options(isolation_level='AUTOCOMMIT') as connection:
+            connection.exec_driver_sql('CHECKPOINT')
         return engine
     engine = create_engine('sqlite:///' + str(tmp_path / 'native.db'))
     request.addfinalizer(engine.dispose)

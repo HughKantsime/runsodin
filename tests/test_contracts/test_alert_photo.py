@@ -542,7 +542,11 @@ class TestAlertJob:
         db.execute(text("INSERT INTO jobs(id,item_name,printer_id,status) VALUES(81,'Other',19,'scheduled')"))
         if other in ("printing", "paused", "running"):
             if other == "running" and db.get_bind().dialect.name == "postgresql":
-                pytest.skip("PostgreSQL jobstatus excludes the legacy running value")
+                # PostgreSQL's jobstatus type has no legacy 'running' value, so this case cannot exist there.
+                with pytest.raises(Exception, match="jobstatus"):
+                    db.execute(text("UPDATE jobs SET status='running' WHERE id=81"))
+                db.rollback()
+                return
             db.execute(text("UPDATE jobs SET status=:status WHERE id=81"),
                        {"status": other})
         elif other in ("physical", "unlinked"):
@@ -563,7 +567,11 @@ class TestAlertJob:
         db = delivery.db
         end = datetime.now(timezone.utc) - timedelta(minutes=minutes) if isinstance(minutes, int) else minutes
         if minutes == "bad" and db.get_bind().dialect.name == "postgresql":
-            pytest.skip("PostgreSQL timestamp columns reject malformed values")
+            # A malformed end time cannot be stored in a PostgreSQL timestamp column.
+            with pytest.raises(Exception, match="timestamp|date/time"):
+                db.execute(text("UPDATE jobs SET actual_end='bad' WHERE id=82"))
+            db.rollback()
+            return
         db.execute(text("UPDATE jobs SET status='completed',actual_end=:end WHERE id=82"), {"end": end})
         db.commit()
         delivery.hook("discord")
