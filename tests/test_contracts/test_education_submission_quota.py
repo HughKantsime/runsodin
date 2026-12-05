@@ -12,8 +12,12 @@ from sqlalchemy.orm import Session
 from core.app_errors import register_error_handlers
 from core.db import get_db
 from core.dependencies import get_current_user
-from core.quota import _get_period_key
+from core.errors import OdinError
+from core.quota import _get_period_key, release_job_quota
+from modules.jobs.services import deleting_job_links, transition_job
 from modules.organizations import education_review_service, routes_education_reviews
+from modules.organizations.education_assignment_submissions import link_submission
+from modules.organizations.education_classes_schemas import SubmissionLink
 from modules.organizations.education_policy import reconcile_dispatch_denial, reconcile_schedule_denial
 from modules.organizations.education_schemas import SubmissionRejection
 from modules.organizations.education_submission_service import process_sliced_3mf_submission
@@ -189,9 +193,115 @@ def test_revised_upload_after_rejection_counts_as_new_job(review_db, approve, tm
         storage_root=tmp_path / 'uploads',
     )
     assert revised['id'] != 14 and revised['job_id'] != 13
-    assert usage(db) == [(1, 1, 0, 0)]
+    assert usage(db) == [(1, 0, 0, 0)]
     assert approve(revised['id']).status_code == 200
+    assert usage(db) == [(1, 1, 0, 0)]
+
+
+def set_one_job_limit(db):
+    db.execute(text('UPDATE users SET quota_jobs=1 WHERE id=1'))
+    db.commit()
+
+
+def receipt_keys(db):
+    return db.scalars(text("SELECT key FROM system_config WHERE key IN "
+                           "('quota_attempt:admission:13','quota_attempt:released:13')")).all()
+
+
+def return_for_review(db, revision=2):
+    assert reconcile_dispatch_denial(db, submission_id=14, job_id=13, expected_revision=revision,
+                                     reason='Printer compatibility changed')
+
+
+def reject_returned_submission(db, revision=3):
+    education_review_service.reject_submission(
+        db, submission_id=14, principal=_principal(2),
+        body=SubmissionRejection(revision=revision, reason='Revise supports', command_id=uuid.uuid4()),
+    )
+
+
+def test_rejection_frees_print_quota_but_assignment_stays_full(setup, approve):
+    db, _, assignment = setup
+    another_submission(db, 20)
+    db.execute(text('UPDATE print_files SET compatibility_facts_json='
+                    '(SELECT compatibility_facts_json FROM print_files WHERE id=11) WHERE id=20'))
+    set_one_job_limit(db)
+    attach(db, assignment)
+    assert approve(revision=2).status_code == 200
+    assert_refused(approve(20))
+    return_for_review(db, revision=3)
+    reject_returned_submission(db, revision=4)
+    assert usage(db) == [(1, 0, 0, 0)]
+    with pytest.raises(OdinError, match='Assignment submission quota reached'):
+        link_submission(db, _principal(1), assignment['id'], SubmissionLink(submission_id=20, revision=1))
+    db.rollback()
+    assert approve(20).status_code == 200
+    assert usage(db) == [(1, 1, 0, 0)]
+
+
+def test_rejection_refunds_original_owner_and_period(review_db, approve):
+    db = review_db
+    set_one_job_limit(db)
+    with patch('core.quota._get_period_key', return_value='2026-10') as period:
+        assert approve().status_code == 200
+        period.return_value = '2026-11'
+        db.execute(text('UPDATE jobs SET charged_to_user_id=4 WHERE id=13'))
+        return_for_review(db)
+        assert receipt_keys(db) == ['quota_attempt:admission:13']
+        assert usage(db) == [(1, 1, 0, 0)]
+        reject_returned_submission(db)
+    assert db.execute(text('SELECT user_id,period_key,jobs_used FROM quota_usage')).all() == [(1, '2026-10', 0)]
+
+
+@pytest.mark.parametrize('started', [False, True], ids=['queued', 'observed-print'])
+def test_operator_cancel_refunds_only_before_start(review_db, approve, started):
+    db = review_db
+    set_one_job_limit(db)
+    assert approve().status_code == 200
+    if started:
+        db.execute(text("INSERT INTO print_jobs(printer_id,filename,started_at,status,scheduled_job_id) "
+                        "VALUES (9,'part.3mf',CURRENT_TIMESTAMP,'running',13)"))
+    assert transition_job(db, 13, 'cancelled', 'operator')
+    assert usage(db) == [(1, int(started), 0, 0)]
+
+
+def test_deleting_approved_job_refunds_and_clears_markers(review_db, approve):
+    db = review_db
+    set_one_job_limit(db)
+    assert approve().status_code == 200
+    # A live Education submission protects its job from deletion.
+    db.execute(text('DELETE FROM education_submissions WHERE id=14'))
+    with deleting_job_links(db, [13]):
+        assert db.execute(text('DELETE FROM jobs WHERE id=13')).rowcount == 1
+    db.commit()
+    assert usage(db) == [(1, 0, 0, 0)]
+    assert receipt_keys(db) == []
+
+
+def test_previously_refunded_job_requires_fresh_approval_quota(review_db, approve):
+    db = review_db
+    set_one_job_limit(db)
+    assert approve().status_code == 200
+    return_for_review(db)
+    # No Education route reopens a rejected job. Seed its refunded state in review.
+    release_job_quota(db, 13)
+    assert usage(db) == [(1, 0, 0, 0)]
+    db.execute(text('UPDATE quota_usage SET jobs_used=1 WHERE user_id=1'))
+    db.commit()
+    assert_refused(approve(revision=3))
+    assert state(db, 14) == ('submitted', 'submitted', 3)
+    assert receipt_keys(db) == ['quota_attempt:released:13']
+    db.execute(text('UPDATE users SET quota_jobs=2 WHERE id=1'))
+    db.commit()
+    assert approve(revision=3).status_code == 200
     assert usage(db) == [(1, 2, 0, 0)]
+    assert receipt_keys(db) == ['quota_attempt:admission:13']
+
+
+def test_unlimited_approval_has_no_receipt(review_db, approve):
+    assert approve().status_code == 200
+    assert usage(review_db) == []
+    assert receipt_keys(review_db) == []
 
 
 def test_auto_approval_stops_at_quota_and_keeps_assignment(setup):
