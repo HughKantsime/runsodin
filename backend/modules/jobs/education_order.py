@@ -5,7 +5,7 @@ from sqlalchemy import text
 from core.base import DEFAULT_JOB_PRIORITY
 
 
-def education_order(rows, education_ids, value=lambda row, key: getattr(row, key)):
+def education_order(rows, education_ids, value=lambda row, key: getattr(row, key), *, tie_order=None):
     result = list(rows)
     slots = defaultdict(list)
     for index, row in enumerate(rows):
@@ -14,7 +14,8 @@ def education_order(rows, education_ids, value=lambda row, key: getattr(row, key
     for indices in slots.values():
         ordered = sorted((rows[i] for i in indices), key=lambda row: (
             value(row, 'queue_position') is None,
-            value(row, 'queue_position') if value(row, 'queue_position') is not None else 0))
+            value(row, 'queue_position') if value(row, 'queue_position') is not None else 0,
+            tie_order[value(row, 'id')] if tie_order else 0))
         for index, row in zip(indices, ordered):
             result[index] = row
     return result

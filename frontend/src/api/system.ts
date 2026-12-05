@@ -32,6 +32,7 @@ export interface AttendedHoursWindowSummary {
 }
 
 export interface AppConfig {
+  scheduler_job_order?: 'queue' | 'shortest_first';
   auto_start_gap_seconds?: number;
   auto_dispatch_enabled?: boolean;
   currency?: string | null;

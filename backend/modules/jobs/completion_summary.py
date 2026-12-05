@@ -221,11 +221,11 @@ def next_suggestion(db, printer, *, visible=None, at=None, actor=None, include_p
     recipe_config = recipe_configuration_key(db, printer.id)
     from core.controlled_parts import job_visibility
     clause, parameters = job_visibility(actor)
+    from modules.jobs.scheduler_job_order import ORM_QUEUE_ORDER, ordered_jobs
     candidates = db.query(Job).filter(text(clause)).params(**parameters).filter(Job.status == 'pending', Job.hold.is_(False)).order_by(
-        Job.effective_priority, Job.queue_position.is_(None), Job.queue_position, Job.created_at, Job.id).all()
-    from modules.jobs.education_order import education_order
+        ORM_QUEUE_ORDER).all()
     education_ids = set(db.execute(text('SELECT job_id FROM education_submissions')).scalars())
-    candidates = education_order(candidates, education_ids)
+    candidates = ordered_jobs(db, candidates, education_ids, now=at)
     ranked = []
     for scheduler_index, job in enumerate(candidates):
         if visible is not None and not visible(job):

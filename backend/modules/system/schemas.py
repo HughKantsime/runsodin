@@ -3,7 +3,7 @@ modules/system/schemas.py — Pydantic schemas for the system domain.
 """
 
 from datetime import datetime
-from typing import Optional, List, Any
+from typing import Optional, List, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -113,6 +113,7 @@ class ConfigUpdate(BaseModel):
     blackout_end: Optional[str] = None
     blackout_timezone: Optional[str] = None  # IANA name; the quiet-hours clock times are in it
     auto_start_gap_seconds: int = Field(default=0, strict=True, ge=0, le=1800)
+    scheduler_job_order: Literal["queue", "shortest_first"] = "queue"
     scheduler_material_mode: Optional[str] = None
     farm_timezone: Optional[str] = None  # IANA name; where the farm's "today" starts. "" clears it
     attended_hours: Optional[dict] = None  # When someone is at the printers + farm bed-clear default

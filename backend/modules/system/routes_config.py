@@ -598,7 +598,6 @@ async def lookup_hms(code: str, current_user: dict = Depends(require_role("viewe
         log.error(f"HMS code lookup failed: {e}")
         raise HTTPException(500, "Internal server error")
 
-
 # ============== Config ==============
 
 @router.get("/config", tags=["Config"])
@@ -606,7 +605,7 @@ def get_config(current_user: dict = Depends(require_role("viewer")), db: Session
     """Get current configuration."""
     from core.auto_start_gap import gap_seconds
     from core.scheduler_settings import auto_dispatch_enabled, get_blackout, get_blackout_timezone
-    from modules.jobs.services import scheduler_material_mode as get_mode
+    from modules.jobs.services import get_job_order, scheduler_material_mode as get_mode
     from core.farm_time import farm_zone_source, get_farm_timezone
     from core.attended_hours import get_attended_hours, get_attended_window_summary
     blackout_start, blackout_end = get_blackout(db)
@@ -621,6 +620,7 @@ def get_config(current_user: dict = Depends(require_role("viewer")), db: Session
         "blackout_end": blackout_end,
         # null: the window was never saved with a time zone, so its clock times are UTC
         "blackout_timezone": get_blackout_timezone(db),
+        "scheduler_job_order": get_job_order(db),
         "scheduler_material_mode": get_mode(db),
         "auto_start_gap_seconds": gap_seconds(db),
         "auto_dispatch_enabled": auto_dispatch_enabled(),
@@ -652,6 +652,9 @@ def update_config(config: ConfigUpdate, current_user: dict = Depends(require_sup
         set_blackout(db, config.blackout_start, config.blackout_end, config.blackout_timezone)
 
     mode_change = {}
+    if "scheduler_job_order" in config.model_fields_set:
+        from modules.jobs.services import set_job_order
+        set_job_order(db, config.scheduler_job_order)
     if "auto_start_gap_seconds" in config.model_fields_set:
         from core.auto_start_gap import set_gap_seconds
         set_gap_seconds(db, config.auto_start_gap_seconds)

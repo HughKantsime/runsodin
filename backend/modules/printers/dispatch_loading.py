@@ -176,8 +176,7 @@ def _is_quiet_hours_now(now=None, *, printer_id=None) -> bool:
 def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, deferred: bool = False, now=None) -> Optional[dict]:
     """Find the next scheduled job for this printer with a recorded file path."""
     from modules.printers.dispatch_start_gates import person_start_refusal
-    from modules.jobs.services import not_before
-    from core.base import DEFAULT_JOB_PRIORITY
+    from modules.jobs.services import QUEUE_ORDER_SQL, not_before, ordered_jobs, ordered_waiting, row_duration
     from core.db import engine
     from sqlalchemy import text
     from core.dispatch_payload_selection import SELECTED_PRINT_FILE_JOIN_SQL
@@ -194,6 +193,7 @@ def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, defe
                 text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragment: the SELECTED_PRINT_FILE_JOIN_SQL module constant; values are bound
                     f"""
                 SELECT j.hold, j.not_before, j.id, j.item_name, j.printer_id, j.priority, j.queue_position, j.created_at,
+                       j.duration_hours, m.build_time_hours, j.quantity,
                        s.id AS education_submission_id, pf.stored_path, pf.original_filename
                 FROM jobs j
                 LEFT JOIN education_submissions s ON s.job_id=j.id
@@ -210,27 +210,25 @@ def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, defe
                                            AND busy.status IN ('printing', 'paused'))))
                   AND pf.stored_path IS NOT NULL
                   AND pf.stored_path != ''
-                ORDER BY COALESCE(j.priority, :default_priority) ASC, (j.queue_position IS NULL) ASC, j.queue_position ASC,
-                         j.created_at ASC, j.id ASC
+                ORDER BY {QUEUE_ORDER_SQL}
                 """),
-                {"pid": printer_id, "default_priority": DEFAULT_JOB_PRIORITY, "deferred": deferred, "now": cutoff},
+                {"pid": printer_id, "deferred": deferred, "now": cutoff},
             ).fetchall()
-            from modules.jobs.services import education_order, ordered_waiting
             from core.controlled_parts import dispatch_refusal
             expected_refusal = "not_before" if deferred else None
             candidates = [
-                dict(row._mapping) for row in rows
+                row for row in rows
                 if person_start_refusal(row._mapping, now) == expected_refusal
                 and not dispatch_refusal(conn, row.id, printer_id)
             ]
-            candidates = education_order(candidates,
-                {row['id'] for row in candidates if row['education_submission_id'] is not None},
-                lambda row, key: row[key])
+            candidates = ordered_jobs(conn, candidates,
+                {row.id for row in candidates if row.education_submission_id is not None},
+                now=now, duration=row_duration)
             waiting = ordered_waiting(conn, printer_id)
             head = waiting[0]['id'] if waiting and not waiting[0]['hold'] else None
             # A blocked/pending head stalls Education only; generic candidates remain.
-            return next((row for row in candidates
-                if row['education_submission_id'] is None or (not generic_only and row['id'] == head)), None)
+            return next((dict(row._mapping) for row in candidates
+                if row.education_submission_id is None or (not generic_only and row.id == head)), None)
     except Exception as e:
         log.error(f"[dispatch] Job lookup failed for printer {printer_id}: {e}")
         return None

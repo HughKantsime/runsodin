@@ -35,6 +35,14 @@ class PieceSerial(Base):
     __table__ = _serial_tables[1]
 
 
+def known_duration_hours(job_hours, model_hours, quantity) -> Optional[float]:
+    """Total estimated print time when both the per-print time and count are known."""
+    hours = job_hours or model_hours
+    if hours and hours > 0 and quantity and quantity > 0:
+        return hours * quantity
+    return None
+
+
 class Job(Base):
     """
     A print job in the queue.
@@ -161,6 +169,11 @@ class Job(Base):
                 return self.model.required_colors
             return []
         return [c.strip().lower() for c in self.colors_required.split(",") if c.strip()]
+
+    @property
+    def known_duration(self) -> Optional[float]:
+        model_hours = self.model.build_time_hours if not self.duration_hours and self.model else None
+        return known_duration_hours(self.duration_hours, model_hours, self.quantity)
 
     @property
     def effective_duration(self) -> Optional[float]:

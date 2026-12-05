@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Shortest job first: an optional job order that runs shorter prints first within the same priority (Queue order stays the default).
 - Staggered starts: with automatic dispatch on, set a wait between automatic starts so printers that become ready together do not all heat at once (off by default).
 - Gotify is now an alert channel: enter your server address and app token under Webhooks and use Test to check it. Alert channels on your own network: a platform administrator can allow Gotify, ntfy and generic webhooks to send to private network addresses (off by default).
 - Alerts when the print queue needs more of a filament than you have in stock (uses your Spool running low alert settings).
