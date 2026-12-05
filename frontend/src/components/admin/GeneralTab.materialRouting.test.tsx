@@ -85,7 +85,7 @@ it('defaults to Queue order and saves Shortest job first with the scheduling set
   const field = await screen.findByRole('combobox', { name: 'Job order' })
   await waitFor(() => expect(field).toBeEnabled())
   expect(field).toHaveDisplayValue('Queue order')
-  expect(field).toHaveAccessibleDescription(/Within the same priority.*no known print time go last.*more than two days/)
+  expect(field).toHaveAccessibleDescription('Within the same priority, shorter prints go first. Jobs with no known print time go last. A job created more than two days ago goes ahead of shorter ones. Class (Education) jobs keep their own order.')
   fireEvent.change(field, { target: { value: 'shortest_first' } })
   expect(field).toHaveDisplayValue('Shortest job first')
   fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))

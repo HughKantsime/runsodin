@@ -1,5 +1,6 @@
 """Queue order and shortest-first share the same rules at each selection point."""
 from datetime import datetime, timedelta
+from random import Random
 
 import pytest
 from sqlalchemy import text
@@ -112,6 +113,101 @@ def test_shorter_education_job_cannot_pass_its_manual_head(queued):
     queued.execute(text("UPDATE jobs SET hold=TRUE WHERE id=42"))
     queued.commit()
     assert _get_next_scheduled_job(9, now=NOW) is None
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)
+def test_old_education_tail_cannot_promote_its_new_head(queued, queue):
+    db = queued
+    order(db, [42, 41, 13])
+    db.execute(text("UPDATE jobs SET printer_id=9, status='scheduled', hold=FALSE, priority=3, "
+                    "created_at=:now, duration_hours=CASE id WHEN 42 THEN 8 ELSE 1 END, quantity=1"),
+               {"now": NOW})
+    db.execute(text("UPDATE jobs SET queue_position=CASE id WHEN 201 THEN 0 WHEN 202 THEN 1 "
+                    "WHEN 42 THEN 2 WHEN 41 THEN 3 WHEN 13 THEN 4 ELSE 5 END"))
+    db.execute(text("UPDATE jobs SET created_at=:old WHERE id=41"), {"old": NOW - timedelta(hours=72)})
+    db.execute(text("UPDATE jobs SET created_at=:old WHERE id=203"), {"old": NOW - timedelta(hours=49)})
+    db.commit()
+    assert _get_next_scheduled_job(9, now=NOW)["id"] == 201
+    set_job_order(db, "shortest_first")
+    db.commit()
+    assert _get_next_scheduled_job(9, now=NOW)["id"] == 203
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)
+def test_plate_clear_keeps_manual_education_head_in_batch(queued, queue, monkeypatch):
+    db = queued
+    monkeypatch.setattr(not_before, "now_utc", lambda: NOW)
+    db.execute(text("UPDATE jobs SET status='waiting_plate_clear', priority=3, quantity=1, created_at=:now, "
+                    "queue_position=id, duration_hours=CASE id WHEN 13 THEN 8 WHEN 201 THEN 10 "
+                    "WHEN 203 THEN 0.5 ELSE 1 END"),
+               {"now": NOW})
+    # The other printer's long generic job occupies a slot before the Education head.
+    db.execute(text("UPDATE jobs SET queue_position=0 WHERE id=201"))
+    db.execute(text("UPDATE jobs SET printer_id=9 WHERE id=203"))
+    db.execute(text("UPDATE jobs SET status='pending' WHERE id=41"))
+    db.execute(text("UPDATE jobs SET priority=4 WHERE id=13"))
+    # Legacy plate-clear orders by priority before manual position.
+    assert select_plate_clear(db, [9])[0] == {9: 42}
+    set_job_order(db, "shortest_first")
+    assert select_plate_clear(db, [9])[0] == {9: 13}
+    assert select_plate_clear(db, [9, 201])[0] == {9: 13, 201: 202}
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)
+@pytest.mark.parametrize("seed", [39, 48, 72])
+def test_seeded_education_slots_in_all_four_selectors(queued, queue, monkeypatch, seed):
+    from modules.jobs import scheduler_job_order, services
+
+    db = queued
+    rng = Random(seed)
+    education_ids = {13, 41, 42}
+    queue_ids = [13, 41, 42, 201, 202, 203]
+    rng.shuffle(queue_ids)
+    hours = {jid: rng.randint(1, 8) for jid in queue_ids}
+    for position, jid in enumerate(queue_ids):
+        db.execute(text("UPDATE jobs SET printer_id=201, hold=FALSE, priority=3, queue_position=:pos, "
+                        "quantity=1, duration_hours=:hours, created_at=:now WHERE id=:jid"),
+                   {"jid": jid, "pos": position, "hours": hours[jid], "now": NOW})
+    monkeypatch.setattr(not_before, "now_utc", lambda: NOW)
+    # Dispatch, Start next and plate-clear expose only the winner. Capture each actual
+    # candidate list before downstream eligibility checks or scheduling change the queue.
+    seen = []
+
+    def capture(*args, **kwargs):
+        rows = ordered_jobs(*args, **kwargs)
+        seen.append([row.id for row in rows])
+        return rows
+
+    monkeypatch.setattr(scheduler_job_order, "ordered_jobs", capture)
+    monkeypatch.setattr(services, "ordered_jobs", capture)
+    for mode in ("queue", "shortest_first"):
+        set_job_order(db, mode)
+        generic = iter(sorted((jid for jid in queue_ids if jid not in education_ids), key=hours.get))
+        expected = queue_ids if mode == "queue" else [
+            jid if jid in education_ids else next(generic) for jid in queue_ids]
+        for status, select in [
+            ("scheduled", lambda: _get_next_scheduled_job(201, now=NOW)),
+            ("waiting_plate_clear", lambda: select_plate_clear(db, [201])),
+            ("pending", lambda: next_suggestion(db, queue, at=NOW)),
+            ("pending", lambda: Scheduler().run(db, start_date=NOW)),
+        ]:
+            db.execute(text("UPDATE jobs SET status=:status, printer_id=201"), {"status": status})
+            db.commit()
+            seen.clear()
+            select()
+            assert seen == [expected], (seed, mode, status)
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)
+def test_aging_starts_at_later_of_creation_and_not_before(review_db):
+    set_job_order(review_db, "shortest_first")
+    # Oldest first among aged jobs, then shortest first at and inside the cutoff.
+    timestamps = [(100, 50), (90, 48), (70, None), (51, 80), (2, 90), (1, None)]
+    jobs = [Job(id=i, priority=3, quantity=1, duration_hours=10-i,
+                created_at=NOW-timedelta(hours=age),
+                not_before=NOW-timedelta(hours=start) if start is not None else None)
+            for i, (age, start) in enumerate(timestamps)]
+    assert [j.id for j in ordered_jobs(review_db, jobs, now=NOW)] == [2, 3, 0, 5, 4, 1]
 
 
 def test_duration_uses_real_estimates_without_changing_slot_length():

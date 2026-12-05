@@ -465,7 +465,7 @@ export default function GeneralTab() {
             <option value="shortest_first">Shortest job first</option>
           </select>
           <p id="scheduler-job-order-help" className="mt-1 text-xs text-[var(--brand-text-secondary)]">
-            Within the same priority, shorter prints go first. Jobs with no known print time go last. A job that has waited more than two days goes ahead of shorter ones.
+            Within the same priority, shorter prints go first. Jobs with no known print time go last. A job created more than two days ago goes ahead of shorter ones. Class (Education) jobs keep their own order.
           </p>
         </div>
         <div className="grid grid-cols-2 gap-3 md:gap-4 max-w-md">
