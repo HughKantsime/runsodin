@@ -4,6 +4,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import * as permissions from '../../permissions'
 import OrgManager from './OrgManager'
 import { FarmAlertQuietHours } from './AlertQuietHoursZone'
 import WebhookSettings from './WebhookSettings'
@@ -148,6 +149,54 @@ test('CertENotif: Pushover option shows the credential format', async () => {
   fireEvent.click(await screen.findByRole('button', { name: /Add Webhook/ }))
   fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'pushover' } })
   expect(screen.getByPlaceholderText('user_key|api_token')).toBeInTheDocument()
+})
+
+test('Gotify accepts a server address and a password field and clears the token after saving', async () => {
+  const address = 'https://alerts.test'
+  wire({ 'GET /webhooks': [{ id: 41, name: 'Farm alerts', webhook_type: 'gotify', url: address, has_token: true }],
+         'POST /webhooks': { success: true } })
+  render(<WebhookSettings />)
+  expect(await screen.findByText('Farm alerts')).toBeVisible()
+  expect(screen.queryByLabelText('App token')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Add Webhook' }))
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'gotify' } })
+  const input = screen.getByLabelText('App token')
+  expect(input).toHaveAttribute('type', 'password')
+  expect(input).toHaveValue('')
+  fireEvent.change(screen.getByLabelText('Server address'), { target: { value: address } })
+  expect(screen.getByRole('button', { name: 'Create Webhook' })).toBeDisabled()
+  fireEvent.change(input, { target: { value: 'bad|key' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create Webhook' }))
+  expect(calls.some(c => c.method === 'POST')).toBe(false)
+  fireEvent.change(input, { target: { value: 'app-key' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create Webhook' }))
+  await waitFor(() => expect(screen.queryByLabelText('App token')).toBeNull())
+  expect(calls.find(c => c.method === 'POST')?.body).toMatchObject({ webhook_type: 'gotify', url: address + '|app-key' })
+  fireEvent.click(screen.getByRole('button', { name: 'Add Webhook' }))
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'gotify' } })
+  expect(screen.getByLabelText('App token')).toHaveValue('')
+})
+
+test.each([null, 1])('Private addresses checkbox for an administrator in group %s', async group_id => {
+  const user = vi.spyOn(permissions, 'getCurrentUser').mockReturnValue({ username: 'admin', role: 'admin', group_id })
+  try {
+    wire({ 'GET /webhooks': [], 'GET /webhooks/network-setting': { allow_private: false },
+           'PUT /webhooks/network-setting': { allow_private: true } })
+    render(<WebhookSettings />)
+    await screen.findByText('No webhooks configured')
+    const name = 'Allow Gotify, ntfy and generic webhooks to send to private network addresses'
+    if (group_id) {
+      expect(screen.queryByRole('checkbox', { name })).toBeNull()
+      expect(calls.some(c => c.path === '/webhooks/network-setting')).toBe(false)
+    } else {
+      const checkbox = screen.getByRole('checkbox', { name })
+      await waitFor(() => expect(checkbox).toBeEnabled())
+      expect(checkbox).not.toBeChecked()
+      fireEvent.click(checkbox)
+      await waitFor(() => expect(checkbox).toBeChecked())
+      expect(calls.find(c => c.method === 'PUT')).toMatchObject({ path: '/webhooks/network-setting', body: { allow_private: true } })
+    }
+  } finally { user.mockRestore() }
 })
 
 // ---------------- SMTP UI ----------------

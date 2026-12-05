@@ -13,6 +13,7 @@ class WebhookKind(str, Enum):
     TELEGRAM = "telegram"
     PUSHOVER = "pushover"
     WHATSAPP = "whatsapp"
+    GOTIFY = "gotify"
     GENERIC = "generic"
 
 

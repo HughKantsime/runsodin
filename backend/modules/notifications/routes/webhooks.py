@@ -6,6 +6,13 @@ from sqlalchemy import text
 import json
 import logging
 import threading
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel
+from core.system_config_values import write_config_text
+from core.traceability import lock_policy_scope
+from modules.notifications import alert_channel_network as network
+from modules.notifications.webhook_payloads import gotify_post, webhook_accepted
 
 from modules.notifications.event_selection import canonical_selection, selects_event, serialize_event_selection
 
@@ -57,11 +64,52 @@ _CREDENTIAL_FORMATS = {
 }
 
 
-def _validate_webhook_destination(url: str, webhook_type: str) -> None:
+_GOTIFY_ADDRESS = "Enter the Gotify server address, for example https://gotify.example.com"
+_GOTIFY_TOKEN = "Enter the Gotify app token"
+_REFUSED_ADDRESS = ("ODIN could not send to this address. It is on a private network "
+                    "(allow that under Webhooks if the server is yours) or the name could not be found.")
+
+
+def _gotify_origin(address):
+    try:
+        parts = urlsplit(address)
+        if (parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None
+                or any(c in address for c in ("?", "#", "\\")) or "|" in parts.netloc
+                or not _re.fullmatch(r"(?:\[[^]\[]+\]|[^:\[\]]+)(?::[0-9]+)?", parts.netloc)
+                or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in address) or parts.port == 0):
+            raise ValueError
+        return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        raise HTTPException(400, _GOTIFY_ADDRESS) from None
+
+
+def _gotify_destination(value, previous=None):
+    if not isinstance(value, str) or not value:
+        raise HTTPException(400, _GOTIFY_ADDRESS)
+    old_address, _, old_token = (previous or "").rpartition("|")
+    if value == old_address or "|" not in value:
+        address, token = value, ""
+    else:
+        address, token = value.rsplit("|", 1)
+    origin = _gotify_origin(address)
+    if not token and old_token:
+        if origin != _gotify_origin(old_address):
+            raise HTTPException(400, "Enter the app token again when you change the server address.")
+        token = old_token
+    if not _re.fullmatch(r"[^\s|]{1,256}", token) or any(ord(c) < 32 or ord(c) == 127 for c in token):
+        raise HTTPException(400, _GOTIFY_TOKEN)
+    return f"{address}|{token}"
+
+
+def _validate_webhook_destination(url: str, webhook_type: str, allow_private=False) -> None:
     """URL types get SSRF validation; fixed-provider types get credential-format validation."""
     fmt = _CREDENTIAL_FORMATS.get((webhook_type or "").lower())
     if fmt is None:
-        _validate_webhook_url(url)
+        address = url.rsplit("|", 1)[0] if webhook_type == "gotify" else url
+        if allow_private or webhook_type == "gotify":
+            _validate_webhook_url(address, allow_hook_private=allow_private)
+        else:
+            _validate_webhook_url(address)
         return
     pattern, message = fmt
     if not isinstance(url, str) or not pattern.fullmatch(url.strip()):
@@ -69,6 +117,27 @@ def _validate_webhook_destination(url: str, webhook_type: str) -> None:
 
 
 # ============== Webhooks ==============
+
+class AlertChannelNetworkSetting(BaseModel):
+    allow_private: bool
+
+
+@router.get("/network-setting")
+def network_setting(user=Depends(require_superadmin()), db: Session = Depends(get_db)):
+    require_feature("webhooks")
+    return {"allow_private": network.private_enabled(db)}
+
+
+@router.put("/network-setting", dependencies=[Depends(require_scope("write"))])
+def change_network_setting(body: AlertChannelNetworkSetting, user=Depends(require_superadmin()), db: Session = Depends(get_db)):
+    require_feature("webhooks")
+    lock_policy_scope(db, None)
+    if network.private_enabled(db) != body.allow_private:
+        write_config_text(db, network.PRIVATE_SETTING, "true" if body.allow_private else "false")
+        log_audit(db, "webhooks.private_network_changed", "settings", details=body.model_dump())
+    db.commit()
+    return body
+
 
 @router.get("")
 async def list_webhooks(
@@ -81,6 +150,9 @@ async def list_webhooks(
     for r in rows:
         wh = dict(r._mapping)
         wh["url"] = _decrypt_webhook_url(wh.get("url", ""))
+        if wh["webhook_type"] == "gotify":
+            wh["url"], _, token = wh["url"].rpartition("|")
+            wh["has_token"] = bool(token)
         # Present stored selections in canonical (dispatched) ids, e.g. HMS_ERROR -> printer_error.
         try:
             canonical = canonical_selection(wh.get("alert_types"))
@@ -109,10 +181,13 @@ async def create_webhook(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    if not url:
+    if str(webhook_type).lower() == "gotify":
+        webhook_type = "gotify"
+        url = _gotify_destination(url)
+    elif not url:
         raise HTTPException(status_code=400, detail="URL is required")
 
-    _validate_webhook_destination(url, webhook_type)
+    _validate_webhook_destination(url, webhook_type, network.allow_private(db, webhook_type))
     url = _encrypt_webhook_url(url.strip() if webhook_type in _CREDENTIAL_FORMATS else url)
 
     insert_sql = """
@@ -148,14 +223,25 @@ async def update_webhook(
     updates = []
     params = {"id": webhook_id}
 
-    if ("url" in data and data["url"]) or "webhook_type" in data:
+    if "url" in data or "webhook_type" in data:
+        lock_policy_scope(db, None)
         current = db.execute(text("SELECT url, webhook_type FROM webhooks WHERE id = :id"),
                              {"id": webhook_id}).fetchone()
         if current is None:
             raise HTTPException(status_code=404, detail="Webhook not found")
         target_type = data.get("webhook_type", current.webhook_type)
-        target_url = data["url"] if data.get("url") else _decrypt_webhook_url(current.url)
-        _validate_webhook_destination(target_url, target_type)
+        previous = _decrypt_webhook_url(current.url)
+        target_url = data.get("url", previous)
+        if str(target_type).lower() == "gotify":
+            if "webhook_type" in data:
+                data["webhook_type"] = "gotify"
+            target_type = "gotify"
+            target_url = _gotify_destination(target_url, previous if current.webhook_type == "gotify" else None)
+            data["url"] = target_url
+        elif current.webhook_type == "gotify" and not data.get("url"):
+            raise HTTPException(400, "Enter a destination for the new webhook type.")
+        if data.get("url") or "webhook_type" in data:
+            _validate_webhook_destination(target_url or previous, target_type, network.allow_private(db, target_type))
 
     for field in ["name", "url", "webhook_type", "is_enabled", "alert_types"]:
         if field in data:
@@ -203,10 +289,28 @@ async def test_webhook(
     webhook = dict(row._mapping)
     webhook["url"] = _decrypt_webhook_url(webhook.get("url", ""))
 
+    wtype = webhook["webhook_type"]
     try:
         import httpx
 
-        wtype = webhook["webhook_type"]
+        if wtype == "gotify":
+            try:
+                resp = gotify_post(webhook["url"], "O.D.I.N. Test", "Webhook connection successful!", "info",
+                                   allow_hook_private=network.allow_private(db, wtype))
+            except httpx.RequestError:
+                return {"success": False, "message": "Could not reach the Gotify server."}
+            if webhook_accepted(resp):
+                return {"success": True, "message": "Test message sent"}
+            status = resp.status_code
+            if status in (401, 403):
+                message = "Gotify did not accept the app token."
+            elif status == 404:
+                message = "No Gotify server answered at this address. Enter the server address only; ODIN adds /message."
+            elif 300 <= status < 400:
+                message = "The server redirected the request. Enter the final address (for example the https one)."
+            else:
+                message = f"Gotify answered with an error (HTTP {status})."
+            return {"success": False, "message": message}
 
         if wtype == "discord":
             # R8: DNS-resolve and reject private targets at dispatch time.
@@ -240,12 +344,8 @@ async def test_webhook(
 
         elif wtype == "ntfy":
             # ntfy: URL is the topic endpoint (e.g., https://ntfy.sh/my-printfarm)
-            try:
-                target_url = resolve_and_check_webhook_url(webhook["url"])
-            except WebhookSSRFError as e:
-                return {"success": False, "message": f"Webhook refused: {redact_urls(e)}"}
             resp = safe_post(
-                target_url,
+                webhook["url"], allow_hook_private=network.allow_private(db, wtype),
                 content="Webhook connection successful!",
                 headers={
                     "Title": "O.D.I.N. Test",
@@ -322,15 +422,20 @@ async def test_webhook(
                 "source": "odin",
                 "message": "Webhook connection successful!"
             }
-            resp = safe_post(webhook["url"], json=payload, timeout=10)
+            resp = safe_post(webhook["url"], json=payload, timeout=10, allow_hook_private=network.allow_private(db, wtype))
 
         if resp.status_code in (200, 204):
             return {"success": True, "message": "Test message sent"}
         else:
             return {"success": False, "message": f"Failed: HTTP {resp.status_code} - {resp.text[:200]}"}
 
+    except WebhookSSRFError as exc:
+        if wtype in network.LOCAL_KINDS:
+            return {"success": False, "message": _REFUSED_ADDRESS}
+        log.warning("Webhook test failed: %s", redact_urls(exc))
+        return {"success": False, "message": "Webhook test failed. Check URL and network connectivity."}
     except Exception as e:
-        log.warning("Webhook test failed: %s", e)
+        log.warning("Webhook test failed: %s", type(e).__name__ if wtype == "gotify" else redact_urls(e))
         return {"success": False, "message": "Webhook test failed. Check URL and network connectivity."}
 
 
@@ -358,8 +463,11 @@ def _dispatch_to_webhooks(db, alert_type_value: str, title: str, message: str, s
         emoji = severity_emoji.get(severity, "\U0001f535")
         color = severity_colors.get(severity, 0x3b82f6)
 
-        def _send(wtype=wtype, url=url):
+        bind = db.get_bind()
+
+        def _send(wtype=wtype, url=url, bind=bind):
             try:
+                allow_private = network.live_allow_private(wtype, bind)
                 if wtype == "discord":
                     safe_post(url, json={
                         "embeds": [{
@@ -378,13 +486,16 @@ def _dispatch_to_webhooks(db, alert_type_value: str, title: str, message: str, s
                         ]
                     }, timeout=10)
 
+                elif wtype == "gotify":
+                    gotify_post(url, title, message, severity, allow_hook_private=allow_private)
+
                 elif wtype == "ntfy":
                     priority_map = {"critical": "urgent", "warning": "high", "info": "default"}
                     safe_post(url, content=message or title, headers={
                         "Title": title,
                         "Priority": priority_map.get(severity, "default"),
                         "Tags": "printer",
-                    }, timeout=10)
+                    }, timeout=10, allow_hook_private=allow_private)
 
                 elif wtype == "telegram":
                     # Hardcoded Telegram bot API — trusted_post for HTTP_PROXY.
@@ -437,10 +548,10 @@ def _dispatch_to_webhooks(db, alert_type_value: str, title: str, message: str, s
                         "title": title,
                         "message": message or "",
                         "severity": severity
-                    }, timeout=10)
+                    }, timeout=10, allow_hook_private=allow_private)
 
             except Exception as e:
-                log.error(f"Webhook dispatch failed ({wtype}): {e}")
+                log.error("Webhook dispatch failed (%s): %s", wtype, type(e).__name__ if wtype == "gotify" else redact_urls(e))
 
         thread = threading.Thread(target=_send, daemon=True)
         thread.start()
