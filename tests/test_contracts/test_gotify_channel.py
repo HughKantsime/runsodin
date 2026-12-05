@@ -19,7 +19,7 @@ def create(client, value):
 
 
 @pytest.mark.parametrize("address", ["", "ftp://alerts.test", "https://", "https://name@alerts.test",
-                                     "https://alerts.test?x", SERVER + "#", SERVER + ":bad", SERVER + "/a b", "http://[::1]invalid"])
+                                     "https://alerts.test?x", SERVER + "#", SERVER + ":bad", SERVER + "/a b", SERVER + "/a|b", "http://[::1]invalid"])
 def test_invalid_address(wire_app, address):
     client, _ = wire_app
     response = create(client, address + "|" + KEY)
@@ -41,7 +41,7 @@ def test_token_length_boundaries(wire_app, size):
 
 def test_encrypted_last_separator_and_patch_rules(wire_app, notif_env, monkeypatch):
     client, _ = wire_app
-    address = SERVER + "/alerts|farm/"
+    address = SERVER + "/alerts/farm/"
     assert create(client, address + "|" + KEY).status_code == 200
     listed = client.get("/webhooks")
     row, = listed.json()
@@ -123,3 +123,13 @@ def test_org_and_community_refusals(wire_app, signed_license):
     signed_license(tier="community", features=[])
     assert create(client, SERVER + "|" + KEY).status_code == 403
     assert client.put("/webhooks/network-setting", json={"allow_private": True}).status_code == 403
+
+
+@pytest.mark.parametrize("kind", [" gotify", "Gotify ", "GOTIFY"])
+def test_kind_is_trimmed_before_the_gotify_rules(wire_app, notif_env, kind):
+    client, _ = wire_app
+    response = client.post("/webhooks", json={"name": "Print alerts", "webhook_type": kind, "url": SERVER + "|" + KEY})
+    assert response.status_code == 200
+    listed = client.get("/webhooks")
+    row, = listed.json()
+    assert row["webhook_type"] == "gotify" and row["url"] == SERVER and KEY not in listed.text

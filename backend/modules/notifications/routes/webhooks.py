@@ -74,7 +74,7 @@ def _gotify_origin(address):
     try:
         parts = urlsplit(address)
         if (parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None
-                or any(c in address for c in ("?", "#", "\\")) or "|" in parts.netloc
+                or any(c in address for c in ("?", "#", "\\", "|"))
                 or not _re.fullmatch(r"(?:\[[^]\[]+\]|[^:\[\]]+)(?::[0-9]+)?", parts.netloc)
                 or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in address) or parts.port == 0):
             raise ValueError
@@ -181,7 +181,7 @@ async def create_webhook(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    if str(webhook_type).lower() == "gotify":
+    if str(webhook_type).strip().lower() == "gotify":
         webhook_type = "gotify"
         url = _gotify_destination(url)
     elif not url:
@@ -232,7 +232,7 @@ async def update_webhook(
         target_type = data.get("webhook_type", current.webhook_type)
         previous = _decrypt_webhook_url(current.url)
         target_url = data.get("url", previous)
-        if str(target_type).lower() == "gotify":
+        if str(target_type).strip().lower() == "gotify":
             if "webhook_type" in data:
                 data["webhook_type"] = "gotify"
             target_type = "gotify"

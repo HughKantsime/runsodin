@@ -165,7 +165,7 @@ def _deliver_digest_webhook(url: str, wtype: str, alerts: list, org_name: str, w
         log.error(f"Cannot import post_typed_webhook: {e}")
         return False
 
-    if (wtype or "").lower() == "gotify" and not installation:
+    if (wtype or "").strip().lower() == "gotify" and not installation:
         return False
     summary = {
         "event": "quiet_hours_digest",

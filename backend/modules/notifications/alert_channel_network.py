@@ -24,5 +24,6 @@ def live_allow_private(kind, bind=None):
     if bind is None:
         from core.db_utils import engine
         bind = engine
-    with Session(bind) as session:
+    # A caller may hand over a request-scoped connection: read through its engine.
+    with Session(getattr(bind, 'engine', bind)) as session:
         return private_enabled(session)
