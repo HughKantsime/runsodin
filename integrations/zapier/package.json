@@ -1,0 +1,14 @@
+{
+  "name": "odin-zapier-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Start a Zap when ODIN sends a farm event",
+  "license": "BUSL-1.1",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "zapier-platform-core": "15.0.0"
+  }
+}
