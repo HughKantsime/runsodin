@@ -169,7 +169,8 @@ def recharge_reopened_job(db, job_id):
 
 
 def forget_job_quota(db, job_id):
-    db.execute(text("DELETE FROM system_config WHERE key IN (:admission,:released)"),
+    # Two equality tests, not IN: the credential write guard fails closed on IN (a job delete by API key was refused).
+    db.execute(text("DELETE FROM system_config WHERE key=:admission OR key=:released"),
                {"admission": admission_key(job_id), "released": _released_key(job_id)})
 
 
