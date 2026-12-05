@@ -4,8 +4,9 @@ import logging
 
 from sqlalchemy import Text, cast, select, text
 
+from core import auto_start_gap
 from core.auto_start_gap import (MARKER_PREFIX, config, gap_seconds, mark_deferred,
-                                 marker_key as deferred_key, now_utc, retry_at)
+                                 marker_key as deferred_key, retry_at)
 from core.scheduler_settings import auto_dispatch_enabled
 
 log = logging.getLogger("odin.dispatch")
@@ -15,11 +16,7 @@ def save_marker(printer_id):
     from core.db import engine
     try:
         with engine.begin() as conn:
-            if gap_seconds(conn):
-                mark_deferred(conn, printer_id)
-            else:
-                from core.durable_config import insert
-                insert(conn, deferred_key(printer_id), True)
+            mark_deferred(conn, printer_id)
     except Exception as exc:
         log.warning("Could not save quiet-hours retry marker for printer %s (%s)", printer_id, type(exc).__name__)
 
@@ -42,15 +39,19 @@ def dispatch_after_idle(printer_id):
     if not auto_dispatch_enabled():
         attempt_dispatch(printer_id)
         return
-    from core.db import engine
     key = deferred_key(printer_id)
-    with engine.connect() as conn:
-        marker = conn.execute(select(cast(config.c.value, Text), config.c.value["job_id"].as_integer())
-                              .where(config.c.key == key)).first()
-        if marker and marker[1] is not None:
-            due = retry_at(conn)
-            if due and due > now_utc():
-                return
+    try:
+        from core.db import engine
+        with engine.connect() as conn:
+            marker = conn.execute(select(cast(config.c.value, Text), config.c.value["job_id"].as_integer())
+                                  .where(config.c.key == key)).first()
+            if marker and marker[1] is not None:
+                due = retry_at(conn)
+                if due and due > auto_start_gap.now_utc():
+                    return
+    except Exception as exc:
+        log.warning("Could not read dispatch retry marker for printer %s (%s)", printer_id, type(exc).__name__)
+        marker = None
     # A concurrent worker may have saved a new deferral while this attempt ran.
     if attempt_dispatch(printer_id) is not False and marker and auto_dispatch_enabled():
         _delete_marker(key, marker[0])

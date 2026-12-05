@@ -12,7 +12,7 @@ Compatibility: append `?wait=true` to either POST for the previous synchronous r
 
 ## Wait between automatic starts
 
-In Settings > General > Scheduler Settings, set **Wait between automatic starts** to 0–1800 seconds. Zero turns it off. The wait applies across the farm before ODIN powers a printer or begins sending a job. Printers waiting longest are retried first. ODIN checks again one minute after each replay finishes. A slow upload can extend the wait. A failed automatic attempt still counts. Manual starts bypass the wait. Sending a manual start command sets the wait for the next automatic attempt. File transfers and printer preparation can affect when heating begins.
+In Settings > General > Scheduler Settings, set **Wait between automatic starts** to 0–1800 seconds. Zero turns it off. The wait applies across the farm before ODIN powers a printer or begins sending a job. Each replay retries the longest-waiting printers first. A printer that becomes idle after the gap expires can start before the replay reaches them. ODIN checks again one minute after each replay finishes. A slow upload can extend the wait. A failed automatic attempt still counts. Manual starts bypass the wait. Sending a manual start command sets the wait for the next automatic attempt. File transfers and printer preparation can affect when heating begins.
 
 The Jobs page shows the approximate retry time in the farm time zone. Quick Print books a job. The Timeline shows booked times, so two bookings can be closer together than the wait between starts.
 

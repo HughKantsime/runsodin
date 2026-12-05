@@ -37,11 +37,14 @@ class StaggeredStart(str):
 
 
 def _stamp_manual_start():
-    from modules.printers.maintenance_gate import has_command_context
-    if not _automatic.get() and has_command_context():
-        from core.auto_start_gap import record_start
-        from core.db import engine
-        record_start(engine, automatic=False)
+    try:
+        from modules.printers.maintenance_gate import has_command_context
+        if not _automatic.get() and has_command_context():
+            from core.auto_start_gap import record_start
+            from core.db import engine
+            record_start(engine, automatic=False)
+    except Exception as exc:
+        log.warning("Could not stamp manual start (%s)", type(exc).__name__)
 
 
 class DispatchOutcomeUncertain(RuntimeError):

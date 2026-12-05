@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.dialects import postgresql, sqlite
 
 from core.models import SystemConfig
@@ -57,24 +57,11 @@ def record_start(engine, *, automatic, printer_id=None, job_id=None):
         cutoff = (now - timedelta(seconds=gap) if automatic else now).isoformat(timespec="microseconds")
         stmt = _insert(conn).values(key=CLOCK_KEY, value={"at": stamp})
         eligible = config.c.value["at"].as_string() <= cutoff
-        if automatic:
-            # A duplicate idle event or a second replay worker must not pass an
-            # older staggered printer. Other kinds of waits are independently gated.
-            key = marker_key(printer_id)
-            markers = config.alias("markers")
-            queued = markers.c.value["job_id"].as_integer().is_not(None) | (markers.c.key == key)
-            oldest = (
-                select(markers.c.key)
-                .where(markers.c.key.like(MARKER_PREFIX + "%"), queued)
-                .order_by(markers.c.updated_at.asc().nulls_first(), markers.c.key)
-                .limit(1).scalar_subquery()
-            )
-            eligible = eligible & (func.coalesce(oldest, key) == key)
-        won = conn.execute(stmt.on_conflict_do_update(
+        claimed_key = conn.execute(stmt.on_conflict_do_update(
             index_elements=[config.c.key], set_={"value": stmt.excluded.value},
             where=eligible,
-        )).rowcount == 1
-        if automatic and not won:
+        ).returning(config.c.key)).scalar_one_or_none()
+        if automatic and claimed_key is None:
             mark_deferred(conn, printer_id, job_id)
             return False
     return True

@@ -1,7 +1,9 @@
 """Stagger automatic starts across real dispatch paths with simulated printer hardware."""
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from threading import Barrier
+from threading import Barrier, get_ident
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -13,7 +15,7 @@ from core.farm_time import set_farm_timezone
 from core.scheduler_settings import set_blackout
 from modules.printers import quiet_dispatch
 from tests.test_contracts.test_attended_hours import _config_client
-from tests.test_contracts.test_deploy_dispatch_freeze import dispatch_case, window
+from tests.test_contracts.test_deploy_dispatch_freeze import _start_s1, dispatch_case, s1_case, window
 from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
 from tests.test_contracts.test_education_review_workflow import review_db
 from tests.test_contracts.test_job_waiting_reason import OPERATOR, add_job, db, stamp
@@ -83,10 +85,10 @@ def test_three_printers_replay_in_deferral_order(farm, clock, monkeypatch, after
         quiet_dispatch.retry_quiet_dispatches()
     assert power == [59]
     clock[0] = START + timedelta(seconds=119, microseconds=999999)
+    quiet_dispatch.dispatch_after_idle(60)  # Even a fresh idle event must respect the gap.
     quiet_dispatch.retry_quiet_dispatches()
     assert power == [59]
     clock[0] = START + timedelta(seconds=120)
-    quiet_dispatch.dispatch_after_idle(60)  # A later printer cannot jump the replay queue.
     quiet_dispatch.retry_quiet_dispatches()
     assert power == [59, 62]
     clock[0] += timedelta(seconds=120)
@@ -160,6 +162,163 @@ def test_failed_start_keeps_stamp(farm, clock, monkeypatch):
     assert not starts and power == [59]
     with engine.connect() as conn:
         assert gap.retry_at(conn) == START + timedelta(seconds=120)
+
+
+def _unavailable(*args):
+    raise RuntimeError("synthetic error detail")
+
+
+def test_manual_clock_failure_allows_bambu_command(farm, monkeypatch):
+    from modules.printers import dispatch, maintenance_gate
+    from modules.printers.telemetry.bambu import ftp_upload, session
+    engine, _, _, _ = farm
+    sent = []
+    adapter = SimpleNamespace(start=lambda: None, stop=lambda: None, is_connected=lambda: True,
+                              start_print=lambda name: sent.append(name) or True)
+    monkeypatch.setattr(session, "BambuCommandAdapter", lambda config: adapter)
+    monkeypatch.setattr(ftp_upload, "upload_file", lambda *args: True)
+    monkeypatch.setattr(gap, "gap_seconds", _unavailable)
+    with maintenance_gate.command_context(engine, {"printer_id": 59}):
+        ok, _ = dispatch._dispatch_bambu_v2(53, "part.3mf", "part.3mf",
+                                            {"ip": "printer.test", "serial": "test", "access_code": ""})
+    assert ok and sent == ["part.3mf"]
+
+
+def test_manual_clock_failure_allows_s1_publish(s1_case, monkeypatch, caplog):
+    from tests.test_contracts.s1_preflight_test_support import passing_preflight
+    passing_preflight(monkeypatch)
+    engine, client, device = s1_case
+    monkeypatch.setattr(gap, "gap_seconds", _unavailable)
+    response = _start_s1(client)
+    assert response.status_code == 200 and response.json()["state"] == "dispatched"
+    assert len(device.publishes) == 1
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM system_config WHERE key LIKE 's1_start:%'")).scalar_one() == 1
+    assert any("RuntimeError" in msg for msg in caplog.messages)
+    assert all("synthetic error detail" not in msg for msg in caplog.messages)
+
+
+def test_unreadable_marker_allows_idle_attempt(farm, monkeypatch, caplog):
+    from modules.printers import dispatch
+    calls = []
+    monkeypatch.setattr(quiet_dispatch, "select", _unavailable)
+    monkeypatch.setattr(dispatch, "attempt_dispatch", calls.append)
+    quiet_dispatch.dispatch_after_idle(60)
+    assert calls == [60]
+    assert any("RuntimeError" in msg for msg in caplog.messages)
+    assert all("synthetic error detail" not in msg for msg in caplog.messages)
+
+
+@pytest.mark.parametrize("stale", ["cancelled", "offline", "deleted"])
+def test_stale_marker_allows_another_printer_at_deadline(farm, clock, stale):
+    engine, _, power, starts = farm
+    configure(engine, 120)
+    assert gap.record_start(engine, automatic=False)
+    pid = 61 if stale == "deleted" else 60
+    assert not gap.record_start(engine, automatic=True, printer_id=pid, job_id=pid)
+    with engine.begin() as conn:
+        if stale == "cancelled":
+            conn.execute(text("UPDATE jobs SET status='cancelled' WHERE id=60"))
+        elif stale == "offline":
+            conn.execute(text("UPDATE printers SET gcode_state='OFFLINE' WHERE id=60"))
+        else:
+            assert conn.execute(text("SELECT id FROM printers WHERE id=61")).first() is None
+    clock[0] += timedelta(seconds=120)
+    quiet_dispatch.dispatch_after_idle(62)
+    assert power == [62] and starts == [clock[0]]
+
+
+def test_failed_education_start_and_fallback_leave_next_gap_free(farm, clock, monkeypatch):
+    from modules.printers import dispatch, dispatch_acquisition
+    engine, _, power, starts = farm
+    configure(engine, 120)
+    # Supply an Education head and a generic fallback to the real dispatch pipeline.
+    select_job = dispatch._get_next_scheduled_job
+
+    def candidate(pid, **kwargs):
+        if pid != 59:
+            return select_job(pid, **kwargs)
+        if kwargs.get("generic_only"):
+            return {"id": 54, "item_name": "Fallback"}
+        return {"id": 53, "item_name": "Head", "education_submission_id": 1}
+
+    calls = []
+    record = gap.record_start
+
+    def observed_claim(engine, **kwargs):
+        calls.append((kwargs.get("job_id"), kwargs["automatic"], get_ident()))
+        return record(engine, **kwargs)
+
+    monkeypatch.setattr(dispatch, "_get_next_scheduled_job", candidate)
+    monkeypatch.setattr(gap, "record_start", observed_claim)
+    monkeypatch.setattr(dispatch_acquisition, "bounded_status_is_idle", lambda *args: power[-1] != 59)
+    thread = get_ident()
+    assert dispatch.attempt_dispatch(59) is False
+    assert calls == [(53, True, thread), (54, True, thread)]
+    assert power == [59] and not starts
+    with engine.connect() as conn:
+        assert gap.staggered_jobs(conn, [59]) == {gap.marker_key(59): 54}
+    clock[0] += timedelta(seconds=120)
+    dispatch.attempt_dispatch(62)
+    assert calls[-1] == (62, True, thread)
+    assert power == [59, 62] and starts == [clock[0]]
+
+
+def test_claim_with_unavailable_insert_rowcount(clock):
+    # psycopg clears rowcount on cursor close. SQLite normally retains it.
+    class Cursor(sqlite3.Cursor):
+        closed = False
+
+        def close(self):
+            self.closed = True
+            super().close()
+
+        @property
+        def rowcount(self):
+            return -1 if self.closed else super().rowcount
+
+    class Connection(sqlite3.Connection):
+        def cursor(self):
+            return super().cursor(Cursor)
+
+    engine = create_engine("sqlite://", creator=lambda: sqlite3.connect(":memory:", factory=Connection))
+    try:
+        gap.config.create(engine)
+        configure(engine, 120)
+        claim = dict(automatic=True, printer_id=1, job_id=1)
+        assert gap.record_start(engine, **claim)
+        assert not gap.record_start(engine, **claim)
+        clock[0] += timedelta(seconds=120)
+        assert gap.record_start(engine, **claim)
+    finally:
+        engine.dispose()
+
+
+def test_replay_observes_injected_clock_at_deadline(farm, clock, monkeypatch):
+    from modules.printers import dispatch
+    engine, _, _, _ = farm
+    clock[0] = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    configure(engine, 120)
+    gap.record_start(engine, automatic=False)
+    assert not gap.record_start(engine, automatic=True, printer_id=60, job_id=60)
+    calls = []
+    monkeypatch.setattr(dispatch, "attempt_dispatch", calls.append)
+    clock[0] += timedelta(seconds=119)
+    quiet_dispatch.retry_quiet_dispatches()
+    assert calls == []
+    clock[0] += timedelta(seconds=1)
+    quiet_dispatch.retry_quiet_dispatches()
+    assert calls == [60]
+
+
+def test_new_gap_off_deferral_survives_older_callback(farm, monkeypatch):
+    from modules.printers import dispatch
+    engine, _, _, _ = farm
+    quiet_dispatch.save_marker(60)
+    monkeypatch.setattr(dispatch, "attempt_dispatch", quiet_dispatch.save_marker)
+    quiet_dispatch.dispatch_after_idle(60)
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT key FROM system_config WHERE key='quiet-dispatch:60'")).first()
 
 
 @pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
