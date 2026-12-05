@@ -29,7 +29,7 @@ log = logging.getLogger('printer_events')
 SOURCE = 'printer'
 INFORMATIONAL = 'informational'   # recorded without a picture: never waits in the review queue
 SNAPSHOT_SECONDS = 3.0
-MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
+MAX_SNAPSHOT_BYTES = 5 * 1024 * 1024
 
 # Reviewed against backend/data/bambu_hms/*.json. The deliberate exception to "no
 # hand-maintained code list" (docs/bambu-hms.md): vendor lists lack a machine-readable class.
@@ -370,24 +370,35 @@ def _snapshot(printer_id, kind):
 
 
 async def _snapshot_bytes(printer_id):
+    return await live_jpeg(printer_id)
+
+
+async def live_jpeg(printer_id):
+    """One bounded JPEG from the guarded relay. Used by detection and external alerts."""
+    try:
+        async with asyncio.timeout(SNAPSHOT_SECONDS):
+            return await _read_jpeg(printer_id)
+    except Exception:
+        log.debug("Camera still unavailable for printer %s", printer_id)
+        return None
+
+
+async def _read_jpeg(printer_id):
     import httpx
     from modules.printers.go2rtc_access import go2rtc_target
     # One check gives the address and the client settings together (pinned under ITAR mode).
     go2rtc = go2rtc_target()
-    # A socket inactivity timeout resets between phases/chunks. Cancellation covers
-    # the entire request, including headers and a slow or stalled streaming body.
-    async with asyncio.timeout(SNAPSHOT_SECONDS):
-        async with httpx.AsyncClient(timeout=SNAPSHOT_SECONDS, **go2rtc.client_kwargs) as client:
-            async with client.stream('GET', f'{go2rtc.url}/api/frame.jpeg',
-                                     params={'src': f'printer_{printer_id}'}) as response:
-                if response.status_code != 200:
+    async with httpx.AsyncClient(timeout=SNAPSHOT_SECONDS, **go2rtc.client_kwargs) as client:
+        async with client.stream('GET', f'{go2rtc.url}/api/frame.jpeg',
+                                 params={'src': f'printer_{printer_id}'}) as response:
+            if response.status_code != 200:
+                return None
+            data = bytearray()
+            async for chunk in response.aiter_bytes():
+                if len(data) + len(chunk) > MAX_SNAPSHOT_BYTES:
                     return None
-                data = bytearray()
-                async for chunk in response.aiter_bytes():
-                    data.extend(chunk)
-                    if len(data) > MAX_SNAPSHOT_BYTES:
-                        return None
-                return bytes(data)
+                data.extend(chunk)
+            return bytes(data) if data.startswith(b"\xff\xd8\xff") else None
 
 
 def _education_suppressed(printer_id, job_id, filename):

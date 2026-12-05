@@ -249,7 +249,8 @@ def dispatch_alert(
                 if webhook and resource_org_id is None:
                     send_webhook(alert_type, title, message, severity,
                                  printer_id=printer_id, job_id=job_id,
-                                 pending_claims=pending_hooks, claim_engine=dispatch_engine)
+                                 pending_claims=pending_hooks, claim_engine=dispatch_engine,
+                                 **({"detection_id": metadata["detection_id"]} if metadata and "detection_id" in metadata else {}))
                 elif webhook:
                     from core.registry import registry
                     from modules.notifications.alert_dispatcher import _send_org_webhook

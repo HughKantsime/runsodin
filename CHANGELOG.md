@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Platform administrators can save a camera photo preference for printer alerts (Experimental, off by default). All webhook services still receive text only in this version.
 - Shortest job first: an optional job order that runs shorter prints first within the same priority (Queue order stays the default).
 - Staggered starts: with automatic dispatch on, set a wait between automatic starts so printers that become ready together do not all heat at once (off by default).
 - Gotify is now an alert channel: enter your server address and app token under Webhooks and use Test to check it. Alert channels on your own network: a platform administrator can allow Gotify, ntfy and generic webhooks to send to private network addresses (off by default).

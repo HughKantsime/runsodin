@@ -36,12 +36,16 @@ def event_allowed(principal, message, *, db=None):
     return not (unknown and any_marks(db)) and all(allowed(db, kind, identifier, principal) for kind, identifier in refs)
 
 
-def external_payload(db, payload, *, job_id=None):
+def external_requires_redaction(db, payload, *, job_id=None):
     if not any_read_restrictions(db):
-        return payload
+        return False
     # Alert job identity is policy context; it must not become a wire field.
     refs, unknown = references(db, {**payload, 'job_id': job_id} if job_id is not None else payload)
-    if (unknown and any_marks(db)) or any(policies(db, kind, identifier) for kind, identifier in refs):
+    return (unknown and any_marks(db)) or any(policies(db, kind, identifier) for kind, identifier in refs)
+
+
+def external_payload(db, payload, *, job_id=None):
+    if external_requires_redaction(db, payload, job_id=job_id):
         # Only numeric identity and bounded event status survive. Free-form
         # metadata, URLs, filenames, reasons and nested payloads never leave.
         safe = {key: value for key, value in payload.items() if key in (
@@ -51,17 +55,23 @@ def external_payload(db, payload, *, job_id=None):
 
 
 def external_copy(title, message, *, printer_id=None, job_id=None, db=None):
+    return external_copy_decision(title, message, printer_id=printer_id, job_id=job_id, db=db)[:2]
+
+
+def external_copy_decision(title, message, *, printer_id=None, job_id=None, db=None):
+    """Return the external text and whether its original content may leave the server."""
     if db is None:
         from core.db_utils import engine
         try:
             with engine.connect() as session:
-                return external_copy(title, message, printer_id=printer_id, job_id=job_id, db=session)
+                return external_copy_decision(title, message, printer_id=printer_id, job_id=job_id, db=session)
         except Exception as error:
             from core.controlled_warnings import warn_failure
             warn_failure('notification', error)
-            return 'Controlled work', 'Status changed'
-    safe = external_payload(db, dict(title=title, message=message, printer_id=printer_id, job_id=job_id))
-    return safe['title'], safe['message']
+            return 'Controlled work', 'Status changed', False
+    original = dict(title=title, message=message, printer_id=printer_id, job_id=job_id)
+    safe = external_payload(db, original)
+    return safe['title'], safe['message'], safe is original
 
 
 def audience_messages(principals, message):

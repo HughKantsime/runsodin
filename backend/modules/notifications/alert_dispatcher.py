@@ -563,7 +563,8 @@ def stage_alert(
     return StagedAlert(alerts_created, queued or attempted_claim or attempted_webhook_claim or seeded_preferences or alerts_created > 0 or deferred_recorded > 0 or
                        (job_id is not None and alert_type in (AlertType.QUEUE_SKIPPED, AlertType.QUEUE_FAILED_START)), alert_type, severity, title, message,
                        printer_id, job_id, spool_id, _printer_org_id,
-                       _suppress_external or (shared_duplicate and not (push_users or email_users)), tuple(push_users), tuple(email_users), tuple(in_app_users), admin_database_alert, tuple(claims.values()), suppress_webhook, webhook_claims, operator_group is not RESOURCE_SCOPE)
+                       _suppress_external or (shared_duplicate and not (push_users or email_users)), tuple(push_users), tuple(email_users), tuple(in_app_users), admin_database_alert, tuple(claims.values()), suppress_webhook, webhook_claims, operator_group is not RESOURCE_SCOPE,
+                       detection_id=(metadata or {}).get("detection_id"))
 
 
 @dataclass(frozen=True, repr=False)
@@ -587,6 +588,7 @@ class StagedAlert:
     suppress_webhook: bool = False
     webhook_claims: Optional[dict[str, WebhookClaim]] = None
     operator_scoped: bool = False
+    detection_id: Optional[int] = None
 
 
 def deliver_staged_alert(db: Session, plan: Optional[StagedAlert]):
@@ -668,7 +670,8 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
                 from modules.notifications.channels import send_webhook
                 send_webhook(plan.alert_type.value, plan.title, plan.message, plan.severity.value,
                              printer_id=plan.printer_id, job_id=plan.job_id,
-                             pending_claims=pending_hooks, claim_engine=engine)
+                             pending_claims=pending_hooks, claim_engine=engine,
+                             **({"detection_id": plan.detection_id} if plan.detection_id is not None else {}))
             else:
                 from core.registry import registry
                 provider = registry.get_provider("OrgSettingsProvider")
