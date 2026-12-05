@@ -116,6 +116,43 @@ def _validate_webhook_destination(url: str, webhook_type: str, allow_private=Fal
         raise HTTPException(status_code=400, detail=message)
 
 
+def _display_destination(kind, stored):
+    """Return only the displayable part of a stored destination, including legacy plaintext."""
+    value = _decrypt_webhook_url(stored)
+    if not isinstance(value, str) or not value:
+        return None
+    kind = (kind or "").lower()
+    if kind in _CREDENTIAL_FORMATS:
+        value = value.strip()
+        if not _CREDENTIAL_FORMATS[kind][0].fullmatch(value):
+            return None
+        if kind == "pushover":
+            return "Pushover"
+        recipient = value.split("|")[1]
+        label = "Telegram chat" if kind == "telegram" else "WhatsApp"
+        return f"{label} …{recipient[-4:]}"
+
+    try:
+        if kind == "gotify":
+            value = _gotify_destination(value).rsplit("|", 1)[0]
+        if "\\" in value or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value):
+            return None
+        parts = urlsplit(value)
+        # Rebuild from the hostname. The raw authority can include a user and password.
+        authority = parts.netloc.rsplit("@", 1)[-1]
+        if parts.scheme not in ("http", "https") or not _re.fullmatch(
+                r"(?:\[[0-9a-fA-F:.]+\]|[\w.-]+)(?::[0-9]+)?", authority):
+            return None
+        port = parts.port
+        host = parts.hostname
+        if authority.startswith("["):
+            host = f"[{host}]"
+        suffix = f":{port}" if kind == "gotify" and port is not None else ""
+        return f"{parts.scheme}://{host}{suffix}"
+    except (ValueError, HTTPException):
+        return None
+
+
 # ============== Webhooks ==============
 
 class AlertChannelNetworkSetting(BaseModel):
@@ -170,10 +207,11 @@ async def list_webhooks(
     results = []
     for r in rows:
         wh = dict(r._mapping)
-        wh["url"] = _decrypt_webhook_url(wh.get("url", ""))
+        destination = _display_destination(wh["webhook_type"], wh.pop("url"))
+        wh["destination"] = destination or "(stored value unreadable)"
+        wh["has_credentials"] = destination is not None
         if wh["webhook_type"] == "gotify":
-            wh["url"], _, token = wh["url"].rpartition("|")
-            wh["has_token"] = bool(token)
+            wh["has_token"] = wh["has_credentials"]
         # Present stored selections in canonical (dispatched) ids, e.g. HMS_ERROR -> printer_error.
         try:
             canonical = canonical_selection(wh.get("alert_types"))
@@ -462,6 +500,7 @@ async def test_webhook(
 
 # ============== Webhook Alert Dispatch ==============
 
+# no production caller (B200)
 def _dispatch_to_webhooks(db, alert_type_value: str, title: str, message: str, severity: str):
     """Send alert to all matching enabled webhooks."""
     if not get_license().has_feature("webhooks"):

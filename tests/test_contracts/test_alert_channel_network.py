@@ -184,7 +184,7 @@ def test_gotify_uses_itar_local_only_rule(wire_app, posts, monkeypatch, enabled)
     assert create(client, "gotify", "https://alerts.test").status_code == 200
     Resolver(monkeypatch, (PUBLIC,))
     for row in client.get("/webhooks").json():
-        assert client.post(f"/webhooks/{row['id']}/test").json()["success"] is (PRIVATE in row["url"])
+        assert client.post(f"/webhooks/{row['id']}/test").json()["success"] is (PRIVATE in row["destination"])
     assert len(posts) == 1
 
 

@@ -90,6 +90,7 @@ test('CertENotif: configured Discord webhook from the real list renders with typ
   render(<WebhookSettings />)
   expect(await screen.findByText('Synthetic Discord')).toBeInTheDocument()
   expect(screen.getByText('discord')).toBeInTheDocument()
+  expect(screen.getByText('https://discord.cert-e.test')).toBeVisible()
   expect(screen.getByText('Enabled')).toBeInTheDocument()
 })
 
@@ -153,7 +154,7 @@ test('CertENotif: Pushover option shows the credential format', async () => {
 
 test('Gotify accepts a server address and a password field and clears the token after saving', async () => {
   const address = 'https://alerts.test'
-  wire({ 'GET /webhooks': [{ id: 41, name: 'Farm alerts', webhook_type: 'gotify', url: address, has_token: true }],
+  wire({ 'GET /webhooks': [{ id: 41, name: 'Farm alerts', webhook_type: 'gotify', destination: address, has_credentials: true, has_token: true }],
          'POST /webhooks': { success: true } })
   render(<WebhookSettings />)
   expect(await screen.findByText('Farm alerts')).toBeVisible()

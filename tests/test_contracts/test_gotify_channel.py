@@ -45,7 +45,7 @@ def test_encrypted_last_separator_and_patch_rules(wire_app, notif_env, monkeypat
     assert create(client, address + "|" + KEY).status_code == 200
     listed = client.get("/webhooks")
     row, = listed.json()
-    assert row["url"] == address and row["has_token"] is True and KEY not in listed.text
+    assert row["destination"] == SERVER and row["has_token"] is True and KEY not in listed.text
     path = f"/webhooks/{row['id']}"
 
     def stored():
@@ -132,4 +132,4 @@ def test_kind_is_trimmed_before_the_gotify_rules(wire_app, notif_env, kind):
     assert response.status_code == 200
     listed = client.get("/webhooks")
     row, = listed.json()
-    assert row["webhook_type"] == "gotify" and row["url"] == SERVER and KEY not in listed.text
+    assert row["webhook_type"] == "gotify" and row["destination"] == SERVER and KEY not in listed.text

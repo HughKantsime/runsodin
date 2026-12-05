@@ -353,17 +353,14 @@ def test_no_stored_secret_in_any_get_response(odin):
     assert [l for l in leaks if l[1] in api_key_like] == []
 
 
-def test_webhook_urls_with_embedded_tokens_returned_to_superadmin(odin):
-    """Documents the remaining credential exposure found by the crawl (not an API-key field):
-    GET /api/webhooks returns the decrypted webhook URLs (Discord/Slack/Telegram bot token/ntfy topic) and
-    GET /api/orgs/{id}/settings returns the decrypted org webhook URL."""
+def test_webhook_list_redacts_credentials_and_org_settings_keep_their_own_contract(odin):
     o = odin
     r = o.get("/api/webhooks", headers=o.H)
     assert r.status_code == 200
     exposed = [k for k in ("webhook_discord", "webhook_slack", "webhook_telegram", "webhook_ntfy")
                if o.secrets[k] in r.text]
-    assert exposed == ["webhook_discord", "webhook_slack", "webhook_telegram", "webhook_ntfy"]
-    assert {l[0] for l in getattr(o, "leaks", []) if l[1].startswith("webhook_")} <= {"/api/webhooks"}
+    assert exposed == []
+    assert not any(category.startswith("webhook_") for _, category in getattr(o, "leaks", []))
     org = o.get(f"/api/orgs/{o.org_id}/settings", headers=o.H)
     assert org.status_code == 200 and o.secrets["org_webhook"] in org.text
     assert {l[0] for l in getattr(o, "leaks", []) if l[1] == "org_webhook"} <= {"/api/orgs/{org_id}/settings"}
