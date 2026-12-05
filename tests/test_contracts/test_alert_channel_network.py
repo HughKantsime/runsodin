@@ -201,3 +201,10 @@ def test_provider_credentials_still_go_to_fixed_hosts(wire_app, posts, kind, sto
     assert client.post(f"/webhooks/{row['id']}/test").json()["success"]
     (request, ips), = posts
     assert request.url.host == host and ips == []
+
+
+def test_unreadable_setting_means_public_only_and_never_raises():
+    from sqlalchemy import create_engine
+    from modules.notifications.alert_channel_network import live_allow_private
+    # An engine without system_config: the read fails, the answer is the default.
+    assert live_allow_private("generic", create_engine("sqlite://")) is False
