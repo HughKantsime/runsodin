@@ -21,6 +21,8 @@ when the license expires. No external account or paid service is used.
    submissions that reached approval consume this quota, including those that later fail.
    Pending or rejected-before-approval work does not consume it; approval rechecks
    the limit under the assignment lock.
+   The separate per-student Print Quota (Settings > Access) is charged at approval and given back when
+   an approved print is rejected, cancelled or deleted before it starts.
 4. A student uploads with the existing Submit print workflow to that cost center,
    then explicitly links the pending print to an assignment. The upload remains
    unassigned until linking succeeds. Uploading alone does not enroll it in an

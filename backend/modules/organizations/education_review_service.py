@@ -14,7 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.errors import ErrorCode, OdinError
-from core.quota import charge_job_quota
+from core.quota import charge_job_quota, recharge_reopened_job, remember_job_charge
 from core.education_archive_audience import _BASE_SELECT, _SUBMISSION_AUDIENCE, archive_audience_sql
 from modules.organizations.education_admin_support import (
     claim_command,
@@ -413,20 +413,20 @@ def _discard_pending_claim(
 
 
 def _charge_student_quota(db: Session, row) -> None:
-    owner = db.execute(text(
-        "SELECT u.id,u.quota_jobs,u.quota_grams,u.quota_hours,u.quota_period "
-        "FROM jobs j JOIN users u ON u.id=COALESCE(j.charged_to_user_id,j.submitted_by,:student) "
-        "WHERE j.id=:job AND j.charged_to_org_id=:org "
-        # Approvals from before quota enforcement also count as already admitted.
-        "AND NOT EXISTS (SELECT 1 FROM education_audit_events WHERE org_id=:org "
-        "AND resource_type='submission' AND resource_id=:submission AND action='submission.approve')"
-    ), {"student": row.submitted_by, "job": row.job_id, "org": row.org_id,
-        "submission": str(row.id)}).mappings().first()
-    if owner is None:
-        return
     try:
-        # Approval is the charge for a class print and is kept on a later rejection (B206 leaves this as it was).
-        charge_job_quota(db, owner)
+        if db.scalar(text("SELECT 1 FROM education_audit_events WHERE org_id=:org "
+                          "AND resource_type='submission' AND resource_id=:submission "
+                          "AND action='submission.approve' LIMIT 1"),
+                     {"org": row.org_id, "submission": str(row.id)}):
+            # A return to review keeps the first charge unless that unit was refunded.
+            recharge_reopened_job(db, row.job_id)
+            return
+        owner = db.execute(text(
+            "SELECT u.id,u.quota_jobs,u.quota_grams,u.quota_hours,u.quota_period "
+            "FROM jobs j JOIN users u ON u.id=COALESCE(j.charged_to_user_id,j.submitted_by,:student) "
+            "WHERE j.id=:job AND j.charged_to_org_id=:org"
+        ), {"student": row.submitted_by, "job": row.job_id, "org": row.org_id}).mappings().first()
+        remember_job_charge(db, charge_job_quota(db, owner), [row.job_id])
     except OdinError as error:
         if error.code != ErrorCode.quota_exceeded:
             raise
