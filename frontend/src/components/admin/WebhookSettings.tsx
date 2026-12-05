@@ -1,4 +1,6 @@
 import { useLicense } from '../../LicenseContext'
+import { getCurrentUser } from '../../permissions'
+import { fetchAPI } from '../../api/client'
 import catalog from './webhookCatalog.json'
 import PageState from '../ui/PageState'
 import { useState, useEffect } from 'react';
@@ -8,6 +10,38 @@ import toast from 'react-hot-toast';
 const titleCase = (id: string) => String(id).toLowerCase().split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
 const API_BASE = '/api';
 
+function NetworkSetting() {
+  const [allowed, setAllowed] = useState<boolean | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const path = '/webhooks/network-setting'
+
+  useEffect(() => {
+    fetchAPI<{allow_private: boolean}>(path).then(result => setAllowed(result.allow_private))
+      .catch(() => setError('Could not load the private network setting.'))
+  }, [])
+
+  async function change(allow_private: boolean) {
+    setSaving(true)
+    setError('')
+    try {
+      const result = await fetchAPI<{allow_private: boolean}>(path, { method: 'PUT', body: JSON.stringify({ allow_private }) })
+      setAllowed(result.allow_private)
+    } catch {
+      setError('Could not change the private network setting.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return <div>
+    <label><input type="checkbox" checked={allowed === true} disabled={allowed === null || saving}
+      onChange={e => change(e.target.checked)} /> Allow Gotify, ntfy and generic webhooks to send to private network addresses</label>
+    <p className="text-sm text-[var(--brand-text-secondary)]">Turning this on lets platform administrators send alerts to services on your local network.</p>
+    {error && <p role="alert">{error}</p>}
+  </div>
+}
+
 /**
  * Configure webhook destinations and the events they receive
  */
@@ -16,6 +50,9 @@ export default function WebhookSettings() {
   const [loading, setLoading] = useState(true);
   const [showAdd, setShowAdd] = useState(false);
   const [newWebhook, setNewWebhook] = useState({ name: '', url: '', webhook_type: 'discord', alert_types: [] });
+  const [appToken, setAppToken] = useState('');
+  const gotify = newWebhook.webhook_type === 'gotify';
+  const user = getCurrentUser();
   const [testing, setTesting] = useState(null);
   const [testResult, setTestResult] = useState(null);
 
@@ -54,6 +91,10 @@ export default function WebhookSettings() {
   };
 
   const createWebhook = async () => {
+    if (gotify && !/^[^\s|]{1,256}$/u.test(appToken)) {
+      toast.error('Enter the Gotify app token');
+      return;
+    }
     try {
       const res = await fetch(`${API_BASE}/webhooks`, {
         method: 'POST',
@@ -61,10 +102,12 @@ export default function WebhookSettings() {
         credentials: 'include',
         // No selected event means a wildcard: send no selection (null),
         // because an explicit empty list selects nothing.
-        body: JSON.stringify({ ...newWebhook, alert_types: newWebhook.alert_types.length ? newWebhook.alert_types : null })
+        body: JSON.stringify({ ...newWebhook, url: gotify ? newWebhook.url + '|' + appToken : newWebhook.url,
+          alert_types: newWebhook.alert_types.length ? newWebhook.alert_types : null })
       });
       if (res.ok) {
         setShowAdd(false);
+        setAppToken('');
         setNewWebhook({ name: '', url: '', webhook_type: 'discord', alert_types: [] });
         loadWebhooks();
       } else {
@@ -169,7 +212,11 @@ export default function WebhookSettings() {
               <label className="block text-sm font-medium mb-1">Type</label>
               <select
                 value={newWebhook.webhook_type}
-                onChange={e => setNewWebhook(prev => ({ ...prev, webhook_type: e.target.value }))}
+                onChange={e => {
+                  const kind = e.target.value
+                  setAppToken('')
+                  setNewWebhook(prev => ({ ...prev, webhook_type: kind, url: gotify || kind === 'gotify' ? '' : prev.url }))
+                }}
                 className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm"
               >
                 {catalog.kinds.map(id => <option key={id} value={id}>{kindLabel(id)}</option>)}
@@ -178,9 +225,10 @@ export default function WebhookSettings() {
           </div>
           
           <div>
-            <label className="block text-sm font-medium mb-1">Webhook URL</label>
+            <label htmlFor="webhook-url" className="block text-sm font-medium mb-1">{gotify ? 'Server address' : 'Webhook URL'}</label>
             <input
               type="text"
+              id="webhook-url"
               value={newWebhook.url}
               onChange={e => setNewWebhook(prev => ({ ...prev, url: e.target.value }))}
               placeholder={
@@ -194,8 +242,15 @@ export default function WebhookSettings() {
               }
               className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm font-mono"
             />
+            {gotify && <div className="mt-3">
+              <label htmlFor="gotify-token" className="block text-sm font-medium mb-1">App token</label>
+              <input id="gotify-token" type="password" autoComplete="new-password" value={appToken}
+                onChange={e => setAppToken(e.target.value)}
+                className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" />
+              <p className="text-xs text-[var(--brand-text-muted)] mt-1">Create an application in Gotify and paste its token.</p>
+            </div>}
             {newWebhook.webhook_type === 'ntfy' && (
-              <p className="text-xs text-[var(--brand-text-muted)] mt-1">Enter your ntfy topic URL. Works with ntfy.sh or self-hosted instances.</p>
+              <p className="text-xs text-[var(--brand-text-muted)] mt-1">Enter your ntfy topic URL. A self-hosted ntfy server on your own network needs the setting below.</p>
             )}
             {newWebhook.webhook_type === 'telegram' && (
               <p className="text-xs text-[var(--brand-text-muted)] mt-1">Format: <code className="text-[var(--brand-primary)]">bot_token|chat_id</code> — Get a bot token from <code className="text-[var(--brand-primary)]">@BotFather</code>, chat ID from <code className="text-[var(--brand-primary)]">@userinfobot</code></p>
@@ -230,14 +285,14 @@ export default function WebhookSettings() {
 
           <div className="flex justify-end gap-2">
             <button
-              onClick={() => setShowAdd(false)}
+              onClick={() => { setShowAdd(false); setAppToken('') }}
               className="px-4 py-2 bg-[var(--brand-input-bg)] hover:bg-[var(--brand-input-bg)] rounded-md text-sm"
             >
               Cancel
             </button>
             <button
               onClick={createWebhook}
-              disabled={!newWebhook.url}
+              disabled={!newWebhook.url || (gotify && !appToken)}
               className="px-4 py-2 bg-[var(--brand-primary)] hover:bg-[var(--brand-primary)] rounded-md text-sm disabled:opacity-50"
             >
               Create Webhook
@@ -245,6 +300,8 @@ export default function WebhookSettings() {
           </div>
         </div>
       )}
+
+      {enabled && user?.role === 'admin' && !user.group_id && <NetworkSetting />}
 
       {/* Webhook List */}
       <div className="space-y-3">

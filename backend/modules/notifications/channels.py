@@ -18,10 +18,11 @@ from email.mime.multipart import MIMEMultipart
 import core.crypto as crypto
 # Resolved at call time: never a stale get_db bound at import.
 from core.db_live import live_get_db as get_db
+from modules.notifications.alert_channel_network import live_allow_private
 from modules.notifications.event_selection import selects_event
 from modules.notifications.send_claims import handoff_webhook
 from core.webhook_utils import safe_post, trusted_post, WebhookSSRFError
-from modules.notifications.webhook_payloads import post_typed_webhook, webhook_accepted  # noqa: F401 -- sanctioned delivery surface
+from modules.notifications.webhook_payloads import gotify_post, post_typed_webhook, webhook_accepted  # noqa: F401 -- sanctioned delivery surface
 from modules.notifications.deferred_deliveries import (  # noqa: F401 -- digest delivery surface
     available as deferred_available, mark as mark_deferred, pending_for_window, purge as purge_deferred)
 from modules.notifications.quiet_hours import governed_by, governing_scope  # noqa: F401 -- digest scope surface
@@ -159,7 +160,7 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
                  printer_id: int = None, job_id: int = None, *, pending_claims=None, claim_engine=None):
     """Send alert to all matching enabled webhooks.
 
-    Supports discord, slack, ntfy, telegram, pushover, whatsapp, and generic.
+    Supports discord, slack, Gotify, ntfy, telegram, pushover, whatsapp, and generic.
     Each webhook fires in a background thread to avoid blocking the caller.
     Daemon-safe: uses raw SQL via get_db().
     """
@@ -210,13 +211,16 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
                         ]
                     }, timeout=10)
 
+                elif wtype == "gotify":
+                    response = gotify_post(url, title, message, severity, allow_hook_private=live_allow_private(wtype))
+
                 elif wtype == "ntfy":
                     priority_map = {"critical": "urgent", "error": "high", "warning": "high", "info": "default"}
                     response = safe_post(url, content=message or title, headers={
                         "Title": title,
                         "Priority": priority_map.get(severity, "default"),
                         "Tags": "printer",
-                    }, timeout=10)
+                    }, timeout=10, allow_hook_private=live_allow_private(wtype))
 
                 elif wtype == "telegram":
                     # Hardcoded Telegram bot API endpoint — use trusted_post
@@ -272,7 +276,7 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
                         "title": title,
                         "message": message or "",
                         "severity": severity
-                    }, timeout=10)
+                    }, timeout=10, allow_hook_private=live_allow_private(wtype))
 
                 if response is None:
                     log.warning("Skipped %s webhook with incomplete configuration", wtype)
@@ -281,7 +285,7 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
 
             except Exception as e:
                 from core.redaction import redact_urls
-                log.error(f"Webhook dispatch failed ({wtype}): {redact_urls(e)}")
+                log.error("Webhook dispatch failed (%s): %s", wtype, type(e).__name__ if wtype == "gotify" else redact_urls(e))
             finally:
                 if on_failure and not webhook_accepted(response):
                     on_failure()

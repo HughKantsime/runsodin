@@ -336,6 +336,9 @@ async def update_org_settings(org_id: int, body: dict, current_user: dict = Depe
         if key in body and not isinstance(body[key], bool):
             raise HTTPException(422, "Choose on or off for each quiet hours setting.")
 
+    if str(body.get("webhook_type", "")).strip().lower() == "gotify":
+        raise HTTPException(400, "A platform administrator can set up Gotify under Webhooks.")
+
     # SSRF validation and encryption for webhook URL before persisting
     if "webhook_url" in body and body["webhook_url"]:
         _validate_webhook_url(body["webhook_url"])

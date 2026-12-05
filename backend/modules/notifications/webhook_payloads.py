@@ -23,13 +23,22 @@ _SEVERITY_EMOJI = {"critical": "\U0001f534", "error": "\U0001f534", "warning": "
 _NTFY_PRIORITY = {"critical": "urgent", "error": "high", "warning": "high", "info": "default"}
 
 
+def gotify_post(stored, title, message, severity, *, allow_hook_private=False):
+    address, token = stored.rsplit("|", 1)
+    priority = {"critical": 8, "error": 5, "warning": 5}.get(severity, 2)
+    return safe_post(address.rstrip("/") + "/message", allow_hook_private=allow_hook_private,
+                     json={"title": title, "message": message, "priority": priority},
+                     headers={"X-Gotify-Key": token if token.isascii() else token.encode("utf-8")}, timeout=10)
+
+
 def webhook_accepted(response) -> bool:
     status = getattr(response, "status_code", None)
     return isinstance(status, int) and 200 <= status < 300
 
 
 def post_typed_webhook(url: str, wtype: Optional[str], *, event: str, title: str, message: str,
-                       severity: str = "info", generic_body: Optional[dict] = None) -> bool:
+                       severity: str = "info", generic_body: Optional[dict] = None,
+                       allow_hook_private: bool = False) -> bool:
     """POST one message to a webhook in its type's payload shape.
 
     Returns True only when the receiver answered 2xx. Never raises: SSRF
@@ -49,10 +58,12 @@ def post_typed_webhook(url: str, wtype: Optional[str], *, event: str, title: str
                 {"type": "header", "text": {"type": "plain_text", "text": f"{emoji} {title}"[:150]}},
                 {"type": "section", "text": {"type": "mrkdwn", "text": (message or title)[:3000]}},
             ]}, timeout=10)
+        elif wtype == WebhookKind.GOTIFY:
+            response = gotify_post(url, title, message, severity, allow_hook_private=allow_hook_private)
         elif wtype == WebhookKind.NTFY:
             response = safe_post(url, content=message or title, headers={
                 "Title": title, "Priority": _NTFY_PRIORITY.get(severity, "default"), "Tags": "printer",
-            }, timeout=10)
+            }, timeout=10, allow_hook_private=allow_hook_private)
         elif wtype == WebhookKind.TELEGRAM:
             token, sep, chat_id = url.partition("|")
             if not sep or not token.strip() or not chat_id.strip():
@@ -86,7 +97,7 @@ def post_typed_webhook(url: str, wtype: Optional[str], *, event: str, title: str
         else:
             body = generic_body if generic_body is not None else {
                 "event": event, "title": title, "message": message or "", "severity": severity}
-            response = safe_post(url, json=body, timeout=10)
+            response = safe_post(url, json=body, timeout=10, allow_hook_private=allow_hook_private)
     except WebhookSSRFError as exc:
         log.error(f"Webhook SSRF-blocked ({wtype}): {redact_urls(exc)}")
         return False

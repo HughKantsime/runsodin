@@ -201,6 +201,7 @@ def test_census_every_mutating_route_refuses_read_only_token(odin, tmp_path_fact
         ("GET", "/api/automation/hooks/{hook_id}"), ("PATCH", "/api/automation/hooks/{hook_id}"),
         ("DELETE", "/api/automation/hooks/{hook_id}"), ("POST", "/api/automation/hooks/{hook_id}/test"),
         ("GET", "/api/automation/hooks/{hook_id}/deliveries"), ("GET", "/api/automation/samples/{event}"),
+        ("GET", "/api/webhooks/network-setting"), ("PUT", "/api/webhooks/network-setting"),
         ("GET", "/api/automation/settings"), ("PUT", "/api/automation/settings"),
         ("GET", "/api/serials/labels/designs"),
         ("GET", "/api/serials/labels/render"),

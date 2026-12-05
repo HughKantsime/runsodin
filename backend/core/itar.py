@@ -520,7 +520,7 @@ def collect_db_configured_urls() -> list[str]:
     try:
         # -------- 1. webhooks table (encrypted) --------
         try:
-            rows = db.execute(sa_text("SELECT url FROM webhooks")).fetchall()
+            rows = db.execute(sa_text("SELECT url, webhook_type FROM webhooks")).fetchall()
             for row in rows:
                 raw = row[0] if row else None
                 if not raw:
@@ -531,7 +531,7 @@ def collect_db_configured_urls() -> list[str]:
                 except Exception as exc:
                     log.warning("ITAR audit: could not decrypt webhook url: %s", exc)
                     continue
-                urls.append(plain)
+                urls.append(plain.rsplit("|", 1)[0] if row[1] == "gotify" else plain)
         except Exception as exc:
             log.debug("ITAR audit: webhooks table not queryable: %s", exc)
 

@@ -152,7 +152,8 @@ def _digest_webhook_text(alerts: list, org_name: str, window_end):
     return title, "\n".join(lines)
 
 
-def _deliver_digest_webhook(url: str, wtype: str, alerts: list, org_name: str, window_end):
+def _deliver_digest_webhook(url: str, wtype: str, alerts: list, org_name: str, window_end, *,
+                            installation=False, allow_hook_private=False):
     """POST an aggregated digest in the webhook type's payload shape.
 
     Returns True only when the receiver accepted it (HTTP 2xx). User-supplied
@@ -164,6 +165,8 @@ def _deliver_digest_webhook(url: str, wtype: str, alerts: list, org_name: str, w
         log.error(f"Cannot import post_typed_webhook: {e}")
         return False
 
+    if (wtype or "").strip().lower() == "gotify" and not installation:
+        return False
     summary = {
         "event": "quiet_hours_digest",
         "org": org_name,
@@ -184,7 +187,7 @@ def _deliver_digest_webhook(url: str, wtype: str, alerts: list, org_name: str, w
     severity = next((level for level in ("critical", "error", "warning") if level in severities), "info")
     title, message = _digest_webhook_text(alerts, org_name, window_end)
     return post_typed_webhook(url, wtype, event="quiet_hours_digest", title=title, message=message,
-                              severity=severity, generic_body=summary)
+                              severity=severity, generic_body=summary, allow_hook_private=allow_hook_private)
 
 
 def _dedupe_alerts(session, alerts: list) -> list:

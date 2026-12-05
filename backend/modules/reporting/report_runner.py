@@ -316,6 +316,7 @@ def _deliver_global_webhook_digests(session, alerts: list, window_end):
     outcome = {id(a): None for a in alerts}
     if not get_license().has_feature("webhooks"):
         return outcome
+    from modules.notifications.services import allow_private_alert_channel
     from modules.notifications.channels import selects_event
     import core.crypto as crypto
     hooks = session.execute(text(
@@ -334,7 +335,8 @@ def _deliver_global_webhook_digests(session, alerts: list, window_end):
             url = crypto.decrypt(raw_url)
         except Exception:
             url = raw_url
-        ok = _deliver_digest_webhook(url, wtype, _external_digest_rows(session, selected), "system", window_end)
+        ok = _deliver_digest_webhook(url, wtype, _external_digest_rows(session, selected), "system", window_end,
+                                     installation=True, allow_hook_private=allow_private_alert_channel(session, wtype))
         _update_org_digest_status(session, None, window_end, "sent" if ok else "failed:webhook", scope_key=scope)
         for a in selected:
             previous = outcome[id(a)]

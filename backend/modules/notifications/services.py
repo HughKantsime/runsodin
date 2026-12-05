@@ -113,3 +113,8 @@ def validate_quiet_window(start, end):
             raise ValueError
     except (TypeError, ValueError):
         raise HTTPException(422, "Choose different start and end times in 24-hour format.")
+
+
+def allow_private_alert_channel(db, kind):
+    from modules.notifications.alert_channel_network import allow_private
+    return allow_private(db, kind)
