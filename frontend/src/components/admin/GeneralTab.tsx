@@ -233,11 +233,12 @@ export default function GeneralTab() {
   const [languageSaving, setLanguageSaving] = useState(false)
   const [languageError, setLanguageError] = useState('')
   const principal = getCurrentUser()
-  const canSaveLanguage = principal?.role === 'admin' && principal?.group_id == null
+  const isSuperadmin = principal?.role === 'admin' && principal?.group_id == null
   const queryClient = useQueryClient()
   const lic = useLicense()
   const [settings, setSettings] = useState({
     spoolman_url: '',
+    gapSeconds: '0',
     blackout_start: '22:30',
     blackout_end: '05:30',
     blackout_timezone: '', // '' = the window has no saved time zone and is applied in UTC
@@ -255,6 +256,7 @@ export default function GeneralTab() {
       const end = configData.blackout_end || '05:30'
       setSettings({
         spoolman_url: configData.spoolman_url || '',
+        gapSeconds: String(configData.auto_start_gap_seconds ?? 0),
         blackout_start: start,
         blackout_end: end,
         // A window that is on and has no saved zone keeps meaning UTC until the admin says otherwise.
@@ -302,10 +304,14 @@ export default function GeneralTab() {
   const spoolmanFromEnv = configData?.spoolman_url_from_env === true
   // The saved farm time zone, when there is one: what a quiet-hours window with no zone is offered.
   const farmZone = (configData?.farm_timezone as string | null | undefined) || ''
+  const gap = Number(settings.gapSeconds)
+  const validGap = settings.gapSeconds !== '' && Number.isInteger(gap) && gap >= 0 && gap <= 1800
   const handleSave = () => {
-    const { spoolman_url, blackout_timezone, ...times } = settings
+    if (!validGap) return
+    const { spoolman_url, blackout_timezone, gapSeconds, ...times } = settings
     const scheduling = blackout_timezone ? { ...times, blackout_timezone } : times
-    saveSettings.mutate(spoolmanFromEnv ? scheduling : { spoolman_url, ...scheduling })
+    saveSettings.mutate({ ...scheduling, ...(spoolmanFromEnv ? {} : { spoolman_url }),
+      ...(gap !== (configData?.auto_start_gap_seconds ?? 0) ? { auto_start_gap_seconds: gap } : {}) })
   }
 
   return (
@@ -326,7 +332,7 @@ export default function GeneralTab() {
         <label htmlFor="interface-language" className="block font-semibold mb-2">{t('settings.language')}</label>
         <p className="text-sm text-[var(--brand-text-muted)] mb-3">{t('settings.language_desc')}</p>
         <p className="text-xs text-[var(--brand-text-muted)] mb-3">One language for everyone who uses this ODIN.</p>
-        <select id="interface-language" value={locale} disabled={!canSaveLanguage || languageSaving}
+        <select id="interface-language" value={locale} disabled={!isSuperadmin || languageSaving}
           className="bg-[var(--brand-input-bg)] text-[var(--brand-text-primary)] border border-[var(--brand-card-border)] rounded-md p-2"
           onChange={async event => {
             setLanguageSaving(true)
@@ -490,6 +496,18 @@ export default function GeneralTab() {
             Turn quiet hours off
           </button>
         )}
+        <div className="mt-4 max-w-md">
+          <Input label="Wait between automatic starts (seconds)" type="number" min={0} max={1800} step={1}
+            value={settings.gapSeconds} aria-describedby="auto-start-gap-help"
+            disabled={!configData || !configData.auto_dispatch_enabled || !isSuperadmin}
+            error={validGap ? undefined : 'Enter a whole number from 0 to 1800.'}
+            onChange={e => setSettings(s => ({ ...s, gapSeconds: e.target.value }))} />
+          <p id="auto-start-gap-help" className="text-xs text-[var(--brand-text-muted)] mt-2">
+            {configData?.auto_dispatch_enabled === false && 'Automatic dispatch is off. '}
+            When several printers are ready at once, ODIN starts them this far apart so they do not all heat together.
+            Starts you make by hand are never delayed. Set to 0 to turn the wait off. ODIN checks for waiting printers once a minute.
+          </p>
+        </div>
         <MaterialRoutingSetting saved={configData?.scheduler_material_mode as string | undefined} />
       </div>
 
@@ -562,7 +580,7 @@ export default function GeneralTab() {
 
       {/* Save Button - General */}
       <div className="flex items-center gap-4">
-        <Button variant="primary" icon={Save} loading={saveSettings.isPending} onClick={handleSave}>
+        <Button variant="primary" icon={Save} loading={saveSettings.isPending} disabled={!validGap} onClick={handleSave}>
           Save Scheduling Settings
         </Button>
         {saved && (

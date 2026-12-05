@@ -604,7 +604,8 @@ async def lookup_hms(code: str, current_user: dict = Depends(require_role("viewe
 @router.get("/config", tags=["Config"])
 def get_config(current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):
     """Get current configuration."""
-    from core.scheduler_settings import get_blackout, get_blackout_timezone
+    from core.auto_start_gap import gap_seconds
+    from core.scheduler_settings import auto_dispatch_enabled, get_blackout, get_blackout_timezone
     from modules.jobs.services import scheduler_material_mode as get_mode
     from core.farm_time import farm_zone_source, get_farm_timezone
     from core.attended_hours import get_attended_hours, get_attended_window_summary
@@ -621,6 +622,8 @@ def get_config(current_user: dict = Depends(require_role("viewer")), db: Session
         # null: the window was never saved with a time zone, so its clock times are UTC
         "blackout_timezone": get_blackout_timezone(db),
         "scheduler_material_mode": get_mode(db),
+        "auto_start_gap_seconds": gap_seconds(db),
+        "auto_dispatch_enabled": auto_dispatch_enabled(),
         # null: no admin has set it. The effective zone is what "today" follows and which rule gave it
         # (setting, quiet_hours, server = the TZ environment variable, utc).
         "farm_timezone": get_farm_timezone(db),
@@ -649,6 +652,9 @@ def update_config(config: ConfigUpdate, current_user: dict = Depends(require_sup
         set_blackout(db, config.blackout_start, config.blackout_end, config.blackout_timezone)
 
     mode_change = {}
+    if "auto_start_gap_seconds" in config.model_fields_set:
+        from core.auto_start_gap import set_gap_seconds
+        set_gap_seconds(db, config.auto_start_gap_seconds)
     if config.farm_timezone is not None:
         from core.farm_time import get_farm_timezone, set_farm_timezone
         mode_change["farm_timezone"] = {"from": get_farm_timezone(db), "to": set_farm_timezone(db, config.farm_timezone)}
@@ -658,7 +664,7 @@ def update_config(config: ConfigUpdate, current_user: dict = Depends(require_sup
     if config.attended_hours is not None:
         attended = save_attendance(db, config.attended_hours)
 
-    log_audit(db, "config.updated", "system", details={"keys": [k for k in ["spoolman_url", "blackout_start", "blackout_end", "blackout_timezone", "scheduler_material_mode", "farm_timezone", "attended_hours"] if getattr(config, k) is not None], **mode_change})
+    log_audit(db, "config.updated", "system", details={"keys": list(config.model_dump(exclude_unset=True, exclude_none=True)), **mode_change})
     db.commit()
     result = {"success": True, "message": "Config updated."}
     if config.attended_hours is not None:

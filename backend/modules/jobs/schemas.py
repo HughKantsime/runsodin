@@ -150,7 +150,7 @@ class AMSSlotNozzle(BaseModel):
 class WaitingReason(BaseModel):
     """Why a queued job is not printing (modules.jobs.waiting_reason). Computed on read."""
     code: Literal["awaiting_approval", "on_hold", "scheduled_later", "needs_filament_mapping",
-                  "printer_offline", "printer_busy", "dispatch_refused", "quiet_hours", "no_printer_can_run_it"]
+                  "printer_offline", "printer_busy", "dispatch_refused", "quiet_hours", "staggered_start", "no_printer_can_run_it"]
     detail: Optional[str] = None
     until: Optional[datetime] = None
     # The printer to open, only when the caller may read it.

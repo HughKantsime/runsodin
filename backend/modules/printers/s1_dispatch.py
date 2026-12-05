@@ -205,6 +205,7 @@ def dispatch(job_id, path, remote, creds, print_options, gate):
             with authority.engine.begin() as conn:
                 if not insert(conn, 's1_start:' + authority.token, facts):
                     raise S1Refusal('s1_attempt_already_recorded', 'This start attempt already has publish evidence; reconcile before retrying')
+            common._stamp_manual_start()
             published_at = time.monotonic()
             publish_entered = True
         common._ws(job_id, 'starting', 'File verified; preparing S1 start')

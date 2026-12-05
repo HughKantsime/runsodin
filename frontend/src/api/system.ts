@@ -32,6 +32,8 @@ export interface AttendedHoursWindowSummary {
 }
 
 export interface AppConfig {
+  auto_start_gap_seconds?: number;
+  auto_dispatch_enabled?: boolean;
   currency?: string | null;
   currency_basis?: "organization" | "global" | null;
   farm_timezone_effective?: { zone: string; source?: string };

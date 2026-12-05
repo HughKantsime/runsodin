@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Staggered starts: with automatic dispatch on, set a wait between automatic starts so printers that become ready together do not all heat at once (off by default).
 - Gotify is now an alert channel: enter your server address and app token under Webhooks and use Test to check it. Alert channels on your own network: a platform administrator can allow Gotify, ntfy and generic webhooks to send to private network addresses (off by default).
 - Alerts when the print queue needs more of a filament than you have in stock (uses your Spool running low alert settings).
 - Demand view: shows how many days each filament lasts at your recent rate of use and how many rolls to buy to stay above the reorder level.

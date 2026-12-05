@@ -155,6 +155,10 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
         if refusal:
             dispatch._notify_start_outcome(job, 'gate_refused', gate_refusal=refusal, message=refusal.detail)
             return False, f'{refusal.code}: {refusal.detail}'
+    if dispatch._automatic.get():
+        from core.auto_start_gap import record_start
+        if not record_start(engine, automatic=True, printer_id=job["printer_id"], job_id=job["id"]):
+            return False, dispatch.StaggeredStart("Waiting for a staggered start")
     from modules.printers.dispatch_background import attempt_token
     claim=dispatch_claims.acquire(engine,job['printer_id'],job['id'],identity.target_key,
         identity.configuration_key,payload_sha256,creds.get('org_id'), token=attempt_token(), recovery_creds=creds)
