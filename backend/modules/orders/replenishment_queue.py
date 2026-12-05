@@ -101,7 +101,7 @@ def queue(db, user, data):
     if (latest['revision'] if latest else None) != known['revision']:
         raise HTTPException(409, 'Square connection changed. Reload the list before queueing.')
     from core.interfaces.queue_creation import require_queue_creation_provider
-    from core.quota import charge_job_quota
+    from core.quota import charge_job_quota, remember_job_charge
     from core.audit import log_audit
     from modules.jobs.models import Job
     creator = require_queue_creation_provider()
@@ -133,7 +133,7 @@ def queue(db, user, data):
             skipped.append({'product_id': item.product_id, 'reason': problem})
             continue
         plates = min(item.plates, row['plates_needed'])
-        charge_job_quota(db, user, plates)
+        charge = charge_job_quota(db, user, plates)
         payload, jobs = recipe['payload'], []
         for _ in range(plates):
             job = Job(item_name=recipe['name'], model_id=payload['model_id'], print_file_id=payload['print_file_id'],
@@ -148,6 +148,7 @@ def queue(db, user, data):
             jobs.append(job)
         db.flush()
         ids = [job.id for job in jobs]
+        remember_job_charge(db, charge, ids)
         log_audit(db, 'production.replenishment_queued', 'product', item.product_id,
                   {'recipe_id': item.recipe_id, 'plates': plates, 'job_ids': ids, 'held': not data.ready,
                    'on_hand': row['on_hand']['quantity'], 'stock_read_at': row['on_hand']['read_at'], 'operator_id': user.get('id')})

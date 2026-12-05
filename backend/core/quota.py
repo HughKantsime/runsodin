@@ -8,19 +8,27 @@ Extracted from deps.py as part of the modular architecture refactor.
 """
 
 import json
+from contextlib import nullcontext
 import re
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
+from core.farm_time import FARM_TIMEZONE_KEY, resolve_farm_zone
+from core.scheduler_settings import BLACKOUT_KEY
 
-def _get_period_key(period: str, *, now=None) -> str:
+
+def _get_period_key(period: str, *, now=None, zone=timezone.utc) -> str:
     """Generate a period key like '2026-02' for monthly, '2026-W07' for weekly.
 
     Weekly keys are ISO 8601 weeks (%G-W%V): Monday..Sunday always share one
     key, including the week that spans 31 December / 1 January.
     """
     now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    now = now.astimezone(zone)
     if period == "daily":
         return now.strftime("%Y-%m-%d")
     elif period == "weekly":
@@ -31,9 +39,25 @@ def _get_period_key(period: str, *, now=None) -> str:
         return now.strftime("%Y-%m")
 
 
+def _farm_period_key(run, period, *, now=None):
+    # Monitors hold a DB-API cursor. Read both settings in their own transaction.
+    rows = run("SELECT key,value FROM system_config WHERE key IN (:farm,:quiet)",
+               {"farm": FARM_TIMEZONE_KEY, "quiet": BLACKOUT_KEY}).fetchall()
+    saved = dict(rows)
+    setting = saved.get(FARM_TIMEZONE_KEY)
+    if isinstance(setting, str):
+        setting = _json_value(setting) or setting
+    quiet = _json_value(saved.get(BLACKOUT_KEY))
+    name, _ = resolve_farm_zone(setting if isinstance(setting, str) else None,
+                                quiet.get("timezone") if isinstance(quiet, dict) else None)
+    if name == "UTC" and now is None:
+        return _get_period_key(period)
+    return _get_period_key(period, zone=ZoneInfo(name), now=now)
+
+
 def _get_quota_usage(db, user_id: int, period: str, *, create: bool = True) -> dict:
     """Read usage; optionally create a missing row for legacy callers."""
-    key = _get_period_key(period)
+    key = _farm_period_key(sqlalchemy_runner(db), period)
     row = db.execute(
         text("SELECT * FROM quota_usage WHERE user_id = :uid AND period_key = :pk"),
         {"uid": user_id, "pk": key},
@@ -66,7 +90,7 @@ def charge_job_quota(db, actor, count=1):
     if not limits:
         return
     period = actor.get("quota_period") or "monthly"
-    key = _get_period_key(period)
+    key = _farm_period_key(sqlalchemy_runner(db), period)
     params = {"uid": actor["id"], "pk": key, "count": count}
     predicates = []
     for name, limit in limits.items():
@@ -77,19 +101,76 @@ def charge_job_quota(db, actor, count=1):
             predicates.append(f"COALESCE(quota_usage.{name}_used, 0) < :{name}")
     # A missing row has zero recorded usage, but a batch must still fit.
     insert_guard = ":count <= :jobs" if "jobs" in limits else "1=1"
-    with db.no_autoflush:
+    # A session must not flush half-built jobs before the admission check; a plain connection has nothing to flush.
+    with getattr(db, 'no_autoflush', None) or nullcontext():
         result = db.execute(text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- column names iterate the literal ('jobs','grams','hours') tuple (closed set); values are bound
             f"""INSERT INTO quota_usage (user_id, period_key, jobs_used)
-            SELECT :uid, :pk, :count WHERE {insert_guard}
-            ON CONFLICT(user_id, period_key) DO UPDATE SET
-                jobs_used = COALESCE(quota_usage.jobs_used, 0) + :count,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE {' AND '.join(predicates)}"""), params)
+                SELECT :uid, :pk, :count WHERE {insert_guard}
+                ON CONFLICT(user_id, period_key) DO UPDATE SET
+                    jobs_used = COALESCE(quota_usage.jobs_used, 0) + :count,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE {' AND '.join(predicates)}"""), params)
     if result.rowcount != 1:
         from core.errors import ErrorCode, OdinError
         raise OdinError(ErrorCode.quota_exceeded,
                         f"Print quota exceeded for this {period} period",
                         status=429, retriable=False)
+
+    return actor["id"], key
+
+
+def remember_job_charge(db, charge, job_ids):
+    """Bind each charged unit to the exact owner and period of admission."""
+    if charge:
+        statement = text("INSERT INTO system_config (key,value) VALUES (:key,:value)")
+        value = json.dumps(charge)
+        for job_id in job_ids:
+            db.execute(statement, {"key": admission_key(job_id), "value": value})
+
+
+def admission_key(job_id):
+    return f"quota_attempt:admission:{int(job_id)}"
+
+
+def _released_key(job_id):
+    return f"quota_attempt:released:{int(job_id)}"
+
+
+def release_job_quota(db, job_id):
+    """Consume one refundable receipt while the caller holds the job write lock."""
+    receipt = db.execute(text("DELETE FROM system_config WHERE key=:key RETURNING value"),
+                         {"key": admission_key(job_id)}).first()
+    if receipt is None:
+        return
+    owner, key = _json_value(receipt[0])
+    refunded = db.execute(text("""
+        UPDATE quota_usage SET jobs_used=jobs_used-1, updated_at=CURRENT_TIMESTAMP
+        WHERE user_id=:uid AND period_key=:pk AND jobs_used>=1
+        AND EXISTS (SELECT 1 FROM jobs WHERE id=:jid AND actual_start IS NULL
+                    AND status IN ('pending','submitted','scheduled','cancelled','rejected'))
+        AND NOT EXISTS (SELECT 1 FROM print_jobs WHERE scheduled_job_id=:jid)
+        AND NOT EXISTS (SELECT 1 FROM printer_dispatch_claims WHERE job_id=:jid AND state='accepted')
+        """), {"uid": owner, "pk": key, "jid": job_id})
+    if refunded.rowcount:
+        db.execute(text("INSERT INTO system_config (key,value) VALUES (:key,:owner)"),
+                   {"key": _released_key(job_id), "owner": json.dumps(owner)})
+
+
+def recharge_reopened_job(db, job_id):
+    """A reset or resubmission after a refund needs fresh admission for its owner."""
+    released = db.execute(text("DELETE FROM system_config WHERE key=:key RETURNING value"),
+                          {"key": _released_key(job_id)}).first()
+    if released is None:
+        return
+    uid = int(released[0])
+    owner = db.execute(text("SELECT id,quota_jobs,quota_grams,quota_hours,quota_period FROM users "
+                            "WHERE id=:uid"), {"uid": uid}).mappings().first()
+    remember_job_charge(db, charge_job_quota(db, owner), [job_id])
+
+
+def forget_job_quota(db, job_id):
+    db.execute(text("DELETE FROM system_config WHERE key IN (:admission,:released)"),
+               {"admission": admission_key(job_id), "released": _released_key(job_id)})
 
 
 # ---------------------------------------------------------------------------
@@ -254,7 +335,7 @@ def record_print_consumption(run, job_id, *, grams=None, measured_hours=None, at
     hours = max(0.0, float(hours or 0.0))
     if grams == 0 and hours == 0:
         return
-    key = _get_period_key(user[0] or "monthly", now=now)
+    key = _farm_period_key(run, user[0] or "monthly", now=now)
     run("""INSERT INTO quota_usage (user_id, period_key, grams_used, hours_used, jobs_used)
         VALUES (:uid, :pk, :grams, :hours, 0)
         ON CONFLICT(user_id, period_key) DO UPDATE SET

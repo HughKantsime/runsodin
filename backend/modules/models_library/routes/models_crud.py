@@ -1,7 +1,7 @@
 """O.D.I.N. — Models CRUD, Revisions, and Variants."""
 
 from core.multipart_bounds import BoundedUploadRoute
-from core.quota import charge_job_quota
+from core.quota import charge_job_quota, remember_job_charge
 
 from core.rbac import should_filter_org, require_action
 
@@ -370,7 +370,7 @@ def stage_model_schedule(db, model_id, printer_id, options, current_user, *, upl
         estimated_cost = suggested_price = None
         duration_hours = plate_hours
 
-    charge_job_quota(db, current_user)
+    charge = charge_job_quota(db, current_user)
 
     values = {
         "quantity": opts.quantity, "priority": opts.priority,
@@ -387,6 +387,7 @@ def stage_model_schedule(db, model_id, printer_id, options, current_user, *, upl
         "hold": opts.hold, "is_locked": False,
     }
     job = queue_creator.stage_values(db, values, current_user)
+    remember_job_charge(db, charge, [job.id])
     job_id = job.id
     if mapping is not None:
         from core.ams_mapping import mapping_audit_details

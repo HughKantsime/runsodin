@@ -57,6 +57,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Print quotas: a job cancelled before it started no longer counts against the jobs quota. Print quota periods now follow the farm time zone.
 - A printer whose camera was switched off can be switched back on from its edit form, and Find camera again turns the camera on when it finds one.
 - A Bambu printer that is idle and reports no fault no longer keeps showing an old error.
 - A job you start by hand on a monitored printer is no longer listed twice when the printer reports the same print.

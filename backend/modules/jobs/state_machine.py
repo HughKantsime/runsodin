@@ -196,7 +196,22 @@ def transition_job(executor, job_id: int, to, actor: str, *,
     if where:
         statement += f" AND ({where})"
         values.update(params or {})
-    return _execute(executor, statement, values) == 1
+    if _execute(executor, statement, values) != 1:
+        return False
+    from core.quota import admission_key, recharge_reopened_job, release_job_quota
+    if to in (PRINTING, COMPLETED, FAILED) or (to == CANCELLED and actor in ("monitor", "education")):
+        # A physical outcome stays charged even after a reset clears actual_start.
+        _execute(executor, "DELETE FROM system_config WHERE key=:key", {"key": admission_key(job_id)})
+    elif to == REJECTED or (to == CANCELLED and actor == "operator"):
+        release_job_quota(_quota_transaction(executor), job_id)
+    elif (to, actor) in ((SUBMITTED, "approval"), (PENDING, "operator")):
+        recharge_reopened_job(_quota_transaction(executor), job_id)
+    return True
+
+
+def _quota_transaction(executor):
+    from core.dispatch_observation_executor import TransactionView
+    return executor if hasattr(executor, "dialect") else TransactionView(executor)
 
 
 def _execute(executor, statement: str, values: dict) -> int:

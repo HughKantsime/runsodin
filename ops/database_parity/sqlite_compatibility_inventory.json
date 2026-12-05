@@ -1042,7 +1042,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 122,
+      "line": 201,
       "path": "backend/core/quota.py",
       "pattern": "qmark-parameter",
       "reason": "qmark_runner binds named parameters as qmarks for the dialect-aware shared DBAPI adapter",
