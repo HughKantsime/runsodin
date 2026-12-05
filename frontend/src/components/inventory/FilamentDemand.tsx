@@ -32,6 +32,7 @@ function DemandAdvice({ row }: { row: DemandRow }) {
   })
   return <>
     {row.short ? <p>{shortage(row)}</p> : row.below_threshold_after && <p>Below the reorder threshold of {grams(row.threshold_g)}.</p>}
+    {days === 0 && !row.short && <p>{row.after_g > 0 ? 'Runs out today at the recent rate.' : 'Nothing is left after the queued work.'}</p>}
     {days != null && days > 0 && date && <p>Lasts about {days} {days === 1 ? 'day' : 'days'} at the recent rate (runs out around {date}).</p>}
     {row.buy_rolls > 0 && <p>Buy {row.buy_rolls} x {row.roll_g === 1000 ? '1 kg' : grams(row.roll_g)} {row.buy_rolls === 1 ? 'roll' : 'rolls'} to stay above the reorder level.</p>}
   </>
@@ -77,7 +78,7 @@ export default function FilamentDemand({ orgId, audience }: { orgId?: number | n
       {!plan.rows.some(row => row.queued_jobs) && !plan.unknown.some(item => item.kind === 'job') && <p>Nothing queued</p>}
       {low.length > 0 && <DemandTable label="Stock needing attention" rows={low} orders={plan.includes_orders} />}
       {enough.length > 0 && <details><summary>Enough ({enough.length})</summary><DemandTable label="Enough stock" rows={enough} orders={plan.includes_orders} /></details>}
-      {!plan.rows.some(row => row.daily_use_g != null) && <p>Run-out dates appear after a week of recorded filament use.</p>}
+      {plan.rows.length > 0 && !plan.rows.some(row => row.daily_use_g != null) && <p>Run-out dates appear after a week of recorded filament use.</p>}
       {plan.unknown.length > 0 && <div><h2 className="font-semibold">Unknown demand</h2>
         <ul>{plan.unknown.map(item => <li key={JSON.stringify([item.kind, item.id, item.name])} className="[overflow-wrap:anywhere]">{item.name} — {item.reason}</li>)}</ul></div>}
       {plan.notes.map(note => <p className="text-sm text-[var(--brand-text-muted)]" key={note}>{note}</p>)}

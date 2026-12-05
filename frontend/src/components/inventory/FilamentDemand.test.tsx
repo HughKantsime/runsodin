@@ -99,3 +99,12 @@ it('shows one day and longer forecasts below reorder level and omits the zero-da
   expect(screen.getByText('Lasts about 60 days at the recent rate (runs out around Feb 2).')).toBeVisible()
   expect(screen.queryByText(/Lasts about 0/)).toBeNull()
 })
+
+it('explains a zero-day row that is not short', async () => {
+  const row: DemandRow = { ...short, short: false, first_short_job: null, below_threshold_after: false,
+    threshold_g: 0, buy_rolls: 0, used_30d_g: 300, daily_use_g: 10, rate_basis: 'last_30_days',
+    rate_days: 30, after_g: 0, days_left: 0, run_out_on: '2026-12-04' }
+  mount({ rows: [row, { ...row, color: 'BLUE', after_g: 5 }], rate_window_days: 30 })
+  expect(await screen.findByText('Nothing is left after the queued work.')).toBeVisible()
+  expect(screen.getByText('Runs out today at the recent rate.')).toBeVisible()
+})

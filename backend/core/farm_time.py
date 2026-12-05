@@ -56,7 +56,9 @@ def farm_zone_source(db: Session) -> tuple[str, str]:
     saved = dict(db.query(SystemConfig.key, SystemConfig.value).filter(
         SystemConfig.key.in_((FARM_TIMEZONE_KEY, BLACKOUT_KEY))).all())
     quiet = saved.get(BLACKOUT_KEY)
-    return resolve_farm_zone(saved.get(FARM_TIMEZONE_KEY), quiet.get("timezone") if isinstance(quiet, dict) else None)
+    setting = saved.get(FARM_TIMEZONE_KEY)
+    return resolve_farm_zone(setting if isinstance(setting, str) and setting else None,
+                             (quiet.get("timezone") or None) if isinstance(quiet, dict) else None)
 
 
 def resolve_farm_zone(setting, quiet_hours) -> tuple[str, str]:

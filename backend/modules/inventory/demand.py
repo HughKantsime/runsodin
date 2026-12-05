@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from functools import lru_cache
 from itertools import chain
-from math import ceil, isfinite
+from math import ceil, floor, isfinite
 
 from sqlalchemy import DateTime, Numeric, bindparam, case, cast, func, literal_column, text
 
@@ -62,10 +62,12 @@ def _roll_weights(db, actor, org):
     return {key: Decimal(str(max(sizes, key=lambda size: (sizes[size], size)))) for key, sizes in counts.items()}
 
 
-def _forecast(row, used, days, roll, today):
+def _forecast(row, used, days, elapsed, roll, today):
+    """days: whole days of history shown to the reader; elapsed: the exact span the rate divides by."""
     after = row['after_g']
-    daily = used / days if days >= 7 else None
-    days_left = ceil(max(0, after) * days / used) if daily else None
+    daily = used / elapsed if days >= 7 else None
+    # Whole days it lasts: part of a day is not promised.
+    days_left = floor(max(0, after) / daily) if daily else None
     run_out = None
     if days_left is not None and days_left <= (date.max - today).days:
         run_out = today + timedelta(days=days_left)
@@ -202,7 +204,8 @@ def demand_plan(db, actor, org, includes_orders):
                 row['owed_plates'] += count
     now = datetime.now(timezone.utc)
     usage, oldest = usage_rates(db, actor, org, aliases, now)
-    days = min(RATE_WINDOW_DAYS, (now - oldest).days) if oldest else 0
+    elapsed = min(Decimal(RATE_WINDOW_DAYS), Decimal(str((now - oldest).total_seconds())) / 86400) if oldest else Decimal(0)
+    days = floor(elapsed)
     today = farm_today(db, now) if days >= 7 else None
     rolls = _roll_weights(db, actor, org)
     for key, row in rows.items():
@@ -210,7 +213,7 @@ def demand_plan(db, actor, org, includes_orders):
         after = row['stock_g'] - demand
         row.update(demand_g=demand, after_g=after, short=after < 0, shortfall_g=max(0, -after),
                    below_threshold_after=after < row['threshold_g'])
-        _forecast(row, usage[key], days, rolls.get(key, Decimal(1000)), today)
+        _forecast(row, usage[key], days, elapsed, rolls.get(key, Decimal(1000)), today)
     ordered = sorted(rows.values(), key=lambda r: (not r['short'], -r['shortfall_g'],
                                                    not r['below_threshold_after'], r['material'], r['color']))
     notes = ['Prints already in progress count in full.']

@@ -60,7 +60,7 @@ def usage(db, days, grams, spool=199):
 
 
 @pytest.mark.parametrize('age,window,daily,days_left', [
-    (30, 30, 10, 60), (10, 10, 30, 20), (7, 7, 300 / 7, 14), (3, 3, None, None), (None, 0, None, None),
+    (30, 30, 10, 60), (10, 10, 30, 20), (7, 7, 300 / 7, 14), (7.5, 7, 40, 15), (3, 3, None, None), (None, 0, None, None),
 ])
 def test_run_out_windows_and_farm_date(stock, forecast_clock, age, window, daily, days_left):
     set_farm_timezone(stock, 'America/New_York')
@@ -144,7 +144,7 @@ def test_forecast_wire_numbers_fractional_days_and_legacy_timestamp(stock_client
     response = client.get('/spools/demand', headers=issue(['read:spools']))
     assert response.status_code == 200
     row, = response.json()['rows']
-    assert (row['used_30d_g'], row['daily_use_g'], row['days_left'], row['run_out_on']) == (300, 10, 3, '2026-12-07')
+    assert (row['used_30d_g'], row['daily_use_g'], row['days_left'], row['run_out_on']) == (300, 10, 2, '2026-12-06')
     assert (row['roll_g'], row['buy_rolls']) == (1000, 1)
 
 
