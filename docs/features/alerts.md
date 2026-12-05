@@ -14,7 +14,7 @@ Turn on **Critical alerts ignore quiet hours** to receive critical alerts immedi
 
 ## Camera photos for webhook alerts
 
-Platform administrators can enable **Attach a camera photo to alerts (Experimental)** for installation webhooks. This setting is off by default. Eligible printer alerts send one still image off the server to Discord, Telegram, ntfy or Pushover. ODIN withholds photos for organization, Education or controlled work, in ITAR mode, and when it cannot identify the owner of a running print. If a photo upload stalls, the alert is sent as text, up to about 15 seconds later.
+Platform administrators can enable **Attach a camera photo to alerts (Experimental)** for installation webhooks. This setting is off by default. Eligible printer alerts send one still image off the server to Discord, Telegram, ntfy or Pushover. ODIN withholds photos for organization, Education or controlled work, in ITAR mode, and when it cannot identify the owner of a running print. If a photo upload stalls, the alert is sent as text, up to about 15 seconds later. Turning the setting off stops new photos; an upload already in progress may still complete.
 
 ## Printer offline alerts
 
