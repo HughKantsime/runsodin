@@ -18,8 +18,19 @@ def remove_deleted_printer_target(db, printer_id):
             task.applies_to_values = [pid for pid in task.applies_to_values if pid != printer_id]
 
 
-def periodic_alert_lock():
+def periodic_alert_lock(path=None):
     """Serialize fleet alert scans across the API workers on this host."""
     from .backup_service import restore_lock
     from .maintenance_alerts import LOCK_PATH
-    return restore_lock(LOCK_PATH)
+    return restore_lock(path or LOCK_PATH)
+
+
+async def run_periodic_alert_check(check, logger, interval=3600, startup_delay=60):
+    import asyncio
+    await asyncio.sleep(startup_delay)
+    while True:
+        try:
+            await asyncio.to_thread(check)
+        except Exception:
+            logger.exception("Periodic alert check failed")
+        await asyncio.sleep(interval)

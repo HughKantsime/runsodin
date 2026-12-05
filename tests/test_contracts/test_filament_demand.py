@@ -24,7 +24,7 @@ def file_sources(db, *sources):
 @pytest.fixture
 def stock(graph):
     graph.execute(text("UPDATE jobs SET status='completed' WHERE id=13"))
-    graph.execute(text("UPDATE spools SET status='active', color_name='Black', color_hex='#000000', remaining_weight_g=1000"))
+    graph.execute(text("UPDATE spools SET status='active', color_name='Black', color_hex='000000', remaining_weight_g=1000"))
     file_sources(graph, dict(type='PLA', color='#000000', used_grams=200))
     graph.commit()
     return graph

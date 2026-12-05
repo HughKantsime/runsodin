@@ -1,6 +1,6 @@
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,expect,test,vi} from 'vitest'
-import {MemoryRouter} from 'react-router-dom'
+import {MemoryRouter, useLocation} from 'react-router-dom'
 import AlertBell from './AlertBell'
 import {alerts} from '../../api'
 vi.mock('./alertTypeIcons', async importOriginal => {
@@ -44,4 +44,19 @@ test('uses the shared type icon when one is configured', async () => {
   fireEvent.click(await screen.findByRole('button', {name: 'Notifications, 1 unread'}))
   const row = await screen.findByRole('button', {name: /Failed print/})
   expect(within(row).getByTestId('shared-icon')).toBeInTheDocument()
+})
+
+test('opens Demand from a shortage warning with no spool', async () => {
+  function Location() {
+    const location = useLocation()
+    return <output>{location.pathname}{location.search}</output>
+  }
+  vi.mocked(alerts.unreadCount).mockResolvedValue({unread_count: 1})
+  vi.mocked(alerts.list).mockResolvedValue([{id: 3, is_read: true, alert_type: 'spool_low', severity: 'warning',
+    title: 'Not enough PLA Black for queued prints', spool_id: null, metadata_json: {kind: 'demand_short'},
+    created_at: new Date().toISOString()}] as any)
+  render(<MemoryRouter><AlertBell/><Location/></MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button', {name: 'Notifications, 1 unread'}))
+  fireEvent.click(await screen.findByRole('button', {name: /Not enough PLA Black/}))
+  expect(screen.getByRole('status')).toHaveTextContent('/spools?view=demand')
 })

@@ -90,14 +90,13 @@ def _deliver_to_devices(devices: list[PushDevice], mapping: dict, data: dict, *,
 
 def deliver_alert(db, plan):
     """Called for committed alerts; scope and preferences are rechecked at delivery."""
-    from core.recipient_policy import resolve_alert_scope
+    from core.recipient_policy import resolve_plan_scope
     atype = plan.alert_type.value
     category = CATEGORIES.get(atype, "")
     if plan.suppress_external:
         log.info("Push skip reason=quiet_hours_or_deduplicated category=%s alert_type=%s", category, atype)
         return
-    eligible, org_id = resolve_alert_scope(db, printer_id=plan.printer_id,
-        job_id=plan.job_id, spool_id=plan.spool_id)
+    eligible, org_id = resolve_plan_scope(db, plan)
     if org_id != plan.org_id:
         log.info("Push skip reason=org_mismatch category=%s alert_type=%s", category, atype)
         return

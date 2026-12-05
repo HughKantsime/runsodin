@@ -443,14 +443,13 @@ def process_quiet_hours_digest(session):
             if not _claim_digest_send(session, user_id, org_id, window_end):
                 continue  # another worker won the race; they own delivery
 
-            from core.recipient_policy import resolve_alert_scope
+            from core.recipient_policy import resolve_alert_scope, resolve_deferred_scope
             authorized = []
             authorized_deferred = []
             if active:
                 for alert in deferred_by_user.get(user_id, []):
                     try:
-                        eligible, owner = resolve_alert_scope(session, printer_id=alert.get("printer_id"),
-                            job_id=alert.get("job_id"), spool_id=alert.get("spool_id"))
+                        eligible, owner = resolve_deferred_scope(session, alert)
                     except ValueError:
                         continue
                     # The row's owning org was recorded at suppression time.

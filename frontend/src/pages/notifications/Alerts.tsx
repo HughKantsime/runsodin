@@ -258,6 +258,7 @@ export default function Alerts() {
     }
     if (alert.metadata_json?.restart_question_id && alert.printer_id) return { label: 'Confirm print in Dispatch Recovery', path: `/printers/${alert.printer_id}#dispatch-recovery` }
     if (alert.job_id) return { label: 'View Job', path: '/jobs' }
+    if (alert.metadata_json?.kind === 'demand_short') return { label: 'View Demand', path: '/spools?view=demand' }
     if (alert.spool_id) return { label: 'View Spool', path: '/spools' }
     if (alert.printer_id) return { label: 'View Printer', path: '/printers' }
     if (alert.alert_type === 'maintenance_overdue') return { label: 'View Maintenance', path: '/maintenance' }

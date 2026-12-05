@@ -61,6 +61,13 @@ def stage_control_timeout(db, printer_id, job_id, message):
                        job_id=job_id, metadata={"kind": "control_timeout"})
 
 
+def stage_demand_shortage(db, org_id, title, message, metadata):
+    from core.base import AlertSeverity, AlertType
+    from modules.notifications.alert_dispatcher import stage_alert
+    return stage_alert(db, AlertType.SPOOL_LOW, AlertSeverity.WARNING, title, message,
+                       metadata=metadata, operator_group=org_id)
+
+
 def deliver_staged_alert(db, plan):
     from modules.notifications.alert_dispatcher import deliver_staged_alert as deliver
     return deliver(db, plan)

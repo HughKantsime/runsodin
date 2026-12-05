@@ -156,6 +156,17 @@ def _row(key, name, grams, threshold):
                 threshold_g=threshold, first_short_job=None)
 
 
+def demand_includes_orders(db, current_user):
+    from license_manager import get_license
+    from core.rbac import is_scoped_token, token_scope_granted, _is_platform_superadmin
+    from core.rbac_policy import page_roles
+
+    return (get_license(persist_clock=False).has_feature('orders')
+            and (not is_scoped_token(current_user)
+                 or token_scope_granted(current_user.get('_token_scopes') or [], 'read'))
+            and (_is_platform_superadmin(current_user) or current_user['role'] in page_roles(db, 'orders')))
+
+
 def demand_plan(db, actor, org, includes_orders):
     aliases = {}
     rows = {}

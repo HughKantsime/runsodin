@@ -3,7 +3,27 @@ from sqlalchemy import text
 from core.rbac import check_org_access
 
 
-def resolve_alert_scope(db, *, printer_id=None, job_id=None, spool_id=None):
+RESOURCE_SCOPE = object()
+# Only the filament shortage notifier stages an alert that names no printer, job or spool.
+DEMAND_SHORT_TITLE = 'Not enough '
+
+
+def get_operator_admin_ids(db, group_id=None, *, members_only=False):
+    """Approval fallback includes platform reviewers. Group alerts require exact membership."""
+    if members_only:
+        predicate = 'group_id IS NULL' if group_id is None else 'group_id = :group_id'
+    else:
+        predicate = '1=1' if group_id is None else "(role = 'admin' OR group_id = :group_id)"
+    return list(db.execute(text(
+        "SELECT id FROM users WHERE is_active IS TRUE AND role IN ('operator', 'admin') AND "
+        + predicate), {"group_id": group_id}).scalars())
+
+
+def resolve_alert_scope(db, *, printer_id=None, job_id=None, spool_id=None, operator_group=RESOURCE_SCOPE):
+    if operator_group is not RESOURCE_SCOPE:
+        if any(value is not None for value in (printer_id, job_id, spool_id)):
+            raise ValueError('A group notification must not override a resource owner')
+        return set(get_operator_admin_ids(db, operator_group, members_only=True)), operator_group
     references = [('printers', 'org_id', printer_id),
                   ('jobs', 'charged_to_org_id', job_id), ('spools', 'org_id', spool_id)]
     owners = []
@@ -28,6 +48,22 @@ def resolve_alert_scope(db, *, printer_id=None, job_id=None, spool_id=None):
                 and (not controlled or (allowed(db, 'job', job_id, dict(u))
                                         and allowed(db, 'printer', printer_id, dict(u))))}
     return eligible, next(iter(tenants), None)
+
+
+def resolve_plan_scope(db, plan):
+    return resolve_alert_scope(db, printer_id=plan.printer_id, job_id=plan.job_id, spool_id=plan.spool_id,
+                               operator_group=plan.org_id if getattr(plan, 'operator_scoped', False) else RESOURCE_SCOPE)
+
+
+def resolve_deferred_scope(db, row):
+    group = RESOURCE_SCOPE
+    # The deferral keeps the original ids even after deletion. Physical spool
+    # alerts name a spool; dispatch filament checks name their job.
+    if (row['alert_type'] == 'spool_low' and str(row.get('title') or '').startswith(DEMAND_SHORT_TITLE)
+            and all(row.get(key) is None for key in ('printer_id', 'job_id', 'spool_id'))):
+        group = row['org_id']
+    return resolve_alert_scope(db, printer_id=row.get('printer_id'), job_id=row.get('job_id'),
+                               spool_id=row.get('spool_id'), operator_group=group)
 
 
 def education_notification_scope(db, *, org_id=None, job_id=None, printer_id=None):

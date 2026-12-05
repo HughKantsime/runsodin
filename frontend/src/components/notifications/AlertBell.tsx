@@ -89,6 +89,7 @@ export default function AlertBell() {
     }
     setIsOpen(false)
     if (alert.job_id) navigate('/jobs')
+    else if (alert.metadata_json?.kind === 'demand_short') navigate('/spools?view=demand')
     else if (alert.spool_id) navigate('/spools')
     else if (alert.printer_id) navigate('/printers')
     else navigate('/alerts')
