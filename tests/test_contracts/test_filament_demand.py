@@ -1,10 +1,12 @@
 """Planner totals use the same stock identities, queue states and order bindings as their owners."""
 import json
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import text
 
+from core.farm_time import set_farm_timezone
 from core.rbac_routes import ACTION_FALLBACKS, ACTION_ROUTES, PAGE_ROUTES, ROLE_ROUTES
 from modules.inventory.demand import demand_plan
 from modules.inventory.routes.stock import ReorderPolicy, filament_demand, reorder_rollup, set_reorder_policy
@@ -38,6 +40,112 @@ def job(db, jid, status='pending', quantity=1, org=1, priority=3, held=False, pl
 
 def plan(db):
     return demand_plan(db, USER, 1, True)
+
+
+NOW = datetime(2026, 12, 5, 2, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def forecast_clock(monkeypatch):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return NOW.astimezone(tz)
+    monkeypatch.setattr('modules.inventory.demand.datetime', Clock)
+
+
+def usage(db, days, grams, spool=199):
+    db.execute(text("INSERT INTO spool_usage(spool_id,weight_used_g,used_at) VALUES(:id,:g,:at)"),
+               dict(id=spool, g=grams, at=(NOW - timedelta(days=days)).replace(tzinfo=None)))
+
+
+@pytest.mark.parametrize('age,window,daily,days_left', [
+    (30, 30, 10, 60), (10, 10, 30, 20), (7, 7, 300 / 7, 14), (7.5, 7, 40, 15), (3, 3, None, None), (None, 0, None, None),
+])
+def test_run_out_windows_and_farm_date(stock, forecast_clock, age, window, daily, days_left):
+    set_farm_timezone(stock, 'America/New_York')
+    job(stock, 20, quantity=2)
+    if age is not None:
+        usage(stock, age, 300)
+    usage(stock, 90, -10)
+    usage(stock, 30, 0)
+    usage(stock, 1, -25)
+    usage(stock, -1, 600)
+    result = plan(stock)
+    row, = result['rows']
+    assert row['after_g'] == 600
+    assert result['rate_window_days'] == row['rate_days'] == window
+    assert row['used_30d_g'] == (300 if age is not None else 0)
+    assert row['days_left'] == days_left
+    if daily is None:
+        assert row['daily_use_g'] is row['run_out_on'] is None
+        assert row['rate_basis'] == 'not_enough_history' and len(result['notes']) == 1
+    else:
+        assert float(row['daily_use_g']) == pytest.approx(daily)
+        assert row['rate_basis'] == f'last_{window}_days'
+        assert row['run_out_on'] == date(2026, 12, 4) + timedelta(days=days_left)
+        assert result['notes'][-1] == f'Run-out dates use the filament recorded as used in the last {window} days.'
+
+
+def test_history_and_roll_sizes_follow_reorder_org_scope(stock, forecast_clock, monkeypatch):
+    monkeypatch.setattr('license_manager.get_license', lambda **_: SimpleNamespace(has_feature=lambda key: False))
+    stock.execute(text("""INSERT INTO spools(id,filament_id,color_name,status,org_id,initial_weight_g)
+        VALUES(200,199,'BLACK','archived',1,750),(201,199,'black','empty',NULL,750),
+              (202,199,'Black','archived',2,2000),(203,199,'Black','archived',2,2000)"""))
+    usage(stock, 10, 80, 200)
+    usage(stock, 2, 20, 201)
+    usage(stock, 45, 300, 202)
+    usage(stock, 1, 500, 203)
+    def read(actor, org=None):
+        row, = filament_demand(org, actor, stock)['rows']
+        assert row['stock_g'] == 1000
+        return row['used_30d_g'], row['rate_days'], row['daily_use_g'], row['roll_g']
+    admin = dict(role='admin', group_id=None)
+    assert read(dict(role='viewer', group_id=1), 2) == read(admin, 1) == (100, 10, 10, 750)
+    assert read(admin) == (600, 30, 20, 2000)
+
+
+@pytest.mark.parametrize('size,after,expected', [(1000, 400, 1), (1000, -250, 2), (1000, 1000, 0),
+                                                  (750, -501, 3), (750, 0, 2)])
+def test_rolls_to_buy_independent_of_usage(stock, forecast_clock, size, after, expected):
+    stock.execute(text('UPDATE spools SET initial_weight_g=:size'), dict(size=size))
+    file_sources(stock, dict(type='PLA', color='Black', used_grams=1000 - after))
+    if after < 1000:
+        job(stock, 20)
+    row, = plan(stock)['rows']
+    assert (row['after_g'], row['roll_g'], row['buy_rolls']) == (after, size, expected)
+    assert row['daily_use_g'] is None
+    usage(stock, 10, 100)
+    row, = plan(stock)['rows']
+    assert row['buy_rolls'] == expected
+    if after <= 0:
+        assert row['days_left'] == 0 and row['run_out_on'] is not None
+
+
+def test_demand_only_roll_and_zero_recent_use(stock, forecast_clock):
+    usage(stock, 31, 300)
+    file_sources(stock, dict(type='PETG', color='Red', used_grams=50))
+    job(stock, 20)
+    absent, black = plan(stock)['rows']
+    assert (absent['stock_g'], absent['roll_g'], absent['buy_rolls']) == (0, 1000, 2)
+    assert black['used_30d_g'] == black['daily_use_g'] == 0
+    assert black['days_left'] is black['run_out_on'] is None
+
+
+def test_forecast_wire_numbers_fractional_days_and_legacy_timestamp(stock_client, review_db, forecast_clock):
+    client, issue = stock_client
+    set_farm_timezone(review_db, 'America/New_York')
+    review_db.execute(text("""INSERT INTO spools(id,filament_id,status,org_id,remaining_weight_g)
+        VALUES(199,199,'active',1,20.5)"""))
+    # The same UTC instant as the start of the 30-day window, stored with an offset.
+    review_db.execute(text("""INSERT INTO spool_usage(spool_id,weight_used_g,used_at)
+        VALUES(199,300,'2026-11-04T21:00:00-05:00')"""))
+    review_db.commit()
+    response = client.get('/spools/demand', headers=issue(['read:spools']))
+    assert response.status_code == 200
+    row, = response.json()['rows']
+    assert (row['used_30d_g'], row['daily_use_g'], row['days_left'], row['run_out_on']) == (300, 10, 2, '2026-12-06')
+    assert (row['roll_g'], row['buy_rolls']) == (1000, 1)
 
 
 def test_shared_stock_repeats_held_printing_and_terminal_states(stock):
@@ -186,16 +294,20 @@ def test_demand_uses_reorder_permission_registration():
     assert registration('demand') == registration('reorder')
 
 
-def test_bounded_read_only_statements_for_200_jobs(stock, monkeypatch):
+def test_bounded_read_only_statements_for_200_jobs(stock, monkeypatch, forecast_clock):
     monkeypatch.setattr('license_manager.get_license', lambda **_: SimpleNamespace(has_feature=lambda key: True))
     job(stock, 20)
+    usage(stock, 30, 300)
     with statements(stock) as one:
         filament_demand(None, USER, stock)
     for jid in range(21, 220):
         job(stock, jid)
+        stock.execute(text("INSERT INTO spools(id,filament_id,status,org_id) VALUES(:id,199,'archived',1)"),
+                      dict(id=jid + 300))
+        usage(stock, 1, 10, jid + 300)
     with statements(stock) as many:
         result = filament_demand(None, USER, stock)
-    assert len(many) == len(one) <= 9
+    assert len(many) == len(one) <= 12  # Original route budget of 9, plus usage, roll sizes and farm zone.
     assert all(q.lstrip().upper().startswith('SELECT') for q in many)
     assert result['rows'][0]['queued_jobs'] == 200
 
