@@ -121,7 +121,7 @@ def _display_destination(kind, stored):
     value = _decrypt_webhook_url(stored)
     if not isinstance(value, str) or not value:
         return None
-    kind = (kind or "").lower()
+    kind = (kind or "").strip().lower()
     if kind in _CREDENTIAL_FORMATS:
         value = value.strip()
         if not _CREDENTIAL_FORMATS[kind][0].fullmatch(value):
@@ -140,13 +140,18 @@ def _display_destination(kind, stored):
         parts = urlsplit(value)
         # Rebuild from the hostname. The raw authority can include a user and password.
         authority = parts.netloc.rsplit("@", 1)[-1]
+        # Internationalised host names are allowed; anything that could carry a path, query or user is not.
         if parts.scheme not in ("http", "https") or not _re.fullmatch(
-                r"(?:\[[0-9a-fA-F:.]+\]|[\w.-]+)(?::[0-9]+)?", authority):
+                r"(?:\[[0-9a-fA-F:.]+\]|[^\s/?#@\[\]:\\|<>\"'{}^`%]+)(?::[0-9]+)?", authority):
             return None
         port = parts.port
         host = parts.hostname
         if authority.startswith("["):
             host = f"[{host}]"
+        elif kind != "gotify" and not _re.fullmatch(r"[0-9.]+", host) and host.count(".") >= 2:
+            # A random subdomain can itself be the credential (hosted trigger services): show the
+            # parent domain only.
+            host = "…." + host.split(".", 1)[1]
         suffix = f":{port}" if kind == "gotify" and port is not None else ""
         return f"{parts.scheme}://{host}{suffix}"
     except (ValueError, HTTPException):
@@ -210,7 +215,7 @@ async def list_webhooks(
         destination = _display_destination(wh["webhook_type"], wh.pop("url"))
         wh["destination"] = destination or "(stored value unreadable)"
         wh["has_credentials"] = destination is not None
-        if wh["webhook_type"] == "gotify":
+        if str(wh["webhook_type"] or "").strip().lower() == "gotify":
             wh["has_token"] = wh["has_credentials"]
         # Present stored selections in canonical (dispatched) ids, e.g. HMS_ERROR -> printer_error.
         try:

@@ -4,7 +4,7 @@
     {
       "id": 1,
       "name": "Synthetic Discord",
-      "destination": "https://discord.cert-e.test",
+      "destination": "https://….cert-e.test",
       "has_credentials": true,
       "webhook_type": "discord",
       "alert_types": "[\"print_failed\", \"spool_low\"]",

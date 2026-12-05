@@ -34,7 +34,11 @@ def create(client, kind, value):
 
 @pytest.mark.parametrize("kind,value,destination,markers", [
     ("discord", "https://discord.com/api/webhooks/hook-id/dsc-key", "https://discord.com", ("hook-id", "dsc-key")),
-    ("slack", "https://hooks.slack.com/services/team-id/slk-key", "https://hooks.slack.com", ("team-id", "slk-key")),
+    ("slack", "https://hooks.slack.com/services/team-id/slk-key", "https://….slack.com", ("team-id", "slk-key", "hooks")),
+    # A random subdomain can be the whole credential (hosted trigger services).
+    ("generic", "https://evt9k.m.trigger.test", "https://….m.trigger.test", ("evt9k",)),
+    ("generic", "https://alerts.भारत/hook-p", "https://alerts.भारत", ("hook-p",)),
+    ("generic", "http://93.184.216.34:8080/ip-path", "http://93.184.216.34", ("ip-path", "8080")),
     ("generic", "https://g-user:g-pass@hooks.test:8443/g-path?q=g-query#g-frag", "https://hooks.test",
      ("g-user", "g-pass", "g-path", "g-query", "g-frag", "8443")),
     ("ntfy", "https://ntfy.sh/my-topic", "https://ntfy.sh", ("my-topic",)),

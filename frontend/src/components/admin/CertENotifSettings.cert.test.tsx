@@ -90,7 +90,7 @@ test('CertENotif: configured Discord webhook from the real list renders with typ
   render(<WebhookSettings />)
   expect(await screen.findByText('Synthetic Discord')).toBeInTheDocument()
   expect(screen.getByText('discord')).toBeInTheDocument()
-  expect(screen.getByText('https://discord.cert-e.test')).toBeVisible()
+  expect(screen.getByText('https://….cert-e.test')).toBeVisible()
   expect(screen.getByText('Enabled')).toBeInTheDocument()
 })
 
