@@ -187,7 +187,7 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
     photo_ids = set()
     if original_allowed and printer_id and alert_type in alert_photos.EVENTS:
         photo_ids = {wid for wid, _, kind, _ in selected
-                     if kind in alert_photos.PHOTO_KINDS and kind in alert_photos.PROVIDER_SENDERS
+                     if kind in alert_photos.PROVIDER_SENDERS
                      and (pending_claims is None or f"webhook:{wid}" in pending_claims)}
     if photo_ids:
         from core.db_utils import engine
@@ -203,20 +203,33 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
         def _send(wtype=wtype, url=url, emoji=emoji, color=color, webhook_id=webhook_id, on_failure=None):
             response = None
             attached = False
+            image = None
+
+            def deliver(post, url, **request):
+                nonlocal attached
+                if not image:
+                    return post(url, **request)
+                photo_response = alert_photos.PROVIDER_SENDERS[wtype](post, url, request, title, image)
+                if photo_response is None:  # Ineligible before any upload (ntfy header limits).
+                    return post(url, **request)
+                attached = webhook_accepted(photo_response)
+                if attached and wtype == "telegram" and len(request["json"]["text"]) > alert_photos.CAPTION_LIMIT:
+                    return post(url, **request)
+                if 400 <= photo_response.status_code < 500:
+                    log.debug("Photo declined by %s; sending text", wtype)
+                    if wtype == "ntfy":
+                        request["allow_hook_private"] = live_allow_private(wtype)
+                    return post(url, **request)
+                return photo_response
+
             try:
                 if webhook_id in photo_ids:
                     try:
                         image = photo.image()
-                        if image:
-                            response = alert_photos.PROVIDER_SENDERS[wtype](url, title, message, severity, image)
-                            attached = webhook_accepted(response)
-                            if attached:
-                                return
-                            log.debug("Photo declined by %s; sending text", wtype)
                     except Exception as exc:
                         log.debug("Sending text after photo failure (%s)", type(exc).__name__)
                 if wtype == "discord":
-                    response = safe_post(url, json={
+                    response = deliver(safe_post, url, json={
                         "embeds": [{
                             "title": f"{emoji} {title}",
                             "description": message or "",
@@ -238,7 +251,7 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
 
                 elif wtype == "ntfy":
                     priority_map = {"critical": "urgent", "error": "high", "warning": "high", "info": "default"}
-                    response = safe_post(url, content=message or title, headers={
+                    response = deliver(safe_post, url, content=message or title, headers={
                         "Title": title,
                         "Priority": priority_map.get(severity, "default"),
                         "Tags": "printer",
@@ -255,7 +268,7 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
                         api_url = f"https://api.telegram.org/bot{url.strip()}/sendMessage"
                         chat_id = ""
                     if chat_id:
-                        response = trusted_post(api_url, json={
+                        response = deliver(trusted_post, api_url, json={
                             "chat_id": chat_id.strip(),
                             "text": f"{emoji} *{title}*\n{message or ''}",
                             "parse_mode": "Markdown"
@@ -266,7 +279,7 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
                     # HTTP_PROXY egress.
                     if "|" in url:
                         user_key, api_token = url.split("|", 1)
-                        response = trusted_post("https://api.pushover.net/1/messages.json", data={
+                        response = deliver(trusted_post, "https://api.pushover.net/1/messages.json", data={
                             "token": api_token.strip(),
                             "user": user_key.strip(),
                             "title": title,

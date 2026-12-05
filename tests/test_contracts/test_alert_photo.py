@@ -3,6 +3,8 @@ import asyncio
 import io
 import json
 import threading
+from email import policy
+from email.parser import BytesParser
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -80,22 +82,169 @@ def audits(db):
         "SELECT details FROM audit_logs WHERE action='camera.sent_external' ORDER BY id"))]
 
 
-def test_all_eight_current_providers_keep_text_requests_and_never_capture(delivery):
+def test_all_eight_providers_keep_text_requests_when_photos_are_off_or_ineligible(delivery, wire):
     for kind in ("discord", "telegram", "pushover", "ntfy", "slack", "gotify", "whatsapp", "generic"):
         delivery.hook(kind)
-    def send():
-        channels.send_webhook("print_failed", "Title", "Details", printer_id=19)
-        assert len(delivery.posts) == 8
-        for _, request in delivery.posts:
-            assert "files" not in request
-        result = list(delivery.posts)
-        delivery.posts.clear()
+    def send(printer_id):
+        channels.send_webhook("print_failed", "Title", "Details", printer_id=printer_id)
+        assert len(wire.requests) == 8
+        for request in wire.requests:
+            assert request.method == "POST" and "multipart/" not in request.headers.get("Content-Type", "")
+        result = [(r.method, r.url, r.headers, r.content) for r in wire.requests]
+        wire.requests.clear()
         return result
-    on = send()
+    on = send(None)
     write_config_text(delivery.db, photos.SETTING, "false")
     delivery.db.commit()
-    assert send() == on
+    assert send(19) == on
     delivery.capture.assert_not_called()
+    assert not audits(delivery.db)
+
+
+@pytest.fixture
+def wire(delivery, monkeypatch):
+    """Encode the real provider requests in httpx, with no DNS or socket I/O."""
+    from core import webhook_utils
+    from modules.notifications import webhook_payloads
+    client = httpx.Client
+    requests = []
+    statuses = []
+
+    def receive(request):
+        requests.append(request)
+        status = statuses.pop(0) if statuses else 200
+        if status is None:
+            raise httpx.ConnectError("offline")
+        return httpx.Response(status)
+
+    transport = httpx.MockTransport(receive)
+    monkeypatch.setattr(httpx, "Client", lambda **kw: client(transport=transport, **kw))
+    def post(url, **kw):
+        with client(transport=transport) as session:
+            return session.post(url, **kw)
+    monkeypatch.setattr(httpx, "post", post)
+    resolve = Mock(return_value=(["192.0.2.1"], 443, "hook.test", "https"))
+    monkeypatch.setattr(webhook_utils, "_resolve_and_pin", resolve)
+    monkeypatch.setattr(channels, "safe_post", webhook_utils.safe_post)
+    monkeypatch.setattr(webhook_payloads, "safe_post", webhook_utils.safe_post)
+    monkeypatch.setattr(channels, "trusted_post", webhook_utils.trusted_post)
+    return SimpleNamespace(requests=requests, statuses=statuses, resolve=resolve)
+
+
+def multipart(request):
+    content_type = request.headers["content-type"]
+    assert content_type.startswith("multipart/form-data;")
+    body = BytesParser(policy=policy.default).parsebytes(
+        f"Content-Type: {content_type}\r\n\r\n".encode() + request.content)
+    return {p.get_param("name", header="Content-Disposition"): p for p in body.iter_parts()}
+
+
+@pytest.mark.parametrize("kind", ["discord", "telegram", "ntfy", "pushover"])
+def test_photo_wire_shape(delivery, wire, kind, monkeypatch):
+    hook = delivery.hook(kind)
+    wire.statuses.append(204 if kind == "discord" else 200)
+    monkeypatch.setattr(channels, "live_allow_private", lambda kind: kind == "ntfy")
+    channels.send_webhook("print_failed", "Title", "Details", "critical", printer_id=19)
+    req, = wire.requests
+    jpg = delivery.capture.return_value
+    if kind == "ntfy":
+        assert req.method == "PUT" and str(req.url) == "https://hook.test/0"
+        assert req.content == jpg
+        assert {k: req.headers[k] for k in ("filename", "message", "title", "priority", "tags")} == {
+            "filename": "alert.jpg", "message": "Details", "title": "Title", "priority": "urgent", "tags": "printer"}
+        assert wire.resolve.call_args.kwargs["allow_hook_private"] is True
+    else:
+        assert req.method == "POST"
+        parts = multipart(req)
+        file = parts.pop({"discord": "files[0]", "telegram": "photo", "pushover": "attachment"}[kind])
+        assert (file.get_filename(), file.get_content_type(), file.get_payload(decode=True)) == (
+            "alert.jpg", "image/jpeg", jpg)
+        fields = {name: part.get_payload(decode=True).decode() for name, part in parts.items()}
+        if kind == "discord":
+            assert str(req.url) == "https://hook.test/0"
+            assert set(fields) == {"payload_json"}
+            assert json.loads(fields["payload_json"]) == {
+                "embeds": [{"title": "🔴 Title", "description": "Details", "color": 0xef4444,
+                            "footer": {"text": "O.D.I.N."}, "image": {"url": "attachment://alert.jpg"}}],
+                "attachments": [{"id": 0, "filename": "alert.jpg"}]}
+        elif kind == "telegram":
+            assert str(req.url) == "https://api.telegram.org/botbot/sendPhoto"
+            assert fields == {"chat_id": "123", "parse_mode": "Markdown", "caption": "🔴 *Title*\nDetails"}
+        else:
+            assert str(req.url) == "https://api.pushover.net/1/messages.json"
+            assert fields == {"user": "user", "token": "app", "title": "Title", "message": "Details", "priority": "1"}
+    assert audits(delivery.db) == [{"alert_type": "print_failed", "webhook_ids": [hook]}]
+
+
+@pytest.mark.parametrize("length", [1024, 1025])
+def test_telegram_caption_boundary(delivery, wire, length):
+    delivery.hook("telegram")
+    prefix = "🔵 *Title*\n"
+    message = "a" * (length - len(prefix))
+    channels.send_webhook("print_failed", "Title", message, printer_id=19)
+    caption = multipart(wire.requests[0])["caption"].get_payload(decode=True).decode()
+    assert caption == (prefix + message if length == 1024 else "Title")
+    assert len(wire.requests) == (1 if length == 1024 else 2)
+    if length == 1025:
+        full = wire.requests[1]
+        assert full.method == "POST" and full.url.path.endswith("/sendMessage")
+        assert json.loads(full.content) == {"chat_id": "123", "text": prefix + message, "parse_mode": "Markdown"}
+
+
+def test_telegram_long_title_audits_accepted_photo_even_if_full_text_fails(delivery, wire):
+    hook = delivery.hook("telegram")
+    wire.statuses.extend([200, None])
+    channels.send_webhook("print_failed", "T" * 1050, "Details", printer_id=19)
+    photo, full = wire.requests
+    assert multipart(photo)["caption"].get_payload(decode=True) == b"T" * 1024
+    assert json.loads(full.content)["text"] == "🔵 *" + "T" * 1050 + "*\nDetails"
+    assert audits(delivery.db) == [{"alert_type": "print_failed", "webhook_ids": [hook]}]
+
+
+def test_other_four_providers_do_not_capture_with_setting_on(delivery, wire):
+    for kind in ("slack", "gotify", "whatsapp", "generic"):
+        delivery.hook(kind)
+    channels.send_webhook("print_failed", "Title", "Details", printer_id=19)
+    assert len(wire.requests) == 4
+    assert all(r.method == "POST" and r.headers["content-type"] == "application/json" for r in wire.requests)
+    delivery.capture.assert_not_called()
+    assert not audits(delivery.db)
+
+
+@pytest.mark.parametrize("title,message", [("T", "café"), ("T", "a\nb"), ("T", "a\rb"), ("T", "a" * 2001),
+                                          ("café", "msg"), ("T\n", "msg")])
+def test_ntfy_unsafe_headers_keep_one_text_request(delivery, title, message):
+    delivery.hook("ntfy")
+    channels.send_webhook("print_failed", title, message, printer_id=19)
+    assert delivery.posts == [("https://hook.test/0", {"content": message, "timeout": 10, "allow_hook_private": False,
+                              "headers": {"Title": title, "Priority": "default", "Tags": "printer"}})]
+    assert not audits(delivery.db)
+
+
+@pytest.mark.parametrize("kind", ["discord", "telegram", "ntfy", "pushover"])
+@pytest.mark.parametrize("status", [400, 413, 503, None])
+def test_photo_refusal_and_transport_failure(delivery, wire, kind, status):
+    hook = delivery.hook(kind)
+    # Record the ordinary text request, including the complete long Telegram message.
+    message = "a" * 1100
+    channels.send_webhook("print_failed", "Title", message)
+    original, = wire.requests
+    wire.requests.clear()
+    wire.statuses.append(status)
+    claim = Mock()
+    engine = delivery.db.get_bind()
+    channels.send_webhook("print_failed", "Title", message, printer_id=19,
+                          pending_claims={f"webhook:{hook}": claim}, claim_engine=engine)
+    first, *rest = wire.requests
+    assert first.content != original.content
+    if status in (400, 413):
+        retry, = rest
+        assert (retry.method, retry.url, retry.headers, retry.content) == (
+            original.method, original.url, original.headers, original.content)
+        claim.release.assert_not_called()
+    else:
+        assert not rest
+        claim.release.assert_called_once_with(engine)
     assert not audits(delivery.db)
 
 

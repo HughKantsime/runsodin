@@ -30,7 +30,9 @@ test.each([null, 1])('camera photo preference for an administrator in group %s',
     const checkbox = screen.getByRole('checkbox', { name })
     await waitFor(() => expect(checkbox).toBeEnabled())
     expect(checkbox).not.toBeChecked()
-    expect(screen.getByText(/one camera image off this server/i)).toBeVisible()
+    expect(screen.getByText(/Discord, Telegram, ntfy and Pushover webhooks/)).toHaveTextContent(
+      'The image leaves this server. Never sent for controlled work or in ITAR mode.',
+    )
     fireEvent.click(checkbox)
     await waitFor(() => expect(checkbox).toBeChecked())
     expect(writes).toEqual([{ enabled: true }])

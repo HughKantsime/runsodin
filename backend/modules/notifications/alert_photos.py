@@ -1,4 +1,5 @@
 """Camera stills for immediate installation alerts. A failed check leaves the alert text-only."""
+import json
 import logging
 import threading
 from concurrent.futures import Future
@@ -19,10 +20,42 @@ log = logging.getLogger("odin.notifications")
 SETTING = "alert_photos_enabled"
 DETECTIONS = {"spaghetti_detected", "first_layer_issue", "detachment_detected"}
 EVENTS = DETECTIONS | {"print_failed", "printer_error", "print_paused", "first_layer_done", "print_complete"}
-PHOTO_KINDS = {"discord", "telegram", "ntfy", "pushover"}
-# Only providers whose published attachment contract has been verified may be registered here.
-PROVIDER_SENDERS = {}
 PHOTO_SECONDS = 3.0
+CAPTION_LIMIT = 1024
+
+
+def _discord(post, url, request, title, image):
+    body = request["json"]
+    embed, = body["embeds"]
+    filename = "alert.jpg"
+    payload = {**body, "embeds": [{**embed, "image": {"url": f"attachment://{filename}"}}],
+               "attachments": [{"id": 0, "filename": filename}]}
+    return post(url, data={"payload_json": json.dumps(payload)}, files={"files[0]": (filename, image, "image/jpeg")},
+                timeout=request["timeout"])
+
+
+def _telegram(post, url, request, title, image):
+    fields = request["json"].copy()
+    text = fields.pop("text")
+    fields["caption"] = text if len(text) <= CAPTION_LIMIT else title[:CAPTION_LIMIT]
+    return post(url.removesuffix("/sendMessage") + "/sendPhoto", data=fields,
+                files={"photo": ("alert.jpg", image, "image/jpeg")}, timeout=request["timeout"])
+
+
+def _ntfy(post, url, request, title, image):
+    message = request["content"]
+    if len(message) > 2000 or any(c < " " or c > "~" for value in (title, message) for c in value):
+        return None
+    headers = {**request["headers"], "Filename": "alert.jpg", "Message": message}
+    return post(url, method="PUT", content=image, headers=headers, timeout=request["timeout"],
+                allow_hook_private=request["allow_hook_private"])
+
+
+def _pushover(post, url, request, title, image):
+    return post(url, **request, files={"attachment": ("alert.jpg", image, "image/jpeg")})
+
+
+PROVIDER_SENDERS = {"discord": _discord, "telegram": _telegram, "ntfy": _ntfy, "pushover": _pushover}
 
 
 def enabled(db):

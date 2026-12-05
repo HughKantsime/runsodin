@@ -330,7 +330,7 @@ def _pin_dns(hostname: str, port: int, ips: list[str]):
         _dns_pin_state.reset(token)
 
 
-async def _post_status(target, resolve, timeout, deadline, kwargs):
+async def _post_status(target, resolve, timeout, deadline, kwargs, method):
     """Cancel network I/O at the deadline and close the response at its headers."""
     import anyio
     import httpx
@@ -347,7 +347,7 @@ async def _post_status(target, resolve, timeout, deadline, kwargs):
                     # Connect to a validated literal while preserving HTTP Host and TLS identity.
                     try:
                         async with client.stream(
-                            "POST", target.copy_with(host=ip, port=port), headers=headers,
+                            method, target.copy_with(host=ip, port=port), headers=headers,
                             extensions={"sni_hostname": normalize_hostname(host)}, **kwargs
                         ) as response:
                             return response
@@ -358,8 +358,8 @@ async def _post_status(target, resolve, timeout, deadline, kwargs):
         raise httpx.TimeoutException("Webhook deadline exceeded") from exc
 
 
-def safe_post(url: str, *, allow_hook_private=False, status_deadline=None, **kwargs):
-    """SSRF-safe POST for USER-SUPPLIED webhook URLs (Discord, Slack,
+def safe_post(url: str, *, allow_hook_private=False, status_deadline=None, method="POST", **kwargs):
+    """SSRF-safe POST (or PUT for attachments) for USER-SUPPLIED webhook URLs (Discord, Slack,
     ntfy, generic, org webhooks).
 
     Resolves the URL's hostname, validates ALL returned addresses, then
@@ -389,6 +389,8 @@ def safe_post(url: str, *, allow_hook_private=False, status_deadline=None, **kwa
     import httpx as _httpx
     from core.itar import is_itar_mode
 
+    if method not in ("POST", "PUT"):
+        raise ValueError("Webhook method must be POST or PUT")
     # One lookup. _resolve_and_pin applies the ITAR rule or the SSRF rule to that one
     # answer; a separate ITAR lookup before it let a second, different answer be pinned.
     private_options = {"allow_hook_private": True} if allow_hook_private else {}
@@ -397,10 +399,12 @@ def safe_post(url: str, *, allow_hook_private=False, status_deadline=None, **kwa
         import anyio
         target = _httpx.URL(url)
         resolve = partial(_resolve_and_pin, str(target), local_only=is_itar_mode(), **private_options)
-        return anyio.run(_post_status, target, resolve, timeout, status_deadline, kwargs)
+        return anyio.run(_post_status, target, resolve, timeout, status_deadline, kwargs, method)
     validated_ips, port, hostname, _scheme = _resolve_and_pin(url, local_only=is_itar_mode(), **private_options)
     with _pin_dns(hostname, port, validated_ips):
         with _httpx.Client(trust_env=False, timeout=timeout) as client:
+            if method == "PUT":
+                return client.put(url, **kwargs)
             return client.post(url, **kwargs)
 
 
