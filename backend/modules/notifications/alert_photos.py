@@ -9,7 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.controlled_events import external_requires_redaction
-from core.controlled_parts import any_controlled_data, historical_camera_allowed
+from core.controlled_parts import CAMERA_JOB_IDS_SQL, CAMERA_PRINT_ACTIVE_SQL, any_controlled_data, historical_camera_allowed
 from core.interfaces.camera_source import camera_source
 from core.itar import is_itar_mode
 from core.recipient_policy import education_notification_scope
@@ -75,6 +75,20 @@ def allowed(db, printer_id, job_id):
                                                   "AND charged_to_org_id IS NULL"),
                                               {"id": job_id, "pid": printer_id}).first():
         return False
+    # An unlinked physical print or missing job cannot establish installation ownership.
+    private_work = db.execute(text(f"""
+        WITH current_work AS (
+            {CAMERA_JOB_IDS_SQL}
+            UNION SELECT id FROM jobs WHERE printer_id=:id AND CAST(status AS TEXT)='running'
+            UNION SELECT scheduled_job_id FROM print_jobs WHERE printer_id=:id AND {CAMERA_PRINT_ACTIVE_SQL}
+        )
+        SELECT 1 FROM current_work w LEFT JOIN jobs j ON j.id=w.job_id
+        LEFT JOIN education_submissions s ON s.job_id=w.job_id
+        WHERE j.id IS NULL OR j.charged_to_org_id IS NOT NULL OR s.id IS NOT NULL
+        LIMIT 1
+    """), {"id": printer_id}).first()
+    if private_work:
+        return False
     if any_controlled_data(db):
         if external_requires_redaction(db, {"printer_id": printer_id, "job_id": job_id}):
             return False
@@ -83,16 +97,15 @@ def allowed(db, printer_id, job_id):
 
 
 class AlertPhoto:
-    """One capture deadline and one audit for the selected photo-capable destinations."""
+    """Share one capture deadline and record each accepted upload."""
 
-    def __init__(self, bind, alert_type, printer_id, job_id, detection_id, webhook_ids):
+    def __init__(self, bind, alert_type, printer_id, job_id, detection_id):
         self.bind = bind
         self.alert_type = alert_type
         self.printer_id = printer_id
         self.job_id = job_id
         self.detection_id = detection_id
-        self.pending = set(webhook_ids)
-        self.accepted = []
+        self.accepted = set()
         self.lock = threading.Lock()
         self.result = Future()
         self.deadline = None
@@ -129,24 +142,26 @@ class AlertPhoto:
         with self.lock:
             if self.deadline is None:
                 self.deadline = monotonic() + PHOTO_SECONDS
-                threading.Thread(target=self._capture, daemon=True).start()
+                try:
+                    threading.Thread(target=self._capture, daemon=True).start()
+                except Exception as exc:
+                    log.debug("Could not start alert capture (%s)", type(exc).__name__)
+                    self.result.set_result(None)
         remaining = self.deadline - monotonic()
         if remaining <= 0 or is_itar_mode():
             return None
         return self.result.result(timeout=remaining)
 
-    def finished(self, webhook_id, accepted):
-        with self.lock:
-            self.pending.remove(webhook_id)
-            if accepted:
-                self.accepted.append(webhook_id)
-            if self.pending or not self.accepted:
-                return
+    def record_acceptance(self, webhook_id):
         try:
+            with self.lock:
+                if webhook_id in self.accepted:
+                    return
+                self.accepted.add(webhook_id)
             from core.audit import log_audit
             with Session(self.bind) as db:
                 log_audit(db, "camera.sent_external", "printer", self.printer_id,
-                          details={"alert_type": self.alert_type, "webhook_ids": sorted(self.accepted)})
+                          details={"alert_type": self.alert_type, "webhook_id": webhook_id})
                 db.commit()
         except Exception as exc:
             log.error("Could not audit external alert photo (%s)", type(exc).__name__)

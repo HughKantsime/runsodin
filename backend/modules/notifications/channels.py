@@ -191,7 +191,7 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
                      and (pending_claims is None or f"webhook:{wid}" in pending_claims)}
     if photo_ids:
         from core.db_utils import engine
-        photo = alert_photos.AlertPhoto(claim_engine or engine, alert_type, printer_id, job_id, detection_id, photo_ids)
+        photo = alert_photos.AlertPhoto(claim_engine or engine, alert_type, printer_id, job_id, detection_id)
 
     sent = False
     for webhook_id, raw_url, wtype, _ in selected:
@@ -202,25 +202,27 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
 
         def _send(wtype=wtype, url=url, emoji=emoji, color=color, webhook_id=webhook_id, on_failure=None):
             response = None
-            attached = False
             image = None
 
             def deliver(post, url, **request):
-                nonlocal attached
                 if not image:
                     return post(url, **request)
-                photo_response = alert_photos.PROVIDER_SENDERS[wtype](post, url, request, title, image)
-                if photo_response is None:  # Ineligible before any upload (ntfy header limits).
-                    return post(url, **request)
-                attached = webhook_accepted(photo_response)
-                if attached and wtype == "telegram" and len(request["json"]["text"]) > alert_photos.CAPTION_LIMIT:
-                    return post(url, **request)
-                if 400 <= photo_response.status_code < 500:
-                    log.debug("Photo declined by %s; sending text", wtype)
+                upload = partial(post, status_deadline=min(10, request["timeout"]), retry_connect=False)
+                try:
+                    photo_response = alert_photos.PROVIDER_SENDERS[wtype](upload, url, request, title, image)
+                except Exception as exc:
+                    log.debug("Photo upload failed for %s (%s)", wtype, type(exc).__name__)
+                    photo_response = None
+                if webhook_accepted(photo_response):
+                    photo.record_acceptance(webhook_id)
+                    if wtype != "telegram" or len(request["json"]["text"]) <= alert_photos.CAPTION_LIMIT:
+                        return photo_response
+                else:
+                    if photo_response is not None:
+                        log.debug("Photo declined by %s; sending text", wtype)
                     if wtype == "ntfy":
                         request["allow_hook_private"] = live_allow_private(wtype)
-                    return post(url, **request)
-                return photo_response
+                return post(url, **request)
 
             try:
                 if webhook_id in photo_ids:
@@ -322,8 +324,6 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
                 from core.redaction import redact_urls
                 log.error("Webhook dispatch failed (%s): %s", wtype, type(e).__name__ if wtype == "gotify" else redact_urls(e))
             finally:
-                if webhook_id in photo_ids:
-                    photo.finished(webhook_id, attached)
                 if on_failure and not webhook_accepted(response):
                     on_failure()
 
@@ -334,8 +334,6 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
             if handoff_webhook(pending_claims, f"webhook:{webhook_id}", claim_engine, start):
                 sent = True
         except Exception:
-            if webhook_id in photo_ids:
-                photo.finished(webhook_id, False)
             log.error("Could not start %s webhook delivery", wtype)
     return sent
 

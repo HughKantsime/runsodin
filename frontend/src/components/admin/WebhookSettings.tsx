@@ -311,7 +311,7 @@ export default function WebhookSettings() {
           help="Turning this on lets platform administrators send alerts to services on your local network." />
         <WebhookSetting field="enabled" name="camera photo"
           label="Attach a camera photo to alerts (Experimental)"
-          help="When an alert is about a printer with a camera, ODIN sends one still image with it to Discord, Telegram, ntfy and Pushover webhooks. The image leaves this server. Never sent for controlled work or in ITAR mode." />
+          help="When an alert is about a printer with a camera, ODIN sends one still image with it to Discord, Telegram, ntfy and Pushover webhooks. The image leaves this server. Never sent for controlled work or in ITAR mode. If a photo upload stalls, the alert is sent as text, up to about 15 seconds later." />
       </>}
 
       {/* Webhook List */}

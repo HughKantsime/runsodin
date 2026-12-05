@@ -33,6 +33,9 @@ test.each([null, 1])('camera photo preference for an administrator in group %s',
     expect(screen.getByText(/Discord, Telegram, ntfy and Pushover webhooks/)).toHaveTextContent(
       'The image leaves this server. Never sent for controlled work or in ITAR mode.',
     )
+    expect(screen.getByText(/Discord, Telegram, ntfy and Pushover webhooks/)).toHaveTextContent(
+      'If a photo upload stalls, the alert is sent as text, up to about 15 seconds later.',
+    )
     fireEvent.click(checkbox)
     await waitFor(() => expect(checkbox).toBeChecked())
     expect(writes).toEqual([{ enabled: true }])

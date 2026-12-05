@@ -107,28 +107,32 @@ def wire(delivery, monkeypatch):
     from core import webhook_utils
     from modules.notifications import webhook_payloads
     client = httpx.Client
+    async_client = httpx.AsyncClient
     requests = []
     statuses = []
 
     def receive(request):
         requests.append(request)
         status = statuses.pop(0) if statuses else 200
+        if isinstance(status, Exception):
+            raise status
         if status is None:
             raise httpx.ConnectError("offline")
         return httpx.Response(status)
 
     transport = httpx.MockTransport(receive)
     monkeypatch.setattr(httpx, "Client", lambda **kw: client(transport=transport, **kw))
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: async_client(transport=transport, **kw))
     def post(url, **kw):
         with client(transport=transport) as session:
             return session.post(url, **kw)
     monkeypatch.setattr(httpx, "post", post)
-    resolve = Mock(return_value=(["192.0.2.1"], 443, "hook.test", "https"))
+    resolve = Mock(return_value=(["192.0.2.1", "192.0.2.2"], 443, "hook.test", "https"))
     monkeypatch.setattr(webhook_utils, "_resolve_and_pin", resolve)
     monkeypatch.setattr(channels, "safe_post", webhook_utils.safe_post)
     monkeypatch.setattr(webhook_payloads, "safe_post", webhook_utils.safe_post)
     monkeypatch.setattr(channels, "trusted_post", webhook_utils.trusted_post)
-    return SimpleNamespace(requests=requests, statuses=statuses, resolve=resolve)
+    return SimpleNamespace(requests=requests, statuses=statuses, resolve=resolve, async_client=async_client)
 
 
 def multipart(request):
@@ -147,8 +151,11 @@ def test_photo_wire_shape(delivery, wire, kind, monkeypatch):
     channels.send_webhook("print_failed", "Title", "Details", "critical", printer_id=19)
     req, = wire.requests
     jpg = delivery.capture.return_value
+    if kind in ("ntfy", "discord"):
+        assert req.url.host == "192.0.2.1" and req.url.path == "/0"
+        assert req.headers["host"] == req.extensions["sni_hostname"] == "hook.test"
     if kind == "ntfy":
-        assert req.method == "PUT" and str(req.url) == "https://hook.test/0"
+        assert req.method == "PUT"
         assert req.content == jpg
         assert {k: req.headers[k] for k in ("filename", "message", "title", "priority", "tags")} == {
             "filename": "alert.jpg", "message": "Details", "title": "Title", "priority": "urgent", "tags": "printer"}
@@ -161,7 +168,6 @@ def test_photo_wire_shape(delivery, wire, kind, monkeypatch):
             "alert.jpg", "image/jpeg", jpg)
         fields = {name: part.get_payload(decode=True).decode() for name, part in parts.items()}
         if kind == "discord":
-            assert str(req.url) == "https://hook.test/0"
             assert set(fields) == {"payload_json"}
             assert json.loads(fields["payload_json"]) == {
                 "embeds": [{"title": "🔴 Title", "description": "Details", "color": 0xef4444,
@@ -173,7 +179,7 @@ def test_photo_wire_shape(delivery, wire, kind, monkeypatch):
         else:
             assert str(req.url) == "https://api.pushover.net/1/messages.json"
             assert fields == {"user": "user", "token": "app", "title": "Title", "message": "Details", "priority": "1"}
-    assert audits(delivery.db) == [{"alert_type": "print_failed", "webhook_ids": [hook]}]
+    assert audits(delivery.db) == [{"alert_type": "print_failed", "webhook_id": hook}]
 
 
 @pytest.mark.parametrize("length", [1024, 1025])
@@ -198,7 +204,7 @@ def test_telegram_long_title_audits_accepted_photo_even_if_full_text_fails(deliv
     photo, full = wire.requests
     assert multipart(photo)["caption"].get_payload(decode=True) == b"T" * 1024
     assert json.loads(full.content)["text"] == "🔵 *" + "T" * 1050 + "*\nDetails"
-    assert audits(delivery.db) == [{"alert_type": "print_failed", "webhook_ids": [hook]}]
+    assert audits(delivery.db) == [{"alert_type": "print_failed", "webhook_id": hook}]
 
 
 def test_other_four_providers_do_not_capture_with_setting_on(delivery, wire):
@@ -222,28 +228,28 @@ def test_ntfy_unsafe_headers_keep_one_text_request(delivery, title, message):
 
 
 @pytest.mark.parametrize("kind", ["discord", "telegram", "ntfy", "pushover"])
-@pytest.mark.parametrize("status", [400, 413, 503, None])
-def test_photo_refusal_and_transport_failure(delivery, wire, kind, status):
+@pytest.mark.parametrize("status", [307, 400, 413, 503, None, httpx.ReadTimeout("slow")])
+@pytest.mark.parametrize("text_result", [200, 503, None])
+def test_photo_refusal_and_transport_failure(delivery, wire, kind, status, text_result):
     hook = delivery.hook(kind)
     # Record the ordinary text request, including the complete long Telegram message.
     message = "a" * 1100
     channels.send_webhook("print_failed", "Title", message)
     original, = wire.requests
     wire.requests.clear()
-    wire.statuses.append(status)
+    wire.statuses.extend([status, text_result])
     claim = Mock()
     engine = delivery.db.get_bind()
     channels.send_webhook("print_failed", "Title", message, printer_id=19,
                           pending_claims={f"webhook:{hook}": claim}, claim_engine=engine)
     first, *rest = wire.requests
     assert first.content != original.content
-    if status in (400, 413):
-        retry, = rest
-        assert (retry.method, retry.url, retry.headers, retry.content) == (
-            original.method, original.url, original.headers, original.content)
+    retry, = rest
+    assert (retry.method, retry.url, retry.headers, retry.content) == (
+        original.method, original.url, original.headers, original.content)
+    if text_result == 200:
         claim.release.assert_not_called()
     else:
-        assert not rest
         claim.release.assert_called_once_with(engine)
     assert not audits(delivery.db)
 
@@ -258,7 +264,8 @@ def test_shared_capture_fallback_and_accepted_audit(delivery, monkeypatch, statu
     assert sender.call_count == 3
     assert all(call.args[-1] is delivery.capture.return_value for call in sender.call_args_list)
     assert len(delivery.posts) == (0 if status == 200 else 1)
-    assert audits(delivery.db) == [{"alert_type": "print_failed", "webhook_ids": ids if status == 200 else ids[1:]}]
+    assert audits(delivery.db) == [{"alert_type": "print_failed", "webhook_id": wid}
+                                   for wid in (ids if status == 200 else ids[1:])]
 
 
 @pytest.mark.parametrize("refusal", ["off", "no_printer", "unknown_printer", "inactive", "camera_off", "no_source",
@@ -416,7 +423,7 @@ def test_digest_test_button_legacy_dispatch_and_org_sender_use_text(delivery, wi
     assert not audits(delivery.db)
 
 
-def test_concurrent_workers_share_one_photo_and_audit(delivery, monkeypatch):
+def test_concurrent_workers_share_one_photo_and_audit_each_acceptance(delivery, monkeypatch):
     entered, release = threading.Event(), threading.Event()
     workers = []
     def worker(**kwargs):
@@ -444,7 +451,8 @@ def test_concurrent_workers_share_one_photo_and_audit(delivery, monkeypatch):
     assert not any(thread.is_alive() for thread in workers)
     delivery.capture.assert_called_once_with(19, None)
     assert sender.call_count == 3 and not delivery.posts
-    assert audits(delivery.db) == [{"alert_type": "print_failed", "webhook_ids": ids}]
+    assert sorted(audits(delivery.db), key=lambda row: row["webhook_id"]) == [
+        {"alert_type": "print_failed", "webhook_id": wid} for wid in sorted(ids)]
 
 
 def test_refused_attachment_keeps_text_and_does_not_audit(delivery, monkeypatch):
@@ -473,3 +481,160 @@ def test_disabling_photos_during_capture_keeps_only_text(delivery, monkeypatch):
     delivery.capture.assert_called_once()
     sender.assert_not_called()
     assert len(delivery.posts) == 1 and not audits(delivery.db)
+
+
+@pytest.mark.parametrize("event", ["printer_error", "print_paused", "spaghetti_detected"])
+@pytest.mark.parametrize("source", ["scheduler", "physical"])
+@pytest.mark.parametrize("work", ["organization", "education", "controlled", "generic"])
+def test_current_work_without_alert_job_id(delivery, wire, event, source, work):
+    db = delivery.db
+    delivery.hook("discord")
+    # Keep another, eligible job on this printer to exercise multiple candidates.
+    db.execute(text("INSERT INTO jobs(id,item_name,status,printer_id) VALUES(80,'Other','printing',19)"))
+    jid = 13 if work == "education" else 81
+    if work != "education":
+        db.execute(text("INSERT INTO jobs(id,item_name,charged_to_org_id) VALUES(81,'Item',:org)"),
+                   {"org": 2 if work == "organization" else None})
+    if source == "scheduler":
+        db.execute(text("UPDATE jobs SET printer_id=19,status='printing' WHERE id=:id"), {"id": jid})
+    else:
+        db.execute(text("INSERT INTO print_jobs(printer_id,scheduled_job_id,status,started_at) "
+                        "VALUES(19,:id,'running',CURRENT_TIMESTAMP)"), {"id": jid})
+    if work == "controlled":
+        db.execute(text("INSERT INTO controlled_audiences(id,name) VALUES(1,'Group')"))
+        db.execute(text("INSERT INTO controlled_jobs(job_id,label,audience_id,printer_tag,retention_days,reason,marked_at) "
+                        "VALUES(81,'CUI',1,'Group',7,'test',CURRENT_TIMESTAMP)"))
+    db.execute(text("INSERT INTO vision_detections(id,printer_id,detection_type,confidence,status,frame_path) "
+                    "VALUES(4,19,'spaghetti',1,'pending','19/frame.jpg')"))
+    db.commit()
+    channels.send_webhook(event, "Title", "Details", printer_id=19, detection_id=4)
+    req, = wire.requests
+    if work == "generic":
+        assert multipart(req)["files[0]"].get_filename() == "alert.jpg"
+        delivery.capture.assert_called_once_with(19, "19/frame.jpg" if event == "spaghetti_detected" else None)
+    else:
+        assert req.headers["content-type"] == "application/json"
+        delivery.capture.assert_not_called()
+        assert not audits(db)
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_unresolved_physical_work_keeps_text(delivery, wire, broken):
+    from sqlalchemy import event
+    def fail_lookup(conn, cursor, statement, parameters, context, many):
+        if "print_jobs" in statement and "scheduled_job_id" in statement:
+            raise RuntimeError("lookup")
+    bind = delivery.db.get_bind()
+    delivery.hook("discord")
+    if not broken:
+        delivery.db.execute(text("INSERT INTO print_jobs(printer_id,status,started_at) "
+                                 "VALUES(19,'running',CURRENT_TIMESTAMP)"))
+        delivery.db.commit()
+    if broken:
+        event.listen(bind, "before_cursor_execute", fail_lookup)
+    try:
+        channels.send_webhook("printer_error", "Title", "Details", printer_id=19)
+    finally:
+        if broken:
+            event.remove(bind, "before_cursor_execute", fail_lookup)
+    req, = wire.requests
+    assert req.headers["content-type"] == "application/json"
+    delivery.capture.assert_not_called()
+
+
+def test_audit_committed_before_next_delivery(delivery, monkeypatch):
+    first = delivery.hook("discord")
+    delivery.hook("telegram")
+    observed = []
+    def next_upload(*args):
+        observed.extend(audits(delivery.db))
+        return httpx.Response(503)
+    monkeypatch.setitem(photos.PROVIDER_SENDERS, "telegram", next_upload)
+    channels.send_webhook("print_failed", "Title", "Details", printer_id=19)
+    assert observed == [{"alert_type": "print_failed", "webhook_id": first}]
+    assert delivery.db.execute(text("SELECT entity_type,entity_id FROM audit_logs "
+                                    "WHERE action='camera.sent_external'")).one() == ("printer", 19)
+
+
+def test_audit_error_preserves_telegram_text_and_failure_cleanup(delivery, wire, monkeypatch):
+    from core import audit
+    hook = delivery.hook("telegram")
+    monkeypatch.setattr(audit, "log_audit", Mock(side_effect=RuntimeError))
+    wire.statuses.extend([200, 503])
+    claim = Mock()
+    bind = delivery.db.get_bind()
+    channels.send_webhook("print_failed", "Title", "x" * 1100, printer_id=19,
+                          pending_claims={f"webhook:{hook}": claim}, claim_engine=bind)
+    assert [r.url.path.split("/")[-1] for r in wire.requests] == ["sendPhoto", "sendMessage"]
+    audit.log_audit.assert_called_once()
+    claim.release.assert_called_once_with(bind)
+
+
+def test_repeated_acceptance_is_idempotent(delivery):
+    share = photos.AlertPhoto(delivery.db.get_bind(), "printer_error", 19, None, None)
+    share.record_acceptance(7)
+    share.record_acceptance(7)
+    assert audits(delivery.db) == [{"alert_type": "printer_error", "webhook_id": 7}]
+
+
+def test_capture_start_failure_resolves_all_waiters(delivery, monkeypatch):
+    share = photos.AlertPhoto(delivery.db.get_bind(), "printer_error", 19, None, None)
+    attempts = Mock(side_effect=RuntimeError("thread"))
+    monkeypatch.setattr(photos, "threading", SimpleNamespace(Thread=lambda **kw: SimpleNamespace(start=attempts)))
+    assert share.image() is None and share.result.done()
+    assert share.image() is None
+    attempts.assert_called_once()
+    delivery.capture.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["discord", "telegram", "ntfy", "pushover"])
+def test_upload_total_deadline_cancels_before_text(delivery, wire, monkeypatch, kind):
+    import anyio
+    requested = []
+    cancelled = []
+    fail_after = anyio.fail_after
+    def scaled_deadline(seconds):
+        requested.append(seconds)
+        return fail_after(0.05)
+    monkeypatch.setattr(anyio, "fail_after", scaled_deadline)
+
+    async def stalled(request):
+        wire.requests.append(request)
+        try:
+            await anyio.sleep(1)
+            return httpx.Response(200)
+        finally:
+            cancelled.append(True)
+    # Both client paths are in-memory, including the unchanged text fallback.
+    transport = httpx.MockTransport(stalled)
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: wire.async_client(transport=transport, **kw))
+    delivery.hook(kind)
+    channels.send_webhook("printer_error", "Title", "Details", printer_id=19)
+    assert requested == [10] and cancelled == [True]
+    assert len(wire.requests) == 2 and wire.requests[-1].method == "POST"
+    assert not audits(delivery.db)
+
+
+def test_trusted_upload_deadline_does_not_wait_for_dns_thread(delivery, wire, monkeypatch):
+    import anyio
+    release = threading.Event()
+    resolver_timed_out = threading.Event()
+    def resolve():
+        if not release.wait(1):
+            resolver_timed_out.set()
+
+    async def transport(request):
+        # asyncio delegates hostname resolution to its default executor. The
+        # OS resolver may keep running after the HTTP task has been cancelled.
+        await asyncio.get_running_loop().run_in_executor(None, resolve)
+        return httpx.Response(200)
+    fail_after = anyio.fail_after
+    monkeypatch.setattr(anyio, "fail_after", lambda seconds: fail_after(0.05))
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: wire.async_client(transport=httpx.MockTransport(transport), **kw))
+    delivery.hook("telegram")
+    try:
+        channels.send_webhook("printer_error", "Title", "Details", printer_id=19)
+        req, = wire.requests
+        assert req.url.path.endswith("/sendMessage") and not resolver_timed_out.is_set()
+    finally:
+        release.set()

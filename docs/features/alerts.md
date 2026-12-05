@@ -12,6 +12,10 @@ Platform administrators can set **Farm alert quiet hours** in the web app at any
 
 Turn on **Critical alerts ignore quiet hours** to receive critical alerts immediately and omit them from the digest. The switch starts off. Warning alerts still wait, and in-app alerts remain available throughout the window. Existing urgent database health alerts retain their immediate delivery.
 
+## Camera photos for webhook alerts
+
+Platform administrators can enable **Attach a camera photo to alerts (Experimental)** for installation webhooks. This setting is off by default. Eligible printer alerts send one still image off the server to Discord, Telegram, ntfy or Pushover. ODIN withholds photos for organization, Education or controlled work, in ITAR mode, and when it cannot identify the owner of a running print. If a photo upload stalls, the alert is sent as text, up to about 15 seconds later.
+
 ## Printer offline alerts
 
 When an active printer falls silent, its heartbeat expires 90 seconds after last contact. ODIN then waits the configured delay before sending one **Printer offline** alert. With the default 5-minute delay, expect the alert about 6½ minutes after last contact. If a monitor explicitly reports the printer offline sooner, the delay can start sooner. The alert names the printer and shows its last contact time. If a print was running at last contact, the alert is critical. The print may still be running while ODIN cannot see it. An idle printer raises a warning.
