@@ -3,6 +3,7 @@ import asyncio
 import io
 import json
 import threading
+from datetime import datetime, timedelta, timezone
 from email import policy
 from email.parser import BytesParser
 from types import SimpleNamespace
@@ -18,6 +19,8 @@ from modules.notifications import alert_photos as photos, channels
 from modules.vision import printer_native, training_service
 from tests.test_contracts.test_api_token_delegation_behavior import token_client
 from tests.test_contracts.test_cert_E_notif_wire import wire_app, notif_env, review_db, signed_license
+from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
+from tests.test_contracts.test_education_review_workflow import review_session
 
 SETTING = "/webhooks/photo-setting"
 
@@ -52,6 +55,7 @@ def test_read_only_token_cannot_enable_photos(token_client, notif_env):
 def delivery(notif_env, monkeypatch):
     db = notif_env
     db.execute(text("INSERT INTO printers(id,name,is_active,camera_enabled,camera_url) VALUES(19,'Camera',true,true,'rtsp://camera.test')"))
+    db.execute(text("INSERT INTO jobs(id,item_name,printer_id,status) VALUES(82,'Part',19,'printing')"))
     write_config_text(db, photos.SETTING, "true")
     db.commit()
     posts = []
@@ -85,7 +89,6 @@ def audits(db):
 @pytest.fixture
 def detection_print(delivery):
     db = delivery.db
-    db.execute(text("INSERT INTO jobs(id,item_name,printer_id) VALUES(82,'Part',19)"))
     db.execute(text("INSERT INTO print_jobs(id,printer_id,scheduled_job_id,started_at) "
                     "VALUES(74,19,82,CURRENT_TIMESTAMP)"))
     db.commit()
@@ -96,7 +99,7 @@ def test_all_eight_providers_keep_text_requests_when_photos_are_off_or_ineligibl
     for kind in ("discord", "telegram", "pushover", "ntfy", "slack", "gotify", "whatsapp", "generic"):
         delivery.hook(kind)
     def send(printer_id):
-        channels.send_webhook("print_failed", "Title", "Details", printer_id=printer_id)
+        channels.send_webhook("print_failed", "Title", "Details", printer_id=printer_id, job_id=82)
         assert len(wire.requests) == 8
         for request in wire.requests:
             assert request.method == "POST" and "multipart/" not in request.headers.get("Content-Type", "")
@@ -158,7 +161,7 @@ def test_photo_wire_shape(delivery, wire, kind, monkeypatch):
     hook = delivery.hook(kind)
     wire.statuses.append(204 if kind == "discord" else 200)
     monkeypatch.setattr(channels, "live_allow_private", lambda kind: kind == "ntfy")
-    channels.send_webhook("print_failed", "Title", "Details", "critical", printer_id=19)
+    channels.send_webhook("print_failed", "Title", "Details", "critical", printer_id=19, job_id=82)
     req, = wire.requests
     jpg = delivery.capture.return_value
     if kind in ("ntfy", "discord"):
@@ -197,7 +200,7 @@ def test_telegram_caption_boundary(delivery, wire, length):
     delivery.hook("telegram")
     prefix = "🔵 *Title*\n"
     message = "a" * (length - len(prefix))
-    channels.send_webhook("print_failed", "Title", message, printer_id=19)
+    channels.send_webhook("print_failed", "Title", message, printer_id=19, job_id=82)
     caption = multipart(wire.requests[0])["caption"].get_payload(decode=True).decode()
     assert caption == (prefix + message if length == 1024 else "Title")
     assert len(wire.requests) == (1 if length == 1024 else 2)
@@ -210,7 +213,7 @@ def test_telegram_caption_boundary(delivery, wire, length):
 def test_telegram_long_title_audits_accepted_photo_even_if_full_text_fails(delivery, wire):
     hook = delivery.hook("telegram")
     wire.statuses.extend([200, None])
-    channels.send_webhook("print_failed", "T" * 1050, "Details", printer_id=19)
+    channels.send_webhook("print_failed", "T" * 1050, "Details", printer_id=19, job_id=82)
     photo, full = wire.requests
     assert multipart(photo)["caption"].get_payload(decode=True) == b"T" * 1024
     assert json.loads(full.content)["text"] == "🔵 *" + "T" * 1050 + "*\nDetails"
@@ -220,7 +223,7 @@ def test_telegram_long_title_audits_accepted_photo_even_if_full_text_fails(deliv
 def test_other_four_providers_do_not_capture_with_setting_on(delivery, wire):
     for kind in ("slack", "gotify", "whatsapp", "generic"):
         delivery.hook(kind)
-    channels.send_webhook("print_failed", "Title", "Details", printer_id=19)
+    channels.send_webhook("print_failed", "Title", "Details", printer_id=19, job_id=82)
     assert len(wire.requests) == 4
     assert all(r.method == "POST" and r.headers["content-type"] == "application/json" for r in wire.requests)
     delivery.capture.assert_not_called()
@@ -231,7 +234,7 @@ def test_other_four_providers_do_not_capture_with_setting_on(delivery, wire):
                                           ("café", "msg"), ("T\n", "msg")])
 def test_ntfy_unsafe_headers_keep_one_text_request(delivery, title, message):
     delivery.hook("ntfy")
-    channels.send_webhook("print_failed", title, message, printer_id=19)
+    channels.send_webhook("print_failed", title, message, printer_id=19, job_id=82)
     assert delivery.posts == [("https://hook.test/0", {"content": message, "timeout": 10, "allow_hook_private": False,
                               "headers": {"Title": title, "Priority": "default", "Tags": "printer"}})]
     assert not audits(delivery.db)
@@ -250,7 +253,7 @@ def test_photo_refusal_and_transport_failure(delivery, wire, kind, status, text_
     wire.statuses.extend([status, text_result])
     claim = Mock()
     engine = delivery.db.get_bind()
-    channels.send_webhook("print_failed", "Title", message, printer_id=19,
+    channels.send_webhook("print_failed", "Title", message, printer_id=19, job_id=82,
                           pending_claims={f"webhook:{hook}": claim}, claim_engine=engine)
     first, *rest = wire.requests
     assert first.content != original.content
@@ -269,7 +272,7 @@ def test_shared_capture_fallback_and_accepted_audit(delivery, monkeypatch, statu
     ids = [delivery.hook("discord", n) for n in range(3)]
     sender = Mock(side_effect=[httpx.Response(status), httpx.Response(200), httpx.Response(200)])
     monkeypatch.setitem(photos.PROVIDER_SENDERS, "discord", sender)
-    channels.send_webhook("print_failed", "Title", "Details", printer_id=19)
+    channels.send_webhook("print_failed", "Title", "Details", printer_id=19, job_id=82)
     delivery.capture.assert_called_once_with(19, None)
     assert sender.call_count == 3
     assert all(call.args[-1] is delivery.capture.return_value for call in sender.call_args_list)
@@ -278,51 +281,7 @@ def test_shared_capture_fallback_and_accepted_audit(delivery, monkeypatch, statu
                                    for wid in (ids if status == 200 else ids[1:])]
 
 
-@pytest.mark.parametrize("refusal", ["off", "no_printer", "unknown_printer", "inactive", "camera_off", "no_source",
-                                      "other_alert", "itar", "controlled_printer", "controlled_job", "history",
-                                      "unknown_job", "failed_check", "changed_org", "education"])
-def test_each_refusal_preserves_text(delivery, monkeypatch, refusal):
-    db = delivery.db
-    delivery.hook("discord")
-    sender = Mock()
-    monkeypatch.setitem(photos.PROVIDER_SENDERS, "discord", sender)
-    pid, jid, event = 19, None, "print_failed"
-    if refusal == "off":
-        write_config_text(db, photos.SETTING, "false")
-    elif refusal in ("no_printer", "unknown_printer"):
-        pid = None if refusal == "no_printer" else 999
-    elif refusal == "inactive":
-        db.execute(text("UPDATE printers SET is_active=false WHERE id=19"))
-    elif refusal == "camera_off":
-        db.execute(text("UPDATE printers SET camera_enabled=false WHERE id=19"))
-    elif refusal == "no_source":
-        db.execute(text("UPDATE printers SET camera_url=NULL,api_key=NULL,api_host=NULL WHERE id=19"))
-    elif refusal == "other_alert":
-        event = "printer_offline"
-    elif refusal == "itar":
-        monkeypatch.setenv("ODIN_ITAR_MODE", "1")
-    elif refusal == "changed_org":
-        db.execute(text("UPDATE printers SET org_id=2 WHERE id=19"))
-    elif refusal == "education":
-        write_config_text(db, "education_mode", "true")
-    elif refusal == "failed_check":
-        monkeypatch.setattr(photos, "any_controlled_data", Mock(side_effect=RuntimeError))
-    else:
-        db.execute(text("INSERT INTO controlled_audiences(id,name) VALUES(1,'Group')"))
-        status = "printing" if refusal == "controlled_printer" else "completed"
-        db.execute(text("INSERT INTO jobs(id,item_name,status,printer_id) VALUES(81,'Item',:status,:pid)"),
-                   {"status": status, "pid": 10 if refusal == "unknown_job" else 19})
-        db.execute(text("INSERT INTO controlled_jobs(job_id,label,audience_id,printer_tag,retention_days,reason,marked_at) "
-                        "VALUES(81,'CUI',1,'Group',7,'test',CURRENT_TIMESTAMP)"))
-        jid = {"unknown_job": 999, "controlled_job": 81}.get(refusal)
-    db.commit()
-    channels.send_webhook(event, "Title", "Details", printer_id=pid, job_id=jid)
-    assert len(delivery.posts) == 1 and not audits(db)
-    delivery.capture.assert_not_called()
-    sender.assert_not_called()
-
-
-@pytest.mark.parametrize("source", ["stored", "missing_file", "no_path", "other_printer", "training", "bad_jpeg", "oversize"])
+@pytest.mark.parametrize("source", ["stored", "missing_file", "no_path", "other_printer", "training", "wrong_path", "bad_jpeg", "oversize"])
 def test_detection_source(delivery, detection_print, monkeypatch, tmp_path, source):
     from modules.vision.services import alert_jpeg
     monkeypatch.setattr(photos, "alert_jpeg", alert_jpeg)
@@ -342,7 +301,7 @@ def test_detection_source(delivery, detection_print, monkeypatch, tmp_path, sour
                              "VALUES(4,:pid,:print,'spaghetti',1.0,:status,:path)"),
                         {"pid": 10 if source == "other_printer" else 19, "print": detection_print,
                          "status": "training" if source == "training" else "pending",
-                         "path": None if source == "no_path" else "19/frame.jpg"})
+                         "path": {"no_path": None, "wrong_path": "10/frame.jpg"}.get(source, "19/frame.jpg")})
     delivery.db.commit()
     delivery.hook("discord")
     sender = Mock(return_value=httpx.Response(200))
@@ -379,7 +338,7 @@ def test_slow_capture_never_holds_text_or_sends_late(delivery, monkeypatch):
     monkeypatch.setitem(photos.PROVIDER_SENDERS, "discord", sender)
     delivery.hook("discord")
     try:
-        channels.send_webhook("print_failed", "Title", "Details", printer_id=19)
+        channels.send_webhook("print_failed", "Title", "Details", printer_id=19, job_id=82)
         assert len(delivery.posts) == 1 and not done.is_set()
     finally:
         release.set()
@@ -452,7 +411,7 @@ def test_concurrent_workers_share_one_photo_and_audit_each_acceptance(delivery, 
         ids.append(delivery.hook(kind))
         monkeypatch.setitem(photos.PROVIDER_SENDERS, kind, sender)
     try:
-        assert channels.send_webhook("print_failed", "Title", "Details", printer_id=19)
+        assert channels.send_webhook("print_failed", "Title", "Details", printer_id=19, job_id=82)
         assert entered.wait(1) and len(workers) == 3
     finally:
         release.set()
@@ -469,7 +428,7 @@ def test_refused_attachment_keeps_text_and_does_not_audit(delivery, monkeypatch)
     sender = Mock(return_value=httpx.Response(400))
     monkeypatch.setitem(photos.PROVIDER_SENDERS, "discord", sender)
     delivery.hook("discord")
-    channels.send_webhook("print_failed", "Title", "Details", printer_id=19)
+    channels.send_webhook("print_failed", "Title", "Details", printer_id=19, job_id=82)
     assert sender.call_count == 1 and len(delivery.posts) == 1
     assert delivery.posts[0][1]["json"]["embeds"][0]["description"] == "Details"
     assert not audits(delivery.db)
@@ -487,163 +446,173 @@ def test_disabling_photos_during_capture_keeps_only_text(delivery, monkeypatch):
     delivery.hook("telegram")
     sender = Mock()
     monkeypatch.setitem(photos.PROVIDER_SENDERS, "telegram", sender)
-    channels.send_webhook("print_failed", "Title", "Details", printer_id=19)
+    channels.send_webhook("print_failed", "Title", "Details", printer_id=19, job_id=82)
     delivery.capture.assert_called_once()
     sender.assert_not_called()
     assert len(delivery.posts) == 1 and not audits(delivery.db)
 
 
-@pytest.mark.parametrize("event", ["printer_error", "print_paused", "spaghetti_detected"])
-@pytest.mark.parametrize("source", ["scheduler", "physical"])
-@pytest.mark.parametrize("work", ["organization", "education", "controlled", "generic"])
-def test_current_work_without_alert_job_id(delivery, wire, event, source, work):
-    db = delivery.db
-    delivery.hook("discord")
-    # Keep another, eligible job on this printer to exercise multiple candidates.
-    db.execute(text("INSERT INTO jobs(id,item_name,status,printer_id) VALUES(80,'Other','printing',19)"))
-    jid = 13 if work == "education" else 81
-    if work != "education":
-        db.execute(text("INSERT INTO jobs(id,item_name,charged_to_org_id) VALUES(81,'Item',:org)"),
-                   {"org": 2 if work == "organization" else None})
-    if source == "scheduler":
-        db.execute(text("UPDATE jobs SET printer_id=19,status='printing',actual_start=CURRENT_TIMESTAMP WHERE id=:id"), {"id": jid})
-    else:
-        db.execute(text("INSERT INTO print_jobs(printer_id,scheduled_job_id,status,started_at) "
-                        "VALUES(19,:id,'running',CURRENT_TIMESTAMP)"), {"id": jid})
-    if work == "controlled":
-        db.execute(text("INSERT INTO controlled_audiences(id,name) VALUES(1,'Group')"))
-        db.execute(text("INSERT INTO controlled_jobs(job_id,label,audience_id,printer_tag,retention_days,reason,marked_at) "
-                        "VALUES(81,'CUI',1,'Group',7,'test',CURRENT_TIMESTAMP)"))
-    db.execute(text("INSERT INTO vision_detections(id,printer_id,detection_type,confidence,status,frame_path) "
-                    "VALUES(4,19,'spaghetti',1,'pending','19/frame.jpg')"))
-    db.commit()
-    channels.send_webhook(event, "Title", "Details", printer_id=19, detection_id=4)
-    req, = wire.requests
-    if work == "generic":
-        assert multipart(req)["files[0]"].get_filename() == "alert.jpg"
-        delivery.capture.assert_called_once_with(19, "19/frame.jpg" if event == "spaghetti_detected" else None)
-    else:
-        assert req.headers["content-type"] == "application/json"
+@pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
+class TestAlertJob:
+    @pytest.fixture
+    def review_db(self, native_engine):
+        with review_session(native_engine) as db:
+            yield db
+
+    @pytest.mark.parametrize("refusal", ["off", "no_printer", "unknown_printer", "inactive", "camera_off", "no_source",
+                                          "other_alert", "itar", "controlled_printer", "controlled_job", "history",
+                                          "unknown_job", "failed_check", "changed_org", "education", "jobless", "other_printer",
+                                          "linked_other_printer", "org_job", "class_job"])
+    def test_each_refusal_preserves_text(self, delivery, monkeypatch, refusal):
+        db = delivery.db
+        delivery.hook("discord")
+        sender = Mock()
+        monkeypatch.setitem(photos.PROVIDER_SENDERS, "discord", sender)
+        pid, jid, event = 19, 82, "print_failed"
+        detection_id = None
+        if refusal == "off":
+            write_config_text(db, photos.SETTING, "false")
+        elif refusal in ("no_printer", "unknown_printer"):
+            pid = None if refusal == "no_printer" else 999
+        elif refusal == "inactive":
+            db.execute(text("UPDATE printers SET is_active=false WHERE id=19"))
+        elif refusal == "camera_off":
+            db.execute(text("UPDATE printers SET camera_enabled=false WHERE id=19"))
+        elif refusal == "no_source":
+            db.execute(text("UPDATE printers SET camera_url=NULL,api_key=NULL,api_host=NULL WHERE id=19"))
+        elif refusal == "other_alert":
+            event = "printer_offline"
+        elif refusal == "itar":
+            monkeypatch.setenv("ODIN_ITAR_MODE", "1")
+        elif refusal == "changed_org":
+            db.execute(text("UPDATE printers SET org_id=2 WHERE id=19"))
+        elif refusal == "jobless":
+            db.execute(text("UPDATE jobs SET status='completed' WHERE id=82"))
+            jid, event = None, "printer_error"
+        elif refusal in ("other_printer", "linked_other_printer"):
+            db.execute(text("UPDATE jobs SET printer_id=10 WHERE id=82"))
+            if refusal == "linked_other_printer":
+                db.execute(text("INSERT INTO print_jobs(id,printer_id,scheduled_job_id,started_at) "
+                                "VALUES(74,19,82,CURRENT_TIMESTAMP)"))
+                db.execute(text("INSERT INTO vision_detections(id,printer_id,print_job_id,detection_type,confidence,status) "
+                                "VALUES(4,19,74,'spaghetti',1,'pending')"))
+                jid, event, detection_id = None, "spaghetti_detected", 4
+        elif refusal == "org_job":
+            db.execute(text("UPDATE jobs SET charged_to_org_id=2 WHERE id=82"))
+        elif refusal == "class_job":
+            db.execute(text("UPDATE jobs SET printer_id=19,status='printing' WHERE id=13"))
+            db.execute(text("UPDATE jobs SET printer_id=NULL WHERE id=82"))
+            jid = 13
+        elif refusal == "education":
+            write_config_text(db, "education_mode", "true")
+        elif refusal == "failed_check":
+            monkeypatch.setattr(photos, "any_controlled_data", Mock(side_effect=RuntimeError))
+        elif refusal == "unknown_job":
+            jid = 999
+        else:
+            db.execute(text("INSERT INTO controlled_audiences(id,name) VALUES(1,'Group')"))
+            if refusal != "controlled_job":
+                db.execute(text("INSERT INTO jobs(id,item_name,status,printer_id) VALUES(81,'Item',:status,19)"),
+                           {"status": "printing" if refusal == "controlled_printer" else "completed"})
+            db.execute(text("UPDATE jobs SET actual_start=CURRENT_TIMESTAMP WHERE id=82"))
+            db.execute(text("INSERT INTO controlled_jobs(job_id,label,audience_id,printer_tag,retention_days,reason,marked_at) "
+                            "VALUES(:job,'CUI',1,'Group',7,'test',CURRENT_TIMESTAMP)"),
+                       {"job": 82 if refusal == "controlled_job" else 81})
+        db.commit()
+        channels.send_webhook(event, "Title", "Details", printer_id=pid, job_id=jid, detection_id=detection_id)
+        assert len(delivery.posts) == 1 and not audits(db)
         delivery.capture.assert_not_called()
-        assert not audits(db)
+        sender.assert_not_called()
 
-
-@pytest.mark.parametrize("status", ["completed", "failed", "cancelled"])
-@pytest.mark.parametrize("work", ["organization", "education", "controlled"])
-def test_ended_private_work_and_newer_generic_start(delivery, wire, status, work):
-    db = delivery.db
-    delivery.hook("discord")
-    jid = 13 if work == "education" else 81
-    if work != "education":
-        db.execute(text("INSERT INTO jobs(id,item_name,charged_to_org_id) VALUES(81,'Part',:org)"),
-                   {"org": 2 if work == "organization" else None})
-    if work == "controlled":
-        db.execute(text("INSERT INTO controlled_audiences(id,name) VALUES(1,'Group')"))
-        db.execute(text("INSERT INTO controlled_jobs(job_id,label,audience_id,printer_tag,retention_days,reason,marked_at) "
-                        "VALUES(81,'CUI',1,'Group',7,'test',CURRENT_TIMESTAMP)"))
-    db.execute(text("INSERT INTO jobs(id,item_name,printer_id) VALUES(82,'Next',19)"))
-    # Exercise both orderings of the two histories, including a scheduler-only start.
-    if status == "completed":
-        db.execute(text("INSERT INTO print_jobs(printer_id,scheduled_job_id,started_at,status) "
-                        "VALUES(19,:job,'2026-01-01 12:00:00',:status)"), {"job": jid, "status": status})
-        newer = "UPDATE jobs SET actual_start='2026-01-01 13:00:00',status='printing' WHERE id=82"
-    else:
-        db.execute(text("UPDATE jobs SET printer_id=19,actual_start='2026-01-01 12:00:00',status=:status WHERE id=:job"),
-                   {"job": jid, "status": status})
-        newer = ("INSERT INTO print_jobs(printer_id,scheduled_job_id,started_at,status) "
-                 "VALUES(19,82,'2026-01-01 13:00:00','running')")
-    db.commit()
-    channels.send_webhook("printer_error", "Title", "Details", printer_id=19)
-    request, = wire.requests
-    assert request.headers["content-type"] == "application/json"
-    delivery.capture.assert_not_called()
-    db.execute(text(newer))
-    db.commit()
-    channels.send_webhook("printer_error", "Title", "Details", printer_id=19)
-    assert multipart(wire.requests[1])["files[0]"].get_filename() == "alert.jpg"
-    delivery.capture.assert_called_once_with(19, None)
-
-
-def test_only_a_later_print_start_supersedes_private_work(delivery):
-    db = delivery.db
-    db.execute(text("INSERT INTO jobs(id,item_name,printer_id,status) VALUES(82,'Next',19,'scheduled')"))
-    db.execute(text("INSERT INTO print_jobs(printer_id,started_at,status) "
-                    "VALUES(19,'2026-01-01T12:00:00Z','cancelled')"))
-    db.execute(text("INSERT INTO printer_dispatch_claims(printer_id,job_id,physical_key,configuration_key,"
-                    "payload_sha256,token,state,updated_at) VALUES(19,82,:key,:key,:key,:token,'preparing',"
-                    "'2026-01-01 12:00:01')"), {"key": "a" * 64, "token": "b" * 32})
-    assert not photos.allowed(db, 19, None)
-    db.execute(text("UPDATE jobs SET status='printing' WHERE id=82"))
-    db.execute(text("UPDATE printer_dispatch_claims SET state='accepted',updated_at='2026-01-01 12:00:00.000000' "
-                    "WHERE printer_id=19"))
-    assert not photos.allowed(db, 19, None)
-    db.execute(text("UPDATE printer_dispatch_claims SET updated_at='2026-01-01 12:00:00.000001' WHERE printer_id=19"))
-    assert photos.allowed(db, 19, None)
-
-
-@pytest.mark.parametrize("link", [None, 999])
-def test_latest_physical_print_needs_a_known_owner(delivery, wire, link):
-    delivery.hook("discord")
-    channels.send_webhook("printer_error", "Title", "Details", printer_id=19)
-    assert multipart(wire.requests[0])["files[0]"].get_filename() == "alert.jpg"
-    delivery.db.execute(text("INSERT INTO print_jobs(printer_id,scheduled_job_id,started_at,status) "
-                             "VALUES(19,:job,CURRENT_TIMESTAMP,'completed')"), {"job": link})
-    delivery.db.commit()
-    channels.send_webhook("printer_error", "Title", "Details", printer_id=19)
-    assert wire.requests[1].headers["content-type"] == "application/json"
-    delivery.capture.assert_called_once()
-
-
-@pytest.mark.parametrize("path", [None, "19/frame.jpg"])
-@pytest.mark.parametrize("binding", ["private", "at_private", "between", "stale_scheduler", "missing", "at_generic"])
-def test_detection_checks_its_own_print_after_printer_moves_on(delivery, wire, binding, path):
-    db = delivery.db
-    delivery.hook("discord")
-    db.execute(text("INSERT INTO jobs(id,item_name,charged_to_org_id) VALUES(81,'Old',2),(82,'Next',NULL)"))
-    db.execute(text("INSERT INTO print_jobs(id,printer_id,scheduled_job_id,started_at,ended_at,status) VALUES "
-                    "(74,19,81,'2026-01-01 10:00:00','2026-01-01 10:30:00','cancelled'),"
-                    "(75,19,82,'2026-01-01 11:00:00',NULL,'running')"))
-    if binding == "stale_scheduler":
-        db.execute(text("INSERT INTO jobs(id,item_name,printer_id,status,actual_start) "
-                        "VALUES(83,'Stale',19,'printing','2026-01-01 09:00:00')"))
-    captured = {"between": "10:45", "stale_scheduler": "10:45", "at_generic": "11:15"}.get(binding, "10:15")
-    db.execute(text("INSERT INTO vision_detections(id,printer_id,print_job_id,detection_type,confidence,status,created_at,frame_path) "
-                    "VALUES(4,19,:print,'spaghetti',1,'pending',:stamp,:path)"),
-               {"print": {"private": 74, "missing": 999}.get(binding), "stamp": f"2026-01-01 {captured}:00", "path": path})
-    db.commit()
-    channels.send_webhook("spaghetti_detected", "Title", "Details", printer_id=19, detection_id=4)
-    request, = wire.requests
-    if binding == "at_generic":
-        assert multipart(request)["files[0]"].get_filename() == "alert.jpg"
-        delivery.capture.assert_called_once_with(19, path)
-    else:
-        assert request.headers["content-type"] == "application/json"
-        delivery.capture.assert_not_called()
-        assert not audits(db)
-
-
-@pytest.mark.parametrize("broken", [False, True])
-def test_unresolved_physical_work_keeps_text(delivery, wire, broken):
-    from sqlalchemy import event
-    def fail_lookup(conn, cursor, statement, parameters, context, many):
-        if "print_jobs" in statement and "scheduled_job_id" in statement:
-            raise RuntimeError("lookup")
-    bind = delivery.db.get_bind()
-    delivery.hook("discord")
-    if not broken:
-        delivery.db.execute(text("INSERT INTO print_jobs(printer_id,status,started_at) "
-                                 "VALUES(19,'running',CURRENT_TIMESTAMP)"))
+    @pytest.mark.parametrize("event", ["print_failed", "printer_error", "print_paused", "spaghetti_detected",
+                                       "first_layer_issue", "detachment_detected", "first_layer_done", "print_complete"])
+    def test_ordinary_active_job(self, delivery, wire, event):
+        hook = delivery.hook("discord")
+        delivery.db.execute(text("UPDATE webhooks SET alert_types=:events WHERE id=:id"),
+                            {"id": hook, "events": json.dumps([event])})
         delivery.db.commit()
-    if broken:
-        event.listen(bind, "before_cursor_execute", fail_lookup)
-    try:
-        channels.send_webhook("printer_error", "Title", "Details", printer_id=19)
-    finally:
-        if broken:
-            event.remove(bind, "before_cursor_execute", fail_lookup)
-    req, = wire.requests
-    assert req.headers["content-type"] == "application/json"
-    delivery.capture.assert_not_called()
+        channels.send_webhook(event, "Title", "Details", printer_id=19, job_id=82)
+        assert multipart(wire.requests[0])["files[0]"].get_filename() == "alert.jpg"
+        delivery.capture.assert_called_once_with(19, None)
+
+    @pytest.mark.parametrize("other", ["printing", "paused", "running", "physical", "unlinked",
+                                       "preparing", "adapter_entered", "accepted", "uncertain"])
+    def test_other_active_work(self, delivery, wire, other):
+        db = delivery.db
+        db.execute(text("INSERT INTO jobs(id,item_name,printer_id,status) VALUES(81,'Other',19,'scheduled')"))
+        if other in ("printing", "paused", "running"):
+            if other == "running" and db.get_bind().dialect.name == "postgresql":
+                pytest.skip("PostgreSQL jobstatus excludes the legacy running value")
+            db.execute(text("UPDATE jobs SET status=:status WHERE id=81"),
+                       {"status": other})
+        elif other in ("physical", "unlinked"):
+            db.execute(text("INSERT INTO print_jobs(printer_id,scheduled_job_id,status,started_at) "
+                            "VALUES(19,:job,'running',CURRENT_TIMESTAMP)"), {"job": 81 if other == "physical" else None})
+        else:
+            db.execute(text("INSERT INTO printer_dispatch_claims(printer_id,job_id,physical_key,configuration_key,"
+                            "payload_sha256,token,state) VALUES(19,81,:key,:key,:key,:token,:state)"),
+                       {"key": "a" * 64, "token": "b" * 32, "state": other})
+        db.commit()
+        delivery.hook("discord")
+        channels.send_webhook("printer_error", "Title", "Details", printer_id=19, job_id=82)
+        assert wire.requests[0].headers["content-type"] == "application/json"
+        delivery.capture.assert_not_called()
+
+    @pytest.mark.parametrize("minutes", [9, 11, -1, None, "bad"])
+    def test_ended_job(self, delivery, wire, minutes):
+        db = delivery.db
+        end = datetime.now(timezone.utc) - timedelta(minutes=minutes) if isinstance(minutes, int) else minutes
+        if minutes == "bad" and db.get_bind().dialect.name == "postgresql":
+            pytest.skip("PostgreSQL timestamp columns reject malformed values")
+        db.execute(text("UPDATE jobs SET status='completed',actual_end=:end WHERE id=82"), {"end": end})
+        db.commit()
+        delivery.hook("discord")
+        channels.send_webhook("print_complete", "Title", "Details", printer_id=19, job_id=82)
+        if minutes == 9:
+            assert multipart(wire.requests[0])["files[0]"].get_filename() == "alert.jpg"
+        else:
+            assert wire.requests[0].headers["content-type"] == "application/json"
+            delivery.capture.assert_not_called()
+
+    @pytest.mark.parametrize("passed,physical,linked,expected", [
+        (None, 74, 82, "stored"), (82, 74, 82, "stored"), (82, None, None, "live"),
+        (None, None, None, "text"), (82, 74, None, "live"), (82, 74, 81, "text"), (82, 999, None, "text"),
+    ])
+    def test_detection_binding(self, delivery, wire, passed, physical, linked, expected):
+        db = delivery.db
+        # Both jobs pass freshness independently, so only the detection link decides.
+        db.execute(text("UPDATE jobs SET status='completed',actual_start='2020-01-01',actual_end=CURRENT_TIMESTAMP WHERE id=82"))
+        db.execute(text("INSERT INTO jobs(id,item_name,printer_id,status,actual_end) VALUES(81,'Old',19,'completed',CURRENT_TIMESTAMP)"))
+        db.execute(text("INSERT INTO print_jobs(id,printer_id,scheduled_job_id,started_at,status) "
+                        "VALUES(74,19,:job,CURRENT_TIMESTAMP,'completed')"), {"job": linked})
+        db.execute(text("INSERT INTO vision_detections(id,printer_id,print_job_id,detection_type,confidence,status,frame_path) "
+                        "VALUES(4,19,:print,'spaghetti',1,'pending','19/frame.jpg')"), {"print": physical})
+        db.commit()
+        delivery.hook("discord")
+        channels.send_webhook("spaghetti_detected", "Title", "Details", printer_id=19, job_id=passed, detection_id=4)
+        if expected == "text":
+            assert wire.requests[0].headers["content-type"] == "application/json"
+            delivery.capture.assert_not_called()
+        else:
+            assert multipart(wire.requests[0])["files[0]"].get_filename() == "alert.jpg"
+            delivery.capture.assert_called_once_with(19, "19/frame.jpg" if expected == "stored" else None)
+
+    def test_unlinked_during_capture_discards_stored_frame(self, delivery, wire, detection_print):
+        db = delivery.db
+        db.execute(text("INSERT INTO vision_detections(id,printer_id,print_job_id,detection_type,confidence,status,frame_path) "
+                        "VALUES(4,19,:print,'spaghetti',1,'pending','19/frame.jpg')"), {"print": detection_print})
+        db.commit()
+        engine = db.get_bind()
+        def unlink(*args):
+            with engine.begin() as conn:
+                conn.execute(text("UPDATE vision_detections SET print_job_id=NULL WHERE id=4"))
+            return b"\xff\xd8\xffstored"
+        delivery.capture.side_effect = unlink
+        delivery.hook("discord")
+        channels.send_webhook("spaghetti_detected", "Title", "Details", printer_id=19, job_id=82, detection_id=4)
+        delivery.capture.assert_called_once_with(19, "19/frame.jpg")
+        assert wire.requests[0].headers["content-type"] == "application/json"
+        assert not audits(db)
 
 
 def test_audit_committed_before_next_delivery(delivery, monkeypatch):
@@ -654,7 +623,7 @@ def test_audit_committed_before_next_delivery(delivery, monkeypatch):
         observed.extend(audits(delivery.db))
         return httpx.Response(503)
     monkeypatch.setitem(photos.PROVIDER_SENDERS, "telegram", next_upload)
-    channels.send_webhook("print_failed", "Title", "Details", printer_id=19)
+    channels.send_webhook("print_failed", "Title", "Details", printer_id=19, job_id=82)
     assert observed == [{"alert_type": "print_failed", "webhook_id": first}]
     assert delivery.db.execute(text("SELECT entity_type,entity_id FROM audit_logs "
                                     "WHERE action='camera.sent_external'")).one() == ("printer", 19)
@@ -667,7 +636,7 @@ def test_audit_error_preserves_telegram_text_and_failure_cleanup(delivery, wire,
     wire.statuses.extend([200, 503])
     claim = Mock()
     bind = delivery.db.get_bind()
-    channels.send_webhook("print_failed", "Title", "x" * 1100, printer_id=19,
+    channels.send_webhook("print_failed", "Title", "x" * 1100, printer_id=19, job_id=82,
                           pending_claims={f"webhook:{hook}": claim}, claim_engine=bind)
     assert [r.url.path.split("/")[-1] for r in wire.requests] == ["sendPhoto", "sendMessage"]
     audit.log_audit.assert_called_once()
@@ -713,7 +682,7 @@ def test_upload_total_deadline_cancels_before_text(delivery, wire, monkeypatch, 
     transport = httpx.MockTransport(stalled)
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: wire.async_client(transport=transport, **kw))
     delivery.hook(kind)
-    channels.send_webhook("printer_error", "Title", "Details", printer_id=19)
+    channels.send_webhook("printer_error", "Title", "Details", printer_id=19, job_id=82)
     assert requested == [10] and cancelled == [True]
     assert len(wire.requests) == 2 and wire.requests[-1].method == "POST"
     assert not audits(delivery.db)
@@ -737,7 +706,7 @@ def test_trusted_upload_deadline_does_not_wait_for_dns_thread(delivery, wire, mo
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: wire.async_client(transport=httpx.MockTransport(transport), **kw))
     delivery.hook("telegram")
     try:
-        channels.send_webhook("printer_error", "Title", "Details", printer_id=19)
+        channels.send_webhook("printer_error", "Title", "Details", printer_id=19, job_id=82)
         req, = wire.requests
         assert req.url.path.endswith("/sendMessage") and not resolver_timed_out.is_set()
     finally:

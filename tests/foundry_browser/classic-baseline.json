@@ -13,7 +13,7 @@
     "frontend/src/components/admin/QuotaManager.tsx": "151f29570f8d44a4609c284bd44f93ee903e4cbcf6bb016459d7b403c00547ae",
     "frontend/src/components/admin/SystemNoticesBanner.tsx": "2991c92c1656c480841ed9160b152220b3dc6a2ada121610669415ef88e0c792",
     "frontend/src/components/admin/SystemTab.tsx": "d2d4ba5a9199ab845c8642c24e474d3c484c788a24381515a32359f391ec535a",
-    "frontend/src/components/admin/WebhookSettings.tsx": "3d93315db5247de26856e50d6dd655146969c0de6dee509d295b598ff12905c0",
+    "frontend/src/components/admin/WebhookSettings.tsx": "197e2cd53e44a2b9e28cf7550540325d67ad482131a27ea7ebced5ebabbc2e7a",
     "frontend/src/components/auth/APITokenManager.tsx": "a9675bcc697be57e1023e3b37c4fec2124bf1fb968d9d939203949c588947cbc",
     "frontend/src/components/auth/OIDCBootstrap.tsx": "83c2d1d576267472781f01f9c6fe96d58686e68e3df5f6c051a59c89a8f6cf2a",
     "frontend/src/components/auth/RoleGate.tsx": "6edc132c33b5cb752a1e23679768750b9afbc458ad3ec1f2414b2cdf12448c09",

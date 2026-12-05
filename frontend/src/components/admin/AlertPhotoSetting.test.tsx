@@ -36,6 +36,10 @@ test.each([null, 1])('camera photo preference for an administrator in group %s',
     expect(screen.getByText(/Discord, Telegram, ntfy and Pushover webhooks/)).toHaveTextContent(
       'If a photo upload stalls, the alert is sent as text, up to about 15 seconds later.',
     )
+    expect(screen.getByText(/Discord, Telegram, ntfy and Pushover webhooks/)).toHaveTextContent(
+      'Photos are sent only for alerts about a print ODIN is running as an ordinary job on that printer. ' +
+      'Alerts with no job, prints started outside ODIN, class prints, organisation prints and controlled work are text only.',
+    )
     fireEvent.click(checkbox)
     await waitFor(() => expect(checkbox).toBeChecked())
     expect(writes).toEqual([{ enabled: true }])

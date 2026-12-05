@@ -3,14 +3,15 @@ import json
 import logging
 import threading
 from concurrent.futures import Future
+from datetime import datetime, timedelta, timezone
 from time import monotonic
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.controlled_events import external_requires_redaction
-from core.controlled_history import timestamp_seconds
 from core.controlled_parts import CAMERA_JOB_IDS_SQL, CAMERA_PRINT_ACTIVE_SQL, any_controlled_data, historical_camera_allowed
+from core.db_compat import as_utc_datetime
 from core.interfaces.camera_source import camera_source
 from core.itar import is_itar_mode
 from core.recipient_policy import education_notification_scope
@@ -65,72 +66,57 @@ def enabled(db):
 
 
 def allowed(db, printer_id, job_id, detection_id=None):
+    """Return the authorized (job id, stored frame path), or None for text only."""
     if is_itar_mode() or not enabled(db):
-        return False
+        return None
     printer = db.execute(text("SELECT * FROM printers WHERE id=:id"), {"id": printer_id}).mappings().first()
-    if not printer or printer["org_id"] is not None or not printer["is_active"] or not printer["camera_enabled"]:
-        return False
-    if not camera_source(printer) or education_notification_scope(db, printer_id=printer_id, job_id=job_id):
-        return False
-    if job_id is not None and not db.execute(text("SELECT 1 FROM jobs WHERE id=:id AND printer_id=:pid "
-                                                  "AND charged_to_org_id IS NULL"),
-                                              {"id": job_id, "pid": printer_id}).first():
-        return False
-    # Compare telemetry and scheduler clocks even on SQLite, which stores mixed ISO formats.
-    pg = db.get_bind().dialect.name == "postgresql"
-    work = db.execute(text(f"""
-        WITH prints(physical_id, job_id, started, ended, active) AS (
-            SELECT id, scheduled_job_id, started_at, ended_at, {CAMERA_PRINT_ACTIVE_SQL}
-            FROM print_jobs WHERE printer_id=:id
-            UNION ALL
-            SELECT NULL, j.id, COALESCE(j.actual_start, c.updated_at), j.actual_end,
-                   CAST(j.status AS TEXT) IN ('running','printing','paused')
-            FROM jobs j LEFT JOIN printer_dispatch_claims c
-              ON c.job_id=j.id AND c.printer_id=j.printer_id AND c.state='accepted'
-              AND j.status IN ('printing','paused','completed','failed','cancelled')
-            WHERE j.printer_id=:id AND (j.actual_start IS NOT NULL OR c.job_id IS NOT NULL)
-        ), periods AS (
-            SELECT physical_id, job_id, {timestamp_seconds('started', pg)} AS start_time,
-                   {timestamp_seconds('ended', pg)} AS end_time, active FROM prints
-        ), latest AS (
-            SELECT job_id FROM periods WHERE start_time=(SELECT MAX(start_time) FROM periods)
-            UNION SELECT NULL FROM periods WHERE start_time IS NULL
-        ), detection AS (
-            SELECT print_job_id, {timestamp_seconds('created_at', pg)} AS captured
-            FROM vision_detections WHERE id=:detection AND printer_id=:id AND status <> 'training'
-        ), detection_work AS (
-            SELECT p.job_id, (d.print_job_id IS NOT NULL OR p.end_time>=d.captured
-                              OR (p.end_time IS NULL AND p.active)) AS covers_frame,
-                   RANK() OVER (ORDER BY p.start_time DESC) AS recency
-            FROM detection d JOIN periods p ON p.physical_id=d.print_job_id
-                OR (d.print_job_id IS NULL AND p.start_time<=d.captured)
-        ), detection_owner AS (
-            -- The last start and every overlapping interval must identify the same running print.
-            SELECT CASE WHEN COUNT(*)=COUNT(CASE WHEN covers_frame THEN job_id END)
-                             AND COUNT(DISTINCT job_id)=1 THEN MIN(job_id) END AS job_id
-            FROM detection_work WHERE covers_frame OR recency=1
-        ), required_work AS (
-            {CAMERA_JOB_IDS_SQL}
-            UNION SELECT id FROM jobs WHERE printer_id=:id AND CAST(status AS TEXT)='running'
-            UNION SELECT scheduled_job_id FROM print_jobs WHERE printer_id=:id AND {CAMERA_PRINT_ACTIVE_SQL}
-            UNION SELECT job_id FROM latest
-            UNION SELECT job_id FROM detection_owner WHERE CAST(:detection AS INTEGER) IS NOT NULL
-        )
-        SELECT w.job_id, (j.id IS NULL OR j.charged_to_org_id IS NOT NULL OR s.id IS NOT NULL) AS private,
-               EXISTS(SELECT 1 FROM latest) AS has_start
-        FROM required_work w LEFT JOIN jobs j ON j.id=w.job_id
-        LEFT JOIN education_submissions s ON s.job_id=w.job_id
-    """), {"id": printer_id, "detection": detection_id}).all()
-    if any(row.private for row in work):
-        return False
-    if any_controlled_data(db):
-        if external_requires_redaction(db, {"printer_id": printer_id, "job_id": job_id}):
-            return False
-        if not any(row.has_start for row in work):
-            # No dated start supersedes legacy controlled history.
-            return historical_camera_allowed(db, printer_id, None)
-        return all(not external_requires_redaction(db, {"job_id": row.job_id}) for row in work)
-    return True
+    if (not printer or printer["org_id"] is not None or not printer["is_active"]
+            or not printer["camera_enabled"] or not camera_source(printer)):
+        return None
+
+    path = None
+    if detection_id is not None:
+        detection = db.execute(text("""
+            SELECT p.scheduled_job_id, d.frame_path FROM vision_detections d
+            LEFT JOIN print_jobs p ON p.id=d.print_job_id AND p.printer_id=d.printer_id
+            WHERE d.id=:detection AND d.printer_id=:id AND d.status <> 'training'
+              AND (d.print_job_id IS NULL OR p.id IS NOT NULL)
+        """), {"detection": detection_id, "id": printer_id}).first()
+        if detection is None:
+            return None
+        if detection.scheduled_job_id is not None:
+            if job_id is not None and job_id != detection.scheduled_job_id:
+                return None
+            job_id, path = detection
+
+    if job_id is None or education_notification_scope(db, printer_id=printer_id, job_id=job_id):
+        return None
+    job = db.execute(text("SELECT status, actual_end FROM jobs WHERE id=:job AND printer_id=:id "
+                          "AND charged_to_org_id IS NULL "
+                          # A class print is private whether or not Education mode is on.
+                          "AND NOT EXISTS (SELECT 1 FROM education_submissions s WHERE s.job_id=jobs.id)"),
+                         {"job": job_id, "id": printer_id}).first()
+    if job is None:
+        return None
+    if job.status not in ("running", "printing", "paused"):
+        if job.actual_end is None:
+            return None
+        age = datetime.now(timezone.utc) - as_utc_datetime(job.actual_end)
+        if not timedelta(0) <= age <= timedelta(minutes=10):
+            return None
+
+    active = db.execute(text(f"""
+        {CAMERA_JOB_IDS_SQL}
+        UNION SELECT id FROM jobs WHERE printer_id=:id AND CAST(status AS TEXT)='running'
+        UNION SELECT scheduled_job_id FROM print_jobs WHERE printer_id=:id AND {CAMERA_PRINT_ACTIVE_SQL}
+    """), {"id": printer_id}).scalars()
+    if any(active_id != job_id for active_id in active):
+        return None
+    if external_requires_redaction(db, {"printer_id": printer_id, "job_id": job_id}):
+        return None
+    if any_controlled_data(db) and not historical_camera_allowed(db, printer_id, None):
+        return None
+    return job_id, path
 
 
 class AlertPhoto:
@@ -150,24 +136,14 @@ class AlertPhoto:
     def _capture(self):
         data = None
         try:
-            path = None
             detection_id = self.detection_id if self.alert_type in DETECTIONS else None
             with Session(self.bind) as db:
-                if not allowed(db, self.printer_id, self.job_id, detection_id):
-                    return
-                if detection_id is not None:
-                    row = db.execute(text("SELECT frame_path FROM vision_detections "
-                                          "WHERE id=:id AND printer_id=:pid AND status <> 'training'"),
-                                     {"id": self.detection_id, "pid": self.printer_id}).first()
-                    if row is None:
-                        return
-                    path = row[0]
-            if monotonic() < self.deadline:
-                candidate = alert_jpeg(self.printer_id, path)
+                source = allowed(db, self.printer_id, self.job_id, detection_id)
+            if source is not None and monotonic() < self.deadline:
+                candidate = alert_jpeg(self.printer_id, source[1])
                 if candidate and monotonic() < self.deadline:
-                    # An administrator or a printer may have changed state during capture.
                     with Session(self.bind) as db:
-                        if allowed(db, self.printer_id, self.job_id, detection_id):
+                        if allowed(db, self.printer_id, self.job_id, detection_id) == source:
                             data = candidate
         except Exception as exc:
             log.debug("Alert photo unavailable (%s)", type(exc).__name__)
