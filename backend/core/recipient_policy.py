@@ -4,6 +4,8 @@ from core.rbac import check_org_access
 
 
 RESOURCE_SCOPE = object()
+# Only the filament shortage notifier stages an alert that names no printer, job or spool.
+DEMAND_SHORT_TITLE = 'Not enough '
 
 
 def get_operator_admin_ids(db, group_id=None, *, members_only=False):
@@ -57,7 +59,7 @@ def resolve_deferred_scope(db, row):
     group = RESOURCE_SCOPE
     # The deferral keeps the original ids even after deletion. Physical spool
     # alerts name a spool; dispatch filament checks name their job.
-    if (row['alert_type'] == 'spool_low'
+    if (row['alert_type'] == 'spool_low' and str(row.get('title') or '').startswith(DEMAND_SHORT_TITLE)
             and all(row.get(key) is None for key in ('printer_id', 'job_id', 'spool_id'))):
         group = row['org_id']
     return resolve_alert_scope(db, printer_id=row.get('printer_id'), job_id=row.get('job_id'),

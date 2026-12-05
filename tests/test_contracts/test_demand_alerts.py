@@ -245,3 +245,13 @@ def test_list_push_and_automation_hook_accept_spoolless_warning(stock, checker, 
     sent = provider.send_push_result.call_args.kwargs
     assert sent['category'] == 'SPOOL_LOW' and 'spool_id' not in sent['data']
     assert (sent['title'], sent['body']) == (row.title, row.message)
+
+
+def test_only_a_shortage_row_takes_the_organisation_scope(stock):
+    """Another producer's spool-low row without resource ids keeps the resource rule it always had."""
+    from core.recipient_policy import resolve_alert_scope
+    row = dict(alert_type='spool_low', title='Filament may run out mid-print', org_id=1,
+               printer_id=None, job_id=None, spool_id=None)
+    assert resolve_deferred_scope(stock, row) == resolve_alert_scope(stock)
+    shortage = dict(row, title='Not enough PLA Black for queued prints')
+    assert resolve_deferred_scope(stock, shortage) != resolve_alert_scope(stock)

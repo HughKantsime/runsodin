@@ -7,6 +7,7 @@ from pathlib import Path
 
 from sqlalchemy import bindparam, text
 
+from core.recipient_policy import DEMAND_SHORT_TITLE
 from core.system_config_values import read_config_mapping, write_config_text
 from modules.inventory.demand import demand_includes_orders, demand_plan
 from modules.notifications.services import deliver_staged_alert, stage_demand_shortage
@@ -43,7 +44,7 @@ def _check_scope(db, org, prefix, previous):
         first = row['first_short_job']
         message = (f"Short by {grams} g. First job affected: {first['name']}." if first
                    else f"Short by {grams} g for orders owed.")
-        title = f"Not enough {row['material']} {row['color_name']} for queued prints"
+        title = f"{DEMAND_SHORT_TITLE}{row['material']} {row['color_name']} for queued prints"
         metadata = dict(kind='demand_short', material=row['material'], color=row['color'], shortfall_g=grams)
         deliveries.append(stage_demand_shortage(db, org, title[:200], message, metadata))
     return current, deliveries
