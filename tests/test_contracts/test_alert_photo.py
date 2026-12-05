@@ -576,7 +576,7 @@ class TestAlertJob:
 
     @pytest.mark.parametrize("passed,physical,linked,expected", [
         (None, 74, 82, "stored"), (82, 74, 82, "stored"), (82, None, None, "live"),
-        (None, None, None, "text"), (82, 74, None, "live"), (82, 74, 81, "text"), (82, 999, None, "text"),
+        (None, None, None, "text"), (82, 74, None, "text"), (82, 74, 81, "text"), (82, 999, None, "text"),
     ])
     def test_detection_binding(self, delivery, wire, passed, physical, linked, expected):
         db = delivery.db

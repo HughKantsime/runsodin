@@ -66,7 +66,15 @@ def enabled(db):
 
 
 def allowed(db, printer_id, job_id, detection_id=None):
-    """Return the authorized (job id, stored frame path), or None for text only."""
+    """Return the authorized (job id, stored frame path), or None for text only. Never raises."""
+    try:
+        return _allowed(db, printer_id, job_id, detection_id)
+    except Exception as exc:
+        log.debug("Alert photo decision failed (%s)", type(exc).__name__)
+        return None
+
+
+def _allowed(db, printer_id, job_id, detection_id):
     if is_itar_mode() or not enabled(db):
         return None
     printer = db.execute(text("SELECT * FROM printers WHERE id=:id"), {"id": printer_id}).mappings().first()
@@ -77,17 +85,20 @@ def allowed(db, printer_id, job_id, detection_id=None):
     path = None
     if detection_id is not None:
         detection = db.execute(text("""
-            SELECT p.scheduled_job_id, d.frame_path FROM vision_detections d
+            SELECT p.scheduled_job_id, d.frame_path, d.print_job_id FROM vision_detections d
             LEFT JOIN print_jobs p ON p.id=d.print_job_id AND p.printer_id=d.printer_id
             WHERE d.id=:detection AND d.printer_id=:id AND d.status <> 'training'
               AND (d.print_job_id IS NULL OR p.id IS NOT NULL)
         """), {"detection": detection_id, "id": printer_id}).first()
         if detection is None:
             return None
+        if detection.print_job_id is not None and detection.scheduled_job_id is None:
+            # The frame belongs to a print ODIN did not start: never the passed job's photo.
+            return None
         if detection.scheduled_job_id is not None:
             if job_id is not None and job_id != detection.scheduled_job_id:
                 return None
-            job_id, path = detection
+            job_id, path = detection.scheduled_job_id, detection.frame_path
 
     if job_id is None or education_notification_scope(db, printer_id=printer_id, job_id=job_id):
         return None
@@ -99,7 +110,7 @@ def allowed(db, printer_id, job_id, detection_id=None):
     if job is None:
         return None
     if job.status not in ("running", "printing", "paused"):
-        if job.actual_end is None:
+        if job.status not in ("completed", "failed", "cancelled") or job.actual_end is None:
             return None
         age = datetime.now(timezone.utc) - as_utc_datetime(job.actual_end)
         if not timedelta(0) <= age <= timedelta(minutes=10):
