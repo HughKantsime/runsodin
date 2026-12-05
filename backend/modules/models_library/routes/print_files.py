@@ -19,7 +19,7 @@ from core.dependencies import log_audit
 from modules.models_library.schemas import FileScheduleOptions
 from modules.models_library.library_search import LibraryFilters
 
-from core.quota import charge_job_quota
+from core.quota import charge_job_quota, remember_job_charge
 from core.display_names import filename_stem, display_names
 from core.base import stored_filament_value
 from core.audit import audit_download
@@ -581,7 +581,7 @@ async def submit_studio_print(
                 assert_unchanged(db, 'print_files', file_capture)
                 assert_unchanged(db, 'models', parent_capture)
                 assert_unchanged(db, 'printers', target_capture)
-            charge_job_quota(db, current_user)
+            charge = charge_job_quota(db, current_user)
 
             job = queue_creator.stage_values(db, {
                 "item_name": display_names(db, "print_file", [row.id], current_user)[row.id],
@@ -595,6 +595,7 @@ async def submit_studio_print(
                 "charged_to_user_id": current_user.get("id") if current_user else None,
                 "charged_to_org_id": current_user.get("group_id") if current_user else None,
             }, current_user)
+            remember_job_charge(db, charge, [job.id])
             job_id = job.id
             assert_unchanged(db, 'print_files', file_capture)
             assert_unchanged(db, 'models', parent_capture)

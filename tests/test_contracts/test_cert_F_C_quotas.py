@@ -153,11 +153,11 @@ def test_weekly_window_is_one_calendar_week_across_new_year():
     assert len(keys) == 1, keys
 
 
-def test_unlisted_period_value_is_silently_treated_as_monthly(odin):
+def test_unlisted_period_value_is_refused_and_accounting_stays_monthly(odin):
     uid, h = make_user(odin, "q_badperiod")
     r = odin.put(f"/api/admin/quotas/{uid}", json={"quota_jobs": 1, "quota_period": "fortnightly"}, headers=odin.ah)
-    # Observation only (accepted, stored verbatim, accounted monthly); not one of the advertised periods.
-    assert r.status_code == 200
+    # B207: an unlisted period is refused; the user keeps the default monthly accounting.
+    assert r.status_code == 422
     assert odin.get("/api/quotas", headers=h).json()["period_key"] == _get_period_key("monthly")
 
 

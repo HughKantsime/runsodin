@@ -30,7 +30,7 @@ from core.rbac import (
     require_role,
 )
 from core.responses import build_next_actions, next_action
-from core.quota import charge_job_quota
+from core.quota import charge_job_quota, remember_job_charge
 from core.base import JobStatus, AlertType, AlertSeverity
 from modules.jobs.models import Job
 from modules.jobs.scheduler_materials import filament_compatibility_warning
@@ -333,10 +333,11 @@ def create_job(
     alert_kind = ("job_submitted" if initial_status == "submitted"
                   else "queue_added" if initial_status == "pending" and current_user else None)
 
-    charge_job_quota(db, current_user)
+    charge = charge_job_quota(db, current_user)
     _stage_prospective_queue_job(db, db_job, current_user)
     apply_priced_due_hold(db, db_job, job.hold_start_until_due)
     db.flush()
+    remember_job_charge(db, charge, [db_job.id])
     db.refresh(db_job)
     # Audit is atomic with the job it records; so is the alert it owes (one outbox row,
     # fanned out after the commit by modules.notifications.alert_outbox).
@@ -558,8 +559,10 @@ async def repeat_job(job_id: int, current_user: dict = Depends(require_action("j
     )
     new_job = build_repeated_job(original, current_user, mapping, held_for_planned_load, target=target)
 
-    charge_job_quota(db, current_user)
+    charge = charge_job_quota(db, current_user)
     _stage_prospective_queue_job(db, new_job, current_user)
+    db.flush()
+    remember_job_charge(db, charge, [new_job.id])
     plans = _stage_queue_entries(db, [new_job], current_user)
     if new_job.ams_mapping is not None:
         log_audit(db, 'job.ams_mapping_changed', 'job', new_job.id, mapping_audit_details(new_job))

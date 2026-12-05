@@ -62,6 +62,14 @@ class JobLinkConflict(Exception):
 @contextmanager
 def deleting_job_links(db, job_ids):
     try:
+        from core.quota import forget_job_quota, release_job_quota
+        from modules.jobs.models import Job
+        # Jobs first, then their quota receipts: the same order a start or cancel takes them in (PostgreSQL).
+        for start in range(0, len(job_ids), 500):
+            db.query(Job.id).filter(Job.id.in_(job_ids[start:start + 500])).order_by(Job.id).with_for_update().all()
+        for job_id in job_ids:
+            release_job_quota(db, job_id)
+            forget_job_quota(db, job_id)
         for start in range(0, len(job_ids), 500):
             clear_job_links(db, job_ids[start:start + 500])
         yield

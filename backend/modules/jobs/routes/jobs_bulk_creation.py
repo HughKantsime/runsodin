@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from core.base import JobStatus
 from core.db import get_db
 from core.dependencies import log_audit
-from core.quota import charge_job_quota
+from core.quota import charge_job_quota, remember_job_charge
 from core.rbac import check_org_write, require_action
 from modules.jobs.education_guard import assert_generic_model_reference_allowed
 from modules.jobs.models import Job
@@ -47,7 +47,7 @@ def create_jobs_bulk(jobs: List[JobCreate], current_user: dict = Depends(require
     for job in jobs:
         assert_generic_model_reference_allowed(db, job.model_id)
         pinned.append(_target_printer_id(db, current_user, job.printer_id, job.target_type, job.target_filter))
-    charge_job_quota(db, current_user, len(jobs))
+    charge = charge_job_quota(db, current_user, len(jobs))
     db_jobs = []
     for job, pinned_printer_id in zip(jobs, pinned):
         estimated_cost, suggested_price, _ = (None, None, None)
@@ -86,6 +86,7 @@ def create_jobs_bulk(jobs: List[JobCreate], current_user: dict = Depends(require
         db_jobs.append(db_job)
 
     db.flush()
+    remember_job_charge(db, charge, [job.id for job in db_jobs])
     for job in db_jobs:
         log_audit(db, "job.created", "job", job.id, {"status": str(JobStatus.PENDING)})
     plans = _stage_queue_entries(db, db_jobs, current_user)
@@ -135,7 +136,7 @@ def create_jobs_batch(
     if body.model_id:
         estimated_cost, suggested_price, _ = calculate_job_cost(db, model_id=body.model_id)
 
-    charge_job_quota(db, current_user, len(body.printer_ids))
+    charge = charge_job_quota(db, current_user, len(body.printer_ids))
     created = []
     for pid in body.printer_ids:
         db_job = Job(
@@ -161,6 +162,8 @@ def create_jobs_batch(
         _stage_prospective_queue_job(db, db_job, current_user)
         created.append(db_job)
 
+    db.flush()
+    remember_job_charge(db, charge, [job.id for job in created])
     plans = _stage_queue_entries(db, created, current_user)
     db.commit()
     _deliver_queue_entries(db, plans)

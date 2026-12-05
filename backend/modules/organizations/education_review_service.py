@@ -425,6 +425,7 @@ def _charge_student_quota(db: Session, row) -> None:
     if owner is None:
         return
     try:
+        # Approval is the charge for a class print and is kept on a later rejection (B206 leaves this as it was).
         charge_job_quota(db, owner)
     except OdinError as error:
         if error.code != ErrorCode.quota_exceeded:
