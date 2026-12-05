@@ -181,7 +181,7 @@ def should_suppress_notification(org_id: int = None, db=None, *, raise_on_error=
     return is_quiet_time()
 
 
-def _digest_rows(conn, fields, start, end):
+def _digest_rows(conn, fields, start, end, *, for_delivery=False):
     predicate, bounds = _alert_window_filter(conn, start, end)
     query = (select(fields, column("metadata_json")).select_from(table("alerts"))
              .where(predicate).order_by(text("created_at DESC")))
@@ -194,6 +194,10 @@ def _digest_rows(conn, fields, start, end):
             except (ValueError, RecursionError):
                 metadata = None
         if isinstance(metadata, dict) and metadata.get("quiet_hours_bypassed") is True:
+            continue
+        # Demand warnings have no spool or job to establish the owner. Their
+        # external channels are recorded with that owner in the deferred table.
+        if for_delivery and isinstance(metadata, dict) and metadata.get("kind") == "demand_short":
             continue
         yield row
 
@@ -411,7 +415,7 @@ def get_suppressed_alerts_for_window(
         with engine.connect() as conn:
             fields = text("id,user_id,alert_type,severity,title,message,printer_id,job_id,spool_id,created_at")
             result = []
-            for row in _digest_rows(conn, fields, window_start, window_end):
+            for row in _digest_rows(conn, fields, window_start, window_end, for_delivery=True):
                 try:
                     eligible, owner = resolve_alert_scope(conn, printer_id=row['printer_id'],
                         job_id=row['job_id'], spool_id=row['spool_id'])

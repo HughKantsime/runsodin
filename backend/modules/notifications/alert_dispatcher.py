@@ -40,6 +40,7 @@ from sqlalchemy.orm import Session
 from core.base import AlertType, AlertSeverity
 from core.models import SystemConfig
 from core.rbac import check_org_access
+from core.recipient_policy import RESOURCE_SCOPE, get_operator_admin_ids, resolve_plan_scope
 from core.webhook_utils import safe_post, trusted_post, WebhookSSRFError
 from modules.notifications.models import Alert, AlertPreference, PushSubscription, stored_classification_matches
 
@@ -403,19 +404,6 @@ def get_job_approval_reviewer_ids(db: Session, submitter: dict) -> List[int]:
     return get_operator_admin_ids(db, group_id)
 
 
-def get_operator_admin_ids(db: Session, group_id: int | None = None) -> List[int]:
-    """Get eligible fallback reviewers without crossing operator tenants."""
-    rows = db.execute(
-        text(
-            "SELECT id FROM users "
-            "WHERE role IN ('operator', 'admin') AND is_active IS TRUE "
-            "AND (:group_id IS NULL OR role = 'admin' OR group_id = :group_id)"
-        ),
-        {"group_id": group_id},
-    ).fetchall()
-    return [r[0] for r in rows]
-
-
 # ============================================================
 # Main Dispatcher
 # ============================================================
@@ -432,6 +420,7 @@ def stage_alert(
     metadata: dict = None,
     target_user_ids: List[int] = None,
     admin_database_alert: bool = False,
+    *, operator_group=RESOURCE_SCOPE,
 ):
     """Stage tenant-scoped in-app alerts and immutable delivery intent without committing.
 
@@ -451,7 +440,7 @@ def stage_alert(
         db.flush()
     try:
         eligible_users, _printer_org_id = resolve_alert_scope(
-            db, printer_id=printer_id, job_id=job_id, spool_id=spool_id)
+            db, printer_id=printer_id, job_id=job_id, spool_id=spool_id, operator_group=operator_group)
     except Exception:
         logger.warning("Alert resource scope could not be resolved; staging refused")
         raise
@@ -550,7 +539,10 @@ def stage_alert(
                     db, in_app_users, email_users, push_users, alert_type=alert_type,
                     org_id=_printer_org_id, printer_id=printer_id, job_id=job_id,
                     spool_id=spool_id, title=title, message=message, metadata=metadata)
-            deferred = digest_recipients(in_app_users, email_users, push_users, digest_claims)
+            # For a demand warning the deferred row holds the owner even when
+            # the recipient also has an inbox row (which has no resource id).
+            covered_by_inbox = in_app_users if operator_group is RESOURCE_SCOPE else ()
+            deferred = digest_recipients(covered_by_inbox, email_users, push_users, digest_claims)
             atype = alert_type.value if hasattr(alert_type, "value") else alert_type
             if not shared_duplicate and daily_claim:
                 attempted_webhook_claim = True
@@ -571,7 +563,7 @@ def stage_alert(
     return StagedAlert(alerts_created, queued or attempted_claim or attempted_webhook_claim or seeded_preferences or alerts_created > 0 or deferred_recorded > 0 or
                        (job_id is not None and alert_type in (AlertType.QUEUE_SKIPPED, AlertType.QUEUE_FAILED_START)), alert_type, severity, title, message,
                        printer_id, job_id, spool_id, _printer_org_id,
-                       _suppress_external or (shared_duplicate and not (push_users or email_users)), tuple(push_users), tuple(email_users), tuple(in_app_users), admin_database_alert, tuple(claims.values()), suppress_webhook, webhook_claims)
+                       _suppress_external or (shared_duplicate and not (push_users or email_users)), tuple(push_users), tuple(email_users), tuple(in_app_users), admin_database_alert, tuple(claims.values()), suppress_webhook, webhook_claims, operator_group is not RESOURCE_SCOPE)
 
 
 @dataclass(frozen=True, repr=False)
@@ -594,6 +586,7 @@ class StagedAlert:
     claims: tuple[SendClaim, ...] = ()
     suppress_webhook: bool = False
     webhook_claims: Optional[dict[str, WebhookClaim]] = None
+    operator_scoped: bool = False
 
 
 def deliver_staged_alert(db: Session, plan: Optional[StagedAlert]):
@@ -609,13 +602,11 @@ def deliver_staged_alert(db: Session, plan: Optional[StagedAlert]):
 def _deliver_staged_alert(db: Session, plan: StagedAlert):
     from core.dispatch_connection import dispatch_transaction
     from core.controlled_cache import delivery_cache
-    from modules.notifications.recipient_policy import resolve_alert_scope
     pending_claims = {(claim.user_id, claim.channel): claim for claim in plan.claims}
     pending_hooks = plan.webhook_claims.copy() if plan.webhook_claims is not None else None
     try:
         with dispatch_transaction(db.get_bind()) as scope_connection, delivery_cache(scope_connection):
-            eligible, org_id = resolve_alert_scope(scope_connection, printer_id=plan.printer_id,
-                job_id=plan.job_id, spool_id=plan.spool_id)
+            eligible, org_id = resolve_plan_scope(scope_connection, plan)
             from core.controlled_events import external_copy
             external_title, external_message = external_copy(plan.title, plan.message, printer_id=plan.printer_id, job_id=plan.job_id, db=scope_connection)
         if org_id != plan.org_id:

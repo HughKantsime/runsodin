@@ -38,6 +38,15 @@ test.each([
  if (label === 'Database Backups') expect(screen.queryByRole('link', {name:'View Maintenance'})).toBeNull()
 })
 
+test.each([
+ ['demand_short', null, 'View Demand', '/spools?view=demand'],
+ [undefined, 17, 'View Spool', '/spools'],
+])('links a spool alert to its source (%s)', async (kind, spool_id, label, path) => {
+ vi.mocked(api.list).mockResolvedValue([{...row, alert_type:'spool_low', spool_id, metadata_json:{kind}}] as any)
+ show()
+ expect(await screen.findByRole('link', {name:String(label)})).toHaveAttribute('href', path)
+})
+
 test('confirmed deletion removes row and refreshes unread consumers',async()=>{
  const changed=vi.fn();window.addEventListener('odin:alerts-changed',changed)
  try {show();await screen.findByText(row.title);fireEvent.click(screen.getByRole('button',{name:'Delete alert'}));await waitFor(()=>expect(screen.queryByText(row.title)).toBeNull());expect(api.remove).toHaveBeenCalledWith(701);expect(changed).toHaveBeenCalledTimes(1)}

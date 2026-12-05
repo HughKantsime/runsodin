@@ -41,3 +41,18 @@ def write_config_text(db, key: str, value: str) -> None:
     else:
         db.execute(text("INSERT INTO system_config (key, value) VALUES (:k, :v)").bindparams(statement_value),
                    {"k": key, "v": value})
+
+
+def read_config_mapping(db, key):
+    row = db.execute(text("SELECT value FROM system_config WHERE key = :k"), {"k": key}).first()
+    if row is None:
+        return {}
+    value = row[0]
+    if isinstance(value, dict):
+        data = value
+    else:
+        try:
+            data = json.loads(config_text(value))
+        except ValueError:
+            return {}
+    return data if isinstance(data, dict) else {}

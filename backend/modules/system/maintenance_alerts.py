@@ -7,7 +7,6 @@ soon. Transitions only: the last stage per (printer, task) is kept in system_con
 task back to ok, which resets it. Recipients, preferences and quiet hours are the
 normal stage_alert rules.
 """
-import asyncio
 import json
 import logging
 import tempfile
@@ -16,7 +15,8 @@ from pathlib import Path
 from sqlalchemy import text
 
 from core.base import AlertSeverity, AlertType
-from core.system_config_values import config_text, write_config_text
+from core.system_config_values import read_config_mapping, write_config_text
+from modules.system.services import run_periodic_alert_check
 from modules.system.maintenance_status import STAGE_RANK, compute_status, task_key
 
 log = logging.getLogger("odin.maintenance_alerts")
@@ -31,30 +31,15 @@ LOCK_PATH = Path(tempfile.gettempdir()) / "odin-maintenance-alerts.lock"
 SERVICE_PREFIX = "svc:"  # state entries "svc:<printer>:<task>" hold the last service the stage was judged against
 
 
-def _load(db):
-    row = db.execute(text("SELECT value FROM system_config WHERE key = :k"), {"k": STATE_KEY}).first()
-    if row is None:
-        return {}
-    value = row[0]
-    if isinstance(value, dict):
-        data = value
-    else:
-        try:
-            data = json.loads(config_text(value))
-        except ValueError:
-            return {}
-    return data if isinstance(data, dict) else {}
-
-
 def load_state(db):
     """{"<printer>:<task>": stage} as last remembered."""
-    return {str(k): v for k, v in _load(db).items()
+    return {str(k): v for k, v in read_config_mapping(db, STATE_KEY).items()
             if isinstance(v, str) and v in STAGE_RANK and not str(k).startswith(SERVICE_PREFIX)}
 
 
 def load_service_markers(db):
     """{"<printer>:<task>": last service time the remembered stage belongs to}."""
-    return {str(k)[len(SERVICE_PREFIX):]: v for k, v in _load(db).items()
+    return {str(k)[len(SERVICE_PREFIX):]: v for k, v in read_config_mapping(db, STATE_KEY).items()
             if isinstance(v, str) and str(k).startswith(SERVICE_PREFIX)}
 
 
@@ -198,10 +183,4 @@ def check_maintenance(*, session_factory=None, now=None):
 
 async def run(interval=CHECK_INTERVAL_SECONDS, startup_delay=STARTUP_DELAY_SECONDS):
     """Background task: check once after start-up, then hourly."""
-    await asyncio.sleep(startup_delay)
-    while True:
-        try:
-            await asyncio.to_thread(check_maintenance)
-        except Exception:
-            log.warning("Maintenance check failed", exc_info=True)
-        await asyncio.sleep(interval)
+    await run_periodic_alert_check(check_maintenance, log, interval, startup_delay)
