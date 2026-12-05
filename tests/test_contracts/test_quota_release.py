@@ -14,7 +14,6 @@ from core.errors import OdinError
 from core.farm_time import set_farm_timezone
 from modules.jobs.state_machine import transition_job
 from tests.test_contracts.test_job_approval_notification_behavior import approval_client, review_db, signed_license
-from tests.test_contracts.test_education_classes import attach, setup
 from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
 
 
