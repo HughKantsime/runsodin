@@ -255,13 +255,19 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     client.setQueryData(['spools', 'demand', 1, 'viewer'], { includes_orders: true,
       rows: [{ material: 'PLA', color: 'BLACK', color_name: longName, stock_g: 100, queued_g: 180,
         owed_g: 60, queued_jobs: 2, after_g: -140, short: true, shortfall_g: 140,
-        first_short_job: { job_id: 8, name: longName, scheduled_start: null } }], notes: [], unknown: [] })
+        days_left: 0, run_out_on: '2026-12-04', daily_use_g: 100, buy_rolls: 2, roll_g: 750,
+        first_short_job: { job_id: 8, name: longName, scheduled_start: null } },
+        { material: 'PETG', color: 'BLUE', stock_g: 1400, queued_g: 0, queued_jobs: 0, owed_g: 0,
+          after_g: 1400, days_left: 14, run_out_on: '2026-12-18', daily_use_g: 100, buy_rolls: 0 }],
+      notes: [], unknown: [] })
     const view = mount(<FilamentDemand orgId={1} audience="viewer" />, client)
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
     try {
       await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${view.container.innerHTML}`)
       const panel = page.getByRole('region', { name: 'Filament demand' })
       expect(await panel.getByText(/Short by 140 g/).isVisible()).toBe(true)
+      expect(await panel.getByText('Buy 2 x 750 g rolls to stay above the reorder level.').isVisible()).toBe(true)
+      expect(await panel.getByText('Lasts about 14 days at the recent rate (runs out around Dec 18).').isVisible()).toBe(true)
       expect(await panel.getByText('Owed for orders', { exact: true }).last().isVisible()).toBe(true)
       expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)

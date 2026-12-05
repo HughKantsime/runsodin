@@ -155,10 +155,19 @@ export interface DemandRow {
   shortfall_g: number
   threshold_g: number
   below_threshold_after: boolean
+  used_30d_g: number
+  daily_use_g: number | null
+  rate_basis: 'not_enough_history' | `last_${number}_days`
+  rate_days: number
+  days_left: number | null
+  run_out_on: string | null
+  roll_g: number
+  buy_rolls: number
   first_short_job: { job_id: number; name: string; scheduled_start: string | null } | null
 }
 export interface DemandPlan {
   generated_at: string
+  rate_window_days: number
   includes_orders: boolean
   rows: DemandRow[]
   unknown: { kind: 'job' | 'order_component' | 'order'; id: number; name: string; reason: string }[]

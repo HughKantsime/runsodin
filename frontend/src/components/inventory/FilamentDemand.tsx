@@ -20,6 +20,23 @@ function shortage(row: DemandRow) {
   return message
 }
 
+function needsAttention(row: DemandRow) {
+  return row.short || row.below_threshold_after || (row.days_left != null && row.days_left <= 14)
+}
+
+function DemandAdvice({ row }: { row: DemandRow }) {
+  const days = row.days_left
+  // The server has already selected the farm's calendar date.
+  const date = row.run_out_on && new Date(row.run_out_on).toLocaleDateString(undefined, {
+    month: 'short', day: 'numeric', timeZone: 'UTC',
+  })
+  return <>
+    {row.short ? <p>{shortage(row)}</p> : row.below_threshold_after && <p>Below the reorder threshold of {grams(row.threshold_g)}.</p>}
+    {days != null && days > 0 && date && <p>Lasts about {days} {days === 1 ? 'day' : 'days'} at the recent rate (runs out around {date}).</p>}
+    {row.buy_rolls > 0 && <p>Buy {row.buy_rolls} x {row.roll_g === 1000 ? '1 kg' : grams(row.roll_g)} {row.buy_rolls === 1 ? 'roll' : 'rolls'} to stay above the reorder level.</p>}
+  </>
+}
+
 function DemandTable({ rows, orders, label }: { rows: DemandRow[]; orders: boolean; label: string }) {
   const amounts = [
     ['Stock', 'stock_g'], ['Queued', 'queued_g'], ...(orders ? [['Owed for orders', 'owed_g']] : []),
@@ -39,8 +56,8 @@ function DemandTable({ rows, orders, label }: { rows: DemandRow[]; orders: boole
             {grams(row[key])}
           </td>)}
         </tr>
-        {(row.short || row.below_threshold_after) && <tr className="block md:table-row"><td className="block [overflow-wrap:anywhere] p-2 md:table-cell" colSpan={1 + amounts.length}>
-          {row.short ? shortage(row) : `Below the reorder threshold of ${grams(row.threshold_g)}.`}
+        {needsAttention(row) && <tr className="block md:table-row"><td className="block [overflow-wrap:anywhere] p-2 md:table-cell" colSpan={1 + amounts.length}>
+          <DemandAdvice row={row} />
         </td></tr>}
       </Fragment>)}</tbody>
   </Table>
@@ -49,8 +66,8 @@ function DemandTable({ rows, orders, label }: { rows: DemandRow[]; orders: boole
 export default function FilamentDemand({ orgId, audience }: { orgId?: number | null; audience: string | null }) {
   const query = useQuery({ queryKey: ['spools', 'demand', orgId, audience], queryFn: () => spools.demand(orgId) })
   const plan = query.data
-  const enough = plan?.rows.filter(row => !row.short && !row.below_threshold_after) || []
-  const low = plan?.rows.filter(row => row.short || row.below_threshold_after) || []
+  const enough = plan?.rows.filter(row => !needsAttention(row)) || []
+  const low = plan?.rows.filter(needsAttention) || []
   return <section className="min-w-0 space-y-4 p-4 md:p-6" aria-label="Filament demand">
     <Link className="underline" to="/spools">Back to spools</Link>
     <h1 className="text-xl font-semibold">Demand</h1>
@@ -60,6 +77,7 @@ export default function FilamentDemand({ orgId, audience }: { orgId?: number | n
       {!plan.rows.some(row => row.queued_jobs) && !plan.unknown.some(item => item.kind === 'job') && <p>Nothing queued</p>}
       {low.length > 0 && <DemandTable label="Stock needing attention" rows={low} orders={plan.includes_orders} />}
       {enough.length > 0 && <details><summary>Enough ({enough.length})</summary><DemandTable label="Enough stock" rows={enough} orders={plan.includes_orders} /></details>}
+      {!plan.rows.some(row => row.daily_use_g != null) && <p>Run-out dates appear after a week of recorded filament use.</p>}
       {plan.unknown.length > 0 && <div><h2 className="font-semibold">Unknown demand</h2>
         <ul>{plan.unknown.map(item => <li key={JSON.stringify([item.kind, item.id, item.name])} className="[overflow-wrap:anywhere]">{item.name} — {item.reason}</li>)}</ul></div>}
       {plan.notes.map(note => <p className="text-sm text-[var(--brand-text-muted)]" key={note}>{note}</p>)}

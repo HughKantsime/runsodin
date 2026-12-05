@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Demand view: shows how many days each filament lasts at your recent rate of use and how many rolls to buy to stay above the reorder level.
 - Pack by scan: scan a piece's serial label and its order to record which pieces went into which order, with a printable order tag (Enterprise).
 - Serial labels: design a label for printed pieces and print one per serial from a completed print, with a QR code that opens the piece's record (Enterprise).
 - Automation hooks: subscribe a web address to farm events from Settings or the API. Deliveries carry the printer and job, are signed, retried and logged (Pro, Education, Enterprise).

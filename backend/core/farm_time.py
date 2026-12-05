@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from core.models import SystemConfig
-from core.scheduler_settings import check_timezone, get_blackout_timezone
+from core.scheduler_settings import BLACKOUT_KEY, check_timezone
 
 log = logging.getLogger("odin.api")
 
@@ -53,7 +53,10 @@ def set_farm_timezone(db: Session, name: str | None) -> str | None:
 
 def farm_zone_source(db: Session) -> tuple[str, str]:
     """(IANA name, rule that gave it): "setting", "quiet_hours", "server" or "utc"."""
-    return resolve_farm_zone(get_farm_timezone(db), get_blackout_timezone(db))
+    saved = dict(db.query(SystemConfig.key, SystemConfig.value).filter(
+        SystemConfig.key.in_((FARM_TIMEZONE_KEY, BLACKOUT_KEY))).all())
+    quiet = saved.get(BLACKOUT_KEY)
+    return resolve_farm_zone(saved.get(FARM_TIMEZONE_KEY), quiet.get("timezone") if isinstance(quiet, dict) else None)
 
 
 def resolve_farm_zone(setting, quiet_hours) -> tuple[str, str]:

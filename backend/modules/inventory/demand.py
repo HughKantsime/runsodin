@@ -1,26 +1,78 @@
 """Read the visible print queue and outstanding scheduled order requirements against stock."""
-from collections import defaultdict
-from datetime import datetime, timezone
+from collections import Counter, defaultdict
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from functools import lru_cache
 from itertools import chain
+from math import ceil, isfinite
 
-from sqlalchemy import bindparam, text
+from sqlalchemy import DateTime, Numeric, bindparam, case, cast, func, literal_column, text
 
 from core.base import DEFAULT_JOB_PRIORITY
 from core.controlled_parts import any_controlled_data, job_visibility
+from core.db_compat import as_utc_datetime, sqlite_utc_timestamp
 from core.display_names import display_names, job_name
 from core.dispatch_payload_selection import SELECTED_PRINT_FILE_JOIN_SQL
+from core.farm_time import farm_today
 from core.filament_estimates import as_json, model_grams, positive, source_grams
 from core.filament_sources import indexed_materials
 from core.print_payload import canonical_loaded_material
 from core.rbac import check_org_access, should_filter_org
-from modules.inventory.stock import source_stock_key, stock_rollup
+from modules.inventory.models import FilamentLibrary, Spool, SpoolUsage
+from modules.inventory.stock import source_stock_key, spool_stock_key, stock_rollup, visible_stock
 from modules.jobs.services import education_order
 from modules.models_library.services import cached_plate_facts
 from modules.orders.services import IN_HAND, open_components
 
 NO_ESTIMATE = 'No filament estimate for this file'
+RATE_WINDOW_DAYS = 30
+_STOCK_FIELDS = (FilamentLibrary.material, Spool.color_name, Spool.color_hex, FilamentLibrary.color_hex)
+
+
+def _stock_groups(db, actor, org, *fields):
+    query = db.query(*_STOCK_FIELDS, *fields).select_from(Spool).outerjoin(Spool.filament)
+    return visible_stock(query, actor, org).group_by(*_STOCK_FIELDS)
+
+
+def usage_rates(db, actor, org, aliases, now, days=RATE_WINDOW_DAYS):
+    """Usage belongs to a known spool. Only queue/order sources need color alias matching."""
+    used_at = SpoolUsage.used_at
+    if db.get_bind().dialect.name == 'sqlite':
+        used_at = literal_column(sqlite_utc_timestamp('spool_usage.used_at'), type_=DateTime())
+    end = as_utc_datetime(now).replace(tzinfo=None)
+    recent = case((used_at >= end - timedelta(days=days), cast(SpoolUsage.weight_used_g, Numeric())), else_=0)
+    groups = _stock_groups(db, actor, org, func.sum(recent), func.min(used_at)).join(
+        SpoolUsage, SpoolUsage.spool_id == Spool.id).filter(SpoolUsage.weight_used_g > 0, used_at <= end)
+    totals = defaultdict(Decimal)
+    oldest = None
+    for material, name, rgb, library_rgb, grams, first in groups:
+        totals[spool_stock_key(material, name, rgb, library_rgb)] += grams
+        first = as_utc_datetime(first)
+        oldest = first if oldest is None else min(oldest, first)
+    return totals, oldest
+
+
+def _roll_weights(db, actor, org):
+    groups = _stock_groups(db, actor, org, Spool.initial_weight_g, func.count()).filter(
+        Spool.initial_weight_g > 0).group_by(Spool.initial_weight_g)
+    counts = defaultdict(Counter)
+    for material, name, rgb, library_rgb, weight, count in groups:
+        if isfinite(weight):
+            counts[spool_stock_key(material, name, rgb, library_rgb)][weight] += count
+    return {key: Decimal(str(max(sizes, key=lambda size: (sizes[size], size)))) for key, sizes in counts.items()}
+
+
+def _forecast(row, used, days, roll, today):
+    after = row['after_g']
+    daily = used / days if days >= 7 else None
+    days_left = ceil(max(0, after) * days / used) if daily else None
+    run_out = None
+    if days_left is not None and days_left <= (date.max - today).days:
+        run_out = today + timedelta(days=days_left)
+    row.update(used_30d_g=used, rate_days=days, daily_use_g=daily,
+               rate_basis=f'last_{days}_days' if daily is not None else 'not_enough_history',
+               days_left=days_left, run_out_on=run_out, roll_g=roll,
+               buy_rolls=ceil(max(0, row['threshold_g'] - after) / roll))
 
 
 def job_demand(db, actor, org, scoped):
@@ -148,12 +200,21 @@ def demand_plan(db, actor, org, includes_orders):
             else:
                 row['owed_g'] += amount
                 row['owed_plates'] += count
-    for row in rows.values():
+    now = datetime.now(timezone.utc)
+    usage, oldest = usage_rates(db, actor, org, aliases, now)
+    days = min(RATE_WINDOW_DAYS, (now - oldest).days) if oldest else 0
+    today = farm_today(db, now) if days >= 7 else None
+    rolls = _roll_weights(db, actor, org)
+    for key, row in rows.items():
         demand = row['queued_g'] + row['owed_g']
         after = row['stock_g'] - demand
         row.update(demand_g=demand, after_g=after, short=after < 0, shortfall_g=max(0, -after),
                    below_threshold_after=after < row['threshold_g'])
+        _forecast(row, usage[key], days, rolls.get(key, Decimal(1000)), today)
     ordered = sorted(rows.values(), key=lambda r: (not r['short'], -r['shortfall_g'],
                                                    not r['below_threshold_after'], r['material'], r['color']))
-    return dict(generated_at=datetime.now(timezone.utc), includes_orders=includes_orders, rows=ordered,
-                unknown=unknown, notes=['Prints already in progress count in full.'])
+    notes = ['Prints already in progress count in full.']
+    if any(row['daily_use_g'] is not None for row in ordered):
+        notes.append(f'Run-out dates use the filament recorded as used in the last {days} days.')
+    return dict(generated_at=now, includes_orders=includes_orders, rows=ordered,
+                unknown=unknown, notes=notes, rate_window_days=days)

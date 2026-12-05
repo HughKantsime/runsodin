@@ -133,6 +133,16 @@ def stock_identity(material, color):
             str(color or 'UNKNOWN').strip().lstrip('#').upper())
 
 
+def spool_stock_key(material, name, rgb, library_rgb):
+    return stock_identity(material, name or rgb or library_rgb or 'unknown color')
+
+
+def visible_stock(query, actor, org):
+    if should_filter_org(actor, org):
+        return query.filter((Spool.org_id == org) | Spool.org_id.is_(None))
+    return query
+
+
 def policy_prefix(org):
     return f'inventory.reorder.{org if org is not None else "global"}.'
 
@@ -148,8 +158,7 @@ def break_seal(db, spool_id):
 
 def stock_rollup(db, current_user, org, *, aliases=None):
     query = db.query(Spool).options(joinedload(Spool.filament)).filter(Spool.status == SpoolStatus.ACTIVE)
-    if should_filter_org(current_user, org):
-        query = query.filter((Spool.org_id == org) | Spool.org_id.is_(None))
+    query = visible_stock(query, current_user, org)
     policies = {stock_identity(r.value['material'], r.value['color']): r.value['threshold_g']
                 for r in db.query(SystemConfig).filter(SystemConfig.key.startswith(policy_prefix(org))).all()}
     seals = {r.key for r in db.query(SystemConfig).filter(SystemConfig.key.startswith('inventory.sealed.')).all() if r.value is True}
@@ -160,7 +169,8 @@ def stock_rollup(db, current_user, org, *, aliases=None):
         group(key)  # Keep configured groups visible even at zero stock.
     for spool in query.order_by(Spool.id):
         filament = spool.filament
-        key = stock_identity(filament.material if filament else None, spool.color_name or spool.color_hex or (filament.color_hex if filament else None) or 'unknown color')
+        key = spool_stock_key(filament.material if filament else None, spool.color_name, spool.color_hex,
+                             filament.color_hex if filament else None)
         if aliases is not None:
             rgb = spool_color_hex(spool.color_hex, spool.color_name, filament.color_hex if filament else None)
             aliases.setdefault(key, set()).add(hex_color(rgb))
