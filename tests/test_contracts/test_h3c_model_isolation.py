@@ -261,7 +261,9 @@ def test_final_start_uses_existing_checks_and_reports_confirmed_refusal(protocol
     elif change == 'fixed':
         # At 656f70be: maintenance prepare, maintenance final, check_command's
         # maintenance and Experimental checks. No separate rack-only lookup.
-        assert ok and len(selects) == 4
+        # F39 slice A adds one read: the start-gap setting, when a manual start stamps the start clock.
+        gap_reads = [s for s in selects if 'system_config."key"' in s]
+        assert ok and len(gap_reads) == 1 and len(selects) - len(gap_reads) == 4
         wire.publish.assert_called_once()
     else:
         assert not ok and reason.startswith('printer_model_changed:')
