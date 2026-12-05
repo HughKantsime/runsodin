@@ -8,6 +8,8 @@ printer-owned system_config value for a print started at the printer.
 import json
 import uuid
 from datetime import datetime, timezone
+from itertools import groupby
+from operator import attrgetter
 from typing import Optional
 
 from sqlalchemy import bindparam, text
@@ -38,17 +40,26 @@ def select_plate_clear(db, printer_ids):
     Select before applying reader visibility: hiding the first waiting job must
     never make the control advertise a different job or promise nothing starts.
     """
-    from core.base import DEFAULT_JOB_PRIORITY
+    from modules.jobs.services import QUEUE_ORDER_SQL, get_job_order, ordered_jobs, row_duration
 
     ids = list(printer_ids)
     if not ids:
         return {}, {}, set()
     waiting = {}
-    for row in db.execute(text(
-            "SELECT id,printer_id FROM jobs WHERE printer_id IN :ids AND CAST(status AS TEXT)='waiting_plate_clear' "
-            "ORDER BY COALESCE(priority, :default_priority) ASC, (queue_position IS NULL) ASC, queue_position ASC, created_at ASC, id ASC")
-            .bindparams(bindparam("ids", expanding=True)), {"ids": ids, "default_priority": DEFAULT_JOB_PRIORITY}):
-        waiting.setdefault(row.printer_id, row.id)
+    rows = db.execute(text(
+            "SELECT j.id,j.printer_id,j.priority,j.queue_position,j.created_at,j.not_before,j.quantity,"
+            "j.duration_hours,m.build_time_hours,s.id AS education_submission_id "
+            "FROM jobs j LEFT JOIN models m ON m.id=j.model_id "
+            "LEFT JOIN education_submissions s ON s.job_id=j.id "
+            "WHERE j.printer_id IN :ids AND CAST(j.status AS TEXT)='waiting_plate_clear' "
+            "ORDER BY j.printer_id, " + QUEUE_ORDER_SQL)
+            .bindparams(bindparam("ids", expanding=True)), {"ids": ids}).all()
+    mode = get_job_order(db) if len(rows) > 1 else "queue"
+    for printer_id, group in groupby(rows, key=attrgetter("printer_id")):
+        candidates = list(group)
+        # Plate-clear historically used raw queue order even for Education jobs.
+        education_ids = {r.id for r in candidates if r.education_submission_id is not None} if mode == "shortest_first" else ()
+        waiting[printer_id] = ordered_jobs(db, candidates, education_ids, duration=row_duration, mode=mode)[0].id
     busy = set(db.execute(text(
         "SELECT printer_id FROM jobs WHERE printer_id IN :ids AND status IN ('printing','paused') "
         "UNION SELECT printer_id FROM print_jobs WHERE printer_id IN :ids AND status='running'")

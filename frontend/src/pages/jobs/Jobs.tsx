@@ -9,7 +9,7 @@ import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient, useInfiniteQuery } from '@tanstack/react-query'
 import { Plus, Filter, ShoppingCart, Layers, Zap, RefreshCw, Clock, Briefcase } from 'lucide-react'
-import { jobs, models, printers as printersApi, scheduler, getApprovalSetting, presets, bulkOps, pricingConfig } from '../../api'
+import { jobs, models, printers as printersApi, scheduler, getApprovalSetting, presets, bulkOps, pricingConfig, config } from '../../api'
 import LabelDesigner from '../inventory/LabelDesigner'
 import { useLicense } from '../../LicenseContext'
 import { canDo, getCurrentUser } from '../../permissions'
@@ -202,6 +202,8 @@ function JobQueue() {
   // The server does the filtering and the searching: the browser never sees a silently cut-off list.
   const requestedStatuses = statusesFor(statusFilter)
   const serverOrder = orderFor(statusFilter)
+  const canReorder = canDo('jobs.edit') && sortField === 'queue' && serverOrder === 'queue'
+  const { data: farmConfig } = useQuery({ queryKey: ['config'], queryFn: () => config.get(), enabled: canReorder })
   // The queue loads whole (the server's largest page); history pages 50 at a time.
   const pageSize = serverOrder === 'queue' ? 500 : 50
   const printerParam = /^\d+$/.test(printerFilter) ? Number(printerFilter) : null
@@ -524,6 +526,11 @@ function JobQueue() {
         </div>
       )}
 
+      {canReorder && farmConfig?.scheduler_job_order === 'shortest_first' && (
+        <p className="mb-2 text-sm text-[var(--brand-text-secondary)]">
+          Job order is Shortest job first: dragging only orders jobs of equal length
+        </p>
+      )}
       <PricingConfigured.Provider value={(pricingSettings as { configured?: boolean } | undefined)?.configured === true}>
       {compact ? (
         <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] overflow-hidden">
@@ -542,7 +549,7 @@ function JobQueue() {
             printers={printersData || []}
             extraJob={deepExtra}
             highlightId={deepLinkId}
-            onMove={canDo('jobs.edit') && sortField === 'queue' && serverOrder === 'queue' ? moveJob : undefined}
+            onMove={canReorder ? moveJob : undefined}
           />
         </div>
       ) : (
@@ -573,7 +580,7 @@ function JobQueue() {
                 filteredJobs.map(job => (
                   <JobRow key={job.id} job={job} pinnedPrinterName={job.pinned_printer_id != null ? (printersData || []).find(p => p.id === job.pinned_printer_id)?.name : undefined} correctionPrincipal={recentPrincipal} onAction={handleAction} isSelected={selectedJobs.has(job.id)} highlight={job.id === deepLinkId} onToggleSelect={toggleJobSelect} dispatchFenced={dispatchFencedIds?.has(job.id)} isDispatching={dispatchingId === job.id}
                     // Drag only in queue order: positions written from another sort would be meaningless.
-                    dragProps={canDo('jobs.edit') && sortField === 'queue' && serverOrder === 'queue' && (job.status === 'pending' || job.status === 'scheduled') ? {
+                    dragProps={canReorder && (job.status === 'pending' || job.status === 'scheduled') ? {
                       draggable: true,
                       onDragStart: (e) => handleDragStart(e, job.id),
                       onDragEnd: handleDragEnd,

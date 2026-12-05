@@ -67,7 +67,7 @@
     "frontend/src/pages/education/EducationWorkbench.tsx": "c4aaa1605fb96000b973bed54f2773339825823660418fd6417622ea2e4b0436",
     "frontend/src/pages/inventory/Consumables.tsx": "6e3e28a5c8836f8d683972ec785a7cf96960521d373ad8828ca762d79c59a6d0",
     "frontend/src/pages/inventory/Spools.tsx": "d34231ed2f1febc6af9dba9d23483055e3f07a9477f6a48a597fa6be98a71132",
-    "frontend/src/pages/jobs/Jobs.tsx": "f80450407919e723df00a63c3a5cbce1d65be50ecc8733819d6fc1bfcab656cd",
+    "frontend/src/pages/jobs/Jobs.tsx": "0b355ddc2069acc00890c315e82511070ddac3c435cf251a5b0580ab38bbfb1b",
     "frontend/src/pages/jobs/Timeline.tsx": "8571c32dfaa7a003ac447ba6e9877a9a3693a090cd156705da094b4c31cccf76",
     "frontend/src/pages/models/Models.tsx": "d4a6462bc045ff52fd0be904ec9480a14a4deca4035361844ec43fe423cc0982",
     "frontend/src/pages/models/ProfileHistory.tsx": "eff558628e11b85f42f2fa7e4ab73a42c4f22cbf455e793f9f990265adfaf90b",

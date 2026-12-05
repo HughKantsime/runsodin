@@ -11,8 +11,9 @@ import toast from 'react-hot-toast'
 import { refreshPermissions } from '../../permissions'
 import wire from '../../test-fixtures/certD-jobsC-wire.json'
 
-const api = vi.hoisted(() => ({ list: vi.fn(), reorder: vi.fn(), update: vi.fn(), repeat: vi.fn(), cancel: vi.fn(), fail: vi.fn(), failure: vi.fn(), recent: vi.fn() }))
+const api = vi.hoisted(() => ({ list: vi.fn(), reorder: vi.fn(), config: vi.fn(), update: vi.fn(), repeat: vi.fn(), cancel: vi.fn(), fail: vi.fn(), failure: vi.fn(), recent: vi.fn() }))
 vi.mock('../../api', () => ({
+  config: { get: api.config },
   jobs: { list: api.list, recentTerminal: api.recent, reorder: api.reorder, update: api.update, repeat: api.repeat, cancel: api.cancel, fail: api.fail, create: vi.fn(), start: vi.fn(), complete: vi.fn(), delete: vi.fn(), dispatch: vi.fn(), get: vi.fn() },
   models: { list: vi.fn().mockResolvedValue([]) }, modelRevisions: { list: vi.fn().mockResolvedValue([]) },
   printers: { list: vi.fn(async () => wire.printers) },
@@ -44,6 +45,7 @@ function field(label: string) { const l = within(screen.getByRole('dialog')).get
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-10-12T12:00:00Z'))
+  api.config.mockResolvedValue({ scheduler_job_order: 'queue' })
   current = wire.jobs_before
   api.list.mockImplementation(async () => current)
   api.recent.mockResolvedValue(wire.recent_terminal)
@@ -277,4 +279,13 @@ it('accepts the tray-identity printer wire without inventing material or blockin
   fireEvent.click(within(row('CertC adhoc pending B')).getByRole('button', { name: 'Edit job' }))
   expect(screen.getByRole('dialog')).toHaveTextContent('Edit Job')
   expect(field('Item Name *')).toHaveValue('CertC adhoc pending B')
+})
+
+it.each(['queue', 'shortest_first'])('explains the effect of dragging in %s mode', async mode => {
+  api.config.mockResolvedValue({ scheduler_job_order: mode })
+  await mount()
+  await waitFor(() => expect(api.config).toHaveBeenCalled())
+  const note = 'Job order is Shortest job first: dragging only orders jobs of equal length'
+  if (mode === 'shortest_first') expect(await screen.findByText(note)).toBeVisible()
+  else expect(screen.queryByText(note)).toBeNull()
 })

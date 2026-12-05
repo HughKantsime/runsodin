@@ -145,15 +145,12 @@ class SchedulerPlanning:
         usage_map = self._booked_capacity(db, printer_states, planning_now, start_date, total_slots, result.errors)
 
         # Get pending jobs to schedule
+        from modules.jobs.scheduler_job_order import ORM_QUEUE_ORDER, ordered_jobs
         pending = db.query(Job).filter(
             Job.status == JobStatus.PENDING,
             Job.hold.is_(False),
             Job.id.in_(candidates)
-        ).order_by(
-            # Same queue order as GET /jobs: priority, then drag position within
-            # the priority (unplaced last), then age.
-            Job.effective_priority, Job.queue_position.is_(None), Job.queue_position, Job.created_at, Job.id
-        ).populate_existing()
+        ).order_by(ORM_QUEUE_ORDER).populate_existing()
         postgres = db.get_bind().dialect.name == 'postgresql'
         if postgres:
             # Edits may commit during the unlocked fit search. Accept the fit
@@ -165,9 +162,8 @@ class SchedulerPlanning:
         else:
             pending_jobs = pending.all()
         
-        from modules.jobs.education_order import education_order
         education_ids = set(db.execute(text("SELECT job_id FROM education_submissions")).scalars())
-        pending_jobs = education_order(pending_jobs, education_ids)
+        pending_jobs = ordered_jobs(db, pending_jobs, education_ids)
 
         # Use the same selected payload as dispatch: an explicit job file, the
         # model's primary file, then its latest variant. A newer variant must not

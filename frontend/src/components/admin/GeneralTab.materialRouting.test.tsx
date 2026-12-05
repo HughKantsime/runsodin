@@ -78,3 +78,16 @@ it('explains why the start wait is inactive when automatic dispatch is off', asy
   expect(field).toBeDisabled()
   expect(field).toHaveAccessibleDescription(/Automatic dispatch is off/)
 })
+
+it('defaults to Queue order and saves Shortest job first with the scheduling settings', async () => {
+  api.config = { blackout_start: '22:30', blackout_end: '05:30' }
+  mount()
+  const field = await screen.findByRole('combobox', { name: 'Job order' })
+  await waitFor(() => expect(field).toBeEnabled())
+  expect(field).toHaveDisplayValue('Queue order')
+  expect(field).toHaveAccessibleDescription('Within the same priority, shorter prints go first. Jobs with no known print time go last. A job created more than two days ago goes ahead of shorter ones. Class (Education) jobs keep their own order.')
+  fireEvent.change(field, { target: { value: 'shortest_first' } })
+  expect(field).toHaveDisplayValue('Shortest job first')
+  fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
+  await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ scheduler_job_order: 'shortest_first' })))
+})

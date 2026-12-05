@@ -238,6 +238,7 @@ export default function GeneralTab() {
   const lic = useLicense()
   const [settings, setSettings] = useState({
     spoolman_url: '',
+    jobOrder: 'queue' as 'queue' | 'shortest_first',
     gapSeconds: '0',
     blackout_start: '22:30',
     blackout_end: '05:30',
@@ -256,6 +257,7 @@ export default function GeneralTab() {
       const end = configData.blackout_end || '05:30'
       setSettings({
         spoolman_url: configData.spoolman_url || '',
+        jobOrder: configData.scheduler_job_order ?? 'queue',
         gapSeconds: String(configData.auto_start_gap_seconds ?? 0),
         blackout_start: start,
         blackout_end: end,
@@ -308,9 +310,10 @@ export default function GeneralTab() {
   const validGap = settings.gapSeconds !== '' && Number.isInteger(gap) && gap >= 0 && gap <= 1800
   const handleSave = () => {
     if (!validGap) return
-    const { spoolman_url, blackout_timezone, gapSeconds, ...times } = settings
+    const { spoolman_url, blackout_timezone, gapSeconds, jobOrder, ...times } = settings
     const scheduling = blackout_timezone ? { ...times, blackout_timezone } : times
     saveSettings.mutate({ ...scheduling, ...(spoolmanFromEnv ? {} : { spoolman_url }),
+      ...(jobOrder !== (configData?.scheduler_job_order ?? 'queue') ? { scheduler_job_order: jobOrder } : {}),
       ...(gap !== (configData?.auto_start_gap_seconds ?? 0) ? { auto_start_gap_seconds: gap } : {}) })
   }
 
@@ -452,6 +455,19 @@ export default function GeneralTab() {
         <p className="text-sm text-[var(--brand-text-secondary)] mb-4">
           Configure when the scheduler should avoid scheduling prints (e.g., overnight quiet hours).
         </p>
+        <div className="mb-4 max-w-md">
+          <label htmlFor="scheduler-job-order" className="block text-sm font-medium mb-1">Job order</label>
+          <select id="scheduler-job-order" value={settings.jobOrder} disabled={!isSuperadmin || !configData}
+            aria-describedby="scheduler-job-order-help"
+            className="w-full bg-[var(--brand-input-bg)] text-[var(--brand-text-primary)] border border-[var(--brand-card-border)] rounded-md p-2"
+            onChange={e => setSettings(s => ({ ...s, jobOrder: e.target.value === 'shortest_first' ? 'shortest_first' : 'queue' }))}>
+            <option value="queue">Queue order</option>
+            <option value="shortest_first">Shortest job first</option>
+          </select>
+          <p id="scheduler-job-order-help" className="mt-1 text-xs text-[var(--brand-text-secondary)]">
+            Within the same priority, shorter prints go first. Jobs with no known print time go last. A job created more than two days ago goes ahead of shorter ones. Class (Education) jobs keep their own order.
+          </p>
+        </div>
         <div className="grid grid-cols-2 gap-3 md:gap-4 max-w-md">
           <Input
             label={`Quiet hours start (${settings.blackout_timezone || 'UTC'})`}
