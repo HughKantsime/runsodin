@@ -8,7 +8,7 @@ const hook = app.triggers.farm_event.operation;
 const root = 'https://farm.example/site/api';
 const bundle = {
   authData: { baseUrl: 'https://farm.example/site/', apiToken: 'tok-fix' },
-  inputData: { event: 'new/event' },
+  inputData: { event: 'new_event' },
   targetUrl: 'https://zap.example/hook',
   subscribeData: { id: 23, secret: 'fixture-key' },
 };
@@ -54,9 +54,9 @@ test('only requests inside the connected API root receive the key', () => {
 });
 
 test('the hidden event list supplies the dynamic picker from the connected farm', async () => {
-  const { z, calls } = transport(200, [{ event: 'new/event', label: 'New event', sample: { id: 'example' } }]);
+  const { z, calls } = transport(200, [{ event: 'new_event', label: 'New event', sample: { id: 'example' } }]);
   assert.ok(app.triggers.event_list.display.hidden);
-  assert.deepEqual(await app.triggers.event_list.operation.perform(z, bundle), [{ id: 'new/event', name: 'New event' }]);
+  assert.deepEqual(await app.triggers.event_list.operation.perform(z, bundle), [{ id: 'new_event', name: 'New event' }]);
   assert.equal(calls[0].url, root + '/automation/events');
   assert.equal(hook.type, 'hook');
   assert.deepEqual(hook.inputFields.map(f => [f.key, f.required, f.dynamic]),
@@ -70,7 +70,7 @@ test('subscription registers one event and retains the hook ID and signing secre
   assert.equal(calls[0].url, root + '/automation/hooks');
   assert.equal(calls[0].method, 'POST');
   assert.equal(calls[0].headers['Content-Type'], 'application/json');
-  assert.deepEqual(JSON.parse(calls[0].body), { target_url: bundle.targetUrl, events: ['new/event'], name: 'Zapier' });
+  assert.deepEqual(JSON.parse(calls[0].body), { target_url: bundle.targetUrl, events: ['new_event'], name: 'Zapier' });
 });
 
 test('unsubscribe deletes its own hook and accepts an already removed hook', async () => {
@@ -113,12 +113,39 @@ test('invalid signatures or absent subscription or raw data produce no items', (
 test('every sample keeps its ID and has the same flattened fields as a delivery', async () => {
   const { z, calls } = transport(200, [JSON.parse(content), { id: 'second' }]);
   const items = await hook.performList(z, bundle);
-  assert.equal(calls[0].url, root + '/automation/samples/new%2Fevent');
+  assert.equal(calls[0].url, root + '/automation/samples/new_event');
   assert.deepEqual(items.map(i => [i.id, i.printer_id]), [['event-id', 7], ['second', null]]);
   for (const field of ['printer_id', 'printer_name', 'job_id', 'job_name', 'job_status']) {
     assert.ok(hook.outputFields.some(f => f.key === field));
     assert.ok(field in hook.sample);
   }
+});
+
+test('an event that is not a plain code is refused before any request', async () => {
+  const { z, calls } = transport(200, []);
+  for (const event of ['../hooks', '..%2Fhooks', 'a/b', '', undefined]) {
+    const odd = { ...bundle, inputData: { event } };
+    await assert.rejects(hook.performList(z, odd), /Select an event/);
+    await assert.rejects(hook.performSubscribe(z, odd), /Select an event/);
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('a signed delivery that is not a JSON object produces no items, and one sample object is accepted', async () => {
+  for (const body of ['{', 'null', '[1]', '7']) {
+    const t = String(Math.floor(Date.now() / 1000));
+    const v1 = createHmac('sha256', bundle.subscribeData.secret).update(t + '.' + body).digest('hex');
+    const odd = { ...bundle, rawRequest: { content: body, headers: { 'X-ODIN-Signature': 't=' + t + ',v1=' + v1 } } };
+    assert.deepEqual(hook.perform({}, odd), []);
+  }
+  const { z } = transport(200, { id: 'only' });
+  assert.deepEqual((await hook.performList(z, bundle)).map(i => i.id), ['only']);
+});
+
+test('a validation refusal shows each of its sentences', () => {
+  const refused = { status: 422, json: { detail: [{ msg: 'Value error, Select one or more events from the list.' }, { msg: 'Second.' }] } };
+  assert.throws(() => app.afterResponse[0](refused, {}, bundle),
+    { message: 'Value error, Select one or more events from the list. Second.' });
 });
 
 test('failed requests surface safe ODIN detail, including on lookup and redirect errors', async () => {

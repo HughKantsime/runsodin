@@ -32,6 +32,13 @@ function request(z, bundle, path, method = 'GET', body) {
   });
 }
 
+// Event codes are plain words. Anything else is refused before it can shape a request path.
+function eventCode(bundle) {
+  const event = bundle.inputData.event;
+  if (typeof event !== 'string' || !/^[A-Za-z0-9_-]+$/.test(event)) throw new Error('Select an event from the list.');
+  return event;
+}
+
 async function testConnection(z, bundle) {
   const response = await request(z, bundle, '/auth/me');
   return response.json;
@@ -44,7 +51,7 @@ async function listEvents(z, bundle) {
 
 async function subscribe(z, bundle) {
   const response = await request(z, bundle, '/automation/hooks', 'POST', {
-    target_url: bundle.targetUrl, events: [bundle.inputData.event], name: 'Zapier',
+    target_url: bundle.targetUrl, events: [eventCode(bundle)], name: 'Zapier',
   });
   const { id, secret } = response.json;
   return { id, secret };
@@ -64,12 +71,19 @@ function receiveEvent(z, bundle) {
   const signatures = Object.entries(raw?.headers || {}).filter(([name]) => /^(?:http-)?x-odin-signature$/i.test(name));
   if (signatures.length !== 1 || !verifySignature(bundle.subscribeData?.secret, signatures[0][1],
     raw.content, Math.floor(Date.now() / 1000))) return [];
-  return [toItem(JSON.parse(Buffer.from(raw.content).toString('utf8')))];
+  let payload;
+  try {
+    payload = JSON.parse(Buffer.from(raw.content).toString('utf8'));
+  } catch {
+    return [];
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
+  return [toItem(payload)];
 }
 
 async function listSamples(z, bundle) {
-  const response = await request(z, bundle, '/automation/samples/' + encodeURIComponent(bundle.inputData.event));
-  return response.json.map(toItem);
+  const response = await request(z, bundle, '/automation/samples/' + eventCode(bundle));
+  return [].concat(response.json).map(toItem);
 }
 
 const eventList = {

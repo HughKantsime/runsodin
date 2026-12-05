@@ -38,8 +38,11 @@ function toItem(payload) {
 }
 
 function errorSentence(status, body, token) {
+  // A validation refusal carries a list of problems, each with its own sentence.
+  const listed = Array.isArray(body?.detail)
+    ? body.detail.map(item => item?.msg).filter(msg => typeof msg === 'string' && msg.trim()).join(' ') : '';
   const detail = typeof body?.detail === 'string' && body.detail.trim()
-    ? body.detail : `ODIN returned HTTP ${status}.`;
+    ? body.detail : listed || `ODIN returned HTTP ${status}.`;
   const sentence = token ? detail.replaceAll(token, '…') : detail;
   return sentence.replace(/\bodin_[A-Za-z0-9_-]+/gi, '…');
 }
