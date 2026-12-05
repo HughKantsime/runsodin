@@ -70,7 +70,7 @@ export interface Job {
   /** Why a queued job is not printing; computed by the server on GET /jobs and GET /jobs/{id}. */
   waiting_reason?: {
     code: 'awaiting_approval' | 'on_hold' | 'needs_filament_mapping' | 'printer_offline' | 'printer_busy'
-      | 'quiet_hours' | 'scheduled_later' | 'no_printer_can_run_it' | 'dispatch_refused' | (string & {});
+      | 'quiet_hours' | 'staggered_start' | 'scheduled_later' | 'no_printer_can_run_it' | 'dispatch_refused' | (string & {});
     detail?: string | null;
     until?: string | null;
     /** Present only when the caller may open the printer. */

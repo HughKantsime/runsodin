@@ -20,12 +20,28 @@ WebSocket events pushed for UI progress feedback:
 import os
 import hmac
 import json
+from contextvars import ContextVar
 import logging
 import time
 
 from modules.printers.telemetry.bambu.project_reply import ProjectRejected
 
 log = logging.getLogger("odin.dispatch")
+
+
+_automatic = ContextVar("automatic_dispatch", default=False)
+
+
+class StaggeredStart(str):
+    """The idle transition has been saved for replay."""
+
+
+def _stamp_manual_start():
+    from modules.printers.maintenance_gate import has_command_context
+    if not _automatic.get() and has_command_context():
+        from core.auto_start_gap import record_start
+        from core.db import engine
+        record_start(engine, automatic=False)
 
 
 class DispatchOutcomeUncertain(RuntimeError):
@@ -38,6 +54,7 @@ def _submit_print_command(operation, *args, _expected_h3c=None, **kwargs):
         check_command()
     else:
         check_command(expected_h3c=_expected_h3c)
+    _stamp_manual_start()
     return _confirmed_print_command(operation, *args, **kwargs)
 
 
@@ -235,6 +252,8 @@ def _dispatch_bambu_v2(job_id: int, stored_path: str, remote_filename: str, cred
         # run_command sends nothing unless this returns True, so a recorded False
         # (not an exception) is a confirmed no-start rather than an unknown outcome.
         gate["result"] = before_start is None or before_start() is True
+        if connected_policy and gate["result"]:
+            _stamp_manual_start()
         return gate["result"]
 
     final_check = {"before_command": before_command} if before_start is not None or connected_policy else {}
@@ -754,7 +773,7 @@ def attempt_dispatch(printer_id: int):
     """Try to dispatch the next scheduled job to this printer.
 
     Called automatically when the printer transitions to idle after a print.
-    No-ops unless AUTO_DISPATCH=true. Returns False while waiting for quiet hours or a scheduled start.
+    No-ops unless AUTO_DISPATCH=true. Returns False while the idle transition is deferred for replay.
     """
     from core.scheduler_settings import auto_dispatch_enabled
     if not auto_dispatch_enabled():
@@ -781,7 +800,17 @@ def attempt_dispatch(printer_id: int):
         return False
 
     log.info(f"[dispatch] Auto-dispatch: printer {printer_id} → job {job['id']} ('{job['item_name']}')")
+    token = _automatic.set(True)
+    try:
+        return _dispatch_automatic_candidate(printer_id, job)
+    finally:
+        _automatic.reset(token)
+
+
+def _dispatch_automatic_candidate(printer_id, job):
     success, msg = dispatch_job(printer_id, job["id"])
+    if isinstance(msg, StaggeredStart):
+        return False
     if success:
         log.info(f"[dispatch] Auto-dispatch succeeded: {msg}")
     else:
@@ -792,7 +821,9 @@ def attempt_dispatch(printer_id: int):
             # an uncertain send/claim therefore continues to block all sends.
             fallback = _get_next_scheduled_job(printer_id, generic_only=True)
             if fallback:
-                dispatch_job(printer_id, fallback['id'])
+                _, msg = dispatch_job(printer_id, fallback['id'])
+                if isinstance(msg, StaggeredStart):
+                    return False
 
 from modules.printers.dispatch_loading import (_get_printer_info, _get_next_scheduled_job, _is_quiet_hours_now, _load_job)
 

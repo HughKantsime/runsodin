@@ -2,6 +2,10 @@
 
 Updated - see CHANGELOG for current version.
 
+## Scheduling follow-up
+
+- Allow separate waits between automatic starts for printers on different circuits or in selected tag groups. Circuit grouping needs a way to record which printers share a circuit.
+
 ## Prepared: Home Assistant print floor
 
 - Day totals compare parsed timestamps across monitor formats, with regression coverage at local midnight and for UTC offsets.

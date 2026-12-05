@@ -33,6 +33,7 @@ const CASES: [string, any, any, string][] = [
   ['printer_offline', {}, { printer_id: 9 }, 'Printer is offline'],
   ['printer_busy', {}, { printer_id: 9 }, 'Printer is busy'],
   ['printer_busy', {}, { printer_id: 9, until: at(14, 30) }, 'Printer is busy until 14:30'],
+  ['staggered_start', {}, { until: '2026-12-01T12:02:00Z', detail: 'Waiting for a staggered start (about 07:02)' }, 'Waiting for a staggered start (about 07:02)'],
   ['quiet_hours', {}, { until: at(5, 30) }, 'Quiet hours until 05:30'],
   ['no_printer_can_run_it', { status: 'pending', printer_id: null, printer: null }, {}, 'No printer can run this job'],
   ['no_printer_can_run_it', { status: 'pending', printer_id: null, printer: null }, { detail: 'no printer has PETG loaded' }, 'No printer has PETG loaded'],

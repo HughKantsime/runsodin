@@ -55,3 +55,26 @@ it('omits the retired H3C position setting for administrators', async () => {
   await waitFor(() => expect(screen.getByLabelText('Filament routing')).toHaveValue('prefer'))
   expect(screen.queryByRole('checkbox', { name: /Allow H3C jobs/ })).not.toBeInTheDocument()
 })
+
+it('saves a whole-number wait between automatic starts and explains replay timing', async () => {
+  api.config = { auto_dispatch_enabled: true, auto_start_gap_seconds: 120 }
+  mount()
+  const field = await screen.findByRole('spinbutton', { name: /Wait between automatic starts/ })
+  await waitFor(() => expect(field).toHaveValue(120))
+  expect(field).toHaveAccessibleDescription(/so they do not all heat together.*by hand are never delayed.*once a minute/)
+  const save = screen.getByRole('button', { name: /Save Scheduling Settings/ })
+  fireEvent.change(field, { target: { value: '1.5' } })
+  expect(save).toBeDisabled()
+  fireEvent.change(field, { target: { value: '0' } })
+  fireEvent.click(save)
+  await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ auto_start_gap_seconds: 0 })))
+})
+
+it('explains why the start wait is inactive when automatic dispatch is off', async () => {
+  api.config = { auto_dispatch_enabled: false, auto_start_gap_seconds: 30 }
+  mount()
+  const field = await screen.findByRole('spinbutton', { name: /Wait between automatic starts/ })
+  await waitFor(() => expect(field).toHaveValue(30))
+  expect(field).toBeDisabled()
+  expect(field).toHaveAccessibleDescription(/Automatic dispatch is off/)
+})

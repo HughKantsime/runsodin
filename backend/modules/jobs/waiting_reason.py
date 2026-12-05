@@ -10,6 +10,7 @@ One reason per job, the first that applies:
     printer_busy            scheduled; the assigned printer is printing or paused (until: the print's estimated end)
     dispatch_refused        the last dispatch attempt was refused (detail: the refusal in plain words)
     quiet_hours             scheduled to start after the quiet hours that are in force now (until: their end)
+    staggered_start         automatic dispatch deferred this job (until: next start time in the farm zone)
     no_printer_can_run_it   pending; no active printer the job may use passes its pin, target, tags and material
                             (detail: the missing tag or material, from the scheduler's own material plan)
 
@@ -192,6 +193,22 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None):
         for job in quiet:
             if until is not None and job.scheduled_start is not None and _utc(job.scheduled_start) >= until:
                 job.waiting_reason = {"code": "quiet_hours", "until": until}
+
+    from core.scheduler_settings import auto_dispatch_enabled
+    if quiet and auto_dispatch_enabled():
+        from core.auto_start_gap import marker_key, retry_at, staggered_jobs
+        from core.farm_time import farm_zone
+        candidates = [job for job in quiet if job.waiting_reason is None and job.printer_id in assigned
+                      and visible(assigned[job.printer_id])]
+        due = retry_at(db) if candidates else None
+        if due:
+            markers = staggered_jobs(db, {job.printer_id for job in candidates})
+            if markers:
+                label = due.astimezone(farm_zone(db)).strftime("%H:%M")
+                for job in candidates:
+                    if markers.get(marker_key(job.printer_id)) == job.id:
+                        job.waiting_reason = {"code": "staggered_start", "until": due,
+                                              "detail": f"Waiting for a staggered start (about {label})"}
 
     if pending:
         from sqlalchemy.orm import object_session
