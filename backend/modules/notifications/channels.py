@@ -18,6 +18,7 @@ from email.mime.multipart import MIMEMultipart
 import core.crypto as crypto
 # Resolved at call time: never a stale get_db bound at import.
 from core.db_live import live_get_db as get_db
+from modules.notifications import alert_photos
 from modules.notifications.alert_channel_network import live_allow_private
 from modules.notifications.event_selection import selects_event
 from modules.notifications.send_claims import handoff_webhook
@@ -157,7 +158,8 @@ def _decrypt_webhook_url(url: str) -> str:
 
 
 def send_webhook(alert_type: str, title: str, message: str, severity: str = "info",
-                 printer_id: int = None, job_id: int = None, *, pending_claims=None, claim_engine=None):
+                 printer_id: int = None, job_id: int = None, *, pending_claims=None, claim_engine=None,
+                 detection_id: int = None):
     """Send alert to all matching enabled webhooks.
 
     Supports discord, slack, Gotify, ntfy, telegram, pushover, whatsapp, and generic.
@@ -176,25 +178,60 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
         log.error(f"Failed to read webhooks: {e}")
         return False
 
-    from core.controlled_events import external_copy
-    title, message = external_copy(title, message, printer_id=printer_id, job_id=job_id)
+    from core.controlled_events import external_copy_decision
+    title, message, original_allowed = external_copy_decision(title, message, printer_id=printer_id, job_id=job_id)
     severity_colors = {"critical": 0xef4444, "error": 0xe74c3c, "warning": 0xf59e0b, "info": 0x3b82f6}
     severity_emoji = {"critical": "\U0001f534", "error": "\U0001f534", "warning": "\U0001f7e1", "info": "\U0001f535"}
 
+    selected = [row for row in webhooks if selects_event(row[3], alert_type)]
+    photo_ids = set()
+    if original_allowed and printer_id and alert_type in alert_photos.EVENTS:
+        photo_ids = {wid for wid, _, kind, _ in selected
+                     if kind in alert_photos.PROVIDER_SENDERS
+                     and (pending_claims is None or f"webhook:{wid}" in pending_claims)}
+    if photo_ids:
+        from core.db_utils import engine
+        photo = alert_photos.AlertPhoto(claim_engine or engine, alert_type, printer_id, job_id, detection_id)
+
     sent = False
-    for webhook_id, raw_url, wtype, alert_types_json in webhooks:
-        if not selects_event(alert_types_json, alert_type):
-            continue
+    for webhook_id, raw_url, wtype, _ in selected:
 
         url = _decrypt_webhook_url(raw_url)
         emoji = severity_emoji.get(severity, "\U0001f535")
         color = severity_colors.get(severity, 0x3b82f6)
 
-        def _send(wtype=wtype, url=url, emoji=emoji, color=color, on_failure=None):
+        def _send(wtype=wtype, url=url, emoji=emoji, color=color, webhook_id=webhook_id, on_failure=None):
             response = None
+            image = None
+
+            def deliver(post, url, **request):
+                if not image:
+                    return post(url, **request)
+                upload = partial(post, status_deadline=min(10, request["timeout"]), retry_connect=False)
+                try:
+                    photo_response = alert_photos.PROVIDER_SENDERS[wtype](upload, url, request, title, image)
+                except Exception as exc:
+                    log.debug("Photo upload failed for %s (%s)", wtype, type(exc).__name__)
+                    photo_response = None
+                if webhook_accepted(photo_response):
+                    photo.record_acceptance(webhook_id)
+                    if wtype != "telegram" or len(request["json"]["text"]) <= alert_photos.CAPTION_LIMIT:
+                        return photo_response
+                else:
+                    if photo_response is not None:
+                        log.debug("Photo declined by %s; sending text", wtype)
+                    if wtype == "ntfy":
+                        request["allow_hook_private"] = live_allow_private(wtype)
+                return post(url, **request)
+
             try:
+                if webhook_id in photo_ids:
+                    try:
+                        image = photo.image()
+                    except Exception as exc:
+                        log.debug("Sending text after photo failure (%s)", type(exc).__name__)
                 if wtype == "discord":
-                    response = safe_post(url, json={
+                    response = deliver(safe_post, url, json={
                         "embeds": [{
                             "title": f"{emoji} {title}",
                             "description": message or "",
@@ -216,7 +253,7 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
 
                 elif wtype == "ntfy":
                     priority_map = {"critical": "urgent", "error": "high", "warning": "high", "info": "default"}
-                    response = safe_post(url, content=message or title, headers={
+                    response = deliver(safe_post, url, content=message or title, headers={
                         "Title": title,
                         "Priority": priority_map.get(severity, "default"),
                         "Tags": "printer",
@@ -233,7 +270,7 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
                         api_url = f"https://api.telegram.org/bot{url.strip()}/sendMessage"
                         chat_id = ""
                     if chat_id:
-                        response = trusted_post(api_url, json={
+                        response = deliver(trusted_post, api_url, json={
                             "chat_id": chat_id.strip(),
                             "text": f"{emoji} *{title}*\n{message or ''}",
                             "parse_mode": "Markdown"
@@ -244,7 +281,7 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
                     # HTTP_PROXY egress.
                     if "|" in url:
                         user_key, api_token = url.split("|", 1)
-                        response = trusted_post("https://api.pushover.net/1/messages.json", data={
+                        response = deliver(trusted_post, "https://api.pushover.net/1/messages.json", data={
                             "token": api_token.strip(),
                             "user": user_key.strip(),
                             "title": title,
@@ -293,8 +330,11 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
         def start(on_failure=None):
             threading.Thread(target=partial(_send, on_failure=on_failure), daemon=True).start()
 
-        if handoff_webhook(pending_claims, f"webhook:{webhook_id}", claim_engine, start):
-            sent = True
+        try:
+            if handoff_webhook(pending_claims, f"webhook:{webhook_id}", claim_engine, start):
+                sent = True
+        except Exception:
+            log.error("Could not start %s webhook delivery", wtype)
     return sent
 
 

@@ -408,6 +408,7 @@ WRITE_EXEMPTIONS: dict[tuple[str, str], str] = {
     # Platform administration (superadmin)
     **{(m, p): _SUPERADMIN for m, p in [
         ("GET", "/api/webhooks/network-setting"), ("PUT", "/api/webhooks/network-setting"),
+        ("GET", "/api/webhooks/photo-setting"), ("PUT", "/api/webhooks/photo-setting"),
         ("GET", "/api/automation/settings"), ("PUT", "/api/automation/settings"),
         ("POST", "/api/settings/siem/{destination_id}/acknowledge"),
         ("POST", "/api/export/audit-logs/jsonl/acknowledge"),

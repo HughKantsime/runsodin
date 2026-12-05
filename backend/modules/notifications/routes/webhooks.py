@@ -8,10 +8,10 @@ import logging
 import threading
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 from core.system_config_values import write_config_text
 from core.traceability import lock_policy_scope
-from modules.notifications import alert_channel_network as network
+from modules.notifications import alert_channel_network as network, alert_photos
 from modules.notifications.webhook_payloads import gotify_post, webhook_accepted
 
 from modules.notifications.event_selection import canonical_selection, selects_event, serialize_event_selection
@@ -135,6 +135,27 @@ def change_network_setting(body: AlertChannelNetworkSetting, user=Depends(requir
     if network.private_enabled(db) != body.allow_private:
         write_config_text(db, network.PRIVATE_SETTING, "true" if body.allow_private else "false")
         log_audit(db, "webhooks.private_network_changed", "settings", details=body.model_dump())
+    db.commit()
+    return body
+
+
+class AlertPhotoSetting(BaseModel):
+    enabled: StrictBool
+
+
+@router.get("/photo-setting")
+def photo_setting(user=Depends(require_superadmin()), db: Session = Depends(get_db)):
+    require_feature("webhooks")
+    return {"enabled": alert_photos.enabled(db)}
+
+
+@router.put("/photo-setting", dependencies=[Depends(require_scope("write"))])
+def change_photo_setting(body: AlertPhotoSetting, user=Depends(require_superadmin()), db: Session = Depends(get_db)):
+    require_feature("webhooks")
+    lock_policy_scope(db, None)
+    if alert_photos.enabled(db) != body.enabled:
+        write_config_text(db, alert_photos.SETTING, "true" if body.enabled else "false")
+        log_audit(db, "webhooks.photo_setting_changed", "settings", details=body.model_dump())
     db.commit()
     return body
 

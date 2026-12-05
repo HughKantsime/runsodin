@@ -330,36 +330,41 @@ def _pin_dns(hostname: str, port: int, ips: list[str]):
         _dns_pin_state.reset(token)
 
 
-async def _post_status(target, resolve, timeout, deadline, kwargs):
+async def _post_status(target, resolve, timeout, deadline, kwargs, method, retry_connect):
     """Cancel network I/O at the deadline and close the response at its headers."""
     import anyio
     import httpx
 
     try:
         with anyio.fail_after(deadline):
+            kwargs["follow_redirects"] = False
+            if resolve is None:
+                # Only trusted_post supplies an unpinned target, after its allowlist check.
+                async with httpx.AsyncClient(trust_env=True, timeout=timeout) as client:
+                    async with client.stream(method, target, **kwargs) as response:
+                        return response
             # A stalled OS resolver may finish later. Only this task can start the POST.
             ips, port, host, _ = await anyio.to_thread.run_sync(resolve, cancellable=True)
             async with httpx.AsyncClient(trust_env=False, timeout=timeout) as client:
-                kwargs["follow_redirects"] = False  # A redirect target is outside this pin.
                 headers = httpx.Headers(kwargs.pop("headers", {}))
                 headers["Host"] = target.netloc.decode("ascii")
                 for ip in ips:
                     # Connect to a validated literal while preserving HTTP Host and TLS identity.
                     try:
                         async with client.stream(
-                            "POST", target.copy_with(host=ip, port=port), headers=headers,
+                            method, target.copy_with(host=ip, port=port), headers=headers,
                             extensions={"sni_hostname": normalize_hostname(host)}, **kwargs
                         ) as response:
                             return response
                     except (httpx.ConnectError, httpx.ConnectTimeout):
-                        if ip == ips[-1]:
+                        if not retry_connect or ip == ips[-1]:
                             raise
     except TimeoutError as exc:
         raise httpx.TimeoutException("Webhook deadline exceeded") from exc
 
 
-def safe_post(url: str, *, allow_hook_private=False, status_deadline=None, **kwargs):
-    """SSRF-safe POST for USER-SUPPLIED webhook URLs (Discord, Slack,
+def safe_post(url: str, *, allow_hook_private=False, status_deadline=None, method="POST", retry_connect=True, **kwargs):
+    """SSRF-safe POST (or PUT for attachments) for USER-SUPPLIED webhook URLs (Discord, Slack,
     ntfy, generic, org webhooks).
 
     Resolves the URL's hostname, validates ALL returned addresses, then
@@ -372,6 +377,7 @@ def safe_post(url: str, *, allow_hook_private=False, status_deadline=None, **kwa
 
     With status_deadline, return a closed, unbuffered response as soon as its
     headers arrive. The deadline in seconds includes DNS and all network I/O.
+    Setting retry_connect=False limits this request to one validated address.
 
     When `ODIN_ITAR_MODE=1` the rule applied to that same single answer is the
     opposite one: every address must be on the local network (RFC 1918 or IPv6
@@ -389,6 +395,8 @@ def safe_post(url: str, *, allow_hook_private=False, status_deadline=None, **kwa
     import httpx as _httpx
     from core.itar import is_itar_mode
 
+    if method not in ("POST", "PUT"):
+        raise ValueError("Webhook method must be POST or PUT")
     # One lookup. _resolve_and_pin applies the ITAR rule or the SSRF rule to that one
     # answer; a separate ITAR lookup before it let a second, different answer be pinned.
     private_options = {"allow_hook_private": True} if allow_hook_private else {}
@@ -397,10 +405,12 @@ def safe_post(url: str, *, allow_hook_private=False, status_deadline=None, **kwa
         import anyio
         target = _httpx.URL(url)
         resolve = partial(_resolve_and_pin, str(target), local_only=is_itar_mode(), **private_options)
-        return anyio.run(_post_status, target, resolve, timeout, status_deadline, kwargs)
+        return anyio.run(_post_status, target, resolve, timeout, status_deadline, kwargs, method, retry_connect)
     validated_ips, port, hostname, _scheme = _resolve_and_pin(url, local_only=is_itar_mode(), **private_options)
     with _pin_dns(hostname, port, validated_ips):
         with _httpx.Client(trust_env=False, timeout=timeout) as client:
+            if method == "PUT":
+                return client.put(url, **kwargs)
             return client.post(url, **kwargs)
 
 
@@ -415,7 +425,7 @@ _TRUSTED_API_HOSTS = frozenset({
 })
 
 
-def trusted_post(url: str, **kwargs):
+def trusted_post(url: str, *, status_deadline=None, retry_connect=True, **kwargs):
     """POST to a HARDCODED third-party API endpoint (not user-supplied).
 
     Use ONLY for endpoints that are baked into our codebase as string
@@ -429,6 +439,7 @@ def trusted_post(url: str, **kwargs):
     refactor that accidentally pipes user data through this path fails
     immediately rather than silently bypassing the SSRF gate.
 
+    With status_deadline, wait only for response headers within the total budget.
     ITAR refuses these public APIs. Use safe_post with an internal relay
     for ITAR notifications.
     """
@@ -450,7 +461,19 @@ def trusted_post(url: str, **kwargs):
         )
 
     timeout = kwargs.pop("timeout", 10)
-    if is_itar_mode():
+    local_only = is_itar_mode()
+    if status_deadline is not None:
+        import asyncio
+        resolve = partial(_resolve_and_pin, url, local_only=True) if local_only else None
+        # The cancelled HTTP task cannot send again. Let outstanding OS DNS
+        # finish independently instead of joining the resolver at loop shutdown.
+        loop = asyncio.new_event_loop()
+        try:
+            return loop.run_until_complete(
+                _post_status(_httpx.URL(url), resolve, timeout, status_deadline, kwargs, "POST", retry_connect))
+        finally:
+            loop.close()
+    if local_only:
         # These hosts are public, so this is refused unless the name answers with local
         # addresses only (an internal relay). One lookup, checked, and the connection is
         # pinned to it with no proxy: a later public answer is never used.

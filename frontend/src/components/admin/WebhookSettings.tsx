@@ -10,25 +10,29 @@ import toast from 'react-hot-toast';
 const titleCase = (id: string) => String(id).toLowerCase().split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
 const API_BASE = '/api';
 
-function NetworkSetting() {
+type SettingField = 'allow_private' | 'enabled'
+
+function WebhookSetting({ field, label, help, name }: {
+  field: SettingField, label: string, help: string, name: string
+}) {
+  const path = field === 'enabled' ? '/webhooks/photo-setting' : '/webhooks/network-setting'
   const [allowed, setAllowed] = useState<boolean | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const path = '/webhooks/network-setting'
 
   useEffect(() => {
-    fetchAPI<{allow_private: boolean}>(path).then(result => setAllowed(result.allow_private))
-      .catch(() => setError('Could not load the private network setting.'))
-  }, [])
+    fetchAPI<Partial<Record<SettingField, boolean>>>(path).then(result => setAllowed(result[field] ?? null))
+      .catch(() => setError(`Could not load the ${name} setting.`))
+  }, [path, field, name])
 
-  async function change(allow_private: boolean) {
+  async function change(value: boolean) {
     setSaving(true)
     setError('')
     try {
-      const result = await fetchAPI<{allow_private: boolean}>(path, { method: 'PUT', body: JSON.stringify({ allow_private }) })
-      setAllowed(result.allow_private)
+      const result = await fetchAPI<Partial<Record<SettingField, boolean>>>(path, { method: 'PUT', body: JSON.stringify({ [field]: value }) })
+      setAllowed(result[field] ?? null)
     } catch {
-      setError('Could not change the private network setting.')
+      setError(`Could not change the ${name} setting.`)
     } finally {
       setSaving(false)
     }
@@ -36,8 +40,8 @@ function NetworkSetting() {
 
   return <div>
     <label><input type="checkbox" checked={allowed === true} disabled={allowed === null || saving}
-      onChange={e => change(e.target.checked)} /> Allow Gotify, ntfy and generic webhooks to send to private network addresses</label>
-    <p className="text-sm text-[var(--brand-text-secondary)]">Turning this on lets platform administrators send alerts to services on your local network.</p>
+      onChange={e => change(e.target.checked)} /> {label}</label>
+    <p className="text-sm text-[var(--brand-text-secondary)]">{help}</p>
     {error && <p role="alert">{error}</p>}
   </div>
 }
@@ -301,7 +305,14 @@ export default function WebhookSettings() {
         </div>
       )}
 
-      {enabled && user?.role === 'admin' && !user.group_id && <NetworkSetting />}
+      {enabled && user?.role === 'admin' && !user.group_id && <>
+        <WebhookSetting field="allow_private" name="private network"
+          label="Allow Gotify, ntfy and generic webhooks to send to private network addresses"
+          help="Turning this on lets platform administrators send alerts to services on your local network." />
+        <WebhookSetting field="enabled" name="camera photo"
+          label="Attach a camera photo to alerts (Experimental)"
+          help="ODIN can send a camera still to Discord, Telegram, ntfy and Pushover webhooks. The image leaves this server. Never sent for controlled work or in ITAR mode. Photos are sent only for alerts about a print ODIN is running as an ordinary job on that printer. Alerts with no job, prints started outside ODIN, class prints, organisation prints and controlled work are text only. If a photo upload stalls, the alert is sent as text, up to about 15 seconds later." />
+      </>}
 
       {/* Webhook List */}
       <div className="space-y-3">

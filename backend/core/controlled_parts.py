@@ -25,6 +25,14 @@ def selected_file_sql(job_expression):
 
 JOB_FILES = selected_file_sql(':id')
 
+# The live camera and external stills must consider the same dispatch claims and telemetry.
+CAMERA_JOB_IDS_SQL = """
+    SELECT id AS job_id FROM jobs WHERE printer_id=:id AND status IN ('printing','paused')
+    UNION SELECT job_id FROM printer_dispatch_claims WHERE printer_id=:id
+        AND state IN ('preparing','adapter_entered','accepted','uncertain')
+"""
+CAMERA_PRINT_ACTIVE_SQL = "status IN ('running','printing','paused')"
+
 
 def policies(db, kind, identifier):
     if identifier is None:
@@ -58,13 +66,11 @@ def policies(db, kind, identifier):
         ids = db.execute(text('SELECT id FROM print_files WHERE model_id=:id UNION SELECT print_file_id FROM models WHERE id=:id'), {'id': identifier}).scalars()
         return [policy for fid in ids if fid is not None for policy in policies(db, 'file', fid)]
     elif kind in ('printer', 'printer_names'):
-        ids = db.execute(text("SELECT id FROM jobs WHERE printer_id=:id AND status IN ('printing','paused') "
-                              "UNION SELECT job_id FROM printer_dispatch_claims WHERE printer_id=:id "
-                              "AND state IN ('preparing','adapter_entered','accepted','uncertain')"), {'id': identifier}).scalars()
+        ids = db.execute(text(CAMERA_JOB_IDS_SQL), {'id': identifier}).scalars()
         rules = [policy for jid in ids if jid is not None for policy in policies(db, 'job', jid)]
-        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- policy SQL uses fixed table names, validated aliases and source-owned retention fragments; resource IDs are bound
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- fixed camera status predicate and source-owned latest-print clause; printer id is bound
         prints = db.execute(text("SELECT id FROM print_jobs WHERE printer_id=:id "
-            "AND (status IN ('running','printing','paused') " +
+            "AND (" + CAMERA_PRINT_ACTIVE_SQL + " " +
             ("OR id=(SELECT id FROM print_jobs WHERE printer_id=:id ORDER BY started_at DESC,id DESC LIMIT 1) "
              if kind == 'printer_names' else '') + ")"), {'id': identifier}).scalars()
         return rules + [policy for pid in prints for policy in policies(db, 'print_job', pid)]

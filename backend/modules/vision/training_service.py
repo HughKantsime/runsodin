@@ -33,7 +33,7 @@ def metadata(raw):
     return value
 
 
-def snapshot(printer_id,relative):
+def snapshot(printer_id,relative, *, max_bytes=MAX_IMAGE_BYTES):
     if isinstance(printer_id,bool) or not isinstance(printer_id,int) or printer_id<=0:raise ValueError('path')
     if not isinstance(relative,str):raise ValueError('path')
     parts=relative.split('/')
@@ -50,9 +50,9 @@ def snapshot(printer_id,relative):
             directory=os.open(part,flags|os.O_DIRECTORY,dir_fd=directory);fds.append(directory)
         fd=os.open(name,flags,dir_fd=directory);fds.append(fd)
         info=os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or not 0<info.st_size<=MAX_IMAGE_BYTES:raise ValueError('size')
-        with os.fdopen(os.dup(fd),'rb') as stream:data=stream.read(MAX_IMAGE_BYTES+1)
-        if not 0<len(data)<=MAX_IMAGE_BYTES:raise ValueError('size')
+        if not stat.S_ISREG(info.st_mode) or not 0<info.st_size<=max_bytes:raise ValueError('size')
+        with os.fdopen(os.dup(fd),'rb') as stream:data=stream.read(max_bytes+1)
+        if not 0<len(data)<=max_bytes:raise ValueError('size')
         with Image.open(io.BytesIO(data)) as image:
             width,height=image.size
             if image.format!='JPEG' or width<=0 or height<=0 or width*height>MAX_PIXELS:raise ValueError('image')
