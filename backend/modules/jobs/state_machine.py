@@ -214,7 +214,7 @@ def transition_job(executor, job_id: int, to, actor: str, *,
         session = (Session(bind=executor, join_transaction_mode="rollback_only")
                    if isinstance(executor, Connection) else nullcontext(executor))
         with session as db:
-            warning = admit_existing_job(db, job_id, job, approval=actor == "approval")
+            warning = admit_existing_job(db, job_id, job, approval=False)
     statement = f"UPDATE jobs SET {', '.join(sets)} WHERE {predicate}"
     if _execute(executor, statement, values) != 1:
         return False

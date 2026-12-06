@@ -419,7 +419,7 @@ def test_reopen_uses_original_month_and_counts_job_once(api, review_db, route, o
     refusal = client.post(path)
     assert refusal.status_code == 429, refusal.text
     standard = "This would go over the March budget (5.00 left, this print is about 6.00)."
-    assert refusal.json()["detail"] == ("Approving this would go over the March budget." if route == "resubmit" else standard)
+    assert refusal.json()["detail"] == standard  # a resubmitting student is not approving
     assert db.scalar(text("SELECT status FROM jobs WHERE id=801")) == old
     set_budget(db, 9, "warn")
     allowed = client.post(path)

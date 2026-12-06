@@ -67,8 +67,8 @@ function BudgetEditor({ orgId, ownScope }: { orgId: number | null; ownScope: boo
         {usage.amount !== null && <div className="flex h-2 overflow-hidden rounded bg-[var(--brand-card-border)]"
           role="meter" aria-label="Monthly budget used" aria-valuemin={0} aria-valuemax={usage.amount}
           aria-valuenow={Math.min(usage.amount, usage.spent + usage.reserved)}>
-          <span className="bg-[var(--brand-primary)]" style={{ width: `${Math.min(100, 100 * usage.spent / usage.amount)}%` }} />
-          <span className="bg-[var(--brand-primary)] opacity-50" style={{ width: `${Math.min(100, 100 * usage.reserved / usage.amount)}%` }} />
+          <span className="shrink-0 bg-[var(--brand-primary)]" style={{ width: `${Math.min(100, 100 * usage.spent / usage.amount)}%` }} />
+          <span className="bg-[var(--brand-primary)] opacity-50 shrink-0" style={{ width: `${Math.min(100, 100 * usage.reserved / usage.amount)}%` }} />
         </div>}
         {usage.unpriced_jobs > 0 && <p>{usage.unpriced_jobs === 1 ? '1 print has no cost and is' : `${usage.unpriced_jobs} prints have no cost and are`} not counted.</p>}
       </div>
