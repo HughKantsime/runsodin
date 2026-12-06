@@ -118,7 +118,7 @@ POLICY_INVENTORY = (
            "printer", "read layer support", "printer list audience and read scope",
            ("notification settings",), "test_first_layer_done_alert.py", "guarded"),
     _entry("notifications.first_layer", "observe", "printer/running print", "read and claim alert",
-           "monitor uses the printer and linked job recipient policy", ("notifications.alert_dispatch",),
+           "monitor and replay use the printer and linked job recipient policy", ("notifications.alert_dispatch",),
            "test_first_layer_done_alert.py", "guarded"),
     _entry("notifications.offline_alerts", "check", "printer/print record", "read last contact and print activity", "internal alert checker; printer recipient scope and existing Education channel rules; no job names", ("printer offline alerts",), "test_printer_offline_alerts.py", "guarded"),
     _entry("printers.integration_floor", "visible_clauses/queue_totals/day_totals/floor rows/_last_prints/short_spools/paused_prints (home_assistant_status and reminders)", "printer/job/print/spool slots", "read", "viewer with read:printers and read:jobs; organization/shared fence; controlled job names and error text redacted; queue, last-print times and plate-clear time use GET /api/jobs visibility; spool amounts withheld on a printer reached only because it is shared", ("printers.routes_integrations", "Home Assistant", "notifications.pause_reminders (Education suppression before delivery)"), "test_home_assistant_print_floor.py", "guarded"),
