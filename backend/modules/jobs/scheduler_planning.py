@@ -1,5 +1,5 @@
 """Capacity planning and guarded assignment for the scheduler."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Tuple
 from fastapi import HTTPException
 from sqlalchemy import func, literal_column, text
@@ -49,7 +49,7 @@ class SchedulerPlanning:
         Returns:
             SchedulerResult with assignments and metrics
         """
-        from modules.jobs.scheduler import (SchedulerResult, PrinterState, SlotAssignment,
+        from modules.jobs.scheduler import (SKIP_MESSAGES, SchedulerResult, PrinterState, SlotAssignment,
             _printer_authority, evaluate_submission_compatibility, needs_person_between_jobs)
         result = SchedulerResult(success=True)
         from core import license_lock
@@ -71,8 +71,6 @@ class SchedulerPlanning:
         generic_ids = [identifier for identifier in candidates if not self._is_education_job(db, identifier)]
         production_orders = prepare_job_write(db, generic_ids) if generic_ids else []
 
-        # Proactive stale schedule cleanup — reset SCHEDULED jobs past their window
-        self._cleanup_stale_schedules(db, candidate_ids=candidates)
 
         # Calculate total slots in horizon
         total_slots = self.config.horizon_days * 24 * (60 // self.slot_minutes)
@@ -82,6 +80,10 @@ class SchedulerPlanning:
             row.id: _printer_authority(row.org_id, row.shared, row.is_active)
             for row in db.execute(text('SELECT id,org_id,shared,is_active FROM printers'))
         }
+        from core import printer_reservations as calendar
+        reservations = calendar.windows(db, raw_authorities, start_date, self._slot_to_time(total_slots, start_date))
+        displaced = self._displaced_bookings(db, candidates, reservations)
+        self._cleanup_stale_schedules(db, candidate_ids=candidates, displaced=displaced)
         claimed_printers = set(db.execute(text('SELECT printer_id FROM printer_dispatch_claims')).scalars())
         from core.printer_maintenance import hold_reason
         from modules.printers.services import automatic_dispatch_unsupported_reason as dispatch_unsupported_reason
@@ -187,6 +189,9 @@ class SchedulerPlanning:
         skipped = []
         # Schedule each job
         education_policy = registry.get_provider("EducationPolicyProvider")
+        from core.farm_time import farm_zone
+        zone = farm_zone(db) if reservations else None
+        members = calendar.memberships(db, pending_jobs) if reservations else {}
         for job in pending_jobs:
             assigned = db.get(Printer, job.printer_id) if job.printer_id is not None else None
             unsupported = scheduling_refusal(assigned) if assigned is not None else None
@@ -295,6 +300,8 @@ class SchedulerPlanning:
                     result.errors.append(f'Could not schedule job {job.id}: payload authority could not be verified')
                     continue
 
+            # The slot search records only windows that rejected an otherwise usable slot.
+            blocked_windows = {}
             best_fit = self._find_best_fit(
                 job=job,
                 printer_states=printer_states,
@@ -309,7 +316,7 @@ class SchedulerPlanning:
                     else job_model_requirements.get(job.id)
                 ),
                 required_printer_id=approved_printer_id,
-                material_plan=material_plan,
+                material_plan=material_plan, reservations=reservations, members=members, blocked_windows=blocked_windows,
                 attended_mask=attended_mask,
             )
             
@@ -433,6 +440,13 @@ class SchedulerPlanning:
                 result.skipped_count += 1
                 fixed = printer_states.get(approved_printer_id) if approved_printer_id is not None else None
                 material_reason = material_plan.reason(job.id, fixed.name if fixed else None)
+                if blocked_windows:
+                    conflict = min(blocked_windows.values(), key=lambda row: row.ends_at)
+                    message = SKIP_MESSAGES["printer_reserved"].format(until=calendar.end_clock(conflict, zone, planning_now))
+                    result.waiting_reasons[job.id] = message
+                    result.errors.append(f"Could not schedule job {job.id}: {message}")
+                    skipped.append((job.id, "printer_reserved"))
+                    continue
                 skipped.append((job.id, "material_mismatch" if material_reason else "no_fit"))
                 req = job_model_requirements.get(job.id)
                 if material_reason:
@@ -455,6 +469,37 @@ class SchedulerPlanning:
         reconcile_job_write(db, production_orders)
         return self._finish_run(db, result, len(pending_jobs), skipped,
                                 before_commit=license_recheck if result.assignments and license_lock.enabled() else None)
+
+    def _displaced_bookings(self, db, candidate_ids, reservations):
+        """Return scheduled jobs displaced by a later reservation, locked for re-planning."""
+        from core import printer_reservations as calendar
+
+        if not reservations:
+            return set()
+        scheduled = db.query(Job).filter(Job.id.in_(candidate_ids), Job.status == JobStatus.SCHEDULED,
+            Job.printer_id.in_(reservations), Job.scheduled_start.isnot(None), Job.scheduled_end.isnot(None))
+        candidates = scheduled.order_by(Job.id).all()
+        members = calendar.memberships(db, candidates)
+
+        def conflict(job, windows, groups):
+            uid = calendar.job_user(job)
+            finish = job.scheduled_end
+            if job.known_duration:
+                finish = max(calendar.utc(finish), calendar.utc(job.scheduled_start) + timedelta(hours=job.known_duration))
+            return calendar.reservation_blocks(windows, uid, groups.get(uid), job.scheduled_start, finish)
+
+        displaced = set()
+        for old in candidates:
+            if not conflict(old, reservations[old.printer_id], members):
+                continue
+            _sqlite_outer_transaction(db)
+            job = scheduled.filter(Job.id == old.id).with_for_update(skip_locked=True).populate_existing().first()
+            if not job or not db.query(Printer.id).filter_by(id=job.printer_id).with_for_update(skip_locked=True).first():
+                continue
+            current = calendar.windows(db, [job.printer_id], job.scheduled_start).get(job.printer_id, ())
+            if conflict(job, current, calendar.memberships(db, [job])):
+                displaced.add(job.id)
+        return displaced
 
     def find_replacement_slot(self, db, job, now):
         """Search the assigned printer without releasing or rewriting any other booking."""
@@ -499,6 +544,16 @@ class SchedulerPlanning:
         last = (min(total, self._printer_ready_slot(fit["end_time"], start, total, printer.bed_clear_minutes))
                 if attended else fit["end_slot"])
         until = utc(self._slot_to_time(last, start))
+        from core import printer_reservations as calendar
+        since = self._slot_to_time(first, start)
+        job = db.get(Job, job_id)
+        physical_end = max(utc(fit["end_time"]), utc(fit["start_time"]) + timedelta(hours=job.effective_duration))
+        rows = calendar.windows(db, [printer.id], since, physical_end).get(printer.id)
+        if rows:
+            uid = calendar.job_user(job)
+            conflict = calendar.reservation_blocks(rows, uid, calendar.memberships(db, [job]).get(uid), since, physical_end)
+            if conflict:
+                return self._time_to_slot_ceil(conflict.ends_at, start)
         bookings = db.query(Job.scheduled_start, Job.scheduled_end).filter(
             Job.printer_id == printer.id, Job.id != job_id,
             Job.status.in_([JobStatus.SCHEDULED, JobStatus.PRINTING]), Job.scheduled_end.isnot(None))

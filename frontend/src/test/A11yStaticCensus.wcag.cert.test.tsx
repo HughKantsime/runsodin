@@ -149,6 +149,8 @@ it('F12-12.7-04 census: dialog-role modal surfaces include the current shared an
     'components/jobs/PieceSerials.tsx', // Print serial labels
     'components/inventory/FindByTagModal.tsx', // Find spool by hardware tag dialog
   ]
+  // The printer reservation editor and details share the existing named, focus-trapped drawer.
+  expect(fs.readFileSync(path.join(SRC, 'components/jobs/ReservationLane.tsx'), 'utf8')).toContain('<DetailDrawer open onClose={close} title=')
   const settlementDialogs = ['pages/archives/FilamentSettlement.tsx', 'components/orders/SettleStockAddition.tsx']
   for (const file of [...disclosures, ...settlementDialogs]) {
     expect(C.modalUsages.filter(modal => modal.file === file)).toEqual([

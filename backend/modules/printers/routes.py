@@ -36,6 +36,7 @@ from modules.printers import (  # noqa: E402
     routes_filament_slots,
     routes_dispatch_recovery,
     routes_start_next,
+    routes_reservations,
     routes_maintenance_state,
     routes_filament_check,
     routes_integrations,
@@ -44,6 +45,7 @@ from modules.printers import (  # noqa: E402
     routes_print_objects,
 )
 
+router.include_router(routes_reservations.router)
 router.include_router(routes_crud.router)
 router.include_router(routes_status.router)
 # Every non-read route here is refused for an Experimental printer without the superadmin opt-in.

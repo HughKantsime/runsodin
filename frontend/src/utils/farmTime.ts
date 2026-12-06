@@ -74,3 +74,24 @@ export function farmWindow(start: string, end: string, zone?: string) {
   if (entry.start >= entry.end) throw new Error('End time must be after start time.')
   return entry
 }
+
+/** Instants where the farm's calendar date changes inside a UTC timeline range. */
+export function farmDayBreaks(start: number, end: number, zone: string): number[] {
+  const formatter = new Intl.DateTimeFormat('sv-SE', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' })
+  const date = formatter.format(start)
+  const first = Date.parse(date + 'T00:00:00Z')
+  const breaks: number[] = []
+  for (let day = first + 86400000; day <= end + 86400000; day += 86400000) {
+    const nextDate = new Date(day).toISOString().slice(0, 10)
+    // Some zones advance the clock at midnight. Find the first real minute of that date.
+    let low = Math.floor((day - 86400000) / 60000), high = Math.ceil((day + 86400000) / 60000)
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2)
+      if (formatter.format(mid * 60000) < nextDate) low = mid + 1
+      else high = mid
+    }
+    const boundary = low * 60000
+    if (boundary > start && boundary < end && boundary !== breaks[breaks.length - 1]) breaks.push(boundary)
+  }
+  return breaks
+}

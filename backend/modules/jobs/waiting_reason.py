@@ -85,7 +85,7 @@ def _tag_text(tags, printers, pinned):
     return f"no printer has the {word} {quoted(tags)} together"
 
 
-def _no_printer(job, printers, authorities, type_refusals, plan, visible):
+def _no_printer(job, printers, authorities, type_refusals, plan, visible, reserved_reason):
     """The reason no active printer can take this pending job, or None when one can (or it is unknown)."""
     from core.dispatch_identity import ownership_refusal
     from modules.printers.services import matches_protocol_target
@@ -123,12 +123,13 @@ def _no_printer(job, printers, authorities, type_refusals, plan, visible):
     tagged = [p for p in usable if all(t in (p.tags or []) for t in tags)]
     if not tagged:
         return {"code": "no_printer_can_run_it", **({"detail": _tag_text(tags, usable, pin is not None)} if describe else {})}
-    for printer in tagged:
-        plan.excludes(job.id, printer.id)
+    eligible = [p.id for p in tagged if not plan.excludes(job.id, p.id)]
     material = plan.reason(job.id, "pinned to this job" if pin is not None else None)
-    if material is None:
-        return None
-    return {"code": "no_printer_can_run_it", **({"detail": material} if describe else {})}
+    if material is not None:
+        return {"code": "no_printer_can_run_it", **({"detail": material} if describe else {})}
+    if pin is None and job.printer_id is None and job.quantity is not None:
+        return reserved_reason(job, eligible)
+    return None
 
 
 def may_lack_a_printer(job):
@@ -166,6 +167,39 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None):
                 if _status(job) == "scheduled" and job.printer_id is not None and job.printer is not None}
     states = printer_wait_states(db, list(assigned.values()), now, actor) if assigned else {}
     quiet, pending = [], []
+    from core import printer_reservations as calendar
+    from modules.jobs.pinning import job_pin
+    destinations = {job.id: job.printer_id or job_pin(job) for job in undecided}
+    printer_ids = set(destinations.values()) - {None}
+    if any(destinations[job.id] is None and may_lack_a_printer(job) for job in undecided):
+        if active_printers is None:
+            from modules.printers.models import Printer
+            active_printers = db.query(Printer).filter(Printer.is_active.is_(True)).all()
+        printer_ids.update(p.id for p in active_printers)
+    reservations = calendar.windows(db, printer_ids, now)
+    members = calendar.memberships(db, undecided) if reservations else {}
+    if reservations:
+        from core.farm_time import farm_zone
+        zone = farm_zone(db)
+
+    def reserved_reason(job, candidates):
+        if not reservations:
+            return None
+        conflicts = []
+        for printer_id in candidates:
+            rows = reservations.get(printer_id)
+            conflict = calendar.job_conflict(rows, job, members, now, job.known_duration) if rows else None
+            if not conflict:
+                return None  # A candidate can start without crossing a reservation.
+            conflicts.append(conflict)
+        if not conflicts:
+            return None
+        reason = {"code": "printer_reserved"}
+        if may_read(actor, "printers") and all(r.printer_shared or check_org_access(actor, r.printer_org_id) for r in conflicts):
+            earliest = min(conflicts, key=lambda r: r.ends_at)
+            reason.update(until=earliest.ends_at, detail=f"Printer reserved until {calendar.end_clock(earliest, zone, now)}")
+        return reason
+
     for job in undecided:
         refused = refusals.get(job.id)
         scheduled = _status(job) == "scheduled"
@@ -178,6 +212,8 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None):
                 reason["printer_id"] = job.printer_id
                 if state[1] is not None:
                     reason["until"] = state[1]
+            job.waiting_reason = reason
+        elif reason := reserved_reason(job, (destinations[job.id],)):
             job.waiting_reason = reason
         elif refused and refused[0] != MAPPING_REFUSAL:
             job.waiting_reason = {"code": "dispatch_refused"}
@@ -227,5 +263,5 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None):
         for job in pending:
             if cached_job_issue(object_session(job), job) in BLOCKING:
                 continue
-            job.waiting_reason = _no_printer(job, printers, authorities, type_refusals, plan, visible)
+            job.waiting_reason = _no_printer(job, printers, authorities, type_refusals, plan, visible, reserved_reason)
     return jobs

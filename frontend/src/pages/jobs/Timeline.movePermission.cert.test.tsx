@@ -328,3 +328,21 @@ it('reports the first drag refusal even after a second drag succeeds', async () 
   finishFirst(Response.json({ detail: 'First slot refused' }, { status: 400 }))
   await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Move failed: First slot refused'))
 })
+
+it('shows each Classic calendar day once across the fall DST change with reservations off', async () => {
+  vi.stubEnv('TZ', 'America/New_York')
+  try {
+    vi.setSystemTime(new Date('2026-11-01T05:30:00Z'))
+    await signIn(wire.me_viewer, wire.permissions)
+    api.timeline.mockResolvedValue({ ...wire.timeline, reservations_enabled: false, farm_timezone: 'UTC', slots: [] })
+    mount()
+    const first = await screen.findByText('Nov 1', { selector: 'span.ml-2' })
+    expect(first.previousElementSibling).toHaveTextContent('Sun')
+    expect(first.parentElement).toHaveStyle({ width: '1920px' })
+    expect(first.parentElement).toHaveClass('text-[var(--brand-primary)]')
+    const headers = Array.from(first.parentElement!.parentElement!.children, el => el.textContent)
+    expect(headers).toEqual(['SunNov 1', 'MonNov 2', 'TueNov 3', 'WedNov 4', 'ThuNov 5', 'FriNov 6', 'SatNov 7'])
+  } finally {
+    vi.unstubAllEnvs()
+  }
+})

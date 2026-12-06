@@ -92,6 +92,12 @@ def start(db, printer, user, data, *, background=False):
             return {'success': False, 'state': 'refused', 'job_id': requested.id,
                     'request_id': str(data.request_id), 'code': 'not_before',
                     'message': not_before.message(requested.not_before, db)}
+        if requested.printer_id in (None, printer_id) and allowed(db, 'job', requested.id, user):
+            from core import printer_reservations as calendar
+            now = not_before.now_utc()
+            conflict = calendar.start_conflict(db, printer_id, requested, now, requested.known_duration)
+            if conflict:
+                raise HTTPException(409, calendar.manual_message(db, conflict, now))
     suggestion = next_suggestion(db, printer, visible=visible, actor=user)
     if suggestion['job_id'] != data.suggested_job_id or suggestion['fingerprint'] != data.suggestion_fingerprint:
         raise HTTPException(409, {'message': 'Suggestion changed. Review the new suggestion.', 'suggestion': suggestion})

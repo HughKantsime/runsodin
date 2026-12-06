@@ -574,7 +574,8 @@ def move_job(
         raise HTTPException(status_code=409, detail=refusal)
 
     from modules.jobs import not_before
-    cutoff = max(not_before.now_utc(), not_before.utc(request.scheduled_start))
+    now = not_before.now_utc()
+    cutoff = max(now, not_before.utc(request.scheduled_start))
     if not_before.blocks(job.not_before, cutoff):
         raise HTTPException(422, not_before.message(job.not_before, db))
 
@@ -583,6 +584,13 @@ def move_job(
     if duration_hours is None:
         raise HTTPException(409, "Set an explicit quantity before manually scheduling this job")
     scheduled_end = request.scheduled_start + timedelta(hours=duration_hours)
+
+    from core import printer_reservations as calendar
+    if calendar.enabled():
+        lock_printer(db, printer.id)
+        reserved = calendar.start_conflict(db, printer.id, job, request.scheduled_start, duration_hours)
+        if reserved:
+            raise HTTPException(409, calendar.manual_message(db, reserved, now))
 
     # Check for conflicts (other jobs on same printer overlapping this time)
     conflict = db.query(Job).filter(

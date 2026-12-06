@@ -154,6 +154,18 @@ def _check_attempt(engine,*,token,job,creds,key,payload_sha256,transport_filenam
                 raise _Refused(controlled)
             current_job=dispatch._load_job(job['id'],connection=conn)
             from modules.jobs.services import not_before
+            if current_job:
+                from types import SimpleNamespace
+                from core import printer_reservations as calendar
+                from modules.jobs.services import row_duration
+                candidate = SimpleNamespace(**current_job)
+                now = not_before.now_utc()
+                rows = calendar.windows(conn, [job['printer_id']], now).get(job['printer_id'])
+                if rows:
+                    conflict = calendar.job_conflict(rows, candidate, calendar.memberships(conn, [candidate]),
+                                                     now, row_duration(candidate))
+                    if conflict:
+                        raise _Refused(calendar.manual_message(conn, conflict, now))
             if current_job and starts_later(current_job):
                 from sqlalchemy.orm import Session
                 with Session(bind=conn) as db:

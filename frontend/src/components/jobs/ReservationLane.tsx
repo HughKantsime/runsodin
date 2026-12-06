@@ -1,0 +1,122 @@
+import { useState } from 'react'
+import { createPortal } from 'react-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { orgs, timeline, users } from '../../api'
+import { getCurrentUser } from '../../permissions'
+import type { PrinterReservation, TimelineResponse } from '../../types'
+import { farmWallMinute, farmWindow } from '../../utils/farmTime'
+import DetailDrawer from '../shared/DetailDrawer'
+
+type Props = {
+  data: TimelineResponse
+  printer: { id: number; name: string; nickname?: string | null }
+  start: number
+  end: number
+  list?: boolean
+}
+
+type Selection = { at: number } | { booking: PrinterReservation }
+
+export default function ReservationLane({ data, printer, start, end, list }: Props) {
+  const [selection, setSelection] = useState<Selection | null>(null)
+  const actor = getCurrentUser()
+  const zone = data.farm_timezone
+  if (!data.reservations_enabled || !zone) return null
+  const rows = (data.reservations || []).filter(r => r.printer_id === printer.id)
+  const canReserve = actor?.id && ['operator', 'admin'].includes(actor.role)
+  const name = printer.nickname || printer.name
+  const reserve = canReserve ? <button type="button" aria-label={`Reserve ${name}`}
+    className={list ? 'underline' : 'absolute inset-0 w-full text-left px-1 hover:bg-[var(--brand-input-bg)]'}
+    onClick={event => {
+      event.stopPropagation()
+      const box = event.currentTarget.getBoundingClientRect()
+      const at = list || !event.detail || !box.width ? Math.max(start, Date.now())
+        : start + Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) * (end - start)
+      setSelection({ at: Math.floor(Math.min(at, end - 900000) / 900000) * 900000 })
+    }}>Reserve</button> : null
+
+  return <>
+    <div className={list ? 'space-y-1 p-2' : 'absolute inset-x-0 bottom-0 z-10 h-5 overflow-hidden text-xs'}
+      aria-label={`${name} reservations`}>
+      {list && (canReserve || rows.length > 0) && <strong className="mr-2">{name}</strong>}
+      {reserve}
+      {rows.map(r => {
+        const left = Math.max(start, Date.parse(r.starts_at)), right = Math.min(end, Date.parse(r.ends_at))
+        if (right <= left) return null
+        const times = reservationTimes(r, zone)
+        const label = `${r.holder}${r.note ? ' · ' + r.note : ''}`
+        return <button type="button" key={r.id} title={`${label} · ${times}`} aria-label={`${label} · ${times}`}
+          className={list ? 'block underline' : 'absolute inset-y-0 truncate border-x px-1 text-left bg-[var(--brand-card-bg)]'}
+          style={list ? undefined : { left: `${100 * (left - start) / (end - start)}%`, width: `${100 * (right - left) / (end - start)}%`,
+            backgroundImage: 'repeating-linear-gradient(135deg, transparent 0 4px, var(--brand-card-border) 4px 6px)' }}
+          onClick={e => { e.stopPropagation(); setSelection({ booking: r }) }}>{label}{list && ` · ${times}`}</button>
+      })}
+    </div>
+    {selection && createPortal(<ReservationDrawer selection={selection} printer={printer} zone={zone}
+      close={() => setSelection(null)} />, document.body)}
+  </>
+}
+
+function reservationTimes(row: PrinterReservation, zone: string) {
+  const fmt = new Intl.DateTimeFormat(undefined, { timeZone: zone, dateStyle: 'short', timeStyle: 'short' })
+  return `${fmt.format(new Date(row.starts_at))} – ${fmt.format(new Date(row.ends_at))} (${zone})`
+}
+
+function ReservationDrawer({ selection, printer, zone, close }: {
+  selection: Selection; printer: Props['printer']; zone: string; close: () => void
+}) {
+  const queryClient = useQueryClient()
+  const actor = getCurrentUser()
+  const booking = 'booking' in selection ? selection.booking : null
+  const at = 'at' in selection ? selection.at : Date.now()
+  const [start, setStart] = useState(() => farmWallMinute(new Date(at), zone))
+  const [end, setEnd] = useState(() => farmWallMinute(new Date(at + 3600000), zone))
+  const [holder, setHolder] = useState(`user:${actor?.id}`)
+  const [note, setNote] = useState('')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const admin = actor?.role === 'admin' && !booking
+  const people = useQuery({ queryKey: ['users', 'reservation', actor?.group_id], queryFn: () => users.list(), enabled: admin })
+  const groups = useQuery({ queryKey: ['orgs', 'reservation'], queryFn: () => orgs.list(), enabled: admin && !actor?.group_id })
+  async function save() {
+    if (saving) return
+    setSaving(true)
+    setError('')
+    try {
+      if (booking) await timeline.cancelReservation(booking.id)
+      else {
+        const window = farmWindow(start, end, zone)
+        if (Date.parse(window.end) - Date.parse(window.start) > 14 * 86400000) throw new Error('Choose a reservation of 14 days or less.')
+        const [type, id] = holder.split(':')
+        await timeline.reserve(printer.id, { starts_at: window.start, ends_at: window.end, note,
+          ...(type === 'user' && { reserved_for_user_id: Number(id) }), ...(type === 'org' && { org_id: Number(id) }) })
+      }
+      await Promise.all(['timeline', 'jobs'].map(key => queryClient.invalidateQueries({ queryKey: [key] })))
+      close()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save this reservation.')
+    } finally { setSaving(false) }
+  }
+  return <DetailDrawer open onClose={close} title={`${booking ? 'Reservation on' : 'Reserve'} ${printer.nickname || printer.name}`}>
+    {booking ? <div className="space-y-3">
+      <p>{booking.holder}</p><p>{reservationTimes(booking, zone)}</p>{booking.note && <p>{booking.note}</p>}
+      {booking.can_cancel && <button type="button" disabled={saving} onClick={save}>Cancel reservation</button>}
+    </div> : <form className="grid gap-4" onSubmit={e => { e.preventDefault(); void save() }}>
+      <p>Farm time ({zone})</p>
+      <label>Start<input className="block" type="datetime-local" required value={start} onChange={e => setStart(e.target.value)} /></label>
+      <label>End<input className="block" type="datetime-local" required value={end} onChange={e => setEnd(e.target.value)} /></label>
+      <label>Reserve for<select className="block" value={holder} onChange={e => setHolder(e.target.value)}>
+        <option value={`user:${actor?.id}`}>Me</option>
+        {actor?.group_id && <option value={`org:${actor.group_id}`}>My organisation</option>}
+        {admin && <option value="block">Block all jobs</option>}
+        {admin && people.data?.filter(u => u.id !== actor?.id && u.is_active && (!actor?.group_id || u.group_id === actor.group_id)).map(u =>
+          <option key={u.id} value={`user:${u.id}`}>{u.username}</option>)}
+        {admin && !actor?.group_id && groups.data?.map(g => <option key={g.id} value={`org:${g.id}`}>{g.name}</option>)}
+      </select></label>
+      {(people.isError || groups.isError) && <p role="alert">Some reservation holders could not be loaded.</p>}
+      <label>Note<input className="block w-full" maxLength={120} value={note} onChange={e => setNote(e.target.value)} /></label>
+      <button type="submit" disabled={saving}>Reserve</button>
+    </form>}
+    {error && <p role="alert">{error}</p>}
+  </DetailDrawer>
+}

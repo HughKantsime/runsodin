@@ -7,6 +7,7 @@ from typing import Optional, List, Union, Any, Literal
 from pydantic import BaseModel, Field, ConfigDict, StrictInt, field_serializer, field_validator, model_serializer, model_validator
 
 from core.base import JobStatus, FilamentType
+from core.printer_reservations import ReservationView
 from core.datetime_wire import to_wire
 from modules.jobs.not_before import utc, validate_start
 
@@ -150,7 +151,7 @@ class AMSSlotNozzle(BaseModel):
 class WaitingReason(BaseModel):
     """Why a queued job is not printing (modules.jobs.waiting_reason). Computed on read."""
     code: Literal["awaiting_approval", "on_hold", "scheduled_later", "needs_filament_mapping",
-                  "printer_offline", "printer_busy", "dispatch_refused", "quiet_hours", "staggered_start", "no_printer_can_run_it"]
+                  "printer_offline", "printer_busy", "dispatch_refused", "quiet_hours", "staggered_start", "printer_reserved", "no_printer_can_run_it"]
     detail: Optional[str] = None
     until: Optional[datetime] = None
     # The printer to open, only when the caller may read it.
@@ -430,6 +431,9 @@ class TimelineResponse(BaseModel):
     printers: List[Any] = []  # List[PrinterSummary] — avoid cross-domain circular import
     slots: List[TimelineSlot]
     attended_hours_enabled: bool = False
+    reservations: list[ReservationView] = Field(default_factory=list)
+    reservations_enabled: bool = False
+    farm_timezone: str = "UTC"
     attended_windows: List[TimelineWindow] = Field(default_factory=list)
 
     @field_serializer('start_date', 'end_date', when_used='json')

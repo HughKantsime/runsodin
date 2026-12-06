@@ -4393,6 +4393,7 @@
   "attended_hours_enabled": false,
   "attended_windows": [],
   "end_date": "2026-10-13T00:00:00",
+  "farm_timezone": "UTC",
   "printers": [
    {
     "id": 9,
@@ -4409,6 +4410,8 @@
     "name": "P1S-10"
    }
   ],
+  "reservations": [],
+  "reservations_enabled": false,
   "slot_duration_minutes": 30,
   "slots": [
    {
@@ -4450,6 +4453,7 @@
   "attended_hours_enabled": false,
   "attended_windows": [],
   "end_date": "2026-10-13T00:00:00",
+  "farm_timezone": "UTC",
   "printers": [
    {
     "id": 9,
@@ -4466,6 +4470,8 @@
     "name": "P1S-10"
    }
   ],
+  "reservations": [],
+  "reservations_enabled": false,
   "slot_duration_minutes": 30,
   "slots": [
    {
