@@ -18,6 +18,7 @@ from core.log_redaction import redact_text
 from core.rbac import require_action
 from modules.jobs.serials import allocate_for_completion, order_line_serials, order_line_piece_groups
 from modules.jobs.serial_records import find_piece, job_pieces, owner_access, piece_record, print_facts, visible_piece_references
+from modules.jobs.occupancy import immediate_booking, lock_booking_job, lock_booking_printer, sqlite_writer
 from modules.jobs import not_before
 from modules.jobs.manual_run import adopt_at_end
 from modules.jobs.completion_materials import completion_session, deduct_manual_print_end
@@ -31,7 +32,7 @@ from modules.jobs.pinning import (
 from modules.jobs.state_machine import Expr, TransitionError, transition_job, transition_result
 from modules.jobs.write_access import require_job_write
 
-__all__ = ["QUEUE_ORDER_SQL", "ordered_jobs", "row_duration", "get_job_order", "set_job_order", "find_piece", "job_pieces", "owner_access", "piece_record", "print_facts", "visible_piece_references", "order_line_piece_groups", "order_line_serials", "allocate_for_completion", "not_before", "require_job_write", "clear_job_links", "deleting_job_links", "rollback_on_integrity_error", "JobLinkConflict", "delete_org_jobs", "education_order", "waiting_rows", "ordered_waiting", "head_refusal", "Expr", "TransitionError", "clear_pins_for_deleted_printer", "move_destination_refusal", "require_active_pin_printer", "transition_job", "transition_result"]
+__all__ = ["immediate_booking", "lock_booking_job", "lock_booking_printer", "sqlite_writer", "QUEUE_ORDER_SQL", "ordered_jobs", "row_duration", "get_job_order", "set_job_order", "find_piece", "job_pieces", "owner_access", "piece_record", "print_facts", "visible_piece_references", "order_line_piece_groups", "order_line_serials", "allocate_for_completion", "not_before", "require_job_write", "clear_job_links", "deleting_job_links", "rollback_on_integrity_error", "JobLinkConflict", "delete_org_jobs", "education_order", "waiting_rows", "ordered_waiting", "head_refusal", "Expr", "TransitionError", "clear_pins_for_deleted_printer", "move_destination_refusal", "require_active_pin_printer", "transition_job", "transition_result"]
 
 
 def clear_job_links(db, job_ids):

@@ -3,6 +3,11 @@
 import re
 from abc import ABC, abstractmethod
 from pathlib import PurePath
+from datetime import datetime
+
+
+# Start, end and match score from the planner's locked fit.
+PlannedSlot = tuple[datetime, datetime, int]
 
 
 _ODIN_TOKEN_RE = re.compile(
@@ -186,7 +191,8 @@ class EducationPolicyProvider(ABC):
 
     @abstractmethod
     def advance_schedule(
-        self, db, *, submission_id: int, job_id: int, printer_id: int, expected_revision: int
+        self, db, *, submission_id: int, job_id: int, printer_id: int, expected_revision: int,
+        planned_slot: PlannedSlot | None = None,
     ) -> bool:
         """CAS an authorized pending Education submission to scheduled without committing."""
 

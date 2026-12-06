@@ -47,10 +47,8 @@ def list_reservations(start: datetime = Query(alias="from"), end: datetime = Que
 
 
 def lock_printer(db, printer_id, actor, not_found="Printer not found."):
-    # The write is the first read/write of this operation. It serialises SQLite
-    # writers and locks the same PostgreSQL printer row as dispatch and planning.
-    db.execute(text("UPDATE printers SET is_active=is_active WHERE id=:id"), {"id": printer_id})
-    printer = db.get(Printer, printer_id, populate_existing=True)
+    from modules.jobs.services import lock_booking_printer
+    printer = lock_booking_printer(db, printer_id)
     if not printer or not (check_org_access(actor, printer.org_id) or printer.shared):
         raise HTTPException(404, not_found)
 

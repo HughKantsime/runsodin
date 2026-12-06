@@ -21,6 +21,8 @@ from modules.jobs.manual_run import (
     ManualStart, assign_printer, bind_on_completion, bind_running_print, lock_printer,
     read_manual_start, stale_preview, start_stamp, visible_running_candidate,
 )
+from modules.jobs.occupancy import booking_conflict, lock_booking_job, lock_booking_printer, sqlite_writer
+from modules.jobs.pinning import can_operate_move_printer
 from modules.jobs.models import Job
 from modules.jobs.write_access import require_job_write
 from modules.printers.models import Printer
@@ -57,9 +59,14 @@ def _status_value(value):
 
 def can_bind_on_printer(db, printer_id, actor):
     from core.printer_display_facts import may_read
-    from modules.jobs.pinning import can_operate_move_printer
     return bool(printer_id and may_read(actor, 'printers') and may_read(actor, 'jobs')
                 and can_operate_move_printer(actor, db.get(Printer, printer_id, populate_existing=True)))
+
+
+def _lock_requested_printer(db, printer_id, actor):
+    if can_operate_move_printer(actor, db.get(Printer, printer_id)):
+        return lock_booking_printer(db, printer_id)
+    return None
 
 
 class MoveJobRequest(PydanticBaseModel):
@@ -84,21 +91,32 @@ def start_job(job_id: int, current_user: dict = Depends(require_action("jobs.sta
     from core import deploy_freeze
     if deploy_freeze.active() is not None:
         raise HTTPException(status_code=409, detail='deploy_window: ' + deploy_freeze.MESSAGE)
-    production_orders = prepare_job_write(db, [job_id])
-    job = db.query(Job).filter(Job.id == job_id).populate_existing().first()
-    require_job_write(current_user, job)
+    while True:
+        sqlite_writer(db)
+        production_orders = prepare_job_write(db, [job_id])
+        if request:
+            printer_id = request.printer_id
+            printer = _lock_requested_printer(db, printer_id, current_user)
+        else:
+            printer_id = db.query(Job.printer_id).filter_by(id=job_id).scalar()
+            if printer_id is not None:
+                lock_booking_printer(db, printer_id)
+        job = lock_booking_job(db, job_id)
+        require_job_write(current_user, job)
+        if request or job.printer_id == printer_id:
+            break
+        # A concurrent move changed the legacy start's implicit destination.
+        # Release both locks before acquiring the new printer.
+        db.rollback()
 
     now = not_before.now_utc()
     if not_before.blocks(job.not_before, now):
         raise HTTPException(409, 'not_before: ' + not_before.message(job.not_before, db))
     assigned, linked = {}, None
-    printer_id = request.printer_id if request else job.printer_id
     if request:
-        assigned = assign_printer(db, job, current_user, db.get(Printer, printer_id), request.print_id)
+        assigned = assign_printer(db, job, current_user, printer, request.print_id)
     legacy_candidate = (not request and can_bind_on_printer(db, printer_id, current_user)
                         and visible_running_candidate(db, job.id, printer_id, current_user) is not None)
-    if legacy_candidate:
-        lock_printer(db, printer_id)
     if not transition_job(db, job_id, JobStatus.PRINTING, "operator",
                           where="hold IS NOT TRUE AND (not_before IS NULL OR not_before <= :now)",
                           params={"now": not_before.sql_cutoff(now, db.get_bind().dialect.name)},
@@ -110,8 +128,6 @@ def start_job(job_id: int, current_user: dict = Depends(require_action("jobs.sta
             raise HTTPException(status_code=409, detail="Job is held; release the hold before starting it")
         raise HTTPException(status_code=400, detail=f"Cannot start job in {_status_value(job.status)} status")
     db.refresh(job)
-    # A concurrent move may have changed the assignment before the legacy start
-    # won the job transition. Only bind on the printer we actually serialized.
     may_link = can_bind_on_printer(db, job.printer_id, current_user)
     if (request or legacy_candidate) and job.printer_id == printer_id and may_link:
         linked = bind_running_print(db, job.id, printer_id, current_user, expected_id=request.print_id if request else None)
@@ -557,15 +573,16 @@ def move_job(
     job = db.query(Job).filter(Job.id == job_id).first()
     require_job_write(current_user, job)
     assert_generic_job_mutation_allowed(db, job_id)
+    sqlite_writer(db)
     production_orders = prepare_job_write(db, [job_id])
-    job = db.query(Job).filter(Job.id == job_id).populate_existing().first()
+    printer = _lock_requested_printer(db, request.printer_id, current_user)
+    job = lock_booking_job(db, job_id)
     require_job_write(current_user, job)
 
     if job.status not in (JobStatus.PENDING, JobStatus.SCHEDULED):
         raise HTTPException(409, 'Only pending or scheduled jobs can be moved; reset terminal work explicitly')
 
-    from modules.jobs.pinning import can_operate_move_printer, move_destination_refusal
-    printer = db.query(Printer).filter(Printer.id == request.printer_id).first()
+    from modules.jobs.pinning import move_destination_refusal
     if not can_operate_move_printer(current_user, printer):
         raise HTTPException(status_code=404, detail="Printer not found")
 
@@ -586,25 +603,14 @@ def move_job(
     scheduled_end = request.scheduled_start + timedelta(hours=duration_hours)
 
     from core import printer_reservations as calendar
-    if calendar.enabled():
-        lock_printer(db, printer.id)
-        reserved = calendar.start_conflict(db, printer.id, job, request.scheduled_start, duration_hours)
-        if reserved:
-            raise HTTPException(409, calendar.manual_message(db, reserved, now))
-
-    # Check for conflicts (other jobs on same printer overlapping this time)
-    conflict = db.query(Job).filter(
-        Job.id != job_id,
-        Job.printer_id == request.printer_id,
-        Job.status.in_([JobStatus.SCHEDULED, JobStatus.PRINTING]),
-        Job.scheduled_start < scheduled_end,
-        Job.scheduled_end > request.scheduled_start
-    ).first()
-
+    conflict = booking_conflict(db, job, printer.id, request.scheduled_start, scheduled_end,
+                                earliest_end=request.scheduled_start)
     if conflict:
+        if conflict.reservation:
+            raise HTTPException(409, calendar.manual_message(db, conflict.reservation, now))
         from core.controlled_parts import allowed
         detail = (f"Time slot conflicts with job '{conflict.item_name}'"
-                  if allowed(db, 'job', conflict.id, current_user)
+                  if allowed(db, 'job', conflict.job_id, current_user)
                   else 'Time slot conflicts with another job')
         raise HTTPException(status_code=400, detail=detail)
 

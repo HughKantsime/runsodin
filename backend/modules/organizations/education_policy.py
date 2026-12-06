@@ -16,6 +16,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError as SQLAlchemyIntegrityError
 from sqlalchemy.orm import Session
 from core.interfaces.education_policy import (
+    PlannedSlot,
     is_education_reserved_filename,
     parse_education_token,
 )
@@ -382,6 +383,7 @@ def advance_schedule(
     job_id: int,
     printer_id: int,
     expected_revision: int,
+    planned_slot: PlannedSlot | None = None,
 ) -> bool:
     """CAS pending to scheduled and record it without owning the transaction."""
     from modules.organizations.education_training_policy import job_training_allowed
@@ -398,10 +400,19 @@ def advance_schedule(
         or context["status"] != "pending"
     ):
         return False
+    if planned_slot is None:
+        from modules.jobs.services import immediate_booking
+        fields = immediate_booking(db, job_id, printer_id)
+        if fields is None:
+            return False
+    else:
+        # The planner checked this exact fit under the job and printer locks.
+        start, end, score = planned_slot
+        fields = {"scheduled_start": start, "scheduled_end": end, "match_score": score}
     try:
         with db.begin_nested():
             job_changed = transition_result(db, job_id, "scheduled", "education",
-                from_states=("pending",),
+                from_states=("pending",), extra_fields=fields,
                 where="charged_to_org_id=:org_id AND printer_id=:printer_id "
                       "AND NOT EXISTS (SELECT 1 FROM printer_dispatch_claims dc WHERE dc.printer_id=:printer_id)",
                 params={"org_id": context["org_id"], "printer_id": printer_id})

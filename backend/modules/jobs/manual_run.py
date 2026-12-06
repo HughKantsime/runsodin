@@ -17,7 +17,6 @@ from core.print_file_binding import job_file_id, require_bound_target
 from core.printer_display_facts import may_read
 from core.rbac import check_org_access, has_permission
 from modules.printers.models import Printer
-from modules.jobs.write_access import require_job_write
 from modules.jobs.pinning import can_operate_move_printer, move_destination_refusal, parse_target, pin_columns, ISSUE_DELETED
 
 
@@ -62,14 +61,9 @@ def stale_preview():
 
 
 def assign_printer(db, job, actor, printer, expected_id):
+    """Validate the destination while start_job owns the printer and job locks."""
     if not can_operate_move_printer(actor, printer):
         raise HTTPException(404, 'Printer not found')
-    lock_printer(db, printer.id)
-    db.refresh(printer)
-    if not can_operate_move_printer(actor, printer):
-        raise HTTPException(404, 'Printer not found')
-    db.refresh(job, with_for_update=True)
-    require_job_write(actor, job)
     if expected_id is not None:
         candidate = visible_running_candidate(db, job.id, printer.id, actor, expected_id=expected_id)
         if candidate is None or candidate['id'] != expected_id:
