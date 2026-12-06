@@ -56,7 +56,9 @@ class TestCompleteJobAtomicTransition:
             "complete_job must transition through modules.jobs.state_machine.transition_job"
         assert re.search(r"if not applied:", fn_src), "a lost race / retry must take the no-side-effect path"
         machine = (BACKEND_DIR / "modules" / "jobs" / "state_machine.py").read_text()
-        assert "WHERE id=:sm_job " in machine and "AND status IN (" in machine
+        # The guard is built once and used by the UPDATE (and by the re-open budget read).
+        assert 'predicate = f"id=:sm_job AND {status_clause}"' in machine and "AND status IN (" in machine
+        assert 'statement = f"UPDATE jobs SET {\', \'.join(sets)} WHERE {predicate}"' in machine
         assert ".rowcount" in machine
 
     def test_no_python_level_status_guard_only(self):
