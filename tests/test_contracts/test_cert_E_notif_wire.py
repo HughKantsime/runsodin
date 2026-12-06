@@ -161,7 +161,7 @@ def test_capture_webhook_and_smtp_admin_wire(wire_app, notif_env):
     notif_env.execute(text("UPDATE webhooks SET created_at='2026-10-01 00:00:00', updated_at='2026-10-01 00:00:00'"))
     notif_env.commit()
     hooks = client.get('/webhooks').json()
-    assert hooks[0]['url'] == 'https://discord.cert-e.test/api/webhooks/1/x'
+    assert hooks[0]['destination'] == 'https://….cert-e.test'
     smtp = client.put('/smtp-config', json={'enabled': True, 'host': 'smtp.cert-e.test', 'port': 2525, 'username': 'odin',
                                             'password': 'synthetic-noncredential', 'from_address': 'odin@example.test'})
     assert smtp.status_code == 200

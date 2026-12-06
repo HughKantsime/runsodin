@@ -331,6 +331,7 @@ export default function WebhookSettings() {
                 <div>
                   <div className="font-medium">{webhook.name}</div>
                   <div className="text-xs text-[var(--brand-text-muted)] capitalize">{webhook.webhook_type}</div>
+                  <div className="break-all text-xs text-[var(--brand-text-muted)]">{webhook.destination}</div>
                 </div>
               </div>
               <div className="flex items-center gap-2">
