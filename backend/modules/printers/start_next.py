@@ -120,14 +120,20 @@ def start(db, printer, user, data, *, background=False):
     db.rollback()
     engine = db.get_bind()
     from core.order_production import prepare_job_write, reconcile_job_write
-    from modules.jobs.services import lock_booking_job, lock_booking_printer
+    from modules.jobs.services import lock_booking_job, lock_booking_printer, sqlite_writer
     with engine.begin() as conn, Session(bind=conn) as claim_db:
-        parents = prepare_job_write(claim_db, [data.suggested_job_id], {'printer_id': printer_id})
-        job = lock_booking_job(claim_db, data.suggested_job_id)
-        locked_printer = lock_booking_printer(claim_db, printer_id)
+        # On SQLite, replay and parent linkage must see the last committed writer.
+        sqlite_writer(claim_db)
         prior = load(conn, key)
         if prior is not None:
             return replay(prior, user, printer_id)
+        parents = prepare_job_write(claim_db, [data.suggested_job_id], {'printer_id': printer_id})
+        locked_printer = lock_booking_printer(claim_db, printer_id)
+        # Another request may have committed the key while we waited.
+        prior = load(conn, key)
+        if prior is not None:
+            return replay(prior, user, printer_id)
+        job = lock_booking_job(claim_db, data.suggested_job_id)
         if locked_printer is None or admission_facts(conn, data.suggested_job_id, printer_id) != facts:
             raise HTTPException(409, 'Candidate changed before it could be claimed')
         # The guard binds the exact candidate/revision and finished attempt to a

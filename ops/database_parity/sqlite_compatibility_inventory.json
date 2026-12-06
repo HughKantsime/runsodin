@@ -2034,7 +2034,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 57,
+      "line": 56,
       "path": "backend/modules/jobs/manual_run.py",
       "pattern": "audited-text-sql",
       "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
@@ -2042,7 +2042,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 81,
+      "line": 75,
       "path": "backend/modules/jobs/manual_run.py",
       "pattern": "audited-text-sql",
       "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
@@ -2050,7 +2050,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 100,
+      "line": 94,
       "path": "backend/modules/jobs/manual_run.py",
       "pattern": "audited-text-sql",
       "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
@@ -2058,7 +2058,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 105,
+      "line": 99,
       "path": "backend/modules/jobs/manual_run.py",
       "pattern": "audited-text-sql",
       "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
@@ -2066,7 +2066,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 120,
+      "line": 114,
       "path": "backend/modules/jobs/manual_run.py",
       "pattern": "audited-text-sql",
       "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
@@ -2074,7 +2074,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 172,
+      "line": 166,
       "path": "backend/modules/jobs/manual_run.py",
       "pattern": "audited-text-sql",
       "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
@@ -2082,7 +2082,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 191,
+      "line": 185,
       "path": "backend/modules/jobs/manual_run.py",
       "pattern": "audited-text-sql",
       "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
@@ -2090,7 +2090,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 193,
+      "line": 187,
       "path": "backend/modules/jobs/manual_run.py",
       "pattern": "audited-text-sql",
       "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
@@ -2098,7 +2098,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 199,
+      "line": 193,
       "path": "backend/modules/jobs/manual_run.py",
       "pattern": "audited-text-sql",
       "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
@@ -2106,7 +2106,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 218,
+      "line": 212,
       "path": "backend/modules/jobs/manual_run.py",
       "pattern": "audited-text-sql",
       "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
@@ -2114,7 +2114,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 226,
+      "line": 220,
       "path": "backend/modules/jobs/manual_run.py",
       "pattern": "audited-text-sql",
       "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
@@ -2122,7 +2122,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 235,
+      "line": 229,
       "path": "backend/modules/jobs/manual_run.py",
       "pattern": "audited-text-sql",
       "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",

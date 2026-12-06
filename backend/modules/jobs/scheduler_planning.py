@@ -497,9 +497,13 @@ class SchedulerPlanning:
         from core.printer_maintenance import hold_reason
         from modules.jobs.scheduler import PrinterState
 
-        # lock_mapping_edit holds the job (NOWAIT on PostgreSQL). Both writers
-        # take the printer second and hold it through the occupancy check and commit.
-        printer = lock_booking_printer(db, job.printer_id)
+        # A generic PATCH already holds the mapping-edit job lock. Preserve its
+        # fast busy refusal: never wait on a printer while holding that job.
+        printer = lock_booking_printer(db, job.printer_id, skip_locked=True)
+        if printer is None and db.query(Printer.id).filter_by(id=job.printer_id, is_active=True).first():
+            from fastapi import HTTPException
+            db.rollback()
+            raise HTTPException(409, "The schedule is being updated. Try again in a moment.")
         if printer is None or not printer.is_active or hold_reason(db, printer.id):
             return None
         start = self._round_up_to_next_slot(now)
@@ -545,7 +549,7 @@ class SchedulerPlanning:
                                     earliest_end=earliest_end)
         if conflict is None:
             return None
-        return total if conflict.until is None else self._time_to_slot_ceil(conflict.until, start)
+        return self._time_to_slot_ceil(conflict.until, start)
 
     def _booked_capacity(self, db, printer_states, planning_now, start_date, total_slots, errors, *, exclude_job=None):
         from modules.jobs.scheduler import needs_person_between_jobs

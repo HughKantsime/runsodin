@@ -9,6 +9,7 @@ from core.ams_mapping import mapping_audit_details
 from core.print_payload import MappingMaterialMismatch, canonical_loaded_material
 from core.rbac import check_org_access
 from modules.jobs.education_guard import assert_generic_job_mutation_allowed
+from modules.jobs.occupancy import sqlite_writer
 from modules.jobs.pinning import job_pin, pin_columns, pinned_printer_id
 
 
@@ -22,6 +23,7 @@ def lock_mapping_edit(db, job_id, updates):
                  if db.get_bind().dialect.name == 'postgresql' else
                  'UPDATE jobs SET id=id WHERE id=:id')
     try:
+        sqlite_writer(db)
         db.execute(text(statement), {'id': job_id})
     except OperationalError:
         db.rollback()
