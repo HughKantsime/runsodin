@@ -461,34 +461,57 @@ class SchedulerPlanning:
         return self._finish_run(db, result, len(pending_jobs), skipped,
                                 before_commit=license_recheck if result.assignments and license_lock.enabled() else None)
 
+    def _printing_windows(self, db, printer_id=None):
+        from collections import defaultdict
+        from core.attended_hours import printer_ready_at
+        from core.printer_reservations import utc
+        from modules.jobs.scheduler import needs_person_between_jobs
+
+        rows = db.query(Printer, Job.scheduled_start, Job.scheduled_end).join(Job, Job.printer_id == Printer.id).filter(
+            Job.status == JobStatus.PRINTING, Job.scheduled_start.isnot(None), Job.scheduled_end.isnot(None))
+        if printer_id is not None:
+            rows = rows.filter(Printer.id == printer_id)
+        windows = defaultdict(list)
+        for printer, start, end in rows:
+            if self._attended_enabled() and needs_person_between_jobs(printer):
+                end = printer_ready_at(end, self.config.attended_hours, self.config.attended_timezone,
+                                       bed_clear_minutes=printer.bed_clear_minutes)
+            windows[printer.id].append((utc(start), utc(end) if end is not None else datetime.max))
+        return windows
+
     def _displaced_bookings(self, db, candidate_ids, reservations):
-        """Return scheduled jobs displaced by a later reservation, locked for re-planning."""
+        """Lock and recheck bookings displaced by a reservation or a running print."""
         from core import printer_reservations as calendar
 
-        if not reservations:
+        printing = self._printing_windows(db)
+        printers = reservations.keys() | printing.keys()
+        if not printers:
             return set()
         scheduled = db.query(Job).filter(Job.id.in_(candidate_ids), Job.status == JobStatus.SCHEDULED,
-            Job.printer_id.in_(reservations), Job.scheduled_start.isnot(None), Job.scheduled_end.isnot(None))
+            Job.printer_id.in_(printers), Job.scheduled_start.isnot(None), Job.scheduled_end.isnot(None))
         candidates = scheduled.order_by(Job.id).all()
-        members = calendar.memberships(db, candidates)
+        members = calendar.memberships(db, candidates) if reservations else {}
 
-        def conflict(job, windows, groups):
-            uid = calendar.job_user(job)
-            finish = job.scheduled_end
+        def conflict(job, windows, groups, runs):
+            start, finish = calendar.utc(job.scheduled_start), calendar.utc(job.scheduled_end)
             if job.known_duration:
-                finish = max(calendar.utc(finish), calendar.utc(job.scheduled_start) + timedelta(hours=job.known_duration))
-            return calendar.reservation_blocks(windows, uid, groups.get(uid), job.scheduled_start, finish)
+                finish = max(finish, start + timedelta(hours=job.known_duration))
+            if any(began < finish and start < ready for began, ready in runs):
+                return True
+            uid = calendar.job_user(job)
+            return calendar.reservation_blocks(windows, uid, groups.get(uid), start, finish)
 
         displaced = set()
         for old in candidates:
-            if not conflict(old, reservations[old.printer_id], members):
+            if not conflict(old, reservations.get(old.printer_id, ()), members, printing.get(old.printer_id, ())):
                 continue
             sqlite_writer(db)
             job = scheduled.filter(Job.id == old.id).with_for_update(skip_locked=True).populate_existing().first()
             if not job or lock_booking_printer(db, job.printer_id, skip_locked=True) is None:
                 continue
             current = calendar.windows(db, [job.printer_id], job.scheduled_start).get(job.printer_id, ())
-            if conflict(job, current, calendar.memberships(db, [job])):
+            runs = self._printing_windows(db, job.printer_id).get(job.printer_id, ())
+            if conflict(job, current, calendar.memberships(db, [job]) if current else {}, runs):
                 displaced.add(job.id)
         return displaced
 
@@ -625,7 +648,8 @@ class SchedulerPlanning:
                 else:
                     effective_end = computed_end
                 horizon_start = start_date.replace(tzinfo=timezone.utc) if start_date.tzinfo is None else start_date
-                if exclude_job is not None or effective_end > horizon_start:
+                if (exclude_job is not None or effective_end > horizon_start
+                        or (job.status == JobStatus.PRINTING and exact_end is not None)):
                     ready_slot = self._printer_ready_slot(effective_end, start_date, total_slots, state.printer.bed_clear_minutes)
                     for s in range(max(0, end_slot), min(total_slots, ready_slot)):
                         usage_map.setdefault((job.printer_id, s), "CLEAR")

@@ -216,22 +216,44 @@ def transition_job(executor, job_id: int, to, actor: str, *,
         with session as db:
             warning = admit_existing_job(db, job_id, job, approval=False)
     statement = f"UPDATE jobs SET {', '.join(sets)} WHERE {predicate}"
-    if _execute(executor, statement, values) != 1:
+    if to == PRINTING and actor != "outside_binding":
+        # Only the first transition books time. A monitor and dispatch can both
+        # acknowledge the same start; a later acknowledgement keeps its interval.
+        if _execute(executor, statement + " AND status <> 'printing'", values) == 1:
+            _book_started_job(executor, job_id)
+        elif PRINTING not in allowed or _execute(executor, statement + " AND status = 'printing'", values) != 1:
+            return False
+    elif _execute(executor, statement, values) != 1:
         return False
     from core.quota import admission_key, recharge_reopened_job, release_job_quota
     if to in (PRINTING, COMPLETED, FAILED) or (to == CANCELLED and actor in ("monitor", "education")):
         # A physical outcome stays charged even after a reset clears actual_start.
         _execute(executor, "DELETE FROM system_config WHERE key=:key", {"key": admission_key(job_id)})
     elif to == REJECTED or (to == CANCELLED and actor == "operator"):
-        release_job_quota(_quota_transaction(executor), job_id)
+        release_job_quota(_transaction_view(executor), job_id)
     elif reopening:
         if budget_response is not None:
             budget_response.update(warning)
-        recharge_reopened_job(_quota_transaction(executor), job_id)
+        recharge_reopened_job(_transaction_view(executor), job_id)
     return True
 
 
-def _quota_transaction(executor):
+def _book_started_job(executor, job_id):
+    # The guarded UPDATE already owns the job row. Read its current duration
+    # and write both timestamps in that transaction, including for DBAPI monitors.
+    from sqlalchemy import text
+    from modules.jobs.models import known_duration_hours
+    from modules.jobs.occupancy import immediate_booking_times
+
+    db = _transaction_view(executor)
+    inputs = db.execute(text("SELECT j.duration_hours, m.build_time_hours, j.quantity FROM jobs j "
+                             "LEFT JOIN models m ON m.id=j.model_id WHERE j.id=:job"), {"job": job_id}).one()
+    fields = immediate_booking_times(known_duration_hours(*inputs))
+    db.execute(text("UPDATE jobs SET scheduled_start=:scheduled_start, scheduled_end=:scheduled_end "
+                    "WHERE id=:job"), {**fields, "job": job_id})
+
+
+def _transaction_view(executor):
     from core.dispatch_observation_executor import TransactionView
     return executor if hasattr(executor, "dialect") else TransactionView(executor)
 

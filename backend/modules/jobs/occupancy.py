@@ -84,7 +84,11 @@ def immediate_booking(db, job_id, printer_id):
     job = lock_booking_job(db, job_id)
     if job is None or job.printer_id != printer_id:
         return None
+    return immediate_booking_times(job.known_duration)
+
+
+def immediate_booking_times(duration):
+    """The occupied interval when a job starts now, without guessing its length."""
     start = not_before.now_utc()
-    duration = job.known_duration
     end = start + timedelta(hours=duration) if duration is not None else None
     return {"scheduled_start": start, "scheduled_end": end}
