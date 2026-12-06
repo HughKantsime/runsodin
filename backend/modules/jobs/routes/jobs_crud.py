@@ -44,7 +44,7 @@ from modules.jobs.queue_creation import (
     _stage_prospective_queue_values,
     _stage_queue_entries,
 )
-from modules.jobs.not_before import adjust_scheduled_start, apply_due_hold, apply_priced_due_hold, requested_start
+from modules.jobs.not_before import adjust_scheduled_start, apply_due_hold, apply_priced_due_hold
 from modules.jobs.pinning import _pin_checked_changes, _target_columns, _target_printer_id
 from modules.printers.models import Printer
 from modules.jobs.schemas import JobCreate, JobUpdate, JobResponse, JobDetailResponse, JobSummary
@@ -238,7 +238,7 @@ def create_job(
     assert_generic_model_reference_allowed(db, job.model_id)
     pinned_printer_id = _target_printer_id(db, current_user, job.printer_id, job.target_type, job.target_filter)
     dry_run = is_dry_run(request)
-    start = requested_start(db, job, pinned_printer_id) if dry_run else job.not_before
+    start = job.not_before
     estimated_cost, suggested_price, _ = (None, None, None)
     if job.model_id:
         estimated_cost, suggested_price, _ = calculate_job_cost(db, model_id=job.model_id, planned_start=start)
@@ -295,17 +295,26 @@ def create_job(
         **_target_columns(job, pinned_printer_id),
     )
 
-    staged_hold = job.hold_start_until_due and not dry_run
     settings = None
-    if staged_hold:
-        # The final hold time (and tariff) is determined on the staged row.
-        # Acquire budget authority before staging, then admit its final price once.
-        if db_job.estimated_cost is not None:
-            settings = admission_settings(db, db_job.charged_to_org_id)
-        _stage_prospective_queue_job(db, db_job, current_user)
-        apply_priced_due_hold(db, db_job, True)
-    warning = admit_budget(db, current_user, db_job.charged_to_org_id, db_job.estimated_cost,
-                           preview=dry_run, prepared_settings=settings, exclude_job=db_job.id)
+    staged_ids = ()
+    if job.hold_start_until_due:
+        if job.model_id:
+            settings = admission_settings(db, db_job.charged_to_org_id, preview=dry_run)
+        # Both requests price the same staged booking. A preview discards its
+        # temporary job and economic identity before reading the budget.
+        savepoint = db.begin_nested() if dry_run else None
+        try:
+            _stage_prospective_queue_job(db, db_job, current_user)
+            apply_priced_due_hold(db, db_job, True)
+            estimated_cost, suggested_price = db_job.estimated_cost, db_job.suggested_price
+            start = db_job.not_before
+            if not dry_run:
+                staged_ids = (db_job.id,)
+        finally:
+            if savepoint is not None:
+                savepoint.rollback()
+    warning = admit_budget(db, current_user, db_job.charged_to_org_id, estimated_cost,
+                           preview=dry_run, prepared_settings=settings, exclude_jobs=staged_ids)
     if dry_run:
         preview = dry_run_preview(
             would_execute={
@@ -345,7 +354,7 @@ def create_job(
                   else "queue_added" if initial_status == "pending" and current_user else None)
 
     charge = charge_job_quota(db, current_user)
-    if not staged_hold:
+    if not job.hold_start_until_due:
         _stage_prospective_queue_job(db, db_job, current_user)
     db.flush()
     remember_job_charge(db, charge, [db_job.id])

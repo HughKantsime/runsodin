@@ -19,7 +19,7 @@ from core.rbac import require_superadmin, require_role
 from core.auth import hash_password
 from modules.organizations.square_setup_grants import check_grant_expiry, lock_accounts, set_scopes
 from modules.organizations.password_reset import current_session_jti
-from core.budgets import BUDGET_KEYS, UNSCOPED_KEY, budget_settings, budget_state, validate_budget
+from core.budgets import BUDGET_KEYS, UNSCOPED_KEY, budget_scope, budget_settings, budget_state, validate_budget
 from core.quota import _get_quota_usage
 from core.rate_limit import limiter
 from license_manager import require_feature
@@ -386,9 +386,9 @@ async def revoke_api_token(token_id: int, current_user: dict = Depends(require_r
 def current_budget(current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):
     require_feature("print_quotas")
     group = current_user.get("group_id")
-    org = db.scalar(text("SELECT id FROM groups WHERE id=:id AND is_org IS TRUE"), {"id": group}) if group else None
+    org, settings = budget_scope(db, group)
     can_edit = current_user["role"] == "admin" and (group is None or org is not None)
-    return {**budget_state(db, org), "can_edit": can_edit}
+    return {**budget_state(db, org, settings=settings), "can_edit": can_edit}
 
 
 @router.get("/admin/budgets/unscoped", tags=["Quotas"])
@@ -403,12 +403,6 @@ def set_unscoped_budget(body: dict, current_user: dict = Depends(require_superad
     if set(body) - BUDGET_KEYS or not body:
         raise HTTPException(422, "Set a monthly amount or choose how to handle prints over budget.")
     validate_budget(body)
-    if db.get_bind().dialect.name == "postgresql" and not db.scalar(
-        text("SELECT 1 FROM system_config WHERE key=:key"), {"key": UNSCOPED_KEY}
-    ):
-        # No settings row to lock yet. Fence the relation lock of every job writer
-        # for this first save only. Ordinary settings edits serialize on their row.
-        db.execute(text("LOCK TABLE jobs IN SHARE MODE"))
     # Create or lock the same settings row used for admission, then merge a partial edit.
     db.execute(text("INSERT INTO system_config(key,value) VALUES(:key,'{}') "
                     "ON CONFLICT(key) DO UPDATE SET key=excluded.key"), {"key": UNSCOPED_KEY})

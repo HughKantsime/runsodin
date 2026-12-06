@@ -59,7 +59,6 @@ def test_admission_census():
         "seed_edu_sandbox.seed_connection": "synthetic Education sandbox seed",
         "seed_release_gate._ensure_domain_graph": "synthetic release fixture",
         "seed_demo_full.main": "synthetic demo farm seed",
-        "not_before.requested_start": "transient ORM object for preview, never inserted",
         "repeat.build_repeated_job": "constructed here, admitted by repeat_job",
         "queue_creation._stage_prospective_queue_values": "provider stages its caller's admitted values",
         "queue_creation_provider.stage_values": "provider delegates to queue_creation",
@@ -433,16 +432,57 @@ def test_reopen_uses_original_month_and_counts_job_once(api, review_db, route, o
 
 
 @both_databases
-def test_dry_run_budget(api, review_db, monkeypatch):
+def test_due_held_bulk_uses_final_total(api, review_db, monkeypatch):
+    from modules.models_library import services
+    from modules.models_library.models import Model
+    client, user = api
+    user.update(role="admin", id=3)
+    db = review_db
+    db.add(Model(id=90, name="Bulk", org_id=1))
+    monkeypatch.setattr(services, "calculate_job_cost",
+                        lambda db, *, model_id, planned_start: (6 if planned_start else 3, 8, 25))
+    held = {"item_name": "Held", "model_id": 90, "hold_start_until_due": True,
+            "due_date": (datetime.now(timezone.utc) + timedelta(days=4)).isoformat()}
+    body = [held, {"item_name": "Ordinary", "model_id": 90}]
+    set_budget(db, 8)
+    def rows():
+        return [db.scalar(text(f"SELECT COUNT(*) FROM {table}"))
+                for table in ("jobs", "cost_identities", "audit_logs", "quota_usage")]
+    before = rows()
+    blocked = client.post("/api/v1/jobs/bulk", json=body)
+    assert blocked.status_code == 429, blocked.text
+    assert rows() == before
+    message = blocked.json()["detail"]
+    assert "8.00 left, this print is about 9.00" in message
+    set_budget(db, 8, "warn")
+    created = client.post("/api/v1/jobs/bulk", json=body)
+    assert created.status_code == 201, created.text
+    assert [row["estimated_cost"] for row in created.json()] == [6, 3]
+    assert all(row["budget_warning"] == message for row in created.json())
+    assert budget_state(db, 1)["reserved"] == 9
+
+
+@pytest.mark.parametrize("staged_booking", [False, True])
+@both_databases
+def test_dry_run_budget(api, review_db, monkeypatch, staged_booking):
     from modules.models_library import services
     from modules.models_library.models import Model
     client, user = api
     user.update(role="admin", id=3)
     db = review_db
     db.add(Model(id=90, name="Preview", org_id=1))
-    # The effective start of a due hold can change the electricity price.
+    from modules.jobs.routes import jobs_crud
+    stage = jobs_crud._stage_prospective_queue_job
+    scheduled = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)
+    def stage_with_booking(db, job, actor):
+        stage(db, job, actor)
+        job.scheduled_start = scheduled
+    if staged_booking:
+        monkeypatch.setattr(jobs_crud, "_stage_prospective_queue_job", stage_with_booking)
+    # A staged booking takes precedence over the requested due hold.
     def priced(db, *, model_id, planned_start):
-        return (6 if planned_start else 3, 8, 25)
+        final_start = planned_start == scheduled if staged_booking else planned_start is not None
+        return (6 if final_start else 3, 8, 25)
     monkeypatch.setattr(services, "calculate_job_cost", priced)
     payload = {"item_name": "Preview", "model_id": 90, "hold_start_until_due": True,
                "due_date": (datetime.now(timezone.utc) + timedelta(days=4)).isoformat()}
@@ -455,6 +495,7 @@ def test_dry_run_budget(api, review_db, monkeypatch):
     set_budget(db, 5, "warn")
     preview = client.post("/api/v1/jobs", json=payload, headers={"X-Dry-Run": "true"})
     assert preview.json()["dry_run"] and preview.json()["budget_warning"] == real.json()["detail"]
+    assert preview.json()["would_execute"]["estimated_cost"] == 6
     assert db.scalar(text("SELECT COUNT(*) FROM jobs")) == before
     set_budget(db, 6)
     actual = client.post("/api/v1/jobs", json=payload)
@@ -464,16 +505,27 @@ def test_dry_run_budget(api, review_db, monkeypatch):
 
 
 @both_databases
-def test_ordinary_group_sees_unscoped_read_only_budget(api, review_db):
+def test_ordinary_group_sees_unscoped_read_only_budget(api, review_db, monkeypatch):
+    from modules.models_library import services
+    from modules.models_library.models import Model
     client, user = api
     user.update(role="admin", id=3)
     review_db.execute(text("UPDATE groups SET is_org=FALSE WHERE id=1"))
+    review_db.add(Model(id=90, name="Group print", org_id=1))
+    review_db.execute(text("INSERT INTO jobs(item_name,status,estimated_cost,charged_to_org_id) "
+                           "VALUES('Other org','pending',42,2)"))
+    monkeypatch.setattr(services, "calculate_job_cost", lambda *a, **kw: (10, 12, 25))
     set_budget(review_db, 17, org=None)
     response = client.get("/api/v1/budgets/current").json()
     assert response["amount"] == 17 and response["can_edit"] is False
-    job = client.post("/api/v1/jobs", json={"item_name": "Group print"})
+    payload = {"item_name": "Group print", "model_id": 90}
+    job = client.post("/api/v1/jobs", json=payload)
     assert job.status_code == 201, job.text
     assert review_db.scalar(text("SELECT charged_to_org_id FROM jobs WHERE id=:id"), {"id": job.json()["id"]}) == 1
+    state = client.get("/api/v1/budgets/current").json()
+    assert (state["reserved"], state["remaining"]) == (10, 7)
+    refused = client.post("/api/v1/jobs", json=payload)
+    assert refused.status_code == 429 and "7.00 left" in refused.json()["detail"]
 
 
 @both_databases
@@ -494,8 +546,16 @@ def test_status_classification_includes_legacy_values(review_db):
 
 @pytest.mark.parametrize("org", [1, None])
 @both_databases
-def test_absent_budget_adds_no_new_lock(review_db, tier_license, org):
-    tier_license("enterprise")
+def test_absent_budget_adds_no_new_lock(api, review_db, org, monkeypatch):
+    from core.quota import charge_job_quota
+    from modules.models_library import services
+    from modules.models_library.models import Model
+    client, actor = api
+    actor.update(id=3, group_id=org, role="admin", quota_jobs=1)
+    review_db.add(Model(id=90, name="Quota refusal", org_id=org))
+    charge_job_quota(review_db, actor)
+    review_db.commit()
+    monkeypatch.setattr(services, "calculate_job_cost", lambda *a, **kw: (6, 8, 25))
     statements = []
     def record(conn, cursor, sql, params, context, many):
         statements.append(" ".join(sql.lower().split()))
@@ -505,68 +565,47 @@ def test_absent_budget_adds_no_new_lock(review_db, tier_license, org):
         assert admit_budget(review_db, {"id": 3}, org, 6) == {}
     finally:
         event.remove(connection, "before_cursor_execute", record)
-    early = "lock table jobs in row exclusive mode"
-    pg_unscoped = org is None and connection.dialect.name == "postgresql"
-    assert statements.count(early) == int(pg_unscoped)
-    assert statements and all(s == early or (s.startswith("select") and "for update" not in s and
-                              "for no key update" not in s and "advisory" not in s) for s in statements)
-    if pg_unscoped:
-        modes = text("SELECT mode FROM pg_locks WHERE pid=pg_backend_pid() AND relation='jobs'::regclass")
-        admission_locks = set(review_db.scalars(modes))
-        with Session(review_db.get_bind()) as baseline:
-            baseline.execute(text("INSERT INTO jobs(item_name) VALUES('Ordinary insert')"))
-            assert "RowExclusiveLock" in admission_locks <= set(baseline.scalars(modes))
+    assert len(statements) == 1 and statements[0].startswith("select")
+    # An already-exhausted user never reaches a jobs INSERT.
+    engine = review_db.get_bind()
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        refused = client.post("/api/v1/jobs", json={"item_name": "Quota refusal", "model_id": 90})
+        assert refused.status_code == 429 and "Print quota exceeded" in refused.json()["detail"]
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+    assert not any(sql.startswith("insert into jobs") for sql in statements)
+    assert not any("lock " in sql or "for update" in sql or "for no key update" in sql
+                   or "advisory" in sql or sql.startswith("update ") for sql in statements)
 
 
-@pytest.mark.postgresql
-@pytest.mark.parametrize("native_engine", ["postgresql"], indirect=True)
-@pytest.mark.parametrize("first", ["save", "create"])
-def test_first_unscoped_save_serializes_with_creation(review_db, tier_license, first):
+@both_databases
+def test_creation_racing_first_unscoped_save_is_counted(review_db, tier_license):
     from modules.organizations.routes_sessions import set_unscoped_budget
     tier_license("enterprise")
     engine = review_db.get_bind()
-    locked, competing, release = Event(), Event(), Event()
-
-    def transaction(kind):
-        with Session(engine) as db:
-            def observe(conn, cursor, sql, params, context, many):
-                if kind == first and sql.lower().startswith("lock table jobs"):
-                    locked.set()
-                    assert release.wait(10)
-            event.listen(db.connection(), "after_cursor_execute", observe)
-            if kind != first:
-                event.listen(db.connection(), "before_cursor_execute", lambda *args: competing.set(), once=True)
-            if kind == "save":
-                return set_unscoped_budget({"budget_amount": 1, "budget_mode": "block"},
-                                           {"role": "admin", "id": 3, "group_id": None}, db)
-            try:
-                admit_budget(db, {}, None, 6)
-            except OdinError as exc:
-                return exc.status
-            db.execute(text("INSERT INTO jobs(item_name,status,estimated_cost) VALUES('Part','pending',6)"))
-            db.commit()
-            return 201
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        first_result = pool.submit(transaction, first)
-        try:
-            assert locked.wait(10)
-            second_result = pool.submit(transaction, "create" if first == "save" else "save")
-            assert competing.wait(10)
-            with pytest.raises(TimeoutError):
-                second_result.result(timeout=0.1)
-        finally:
-            release.set()
-        results = [first_result.result(timeout=10), second_result.result(timeout=10)]
-    assert (429 if first == "save" else 201) in results
-    assert budget_state(review_db, None)["reserved"] == (0 if first == "save" else 6)
+    with Session(engine) as creator, Session(engine) as admin:
+        assert admit_budget(creator, {}, None, 6) == {}
+        # The first save completes while the admitted creator's transaction is open.
+        statements = []
+        event.listen(admin.connection(), "before_cursor_execute",
+                     lambda conn, cursor, sql, *args: statements.append(sql.strip().lower()))
+        if engine.dialect.name == "postgresql":
+            admin.execute(text("SET LOCAL lock_timeout = '2s'"))
+        set_unscoped_budget({"budget_amount": 1, "budget_mode": "block"},
+                            {"role": "admin", "id": 3, "group_id": None}, admin)
+        assert not any(sql.startswith("lock table") for sql in statements)
+        creator.execute(text("INSERT INTO jobs(item_name,status,estimated_cost) VALUES('Part','pending',6)"))
+        creator.commit()
+    state = budget_state(review_db, None)
+    assert (state["amount"], state["reserved"], state["remaining"]) == (1, 6, -5)
 
 
 @both_databases
 def test_slicer_and_web_create_in_same_user_lock_order(receiver, api, review_db, monkeypatch):
     from core import budgets
     from modules.models_library import services
-    from modules.models_library.routes import models_crud, print_files
+    from modules.models_library.routes import models_crud, print_files, slicer
     from modules.models_library.models import Model
     web, actor = api
     actor.update(id=3, role="admin", quota_jobs=100)
@@ -593,8 +632,23 @@ def test_slicer_and_web_create_in_same_user_lock_order(receiver, api, review_db,
     for module in (budgets, print_files):
         monkeypatch.setattr(module, "admission_settings", overlap)
 
+    # Surface the underlying error kind without exposing a token or SQL parameters.
+    failures = []
+    refusal = slicer.refusal
+    def capture_refusal(exc, *args, **kwargs):
+        failures.append((type(exc).__name__, getattr(getattr(exc, "orig", None), "sqlstate", None)))
+        return refusal(exc, *args, **kwargs)
+    monkeypatch.setattr(slicer, "refusal", capture_refusal)
+
     def check_order(conn, cursor, statement, params, context, many):
         sql = " ".join(statement.lower().split())
+        if "insert into quota_usage" in sql:
+            assert not conn.info.get("already_audited"), "Quota charge after audit append"
+            assert not conn.info.get("locked_user"), "Quota charge after slicer user lock"
+        if sql.startswith("insert into audit_logs"):
+            conn.info["already_audited"] = True
+        if ("from users" in sql and "for update" in sql) or sql.startswith("update users set id=id"):
+            conn.info["locked_user"] = True
         if ("from groups" in sql and "for no key update" in sql) or sql.startswith("update groups set settings_json=settings_json"):
             assert amount is not None, "Scoped creation locked a disabled budget"
             conn.info["budget_first"] = True
@@ -602,7 +656,8 @@ def test_slicer_and_web_create_in_same_user_lock_order(receiver, api, review_db,
                        or "insert into quota_usage" in sql):
             assert conn.info.get("budget_first"), sql
     def clear(conn):
-        conn.info.pop("budget_first", None)
+        for key in ("budget_first", "already_audited", "locked_user"):
+            conn.info.pop(key, None)
     event.listen(engine, "before_cursor_execute", check_order)
     event.listen(engine, "begin", clear)
     try:
@@ -617,11 +672,22 @@ def test_slicer_and_web_create_in_same_user_lock_order(receiver, api, review_db,
                     created = web.post("/api/v1/jobs", json={"item_name": "Web print", "model_id": 90})
                     assert created.status_code == 201, created.text
                     queued = other.result(timeout=15)
-                    assert queued.status_code == 201, queued.text
+                    assert queued.status_code == 201, (queued.text, failures)
     finally:
         event.remove(engine, "before_cursor_execute", check_order)
         event.remove(engine, "begin", clear)
     assert budget_state(review_db, 1)["reserved"] == 32 * 6
+
+
+@both_databases
+def test_slicer_duplicate_keeps_priority_over_exhausted_quota(receiver, review_db):
+    key = mint(receiver, arrival="queue")
+    review_db.execute(text("UPDATE users SET quota_jobs=1 WHERE id=3"))
+    review_db.commit()
+    assert upload(receiver, key).status_code == 201
+    duplicate = upload(receiver, key)
+    assert duplicate.status_code == 409 and "existing job" in duplicate.text
+    assert review_db.scalar(text("SELECT jobs_used FROM quota_usage WHERE user_id=3")) == 1
 
 
 def test_unpriced_budget_wording_in_documentation():
@@ -632,7 +698,7 @@ def test_unpriced_budget_wording_in_documentation():
     assert entry.endswith("Prints with no estimated cost are not counted.")
 
 
-@pytest.mark.parametrize("executor_kind", ["connection", "cursor"])
+@pytest.mark.parametrize("executor_kind", ["session", "connection", "cursor"])
 @both_databases
 def test_reopen_preserves_executor_transaction(review_db, tier_license, monkeypatch, executor_kind):
     from core import db_utils
@@ -643,10 +709,34 @@ def test_reopen_preserves_executor_transaction(review_db, tier_license, monkeypa
     review_db.execute(text("INSERT INTO jobs(id,item_name,status,estimated_cost,charged_to_org_id) "
                            "VALUES(807,'Old print','cancelled',6,1)"))
     set_budget(review_db, 5)
-    with (engine.connect() if executor_kind == "connection" else db_utils.get_db()) as conn:
-        executor = conn if executor_kind == "connection" else conn.cursor()
-        with pytest.raises(OdinError) as refused:
-            transition_job(executor, 807, "pending", "operator")
-        assert refused.value.status == 429
-        conn.rollback()
+    from contextlib import closing
+    if executor_kind == "cursor":
+        with db_utils.get_db() as conn, closing(conn.cursor()) as cursor:
+            with pytest.raises(TypeError, match="Session or Connection"):
+                transition_job(cursor, 807, "pending", "operator")
+            conn.commit()
+    else:
+        with (Session(engine) if executor_kind == "session" else engine.connect()) as executor:
+            with pytest.raises(OdinError) as refused:
+                transition_job(executor, 807, "pending", "operator")
+            assert refused.value.status == 429
+            executor.commit()  # Even a caller that commits the refusal keeps the old status.
+            assert executor.scalar(text("SELECT status FROM jobs WHERE id=807")) == "cancelled"
+            set_budget(review_db, 6)
+            connection = executor.connection() if executor_kind == "session" else executor
+            order = []
+            def record_order(conn, cursor, sql, params, context, many):
+                sql = " ".join(sql.lower().split())
+                if sql.startswith("update groups") or "for no key update" in sql:
+                    order.append("budget")
+                elif sql.startswith("update jobs set status="):
+                    order.append("status")
+            event.listen(connection, "before_cursor_execute", record_order)
+            try:
+                assert transition_job(executor, 807, "pending", "operator")
+            finally:
+                event.remove(connection, "before_cursor_execute", record_order)
+            assert order == ["budget", "status"]
+            assert executor.scalar(text("SELECT status FROM jobs WHERE id=807")) == "pending"
+            executor.rollback()
     assert review_db.scalar(text("SELECT status FROM jobs WHERE id=807")) == "cancelled"

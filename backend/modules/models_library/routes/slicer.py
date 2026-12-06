@@ -209,10 +209,20 @@ def queue_upload(db, actor, file_id, model_id, digest, plate, start, prepared_se
     printer_id = actor["_slicer"]["printer_id"]
     if printer_id is not None:
         accessible_printer(db, printer_id, actor)
-    admit_job(db, actor, file_id, digest)
     options = ModelScheduleOptions(plate_index=plate, hold=not start, print_file_id=file_id, payload_sha256=digest)
-    return stage_model_schedule(db, model_id, printer_id, options, actor, uploaded_file_id=file_id,
-                                prepared_settings=prepared_settings)
+    # Web creation charges quota before appending to the audit chain (which
+    # can lock the actor row). Keep that order inside the queue savepoint.
+    try:
+        staged = stage_model_schedule(db, model_id, printer_id, options, actor, uploaded_file_id=file_id,
+                                      prepared_settings=prepared_settings)
+        db.flush()
+    except (OdinError, HTTPException):
+        # A duplicate refuses the whole upload even if it no longer fits the
+        # budget/quota. The savepoint rolls back this check on every refusal.
+        admit_job(db, actor, file_id, digest)
+        raise
+    admit_job(db, actor, file_id, digest)
+    return staged
 
 
 async def receive(request, db, *, upload):

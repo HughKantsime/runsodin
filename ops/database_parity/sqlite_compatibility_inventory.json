@@ -2018,7 +2018,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 232,
+      "line": 220,
       "path": "backend/modules/jobs/completion_materials.py",
       "pattern": "audited-text-sql",
       "reason": "Completion reads file quantities and the tied job start with bound SQLAlchemy parameters in the caller transaction.",

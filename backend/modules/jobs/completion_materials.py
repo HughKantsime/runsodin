@@ -177,10 +177,6 @@ class _BorrowedDBAPI:
     def __getattr__(self, name):
         return getattr(self.pooled, name)
 
-    @property
-    def is_valid(self):
-        return getattr(self.pooled, "is_valid", True)  # Plain DBAPI connections have no pool proxy.
-
     def rollback(self):
         pass  # The daemon rolls back the entire completion on failure.
 
@@ -190,24 +186,16 @@ class _BorrowedDBAPI:
 
 @contextmanager
 def completion_session(executor):
-    """Use the caller’s existing session or borrow its transaction for ORM work."""
+    """Borrow the monitor transaction for ORM work; the monitor owns its commit."""
     from sqlalchemy.engine import Connection
     from sqlalchemy.orm import Session
 
-    from core.dispatch_observation_executor import TransactionView
-    if isinstance(executor, TransactionView):
-        executor = executor.executor
-    if isinstance(executor, Session):
-        yield executor
-        return
     if isinstance(executor, Connection):
         with Session(bind=executor, join_transaction_mode='rollback_only') as db:
             yield db
         return
 
     from core.db_utils import engine
-    if hasattr(executor, 'fetchone'):  # A monitor may pass its cursor.
-        executor = executor.connection
     pooled = getattr(executor, '_connection', executor)
     with Connection(engine, connection=_BorrowedDBAPI(pooled)) as connection:
         connection.begin()

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from core.base import JobStatus
 from core.db import get_db
 from core.dependencies import log_audit
-from core.budgets import admit_budget
+from core.budgets import admission_settings, admit_budget
 from core.quota import charge_job_quota, remember_job_charge
 from core.rbac import check_org_write, require_action
 from modules.jobs.education_guard import assert_generic_model_reference_allowed
@@ -87,12 +87,25 @@ def create_jobs_bulk(jobs: List[JobCreate], current_user: dict = Depends(require
         )
         db_jobs.append(db_job)
 
+    group_id = current_user.get("group_id")
+    due_held = any(job.hold_start_until_due for job in jobs)
+    settings = None
+    staged_ids = ()
+    if due_held:
+        if any(job.model_id for job in jobs):
+            settings = admission_settings(db, group_id)
+        for db_job, job in zip(db_jobs, jobs):
+            _stage_prospective_queue_job(db, db_job, current_user)
+            apply_priced_due_hold(db, db_job, job.hold_start_until_due)
+        db.flush()
+        staged_ids = tuple(job.id for job in db_jobs)
     prices = [job.estimated_cost for job in db_jobs if job.estimated_cost is not None]
-    warning = admit_budget(db, current_user, current_user.get("group_id"), round(sum(prices), 8) if prices else None)
+    warning = admit_budget(db, current_user, group_id, round(sum(prices), 8) if prices else None,
+                           prepared_settings=settings, exclude_jobs=staged_ids)
     charge = charge_job_quota(db, current_user, len(jobs))
-    for db_job, job in zip(db_jobs, jobs):
-        _stage_prospective_queue_job(db, db_job, current_user)
-        apply_priced_due_hold(db, db_job, job.hold_start_until_due)
+    if not due_held:
+        for db_job in db_jobs:
+            _stage_prospective_queue_job(db, db_job, current_user)
 
     db.flush()
     remember_job_charge(db, charge, [job.id for job in db_jobs])

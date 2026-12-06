@@ -42,20 +42,6 @@ def validate_start(value):
     return utc(value) if value is not None else None
 
 
-def requested_start(db, request, printer_id):
-    from modules.jobs.models import Job
-    from modules.models_library.services import Model
-
-    if request.hold_start_until_due:
-        preview = Job(quantity=request.quantity, duration_hours=request.duration_hours,
-                      printer_id=printer_id, due_date=request.due_date)
-        if request.model_id:
-            from sqlalchemy.orm.attributes import set_committed_value
-            set_committed_value(preview, "model", db.get(Model, request.model_id))
-        return start_for_due(db, preview)
-    return request.not_before
-
-
 def apply_due_hold(db, job, enabled):
     if enabled:
         db.flush()

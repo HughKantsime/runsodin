@@ -159,7 +159,7 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
 
         current_user = await _fresh_upload_actor(db, current_user, required_scope)
         if stage_job is not None:
-            # The file audit can lock the user before the queue callback runs.
+            # Take budget authority before any file or quota writes.
             stage_job = partial(stage_job, prepared_settings=admission_settings(db, current_user.get("group_id")))
             retained = _owned_queue_file(db, file_hash, current_user, ext)
             if retained is not None:
@@ -290,13 +290,13 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
             # This file is new, so a binding here was left by a deleted one: a rebuilt database can reuse its id.
             clear_binding(db, file_id)
             bind_file(db, file_id, target_printer_id)
+            if stage_job is not None:
+                stage_job(file_id, model_id, file_hash)
             log_audit(db, "print_file_uploaded", "print_file", file_id, {"target_printer_id": target_printer_id})
             if current_user.get("_slicer", {}).get("arrival") == "library":
                 from core.slicer_tokens import audit
                 audit(db, current_user, "stored", file_id)
             db.flush()
-            if stage_job is not None:
-                stage_job(file_id, model_id, file_hash)
             commit_started = True
             db.commit()
             if required_scope == "submit:slicer":
@@ -404,13 +404,13 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
             # This file is new, so a binding here was left by a deleted one: a rebuilt database can reuse its id.
             clear_binding(db, file_id)
             bind_file(db, file_id, target_printer_id)
+            if stage_job is not None:
+                stage_job(file_id, model_id, file_hash)
             log_audit(db, "print_file_uploaded", "print_file", file_id, {"target_printer_id": target_printer_id})
             if current_user.get("_slicer", {}).get("arrival") == "library":
                 from core.slicer_tokens import audit
                 audit(db, current_user, "stored", file_id)
             db.flush()
-            if stage_job is not None:
-                stage_job(file_id, model_id, file_hash)
             commit_started = True
             db.commit()
             if required_scope == "submit:slicer":
