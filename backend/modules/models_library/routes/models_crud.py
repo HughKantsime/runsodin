@@ -252,7 +252,7 @@ def schedule_from_model(
     return result
 
 
-def stage_model_schedule(db, model_id, printer_id, options, current_user, *, uploaded_file_id=None):
+def stage_model_schedule(db, model_id, printer_id, options, current_user, *, uploaded_file_id=None, prepared_settings=None):
     from core.interfaces.queue_creation import require_queue_creation_provider
     from modules.jobs.services import viewer_approval_required
     submission = viewer_approval_required(db, current_user)
@@ -371,7 +371,8 @@ def stage_model_schedule(db, model_id, printer_id, options, current_user, *, upl
         estimated_cost = suggested_price = None
         duration_hours = plate_hours
 
-    warning = admit_budget(db, current_user, current_user.get("group_id"), estimated_cost)
+    warning = admit_budget(db, current_user, current_user.get("group_id"), estimated_cost,
+                           prepared_settings=prepared_settings)
     charge = charge_job_quota(db, current_user)
 
     values = {

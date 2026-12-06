@@ -137,7 +137,7 @@ def transition_job(executor, job_id: int, to, actor: str, *,
                    where: Optional[str] = None,
                    params: Optional[Mapping[str, Any]] = None,
                    include_null: bool = False,
-                   retarget: bool = False) -> bool:
+                   retarget: bool = False, budget_response: dict | None = None) -> bool:
     """Atomically move one job to ``to`` if its current status allows it.
 
     ``executor`` may be a SQLAlchemy Session/Connection, a DBAPI connection or a
@@ -205,6 +205,12 @@ def transition_job(executor, job_id: int, to, actor: str, *,
     elif to == REJECTED or (to == CANCELLED and actor == "operator"):
         release_job_quota(_quota_transaction(executor), job_id)
     elif (to, actor) in ((SUBMITTED, "approval"), (PENDING, "operator")):
+        from core.budgets import admit_existing_job
+        from modules.jobs.completion_materials import completion_session
+        with completion_session(executor) as db:
+            warning = admit_existing_job(db, job_id, approval=actor == "approval")
+        if budget_response is not None:
+            budget_response.update(warning)
         recharge_reopened_job(_quota_transaction(executor), job_id)
     return True
 

@@ -199,6 +199,7 @@ export const permissions = {
 }
 
 export interface MonthlyBudget {
+  can_edit?: boolean
   amount: number | null
   mode: 'warn' | 'block'
   spent: number

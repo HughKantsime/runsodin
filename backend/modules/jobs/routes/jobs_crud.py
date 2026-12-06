@@ -30,7 +30,7 @@ from core.rbac import (
     require_role,
 )
 from core.responses import build_next_actions, next_action
-from core.budgets import admit_budget
+from core.budgets import admission_settings, admit_budget
 from core.quota import charge_job_quota, remember_job_charge
 from core.base import JobStatus, AlertType, AlertSeverity
 from modules.jobs.models import Job
@@ -272,11 +272,42 @@ def create_job(
             if not effective_colors and org_settings.get("default_filament_color"):
                 effective_colors = org_settings["default_filament_color"]
 
-    # Phase 2 dry-run gate. After all preconditions/defaults are resolved but
-    # before any DB write or alert dispatch. Agent sees the exact shape the
-    # real call would produce.
+    db_job = Job(
+        item_name=job.item_name,
+        model_id=job.model_id,
+        model_revision_id=model_revision_id,
+        quantity=job.quantity,
+        priority=job.priority,
+        duration_hours=job.duration_hours,
+        colors_required=effective_colors,
+        filament_type=effective_filament_type,
+        notes=job.notes,
+        hold=job.hold,
+        status=initial_status,
+        estimated_cost=estimated_cost,
+        suggested_price=suggested_price,
+        submitted_by=submitted_by,
+        due_date=job.due_date,
+        not_before=job.not_before,
+        charged_to_user_id=current_user["id"] if current_user else None,
+        charged_to_org_id=current_user.get("group_id") if current_user else None,
+        required_tags=job.required_tags or [],
+        **_target_columns(job, pinned_printer_id),
+    )
+
+    staged_hold = job.hold_start_until_due and not dry_run
+    settings = None
+    if staged_hold:
+        # The final hold time (and tariff) is determined on the staged row.
+        # Acquire budget authority before staging, then admit its final price once.
+        if db_job.estimated_cost is not None:
+            settings = admission_settings(db, db_job.charged_to_org_id)
+        _stage_prospective_queue_job(db, db_job, current_user)
+        apply_priced_due_hold(db, db_job, True)
+    warning = admit_budget(db, current_user, db_job.charged_to_org_id, db_job.estimated_cost,
+                           preview=dry_run, prepared_settings=settings, exclude_job=db_job.id)
     if dry_run:
-        return dry_run_preview(
+        preview = dry_run_preview(
             would_execute={
                 "action": "queue_job",
                 "item_name": job.item_name,
@@ -308,36 +339,14 @@ def create_job(
                 "None of these side effects run on dry-run."
             ),
         )
+        return {**preview, **warning}
 
-    db_job = Job(
-        item_name=job.item_name,
-        model_id=job.model_id,
-        model_revision_id=model_revision_id,
-        quantity=job.quantity,
-        priority=job.priority,
-        duration_hours=job.duration_hours,
-        colors_required=effective_colors,
-        filament_type=effective_filament_type,
-        notes=job.notes,
-        hold=job.hold,
-        status=initial_status,
-        estimated_cost=estimated_cost,
-        suggested_price=suggested_price,
-        submitted_by=submitted_by,
-        due_date=job.due_date,
-        not_before=job.not_before,
-        charged_to_user_id=current_user["id"] if current_user else None,
-        charged_to_org_id=current_user.get("group_id") if current_user else None,
-        required_tags=job.required_tags or [],
-        **_target_columns(job, pinned_printer_id),
-    )
     alert_kind = ("job_submitted" if initial_status == "submitted"
                   else "queue_added" if initial_status == "pending" and current_user else None)
 
-    warning = admit_budget(db, current_user, db_job.charged_to_org_id, db_job.estimated_cost)
     charge = charge_job_quota(db, current_user)
-    _stage_prospective_queue_job(db, db_job, current_user)
-    apply_priced_due_hold(db, db_job, job.hold_start_until_due)
+    if not staged_hold:
+        _stage_prospective_queue_job(db, db_job, current_user)
     db.flush()
     remember_job_charge(db, charge, [db_job.id])
     db.refresh(db_job)

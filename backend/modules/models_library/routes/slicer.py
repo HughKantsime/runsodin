@@ -205,13 +205,14 @@ def record_refusal(db, request, stored=None, *, reason=None):
         db.commit()
 
 
-def queue_upload(db, actor, file_id, model_id, digest, plate, start):
+def queue_upload(db, actor, file_id, model_id, digest, plate, start, prepared_settings):
     printer_id = actor["_slicer"]["printer_id"]
     if printer_id is not None:
         accessible_printer(db, printer_id, actor)
     admit_job(db, actor, file_id, digest)
     options = ModelScheduleOptions(plate_index=plate, hold=not start, print_file_id=file_id, payload_sha256=digest)
-    return stage_model_schedule(db, model_id, printer_id, options, actor, uploaded_file_id=file_id)
+    return stage_model_schedule(db, model_id, printer_id, options, actor, uploaded_file_id=file_id,
+                                prepared_settings=prepared_settings)
 
 
 async def receive(request, db, *, upload):
@@ -264,11 +265,12 @@ async def receive(request, db, *, upload):
             queue_error = None
             alert_plan = None
 
-            def stage_job(file_id, model_id, digest):
+            def stage_job(file_id, model_id, digest, *, prepared_settings):
                 nonlocal queue_error, alert_plan, schedule
                 try:
                     with db.begin_nested():
-                        schedule, alert_plan = queue_upload(db, actor, file_id, model_id, digest, plate, start == "true")
+                        schedule, alert_plan = queue_upload(db, actor, file_id, model_id, digest, plate, start == "true",
+                                                            prepared_settings)
                 except DuplicateSlicerJob:
                     raise  # Reject the whole upload, including the new file.
                 except Exception as exc:

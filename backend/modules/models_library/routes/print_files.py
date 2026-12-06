@@ -10,16 +10,15 @@ from typing import Optional
 import json
 import logging
 import os
-import re
+from functools import partial
 import shutil
-import tempfile
 from pathlib import Path
 from sqlalchemy.exc import OperationalError
 from core.dependencies import log_audit
 from modules.models_library.schemas import FileScheduleOptions
 from modules.models_library.library_search import LibraryFilters
 
-from core.budgets import admit_budget
+from core.budgets import admission_settings, admit_budget
 from core.quota import charge_job_quota, remember_job_charge
 from core.display_names import filename_stem, display_names
 from core.base import stored_filament_value
@@ -160,6 +159,8 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
 
         current_user = await _fresh_upload_actor(db, current_user, required_scope)
         if stage_job is not None:
+            # The file audit can lock the user before the queue callback runs.
+            stage_job = partial(stage_job, prepared_settings=admission_settings(db, current_user.get("group_id")))
             retained = _owned_queue_file(db, file_hash, current_user, ext)
             if retained is not None:
                 stage_job(retained["id"], retained["model_id"], file_hash)

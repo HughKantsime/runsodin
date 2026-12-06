@@ -10,7 +10,7 @@ vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { error: vi.
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
 
-const state = { amount: 10, mode: 'warn', spent: 4, reserved: 3, remaining: 3, currency: 'GBP', unpriced_jobs: 2 }
+const state = { can_edit: true, amount: 10, mode: 'warn', spent: 4, reserved: 3, remaining: 3, currency: 'GBP', unpriced_jobs: 2 }
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status })
 
 it.each([3, null])('displays usage and saves limits for scope %s', async groupId => {
@@ -26,6 +26,7 @@ it.each([3, null])('displays usage and saves limits for scope %s', async groupId
   expect(await screen.findByRole('meter')).toHaveAttribute('aria-valuenow', '7')
   expect(screen.getByText(/Spent GBP 4.00 · Reserved GBP 3.00 · Remaining GBP 3.00/)).toBeVisible()
   expect(screen.getByText('2 prints have no cost and are not counted.')).toBeVisible()
+  expect(screen.getByText('Prints with no estimated cost (for example from an uploaded file) are not counted and are never blocked.')).toBeVisible()
   fireEvent.change(screen.getByLabelText(/Monthly amount/), { target: { value: '' } })
   fireEvent.change(screen.getByLabelText(/When a print/), { target: { value: 'block' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save budget' }))
@@ -65,4 +66,14 @@ it('displays one warning per successful creation and the server refusal on a blo
   act(() => result.current.createJob.mutate({ item_name: 'Bracket' }))
   await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining(warning)))
   expect(toast.error).toHaveBeenCalledTimes(1)
+})
+
+it('shows the unpriced explanation with an empty read-only budget and disables editing', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => json({ ...state, can_edit: false, unpriced_jobs: 0 })))
+  render(<BudgetCard groupId={3} />)
+  expect(await screen.findByText('Prints with no estimated cost (for example from an uploaded file) are not counted and are never blocked.')).toBeVisible()
+  expect(screen.getByLabelText(/Monthly amount/)).toBeDisabled()
+  expect(screen.getByLabelText(/When a print/)).toBeDisabled()
+  expect(screen.queryByRole('button', { name: 'Save budget' })).toBeNull()
+  expect(screen.getByRole('meter')).toBeVisible()
 })

@@ -29,8 +29,11 @@ function BudgetEditor({ orgId, ownScope }: { orgId: number | null; ownScope: boo
     return () => { active = false }
   }, [orgId, ownScope])
 
+  const editable = ownScope ? usage?.can_edit === true : true
+
   async function save(event: FormEvent) {
     event.preventDefault()
+    if (!editable) return
     setSaving(true)
     setFeedback('')
     const fields = { budget_amount: amount === '' ? null : Number(amount), budget_mode: mode }
@@ -50,14 +53,15 @@ function BudgetEditor({ orgId, ownScope }: { orgId: number | null; ownScope: boo
     {usage && <form onSubmit={save} className="space-y-3">
       <label className="block">Monthly amount {usage.currency && `(${usage.currency})`}
         <input className="input ml-2" type="number" step="any" min="0" placeholder="No budget"
-          value={amount} onChange={e => setAmount(e.target.value)} />
+          disabled={!editable} value={amount} onChange={e => setAmount(e.target.value)} />
       </label>
       <label className="block">When a print goes over budget
-        <select className="input ml-2" value={mode} onChange={e => setMode(e.target.value as Mode)}>
+        <select className="input ml-2" disabled={!editable} value={mode} onChange={e => setMode(e.target.value as Mode)}>
           <option value="warn">Warn and allow the print</option>
           <option value="block">Block the print</option>
         </select>
       </label>
+      <p>Prints with no estimated cost (for example from an uploaded file) are not counted and are never blocked.</p>
       <div className="space-y-1">
         <p>This month · Spent {formatMoney(usage.spent, usage.currency)} · Reserved {formatMoney(usage.reserved, usage.currency)} · Remaining {formatMoney(usage.remaining, usage.currency, undefined, 'No limit')}</p>
         {usage.amount !== null && <div className="flex h-2 overflow-hidden rounded bg-[var(--brand-card-border)]"
@@ -68,7 +72,7 @@ function BudgetEditor({ orgId, ownScope }: { orgId: number | null; ownScope: boo
         </div>}
         {usage.unpriced_jobs > 0 && <p>{usage.unpriced_jobs === 1 ? '1 print has no cost and is' : `${usage.unpriced_jobs} prints have no cost and are`} not counted.</p>}
       </div>
-      <button className="btn btn-primary" type="submit" disabled={saving}>Save budget</button>
+      {editable && <button className="btn btn-primary" type="submit" disabled={saving}>Save budget</button>}
     </form>}
     {feedback && <p role="status">{feedback}</p>}
   </>

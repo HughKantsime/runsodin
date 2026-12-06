@@ -420,7 +420,7 @@ def _charge_student_quota(db: Session, row) -> dict:
     # A legacy job with no creation date belongs to no calendar month.
     warning = admit_budget(db, {"id": row.submitted_by}, row.org_id,
                            price.estimated_cost if price.created_at is not None else None,
-                           approval_job=row.job_id,
+                           exclude_job=row.job_id, approval=True,
                            created_at=as_utc_datetime(price.created_at) if price.created_at else None)
     try:
         if db.scalar(text("SELECT 1 FROM education_audit_events WHERE org_id=:org "
