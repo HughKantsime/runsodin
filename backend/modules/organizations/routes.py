@@ -18,7 +18,13 @@ from core.db import get_db
 from core.db_compat import execute_insert_returning_id, sql
 from core.rbac import require_role, require_superadmin, get_org_scope
 from core.dependencies import log_audit
-from core.webhook_utils import _validate_webhook_url
+from core.webhook_destination import (
+    CREDENTIAL_FORMATS,
+    UNREADABLE_DESTINATION,
+    decrypt_webhook_url,
+    display_webhook_destination,
+    validate_webhook_destination,
+)
 from license_manager import require_feature
 from modules.organizations.education_policy import (
     USER_HAS_EDUCATION_HISTORY,
@@ -68,6 +74,22 @@ def _get_org_settings(db, org_id: int, *, include_alert_zone=False) -> dict:
         from core.farm_time import alert_local_timezone
         stored["quiet_hours_local_timezone"] = alert_local_timezone(db, stored)
     return {**DEFAULT_ORG_SETTINGS, **stored}
+
+
+def _public_org_settings(settings: dict) -> dict:
+    """Return the API-facing org settings view without disclosing webhook_url."""
+    public = dict(settings)
+    raw = public.get("webhook_url")
+    public["webhook_url"] = None
+    if raw:
+        kind = public.get("webhook_type")
+        destination = display_webhook_destination(kind if isinstance(kind, str) else "", raw)
+        public["webhook_url_set"] = True
+        public["webhook_destination"] = destination or UNREADABLE_DESTINATION
+    else:
+        public["webhook_url_set"] = False
+        public["webhook_destination"] = None
+    return public
 
 
 # =============================================================================
@@ -311,7 +333,7 @@ async def get_org_settings(org_id: int, current_user: dict = Depends(require_rol
     org = db.execute(text("SELECT 1 FROM groups WHERE id = :id AND is_org IS TRUE"), {"id": org_id}).fetchone()
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
-    return _get_org_settings(db, org_id, include_alert_zone=True)
+    return _public_org_settings(_get_org_settings(db, org_id, include_alert_zone=True))
 
 
 @router.put("/orgs/{org_id}/settings", tags=["Organizations"])
@@ -336,29 +358,54 @@ async def update_org_settings(org_id: int, body: dict, current_user: dict = Depe
         if key in body and not isinstance(body[key], bool):
             raise HTTPException(422, "Choose on or off for each quiet hours setting.")
 
+    if "webhook_type" in body and body["webhook_type"] is not None and not isinstance(body["webhook_type"], str):
+        raise HTTPException(422, "Choose a webhook type from the list.")
     if str(body.get("webhook_type", "")).strip().lower() == "gotify":
         raise HTTPException(400, "A platform administrator can set up Gotify under Webhooks.")
 
-    # SSRF validation and encryption for webhook URL before persisting
-    if "webhook_url" in body and body["webhook_url"]:
-        _validate_webhook_url(body["webhook_url"])
-        body["webhook_url"] = crypto.encrypt(body["webhook_url"])
-    elif "webhook_url" in body and not body["webhook_url"]:
-        body["webhook_url"] = None  # allow clearing
-
     current = json.loads(org.settings_json) if org.settings_json else {}
+    previous_type = str(current.get("webhook_type") or DEFAULT_ORG_SETTINGS["webhook_type"]).strip().lower()
+    if "webhook_type" in body:
+        target_type = str(body["webhook_type"] or DEFAULT_ORG_SETTINGS["webhook_type"]).strip().lower()
+    else:
+        target_type = previous_type
+
+    # Webhook URL update semantics:
+    # - absent or null: keep the stored address;
+    # - empty string "": clear it;
+    # - non-empty: validate for the target kind and encrypt.
+    updates = dict(body)
+    replacing_url = False
+    clearing_url = False
+    if "webhook_url" in updates:
+        raw_url = updates["webhook_url"]
+        if raw_url is None:
+            updates.pop("webhook_url")
+        elif raw_url == "":
+            updates["webhook_url"] = None
+            clearing_url = True
+        else:
+            validate_webhook_destination(raw_url, target_type)
+            to_store = raw_url.strip() if target_type in CREDENTIAL_FORMATS else raw_url
+            updates["webhook_url"] = crypto.encrypt(to_store)
+            replacing_url = True
+
+    if (not replacing_url and not clearing_url and "webhook_type" in updates
+            and target_type != previous_type and current.get("webhook_url")):
+        validate_webhook_destination(decrypt_webhook_url(current["webhook_url"]), target_type)
+
     if (current.get("timezone") == "UTC" and current.get("quiet_hours_timezone_confirmed") is not True
-            and body.get("quiet_hours_timezone_confirmed") is True):
+            and updates.get("quiet_hours_timezone_confirmed") is True):
         # Older clients saved the displayed school default. Missing still means UTC
         # for school reports. An explicit zone in this request takes precedence below.
         current.pop("timezone")
     for key in ALLOWED_SETTINGS_KEYS:
-        if key in body:
-            current[key] = body[key]
+        if key in updates:
+            current[key] = updates[key]
 
     db.execute(text("UPDATE groups SET settings_json = :s, updated_at = CURRENT_TIMESTAMP WHERE id = :id"),
                {"s": json.dumps(current), "id": org_id})
 
     log_audit(db, "org_settings_updated", "org", org_id, f"Settings updated for org '{org.name}'")
     db.commit()
-    return {**DEFAULT_ORG_SETTINGS, **current}
+    return _public_org_settings({**DEFAULT_ORG_SETTINGS, **current})

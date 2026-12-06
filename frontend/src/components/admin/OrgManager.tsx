@@ -163,11 +163,26 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
   const handleSave = () => {
     const data = { ...activeDraft }
     delete data.quiet_hours_local_timezone
+    delete data.webhook_url_set
+    delete data.webhook_destination
     // The school reporting field displays UTC by default. Saving other settings
     // must not turn that display default into a saved organization zone.
     if (draft?.timezone === undefined) delete data.timezone
+    // Keep the stored webhook address unless a new one was entered.
+    if (!draft?.webhook_url) delete data.webhook_url
     updateSettings.mutate({ orgId: org.id, data }, {
       onSuccess: () => setDraft(null),
+    })
+  }
+
+  const handleRemoveWebhook = () => {
+    updateSettings.mutate({ orgId: org.id, data: { webhook_url: '' } }, {
+      onSuccess: () => setDraft(previous => {
+        if (!previous || !('webhook_url' in previous)) return previous
+        const next = { ...previous }
+        delete next.webhook_url
+        return Object.keys(next).length ? next : null
+      }),
     })
   }
 
@@ -330,16 +345,45 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
                 <div className="min-w-0">
                   <div className={labelCls}>Webhook URL</div>
                   <input
+                    aria-label="Webhook URL"
                     type="url"
-                    value={activeDraft.webhook_url || ''}
-                    onChange={(e) => set('webhook_url', e.target.value || null)}
-                    placeholder="https://..."
+                    value={draft?.webhook_url ?? ''}
+                    onChange={(e) => {
+                      const value = e.target.value
+                      setDraft(previous => {
+                        const next = { ...previous }
+                        if (value) next.webhook_url = value
+                        else delete next.webhook_url
+                        return Object.keys(next).length ? next : null
+                      })
+                    }}
+                    placeholder={settings?.webhook_url_set ? 'Leave blank to keep the current address' : 'https://...'}
                     className={inputCls + " min-w-0 truncate focus:text-clip"}
                   />
+                  {settings?.webhook_url_set && (
+                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--brand-text-muted)]">
+                      <span className="min-w-0 break-all">
+                        {settings.webhook_destination && settings.webhook_destination !== '(stored value unreadable)'
+                          ? `Sends to ${settings.webhook_destination}`
+                          : '(stored value unreadable)'}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={updateSettings.isPending}
+                        onClick={handleRemoveWebhook}
+                        className="shrink-0"
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  )}
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className={labelCls}>Webhook Type</div>
                   <select
+                    aria-label="Webhook Type"
                     value={activeDraft.webhook_type || 'generic'}
                     onChange={(e) => set('webhook_type', e.target.value)}
                     className={inputCls}

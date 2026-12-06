@@ -1,5 +1,5 @@
 {
-  "scope": "Real organizations router: PUT then GET /orgs/1/settings (webhook URL decrypted on read; PUT echo returns ciphertext, omitted here)",
+  "scope": "Real organizations router: PUT then GET /orgs/1/settings (webhook address redacted on both)",
   "orgs": [
     {
       "id": 2,
@@ -21,7 +21,8 @@
     }
   ],
   "settings": {
-    "quiet_hours_local_timezone": "UTC",
+    "program_reports_perkins_enabled": false,
+    "timezone": "UTC",
     "default_filament_type": null,
     "default_filament_color": null,
     "quiet_hours_enabled": true,
@@ -29,14 +30,17 @@
     "quiet_hours_digest_enabled": true,
     "quiet_hours_start": "21:30",
     "quiet_hours_end": "06:45",
-    "webhook_url": "https://hooks.cert-e.test/org-1",
+    "webhook_url": null,
     "webhook_type": "discord",
     "branding_app_name": null,
     "branding_logo_url": null,
-    "program_reports_perkins_enabled": false,
-    "timezone": "UTC"
+    "quiet_hours_local_timezone": "UTC",
+    "webhook_url_set": true,
+    "webhook_destination": "https://….cert-e.test"
   },
   "put_response": {
+    "program_reports_perkins_enabled": false,
+    "timezone": "UTC",
     "default_filament_type": null,
     "default_filament_color": null,
     "quiet_hours_enabled": true,
@@ -44,10 +48,11 @@
     "quiet_hours_digest_enabled": true,
     "quiet_hours_start": "21:30",
     "quiet_hours_end": "06:45",
+    "webhook_url": null,
     "webhook_type": "discord",
     "branding_app_name": null,
     "branding_logo_url": null,
-    "program_reports_perkins_enabled": false,
-    "timezone": "UTC"
+    "webhook_url_set": true,
+    "webhook_destination": "https://….cert-e.test"
   }
 }

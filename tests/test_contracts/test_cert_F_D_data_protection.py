@@ -353,7 +353,7 @@ def test_no_stored_secret_in_any_get_response(odin):
     assert [l for l in leaks if l[1] in api_key_like] == []
 
 
-def test_webhook_list_redacts_credentials_and_org_settings_keep_their_own_contract(odin):
+def test_webhook_list_and_org_settings_redact_credentials(odin):
     o = odin
     r = o.get("/api/webhooks", headers=o.H)
     assert r.status_code == 200
@@ -362,5 +362,9 @@ def test_webhook_list_redacts_credentials_and_org_settings_keep_their_own_contra
     assert exposed == []
     assert not any(category.startswith("webhook_") for _, category in getattr(o, "leaks", []))
     org = o.get(f"/api/orgs/{o.org_id}/settings", headers=o.H)
-    assert org.status_code == 200 and o.secrets["org_webhook"] in org.text
-    assert {l[0] for l in getattr(o, "leaks", []) if l[1] == "org_webhook"} <= {"/api/orgs/{org_id}/settings"}
+    assert org.status_code == 200
+    assert o.secrets["org_webhook"] not in org.text
+    body = org.json()
+    assert body["webhook_url"] is None and body["webhook_url_set"] is True
+    assert body["webhook_destination"] == "https://….slack.com"
+    assert not any(category == "org_webhook" for _, category in getattr(o, "leaks", []))

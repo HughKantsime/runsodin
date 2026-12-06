@@ -6,7 +6,6 @@ from sqlalchemy import text
 import json
 import logging
 import threading
-from urllib.parse import urlsplit
 
 from pydantic import BaseModel, StrictBool
 from core.system_config_values import write_config_text
@@ -23,6 +22,14 @@ from core.dependencies import log_audit
 from core.rbac import require_superadmin, require_scope
 from core.license_manager import require_feature, get_license
 from core.redaction import redact_urls
+from core.webhook_destination import (
+    CREDENTIAL_FORMATS as _CREDENTIAL_FORMATS,
+    UNREADABLE_DESTINATION,
+    decrypt_webhook_url,
+    display_webhook_destination as _display_destination,
+    gotify_destination as _gotify_destination,
+    validate_webhook_destination,
+)
 from core.webhook_utils import _validate_webhook_url, resolve_and_check_webhook_url, safe_post, trusted_post, WebhookSSRFError
 
 log = logging.getLogger("odin.api")
@@ -33,12 +40,7 @@ router = APIRouter(prefix="/webhooks", tags=["Webhooks"])
 def _decrypt_webhook_url(url: str) -> str:
     """Decrypt a webhook URL, returning the plaintext. Migration-safe: returns
     the value unchanged if it is not Fernet-encrypted (pre-v1.3.66 rows)."""
-    if not url:
-        return url
-    try:
-        return crypto.decrypt(url)
-    except Exception:
-        return url  # plaintext fallback for existing rows
+    return decrypt_webhook_url(url)
 
 
 def _encrypt_webhook_url(url: str) -> str:
@@ -50,112 +52,13 @@ def _encrypt_webhook_url(url: str) -> str:
     return crypto.encrypt(url)
 
 
-import re as _re
-
-# Fixed-provider channels store credentials, not URLs (the API host is
-# hardcoded in the dispatcher), in the documented pipe-separated formats.
-_CREDENTIAL_FORMATS = {
-    "telegram": (_re.compile(r"^[A-Za-z0-9:_-]+\|(-?\d+|@[A-Za-z0-9_]{4,})$"),
-                 "Telegram credentials must be bot_token|chat_id"),
-    "whatsapp": (_re.compile(r"^\d+\|\+?\d{6,15}\|[^|\s]+$"),
-                 "WhatsApp credentials must be phone_number_id|recipient_phone|access_token"),
-    "pushover": (_re.compile(r"^[A-Za-z0-9_-]+\|[A-Za-z0-9_-]+$"),
-                 "Pushover credentials must be user_key|api_token"),
-}
-
-
-_GOTIFY_ADDRESS = "Enter the Gotify server address, for example https://gotify.example.com"
-_GOTIFY_TOKEN = "Enter the Gotify app token"
 _REFUSED_ADDRESS = ("ODIN could not send to this address. It is on a private network "
                     "(allow that under Webhooks if the server is yours) or the name could not be found.")
 
 
-def _gotify_origin(address):
-    try:
-        parts = urlsplit(address)
-        if (parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None
-                or any(c in address for c in ("?", "#", "\\", "|"))
-                or not _re.fullmatch(r"(?:\[[^]\[]+\]|[^:\[\]]+)(?::[0-9]+)?", parts.netloc)
-                or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in address) or parts.port == 0):
-            raise ValueError
-        return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
-    except ValueError:
-        raise HTTPException(400, _GOTIFY_ADDRESS) from None
-
-
-def _gotify_destination(value, previous=None):
-    if not isinstance(value, str) or not value:
-        raise HTTPException(400, _GOTIFY_ADDRESS)
-    old_address, _, old_token = (previous or "").rpartition("|")
-    if value == old_address or "|" not in value:
-        address, token = value, ""
-    else:
-        address, token = value.rsplit("|", 1)
-    origin = _gotify_origin(address)
-    if not token and old_token:
-        if origin != _gotify_origin(old_address):
-            raise HTTPException(400, "Enter the app token again when you change the server address.")
-        token = old_token
-    if not _re.fullmatch(r"[^\s|]{1,256}", token) or any(ord(c) < 32 or ord(c) == 127 for c in token):
-        raise HTTPException(400, _GOTIFY_TOKEN)
-    return f"{address}|{token}"
-
-
 def _validate_webhook_destination(url: str, webhook_type: str, allow_private=False) -> None:
     """URL types get SSRF validation; fixed-provider types get credential-format validation."""
-    fmt = _CREDENTIAL_FORMATS.get((webhook_type or "").lower())
-    if fmt is None:
-        address = url.rsplit("|", 1)[0] if webhook_type == "gotify" else url
-        if allow_private or webhook_type == "gotify":
-            _validate_webhook_url(address, allow_hook_private=allow_private)
-        else:
-            _validate_webhook_url(address)
-        return
-    pattern, message = fmt
-    if not isinstance(url, str) or not pattern.fullmatch(url.strip()):
-        raise HTTPException(status_code=400, detail=message)
-
-
-def _display_destination(kind, stored):
-    """Return only the displayable part of a stored destination, including legacy plaintext."""
-    value = _decrypt_webhook_url(stored)
-    if not isinstance(value, str) or not value:
-        return None
-    kind = (kind or "").strip().lower()
-    if kind in _CREDENTIAL_FORMATS:
-        value = value.strip()
-        if not _CREDENTIAL_FORMATS[kind][0].fullmatch(value):
-            return None
-        if kind == "pushover":
-            return "Pushover"
-        recipient = value.split("|")[1]
-        label = "Telegram chat" if kind == "telegram" else "WhatsApp"
-        return f"{label} …{recipient[-4:]}"
-
-    try:
-        if kind == "gotify":
-            value = _gotify_destination(value).rsplit("|", 1)[0]
-        if "\\" in value or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value):
-            return None
-        parts = urlsplit(value)
-        # Rebuild from the hostname. The raw authority can include a user and password.
-        authority = parts.netloc.rsplit("@", 1)[-1]
-        # Internationalised host names are allowed; anything that could carry a path, query or user is not.
-        if parts.scheme not in ("http", "https") or not _re.fullmatch(
-                r"(?:\[[0-9a-fA-F:.]+\]|[^\s/?#@\[\]:\\|<>\"'{}^`%]+)(?::[0-9]+)?", authority):
-            return None
-        port = parts.port
-        host = parts.hostname
-        if authority.startswith("["):
-            host = f"[{host}]"
-        elif kind != "gotify" and not _re.fullmatch(r"[0-9.]+", host) and host.count(".") >= 2:
-            # A random subdomain can itself be the credential (hosted trigger services): show the
-            # parent domain only.
-            host = "…." + host.split(".", 1)[1]
-        suffix = f":{port}" if kind == "gotify" and port is not None else ""
-        return f"{parts.scheme}://{host}{suffix}"
-    except (ValueError, HTTPException):
-        return None
+    validate_webhook_destination(url, webhook_type, allow_private, validate_url=_validate_webhook_url)
 
 
 # ============== Webhooks ==============
@@ -213,7 +116,7 @@ async def list_webhooks(
     for r in rows:
         wh = dict(r._mapping)
         destination = _display_destination(wh["webhook_type"], wh.pop("url"))
-        wh["destination"] = destination or "(stored value unreadable)"
+        wh["destination"] = destination or UNREADABLE_DESTINATION
         wh["has_credentials"] = destination is not None
         if str(wh["webhook_type"] or "").strip().lower() == "gotify":
             wh["has_token"] = wh["has_credentials"]

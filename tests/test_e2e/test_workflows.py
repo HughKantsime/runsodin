@@ -474,16 +474,24 @@ class TestW7MobileResponsive:
         page = admin_page
         page.set_viewport_size({"width": 375, "height": 812})
         url = "https://example.invalid/".ljust(200, "a")
+        destination = "https://…." + ("long-org-domain" * 4) + ".invalid"
         page.route("**/api/orgs", lambda route: route.fulfill(json=[{"id": 99, "name": "Phone layout", "member_count": 0}]))
         page.route("**/api/orgs/99/member-candidates", lambda route: route.fulfill(json=[]))
-        page.route("**/api/orgs/99/settings", lambda route: route.fulfill(json={"webhook_url": url}))
+        page.route("**/api/orgs/99/settings", lambda route: route.fulfill(json={
+            "webhook_url": None,
+            "webhook_url_set": True,
+            "webhook_destination": destination,
+        }))
         page.goto(f"{FRONTEND_URL}/settings?tab=access")
         page.get_by_role("button", name="Organizations", exact=True).click()
         page.get_by_role("button", name="Organization settings").click()
         notifications = page.get_by_role("group", name="Notifications", exact=True)
         field = notifications.locator('input[type="url"]')
         from playwright.sync_api import expect
-        expect(field).to_have_value(url)
+        expect(field).to_have_value("")
+        expect(notifications.get_by_text(f"Sends to {destination}")).to_be_visible()
+        expect(notifications.get_by_role("button", name="Remove")).to_be_visible()
+        field.fill(url)
         field.focus()
         field.press("End")
         box = field.bounding_box()
