@@ -472,15 +472,17 @@ def test_manual_transition_preserves_completion_committed_before_parent_lock(pro
     assert client.post(f'/orders/{order_id}/schedule').status_code == 200
     with review_db.get_bind().connect() as connection:
         identifier = connection.execute(text('SELECT job_id FROM order_production_jobs ORDER BY job_id LIMIT 1')).scalar_one()
-    original = jobs_lifecycle.prepare_job_write
+    # Start and move take the SQLite writer lock first (B201), so a completion can only
+    # commit before that lock; after it, the completion waits for the transition.
+    original = jobs_lifecycle.sqlite_writer
     raced = []
-    def complete_before_parent_lock(session, identifiers, *args, **kwargs):
+    def complete_before_parent_lock(session, *args, **kwargs):
         if not raced:
             raced.append(True)
             completed = client.post(f'/jobs/{identifier}/complete')
             assert completed.status_code == 200, completed.text
-        return original(session, identifiers, *args, **kwargs)
-    monkeypatch.setattr(jobs_lifecycle, 'prepare_job_write', complete_before_parent_lock)
+        return original(session, *args, **kwargs)
+    monkeypatch.setattr(jobs_lifecycle, 'sqlite_writer', complete_before_parent_lock)
     response = client.post(f'/jobs/{identifier}/start') if action == 'start' else client.patch(f'/jobs/{identifier}/move',
         json={'printer_id': 9, 'scheduled_start': (datetime.now(timezone.utc)+timedelta(days=1)).isoformat()})
     assert response.status_code == (400 if action == 'start' else 409), response.text
