@@ -47,6 +47,10 @@ test.each([orgFixture.settings, { ...orgFixture.settings, quiet_hours_local_time
   const toggle = await within(card).findByRole('checkbox', { name: 'Quiet hours' })
   await waitFor(() => expect(toggle).toBeChecked())
   expect(within(card).getByDisplayValue('21:30')).toBeInTheDocument()
+  const webhookInput = within(card).getByLabelText('Webhook URL') as HTMLInputElement
+  expect(webhookInput.value).toBe('')
+  expect(webhookInput.placeholder).toBe('Leave blank to keep the current address')
+  expect(within(card).getByText('Sends to https://….cert-e.test')).toBeVisible()
   expect(within(card).getByText(`These hours are still read as UTC. Confirm your time zone to apply them in local time. After confirmation, these hours will use ${settings.quiet_hours_local_timezone}.`)).toBeVisible()
   fireEvent.click(within(card).getByRole('button', { name: `Confirm time zone (${settings.quiet_hours_local_timezone})` }))
   expect(calls.some(c => c.method === 'PUT')).toBe(false)
@@ -58,11 +62,43 @@ test.each([orgFixture.settings, { ...orgFixture.settings, quiet_hours_local_time
   const put = calls.find(c => c.method === 'PUT')!
   expect(put.path).toBe('/orgs/1/settings')
   expect(put.body).not.toHaveProperty('timezone')
+  expect(put.body).not.toHaveProperty('webhook_url')
+  expect(put.body).not.toHaveProperty('webhook_url_set')
+  expect(put.body).not.toHaveProperty('webhook_destination')
   expect(put.body).toMatchObject({ quiet_hours_enabled: true, quiet_hours_start: '21:30', quiet_hours_end: '07:15', quiet_hours_timezone_confirmed: true,
                                    quiet_hours_critical_override: true, quiet_hours_digest_enabled: false,
-                                   webhook_url: 'https://hooks.cert-e.test/org-1', webhook_type: 'discord' })
+                                   webhook_type: 'discord' })
   // The sibling org's settings were never touched.
   expect(calls.some(c => c.path === '/orgs/2/settings')).toBe(false)
+})
+
+test('CertENotif: org webhook Remove sends empty string and entering a new address sends it', async () => {
+  wire({ 'GET /orgs': orgFixture.orgs, 'GET /orgs/1/member-candidates': [], 'GET /orgs/2/member-candidates': [], 'GET /printers': [],
+         'GET /orgs/1/settings': orgFixture.settings, 'PUT /orgs/1/settings': orgFixture.put_response })
+  render(withQuery(<OrgManager />))
+  const card = (await screen.findByText('school')).closest('.rounded-md.p-4') as HTMLElement
+  fireEvent.click(within(card).getByRole('button', { name: 'Organization settings' }))
+  const removeBtn = await within(card).findByRole('button', { name: 'Remove' })
+  fireEvent.click(removeBtn)
+  await waitFor(() => expect(calls.filter(c => c.method === 'PUT')).toHaveLength(1))
+  expect(calls.find(c => c.method === 'PUT')!.body).toEqual({ webhook_url: '' })
+
+  const input = within(card).getByLabelText('Webhook URL')
+  fireEvent.change(input, { target: { value: 'https://hooks.slack.com/services/t1/b1/new-k' } })
+  fireEvent.click(within(card).getByRole('button', { name: 'Save Settings' }))
+  await waitFor(() => expect(calls.filter(c => c.method === 'PUT')).toHaveLength(2))
+  expect(calls.filter(c => c.method === 'PUT')[1].body).toMatchObject({ webhook_url: 'https://hooks.slack.com/services/t1/b1/new-k' })
+})
+
+test('CertENotif: unreadable stored org webhook shows notice and Remove control', async () => {
+  wire({ 'GET /orgs': orgFixture.orgs, 'GET /orgs/1/member-candidates': [], 'GET /orgs/2/member-candidates': [], 'GET /printers': [],
+         'GET /orgs/1/settings': { ...orgFixture.settings, webhook_url: null, webhook_url_set: true, webhook_destination: '(stored value unreadable)' },
+         'PUT /orgs/1/settings': orgFixture.put_response })
+  render(withQuery(<OrgManager />))
+  const card = (await screen.findByText('school')).closest('.rounded-md.p-4') as HTMLElement
+  fireEvent.click(within(card).getByRole('button', { name: 'Organization settings' }))
+  expect(await within(card).findByText('(stored value unreadable)')).toBeVisible()
+  expect(within(card).getByRole('button', { name: 'Remove' })).toBeVisible()
 })
 
 test('farm alert hours stay in UTC until the administrator confirms the displayed zone', async () => {

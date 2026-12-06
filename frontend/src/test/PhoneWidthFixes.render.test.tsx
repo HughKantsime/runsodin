@@ -49,6 +49,7 @@ import { PrintControlsProvider } from '../components/printers/PrintControls'
 import PrintFailureControl from '../components/jobs/PrintFailureControl'
 import PrintLog from '../pages/analytics/PrintLog'
 import NotificationsTab from '../components/admin/NotificationsTab'
+import OrgManager from '../components/admin/OrgManager'
 import SearchInput from '../components/ui/SearchInput'
 import { inspectFoundryLayout } from '../../../tests/foundry_browser/layout_checks.mjs'
 
@@ -913,6 +914,36 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       tokenView.unmount()
     } finally {
       vi.unstubAllGlobals()
+      await page.close()
+    }
+  })
+
+  it('fits the organization webhook destination and Remove row at 390 px', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+    const destination = 'https://….' + 'long-org-webhook-domain'.repeat(4) + '.example'
+    const orgSettings = {
+      webhook_url: null,
+      webhook_url_set: true,
+      webhook_destination: destination,
+      webhook_type: 'slack',
+      quiet_hours_enabled: false,
+    }
+    vi.spyOn(apiModule.orgs, 'getSettings').mockResolvedValue(orgSettings)
+    client.setQueryData(['orgs'], [{ id: 1, name: 'Phone Org', member_count: 1 }])
+    client.setQueryData(['printers-for-orgs'], [])
+    client.setQueryData(['org-member-candidates', 1], [])
+    client.setQueryData(['org-settings', 1], orgSettings)
+    mount(<div className="p-4"><OrgManager /></div>, client)
+    fireEvent.click(screen.getByRole('button', { name: 'Organization settings' }))
+    await screen.findByText(`Sends to ${destination}`)
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${document.body.innerHTML}`)
+      expect(await page.getByText(`Sends to ${destination}`).isVisible()).toBe(true)
+      expect(await page.getByRole('button', { name: 'Remove' }).isVisible()).toBe(true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    } finally {
       await page.close()
     }
   })

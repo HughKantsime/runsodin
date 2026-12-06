@@ -143,13 +143,13 @@ def test_capture_org_quiet_hours_settings_wire(wire_app, notif_env, signed_licen
     orgs = client.get('/orgs').json()
     settings = client.get('/orgs/1/settings').json()
     assert settings['quiet_hours_enabled'] is True and settings['quiet_hours_end'] == '06:45'
-    assert settings['webhook_url'] == 'https://hooks.cert-e.test/org-1'
+    assert settings['webhook_url'] is None and settings['webhook_url_set'] is True
+    assert settings['webhook_destination'] == 'https://….cert-e.test'
     put_response = saved.json()
-    # The PUT echo carries the at-rest Fernet ciphertext (non-deterministic); record that fact only.
-    assert put_response.pop('webhook_url').startswith('gAAAA')
+    assert put_response['webhook_url'] is None and put_response['webhook_url_set'] is True
+    assert put_response['webhook_destination'] == 'https://….cert-e.test'
     write_or_compare('cert-E-notif-org-settings.json', {
-        'scope': 'Real organizations router: PUT then GET /orgs/1/settings (webhook URL decrypted on read; '
-                 'PUT echo returns ciphertext, omitted here)',
+        'scope': 'Real organizations router: PUT then GET /orgs/1/settings (webhook address redacted on both)',
         'orgs': orgs, 'settings': settings, 'put_response': put_response})
 
 

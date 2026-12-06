@@ -91,7 +91,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Security
 
-- The webhook list no longer returns stored webhook addresses or credentials; it shows the destination host only.
+- The webhook list no longer returns stored webhook addresses or credentials (it shows the destination host only), and organisation settings no longer return the organisation's webhook address.
 - Requests are now size-checked and authenticated before the server reads them.
 
 ## [2.9.1] - 2026-12-01
