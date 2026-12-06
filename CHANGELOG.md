@@ -62,6 +62,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- README corrected: it said O.D.I.N. has no update checker. An optional update check has shipped since 2.6.0. It is off unless an administrator turns it on, asks GitHub for the release list at most once a day, and stays off in ITAR mode or when `ODIN_UPDATE_CHECK=off`.
 - An organisation's Telegram alert webhook can now be saved: enter it as `bot_token|chat_id`. Before, that form was refused, so organisation Telegram alerts could not be set up.
 - Jobs rejected, cancelled or deleted before they start give back their jobs quota, including class prints a teacher approved that never started. Print quota periods now follow the farm time zone.
 - A printer whose camera was switched off can be switched back on from its edit form, and Find camera again turns the camera on when it finds one.
