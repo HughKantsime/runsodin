@@ -294,6 +294,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 ### 4.8 Timeline View
 - Gantt-style view of jobs across all printers
 - Time on horizontal axis for fleet utilization visualization
+- Printer reservations (Education, Enterprise): reserve a printer on the Timeline for a person, an organisation or as a block for all jobs, for up to 14 days. During a reservation the printer takes only the holder's jobs; other jobs are planned before or after it, and a print already running is never stopped. Reservations on one printer cannot overlap.
 
 ### 4.9 Recently Completed
 - Grid showing last 8 completed/failed prints with thumbnails, print times, outcomes
@@ -897,6 +898,7 @@ Monitor prints, temperatures and Canvas slots over LAN Only. The camera uses the
 ### 22.4 Installer & Updater (v1.3.16)
 - `install.sh` — curl-pipe-bash first-time installer with preflight checks (Docker, compose, ports), interactive config, image pull, health wait
 - `update.sh` — self-updating updater with version diffing, `--force` flag, rollback instructions
+- Optional update check (since 2.6.0): off unless an administrator turns it on in Settings. When on, the server asks GitHub for the release list at most once a day and shows a notice when a newer version exists. It stays off in ITAR mode and when `ODIN_UPDATE_CHECK=off`. Nothing is installed automatically.
 - Non-TTY mode for automated/scripted installs (detects pipe, skips interactive prompts)
 - Security hardening: no `eval`, `.env` permissions locked to 0600, SIGINT traps for clean abort
 - Test suite (`tests/test_installer.sh`) — 43 unit/static checks plus 17 Docker integration checks of install and update, with isolated end-to-end installer tests in `tests/test_release_control/`
