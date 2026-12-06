@@ -82,7 +82,8 @@ def _public_org_settings(settings: dict) -> dict:
     raw = public.get("webhook_url")
     public["webhook_url"] = None
     if raw:
-        destination = display_webhook_destination(public.get("webhook_type"), raw)
+        kind = public.get("webhook_type")
+        destination = display_webhook_destination(kind if isinstance(kind, str) else "", raw)
         public["webhook_url_set"] = True
         public["webhook_destination"] = destination or UNREADABLE_DESTINATION
     else:
@@ -357,6 +358,8 @@ async def update_org_settings(org_id: int, body: dict, current_user: dict = Depe
         if key in body and not isinstance(body[key], bool):
             raise HTTPException(422, "Choose on or off for each quiet hours setting.")
 
+    if "webhook_type" in body and body["webhook_type"] is not None and not isinstance(body["webhook_type"], str):
+        raise HTTPException(422, "Choose a webhook type from the list.")
     if str(body.get("webhook_type", "")).strip().lower() == "gotify":
         raise HTTPException(400, "A platform administrator can set up Gotify under Webhooks.")
 
@@ -366,8 +369,6 @@ async def update_org_settings(org_id: int, body: dict, current_user: dict = Depe
         target_type = str(body["webhook_type"] or DEFAULT_ORG_SETTINGS["webhook_type"]).strip().lower()
     else:
         target_type = previous_type
-    if target_type == "gotify":
-        raise HTTPException(400, "A platform administrator can set up Gotify under Webhooks.")
 
     # Webhook URL update semantics:
     # - absent or null: keep the stored address;

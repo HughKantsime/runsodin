@@ -301,3 +301,18 @@ def test_type_only_change_revalidates_stored_destination_atomically(org_api, org
     current = org_routes._get_org_settings(org_env, 1)
     assert current["webhook_type"] == "discord"
     assert current["webhook_url"] is None
+
+
+def test_non_text_webhook_type_is_refused_and_a_stored_one_cannot_break_reads(org_api, org_env):
+    client, _ = org_api
+    address = "https://hooks.slack.com/services/t-1/b-1/k-one"
+    assert client.put("/orgs/1/settings", json={"webhook_type": "slack", "webhook_url": address}).status_code == 200
+    assert client.put("/orgs/1/settings", json={"webhook_type": 42, "webhook_url": None}).status_code == 422
+    assert org_routes._get_org_settings(org_env, 1)["webhook_type"] == "slack"
+    # A row written by an older build with a non-text kind still reads without an error or a leak.
+    stored = json.loads(org_env.execute(text("SELECT settings_json FROM groups WHERE id=1")).scalar())
+    stored["webhook_type"] = 42
+    org_env.execute(text("UPDATE groups SET settings_json=:s WHERE id=1"), {"s": json.dumps(stored)})
+    org_env.commit()
+    read = client.get("/orgs/1/settings")
+    assert read.status_code == 200 and "k-one" not in read.text and read.json()["webhook_url_set"] is True
