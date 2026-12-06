@@ -13,6 +13,8 @@ from datetime import datetime
 import json
 import logging
 
+import license_manager
+from core.budgets import BUDGET_KEYS, budget_state, lock_budget, validate_budget
 import core.crypto as crypto
 from core.db import get_db
 from core.db_compat import execute_insert_returning_id, sql
@@ -38,6 +40,8 @@ router = APIRouter()
 
 # Org-level settings defaults and allowed keys
 DEFAULT_ORG_SETTINGS = {
+    "budget_amount": None,
+    "budget_mode": "warn",
     "program_reports_perkins_enabled": False,
     "timezone": "UTC",
     "default_filament_type": None,
@@ -79,6 +83,9 @@ def _get_org_settings(db, org_id: int, *, include_alert_zone=False) -> dict:
 def _public_org_settings(settings: dict) -> dict:
     """Return the API-facing org settings view without disclosing webhook_url."""
     public = dict(settings)
+    if not license_manager.get_license().has_feature("print_quotas"):
+        for key in BUDGET_KEYS:
+            public.pop(key, None)
     raw = public.get("webhook_url")
     public["webhook_url"] = None
     if raw:
@@ -325,7 +332,8 @@ async def assign_printer_to_org(org_id: int, body: AssignPrinterRequest, current
 # =============================================================================
 
 @router.get("/orgs/{org_id}/settings", tags=["Organizations"])
-async def get_org_settings(org_id: int, current_user: dict = Depends(require_role("admin")), db: Session = Depends(get_db)):
+async def get_org_settings(org_id: int, current_user: dict = Depends(require_role("admin")),
+                           db: Session = Depends(get_db), include_budget_usage: bool = False):
     """Get org-level settings. Org-scoped admins can only view their own org."""
     require_feature("user_groups")
     if current_user.get("group_id") and current_user["group_id"] != org_id:
@@ -333,7 +341,12 @@ async def get_org_settings(org_id: int, current_user: dict = Depends(require_rol
     org = db.execute(text("SELECT 1 FROM groups WHERE id = :id AND is_org IS TRUE"), {"id": org_id}).fetchone()
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
-    return _public_org_settings(_get_org_settings(db, org_id, include_alert_zone=True))
+    if include_budget_usage:
+        require_feature("print_quotas")
+    settings = _public_org_settings(_get_org_settings(db, org_id, include_alert_zone=True))
+    if include_budget_usage:
+        settings["budget_usage"] = budget_state(db, org_id)
+    return settings
 
 
 @router.put("/orgs/{org_id}/settings", tags=["Organizations"])
@@ -342,6 +355,10 @@ async def update_org_settings(org_id: int, body: dict, current_user: dict = Depe
     require_feature("user_groups")
     if current_user.get("group_id") and current_user["group_id"] != org_id:
         raise HTTPException(status_code=404, detail="Organization not found")
+    if BUDGET_KEYS.intersection(body):
+        require_feature("print_quotas")
+        validate_budget(body)
+    lock_budget(db, org_id)
     org = db.execute(text("SELECT name, settings_json FROM groups WHERE id = :id AND is_org IS TRUE"), {"id": org_id}).fetchone()
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found")
@@ -406,6 +423,8 @@ async def update_org_settings(org_id: int, body: dict, current_user: dict = Depe
     db.execute(text("UPDATE groups SET settings_json = :s, updated_at = CURRENT_TIMESTAMP WHERE id = :id"),
                {"s": json.dumps(current), "id": org_id})
 
+    if BUDGET_KEYS.intersection(body):
+        log_audit(db, "budget_updated", "org", org_id, {key: current[key] for key in BUDGET_KEYS if key in current})
     log_audit(db, "org_settings_updated", "org", org_id, f"Settings updated for org '{org.name}'")
     db.commit()
     return _public_org_settings({**DEFAULT_ORG_SETTINGS, **current})

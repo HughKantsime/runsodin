@@ -149,6 +149,8 @@ def refusal(exc, stored, *, education=False):
         headers = getattr(exc, "headers", None) or {}
         if status == 507:
             message = "Ask an administrator to free storage space."
+        elif isinstance(exc, OdinError) and exc.extra.get("reason") == "budget_exceeded":
+            message = exc.detail
         elif code == ErrorCode.quota_exceeded:
             message = "Your quota has been reached, so check your allowance before sending again."
         elif status == 413:
@@ -209,14 +211,14 @@ def queue_upload(db, actor, file_id, model_id, digest, plate, start):
         accessible_printer(db, printer_id, actor)
     admit_job(db, actor, file_id, digest)
     options = ModelScheduleOptions(plate_index=plate, hold=not start, print_file_id=file_id, payload_sha256=digest)
-    _, alert_plan = stage_model_schedule(db, model_id, printer_id, options, actor, uploaded_file_id=file_id)
-    return alert_plan
+    return stage_model_schedule(db, model_id, printer_id, options, actor, uploaded_file_id=file_id)
 
 
 async def receive(request, db, *, upload):
     stored = None
     form = None
     education = False
+    schedule = {}
     try:
         actor = await run_in_threadpool(authorize, db, request)
         from core.credential_write_guard import mark_noninteractive_principal
@@ -263,10 +265,10 @@ async def receive(request, db, *, upload):
             alert_plan = None
 
             def stage_job(file_id, model_id, digest):
-                nonlocal queue_error, alert_plan
+                nonlocal queue_error, alert_plan, schedule
                 try:
                     with db.begin_nested():
-                        alert_plan = queue_upload(db, actor, file_id, model_id, digest, plate, start == "true")
+                        schedule, alert_plan = queue_upload(db, actor, file_id, model_id, digest, plate, start == "true")
                 except DuplicateSlicerJob:
                     raise  # Reject the whole upload, including the new file.
                 except Exception as exc:
@@ -280,7 +282,10 @@ async def receive(request, db, *, upload):
                 from modules.notifications.services import deliver_staged_alert
                 await run_in_threadpool(deliver_staged_alert, db, alert_plan)
             location = "/models?" + urlencode({"q": stored["model_name"]})
-        return JSONResponse({"done": True, "files": {"local": {"name": file.filename}}}, status_code=201,
+        response = {"done": True, "files": {"local": {"name": file.filename}}}
+        if "budget_warning" in schedule:
+            response["budget_warning"] = schedule["budget_warning"]
+        return JSONResponse(response, status_code=201,
                             headers={"Location": request.scope.get("root_path", "") + location})
     except Exception as exc:
         if not isinstance(exc, (HTTPException, OdinError, MultiPartException, FormParserError, OSError)):

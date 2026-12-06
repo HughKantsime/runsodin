@@ -1,6 +1,7 @@
 """O.D.I.N. — Models CRUD, Revisions, and Variants."""
 
 from core.multipart_bounds import BoundedUploadRoute
+from core.budgets import admit_budget
 from core.quota import charge_job_quota, remember_job_charge
 
 from core.rbac import should_filter_org, require_action
@@ -370,6 +371,7 @@ def stage_model_schedule(db, model_id, printer_id, options, current_user, *, upl
         estimated_cost = suggested_price = None
         duration_hours = plate_hours
 
+    warning = admit_budget(db, current_user, current_user.get("group_id"), estimated_cost)
     charge = charge_job_quota(db, current_user)
 
     values = {
@@ -407,6 +409,7 @@ def stage_model_schedule(db, model_id, printer_id, options, current_user, *, upl
         # model = plate 1 / model-level numbers; selected_plate = that plate's numbers;
         # plate_unknown = the 3MF records no grams/time for that plate (estimate left empty).
         "estimate_basis": estimate_basis,
+        **warning,
     }, alert_plan
 
 

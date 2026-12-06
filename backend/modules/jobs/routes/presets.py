@@ -1,5 +1,6 @@
 """Print presets, failure reasons, config, and print-job tracking."""
 
+from core.budgets import admit_budget
 from core.quota import charge_job_quota, remember_job_charge
 
 from core.rbac import should_filter_org, require_action
@@ -448,6 +449,7 @@ def schedule_from_preset(
             job.estimated_cost = estimated_cost
             job.suggested_price = suggested_price
 
+    warning = admit_budget(db, current_user, job.charged_to_org_id, job.estimated_cost)
     charge = charge_job_quota(db, current_user)
     job.charged_to_user_id = current_user.get("id")
     from modules.jobs.routes.jobs_crud import _stage_prospective_queue_job
@@ -456,7 +458,7 @@ def schedule_from_preset(
     remember_job_charge(db, charge, [job.id])
     db.commit()
     db.refresh(job)
-    return {"id": job.id, "item_name": job.item_name, "status": job.status.value}
+    return {"id": job.id, "item_name": job.item_name, "status": job.status.value, **warning}
 
 
 @router.get("/print-jobs/{job_id}", tags=["Print Jobs"])

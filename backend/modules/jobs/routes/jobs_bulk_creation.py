@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from core.base import JobStatus
 from core.db import get_db
 from core.dependencies import log_audit
+from core.budgets import admit_budget
 from core.quota import charge_job_quota, remember_job_charge
 from core.rbac import check_org_write, require_action
 from modules.jobs.education_guard import assert_generic_model_reference_allowed
@@ -24,10 +25,14 @@ from modules.jobs.schemas import JobCreate, JobResponse
 from modules.models_library.models import Model
 from modules.printers.models import Printer
 
+class BudgetWarningJob(JobResponse):
+    budget_warning: str
+
+
 router = APIRouter(prefix="/jobs", tags=["Jobs"])
 
 
-@router.post("/bulk", response_model=List[JobResponse], status_code=status.HTTP_201_CREATED, tags=["Jobs"])
+@router.post("/bulk", response_model=List[BudgetWarningJob | JobResponse], status_code=status.HTTP_201_CREATED, tags=["Jobs"])
 def create_jobs_bulk(jobs: List[JobCreate], current_user: dict = Depends(require_action("jobs.create", scope="write:jobs")), db: Session = Depends(get_db)):
     """Create multiple jobs at once."""
     from modules.models_library.services import calculate_job_cost
@@ -47,7 +52,6 @@ def create_jobs_bulk(jobs: List[JobCreate], current_user: dict = Depends(require
     for job in jobs:
         assert_generic_model_reference_allowed(db, job.model_id)
         pinned.append(_target_printer_id(db, current_user, job.printer_id, job.target_type, job.target_filter))
-    charge = charge_job_quota(db, current_user, len(jobs))
     db_jobs = []
     for job, pinned_printer_id in zip(jobs, pinned):
         estimated_cost, suggested_price, _ = (None, None, None)
@@ -81,9 +85,14 @@ def create_jobs_bulk(jobs: List[JobCreate], current_user: dict = Depends(require
             required_tags=job.required_tags or [],
             **_target_columns(job, pinned_printer_id),
         )
+        db_jobs.append(db_job)
+
+    prices = [job.estimated_cost for job in db_jobs if job.estimated_cost is not None]
+    warning = admit_budget(db, current_user, current_user.get("group_id"), round(sum(prices), 8) if prices else None)
+    charge = charge_job_quota(db, current_user, len(jobs))
+    for db_job, job in zip(db_jobs, jobs):
         _stage_prospective_queue_job(db, db_job, current_user)
         apply_priced_due_hold(db, db_job, job.hold_start_until_due)
-        db_jobs.append(db_job)
 
     db.flush()
     remember_job_charge(db, charge, [job.id for job in db_jobs])
@@ -94,6 +103,8 @@ def create_jobs_bulk(jobs: List[JobCreate], current_user: dict = Depends(require
     _deliver_queue_entries(db, plans)
     for job in db_jobs:
         db.refresh(job)
+        if warning:
+            job.budget_warning = warning["budget_warning"]
     return db_jobs
 
 
@@ -136,6 +147,7 @@ def create_jobs_batch(
     if body.model_id:
         estimated_cost, suggested_price, _ = calculate_job_cost(db, model_id=body.model_id)
 
+    warning = admit_budget(db, current_user, current_user.get("group_id"), estimated_cost, len(body.printer_ids))
     charge = charge_job_quota(db, current_user, len(body.printer_ids))
     created = []
     for pid in body.printer_ids:
@@ -167,4 +179,4 @@ def create_jobs_batch(
     plans = _stage_queue_entries(db, created, current_user)
     db.commit()
     _deliver_queue_entries(db, plans)
-    return [{"id": j.id, "printer_id": j.printer_id, "status": j.status.value if hasattr(j.status, 'value') else str(j.status)} for j in created]
+    return [{"id": j.id, "printer_id": j.printer_id, "status": j.status.value if hasattr(j.status, 'value') else str(j.status), **warning} for j in created]

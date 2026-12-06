@@ -30,6 +30,7 @@ from core.rbac import (
     require_role,
 )
 from core.responses import build_next_actions, next_action
+from core.budgets import admit_budget
 from core.quota import charge_job_quota, remember_job_charge
 from core.base import JobStatus, AlertType, AlertSeverity
 from modules.jobs.models import Job
@@ -333,6 +334,7 @@ def create_job(
     alert_kind = ("job_submitted" if initial_status == "submitted"
                   else "queue_added" if initial_status == "pending" and current_user else None)
 
+    warning = admit_budget(db, current_user, db_job.charged_to_org_id, db_job.estimated_cost)
     charge = charge_job_quota(db, current_user)
     _stage_prospective_queue_job(db, db_job, current_user)
     apply_priced_due_hold(db, db_job, job.hold_start_until_due)
@@ -365,7 +367,7 @@ def create_job(
     if outbox_id is not None:
         # A failure here leaves the row for the replay sweep; it never undoes the job.
         alert_outbox.dispatch(db.get_bind(), outbox_id)
-    return response
+    return {**response, **warning}
 
 
 @router.get("/{job_id}", response_model=JobDetailResponse, tags=["Jobs"])
@@ -559,6 +561,7 @@ async def repeat_job(job_id: int, current_user: dict = Depends(require_action("j
     )
     new_job = build_repeated_job(original, current_user, mapping, held_for_planned_load, target=target)
 
+    warning = admit_budget(db, current_user, new_job.charged_to_org_id, new_job.estimated_cost)
     charge = charge_job_quota(db, current_user)
     _stage_prospective_queue_job(db, new_job, current_user)
     db.flush()
@@ -571,4 +574,4 @@ async def repeat_job(job_id: int, current_user: dict = Depends(require_action("j
     db.commit()
     _deliver_queue_entries(db, plans)
     db.refresh(new_job)
-    return repeat_response(job_id, new_job, target.unpin_reason)
+    return {**repeat_response(job_id, new_job, target.unpin_reason), **warning}

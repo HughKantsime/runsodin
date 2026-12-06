@@ -402,6 +402,7 @@ _EDU = "Education workflow: governed by cost-center grants (Education principals
 _ADMIN = "user and organization administration: admin role, no matrix key"
 
 WRITE_EXEMPTIONS: dict[tuple[str, str], str] = {
+    ("GET", "/api/budgets/current"): "Viewer reads their own monthly budget",
     ("POST", "/api/system/diagnostics"): "Admin diagnostics read; install-wide logs additionally require interactive superadmin and controlled acknowledgement.",
     ("PUT", "/api/printers/{printer_id}/maintenance-state"): "Safety hold administration is fixed admin-only, with write:printers scope and owner check; not delegable via the permissions matrix.",
     ("POST", "/api/inventory/conflicts/resolve"): "admin role; audited explicit inventory conflict resolution is stricter than spools.edit",
@@ -409,6 +410,7 @@ WRITE_EXEMPTIONS: dict[tuple[str, str], str] = {
     **{(m, p): _SUPERADMIN for m, p in [
         ("GET", "/api/webhooks/network-setting"), ("PUT", "/api/webhooks/network-setting"),
         ("GET", "/api/webhooks/photo-setting"), ("PUT", "/api/webhooks/photo-setting"),
+        ("GET", "/api/admin/budgets/unscoped"), ("PUT", "/api/admin/budgets/unscoped"),
         ("GET", "/api/automation/settings"), ("PUT", "/api/automation/settings"),
         ("POST", "/api/settings/siem/{destination_id}/acknowledge"),
         ("POST", "/api/export/audit-logs/jsonl/acknowledge"),

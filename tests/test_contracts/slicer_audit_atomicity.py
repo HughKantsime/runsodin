@@ -64,5 +64,5 @@ def slicer_audits_are_atomic(sources):
     return (store.count(protocol) == 2
             and "stage_job(retained['id'], retained['model_id'], file_hash)\n                commit_started = True\n                db.commit()" in store
             and len(calls(function(FILES, "store_print_file"), "db.commit")) == 3
-            and "with db.begin_nested():\n                        alert_plan = queue_upload(db," in receive
+            and "with db.begin_nested():\n                        schedule, alert_plan = queue_upload(db," in receive
             and "stage_job=stage_job if mode == 'queue' else None" in receive)

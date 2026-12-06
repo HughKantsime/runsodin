@@ -15,10 +15,11 @@ from core.db import get_db
 from core.db_compat import execute_insert_returning_id, sql
 from core.dependencies import get_current_user, log_audit
 from core.errors import ErrorCode, OdinError
-from core.rbac import require_role
+from core.rbac import require_superadmin, require_role
 from core.auth import hash_password
 from modules.organizations.square_setup_grants import check_grant_expiry, lock_accounts, set_scopes
 from modules.organizations.password_reset import current_session_jti
+from core.budgets import BUDGET_KEYS, UNSCOPED_KEY, budget_settings, budget_state, validate_budget
 from core.quota import _get_quota_usage
 from core.rate_limit import limiter
 from license_manager import require_feature
@@ -380,6 +381,35 @@ async def revoke_api_token(token_id: int, current_user: dict = Depends(require_r
 
 
 # ============== Print Quotas ==============
+
+@router.get("/budgets/current", tags=["Quotas"])
+def current_budget(current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):
+    require_feature("print_quotas")
+    return budget_state(db, current_user.get("group_id"))
+
+
+@router.get("/admin/budgets/unscoped", tags=["Quotas"])
+def get_unscoped_budget(current_user: dict = Depends(require_superadmin()), db: Session = Depends(get_db)):
+    require_feature("print_quotas")
+    return budget_settings(db, None)
+
+
+@router.put("/admin/budgets/unscoped", tags=["Quotas"])
+def set_unscoped_budget(body: dict, current_user: dict = Depends(require_superadmin()), db: Session = Depends(get_db)):
+    require_feature("print_quotas")
+    if set(body) - BUDGET_KEYS or not body:
+        raise HTTPException(422, "Set a monthly amount or choose how to handle prints over budget.")
+    validate_budget(body)
+    # Create or lock the same settings row used for admission, then merge a partial edit.
+    db.execute(text("INSERT INTO system_config(key,value) VALUES(:key,'{}') "
+                    "ON CONFLICT(key) DO UPDATE SET key=excluded.key"), {"key": UNSCOPED_KEY})
+    settings = {**budget_settings(db, None), **body}
+    db.execute(text("UPDATE system_config SET value=:value WHERE key=:key"),
+               {"key": UNSCOPED_KEY, "value": json.dumps(settings)})
+    log_audit(db, "budget_updated", "system_config", details=settings)
+    db.commit()
+    return settings
+
 
 @router.get("/quotas", tags=["Quotas"])
 async def get_my_quota(current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):

@@ -19,6 +19,7 @@ from core.dependencies import log_audit
 from modules.models_library.schemas import FileScheduleOptions
 from modules.models_library.library_search import LibraryFilters
 
+from core.budgets import admit_budget
 from core.quota import charge_job_quota, remember_job_charge
 from core.display_names import filename_stem, display_names
 from core.base import stored_filament_value
@@ -581,8 +582,8 @@ async def submit_studio_print(
                 assert_unchanged(db, 'print_files', file_capture)
                 assert_unchanged(db, 'models', parent_capture)
                 assert_unchanged(db, 'printers', target_capture)
+            admit_budget(db, current_user, current_user.get("group_id"), None)
             charge = charge_job_quota(db, current_user)
-
             job = queue_creator.stage_values(db, {
                 "item_name": display_names(db, "print_file", [row.id], current_user)[row.id],
                 "model_id": row.model_id, "print_file_id": row.id,
@@ -620,7 +621,6 @@ async def submit_studio_print(
 
     from starlette.concurrency import run_in_threadpool
     job_id = await run_in_threadpool(_queue_uploaded)
-
     queued_position = db.execute(
         text("SELECT COUNT(*) FROM jobs WHERE status IN ('pending', 'scheduled') AND id <= :id"),
         {"id": job_id},

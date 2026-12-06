@@ -16,6 +16,7 @@ from typing import BinaryIO
 from sqlalchemy import inspect, literal_column, null, text
 from sqlalchemy.orm import Session
 
+from core.budgets import admit_budget
 from core.base import FilamentType, JobStatus
 from core.db import SessionLocal
 from core.db_compat import execute_insert_returning_id
@@ -165,6 +166,7 @@ def _commit_submission_graph(
         hold=False, is_locked=False, print_file_id=print_file_id,
         payload_sha256=digest, plate_index=0, **owner._raw_insert_job_defaults(db),
     )
+    warning = admit_budget(db, principal, org_id, job.estimated_cost)
     owner._add_created(db, job, "job", owner_org_id=org_id)
     job_id = job.id
     submission_id = execute_insert_returning_id(
@@ -227,6 +229,7 @@ def _commit_submission_graph(
         ).encode("utf-8")
     ).hexdigest()
     result = {
+        **warning,
         "id": submission_id,
         "job_id": job_id,
         "print_file_id": print_file_id,

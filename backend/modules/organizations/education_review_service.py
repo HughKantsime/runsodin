@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.errors import ErrorCode, OdinError
+from core.budgets import admit_budget
 from core.quota import charge_job_quota, recharge_reopened_job, remember_job_charge
 from core.education_archive_audience import _BASE_SELECT, _SUBMISSION_AUDIENCE, archive_audience_sql
 from modules.organizations.education_admin_support import (
@@ -412,7 +413,15 @@ def _discard_pending_claim(
     db.commit()
 
 
-def _charge_student_quota(db: Session, row) -> None:
+def _charge_student_quota(db: Session, row) -> dict:
+    from core.db_compat import as_utc_datetime
+    price = db.execute(text("SELECT estimated_cost, created_at FROM jobs WHERE id=:job AND charged_to_org_id=:org"),
+                       {"job": row.job_id, "org": row.org_id}).one()
+    # A legacy job with no creation date belongs to no calendar month.
+    warning = admit_budget(db, {"id": row.submitted_by}, row.org_id,
+                           price.estimated_cost if price.created_at is not None else None,
+                           approval_job=row.job_id,
+                           created_at=as_utc_datetime(price.created_at) if price.created_at else None)
     try:
         if db.scalar(text("SELECT 1 FROM education_audit_events WHERE org_id=:org "
                           "AND resource_type='submission' AND resource_id=:submission "
@@ -420,13 +429,14 @@ def _charge_student_quota(db: Session, row) -> None:
                      {"org": row.org_id, "submission": str(row.id)}):
             # A return to review keeps the first charge unless that unit was refunded.
             recharge_reopened_job(db, row.job_id)
-            return
+            return warning
         owner = db.execute(text(
             "SELECT u.id,u.quota_jobs,u.quota_grams,u.quota_hours,u.quota_period "
             "FROM jobs j JOIN users u ON u.id=COALESCE(j.charged_to_user_id,j.submitted_by,:student) "
             "WHERE j.id=:job AND j.charged_to_org_id=:org"
         ), {"student": row.submitted_by, "job": row.job_id, "org": row.org_id}).mappings().first()
         remember_job_charge(db, charge_job_quota(db, owner), [row.job_id])
+        return warning
     except OdinError as error:
         if error.code != ErrorCode.quota_exceeded:
             raise
@@ -562,8 +572,9 @@ def approve_submission(db: Session, *, submission_id: int, body, principal: dict
             raise OdinError(
                 ErrorCode.revision_conflict, "reload_required", status=409, retriable=True
             )
-        _charge_student_quota(db, row)
+        warning = _charge_student_quota(db, row)
         result = {
+            **warning,
             "id": int(row.id),
             "job_id": int(row.job_id),
             "cost_center_id": int(row.cost_center_id),

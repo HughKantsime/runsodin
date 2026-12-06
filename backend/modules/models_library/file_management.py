@@ -1,6 +1,7 @@
 """Audience-aware generic file metadata and atomic queue lifecycle."""
 
 from core.display_names import human_name, display_names, name_payloads
+from core.budgets import admit_budget
 from core.quota import charge_job_quota, remember_job_charge
 from core.errors import OdinError
 import json
@@ -224,6 +225,7 @@ def schedule_generic_file(db, file_id, printer_id, actor, ams_mapping=None, hold
             assert_unchanged(db, 'models', parent_capture)
             assert_unchanged(db, 'printers', target_capture)
         filaments = json.loads(row.filaments_json or '[]')
+        admit_budget(db, actor, actor.get("group_id"), None)
         charge = charge_job_quota(db, actor)
 
         job = queue_creator.stage_values(db, {
