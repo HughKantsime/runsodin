@@ -140,6 +140,7 @@ POST027_RAW_TABLES = {
     "python:081-serial-sequences": {},  # Both tables are ORM-managed.
     "python:082-automation-hooks": {},  # Both tables are ORM-managed.
     "python:083-label-subject": {},  # Column on an ORM-managed table.
+    "python:085-printer-reservations": {},  # ORM-managed table.
     "python:084-serial-packing": {},  # Columns on an ORM-managed table.
     "python:080-first-layer-done-alert": {},  # Enum label only.
     "python:070-printer-delete-history": {},  # Columns on existing raw tables.

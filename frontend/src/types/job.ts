@@ -70,7 +70,7 @@ export interface Job {
   /** Why a queued job is not printing; computed by the server on GET /jobs and GET /jobs/{id}. */
   waiting_reason?: {
     code: 'awaiting_approval' | 'on_hold' | 'needs_filament_mapping' | 'printer_offline' | 'printer_busy'
-      | 'quiet_hours' | 'staggered_start' | 'scheduled_later' | 'no_printer_can_run_it' | 'dispatch_refused' | (string & {});
+      | 'quiet_hours' | 'staggered_start' | 'scheduled_later' | 'printer_reserved' | 'no_printer_can_run_it' | 'dispatch_refused' | (string & {});
     detail?: string | null;
     until?: string | null;
     /** Present only when the caller may open the printer. */
@@ -192,7 +192,22 @@ export interface TimelineWindow {
   end: string;
 }
 
+export interface PrinterReservation {
+  id: number
+  printer_id: number
+  starts_at: string
+  ends_at: string
+  org_id: number | null
+  reserved_for_user_id: number | null
+  holder: string
+  note: string
+  can_cancel: boolean
+}
+
 export interface TimelineResponse {
+  reservations?: PrinterReservation[]
+  reservations_enabled?: boolean
+  farm_timezone?: string
   start_date: string;
   end_date: string;
   slot_duration_minutes: number;

@@ -226,6 +226,10 @@ def next_suggestion(db, printer, *, visible=None, at=None, actor=None, include_p
         ORM_QUEUE_ORDER).all()
     education_ids = set(db.execute(text('SELECT job_id FROM education_submissions')).scalars())
     candidates = ordered_jobs(db, candidates, education_ids, now=at)
+    from core import printer_reservations as calendar
+    reservations = calendar.windows(db, [printer.id], at).get(printer.id)
+    members = calendar.memberships(db, candidates) if reservations else {}
+    first_conflict = None
     ranked = []
     for scheduler_index, job in enumerate(candidates):
         if visible is not None and not visible(job):
@@ -234,6 +238,11 @@ def next_suggestion(db, printer, *, visible=None, at=None, actor=None, include_p
             continue
         if not eligible(db, job, printer, at):
             continue
+        if reservations:
+            conflict = calendar.job_conflict(reservations, job, members, at, job.known_duration)
+            if conflict:
+                first_conflict = first_conflict or conflict
+                continue
         owner = job.charged_to_org_id or 0
         payload = {k: getattr(job, k) for k in ('model_id', 'print_file_id', 'payload_sha256', 'plate_index')}
         payload.update(printer_id=printer.id, stable_configuration_key=recipe_config)
@@ -260,7 +269,8 @@ def next_suggestion(db, printer, *, visible=None, at=None, actor=None, include_p
                 order_time if order_time is not None else float('inf'), scheduler_index, job.id)
         ranked.append((rank, job, reason, stock_inputs, str(order.created_at) if order_time is not None else None))
     if not ranked:
-        return {'job_id': None, 'reason': 'No queued job fits this printer.', 'filament': 'verify_needed', 'fingerprint': None}
+        reason = f"Printer reserved until {calendar.until(db, first_conflict)}" if first_conflict else "No queued job fits this printer."
+        return {'job_id': None, 'reason': reason, 'filament': 'verify_needed', 'fingerprint': None}
     _, job, reason, stock_inputs, order_created_at = min(ranked, key=lambda item: item[0])
     filament, changes, facts = material_facts(db, job, printer, finished, at, config)
     finished_identity = finished['economic_uid'] if finished else None

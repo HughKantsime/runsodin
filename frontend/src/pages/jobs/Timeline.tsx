@@ -1,3 +1,5 @@
+import { farmDayBreaks } from '../../utils/farmTime'
+import ReservationLane from '../../components/jobs/ReservationLane'
 import PageState from '../../components/ui/PageState'
 import { useFoundry } from '../../hooks/themePreferences'
 import { FoundryTimeline } from '../../components/foundry/ScheduleLane'
@@ -19,7 +21,7 @@ import {
   Clock,
   CalendarX2,
 } from 'lucide-react'
-import { format, addDays, startOfDay, differenceInMinutes, isSameDay } from 'date-fns'
+import { format, addDays, startOfDay, differenceInMinutes } from 'date-fns'
 import { useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
 import toast from 'react-hot-toast'
@@ -51,14 +53,16 @@ const statusColors = {
   failed: 'bg-status-failed',
 }
 
-function TimelineHeader({ startDate, days, slotWidth }) {
+function TimelineHeader({ startDate, days, slotWidth, zone }) {
+  const clock = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
   const slots = []
   const totalSlots = days * (24 * 60 / SLOT_MINUTES)
 
   for (let i = 0; i < totalSlots; i++) {
     const slotTime = new Date(startDate.getTime() + i * SLOT_MINUTES * 60 * 1000)
-    const isHourMark = slotTime.getMinutes() === 0
-    const isDayStart = slotTime.getHours() === 0 && slotTime.getMinutes() === 0
+    const time = clock.format(slotTime)
+    const isHourMark = time.endsWith(':00')
+    const isDayStart = time === '00:00'
     
     slots.push(
       <div
@@ -71,7 +75,7 @@ function TimelineHeader({ startDate, days, slotWidth }) {
       >
         {isHourMark && (
           <span className="text-[var(--brand-text-muted)]">
-            {format(slotTime, 'HH:mm')}
+            {time}
           </span>
         )}
       </div>
@@ -84,7 +88,7 @@ function TimelineHeader({ startDate, days, slotWidth }) {
         className="shrink-0 sticky left-0 z-20 bg-[var(--brand-card-bg)] border-r border-[var(--brand-card-border)] px-3 py-2 font-medium text-sm"
         style={{ width: PRINTER_COL_WIDTH }}
       >
-        Printer
+        Printer{zone && <div className="truncate text-xs font-normal" title={zone}>{zone}</div>}
       </div>
       <div className="flex overflow-hidden">
         {slots}
@@ -93,13 +97,17 @@ function TimelineHeader({ startDate, days, slotWidth }) {
   )
 }
 
-function TimelineDateHeader({ startDate, days, slotWidth }) {
+function TimelineDateHeader({ startDate, days, slotWidth, zone }) {
   const dayHeaders = []
-  const slotsPerDay = 24 * 60 / SLOT_MINUTES
+  const end = +startDate + days * 86400000
+  const boundaries = [+startDate, ...(zone ? farmDayBreaks(+startDate, end, zone)
+    : Array.from({ length: days - 1 }, (_, i) => +startDate + (i + 1) * 86400000)), end]
+  const dayName = new Intl.DateTimeFormat(undefined, { timeZone: zone, weekday: 'short' })
+  const dayLabel = new Intl.DateTimeFormat(undefined, { timeZone: zone, month: 'short', day: 'numeric' })
   
-  for (let d = 0; d < days; d++) {
-    const day = addDays(startDate, d)
-    const isToday = isSameDay(day, new Date())
+  for (let d = 0; d < boundaries.length - 1; d++) {
+    const day = new Date(boundaries[d])
+    const isToday = Date.now() >= boundaries[d] && Date.now() < boundaries[d + 1]
     
     dayHeaders.push(
       <div
@@ -108,10 +116,10 @@ function TimelineDateHeader({ startDate, days, slotWidth }) {
           'shrink-0 text-center py-1 border-r border-[var(--brand-card-border)] text-sm',
           isToday ? 'bg-[var(--brand-primary)]/10 text-[var(--brand-primary)]' : 'text-[var(--brand-text-secondary)]'
         )}
-        style={{ width: slotWidth * slotsPerDay }}
+        style={{ width: slotWidth * (boundaries[d+1] - boundaries[d]) / (SLOT_MINUTES * 60000) }}
       >
-        <span className="font-medium">{format(day, 'EEE')}</span>
-        <span className="ml-2 text-[var(--brand-text-muted)]">{format(day, 'MMM d')}</span>
+        <span className="font-medium">{dayName.format(day)}</span>
+        <span className="ml-2 text-[var(--brand-text-muted)]">{dayLabel.format(day)}</span>
       </div>
     )
   }
@@ -281,6 +289,7 @@ function ClassicTimeline() {
     scrollAreaRef.current.scrollLeft = Math.max(0, nowLeft - containerWidth / 2)
   }, [timelineData, startDate, slotWidth])
 
+  const calendarZone = timelineData?.reservations_enabled ? timelineData.farm_timezone : undefined
   const canMove = canDo('timeline.move')
 
   const moveJobMutation = useTimelineMove(error => toast.error('Move failed: ' + error.message))
@@ -482,12 +491,15 @@ function ClassicTimeline() {
         {isLoading ? (
           <PageState kind="loading" className="flex items-center justify-center h-64 text-[var(--brand-text-muted)] text-sm">Loading...</PageState>
         ) : (
+          <>
+          {timelineData?.reservations_enabled && printersData?.map(printer => <ReservationLane key={printer.id} list
+            printer={printer} data={timelineData} start={+startDate} end={+startDate + days * 86400000} />)}
           <MobileTimelineList
             attendedEnabled={attendedEnabled}
             slots={timelineData?.slots}
             printersData={printersData}
             onSelectBlock={block => detail.open(block, mobileListRef.current)}
-          />
+          /></>
         )}
       </div>
 
@@ -503,8 +515,8 @@ function ClassicTimeline() {
           </div>
         ) : (
           <div className="min-w-max">
-            <TimelineDateHeader startDate={startDate} days={days} slotWidth={slotWidth} />
-            <TimelineHeader startDate={startDate} days={days} slotWidth={slotWidth} />
+            <TimelineDateHeader startDate={startDate} days={days} slotWidth={slotWidth} zone={calendarZone} />
+            <TimelineHeader startDate={startDate} days={days} slotWidth={slotWidth} zone={calendarZone} />
 
             <div className="relative">
               <NowIndicator startDate={startDate} slotWidth={slotWidth} />
@@ -529,7 +541,7 @@ function ClassicTimeline() {
                   <div
                     key={printer.id}
                     className={clsx("flex border-b border-[var(--brand-card-border)] relative", dragUI.active && "bg-[var(--brand-primary)]/5")}
-                    style={{ height: ROW_HEIGHT }}
+                    style={{ height: ROW_HEIGHT + (timelineData?.reservations_enabled ? 20 : 0) }}
                   >
                     <div className="shrink-0 sticky left-0 z-20 bg-[var(--brand-content-bg)] border-r border-[var(--brand-card-border)] px-3 py-2 flex items-center" style={{ width: PRINTER_COL_WIDTH }}>
                       <div className="font-medium text-sm truncate">{printer.nickname || printer.name}</div>
@@ -556,6 +568,8 @@ function ClassicTimeline() {
                         />
                       ))}
 
+                      {timelineData?.reservations_enabled && <ReservationLane data={timelineData} printer={printer}
+                        start={+startDate} end={+startDate + days * 86400000} />}
                       {showPreview && (
                         <div
                           className="absolute top-1 bottom-1 rounded-md bg-[var(--brand-primary)]/50 border-2 border-[var(--brand-primary)] z-30 flex items-center justify-center"
@@ -586,7 +600,7 @@ function ClassicTimeline() {
                               canDrag ? 'cursor-grab' : !block.is_setup ? 'cursor-pointer' : '',
                               isDragging && 'opacity-30'
                             )}
-                            style={{ left: block.left, width: block.width, zIndex: isDragging ? 5 : 10 }}
+                            style={{ left: block.left, width: block.width, bottom: timelineData?.reservations_enabled ? 24 : undefined, zIndex: isDragging ? 5 : 10 }}
                           >
                             <span className="flex items-center gap-1">
                               {canDrag && <GripVertical size={12} className="text-white/50" />}

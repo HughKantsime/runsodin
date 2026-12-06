@@ -189,11 +189,13 @@ def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, defe
                     return None
             now = now or not_before.now_utc()
             cutoff = not_before.sql_cutoff(now, conn.dialect.name)
+            from core import printer_reservations as calendar
+            reservations = calendar.windows(conn, [printer_id], now).get(printer_id)
             rows = conn.execute(
                 text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragment: the SELECTED_PRINT_FILE_JOIN_SQL module constant; values are bound
                     f"""
                 SELECT j.hold, j.not_before, j.id, j.item_name, j.printer_id, j.priority, j.queue_position, j.created_at,
-                       j.duration_hours, m.build_time_hours, j.quantity,
+                       j.duration_hours, m.build_time_hours, j.quantity, j.submitted_by, j.charged_to_user_id,
                        s.id AS education_submission_id, pf.stored_path, pf.original_filename
                 FROM jobs j
                 LEFT JOIN education_submissions s ON s.job_id=j.id
@@ -203,7 +205,7 @@ def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, defe
                   AND j.status = 'scheduled'
                   AND j.hold IS NOT TRUE
                   AND ((NOT :deferred AND (j.not_before IS NULL OR j.not_before <= :now))
-                       OR (:deferred AND j.not_before > :now
+                       OR (:deferred AND (j.not_before > :now OR :has_reservations)
                            AND EXISTS (SELECT 1 FROM printers p WHERE p.id=j.printer_id AND p.is_active IS TRUE)
                            AND NOT EXISTS (SELECT 1 FROM printer_dispatch_claims c WHERE c.printer_id=j.printer_id)
                            AND NOT EXISTS (SELECT 1 FROM jobs busy WHERE busy.printer_id=j.printer_id
@@ -212,15 +214,20 @@ def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, defe
                   AND pf.stored_path != ''
                 ORDER BY {QUEUE_ORDER_SQL}
                 """),
-                {"pid": printer_id, "deferred": deferred, "now": cutoff},
+                {"pid": printer_id, "deferred": deferred, "now": cutoff, "has_reservations": bool(reservations)},
             ).fetchall()
             from core.controlled_parts import dispatch_refusal
-            expected_refusal = "not_before" if deferred else None
-            candidates = [
-                row for row in rows
-                if person_start_refusal(row._mapping, now) == expected_refusal
-                and not dispatch_refusal(conn, row.id, printer_id)
-            ]
+            members = calendar.memberships(conn, rows) if reservations else {}
+            candidates = []
+            for row in rows:
+                gate = person_start_refusal(row._mapping, now)
+                if gate not in (None, "not_before") or dispatch_refusal(conn, row.id, printer_id):
+                    continue
+                reserved = reservations and calendar.job_conflict(reservations, row, members, now, row_duration(row))
+                # Deferred picks are only used to retain the idle retry marker.
+                # Replay runs a fresh normal pick before it may send anything.
+                if bool(gate or reserved) == deferred:
+                    candidates.append(row)
             candidates = ordered_jobs(conn, candidates,
                 {row.id for row in candidates if row.education_submission_id is not None},
                 now=now, duration=row_duration)
@@ -248,6 +255,7 @@ def _load_job(job_id: int, *, connection=None) -> Optional[dict]:
                     f"""
                 SELECT j.id, j.model_id, j.item_name, j.not_before, j.status, j.printer_id, j.hold, j.order_item_id,
                        j.charged_to_user_id, j.charged_to_org_id, j.submitted_by,
+                       j.duration_hours, m.build_time_hours, j.quantity,
                        j.print_file_id, j.payload_sha256, j.plate_index, j.ams_mapping,
                        pf.id AS resolved_print_file_id, pf.org_id AS print_file_org_id,
                        m.org_id AS model_org_id, m.print_file_id AS model_print_file_id, pf.filaments_json,

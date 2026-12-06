@@ -166,7 +166,17 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None):
                 if _status(job) == "scheduled" and job.printer_id is not None and job.printer is not None}
     states = printer_wait_states(db, list(assigned.values()), now, actor) if assigned else {}
     quiet, pending = [], []
+    from core import printer_reservations as calendar
+    from modules.jobs.pinning import job_pin
+    destinations = {job.id: job.printer_id or job_pin(job) for job in undecided}
+    reservations = calendar.windows(db, set(destinations.values()) - {None}, now)
+    members = calendar.memberships(db, undecided) if reservations else {}
+    if reservations:
+        from core.farm_time import farm_zone
+        zone = farm_zone(db)
     for job in undecided:
+        rows = reservations.get(destinations[job.id])
+        conflict = calendar.job_conflict(rows, job, members, now, job.known_duration) if rows else None
         refused = refusals.get(job.id)
         scheduled = _status(job) == "scheduled"
         state = states.get(job.printer_id) if scheduled else None
@@ -179,6 +189,11 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None):
                 if state[1] is not None:
                     reason["until"] = state[1]
             job.waiting_reason = reason
+        elif conflict:
+            job.waiting_reason = {"code": "printer_reserved"}
+            if may_read(actor, "printers") and (conflict.printer_shared or check_org_access(actor, conflict.printer_org_id)):
+                job.waiting_reason.update(until=conflict.ends_at,
+                    detail=f"Printer reserved until {calendar.end_clock(conflict, zone)}")
         elif refused and refused[0] != MAPPING_REFUSAL:
             job.waiting_reason = {"code": "dispatch_refused"}
             if refused[1] is not None:

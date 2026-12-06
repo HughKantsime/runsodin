@@ -25,7 +25,7 @@ def test_literal_registry_orders_released_then_controlled_migrations():
         'python:065-mfa-last-totp-step', 'python:066-maintenance-task-targets', 'python:067-printer-offline-alert',
         'python:068-maintenance-intervals', 'python:069-alert-send-claims', 'python:070-printer-delete-history',
         'python:071-spool-weight-readings',
-        'python:072-filament-record', 'python:073-spoolman-filament-id', 'python:074-open-catalogue', 'python:075-custom-fields', 'python:076-spool-tags', 'python:077-label-designs', 'python:078-job-not-before-printer-bed-clear', 'python:079-slicer-arrival', 'python:080-first-layer-done-alert', 'python:081-serial-sequences', 'python:082-automation-hooks', 'python:083-label-subject', 'python:084-serial-packing']
+        'python:072-filament-record', 'python:073-spoolman-filament-id', 'python:074-open-catalogue', 'python:075-custom-fields', 'python:076-spool-tags', 'python:077-label-designs', 'python:078-job-not-before-printer-bed-clear', 'python:079-slicer-arrival', 'python:080-first-layer-done-alert', 'python:081-serial-sequences', 'python:082-automation-hooks', 'python:083-label-subject', 'python:084-serial-packing', 'python:085-printer-reservations']
 
 
 def test_history_repair_commits_a_valid_audit_chain(tmp_path):

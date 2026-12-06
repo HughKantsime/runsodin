@@ -4,6 +4,7 @@ MODULE_DESCRIPTION = "Printer communication, adapters, monitors, and fleet manag
 
 ROUTES = [
     "printers.routes_start_next",
+    "printers.routes_reservations",
     "printers.routes",           # aggregator
     "printers.camera_routes",
     "printers.routes_camera_snapshot",
@@ -23,6 +24,7 @@ ROUTES = [
 
 TABLES = [
     "printers",
+    "printer_reservations",
     "filament_slots",
     "nozzle_lifecycle",
     "printer_telemetry",

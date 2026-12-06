@@ -18,6 +18,13 @@ from core.models import SystemConfig
 from core.printer_display_facts import ATTENTION_PREFIX, attention_print_error
 
 
+from importlib import import_module
+
+
+class PrinterReservation(Base):
+    __table__ = import_module("core.schema.migrations.085_printer_reservations").table(Base.metadata)
+
+
 class Printer(Base):
     """
     A physical 3D printer in the farm.

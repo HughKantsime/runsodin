@@ -584,6 +584,13 @@ def move_job(
         raise HTTPException(409, "Set an explicit quantity before manually scheduling this job")
     scheduled_end = request.scheduled_start + timedelta(hours=duration_hours)
 
+    from core import printer_reservations as calendar
+    if calendar.enabled():
+        lock_printer(db, printer.id)
+        reserved = calendar.start_conflict(db, printer.id, job, request.scheduled_start, duration_hours)
+        if reserved:
+            raise HTTPException(409, calendar.manual_message(db, reserved))
+
     # Check for conflicts (other jobs on same printer overlapping this time)
     conflict = db.query(Job).filter(
         Job.id != job_id,

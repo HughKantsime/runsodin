@@ -310,6 +310,7 @@ class Scheduler(SchedulerPlanning):
         attended_mask: Optional[List[bool]] = None,
         setup_slots: int = 0,
         bed_clear_minutes: Optional[int] = None,
+        reservations=(), user_id=None, group_id=None, print_hours=0,
     ) -> Optional[int]:
         """Find the first available slot for a job on a specific printer."""
         def slot_is_attended(slot: int) -> bool:
@@ -335,6 +336,13 @@ class Scheduler(SchedulerPlanning):
                     continue
 
             end_slot = start_slot + duration_slots
+            if reservations:
+                from core.printer_reservations import reservation_blocks
+                # A partial last slot still occupies the printer.
+                end_time = max(self._slot_to_time(end_slot, start_date),
+                               self._slot_to_time(start_slot + setup_slots, start_date) + timedelta(hours=print_hours))
+                if reservation_blocks(reservations, user_id, group_id, start_time, end_time):
+                    continue
             if any((printer_id, s) in usage_map for s in range(start_slot, end_slot)):
                 continue
             if must_start_attended:
@@ -374,11 +382,13 @@ class Scheduler(SchedulerPlanning):
         align_identity(job, JobStatus.SUBMITTED, printer_id=None, scheduled_start=None,
                        scheduled_end=None, match_score=None)
 
-    def _cleanup_stale_schedules(self, db: Session, candidate_ids=None) -> int:
+    def _cleanup_stale_schedules(self, db: Session, candidate_ids=None, displaced=()) -> int:
         """Reset stale schedules while preserving Education lifecycle policy."""
         cutoff = datetime.now(timezone.utc) - timedelta(hours=2)
-        query = db.query(Job).filter(Job.status == JobStatus.SCHEDULED,
-                                     Job.scheduled_start < cutoff)
+        needs_replan = Job.scheduled_start < cutoff
+        if displaced:
+            needs_replan = needs_replan | Job.id.in_(displaced)
+        query = db.query(Job).filter(Job.status == JobStatus.SCHEDULED, needs_replan)
         if candidate_ids is not None:
             query = query.filter(Job.id.in_(candidate_ids))
         stale = query.populate_existing().all()
@@ -441,10 +451,10 @@ class Scheduler(SchedulerPlanning):
                 from_states=(JobStatus.SCHEDULED,),
                 extra_fields={"printer_id": None, "scheduled_start": None,
                               "scheduled_end": None, "match_score": None},
-                where="scheduled_start < :cutoff AND NOT EXISTS "
+                where="(scheduled_start < :cutoff OR :displaced) AND NOT EXISTS "
                       "(SELECT 1 FROM education_submissions s WHERE s.job_id=jobs.id) "
                       "AND NOT EXISTS (SELECT 1 FROM printer_dispatch_claims dc WHERE dc.job_id=jobs.id)",
-                params={'cutoff': cutoff})
+                params={'cutoff': cutoff, 'displaced': job.id in displaced})
             db.expire(job)
             if changed:
                 reset_count += 1
@@ -500,6 +510,7 @@ class Scheduler(SchedulerPlanning):
         material_plan=None,
         attended_mask: Optional[List[bool]] = None,
         search_start: int = 0,
+        reservations=None, members=None,
     ) -> Optional[Dict]:
         """
         Find the best printer and time slot for a job.
@@ -526,6 +537,10 @@ class Scheduler(SchedulerPlanning):
         from core.controlled_parts import dispatch_refusal
         from sqlalchemy.orm import object_session
         db = object_session(job)
+        from core import printer_reservations as calendar
+        if reservations is None:
+            reservations = calendar.windows(db, printer_states, start_date, self._slot_to_time(total_slots, start_date))
+            members = calendar.memberships(db, [job]) if reservations else {}
         for printer_id, state in printer_states.items():
             from core.controlled_scheduler import refusal
             if refusal(db, job.id, printer_id):
@@ -584,6 +599,8 @@ class Scheduler(SchedulerPlanning):
                 total_slots=total_slots,
                 search_start=search_start,
                 bed_clear_minutes=state.printer.bed_clear_minutes,
+                reservations=reservations.get(printer_id), user_id=calendar.job_user(job),
+                group_id=members.get(calendar.job_user(job)), print_hours=job.effective_duration,
                 setup_slots=setup_slots,
                 must_start_attended=self._attended_enabled() and needs_person_between_jobs(state.printer),
                 attended_mask=attended_mask,

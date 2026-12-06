@@ -402,6 +402,9 @@ _EDU = "Education workflow: governed by cost-center grants (Education principals
 _ADMIN = "user and organization administration: admin role, no matrix key"
 
 WRITE_EXEMPTIONS: dict[tuple[str, str], str] = {
+    ("GET", "/api/printers/reservations"): "Viewer reads visible printer calendars",
+    ("POST", "/api/printers/{printer_id}/reservations"): "Operator reserves for self or own organisation; administrators may choose a holder",
+    ("DELETE", "/api/printers/reservations/{reservation_id}"): "Reservation creator or administrator",
     ("GET", "/api/budgets/current"): "Viewer reads their own monthly budget",
     ("POST", "/api/system/diagnostics"): "Admin diagnostics read; install-wide logs additionally require interactive superadmin and controlled acknowledgement.",
     ("PUT", "/api/printers/{printer_id}/maintenance-state"): "Safety hold administration is fixed admin-only, with write:printers scope and owner check; not delegable via the permissions matrix.",

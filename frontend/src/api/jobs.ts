@@ -8,6 +8,7 @@ import type {
   JobUpdate,
   ScheduleResult,
   TimelineResponse,
+  PrinterReservation,
   PrintJob,
   PrintJobStats,
   OutcomeAnswer,
@@ -85,6 +86,9 @@ export const scheduler = {
 }
 
 export const timeline = {
+  reserve: (id: number, body: { starts_at: string; ends_at: string; reserved_for_user_id?: number; org_id?: number; note: string }) =>
+    fetchAPI<PrinterReservation>(`/printers/${id}/reservations`, { method: 'POST', body: JSON.stringify(body) }),
+  cancelReservation: (id: number) => fetchAPI(`/printers/reservations/${id}`, { method: 'DELETE' }),
   get: (startDate?: string, days = 7): Promise<TimelineResponse> => fetchAPI('/timeline?days=' + days + (startDate ? '&start_date=' + startDate : '')),
 }
 

@@ -122,6 +122,7 @@ def erase_user_data_sync(user_id, current_user, db):
     # delivery and scrubbed structurally with the alerts below.
     from modules.organizations.routes_users import delete_deferred_deliveries, _DEFERRED_DELIVERIES_TABLE
     delete_deferred_deliveries(db, user_id=user_id)
+    db.execute(text("DELETE FROM printer_reservations WHERE reserved_for_user_id=:id OR created_by=:id"), {"id": user_id})
     deferred_present = inspect(db.connection()).has_table(_DEFERRED_DELIVERIES_TABLE)
 
     from modules.organizations.education_training_policy import erase_training_data

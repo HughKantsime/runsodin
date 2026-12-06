@@ -162,6 +162,8 @@ async def _periodic_cleanup():
                 # Roster previews contain personal data; purge even on idle installs.
                 from modules.organizations.education_roster_store import purge_expired
                 purge_expired(db)
+                from core.printer_reservations import prune as prune_reservations
+                prune_reservations(db, now)
                 db.commit()
 
                 # v1.8.9: prune expired idempotency-cache rows. 24h TTL

@@ -736,6 +736,9 @@ def main():
                            "VALUES(990070,990070,'Retired workshop',TRUE,CURRENT_TIMESTAMP,'completed')"))
             c.execute(text("DELETE FROM printers WHERE id=990070"))
             c.execute(text("UPDATE jobs SET not_before='2027-01-03 17:30:00' WHERE id=990034"))
+            c.execute(text("INSERT INTO printer_reservations(printer_id,org_id,reserved_for_user_id,created_by,"
+                           "starts_at,ends_at,note,created_at) VALUES(990046,1,3,3,'2027-01-03 17:00',"
+                           "'2027-01-03 18:00','Workshop',CURRENT_TIMESTAMP)"))
             c.execute(text("UPDATE printers SET bed_clear_minutes=27 WHERE id=990046"))
             c.execute(text("INSERT INTO api_tokens(id,user_id,name,token_hash,token_prefix,scopes,arrival,printer_id,cost_center_id) "
                            "VALUES (990079,3,'Queue fixture','unusable','q-fixture',:scopes,'queue',990046,NULL),"
@@ -783,6 +786,8 @@ def main():
             assert c.execute(text("SELECT arrival,printer_id,cost_center_id FROM api_tokens "
                                   "WHERE id IN (990079,990080) ORDER BY id")).all() == [
                 ('queue', 990046, None), ('education', None, 990048)]
+            assert c.execute(text("SELECT org_id,reserved_for_user_id,created_by,note FROM printer_reservations "
+                                  "WHERE printer_id=990046")).one() == (1, 3, 3, 'Workshop')
             assert c.execute(text("SELECT bed_clear_minutes FROM printers WHERE id=990046")).scalar_one() == 27
             assert c.execute(text("SELECT custom_fields FROM spools WHERE id=990046")).scalar_one() == {'shelf': 'A1'}
             assert c.execute(text("SELECT entity,org_id,key,label,field_type,multi_choice,sort_order "
