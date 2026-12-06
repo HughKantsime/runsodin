@@ -349,6 +349,10 @@ def test_live_engine_stays_out_of_engine_type_checks():
             # The vision pause service unwraps its argument with concrete_engine before Session.
             if (name, call) == ("modules/vision/detection_thread.py", "automatic_moonraker_pause"):
                 continue
+            # The first layer claim unwraps the proxy with concrete_engine first; dispatch_pending
+            # receives that concrete Engine, never the proxy.
+            if (name, call) == ("modules/notifications/first_layer.py", "dispatch_pending"):
+                continue
             # ObservationPublisher calls the bound transaction factory to open a connection.
             if (name, call) == ("modules/printers/monitors/elegoo_cc2_monitor.py", "publish"):
                 assert source.startswith(".begin,", match.end()), (name, call)
