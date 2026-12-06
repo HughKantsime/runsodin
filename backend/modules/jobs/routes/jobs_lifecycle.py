@@ -557,15 +557,18 @@ def move_job(
     job = db.query(Job).filter(Job.id == job_id).first()
     require_job_write(current_user, job)
     assert_generic_job_mutation_allowed(db, job_id)
+    from modules.jobs.occupancy import booking_conflict, lock_booking_job, lock_booking_printer
     production_orders = prepare_job_write(db, [job_id])
-    job = db.query(Job).filter(Job.id == job_id).populate_existing().first()
+    job = lock_booking_job(db, job_id)
     require_job_write(current_user, job)
 
     if job.status not in (JobStatus.PENDING, JobStatus.SCHEDULED):
         raise HTTPException(409, 'Only pending or scheduled jobs can be moved; reset terminal work explicitly')
 
     from modules.jobs.pinning import can_operate_move_printer, move_destination_refusal
-    printer = db.query(Printer).filter(Printer.id == request.printer_id).first()
+    if not can_operate_move_printer(current_user, db.get(Printer, request.printer_id)):
+        raise HTTPException(status_code=404, detail="Printer not found")
+    printer = lock_booking_printer(db, request.printer_id)
     if not can_operate_move_printer(current_user, printer):
         raise HTTPException(status_code=404, detail="Printer not found")
 
@@ -586,25 +589,14 @@ def move_job(
     scheduled_end = request.scheduled_start + timedelta(hours=duration_hours)
 
     from core import printer_reservations as calendar
-    if calendar.enabled():
-        lock_printer(db, printer.id)
-        reserved = calendar.start_conflict(db, printer.id, job, request.scheduled_start, duration_hours)
-        if reserved:
-            raise HTTPException(409, calendar.manual_message(db, reserved, now))
-
-    # Check for conflicts (other jobs on same printer overlapping this time)
-    conflict = db.query(Job).filter(
-        Job.id != job_id,
-        Job.printer_id == request.printer_id,
-        Job.status.in_([JobStatus.SCHEDULED, JobStatus.PRINTING]),
-        Job.scheduled_start < scheduled_end,
-        Job.scheduled_end > request.scheduled_start
-    ).first()
-
+    conflict = booking_conflict(db, job, printer.id, request.scheduled_start, scheduled_end,
+                                earliest_end=request.scheduled_start)
     if conflict:
+        if conflict.reservation:
+            raise HTTPException(409, calendar.manual_message(db, conflict.reservation, now))
         from core.controlled_parts import allowed
         detail = (f"Time slot conflicts with job '{conflict.item_name}'"
-                  if allowed(db, 'job', conflict.id, current_user)
+                  if allowed(db, 'job', conflict.job_id, current_user)
                   else 'Time slot conflicts with another job')
         raise HTTPException(status_code=400, detail=detail)
 

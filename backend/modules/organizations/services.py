@@ -11,7 +11,7 @@ from modules.organizations.education_training_scope import printer_edit_warnings
 from typing import Optional
 
 from core.interfaces.org_settings import OrgSettingsProvider
-from core.interfaces.education_policy import EducationPolicyProvider
+from core.interfaces.education_policy import EducationPolicyProvider, PlannedSlot
 from modules.organizations.education_policy import (
     advance_schedule,
     assert_generic_job_mutation_allowed,
@@ -200,14 +200,15 @@ class EducationPolicyService(EducationPolicyProvider):
         return scheduler_context(db, job_id=job_id)
 
     def advance_schedule(
-        self, db, *, submission_id: int, job_id: int, printer_id: int, expected_revision: int
+        self, db, *, submission_id: int, job_id: int, printer_id: int, expected_revision: int,
+        planned_slot: PlannedSlot | None = None,
     ) -> bool:
         return advance_schedule(
             db,
             submission_id=submission_id,
             job_id=job_id,
             printer_id=printer_id,
-            expected_revision=expected_revision,
+            expected_revision=expected_revision, planned_slot=planned_slot,
         )
 
     def reset_stale_schedule(

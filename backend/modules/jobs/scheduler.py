@@ -389,7 +389,11 @@ class Scheduler(SchedulerPlanning):
     def _cleanup_stale_schedules(self, db: Session, candidate_ids=None, displaced=()) -> int:
         """Reset stale schedules while preserving Education lifecycle policy."""
         cutoff = datetime.now(timezone.utc) - timedelta(hours=2)
-        needs_replan = Job.scheduled_start < cutoff
+        # Before Education persisted its fit, a scheduled submission could have no
+        # start to compare with the cutoff. Recover it through the usual guarded reset.
+        untimed_education = Job.scheduled_start.is_(None) & Job.id.in_(
+            text("SELECT job_id FROM education_submissions WHERE status='scheduled'"))
+        needs_replan = (Job.scheduled_start < cutoff) | untimed_education
         if displaced:
             needs_replan = needs_replan | Job.id.in_(displaced)
         query = db.query(Job).filter(Job.status == JobStatus.SCHEDULED, needs_replan)
