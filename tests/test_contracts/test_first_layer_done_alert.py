@@ -3,7 +3,7 @@ import asyncio
 import multiprocessing
 import threading
 from contextlib import closing, contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, patch
 
 import pytest
@@ -120,6 +120,18 @@ def test_no_running_attempt(detector):
     first_layer.observe(1, 2)
     drain_detector()
     sent.assert_not_called()
+
+
+def test_running_attempt_with_null_start_delivers_once(detector):
+    engine, sent = detector
+    with engine.begin() as db:
+        db.exec_driver_sql("UPDATE print_jobs SET started_at=NULL WHERE id=5")
+    for _ in range(2):
+        first_layer.observe(1, 1)
+        first_layer.observe(1, 2)
+        drain_detector()
+    sent.assert_called_once_with(KIND, "info", "First layer done: North",
+                                 "Gear has started its second layer.", printer_id=1, job_id=81)
 
 
 def test_detector_sql_and_delivery_share_one_background_thread(detector):
@@ -325,6 +337,17 @@ def restart_db(native_engine, monkeypatch):
         yield db
 
 
+def age_first_layer_claim(db):
+    db.execute(text("UPDATE system_config SET updated_at=:old WHERE key='printer.first_layer_fired.9'"),
+               {"old": datetime.now(timezone.utc) - timedelta(minutes=1)})
+    db.commit()
+
+
+def age_job_alert(db, outbox_id):
+    db.execute(text("UPDATE alert_outbox SET created_at=:old WHERE id=:id"),
+               {"old": datetime.now(timezone.utc) - timedelta(minutes=1), "id": outbox_id})
+
+
 def stop_after_first_layer_claim(db, monkeypatch, job_id=None):
     engine = db.get_bind()
     db.execute(text("INSERT INTO print_jobs(id,printer_id,started_at,status,job_name,scheduled_job_id) "
@@ -348,7 +371,7 @@ def stop_after_first_layer_claim(db, monkeypatch, job_id=None):
     engine.dispose()
     assert db.scalar(text("SELECT count(*) FROM system_config WHERE key='printer.first_layer_fired.9'")) == 1
     assert db.scalar(text("SELECT count(*) FROM alerts")) == 0
-    db.rollback()
+    age_first_layer_claim(db)
 
 
 def run_startup_replay(monkeypatch):
@@ -396,6 +419,33 @@ def test_stale_first_layer_claim_is_removed(restart_db, monkeypatch, state):
 
 
 @both_databases
+@pytest.mark.parametrize("changed", ["started", "birth"])
+def test_new_crossing_replaces_reused_pending_id(restart_db, monkeypatch, changed):
+    db = restart_db
+    _set_prefs(db, 3, KIND)
+    stop_after_first_layer_claim(db, monkeypatch)
+    crossing = first_layer._Crossing(above_first=True)
+    monkeypatch.setitem(first_layer._armed, 9, crossing)
+    with patch.object(first_layer, "dispatch_pending") as dispatch:
+        assert first_layer._claim_and_dispatch(9, crossing)
+        dispatch.assert_not_called()
+
+    started = "2026-01-02 09:00:00" if changed == "started" else "2026-01-01 09:00:00"
+    birth = "a" * 32 if changed == "birth" else None
+    db.execute(text("DELETE FROM print_jobs WHERE id=71"))
+    db.execute(text("INSERT INTO print_jobs(id,printer_id,status,job_name,started_at,economic_birth_nonce) "
+                    "VALUES(71,9,'running','Wheel',:started,:birth)"), {"started": started, "birth": birth})
+    if birth:
+        db.execute(text("INSERT INTO cost_source_lifetimes(birth_nonce,resource_kind,resource_id,state) "
+                        "VALUES(:birth,'attempt',71,'unresolved')"), {"birth": birth})
+    db.commit()
+    assert first_layer._claim_and_dispatch(9, crossing)
+    assert db.scalars(text("SELECT message FROM alerts")).all() == ["Wheel has started its second layer."]
+    db.rollback()
+    assert alert_outbox.sweep(db.get_bind(), older_than_seconds=0) == 0
+
+
+@both_databases
 def test_periodic_replay_retries_failed_digest_staging(restart_db, monkeypatch):
     from modules.notifications import deferred_deliveries, quiet_hours
     db = restart_db
@@ -404,8 +454,6 @@ def test_periodic_replay_retries_failed_digest_staging(restart_db, monkeypatch):
     stop_after_first_layer_claim(db, monkeypatch)
     monkeypatch.setattr(quiet_hours, "should_suppress_notification", lambda **kwargs: True)
     monkeypatch.setattr(quiet_hours, "governing_scope", lambda *args: "system")
-    db.execute(text("UPDATE system_config SET updated_at='2026-01-01 09:00:00' WHERE key='printer.first_layer_fired.9'"))
-    db.commit()
     with monkeypatch.context() as failure:
         failure.setattr(deferred_deliveries, "record_suppressed", Mock(side_effect=RuntimeError("write failed")))
         assert alert_outbox.sweep(engine) == 0
@@ -433,6 +481,7 @@ def test_newer_crossing_and_competing_replays_keep_both_alerts(restart_db, monke
     monkeypatch.setitem(first_layer._armed, 9, crossing)
     with patch.object(first_layer, "dispatch_pending", return_value=False):
         assert first_layer._claim_and_dispatch(9, crossing)
+    age_first_layer_claim(db)
     barrier = threading.Barrier(2)
 
     def replay():
@@ -457,8 +506,12 @@ def test_first_layer_and_job_outbox_replay_together(restart_db, monkeypatch):
     stop_after_first_layer_claim(db, monkeypatch, 13)
     db.execute(text("UPDATE groups SET owner_id=3 WHERE id=1"))
     for kind, actor in [("job_submitted", 1), ("queue_added", 2), ("job_approved", 3)]:
-        alert_outbox.enqueue(db, 13, kind, actor)
+        outbox_id = alert_outbox.enqueue(db, 13, kind, actor)
+        age_job_alert(db, outbox_id)
     db.commit()
+    # Exercise a sweep host whose clock lags the database.
+    lagging_host = datetime.now(timezone.utc) - timedelta(seconds=10)
+    monkeypatch.setattr(alert_outbox, "datetime", Mock(now=Mock(return_value=lagging_host)))
     assert alert_outbox.sweep(engine, older_than_seconds=0, limit=2) == 2
     assert alert_outbox.sweep(engine, older_than_seconds=0) == 2
     assert alert_outbox.sweep(engine, older_than_seconds=0) == 0

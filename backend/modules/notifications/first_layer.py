@@ -115,12 +115,15 @@ def _claim_and_dispatch(printer_id, crossing):
         ), {"key": key}).scalar_one()
         state = json.loads(raw)
         # More than one crossing can be awaiting hand-off on the same printer.
-        # A new attempt must not overwrite the work left by a stopped monitor.
+        # Keep other pending IDs, replacing a reused ID only for a different print.
         if isinstance(state, int):
             state = {"delivered": state, "pending": {}}
-        if attempt.id <= state["delivered"] or str(attempt.id) in state["pending"]:
+        attempt_key = str(attempt.id)
+        identity = [attempt.started, attempt.economic_birth_nonce]
+        pending = state["pending"].get(attempt_key)
+        if pending == identity or (pending is None and attempt.id <= state["delivered"]):
             return True
-        state["pending"][str(attempt.id)] = [attempt.started, attempt.economic_birth_nonce]
+        state["pending"][attempt_key] = identity
         _save_claim(conn, key, state)
     dispatch_pending(engine, key, attempt.id)
     return True
@@ -166,7 +169,8 @@ def _take_pending(db, *, key, printer_id, attempt_id):
         "FROM print_jobs pj JOIN printers p ON p.id=pj.printer_id "
         "LEFT JOIN jobs j ON j.id=pj.scheduled_job_id "
         "WHERE pj.id=:id AND pj.printer_id=:pid AND pj.status='running' AND pj.ended_at IS NULL "
-        "AND CAST(pj.started_at AS TEXT)=:started AND pj.economic_birth_nonce IS NOT DISTINCT FROM :birth"
+        "AND CAST(pj.started_at AS TEXT) IS NOT DISTINCT FROM :started "
+        "AND pj.economic_birth_nonce IS NOT DISTINCT FROM :birth"
     ), {"id": attempt_id, "pid": printer_id, "started": started, "birth": birth}).first()
     if attempt is None:
         _save_claim(db, key, state)
