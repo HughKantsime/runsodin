@@ -9,7 +9,7 @@
     "frontend/src/components/admin/IPAllowlistSettings.tsx": "da1fa19188e7d8051f7e0c47729fda9cfc53b1712f22c0199d42739542714e90",
     "frontend/src/components/admin/NotificationsTab.tsx": "af83d9fa675b6b34d7fe6764cf9f9ec100aaac0754f2e3055d66d1e7a6234192",
     "frontend/src/components/admin/OIDCSettings.tsx": "09a67b79f742a872e9ae4a2b2a83bfd2ed5148c1f3e4d89c2e3be9d5c41faf77",
-    "frontend/src/components/admin/OrgManager.tsx": "6ce87c3c59de7964c5589688e929ee7ed95aaebc0b9ffea96a11cb5f1964f6e6",
+    "frontend/src/components/admin/OrgManager.tsx": "73345326ac74d6d5d66d75a2a3effd036aa24ee05a7cc30cfd5a6c49f7288cfd",
     "frontend/src/components/admin/QuotaManager.tsx": "151f29570f8d44a4609c284bd44f93ee903e4cbcf6bb016459d7b403c00547ae",
     "frontend/src/components/admin/SystemNoticesBanner.tsx": "2991c92c1656c480841ed9160b152220b3dc6a2ada121610669415ef88e0c792",
     "frontend/src/components/admin/SystemTab.tsx": "d2d4ba5a9199ab845c8642c24e474d3c484c788a24381515a32359f391ec535a",

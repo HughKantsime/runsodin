@@ -198,6 +198,27 @@ export const permissions = {
   reset: (): Promise<PermissionsConfig> => fetchAPI('/permissions/reset', { method: 'POST' }),
 }
 
+export interface MonthlyBudget {
+  can_edit?: boolean
+  amount: number | null
+  mode: 'warn' | 'block'
+  spent: number
+  reserved: number
+  remaining: number | null
+  unpriced_jobs: number
+  currency: string | null
+}
+
+export const budgets = {
+  current: (): Promise<MonthlyBudget> => fetchAPI('/budgets/current'),
+  forOrganization: async (orgId: number): Promise<MonthlyBudget> => {
+    const settings = await fetchAPI<{ budget_usage: MonthlyBudget }>(`/orgs/${orgId}/settings?include_budget_usage=true`)
+    return settings.budget_usage
+  },
+  saveUnscoped: (data: { budget_amount: number | null; budget_mode: MonthlyBudget['mode'] }) =>
+    fetchAPI('/admin/budgets/unscoped', { method: 'PUT', body: JSON.stringify(data) }),
+}
+
 // Quotas
 export const quotas = {
   getMine: (): Promise<Quota> => fetchAPI('/quotas'),

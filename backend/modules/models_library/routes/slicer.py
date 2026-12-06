@@ -149,6 +149,8 @@ def refusal(exc, stored, *, education=False):
         headers = getattr(exc, "headers", None) or {}
         if status == 507:
             message = "Ask an administrator to free storage space."
+        elif isinstance(exc, OdinError) and exc.extra.get("reason") == "budget_exceeded":
+            message = exc.detail
         elif code == ErrorCode.quota_exceeded:
             message = "Your quota has been reached, so check your allowance before sending again."
         elif status == 413:
@@ -203,20 +205,31 @@ def record_refusal(db, request, stored=None, *, reason=None):
         db.commit()
 
 
-def queue_upload(db, actor, file_id, model_id, digest, plate, start):
+def queue_upload(db, actor, file_id, model_id, digest, plate, start, prepared_settings):
     printer_id = actor["_slicer"]["printer_id"]
     if printer_id is not None:
         accessible_printer(db, printer_id, actor)
-    admit_job(db, actor, file_id, digest)
     options = ModelScheduleOptions(plate_index=plate, hold=not start, print_file_id=file_id, payload_sha256=digest)
-    _, alert_plan = stage_model_schedule(db, model_id, printer_id, options, actor, uploaded_file_id=file_id)
-    return alert_plan
+    # Web creation charges quota before appending to the audit chain (which
+    # can lock the actor row). Keep that order inside the queue savepoint.
+    try:
+        staged = stage_model_schedule(db, model_id, printer_id, options, actor, uploaded_file_id=file_id,
+                                      prepared_settings=prepared_settings)
+        db.flush()
+    except (OdinError, HTTPException):
+        # A duplicate refuses the whole upload even if it no longer fits the
+        # budget/quota. The savepoint rolls back this check on every refusal.
+        admit_job(db, actor, file_id, digest)
+        raise
+    admit_job(db, actor, file_id, digest)
+    return staged
 
 
 async def receive(request, db, *, upload):
     stored = None
     form = None
     education = False
+    schedule = {}
     try:
         actor = await run_in_threadpool(authorize, db, request)
         from core.credential_write_guard import mark_noninteractive_principal
@@ -262,11 +275,12 @@ async def receive(request, db, *, upload):
             queue_error = None
             alert_plan = None
 
-            def stage_job(file_id, model_id, digest):
-                nonlocal queue_error, alert_plan
+            def stage_job(file_id, model_id, digest, *, prepared_settings):
+                nonlocal queue_error, alert_plan, schedule
                 try:
                     with db.begin_nested():
-                        alert_plan = queue_upload(db, actor, file_id, model_id, digest, plate, start == "true")
+                        schedule, alert_plan = queue_upload(db, actor, file_id, model_id, digest, plate, start == "true",
+                                                            prepared_settings)
                 except DuplicateSlicerJob:
                     raise  # Reject the whole upload, including the new file.
                 except Exception as exc:
@@ -280,7 +294,10 @@ async def receive(request, db, *, upload):
                 from modules.notifications.services import deliver_staged_alert
                 await run_in_threadpool(deliver_staged_alert, db, alert_plan)
             location = "/models?" + urlencode({"q": stored["model_name"]})
-        return JSONResponse({"done": True, "files": {"local": {"name": file.filename}}}, status_code=201,
+        response = {"done": True, "files": {"local": {"name": file.filename}}}
+        if "budget_warning" in schedule:
+            response["budget_warning"] = schedule["budget_warning"]
+        return JSONResponse(response, status_code=201,
                             headers={"Location": request.scope.get("root_path", "") + location})
     except Exception as exc:
         if not isinstance(exc, (HTTPException, OdinError, MultiPartException, FormParserError, OSError)):

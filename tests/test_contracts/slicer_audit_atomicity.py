@@ -54,15 +54,18 @@ def slicer_audits_are_atomic(sources):
     # Both file-format branches stage the library audit or queue callback before
     # committing the file. A failed job rolls back its savepoint first.
     store = source(FILES, "store_print_file")
-    protocol = """audit(db, current_user, 'stored', file_id)
-            db.flush()
-            if stage_job is not None:
+    protocol = """if stage_job is not None:
                 stage_job(file_id, model_id, file_hash)
+            log_audit(db, 'print_file_uploaded', 'print_file', file_id, {'target_printer_id': target_printer_id})
+            if current_user.get('_slicer', {}).get('arrival') == 'library':
+                from core.slicer_tokens import audit
+                audit(db, current_user, 'stored', file_id)
+            db.flush()
             commit_started = True
             db.commit()"""
     receive = source(SLICER, "receive")
     return (store.count(protocol) == 2
             and "stage_job(retained['id'], retained['model_id'], file_hash)\n                commit_started = True\n                db.commit()" in store
             and len(calls(function(FILES, "store_print_file"), "db.commit")) == 3
-            and "with db.begin_nested():\n                        alert_plan = queue_upload(db," in receive
+            and "with db.begin_nested():\n                        schedule, alert_plan = queue_upload(db," in receive
             and "stage_job=stage_job if mode == 'queue' else None" in receive)

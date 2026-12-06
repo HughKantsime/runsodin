@@ -30,6 +30,7 @@ from core.rbac import (
     require_role,
 )
 from core.responses import build_next_actions, next_action
+from core.budgets import admission_settings, admit_budget
 from core.quota import charge_job_quota, remember_job_charge
 from core.base import JobStatus, AlertType, AlertSeverity
 from modules.jobs.models import Job
@@ -43,7 +44,7 @@ from modules.jobs.queue_creation import (
     _stage_prospective_queue_values,
     _stage_queue_entries,
 )
-from modules.jobs.not_before import adjust_scheduled_start, apply_due_hold, apply_priced_due_hold, requested_start
+from modules.jobs.not_before import adjust_scheduled_start, apply_due_hold, apply_priced_due_hold
 from modules.jobs.pinning import _pin_checked_changes, _target_columns, _target_printer_id
 from modules.printers.models import Printer
 from modules.jobs.schemas import JobCreate, JobUpdate, JobResponse, JobDetailResponse, JobSummary
@@ -237,7 +238,7 @@ def create_job(
     assert_generic_model_reference_allowed(db, job.model_id)
     pinned_printer_id = _target_printer_id(db, current_user, job.printer_id, job.target_type, job.target_filter)
     dry_run = is_dry_run(request)
-    start = requested_start(db, job, pinned_printer_id) if dry_run else job.not_before
+    start = job.not_before
     estimated_cost, suggested_price, _ = (None, None, None)
     if job.model_id:
         estimated_cost, suggested_price, _ = calculate_job_cost(db, model_id=job.model_id, planned_start=start)
@@ -271,11 +272,51 @@ def create_job(
             if not effective_colors and org_settings.get("default_filament_color"):
                 effective_colors = org_settings["default_filament_color"]
 
-    # Phase 2 dry-run gate. After all preconditions/defaults are resolved but
-    # before any DB write or alert dispatch. Agent sees the exact shape the
-    # real call would produce.
+    db_job = Job(
+        item_name=job.item_name,
+        model_id=job.model_id,
+        model_revision_id=model_revision_id,
+        quantity=job.quantity,
+        priority=job.priority,
+        duration_hours=job.duration_hours,
+        colors_required=effective_colors,
+        filament_type=effective_filament_type,
+        notes=job.notes,
+        hold=job.hold,
+        status=initial_status,
+        estimated_cost=estimated_cost,
+        suggested_price=suggested_price,
+        submitted_by=submitted_by,
+        due_date=job.due_date,
+        not_before=job.not_before,
+        charged_to_user_id=current_user["id"] if current_user else None,
+        charged_to_org_id=current_user.get("group_id") if current_user else None,
+        required_tags=job.required_tags or [],
+        **_target_columns(job, pinned_printer_id),
+    )
+
+    settings = None
+    staged_ids = ()
+    if job.hold_start_until_due:
+        if job.model_id:
+            settings = admission_settings(db, db_job.charged_to_org_id, preview=dry_run)
+        # Both requests price the same staged booking. A preview discards its
+        # temporary job and economic identity before reading the budget.
+        savepoint = db.begin_nested() if dry_run else None
+        try:
+            _stage_prospective_queue_job(db, db_job, current_user)
+            apply_priced_due_hold(db, db_job, True)
+            estimated_cost, suggested_price = db_job.estimated_cost, db_job.suggested_price
+            start = db_job.not_before
+            if not dry_run:
+                staged_ids = (db_job.id,)
+        finally:
+            if savepoint is not None:
+                savepoint.rollback()
+    warning = admit_budget(db, current_user, db_job.charged_to_org_id, estimated_cost,
+                           preview=dry_run, prepared_settings=settings, exclude_jobs=staged_ids)
     if dry_run:
-        return dry_run_preview(
+        preview = dry_run_preview(
             would_execute={
                 "action": "queue_job",
                 "item_name": job.item_name,
@@ -307,35 +348,14 @@ def create_job(
                 "None of these side effects run on dry-run."
             ),
         )
+        return {**preview, **warning}
 
-    db_job = Job(
-        item_name=job.item_name,
-        model_id=job.model_id,
-        model_revision_id=model_revision_id,
-        quantity=job.quantity,
-        priority=job.priority,
-        duration_hours=job.duration_hours,
-        colors_required=effective_colors,
-        filament_type=effective_filament_type,
-        notes=job.notes,
-        hold=job.hold,
-        status=initial_status,
-        estimated_cost=estimated_cost,
-        suggested_price=suggested_price,
-        submitted_by=submitted_by,
-        due_date=job.due_date,
-        not_before=job.not_before,
-        charged_to_user_id=current_user["id"] if current_user else None,
-        charged_to_org_id=current_user.get("group_id") if current_user else None,
-        required_tags=job.required_tags or [],
-        **_target_columns(job, pinned_printer_id),
-    )
     alert_kind = ("job_submitted" if initial_status == "submitted"
                   else "queue_added" if initial_status == "pending" and current_user else None)
 
     charge = charge_job_quota(db, current_user)
-    _stage_prospective_queue_job(db, db_job, current_user)
-    apply_priced_due_hold(db, db_job, job.hold_start_until_due)
+    if not job.hold_start_until_due:
+        _stage_prospective_queue_job(db, db_job, current_user)
     db.flush()
     remember_job_charge(db, charge, [db_job.id])
     db.refresh(db_job)
@@ -365,7 +385,7 @@ def create_job(
     if outbox_id is not None:
         # A failure here leaves the row for the replay sweep; it never undoes the job.
         alert_outbox.dispatch(db.get_bind(), outbox_id)
-    return response
+    return {**response, **warning}
 
 
 @router.get("/{job_id}", response_model=JobDetailResponse, tags=["Jobs"])
@@ -559,6 +579,7 @@ async def repeat_job(job_id: int, current_user: dict = Depends(require_action("j
     )
     new_job = build_repeated_job(original, current_user, mapping, held_for_planned_load, target=target)
 
+    warning = admit_budget(db, current_user, new_job.charged_to_org_id, new_job.estimated_cost)
     charge = charge_job_quota(db, current_user)
     _stage_prospective_queue_job(db, new_job, current_user)
     db.flush()
@@ -571,4 +592,4 @@ async def repeat_job(job_id: int, current_user: dict = Depends(require_action("j
     db.commit()
     _deliver_queue_entries(db, plans)
     db.refresh(new_job)
-    return repeat_response(job_id, new_job, target.unpin_reason)
+    return {**repeat_response(job_id, new_job, target.unpin_reason), **warning}

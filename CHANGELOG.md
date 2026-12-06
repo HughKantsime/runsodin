@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Budgets: set a monthly budget per organisation; queued prints reserve their estimated cost and cancelling releases it. Warn or block when a print would go over. Prints with no estimated cost are not counted.
 - Alerts can carry a camera photo (Experimental): a platform administrator can turn on one still image with printer alerts sent to Discord, Telegram, ntfy and Pushover (off by default; never for controlled work or in ITAR mode). Photos are sent only for alerts about a print ODIN is running as an ordinary job on that printer. Alerts with no job, prints started outside ODIN, class prints, organisation prints and controlled work are text only. If a photo upload stalls, the alert is sent as text, up to about 15 seconds later.
 - Shortest job first: an optional job order that runs shorter prints first within the same priority (Queue order stays the default).
 - Staggered starts: with automatic dispatch on, set a wait between automatic starts so printers that become ready together do not all heat at once (off by default).

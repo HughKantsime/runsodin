@@ -16,6 +16,7 @@ from typing import BinaryIO
 from sqlalchemy import inspect, literal_column, null, text
 from sqlalchemy.orm import Session
 
+from core.budgets import admit_budget
 from core.base import FilamentType, JobStatus
 from core.db import SessionLocal
 from core.db_compat import execute_insert_returning_id
@@ -153,11 +154,6 @@ def _commit_submission_graph(
         text("UPDATE print_files SET model_id=:model_id WHERE id=:file_id"),
         {"model_id": model_id, "file_id": print_file_id},
     )
-    if "_slicer" in principal:
-        from modules.organizations.services import check_slicer_education
-        from core.slicer_tokens import admit_job
-        check_slicer_education(db, principal, cost_center_id)
-        admit_job(db, principal, print_file_id, digest)
     job = Job(
         model_id=model_id, item_name=metadata.project_name, status=JobStatus.SUBMITTED,
         priority=3, quantity=1, submitted_by=principal["id"],
@@ -165,6 +161,12 @@ def _commit_submission_graph(
         hold=False, is_locked=False, print_file_id=print_file_id,
         payload_sha256=digest, plate_index=0, **owner._raw_insert_job_defaults(db),
     )
+    warning = admit_budget(db, principal, org_id, job.estimated_cost)
+    if "_slicer" in principal:
+        from modules.organizations.services import check_slicer_education
+        from core.slicer_tokens import admit_job
+        check_slicer_education(db, principal, cost_center_id)
+        admit_job(db, principal, print_file_id, digest)
     owner._add_created(db, job, "job", owner_org_id=org_id)
     job_id = job.id
     submission_id = execute_insert_returning_id(
@@ -227,6 +229,7 @@ def _commit_submission_graph(
         ).encode("utf-8")
     ).hexdigest()
     result = {
+        **warning,
         "id": submission_id,
         "job_id": job_id,
         "print_file_id": print_file_id,

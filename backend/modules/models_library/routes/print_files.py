@@ -10,15 +10,15 @@ from typing import Optional
 import json
 import logging
 import os
-import re
+from functools import partial
 import shutil
-import tempfile
 from pathlib import Path
 from sqlalchemy.exc import OperationalError
 from core.dependencies import log_audit
 from modules.models_library.schemas import FileScheduleOptions
 from modules.models_library.library_search import LibraryFilters
 
+from core.budgets import admission_settings, admit_budget
 from core.quota import charge_job_quota, remember_job_charge
 from core.display_names import filename_stem, display_names
 from core.base import stored_filament_value
@@ -159,6 +159,8 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
 
         current_user = await _fresh_upload_actor(db, current_user, required_scope)
         if stage_job is not None:
+            # Take budget authority before any file or quota writes.
+            stage_job = partial(stage_job, prepared_settings=admission_settings(db, current_user.get("group_id")))
             retained = _owned_queue_file(db, file_hash, current_user, ext)
             if retained is not None:
                 stage_job(retained["id"], retained["model_id"], file_hash)
@@ -288,13 +290,13 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
             # This file is new, so a binding here was left by a deleted one: a rebuilt database can reuse its id.
             clear_binding(db, file_id)
             bind_file(db, file_id, target_printer_id)
+            if stage_job is not None:
+                stage_job(file_id, model_id, file_hash)
             log_audit(db, "print_file_uploaded", "print_file", file_id, {"target_printer_id": target_printer_id})
             if current_user.get("_slicer", {}).get("arrival") == "library":
                 from core.slicer_tokens import audit
                 audit(db, current_user, "stored", file_id)
             db.flush()
-            if stage_job is not None:
-                stage_job(file_id, model_id, file_hash)
             commit_started = True
             db.commit()
             if required_scope == "submit:slicer":
@@ -402,13 +404,13 @@ async def store_print_file(file, target_printer_id, current_user, db, *, require
             # This file is new, so a binding here was left by a deleted one: a rebuilt database can reuse its id.
             clear_binding(db, file_id)
             bind_file(db, file_id, target_printer_id)
+            if stage_job is not None:
+                stage_job(file_id, model_id, file_hash)
             log_audit(db, "print_file_uploaded", "print_file", file_id, {"target_printer_id": target_printer_id})
             if current_user.get("_slicer", {}).get("arrival") == "library":
                 from core.slicer_tokens import audit
                 audit(db, current_user, "stored", file_id)
             db.flush()
-            if stage_job is not None:
-                stage_job(file_id, model_id, file_hash)
             commit_started = True
             db.commit()
             if required_scope == "submit:slicer":
@@ -581,8 +583,8 @@ async def submit_studio_print(
                 assert_unchanged(db, 'print_files', file_capture)
                 assert_unchanged(db, 'models', parent_capture)
                 assert_unchanged(db, 'printers', target_capture)
+            admit_budget(db, current_user, current_user.get("group_id"), None)
             charge = charge_job_quota(db, current_user)
-
             job = queue_creator.stage_values(db, {
                 "item_name": display_names(db, "print_file", [row.id], current_user)[row.id],
                 "model_id": row.model_id, "print_file_id": row.id,
@@ -620,7 +622,6 @@ async def submit_studio_print(
 
     from starlette.concurrency import run_in_threadpool
     job_id = await run_in_threadpool(_queue_uploaded)
-
     queued_position = db.execute(
         text("SELECT COUNT(*) FROM jobs WHERE status IN ('pending', 'scheduled') AND id <= :id"),
         {"id": job_id},

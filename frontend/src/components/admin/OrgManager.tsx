@@ -162,6 +162,9 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
 
   const handleSave = () => {
     const data = { ...activeDraft }
+    // Budgets are edited separately in Quotas & Restrictions.
+    delete data.budget_amount
+    delete data.budget_mode
     delete data.quiet_hours_local_timezone
     delete data.webhook_url_set
     delete data.webhook_destination

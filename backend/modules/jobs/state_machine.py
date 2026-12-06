@@ -137,7 +137,7 @@ def transition_job(executor, job_id: int, to, actor: str, *,
                    where: Optional[str] = None,
                    params: Optional[Mapping[str, Any]] = None,
                    include_null: bool = False,
-                   retarget: bool = False) -> bool:
+                   retarget: bool = False, budget_response: dict | None = None) -> bool:
     """Atomically move one job to ``to`` if its current status allows it.
 
     ``executor`` may be a SQLAlchemy Session/Connection, a DBAPI connection or a
@@ -192,10 +192,30 @@ def transition_job(executor, job_id: int, to, actor: str, *,
     status_clause = f"{status_column} IN ({', '.join(placeholders)})"
     if include_null:
         status_clause = f"({status_clause} OR status IS NULL)"
-    statement = f"UPDATE jobs SET {', '.join(sets)} WHERE id=:sm_job AND {status_clause}"
+    predicate = f"id=:sm_job AND {status_clause}"
     if where:
-        statement += f" AND ({where})"
+        predicate += f" AND ({where})"
         values.update(params or {})
+    reopening = (to, actor) in ((SUBMITTED, "approval"), (PENDING, "operator"))
+    if reopening:
+        from contextlib import nullcontext
+        from sqlalchemy import text
+        from sqlalchemy.engine import Connection
+        from sqlalchemy.orm import Session
+        from core.budgets import admit_existing_job
+
+        if not isinstance(executor, (Session, Connection)):
+            raise TypeError("Re-opening a job requires a SQLAlchemy Session or Connection")
+        # The read also starts the Connection's transaction before a Session joins it.
+        job = executor.execute(text(f"SELECT charged_to_org_id, estimated_cost, created_at FROM jobs "
+                                    f"WHERE {predicate}"), values).first()
+        if job is None:
+            return False
+        session = (Session(bind=executor, join_transaction_mode="rollback_only")
+                   if isinstance(executor, Connection) else nullcontext(executor))
+        with session as db:
+            warning = admit_existing_job(db, job_id, job, approval=actor == "approval")
+    statement = f"UPDATE jobs SET {', '.join(sets)} WHERE {predicate}"
     if _execute(executor, statement, values) != 1:
         return False
     from core.quota import admission_key, recharge_reopened_job, release_job_quota
@@ -204,7 +224,9 @@ def transition_job(executor, job_id: int, to, actor: str, *,
         _execute(executor, "DELETE FROM system_config WHERE key=:key", {"key": admission_key(job_id)})
     elif to == REJECTED or (to == CANCELLED and actor == "operator"):
         release_job_quota(_quota_transaction(executor), job_id)
-    elif (to, actor) in ((SUBMITTED, "approval"), (PENDING, "operator")):
+    elif reopening:
+        if budget_response is not None:
+            budget_response.update(warning)
         recharge_reopened_job(_quota_transaction(executor), job_id)
     return True
 

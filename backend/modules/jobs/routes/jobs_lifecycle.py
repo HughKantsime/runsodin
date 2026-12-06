@@ -352,7 +352,8 @@ def reset_job(job_id: int, current_user: dict = Depends(require_action("jobs.edi
     # Reset starts a new print attempt and is only allowed from a finished
     # outcome (completed/failed/cancelled) - never from submitted, rejected or
     # a live print. The explicit pin (target columns) is kept.
-    if not transition_job(db, job_id, JobStatus.PENDING, "operator", extra_fields={
+    warning = {}
+    if not transition_job(db, job_id, JobStatus.PENDING, "operator", budget_response=warning, extra_fields={
             "printer_id": None, "scheduled_start": None, "scheduled_end": None,
             "actual_start": None, "actual_end": None, "match_score": None,
             "is_locked": False, "queue_position": None}):
@@ -368,6 +369,9 @@ def reset_job(job_id: int, current_user: dict = Depends(require_action("jobs.edi
     reconcile_job_write(db, production_orders)
     db.commit()
     db.refresh(job)
+    if warning:
+        from fastapi.responses import JSONResponse
+        return JSONResponse({**JobResponse.model_validate(job).model_dump(mode="json"), **warning})
     return job
 
 
@@ -442,7 +446,8 @@ def resubmit_job(job_id: int, db: Session = Depends(get_db), current_user: dict 
     if job.submitted_by != current_user["id"]:
         raise HTTPException(status_code=403, detail="Only the original submitter can resubmit")
 
-    if not transition_job(db, job_id, JobStatus.SUBMITTED, "approval", extra_fields={
+    warning = {}
+    if not transition_job(db, job_id, JobStatus.SUBMITTED, "approval", budget_response=warning, extra_fields={
             "rejected_reason": None, "approved_by": None, "approved_at": None},
             where="submitted_by = :submitter", params={"submitter": current_user["id"]}):
         db.rollback()
@@ -466,7 +471,7 @@ def resubmit_job(job_id: int, db: Session = Depends(get_db), current_user: dict 
     except Exception as e:
         logger.warning(f"Failed to dispatch job_submitted alert: {e}")
 
-    return {"status": "resubmitted", "job_id": job.id}
+    return {"status": "resubmitted", "job_id": job.id, **warning}
 
 
 @router.post("/{job_id}/link-print", tags=["Jobs"])

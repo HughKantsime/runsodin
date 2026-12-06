@@ -21,6 +21,8 @@
     }
   ],
   "settings": {
+    "budget_amount": null,
+    "budget_mode": "warn",
     "program_reports_perkins_enabled": false,
     "timezone": "UTC",
     "default_filament_type": null,
@@ -39,6 +41,8 @@
     "webhook_destination": "https://….cert-e.test"
   },
   "put_response": {
+    "budget_amount": null,
+    "budget_mode": "warn",
     "program_reports_perkins_enabled": false,
     "timezone": "UTC",
     "default_filament_type": null,

@@ -568,6 +568,8 @@ and browser reachability check. Cellular and native-device validation is owner-r
 - Enforced at job creation
 - QuotaManager component for configuration
 
+In Quotas & Restrictions, administrators can set a monthly budget for an organisation or for prints without an organisation. Queued prints reserve their estimated cost. Choose Warn or Block to control what happens when a print would exceed the budget. Prints with no estimated cost (for example from an uploaded file) are not counted and are never blocked.
+
 ---
 
 ## 12. Security

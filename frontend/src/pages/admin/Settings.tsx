@@ -13,6 +13,7 @@ import WebhookSettings from '../../components/admin/WebhookSettings'
 import GroupManager from '../../components/admin/GroupManager'
 import { getCurrentUser } from '../../permissions'
 import SessionManager from '../../components/auth/SessionManager'
+import BudgetCard from '../../components/admin/BudgetCard'
 import QuotaManager from '../../components/admin/QuotaManager'
 import IPAllowlistSettings from '../../components/admin/IPAllowlistSettings'
 import OrgManager from '../../components/admin/OrgManager'
@@ -129,7 +130,7 @@ export default function Settings() {
           <SessionManager admin />
         </AccessAccordion>}
         <AccessAccordion title="Quotas & Restrictions" icon={Shield}>
-          {lic.hasFeature('print_quotas') && <QuotaManager />}
+          {lic.hasFeature('print_quotas') && <><BudgetCard groupId={getCurrentUser()?.group_id ?? null} /><QuotaManager /></>}
           <div className={`${lic.hasFeature('print_quotas') ? 'border-t pt-6 mt-6 ' : ''}border-[var(--brand-card-border)]`}>
             <IPAllowlistSettings />
           </div>

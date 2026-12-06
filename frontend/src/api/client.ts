@@ -1,3 +1,4 @@
+import toast from 'react-hot-toast'
 import { clearSensitiveBrowserState } from '../permissions'
 import { notifyLicenseRefusal } from './licenseEvents'
 
@@ -116,7 +117,13 @@ export async function fetchAPI<T = unknown>(endpoint: string, options: RequestIn
   }
   onResponse?.(response)
   if (responseFormat === 'blob') return await response.blob() as T
-  return response.json()
+  const data = await response.json()
+  if (requestOptions.method?.toUpperCase() === 'POST') {
+    // Bulk creation returns one row per job, all with the same batch warning.
+    const warning = (Array.isArray(data) ? data[0] : data)?.budget_warning
+    if (typeof warning === 'string') toast(warning, { id: 'budget-warning', duration: 8000 })
+  }
+  return data
 }
 
 // Generic blob download helper (for exports)
