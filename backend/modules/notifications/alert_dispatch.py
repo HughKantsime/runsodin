@@ -11,6 +11,7 @@ import json
 import logging
 import math
 import threading
+from functools import partial
 from typing import Optional
 
 from sqlalchemy import select, text
@@ -49,13 +50,16 @@ def dispatch_alert(
     spool_id: int = None,
     metadata: dict = None,
     *, target_users: Optional[set[int]] = None, webhook: bool = True, crossing_key: Optional[str] = None,
+    pending_claim=None, dispatch_engine=None,
 ):
     """
     Create alert records and deliver to all notification channels.
 
     Uses short SQL transactions and shared policies in monitor daemons.
     Handles deduplication, in-app alerts, webhooks, push, and email.
-    Respects quiet hours for external channels.
+    Respects quiet hours for external channels. A pending_claim callback takes the
+    transaction connection and returns (title, message, job_id), or None if stale.
+    Its writes commit with the alert. A staging failure leaves its work replayable.
     """
     alert_type = AlertType(alert_type).value
     severity = AlertSeverity({"success": "info", "error": "critical"}.get(severity, severity)).value
@@ -67,8 +71,15 @@ def dispatch_alert(
     pending_claims = {}
     pending_hooks = None
     try:
-        dispatch_engine = concrete_engine(engine)
+        dispatch_engine = concrete_engine(engine) if dispatch_engine is None else dispatch_engine
         with dispatch_engine.begin() as conn:
+            # A durable producer can consume its claim and resolve the current
+            # print here. Failure staging the alert rolls the claim back too.
+            if pending_claim is not None:
+                payload = pending_claim(conn)
+                if payload is None:
+                    return False
+                title, message, job_id = payload
             from modules.notifications.recipient_policy import resolve_alert_scope
             eligible_users, resource_org_id = resolve_alert_scope(
                 conn, printer_id=printer_id, job_id=job_id, spool_id=spool_id)
@@ -174,6 +185,18 @@ def dispatch_alert(
                        "title": title, "msg": message, "pid": printer_id, "jid": job_id,
                        "sid": spool_id, "meta": metadata_json})
 
+            if suppress:
+                log.info("Push skip reason=quiet_hours alert_type=%s", alert_type)
+                defer_delivery = partial(
+                    _defer_quiet_delivery, in_app=in_app_users, email=_email_users, push=_push_users,
+                    webhook=webhook, daily_claim=daily_claim, severity=severity, metadata=metadata,
+                    alert_type=alert_type, org_id=resource_org_id, printer_id=printer_id,
+                    job_id=job_id, spool_id=spool_id, title=title, message=message,
+                )
+                if pending_claim is not None:
+                    # The digest may be the only destination. Stage it with the consumed claim.
+                    defer_delivery(conn)
+
         pending_claims = claims
         pending_hooks = webhook_claims
         log.debug(f"Dispatched alert '{title}' to {len(in_app_users)} users")
@@ -197,37 +220,10 @@ def dispatch_alert(
                 },
             ))
 
-        # --- External channel delivery (webhooks, push, email) ---
-        if suppress:
-            log.info("Push skip reason=quiet_hours alert_type=%s", alert_type)
-            # Quiet hours: record what was suppressed so the digest of the scope
-            # that caused it delivers it once: external channels of recipients
-            # without an in-app row, and one webhook row per alert.
+        if suppress and pending_claim is None:
             try:
-                from modules.notifications.deferred_deliveries import (
-                    available as deferred_available, digest_recipients, record_suppressed, webhook_destination_exists,
-                )
-                from modules.notifications.quiet_hours import governing_scope
                 with dispatch_engine.begin() as conn:
-                    if deferred_available(conn):
-                        digest_claims = None
-                        if daily_claim and bool((set(_push_users) | set(_email_users)) - set(in_app_users)):
-                            digest_claims = claim_recipients(
-                                conn, in_app_users, _email_users, _push_users, alert_type=alert_type,
-                                org_id=resource_org_id, printer_id=printer_id, job_id=job_id,
-                                spool_id=spool_id, title=title, message=message, metadata=metadata)
-                        deferred = digest_recipients(in_app_users, _email_users, _push_users, digest_claims)
-                        if webhook and daily_claim:
-                            defer_webhook = bool(claim_webhooks(
-                                conn, digest=True, alert_type=alert_type, org_id=resource_org_id, printer_id=printer_id,
-                                job_id=job_id, spool_id=spool_id, title=title, message=message,
-                                metadata=metadata))
-                        else:
-                            defer_webhook = webhook and webhook_destination_exists(conn, resource_org_id, alert_type)
-                        record_suppressed(conn, org_id=resource_org_id, scope=governing_scope(resource_org_id, conn),
-                                          recipients=deferred, webhook=defer_webhook,
-                                          alert_type=alert_type, severity=severity, title=title, message=message,
-                                          printer_id=printer_id, job_id=job_id, spool_id=spool_id)
+                    defer_delivery(conn)
             except Exception as e:
                 log.error(f"Failed to defer quiet-hours deliveries: {type(e).__name__}")
 
@@ -290,13 +286,36 @@ def dispatch_alert(
                     if claim and not delivered:
                         claim.release(dispatch_engine)
 
+        if pending_claim is not None:
+            return True
     except Exception as e:
+        if pending_claim is not None:
+            raise
         log.error(f"Failed to dispatch alert: {e}")
     finally:
         for claim in pending_claims.values():
             claim.release(dispatch_engine)
         for claim in (pending_hooks or {}).values():
             claim.release(dispatch_engine)
+
+
+def _defer_quiet_delivery(conn, *, in_app, email, push, webhook, daily_claim, severity, metadata, **alert):
+    from modules.notifications.deferred_deliveries import (
+        available, digest_recipients, record_suppressed, webhook_destination_exists,
+    )
+    from modules.notifications.quiet_hours import governing_scope
+    if not available(conn):
+        return
+    claims = None
+    if daily_claim and (set(push) | set(email)) - set(in_app):
+        claims = claim_recipients(conn, in_app, email, push, metadata=metadata, **alert)
+    if webhook and daily_claim:
+        defer_webhook = bool(claim_webhooks(conn, digest=True, metadata=metadata, **alert))
+    else:
+        defer_webhook = webhook and webhook_destination_exists(conn, alert["org_id"], alert["alert_type"])
+    recipients = digest_recipients(in_app, email, push, claims)
+    record_suppressed(conn, scope=governing_scope(alert["org_id"], conn), recipients=recipients,
+                      webhook=defer_webhook, severity=severity, **alert)
 
 
 def check_low_spool(spool_id, before, remaining):

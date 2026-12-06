@@ -18,6 +18,7 @@ import importlib
 import json
 import logging
 from datetime import datetime, timedelta, timezone
+from itertools import islice
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -144,10 +145,29 @@ def sweep(engine, *, older_than_seconds: float = REPLAY_AFTER_SECONDS, limit: in
         with engine.begin() as connection:
             connection.execute(text("DELETE FROM alert_outbox WHERE attempts >= :max AND created_at < :expired"), expired)
     with engine.connect() as connection:
-        ids = [row[0] for row in connection.execute(text(
-            "SELECT id FROM alert_outbox WHERE attempts < :max AND created_at <= :cutoff ORDER BY id LIMIT :limit"),
-            {"max": MAX_ATTEMPTS, "cutoff": cutoff, "limit": limit})]
-    return sum(1 for outbox_id in ids if dispatch(engine, outbox_id))
+        # Select both sources in age order so a backlog of job alerts cannot
+        # starve a first-layer alert while its physical print is still running.
+        rows = connection.execute(text(
+            "SELECT id, NULL AS key, NULL AS claim, created_at AS queued FROM alert_outbox "
+            "WHERE attempts < :max AND created_at <= :cutoff "
+            "UNION ALL SELECT NULL, key, CAST(value AS TEXT), updated_at FROM system_config "
+            "WHERE key LIKE 'printer.first!_layer!_fired.%' ESCAPE '!' AND CAST(value AS TEXT) LIKE '{%' "
+            "AND updated_at <= :cutoff ORDER BY queued, id, key LIMIT :limit"
+        ), {"max": MAX_ATTEMPTS, "cutoff": cutoff, "limit": limit}).all()
+
+    from modules.notifications.first_layer import dispatch_pending
+    staged = 0
+    for row in rows:
+        if limit == 0:
+            break
+        if row.id is not None:
+            staged += dispatch(engine, row.id)
+            limit -= 1
+        else:
+            for attempt in islice(json.loads(row.claim)["pending"], limit):
+                staged += dispatch_pending(engine, row.key, int(attempt))
+                limit -= 1
+    return staged
 
 
 SWEEP_INTERVAL_SECONDS = 30

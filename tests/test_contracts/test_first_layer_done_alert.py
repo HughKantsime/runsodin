@@ -1,23 +1,38 @@
 """First-layer transitions, durable attempt claims, and explicit delivery choices."""
+import asyncio
 import multiprocessing
 import threading
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from unittest.mock import Mock, patch
 
 import pytest
 from sqlalchemy import create_engine, event, text
 
-from core import ws_hub
+from core import db_compat, ws_hub
 from core.base import AlertSeverity, AlertType
-from modules.notifications import alert_dispatch, alert_dispatcher, alert_policy, channels, first_layer
+from modules.notifications import alert_dispatch, alert_dispatcher, alert_outbox, alert_policy, channels, first_layer
 from modules.notifications.event_selection import selects_event
 from tests.test_contracts.test_cert_E_notif_channels import notif_env, review_db, signed_license
 from tests.test_contracts.test_cert_E_notif_wire import wire_app
+from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine as disposable_postgres
+from tests.test_contracts.test_education_review_workflow import review_session
 from tests.test_contracts.test_queue_maintenance_external_alerts import _queue_workers, _set_prefs
 
 
 KIND = "first_layer_done"
+
+
+def capture_delivery(sent):
+    def dispatch(kind, severity, _title, *, printer_id, dispatch_engine, pending_claim):
+        with dispatch_engine.begin() as conn:
+            payload = pending_claim(conn)
+        if payload is not None:
+            title, message, job_id = payload
+            sent(kind, severity, title, message, printer_id=printer_id, job_id=job_id)
+            return True
+        return False
+    return dispatch
 
 
 @pytest.fixture
@@ -26,20 +41,22 @@ def detector(tmp_path, monkeypatch):
     with engine.begin() as db:
         db.exec_driver_sql("CREATE TABLE printers (id INTEGER PRIMARY KEY, name TEXT, nickname TEXT)")
         db.exec_driver_sql("CREATE TABLE print_jobs (id INTEGER PRIMARY KEY, printer_id INTEGER, status TEXT, "
-                           "scheduled_job_id INTEGER, job_name TEXT, filename TEXT)")
+                           "scheduled_job_id INTEGER, job_name TEXT, filename TEXT, "
+                           "started_at TEXT DEFAULT CURRENT_TIMESTAMP, ended_at TEXT, economic_birth_nonce TEXT)")
         db.exec_driver_sql("CREATE TABLE jobs (id INTEGER PRIMARY KEY, item_name TEXT)")
         db.exec_driver_sql("INSERT INTO jobs VALUES(81, 'Gear')")
-        db.exec_driver_sql("CREATE TABLE system_config (key TEXT PRIMARY KEY, value JSON)")
+        db.exec_driver_sql("CREATE TABLE system_config (key TEXT PRIMARY KEY, value JSON, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
         db.exec_driver_sql("CREATE TABLE alert_preferences (id INTEGER PRIMARY KEY, user_id INTEGER, "
                            "alert_type TEXT, in_app BOOLEAN, browser_push BOOLEAN, email BOOLEAN, threshold_value REAL)")
         db.exec_driver_sql("INSERT INTO alert_preferences VALUES(1,1,'first_layer_done',1,0,0,NULL)")
         db.exec_driver_sql("CREATE TABLE webhooks (id INTEGER PRIMARY KEY, alert_types TEXT, is_enabled BOOLEAN)")
         db.exec_driver_sql("INSERT INTO printers VALUES(1,'North',NULL)")
-        db.exec_driver_sql("INSERT INTO print_jobs VALUES(5,1,'running',81,'odin-dispatch-fixture.gcode',NULL)")
+        db.exec_driver_sql("INSERT INTO print_jobs(id,printer_id,status,scheduled_job_id,job_name,filename) "
+                           "VALUES(5,1,'running',81,'odin-dispatch-fixture.gcode',NULL)")
     sent = Mock()
     monkeypatch.setattr(first_layer, "live_engine", engine)
     monkeypatch.setattr(first_layer, "_armed", {})
-    monkeypatch.setattr(first_layer, "dispatch_alert", sent)
+    monkeypatch.setattr(first_layer, "dispatch_alert", capture_delivery(sent))
     monkeypatch.setattr(first_layer, "_interest", (0, False))
     yield engine, sent
     engine.dispose()
@@ -83,7 +100,8 @@ def test_restart_reset_and_newest_running_attempt(detector):
     drain_detector()
     assert sent.call_count == 1
     with engine.begin() as db:
-        db.exec_driver_sql("INSERT INTO print_jobs VALUES(6,1,'running',NULL,'Wheel',NULL)")
+        db.exec_driver_sql("INSERT INTO print_jobs(id,printer_id,status,scheduled_job_id,job_name,filename) "
+                           "VALUES(6,1,'running',NULL,'Wheel',NULL)")
     for layer in (1, 3):
         first_layer.observe(1, layer)
     drain_detector()
@@ -191,7 +209,8 @@ def test_reset_while_worker_reads_does_not_claim_replacement_print(detector, mon
     try:
         assert reading.wait(10)
         with engine.begin() as db:
-            db.exec_driver_sql("INSERT INTO print_jobs VALUES(6,1,'running',NULL,'Wheel',NULL)")
+            db.exec_driver_sql("INSERT INTO print_jobs(id,printer_id,status,scheduled_job_id,job_name,filename) "
+                           "VALUES(6,1,'running',NULL,'Wheel',NULL)")
         first_layer.observe(1, 0)
     finally:
         resume.set()
@@ -222,7 +241,8 @@ def test_crossing_during_delivery_runs_for_next_attempt(detector):
     try:
         assert delivering.wait(10)
         with engine.begin() as db:
-            db.exec_driver_sql("INSERT INTO print_jobs VALUES(6,1,'running',NULL,'Wheel',NULL)")
+            db.exec_driver_sql("INSERT INTO print_jobs(id,printer_id,status,scheduled_job_id,job_name,filename) "
+                           "VALUES(6,1,'running',NULL,'Wheel',NULL)")
         first_layer.observe(1, 1)
         first_layer.observe(1, 2)
     finally:
@@ -243,8 +263,9 @@ def drain_detector():
 
 def race_monitor(url, barrier, result):
     engine = create_engine(url)
+    sent = Mock()
     with patch.object(first_layer, "live_engine", engine), \
-            patch.object(first_layer, "dispatch_alert") as sent:
+            patch.object(first_layer, "dispatch_alert", capture_delivery(sent)):
         first_layer.observe(1, 1)
         barrier.wait(timeout=20)
         first_layer.observe(1, 2)
@@ -281,6 +302,168 @@ def test_telemetry_crossing_delivers_to_subscribed_user(notif_env, monkeypatch):
     assert notif_env.execute(text("SELECT user_id, severity, title, message FROM alerts")).all() == [
         (3, "info", "First layer done: P1S-09", "Bracket has started its second layer.")
     ]
+
+
+@pytest.fixture(scope="module")
+def pg_engine(request):
+    try:
+        return request.getfixturevalue("disposable_postgres")
+    except pytest.skip.Exception as exc:
+        pytest.fail(f"First-layer restart tests require PostgreSQL: {exc}")
+
+
+both_databases = pytest.mark.parametrize(
+    "native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
+
+
+@pytest.fixture
+def restart_db(native_engine, monkeypatch):
+    from core import db as core_db
+    monkeypatch.setattr(db_compat, "IS_SQLITE", native_engine.dialect.name == "sqlite")
+    monkeypatch.setattr(core_db, "engine", native_engine)
+    with review_session(native_engine) as db:
+        yield db
+
+
+def stop_after_first_layer_claim(db, monkeypatch, job_id=None):
+    engine = db.get_bind()
+    db.execute(text("INSERT INTO print_jobs(id,printer_id,started_at,status,job_name,scheduled_job_id) "
+                    "VALUES(71,9,'2026-01-01 09:00:00','running','Bracket',:job)"), {"job": job_id})
+    db.commit()
+    crossing = first_layer._Crossing(above_first=True)
+    monkeypatch.setattr(first_layer, "_armed", {9: crossing})
+    begin = engine.begin
+
+    @contextmanager
+    def stop_after_commit():
+        with begin() as conn:
+            yield conn
+        raise InterruptedError("Stopped after the durable claim")
+
+    with monkeypatch.context() as crash:
+        crash.setattr(engine, "begin", stop_after_commit)
+        with pytest.raises(InterruptedError):
+            first_layer._claim_and_dispatch(9, crossing)
+    first_layer._armed.clear()
+    engine.dispose()
+    assert db.scalar(text("SELECT count(*) FROM system_config WHERE key='printer.first_layer_fired.9'")) == 1
+    assert db.scalar(text("SELECT count(*) FROM alerts")) == 0
+    db.rollback()
+
+
+def run_startup_replay(monkeypatch):
+    async def stop_at_interval(_):
+        raise asyncio.CancelledError
+
+    with monkeypatch.context() as startup:
+        startup.setattr(asyncio, "sleep", stop_at_interval)
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(alert_outbox.run_sweeper())
+
+
+@both_databases
+@pytest.mark.parametrize("job_id", [13, None], ids=["scheduled", "external"])
+def test_startup_replays_committed_first_layer_once(restart_db, monkeypatch, job_id):
+    db = restart_db
+    engine = db.get_bind()
+    _set_prefs(db, 3, KIND, in_app=True)
+    stop_after_first_layer_claim(db, monkeypatch, job_id)
+    run_startup_replay(monkeypatch)
+    assert alert_outbox.sweep(engine, older_than_seconds=0) == 0
+    name = "Class Gear" if job_id else "Bracket"
+    assert db.execute(text("SELECT user_id, printer_id, job_id, title, message FROM alerts")).all() == [
+        (3, 9, job_id, "First layer done: P1S-09", f"{name} has started its second layer.")
+    ]
+
+
+@both_databases
+@pytest.mark.parametrize("state", ["ended", "deleted", "reused"])
+def test_stale_first_layer_claim_is_removed(restart_db, monkeypatch, state):
+    db = restart_db
+    _set_prefs(db, 3, KIND, in_app=True)
+    stop_after_first_layer_claim(db, monkeypatch)
+    if state == "ended":
+        db.execute(text("UPDATE print_jobs SET status='completed', ended_at=CURRENT_TIMESTAMP WHERE id=71"))
+    else:
+        db.execute(text("DELETE FROM print_jobs WHERE id=71"))
+        if state == "reused":
+            db.execute(text("INSERT INTO print_jobs(id,printer_id,status,started_at) "
+                            "VALUES(71,9,'running','2026-01-02 09:00:00')"))
+    db.commit()
+    run_startup_replay(monkeypatch)
+    assert db.scalar(text("SELECT count(*) FROM alerts")) == 0
+    assert db.scalar(text("SELECT count(*) FROM system_config WHERE key='printer.first_layer_fired.9'")) == 0
+
+
+@both_databases
+def test_periodic_replay_retries_failed_digest_staging(restart_db, monkeypatch):
+    from modules.notifications import deferred_deliveries, quiet_hours
+    db = restart_db
+    engine = db.get_bind()
+    _set_prefs(db, 3, KIND, in_app=False, email=True)
+    stop_after_first_layer_claim(db, monkeypatch)
+    monkeypatch.setattr(quiet_hours, "should_suppress_notification", lambda **kwargs: True)
+    monkeypatch.setattr(quiet_hours, "governing_scope", lambda *args: "system")
+    db.execute(text("UPDATE system_config SET updated_at='2026-01-01 09:00:00' WHERE key='printer.first_layer_fired.9'"))
+    db.commit()
+    with monkeypatch.context() as failure:
+        failure.setattr(deferred_deliveries, "record_suppressed", Mock(side_effect=RuntimeError("write failed")))
+        assert alert_outbox.sweep(engine) == 0
+    assert alert_outbox.sweep(engine) == 1
+    assert alert_outbox.sweep(engine, older_than_seconds=0) == 0
+    assert db.scalar(text("SELECT count(*) FROM alerts")) == 0
+    assert db.execute(text("SELECT user_id, channel, state FROM quiet_hours_deferred_deliveries")).all() == [
+        (3, "email", "pending")
+    ]
+
+
+@both_databases
+def test_newer_crossing_and_competing_replays_keep_both_alerts(restart_db, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    db = restart_db
+    engine = db.get_bind()
+    _set_prefs(db, 3, KIND)
+    stop_after_first_layer_claim(db, monkeypatch)
+    # A second monitor has claimed a newer running attempt while the first
+    # process is down. Both claims must survive until their hand-offs.
+    db.execute(text("INSERT INTO print_jobs(id,printer_id,started_at,status,job_name) "
+                    "VALUES(72,9,CURRENT_TIMESTAMP,'running','Wheel')"))
+    db.commit()
+    crossing = first_layer._Crossing(above_first=True)
+    monkeypatch.setitem(first_layer._armed, 9, crossing)
+    with patch.object(first_layer, "dispatch_pending", return_value=False):
+        assert first_layer._claim_and_dispatch(9, crossing)
+    barrier = threading.Barrier(2)
+
+    def replay():
+        barrier.wait(timeout=10)
+        return alert_outbox.sweep(engine, older_than_seconds=0)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = [workers.submit(replay) for _ in range(2)]
+        assert sum(result.result(timeout=15) for result in results) == 2
+    assert alert_outbox.sweep(engine, older_than_seconds=0) == 0
+    assert sorted(db.scalars(text("SELECT message FROM alerts"))) == [
+        "Bracket has started its second layer.", "Wheel has started its second layer.",
+    ]
+
+
+@both_databases
+def test_first_layer_and_job_outbox_replay_together(restart_db, monkeypatch):
+    db = restart_db
+    engine = db.get_bind()
+    for user_id, event_kind in [(1, "job_approved"), (2, "queue_added"), (3, "job_submitted"), (3, KIND)]:
+        _set_prefs(db, user_id, event_kind)
+    stop_after_first_layer_claim(db, monkeypatch, 13)
+    db.execute(text("UPDATE groups SET owner_id=3 WHERE id=1"))
+    for kind, actor in [("job_submitted", 1), ("queue_added", 2), ("job_approved", 3)]:
+        alert_outbox.enqueue(db, 13, kind, actor)
+    db.commit()
+    assert alert_outbox.sweep(engine, older_than_seconds=0, limit=2) == 2
+    assert alert_outbox.sweep(engine, older_than_seconds=0) == 2
+    assert alert_outbox.sweep(engine, older_than_seconds=0) == 0
+    rows = db.execute(text("SELECT user_id, CAST(alert_type AS TEXT) FROM alerts")).all()
+    assert sorted(rows) == [(1, "job_approved"), (2, "queue_added"), (3, KIND), (3, "job_submitted")]
 
 
 def test_detector_failure_preserves_event_and_snapshot(review_db, monkeypatch):

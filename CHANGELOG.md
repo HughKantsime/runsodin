@@ -62,6 +62,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- The first layer done alert is no longer lost when the server restarts at the moment the first layer finishes.
 - A job moved by hand on the Timeline, or an Education job being scheduled, can no longer be booked over by a planning run at the same moment.
 - README corrected: it said O.D.I.N. has no update checker. An optional update check has shipped since 2.6.0. It is off unless an administrator turns it on, asks GitHub for the release list at most once a day, and stays off in ITAR mode or when `ODIN_UPDATE_CHECK=off`.
 - An organisation's Telegram alert webhook can now be saved: enter it as `bot_token|chat_id`. Before, that form was refused, so organisation Telegram alerts could not be set up.
