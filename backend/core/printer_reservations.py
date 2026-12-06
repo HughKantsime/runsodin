@@ -43,14 +43,11 @@ def windows(db, printer_ids, start, end=None):
 
 def reservation_query():
     r = reservations
-    creator = users.alias("creator")
     return (select(r, users.c.username, groups.c.name.label("org_name"),
-                    creator.c.group_id.label("creator_org_id"), users.c.group_id.label("holder_org_id"),
                     printers.c.org_id.label("printer_org_id"), printers.c.shared.label("printer_shared"))
              .select_from(r.join(printers, printers.c.id == r.c.printer_id)
                           .outerjoin(users, users.c.id == r.c.reserved_for_user_id)
-                          .outerjoin(groups, groups.c.id == r.c.org_id)
-                          .outerjoin(creator, creator.c.id == r.c.created_by)))
+                          .outerjoin(groups, groups.c.id == r.c.org_id)))
 
 
 def read_windows(db, printer_ids, start, end=None):
@@ -113,21 +110,27 @@ def holder(row):
     return row.username or row.org_name or "a scheduled event"
 
 
-def end_clock(row, zone):
-    return row.ends_at.replace(tzinfo=timezone.utc).astimezone(zone).strftime("%H:%M")
+def end_clock(row, zone, now):
+    end = row.ends_at.replace(tzinfo=timezone.utc).astimezone(zone)
+    today = utc(now).replace(tzinfo=timezone.utc).astimezone(zone).date()
+    if end.date() == today:
+        return end.strftime("%H:%M")
+    return f"{end:%a %b} {end.day}, {end:%H:%M}"
 
 
-def until(db, row):
-    return end_clock(row, ZoneInfo(alert_local_timezone(db)))
+def until(db, row, now):
+    return end_clock(row, ZoneInfo(alert_local_timezone(db)), now)
 
 
-def manual_message(db, row):
-    return f"This printer is reserved for {holder(row)} until {until(db, row)}."
+def manual_message(db, row, now):
+    return f"This printer is reserved for {holder(row)} until {until(db, row, now)}."
 
 
 def can_cancel(row, actor):
-    return row.created_by == actor.get("id") or (actor.get("role") == "admin" and
-        (actor.get("group_id") is None or actor["group_id"] in (row.creator_org_id, row.org_id, row.holder_org_id, row.printer_org_id)))
+    if row.created_by is not None and row.created_by == actor.get("id"):
+        return True
+    org = actor.get("group_id")
+    return actor.get("role") == "admin" and (org is None or org in (row.org_id, row.printer_org_id))
 
 
 def calendar(db, printer_ids, start, end, actor):
@@ -136,9 +139,3 @@ def calendar(db, printer_ids, start, end, actor):
                  ends_at=row.ends_at.replace(tzinfo=timezone.utc).isoformat(), holder=holder(row), note=row.note,
                  can_cancel=can_cancel(row, actor))
             for rows in read_windows(db, printer_ids, start, end).values() for row in rows]
-
-
-def prune(db, now):
-    r = reservations
-    cutoff = utc(now) - timedelta(days=30)
-    return db.execute(r.delete().where((r.c.ends_at < cutoff) | (r.c.cancelled_at < cutoff))).rowcount

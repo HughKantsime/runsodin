@@ -26,6 +26,7 @@ SKIP_MESSAGES = {
     'printer_dispatch_unsupported': 'This printer does not support automatic dispatch. Kobra S1 requires an explicit Start next confirmation.',
     "upload_binding_mismatch": "The file is bound to a different printer.",
     "unknown_quantity": "Set the job quantity before scheduling. The job remains queued.",
+    "printer_reserved": "Printer reserved until {until}",
     "no_fit": "No compatible printer has capacity within the scheduling horizon. Check job requirements and printer availability.",
     "material_mismatch": "No eligible printer has the filament this job needs loaded (a job pinned to one printer only counts that printer). Load that material, or change Filament routing under Settings > General > Scheduler Settings; the job remains queued.",
     "no_active_printers": "No active printers are available. Check which printers are enabled; the job remains queued.",
@@ -310,7 +311,7 @@ class Scheduler(SchedulerPlanning):
         attended_mask: Optional[List[bool]] = None,
         setup_slots: int = 0,
         bed_clear_minutes: Optional[int] = None,
-        reservations=(), user_id=None, group_id=None, print_hours=0,
+        reservations=(), user_id=None, group_id=None, print_hours=0, blocked_windows=None,
     ) -> Optional[int]:
         """Find the first available slot for a job on a specific printer."""
         def slot_is_attended(slot: int) -> bool:
@@ -336,19 +337,22 @@ class Scheduler(SchedulerPlanning):
                     continue
 
             end_slot = start_slot + duration_slots
-            if reservations:
-                from core.printer_reservations import reservation_blocks
-                # A partial last slot still occupies the printer.
-                end_time = max(self._slot_to_time(end_slot, start_date),
-                               self._slot_to_time(start_slot + setup_slots, start_date) + timedelta(hours=print_hours))
-                if reservation_blocks(reservations, user_id, group_id, start_time, end_time):
-                    continue
             if any((printer_id, s) in usage_map for s in range(start_slot, end_slot)):
                 continue
             if must_start_attended:
                 end_time = self._slot_to_time(end_slot, start_date)
                 ready_slot = min(total_slots, self._printer_ready_slot(end_time, start_date, total_slots, bed_clear_minutes))
                 if any((printer_id, s) in usage_map for s in range(end_slot, ready_slot)):
+                    continue
+            if reservations:
+                from core.printer_reservations import reservation_blocks
+                # A partial last slot still occupies the printer.
+                end_time = max(self._slot_to_time(end_slot, start_date),
+                               self._slot_to_time(start_slot + setup_slots, start_date) + timedelta(hours=print_hours))
+                conflict = reservation_blocks(reservations, user_id, group_id, start_time, end_time)
+                if conflict:
+                    if blocked_windows is not None:
+                        blocked_windows[conflict.id] = conflict
                     continue
             return start_slot
 
@@ -467,11 +471,8 @@ class Scheduler(SchedulerPlanning):
     def _finish_run(db: Session, result: SchedulerResult, total_jobs: int, skipped, before_commit=None):
         from modules.notifications.alert_dispatcher import lock_queue_alert, stage_alert, deliver_staged_alert
         plans = []
-        result.waiting_reasons = {
-            job_id: SKIP_MESSAGES.get(reason, "The job could not be scheduled. It remains queued.")
-            for job_id, reason in skipped
-        }
         for job_id, reason in sorted(skipped, key=lambda item: item[0]):
+            result.waiting_reasons.setdefault(job_id, SKIP_MESSAGES.get(reason, "The job could not be scheduled. It remains queued."))
             if reason in ("job_busy", "printer_busy"):
                 continue  # Transient contention is reported in this run's waiting reasons.
             if not lock_queue_alert(db, job_id, AlertType.QUEUE_SKIPPED, skip_locked=True):
@@ -510,7 +511,7 @@ class Scheduler(SchedulerPlanning):
         material_plan=None,
         attended_mask: Optional[List[bool]] = None,
         search_start: int = 0,
-        reservations=None, members=None,
+        reservations=None, members=None, blocked_windows=None,
     ) -> Optional[Dict]:
         """
         Find the best printer and time slot for a job.
@@ -599,7 +600,7 @@ class Scheduler(SchedulerPlanning):
                 total_slots=total_slots,
                 search_start=search_start,
                 bed_clear_minutes=state.printer.bed_clear_minutes,
-                reservations=reservations.get(printer_id), user_id=calendar.job_user(job),
+                reservations=reservations.get(printer_id), user_id=calendar.job_user(job), blocked_windows=blocked_windows,
                 group_id=members.get(calendar.job_user(job)), print_hours=job.effective_duration,
                 setup_slots=setup_slots,
                 must_start_attended=self._attended_enabled() and needs_person_between_jobs(state.printer),

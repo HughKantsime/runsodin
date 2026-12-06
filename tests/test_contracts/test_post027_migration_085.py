@@ -22,6 +22,10 @@ def test_boot_upgrade_and_bad_shape(native_engine, monkeypatch):
     assert M.MIGRATION_ID in first["applied"]
     assert M.TABLE in canonical_tables()
     assert {c["name"] for c in inspect(engine).get_columns(M.TABLE)} == COLUMNS
+    inspector = inspect(engine)
+    assert next(c for c in inspector.get_columns(M.TABLE) if c["name"] == "created_by")["nullable"]
+    assert {f["constrained_columns"][0]: f["options"]["ondelete"] for f in inspector.get_foreign_keys(M.TABLE)} == {
+        "printer_id": "CASCADE", "org_id": "CASCADE", "reserved_for_user_id": "CASCADE", "created_by": "SET NULL"}
     second = bootstrap_database(engine)
     assert not second["applied"] and second["schema_fingerprint"] == first["schema_fingerprint"]
     with engine.begin() as conn:

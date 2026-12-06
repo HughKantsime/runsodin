@@ -46,13 +46,13 @@ def list_reservations(start: datetime = Query(alias="from"), end: datetime = Que
     return bookings.calendar(db, db.scalars(query), start, end, current_user)
 
 
-def lock_printer(db, printer_id, actor):
+def lock_printer(db, printer_id, actor, not_found="Printer not found."):
     # The write is the first read/write of this operation. It serialises SQLite
     # writers and locks the same PostgreSQL printer row as dispatch and planning.
     db.execute(text("UPDATE printers SET is_active=is_active WHERE id=:id"), {"id": printer_id})
     printer = db.get(Printer, printer_id, populate_existing=True)
     if not printer or not (check_org_access(actor, printer.org_id) or printer.shared):
-        raise HTTPException(404, "Printer not found.")
+        raise HTTPException(404, not_found)
 
 
 def check_holder(db, body, actor):
@@ -103,7 +103,7 @@ def cancel_reservation(reservation_id: int, db: Session = Depends(get_db),
     printer_id = db.scalar(select(r.printer_id).where(r.id == reservation_id))
     if printer_id is None:
         raise HTTPException(404, "Reservation not found.")
-    lock_printer(db, printer_id, current_user)
+    lock_printer(db, printer_id, current_user, "Reservation not found.")
     row = db.execute(bookings.reservation_query().where(bookings.reservations.c.id == reservation_id)).first()
     if row is None:
         raise HTTPException(404, "Reservation not found.")

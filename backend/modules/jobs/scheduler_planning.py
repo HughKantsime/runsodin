@@ -49,7 +49,7 @@ class SchedulerPlanning:
         Returns:
             SchedulerResult with assignments and metrics
         """
-        from modules.jobs.scheduler import (SchedulerResult, PrinterState, SlotAssignment,
+        from modules.jobs.scheduler import (SKIP_MESSAGES, SchedulerResult, PrinterState, SlotAssignment,
             _printer_authority, evaluate_submission_compatibility, needs_person_between_jobs)
         result = SchedulerResult(success=True)
         from core import license_lock
@@ -189,6 +189,8 @@ class SchedulerPlanning:
         skipped = []
         # Schedule each job
         education_policy = registry.get_provider("EducationPolicyProvider")
+        from core.farm_time import farm_zone
+        zone = farm_zone(db) if reservations else None
         members = calendar.memberships(db, pending_jobs) if reservations else {}
         for job in pending_jobs:
             assigned = db.get(Printer, job.printer_id) if job.printer_id is not None else None
@@ -298,6 +300,8 @@ class SchedulerPlanning:
                     result.errors.append(f'Could not schedule job {job.id}: payload authority could not be verified')
                     continue
 
+            # The slot search records only windows that rejected an otherwise usable slot.
+            blocked_windows = {}
             best_fit = self._find_best_fit(
                 job=job,
                 printer_states=printer_states,
@@ -312,7 +316,7 @@ class SchedulerPlanning:
                     else job_model_requirements.get(job.id)
                 ),
                 required_printer_id=approved_printer_id,
-                material_plan=material_plan, reservations=reservations, members=members,
+                material_plan=material_plan, reservations=reservations, members=members, blocked_windows=blocked_windows,
                 attended_mask=attended_mask,
             )
             
@@ -436,6 +440,13 @@ class SchedulerPlanning:
                 result.skipped_count += 1
                 fixed = printer_states.get(approved_printer_id) if approved_printer_id is not None else None
                 material_reason = material_plan.reason(job.id, fixed.name if fixed else None)
+                if blocked_windows:
+                    conflict = min(blocked_windows.values(), key=lambda row: row.ends_at)
+                    message = SKIP_MESSAGES["printer_reserved"].format(until=calendar.end_clock(conflict, zone, planning_now))
+                    result.waiting_reasons[job.id] = message
+                    result.errors.append(f"Could not schedule job {job.id}: {message}")
+                    skipped.append((job.id, "printer_reserved"))
+                    continue
                 skipped.append((job.id, "material_mismatch" if material_reason else "no_fit"))
                 req = job_model_requirements.get(job.id)
                 if material_reason:

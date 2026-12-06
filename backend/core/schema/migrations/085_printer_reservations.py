@@ -18,7 +18,7 @@ def table(metadata):
         Column("reserved_for_user_id", Integer, ForeignKey(users.c.id, ondelete="CASCADE")),
         Column("starts_at", DateTime, nullable=False), Column("ends_at", DateTime, nullable=False),
         Column("note", String(120), nullable=False),
-        Column("created_by", Integer, ForeignKey(users.c.id, ondelete="CASCADE"), nullable=False),
+        Column("created_by", Integer, ForeignKey(users.c.id, ondelete="SET NULL")),
         Column("created_at", DateTime, nullable=False), Column("cancelled_at", DateTime),
         CheckConstraint("ends_at > starts_at", name="ck_reservation_order"),
         CheckConstraint("length(note) <= 120", name="ck_reservation_note"),
@@ -57,7 +57,7 @@ def validate(connection):
         raise MigrationError("Printer reservation defaults differ")
     if {(tuple(f["constrained_columns"]), f["referred_table"], tuple(f["referred_columns"]),
          f["options"].get("ondelete")) for f in schema.get_foreign_keys(TABLE)} != {
-            ((f.parent.name,), f.column.table.name, ("id",), "CASCADE") for f in target.foreign_keys}:
+            ((f.parent.name,), f.column.table.name, ("id",), f.ondelete) for f in target.foreign_keys}:
         raise MigrationError("Printer reservation foreign keys differ")
     if ({(i["name"], tuple(i["column_names"]), bool(i["unique"])) for i in schema.get_indexes(TABLE)}
             != {("ix_printer_reservation_window", ("printer_id", "starts_at", "ends_at"), False)}

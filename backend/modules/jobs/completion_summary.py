@@ -269,7 +269,7 @@ def next_suggestion(db, printer, *, visible=None, at=None, actor=None, include_p
                 order_time if order_time is not None else float('inf'), scheduler_index, job.id)
         ranked.append((rank, job, reason, stock_inputs, str(order.created_at) if order_time is not None else None))
     if not ranked:
-        reason = f"Printer reserved until {calendar.until(db, first_conflict)}" if first_conflict else "No queued job fits this printer."
+        reason = f"Printer reserved until {calendar.until(db, first_conflict, at)}" if first_conflict else "No queued job fits this printer."
         return {'job_id': None, 'reason': reason, 'filament': 'verify_needed', 'fingerprint': None}
     _, job, reason, stock_inputs, order_created_at = min(ranked, key=lambda item: item[0])
     filament, changes, facts = material_facts(db, job, printer, finished, at, config)

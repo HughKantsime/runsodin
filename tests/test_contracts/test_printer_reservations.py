@@ -1,8 +1,10 @@
 """Calendar boundaries, actual selection paths, tenant scope and serialised writes."""
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from threading import Barrier
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -60,6 +62,13 @@ def test_holder_and_half_open_edges(user, org, holder, group, start, end, blocke
                 NOW + HOUR * end if end is not None else None)) is blocked
 
 
+def test_end_clock_uses_the_farm_date_when_utc_passes_midnight():
+    from zoneinfo import ZoneInfo
+    now = datetime(2026, 12, 9, 23, 30, tzinfo=timezone.utc)
+    row = SimpleNamespace(ends_at=datetime(2026, 12, 10, 1))
+    assert calendar.end_clock(row, ZoneInfo("America/New_York"), now) == "20:00"
+
+
 @both
 def test_picker_scheduler_wait_and_manual_start(review_db, queue, monkeypatch):
     import core.db
@@ -103,11 +112,13 @@ def test_picker_scheduler_wait_and_manual_start(review_db, queue, monkeypatch):
 
 
 @both
-def test_new_reservation_displaces_only_waiting_work(review_db, queue):
+def test_new_reservation_displaces_only_waiting_work(review_db, queue, monkeypatch):
     from modules.jobs.scheduler_routes import get_timeline
     from modules.jobs.routes.jobs_lifecycle import MoveJobRequest, move_job
 
     db = review_db
+    set_farm_timezone(db, "UTC")
+    monkeypatch.setattr(not_before, "now_utc", lambda: calendar.utc(NOW - 24*HOUR))
     db.execute(text("UPDATE jobs SET submitted_by=CASE id WHEN 201 THEN 1 ELSE 2 END,"
                     "target_type='specific',target_filter='201' WHERE printer_id=201"))
     db.commit()
@@ -122,7 +133,7 @@ def test_new_reservation_displaces_only_waiting_work(review_db, queue):
     assert not get_timeline(NOW + 5*HOUR, 1, ADMIN, db).reservations
     with pytest.raises(HTTPException) as error:
         move_job(202, MoveJobRequest(printer_id=201, scheduled_start=NOW), ADMIN, db)
-    assert error.value.status_code == 409 and "student" in error.value.detail
+    assert (error.value.status_code, error.value.detail) == (409, "This printer is reserved for student until Mon Feb 8, 20:00.")
     db.rollback()
     second = Scheduler().run(db, start_date=NOW)
     assert [a.job_id for a in second.assignments] == [202], second.errors
@@ -159,7 +170,11 @@ def test_routes_scope_tier_audit_and_cancellation(review_db, signed_license):
     assert saved.status_code == 201, saved.text
     cancel = f"{directory}/{saved.json()['id']}"
     assert client.post(url, json=payload).status_code == 409
-    routes.create_reservation(9, body(org_id=1), db, ADMIN)
+    hidden = routes.create_reservation(9, body(org_id=1), db, ADMIN)
+    hidden_response = client.delete(f"{directory}/{hidden['id']}")
+    missing_response = client.delete(f"{directory}/999999")
+    assert hidden_response.status_code == missing_response.status_code == 404
+    assert hidden_response.json() == missing_response.json() == {"detail": "Reservation not found."}
     actor.update(id=1, role="viewer", group_id=2)
     listed = client.get(directory, params=params)
     assert listed.status_code == 200, listed.text
@@ -194,7 +209,7 @@ def test_concurrent_overlap_and_adjacent_windows(review_db):
 
 
 @both
-def test_cleanup_and_retention(review_db):
+def test_holder_group_and_printer_cascades(review_db):
     db = review_db
     db.execute(text("INSERT INTO printers(id,name) VALUES(100,'Calendar fixture')"))
     db.execute(text("INSERT INTO groups(id,name,is_org) VALUES(300,'Calendar group',TRUE)"))
@@ -208,13 +223,142 @@ def test_cleanup_and_retention(review_db):
         db.execute(text(f"DELETE FROM {table} WHERE id=:id"), {"id": ident})
         db.commit()
     assert db.scalars(text("SELECT printer_id FROM printer_reservations")).all() == [10]
-    assert calendar.prune(db, NOW + 30*24*HOUR) == 0
-    assert calendar.prune(db, NOW + 31*24*HOUR) == 1
-    assert db.scalar(text("SELECT count(*) FROM printer_reservations")) == 0
-    # A creator can reserve for someone else. Removing the creator cleans up that row, too.
-    actor = {"id": 5, "group_id": 2, "role": "admin"}
+
+
+@both
+@pytest.mark.parametrize("transfer", [1, 3], ids=["holder", "creator"])
+def test_transfer_does_not_grant_cancel(review_db, transfer):
+    db = review_db
     db.execute(text("UPDATE printers SET shared=TRUE WHERE id=9"))
-    routes.create_reservation(9, body(), db, actor)
-    db.execute(text("DELETE FROM users WHERE id=5"))
+    saved = routes.create_reservation(9, body(reserved_for_user_id=1), db, ADMIN)
+    db.execute(text("UPDATE users SET group_id=2 WHERE id=:id"), {"id": transfer})
     db.commit()
-    assert db.scalar(text("SELECT count(*) FROM printer_reservations")) == 0
+    foreign = {"id": 5, "role": "admin", "group_id": 2}
+    assert not calendar.calendar(db, [9], NOW, NOW+HOUR, foreign)[0]["can_cancel"]
+    with pytest.raises(HTTPException) as refused:
+        routes.cancel_reservation(saved["id"], db, foreign)
+    assert refused.value.status_code == 403
+    assert routes.cancel_reservation(saved["id"], db, {"id": 2, "role": "admin", "group_id": 1})
+
+
+@both
+def test_booking_org_can_cancel_on_another_orgs_shared_printer(review_db):
+    db = review_db
+    db.execute(text("UPDATE printers SET shared=TRUE WHERE id=9"))
+    saved = routes.create_reservation(9, body(org_id=2), db, ADMIN)
+    assert routes.cancel_reservation(saved["id"], db, {"id": 5, "role": "admin", "group_id": 2}) == {"status": "cancelled"}
+
+
+@both
+@pytest.mark.parametrize("erase", [False, True], ids=["delete", "erase"])
+def test_removing_creator_keeps_other_holders_booking(review_db, erase):
+    from modules.organizations.gdpr_erasure import erase_user_data_sync
+    db = review_db
+    db.execute(text("UPDATE users SET role='admin' WHERE id=4"))
+    creator = {"id": 4, "role": "admin", "group_id": 1}
+    saved = routes.create_reservation(9, body(reserved_for_user_id=1), db, creator)
+    routes.create_reservation(10, body(reserved_for_user_id=4), db, ADMIN)
+    if erase:
+        erase_user_data_sync(4, ADMIN, db)
+    else:
+        db.execute(text("DELETE FROM users WHERE id=4"))
+        db.commit()
+    assert db.execute(text("SELECT id,created_by,reserved_for_user_id FROM printer_reservations")).all() == [(saved["id"], None, 1)]
+    assert not calendar.calendar(db, [9], NOW, NOW+HOUR, {"role": "viewer"})[0]["can_cancel"]
+    assert routes.cancel_reservation(saved["id"], db, ADMIN)
+
+
+@both
+def test_housekeeping_preserves_ended_and_cancelled_reservations(review_db, monkeypatch, caplog, tmp_path):
+    from core import app_maintenance
+    from sqlalchemy.orm import sessionmaker
+    db = review_db
+    past = datetime.now(timezone.utc) - timedelta(days=40)
+    ended = routes.create_reservation(9, body(past, past+HOUR), db, ADMIN)
+    future = datetime.now(timezone.utc) + timedelta(days=7)
+    cancelled = routes.create_reservation(9, body(future, future+HOUR), db, ADMIN)
+    routes.cancel_reservation(cancelled["id"], db, ADMIN)
+    db.execute(calendar.reservations.update().where(calendar.reservations.c.id == cancelled["id"]).values(
+        created_at=calendar.utc(past-HOUR), cancelled_at=calendar.utc(past)))
+    db.commit()
+    monkeypatch.setattr("core.db.SessionLocal", sessionmaker(bind=db.get_bind()))
+    monkeypatch.setattr("modules.models_library.plate_cache.cache_root", lambda: tmp_path)
+    caplog.set_level("INFO", logger="odin.api")
+    monkeypatch.setattr(app_maintenance.asyncio, "sleep", AsyncMock(side_effect=[None, asyncio.CancelledError]))
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(app_maintenance._periodic_cleanup())
+    assert "Periodic cleanup completed" in caplog.text
+    rows = db.execute(text("SELECT id,cancelled_at FROM printer_reservations ORDER BY id")).all()
+    assert [(row.id, row.cancelled_at is not None) for row in rows] == [(ended["id"], False), (cancelled["id"], True)]
+
+
+@both
+def test_dispatch_admission_refuses_overnight_booking(review_db, queue, monkeypatch):
+    from modules.printers.dispatch_admission import _check_attempt
+    from modules.printers.dispatch_loading import _load_job
+    db = review_db
+    set_farm_timezone(db, "America/New_York")
+    # 23:30 and 01:30 on different local dates, both on Tuesday in UTC.
+    at = NOW + 13.5*HOUR
+    monkeypatch.setattr(not_before, "now_utc", lambda: calendar.utc(at))
+    routes.create_reservation(201, body(at, at+2*HOUR, reserved_for_user_id=1), db, ADMIN)
+    with db.get_bind().connect() as conn:
+        job = _load_job(202, connection=conn)
+    result = _check_attempt(db.get_bind(), token="a"*32, job=job,
+        creds={"api_type": "moonraker", "ip": "127.0.0.1", "is_active": True}, key=b"x"*32,
+        payload_sha256="a"*64, transport_filename="queue.gcode", power_accepted=True, already_admitted=False)
+    assert not result.admitted
+    assert result.reason == "This printer is reserved for student until Tue Feb 9, 01:30."
+    assert add_waiting_reasons(db, [db.get(Job, 202)], ADMIN, now=at)[0].waiting_reason["detail"] == "Printer reserved until Tue Feb 9, 01:30"
+
+
+@both
+def test_unpinned_job_skipped_only_for_reservation(review_db, queue):
+    from modules.jobs.scheduler import SchedulerConfig, SKIP_MESSAGES
+    db = review_db
+    set_farm_timezone(db, "UTC")
+    db.execute(text("UPDATE printers SET is_active=FALSE WHERE id<>201"))
+    db.execute(text("UPDATE jobs SET printer_id=NULL,submitted_by=2 WHERE id IN (201,202,203)"))
+    db.execute(text("UPDATE jobs SET duration_hours=48 WHERE id=203"))
+    routes.create_reservation(201, body(NOW, NOW+24*HOUR, reserved_for_user_id=1), db, ADMIN)
+    result = Scheduler(SchedulerConfig(horizon_days=1)).run(db, start_date=NOW)
+    assert result.waiting_reasons[202] == "Printer reserved until Tue Feb 9, 15:00"
+    assert result.waiting_reasons[203] == SKIP_MESSAGES["no_fit"]
+    job = db.get(Job, 202)
+    assert job.printer_id is None
+    assert add_waiting_reasons(db, [job], ADMIN, now=NOW)[0].waiting_reason["detail"] == result.waiting_reasons[202]
+    db.execute(text("INSERT INTO printers(id,name,api_type,is_active) VALUES(205,'Available','moonraker',TRUE)"))
+    assert add_waiting_reasons(db, [job], ADMIN, now=NOW)[0].waiting_reason is None
+
+
+@both
+def test_concurrent_authenticated_http_overlap(review_db, monkeypatch):
+    from core.auth import create_access_token
+    app = FastAPI()
+    app.include_router(routes.router)
+    engine = review_db.get_bind()
+
+    def request_session():
+        with Session(engine) as db:
+            yield db
+
+    app.dependency_overrides[get_db] = request_session
+    headers = {"Authorization": "Bearer " + create_access_token({"sub": "admin", "role": "admin"})}
+    payload = body(org_id=1).model_dump(mode="json")
+    barrier = Barrier(2)
+
+    lock_printer = routes.lock_printer
+
+    def simultaneous_lock(*args):
+        barrier.wait(timeout=10)
+        return lock_printer(*args)
+
+    monkeypatch.setattr(routes, "lock_printer", simultaneous_lock)
+
+    def reserve(_):
+        with TestClient(app, raise_server_exceptions=False) as client:
+            return client.post("/printers/9/reservations", headers=headers, json=payload).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(reserve, range(2))) == [201, 409]
+    assert review_db.scalars(text("SELECT created_by FROM printer_reservations")).all() == [3]

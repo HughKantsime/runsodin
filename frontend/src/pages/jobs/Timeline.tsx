@@ -21,7 +21,7 @@ import {
   Clock,
   CalendarX2,
 } from 'lucide-react'
-import { format, addDays, startOfDay, differenceInMinutes } from 'date-fns'
+import { format, addDays, startOfDay, differenceInMinutes, isSameDay } from 'date-fns'
 import { useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
 import toast from 'react-hot-toast'
@@ -100,15 +100,16 @@ function TimelineHeader({ startDate, days, slotWidth, zone }) {
 function TimelineDateHeader({ startDate, days, slotWidth, zone }) {
   const dayHeaders = []
   const end = +startDate + days * 86400000
-  const boundaries = [+startDate, ...(zone ? farmDayBreaks(+startDate, end, zone)
-    : Array.from({ length: days - 1 }, (_, i) => +startDate + (i + 1) * 86400000)), end]
-  const dayName = new Intl.DateTimeFormat(undefined, { timeZone: zone, weekday: 'short' })
-  const dayLabel = new Intl.DateTimeFormat(undefined, { timeZone: zone, month: 'short', day: 'numeric' })
-  
-  for (let d = 0; d < boundaries.length - 1; d++) {
-    const day = new Date(boundaries[d])
-    const isToday = Date.now() >= boundaries[d] && Date.now() < boundaries[d + 1]
-    
+  const boundaries = zone ? [+startDate, ...farmDayBreaks(+startDate, end, zone), end] : null
+  const dayName = zone && new Intl.DateTimeFormat(undefined, { timeZone: zone, weekday: 'short' })
+  const dayLabel = zone && new Intl.DateTimeFormat(undefined, { timeZone: zone, month: 'short', day: 'numeric' })
+  const count = boundaries ? boundaries.length - 1 : days
+
+  for (let d = 0; d < count; d++) {
+    const day = boundaries ? new Date(boundaries[d]) : addDays(startDate, d)
+    const isToday = boundaries ? Date.now() >= boundaries[d] && Date.now() < boundaries[d + 1] : isSameDay(day, new Date())
+    const slots = boundaries ? (boundaries[d + 1] - boundaries[d]) / (SLOT_MINUTES * 60000) : 24 * 60 / SLOT_MINUTES
+
     dayHeaders.push(
       <div
         key={d}
@@ -116,10 +117,10 @@ function TimelineDateHeader({ startDate, days, slotWidth, zone }) {
           'shrink-0 text-center py-1 border-r border-[var(--brand-card-border)] text-sm',
           isToday ? 'bg-[var(--brand-primary)]/10 text-[var(--brand-primary)]' : 'text-[var(--brand-text-secondary)]'
         )}
-        style={{ width: slotWidth * (boundaries[d+1] - boundaries[d]) / (SLOT_MINUTES * 60000) }}
+        style={{ width: slotWidth * slots }}
       >
-        <span className="font-medium">{dayName.format(day)}</span>
-        <span className="ml-2 text-[var(--brand-text-muted)]">{dayLabel.format(day)}</span>
+        <span className="font-medium">{dayName ? dayName.format(day) : format(day, 'EEE')}</span>
+        <span className="ml-2 text-[var(--brand-text-muted)]">{dayLabel ? dayLabel.format(day) : format(day, 'MMM d')}</span>
       </div>
     )
   }

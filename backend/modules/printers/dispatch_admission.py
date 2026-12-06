@@ -165,7 +165,7 @@ def _check_attempt(engine,*,token,job,creds,key,payload_sha256,transport_filenam
                     conflict = calendar.job_conflict(rows, candidate, calendar.memberships(conn, [candidate]),
                                                      now, row_duration(candidate))
                     if conflict:
-                        raise _Refused(calendar.manual_message(conn, conflict))
+                        raise _Refused(calendar.manual_message(conn, conflict, now))
             if current_job and starts_later(current_job):
                 from sqlalchemy.orm import Session
                 with Session(bind=conn) as db:
