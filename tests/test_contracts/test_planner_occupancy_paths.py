@@ -270,7 +270,7 @@ def test_move_and_manual_start_wait_for_same_printer(farm, first):
         assert results["move"] == "Only pending or scheduled jobs can be moved; reset terminal work explicitly"
     job = farm.get(Job, 902)
     assert job.printer_id == 9 and job.status == "printing"
-    assert calendar.utc(job.scheduled_start) == (NOW if first == "move" else original_start)
+    assert calendar.utc(job.scheduled_start) == NOW
 
 
 def test_start_next_replays_key_committed_after_initial_read(farm, monkeypatch):

@@ -210,12 +210,12 @@ def detach_print_attempt(run, print_job_id, job_id):
 
 def heuristic_link_state(run, job_id):
     """Keep the pre-match state so owner attestation can undo a false match."""
-    row = run('SELECT status,hold,actual_start,actual_end,duration_hours,queue_position FROM jobs WHERE id=:id',
-              {'id':job_id}).fetchone()
+    row = run('SELECT status,hold,actual_start,actual_end,duration_hours,queue_position,scheduled_start,scheduled_end '
+              'FROM jobs WHERE id=:id', {'id':job_id}).fetchone()
     if row is None:
         return
-    state = dict(zip(('status','hold','actual_start','actual_end','duration_hours','queue_position'), row))
-    return state
+    return dict(zip(('status', 'hold', 'actual_start', 'actual_end', 'duration_hours', 'queue_position',
+                     'scheduled_start', 'scheduled_end'), row))
 
 
 def remember_heuristic_link(run, print_job_id, job_id, state):
