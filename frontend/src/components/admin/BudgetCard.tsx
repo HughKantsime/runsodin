@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { budgets, type MonthlyBudget } from '../../api/auth'
 import { orgs } from '../../api/organizations'
 import { formatMoney } from '../../utils/formatMoney'
+import { Button } from '../ui'
 
 type Mode = MonthlyBudget['mode']
 function readBudget(orgId: number | null, ownScope: boolean) {
@@ -72,7 +73,7 @@ function BudgetEditor({ orgId, ownScope }: { orgId: number | null; ownScope: boo
         </div>}
         {usage.unpriced_jobs > 0 && <p>{usage.unpriced_jobs === 1 ? '1 print has no cost and is' : `${usage.unpriced_jobs} prints have no cost and are`} not counted.</p>}
       </div>
-      {editable && <button className="btn btn-primary" type="submit" disabled={saving}>Save budget</button>}
+      {editable && <Button type="submit" disabled={saving}>Save budget</Button>}
     </form>}
     {feedback && <p role="status">{feedback}</p>}
   </>
