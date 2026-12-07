@@ -200,6 +200,8 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None):
             reason.update(until=earliest.ends_at, detail=f"Printer reserved until {calendar.end_clock(earliest, zone, now)}")
         return reason
 
+    from modules.printers.services import plate_waiting_jobs
+    plate_wait = plate_waiting_jobs(db, assigned.values(), actor)
     for job in undecided:
         refused = refusals.get(job.id)
         scheduled = _status(job) == "scheduled"
@@ -215,6 +217,10 @@ def add_waiting_reasons(db, jobs, actor, now=None, active_printers=None):
             job.waiting_reason = reason
         elif reason := reserved_reason(job, (destinations[job.id],)):
             job.waiting_reason = reason
+        elif job.id in plate_wait:
+            printer = assigned[job.printer_id]
+            name = (printer.nickname or printer.name) if visible(printer) else "the printer"
+            job.waiting_reason = {"code": "plate_clear", "detail": f"Waiting for the plate to be cleared on {name}."}
         elif refused and refused[0] != MAPPING_REFUSAL:
             job.waiting_reason = {"code": "dispatch_refused"}
             if refused[1] is not None:

@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Printers can now wait for plate clearance before automatic dispatch. Confirming the cleared bed retries the next queued job immediately. The setting defaults to off.
 - Printer reservations: reserve a printer for a person or organisation on the Timeline; other jobs are planned around it.
 - Budgets: set a monthly budget per organisation; queued prints reserve their estimated cost and cancelling releases it. Warn or block when a print would go over. Prints with no estimated cost are not counted.
 - Alerts can carry a camera photo (Experimental): a platform administrator can turn on one still image with printer alerts sent to Discord, Telegram, ntfy and Pushover (off by default; never for controlled work or in ITAR mode). Photos are sent only for alerts about a print ODIN is running as an ordinary job on that printer. Alerts with no job, prints started outside ODIN, class prints, organisation prints and controlled work are text only. If a photo upload stalls, the alert is sent as text, up to about 15 seconds later.

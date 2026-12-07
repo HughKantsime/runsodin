@@ -55,14 +55,17 @@ def _next_job(printer: dict[str, Any]) -> str | None:
 
 def _next_job_attrs(printer: dict[str, Any]) -> dict[str, Any] | None:
     job = printer.get("next_job")
+    plate_clear = printer.get("plate_clear")
+    plate_attrs = {"plate_clear": plate_clear} if isinstance(plate_clear, dict) else {}
     if not isinstance(job, dict):
-        return None
+        return plate_attrs if plate_attrs and plate_clear.get("has_waiting_job") else None
     plate = job.get("plate") if isinstance(job.get("plate"), dict) else {}
     ams = job.get("ams_check") if isinstance(job.get("ams_check"), dict) else {}
     filaments = job.get("filaments")
     slots = ams.get("slots")
     short, ready = job.get("short_spools"), job.get("ready")
     return {
+        **plate_attrs,
         "job_id": job.get("id"),
         "held": job.get("held"),
         "est_minutes": job.get("est_minutes"),

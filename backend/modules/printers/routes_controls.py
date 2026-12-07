@@ -4,7 +4,7 @@ import asyncio
 import logging
 import time
 
-from fastapi import Body, APIRouter, Depends, HTTPException, Request
+from fastapi import BackgroundTasks, Body, APIRouter, Depends, HTTPException, Request
 from sqlalchemy import String, cast, text
 from sqlalchemy.orm import Session
 
@@ -495,6 +495,7 @@ def toggle_printer_lights(printer_id: int, current_user: dict = Depends(require_
 @router.post("/printers/{printer_id}/plate-cleared", tags=["Printers"])
 async def plate_cleared(
     printer_id: int,
+    background: BackgroundTasks,
     current_user: dict = Depends(require_action("printers.edit", scope="write:printers")),
     db: Session = Depends(get_db),
     body: PlateClearConfirmation | None = None,
@@ -511,25 +512,43 @@ async def plate_cleared(
         raise HTTPException(status_code=404, detail="Printer not found")
 
     from modules.printers.plate_clear import plate_clear_states, record_plate_clear, select_plate_clear
-    waiting_ids, _, _ = select_plate_clear(db, [printer_id])
-    selected_id = waiting_ids.get(printer_id)
+    selection = select_plate_clear(db, [printer_id])
+    waiting = selection[0].get(printer_id)
+    state = plate_clear_states(db, [printer], current_user, selection=selection)[printer_id] if printer.wait_for_plate_clear else None
+    release_id = waiting
+    has_waiting = waiting is not None
+    if state is not None:
+        has_waiting = state['has_waiting_job']
+        if state['releases_job']:
+            release_id = state['releases_job']['id']
     if body is not None and (
-        ('expected_release_job_id' in body.model_fields_set and body.expected_release_job_id != selected_id)
-        or ('expected_has_waiting_job' in body.model_fields_set
-            and body.expected_has_waiting_job != (selected_id is not None))
+        ('expected_release_job_id' in body.model_fields_set
+         and (body.expected_release_job_id != release_id or (release_id is None and has_waiting)))
+        or ('expected_has_waiting_job' in body.model_fields_set and body.expected_has_waiting_job != has_waiting)
     ):
         raise HTTPException(status_code=409, detail={
             'message': 'The queue changed since you looked. Check what is waiting and confirm again.',
-            'plate_clear': PlateClearState.model_validate(
-                plate_clear_states(db, [printer], current_user)[printer_id]).model_dump(mode='json'),
+            'plate_clear': PlateClearState.model_validate(state or plate_clear_states(
+                db, [printer], current_user, selection=selection)[printer_id]).model_dump(mode='json'),
         })
-    waiting = (waiting_ids[printer_id],) if printer_id in waiting_ids else None
-    if not waiting:
-        # Nothing to release, but the plate WAS cleared: record it against the last finished
-        # print so plate_clear_confirmed_at is set (Home Assistant shows the printer as ready).
+
+    def retry_after_response(confirmed):
+        # FastAPI runs this only after the committed success response, outside
+        # the event loop. A rolled-back confirmation cannot start the printer.
+        from core.scheduler_settings import auto_dispatch_enabled
+        if confirmed is not None and state and state['needed'] and auto_dispatch_enabled():
+            from core.auto_start_gap import mark_deferred
+            from modules.printers.quiet_dispatch import dispatch_after_idle
+            # Persist the existing idle retry with the confirmation so a restart
+            # between commit and the background task cannot lose the release.
+            mark_deferred(db.connection(), printer_id, after_plate_clear=True)
+            background.add_task(dispatch_after_idle, printer_id, after_plate_clear=True)
+
+    if waiting is None:
         confirmed = record_plate_clear(db, printer, current_user)
         if confirmed is None:
             return {"success": True, "message": "No jobs waiting for plate clear"}
+        retry_after_response(confirmed)
         db.commit()
         return {"success": True, "message": "Plate clear recorded", "plate_clear_confirmed_at": confirmed.isoformat()}
 
@@ -538,18 +557,19 @@ async def plate_cleared(
     policy = registry.get_provider("EducationPolicyProvider")
     if policy is None:
         raise HTTPException(status_code=503, detail="Education policy unavailable")
-    policy.assert_generic_job_mutation_allowed(db, waiting[0])
-    parents = prepare_job_write(db, [waiting[0]])
+    policy.assert_generic_job_mutation_allowed(db, waiting)
+    parents = prepare_job_write(db, [waiting])
     owner = db.execute(text("SELECT charged_to_org_id FROM jobs WHERE id=:id"),
-                       {'id':waiting[0]}).first()
+                       {'id':waiting}).first()
     if owner is None or not check_org_access(current_user, owner[0]):
         raise HTTPException(404, 'Job not found')
     from modules.jobs.services import transition_job
-    changed = transition_job(db, waiting[0], "pending", "plate",
+    changed = transition_job(db, waiting, "pending", "plate",
                              where="printer_id=:pid", params={"pid": printer_id}) or None
     reconcile_job_write(db, parents)
-    record_plate_clear(db, printer, current_user)  # the same confirmation, when a print has finished here
+    confirmed = record_plate_clear(db, printer, current_user)
+    retry_after_response(confirmed)
     db.commit()
     if changed is None:
         return {"success": True, "message": "Waiting job changed; current state preserved"}
-    return {"success": True, "message": f"Job {waiting[0]} released for dispatch"}
+    return {"success": True, "message": f"Job {waiting} released for dispatch"}

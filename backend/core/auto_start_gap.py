@@ -36,17 +36,19 @@ def marker_key(printer_id):
     return f"{MARKER_PREFIX}{printer_id}"
 
 
-def mark_deferred(conn, printer_id, job_id=None):
+def mark_deferred(conn, printer_id, job_id=None, *, after_plate_clear=False):
     # updated_at is the FIRST deferral, including time spent waiting for quiet hours.
     # Keep that place in line as the reason, job or earliest retry changes.
     value = {"job_id": job_id, "revision": uuid4().hex}
+    if after_plate_clear:
+        value["after_plate_clear"] = True
     stmt = _insert(conn).values(key=marker_key(printer_id), value=value,
                                 updated_at=now_utc().replace(tzinfo=None))
     conn.execute(stmt.on_conflict_do_update(index_elements=[config.c.key],
                                             set_={"value": stmt.excluded.value}))
 
 
-def record_start(engine, *, automatic, printer_id=None, job_id=None):
+def record_start(engine, *, automatic, printer_id=None, job_id=None, after_plate_clear=False):
     """Commit before any automatic hardware work. A manual send can only advance the clock."""
     with engine.begin() as conn:
         gap = gap_seconds(conn)
@@ -62,7 +64,7 @@ def record_start(engine, *, automatic, printer_id=None, job_id=None):
             where=eligible,
         ).returning(config.c.key)).scalar_one_or_none()
         if automatic and claimed_key is None:
-            mark_deferred(conn, printer_id, job_id)
+            mark_deferred(conn, printer_id, job_id, after_plate_clear=after_plate_clear)
             return False
     return True
 

@@ -287,6 +287,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
         tags: printer.tags || [],
         timelapse_enabled: printer.timelapse_enabled || false,
         shared: printer.shared || false,
+        wait_for_plate_clear: printer.wait_for_plate_clear ?? false,
         bed_clear_minutes: printer.bed_clear_minutes ?? '',
         bed_x_mm: printer.bed_x_mm != null ? String(printer.bed_x_mm) : '',
         bed_y_mm: printer.bed_y_mm != null ? String(printer.bed_y_mm) : '',
@@ -410,6 +411,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
 
     const submitData: any = {
       name: formData.name,
+      wait_for_plate_clear: formData.wait_for_plate_clear ?? false,
       bed_clear_minutes: formData.bed_clear_minutes == null || formData.bed_clear_minutes === '' ? null : Number(formData.bed_clear_minutes),
       nickname: formData.nickname || null,
       ...(!printer || modelOverride || formData.model !== (printer.model || '') ? { model: formData.model } : {}),
@@ -567,6 +569,17 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
           <p className="text-xs text-[var(--brand-text-muted)] mt-1">Used to verify file compatibility before dispatch</p>
         </div>
 
+        <div>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={formData.wait_for_plate_clear ?? false}
+              aria-describedby={bedClearHintId + '-dispatch'}
+              onChange={e => setFormData(prev => ({ ...prev, wait_for_plate_clear: e.target.checked }))} />
+            Wait for plate cleared before the next job
+          </label>
+          <p id={bedClearHintId + '-dispatch'} className="text-xs text-[var(--brand-text-muted)] mt-1">
+            After a print finishes, automatic dispatch waits until someone confirms the plate is cleared.
+          </p>
+        </div>
         <div>
           <label className="block text-sm">Bed-clear time (minutes)
             <input type="number" min="0" max="120" step="1" value={formData.bed_clear_minutes ?? ''}

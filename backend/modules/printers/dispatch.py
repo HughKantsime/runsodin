@@ -29,7 +29,7 @@ from modules.printers.telemetry.bambu.project_reply import ProjectRejected
 log = logging.getLogger("odin.dispatch")
 
 
-_automatic = ContextVar("automatic_dispatch", default=False)
+_automatic = ContextVar("automatic_dispatch", default=None)
 
 
 class StaggeredStart(str):
@@ -775,7 +775,7 @@ def _run_admitted_dispatch(job,creds,stored_path,remote_filename,print_options,e
     return True, message if is_kobra_s1(creds) else "Print started"
 
 
-def attempt_dispatch(printer_id: int):
+def attempt_dispatch(printer_id: int, *, after_plate_clear=False):
     """Try to dispatch the next scheduled job to this printer.
 
     Called automatically when the printer transitions to idle after a print.
@@ -787,7 +787,11 @@ def attempt_dispatch(printer_id: int):
         return
 
     from modules.printers.dispatch_support import automatic_dispatch_unsupported_reason
-    if automatic_dispatch_unsupported_reason(_get_printer_info(printer_id)):
+    printer_info = _get_printer_info(printer_id)
+    wait_for_plate = (printer_info or {}).get("wait_for_plate_clear")
+    if after_plate_clear and not (wait_for_plate and printer_info["is_active"]):
+        return
+    if automatic_dispatch_unsupported_reason(printer_info):
         return
 
     from modules.jobs.services import not_before
@@ -796,17 +800,27 @@ def attempt_dispatch(printer_id: int):
     if not job:
         if _get_next_scheduled_job(printer_id, deferred=True, now=cutoff):
             from modules.printers.quiet_dispatch import save_marker
-            save_marker(printer_id)
+            save_marker(printer_id, after_plate_clear=after_plate_clear)
             return False
         log.info(f"[dispatch] No queued jobs with stored files for printer {printer_id}")
         return
 
-    if _is_quiet_hours_now(printer_id=printer_id):
+    if _is_quiet_hours_now(printer_id=printer_id, after_plate_clear=after_plate_clear):
         log.info(f"[dispatch] Auto-dispatch paused during quiet hours for printer {printer_id}")
         return False
 
+    if wait_for_plate:
+        from core.db import engine
+        from modules.printers.plate_clear import automatic_plate_wait
+        with engine.connect() as conn:
+            waiting = automatic_plate_wait(conn, printer_id)
+        if waiting:
+            from modules.printers.quiet_dispatch import save_marker
+            save_marker(printer_id, after_plate_clear=after_plate_clear)
+            return False
+
     log.info(f"[dispatch] Auto-dispatch: printer {printer_id} → job {job['id']} ('{job['item_name']}')")
-    token = _automatic.set(True)
+    token = _automatic.set("plate_clear" if after_plate_clear else "idle")
     try:
         return _dispatch_automatic_candidate(printer_id, job)
     finally:

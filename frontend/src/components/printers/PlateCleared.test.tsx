@@ -163,3 +163,10 @@ it.each(['named', 'hidden', 'none'])('reopens a changed queue confirmation for %
     kind === 'hidden' ? { expected_has_waiting_job: true } : { expected_release_job_id: kind === 'named' ? 804 : null }))
   expect(state.press).toHaveBeenCalledTimes(2)
 })
+
+it('names the job waiting for a cleared bed on the printer card', () => {
+  setup(<PlateCleared printer={{ ...printer, wait_for_plate_clear: true, plate_clear: {
+    ...printer.plate_clear, has_waiting_job: true, releases_job: { id: 804, name: 'Lid' },
+  } }} />)
+  expect(screen.getByText('Lid is waiting for the plate to be cleared.')).toBeInTheDocument()
+})

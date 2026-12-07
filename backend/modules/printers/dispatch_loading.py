@@ -20,7 +20,7 @@ def _get_printer_info(printer_id: int, *, connection=None) -> Optional[dict]:
             row = conn.execute(
                 text(
                     "SELECT api_type, api_host, api_key, bed_x_mm, bed_y_mm, "
-                    "nozzle_diameter, machine_type, model, name, org_id, is_active, shared, slot_count, installed_nozzles, "
+                    "nozzle_diameter, machine_type, model, name, org_id, is_active, shared, slot_count, installed_nozzles, wait_for_plate_clear, "
                     "plug_type,plug_host,plug_entity_id,plug_auth_token,plug_auto_on "
                     "FROM printers WHERE id = :id"
                 ),
@@ -86,6 +86,7 @@ def _get_printer_info(printer_id: int, *, connection=None) -> Optional[dict]:
         "is_active": flags["is_active"],
         "shared": flags["shared"],
         "slot_count": r["slot_count"],
+        "wait_for_plate_clear": bool(r["wait_for_plate_clear"]),
         "active_materials": [slot[0] for slot in slot_rows],
         "filament_slots": [[slot[1],slot[0]] for slot in slot_rows],
     }
@@ -156,7 +157,7 @@ def _get_printer_info(printer_id: int, *, connection=None) -> Optional[dict]:
 
 
 
-def _is_quiet_hours_now(now=None, *, printer_id=None) -> bool:
+def _is_quiet_hours_now(now=None, *, printer_id=None, after_plate_clear=False) -> bool:
     """True when ``now`` falls inside the saved scheduler quiet hours (B136)."""
     from core.db import engine
     from core.scheduler_settings import is_in_quiet_hours
@@ -169,11 +170,11 @@ def _is_quiet_hours_now(now=None, *, printer_id=None) -> bool:
         quiet = True
     if quiet and printer_id is not None:
         from modules.printers.quiet_dispatch import save_marker
-        save_marker(printer_id)
+        save_marker(printer_id, after_plate_clear=after_plate_clear)
     return quiet
 
 
-def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, deferred: bool = False, now=None) -> Optional[dict]:
+def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, deferred: bool = False, now=None, connection=None) -> Optional[dict]:
     """Find the next scheduled job for this printer with a recorded file path."""
     from modules.printers.dispatch_start_gates import person_start_refusal
     from modules.jobs.services import QUEUE_ORDER_SQL, not_before, ordered_jobs, ordered_waiting, row_duration
@@ -182,7 +183,7 @@ def _get_next_scheduled_job(printer_id: int, *, generic_only: bool = False, defe
     from core.dispatch_payload_selection import SELECTED_PRINT_FILE_JOIN_SQL
 
     try:
-        with engine.connect() as conn:
+        with (nullcontext(connection) if connection is not None else engine.connect()) as conn:
             if deferred:
                 from core.printer_maintenance import hold_reason
                 if hold_reason(conn, printer_id):

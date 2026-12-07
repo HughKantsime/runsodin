@@ -157,7 +157,8 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
             return False, f'{refusal.code}: {refusal.detail}'
     if dispatch._automatic.get():
         from core.auto_start_gap import record_start
-        if not record_start(engine, automatic=True, printer_id=job["printer_id"], job_id=job["id"]):
+        if not record_start(engine, automatic=True, printer_id=job["printer_id"], job_id=job["id"],
+                            after_plate_clear=dispatch._automatic.get() == "plate_clear"):
             return False, dispatch.StaggeredStart("Waiting for a staggered start")
     from modules.printers.dispatch_background import attempt_token
     claim=dispatch_claims.acquire(engine,job['printer_id'],job['id'],identity.target_key,
