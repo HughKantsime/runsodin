@@ -236,7 +236,7 @@ def test_list_push_and_automation_hook_accept_spoolless_warning(stock, checker, 
 
     staged, = checker.deliveries
     assert staged.email_users == (3,)
-    device = SimpleNamespace(token='fixture', platform='apns', preferences_json=None)
+    device = SimpleNamespace(token='fixture', platform='apns', preferences_json=None, user_id=staged.in_app_users[0])
     lookup, provider = Mock(return_value=[device]), Mock()
     monkeypatch.setattr(fanout, '_get_devices_for_users', lookup)
     monkeypatch.setattr(fanout, 'get_provider', lambda **_: provider)
