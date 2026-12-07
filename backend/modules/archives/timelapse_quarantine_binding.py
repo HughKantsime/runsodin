@@ -51,7 +51,7 @@ def bind_quarantine(engine,root,timelapse_id,principal):
                 media,owner=_owned(reader,timelapse_id,principal)
                 if media.retirement_operation_id is None:_refuse()
                 before=_snapshot(media);operation=media.retirement_operation_id
-                device=reader.execute(select(intent.c.root_device).where(intent.c.operation_id==operation)).scalar_one()
+                device=reader.execute(select(intent.c.root_device).where(intent.c.operation_id==operation)).scalar_one_or_none()  # a missing intent is refused by _persisted
                 _persisted(reader,media,owner,root_identity,expected_device=device)
                 original=_binding(reader,operation)
             expected=_identity(root_relative_facts(original,device,root_identity.device)) if original is not None else None

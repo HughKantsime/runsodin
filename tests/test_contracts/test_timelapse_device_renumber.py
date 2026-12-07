@@ -301,3 +301,28 @@ def test_encode_old_frames_passes_current_facts_to_worker(encoder, monkeypatch):
     monkeypatch.setattr(module, 'complete_media_transport', check)
     assert encode(encoder)
     assert orders == [[1, 3, 10]]
+
+
+def test_drain_after_renumber_of_staged_retirement(owned_plan, monkeypatch):
+    engine, root, *_ = owned_plan
+    stored_device = root.stat().st_dev
+    assert prepare(owned_plan).created
+    assert bind(owned_plan).created
+    assert stage(owned_plan).state == 'staged'
+    with monkeypatch.context() as second_mount:
+        renumber(second_mount, root)
+        assert drain(owned_plan).state == 'complete'
+    with engine.connect() as db:
+        assert db.execute(text('SELECT device FROM timelapse_retirement_quarantine')).scalar_one() == stored_device
+
+
+def test_prepare_bind_stage_drain_each_on_a_new_number(owned_plan, monkeypatch):
+    engine, root, *_ = owned_plan
+    with monkeypatch.context() as m:
+        renumber(m, root)
+        assert prepare(owned_plan).created
+        assert bind(owned_plan).created
+    assert stage(owned_plan).state == 'staged'
+    with monkeypatch.context() as m:
+        renumber(m, root)
+        assert drain(owned_plan).state == 'complete'

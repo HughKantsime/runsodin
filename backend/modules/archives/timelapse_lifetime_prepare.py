@@ -203,7 +203,8 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
      if b is None:_refuse('phase_uncertain') # explicit legacy dispatch; never reinterpret old plans
      validate_retained(db.connection())
      rows=_bounded(db,objects,objects.c.operation_id==expected_nonce)
-     saved_device=db.execute(select(intent.c.root_device).where(intent.c.operation_id==expected_nonce)).scalar_one()
+     saved_device=db.execute(select(intent.c.root_device).where(intent.c.operation_id==expected_nonce)).scalar_one_or_none()
+     if saved_device is None:_refuse('phase_uncertain')
      validate_evidence(db,expected_nonce,rows,identity,stored_device=saved_device)
      return PreparedRetirement(expected_nonce,'pending',False)
     inv=_inventory(db,media,owner,graph_scope=graph_scope)
