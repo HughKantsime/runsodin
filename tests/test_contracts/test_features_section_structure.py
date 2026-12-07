@@ -48,6 +48,7 @@ def test_documented_job_states_match_the_lifecycle():
 
 def test_plate_clear_documents_recording_and_confirmed_start_next():
     line, = [line for line in FEATURES.splitlines() if line.startswith("- **Plate Cleared Confirmation**")]
-    assert line == ("- **Plate Cleared Confirmation** — operators and admins can record a cleared bed after a finished "
-                    "print with `POST /api/printers/{id}/plate-cleared`. On supported printers, “Bed clear, start next” "
-                    "starts the suggested job after confirmation.")
+    assert line == ("- **Plate Cleared Confirmation** — With automatic dispatch on, confirming the cleared bed releases "
+                    "the next queued job on printers set to wait. Otherwise it records the cleared bed. Operators and "
+                    "admins can confirm with `POST /api/printers/{id}/plate-cleared`. On supported printers, “Bed clear, "
+                    "start next” starts the suggested job after confirmation.")
