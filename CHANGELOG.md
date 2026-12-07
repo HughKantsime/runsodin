@@ -63,6 +63,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Buttons in the audit integrity settings are styled like the rest of ODIN.
 - Recordings made before the server's storage was remounted or the host restarted can be downloaded, played, edited and deleted again.
 - A planned job is moved to a new time when a job started by hand on the same printer would run into it.
 - The first layer done alert is no longer lost when the server restarts at the moment the first layer finishes.

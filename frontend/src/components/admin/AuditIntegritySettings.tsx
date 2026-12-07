@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLicense } from '../../LicenseContext'
 import { getCurrentUser } from '../../permissions'
+import { Button } from '../ui'
 import { auditIntegrity, DestinationInput, SiemDestination } from '../../api/auditIntegrity'
 
 const empty: DestinationInput = { name: '', kind: 'webhook', endpoint: '', enabled: false, tls: true }
@@ -58,7 +59,7 @@ function Controls() {
   return <section className="mt-8 space-y-4" aria-label="Audit security">
     <h2 className="text-lg font-semibold">Audit integrity & SIEM</h2>
     <p>Daily verification detects changed or missing audit records. Retention leaves authenticated checkpoints; erasures leave authenticated receipts.</p>
-    <button className="btn btn-secondary" onClick={() => verify.mutate()} disabled={verify.isPending}>Verify audit chain</button>
+    <Button variant="secondary" onClick={() => verify.mutate()} disabled={verify.isPending}>Verify audit chain</Button>
     {verify.data?.status === 'audit_key_missing' && <form className="space-y-2" onSubmit={e => {
       e.preventDefault(); initialize.mutate()
     }}>
@@ -79,7 +80,7 @@ function Controls() {
     <div className="flex gap-3 flex-wrap items-end">
       <label>Export from<input aria-label="Export from" type="date" value={from} onChange={e => setFrom(e.target.value)} /></label>
       <label>Export through<input aria-label="Export through" type="date" value={to} onChange={e => setTo(e.target.value)} /></label>
-      {from && to && from <= to && <a href={`/api/export/audit-logs/jsonl?date_from=${from}&date_to=${to}&bundle=true`} className="btn btn-secondary" onClick={async e => {
+      {from && to && from <= to && <a href={`/api/export/audit-logs/jsonl?date_from=${from}&date_to=${to}&bundle=true`} className="inline-flex items-center rounded-md border border-[var(--brand-card-border)] px-3.5 py-1.5 text-sm font-medium text-[var(--brand-text-secondary)] hover:bg-[var(--brand-surface)]" onClick={async e => {
         e.preventDefault()
         try {
           const response = await controlledDownload(e.currentTarget.href, 'signed audit export')
@@ -121,7 +122,7 @@ function Controls() {
       <p className="text-sm">A custom CA bundle replaces the default trust store for both HTTPS and syslog TLS.</p>
       <label className="block"><input type="checkbox" checked={form.enabled} onChange={e => setForm({ ...form, enabled: e.target.checked })} /> Enable delivery of new audit events</label>
       <label className="block"><input type="checkbox" checked={acknowledgeSave} onChange={e => setAcknowledgeSave(e.target.checked)} /> I acknowledge this destination and its current settings as inside my trusted boundary. It may receive controlled audit details outside my audience.</label>
-      <button type="submit" className="btn btn-primary" disabled={save.isPending}>Save destination</button>{' '}
+      <Button type="submit" disabled={save.isPending}>Save destination</Button>{' '}
       {editing !== 'new' && <button type="button" onClick={() => { setEditing('new'); setForm(empty); setAcknowledgeSave(false) }}>Cancel edit</button>}
     </form>
     {message && <p role="status">{message}</p>}

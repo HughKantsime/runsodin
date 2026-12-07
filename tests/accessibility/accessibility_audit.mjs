@@ -44,6 +44,7 @@ const rows = [
   { id: 'A06', route: '/settings', tab: 'Access', fixture: 'admin.json', personas: ['admin'], themes: ['light', 'high-contrast'], viewports: [[1440, 900], [390, 844]] },
   { id: 'A07', route: '/settings', tab: 'System', fixture: 'admin.json', personas: ['admin'], themes: ['dark', 'high-contrast'], viewports: [[1440, 900], [390, 844]] },
   { id: 'A08', route: '/education-reports', fixture: 'reports.json', personas: ['admin', 'operator'], themes: ['dark', 'high-contrast'], viewports: [[1440, 900], [390, 844]] },
+  { id: 'A25', route: '/settings', tab: 'Integrations', fixture: 'audit-integrity.json', personas: ['admin'], themes: ['dark', 'high-contrast'], viewports: [[1440, 900], [390, 844]] },
 ]
 
 function fixture(name, method, path, persona) {
@@ -184,6 +185,15 @@ for (const row of runs) {
           if (row.id === 'A06') {
             await page.getByRole('button', { name: /Quotas & Restrictions/i }).click()
             await page.waitForTimeout(100)
+          }
+          if (row.id === 'A25') {
+            const card = page.getByRole('region', { name: 'Audit security' })
+            await card.getByLabel('Export from', { exact: true }).fill('2026-11-01')
+            await card.getByLabel('Export through', { exact: true }).fill('2026-11-05')
+            for (const [role, name] of [['button', 'Verify audit chain'], ['button', 'Save destination'], ['link', 'Download signed JSON Lines']]) {
+              const box = await card.getByRole(role, { name, exact: true }).boundingBox()
+              finding.assertions.push({ name: `${name} has a visible 24px target`, pass: !!box && box.width >= 24 && box.height >= 24 })
+            }
           }
           if (family === 'fjord' && row.tab === 'Logs') {
             await page.getByLabel('I acknowledge logs may contain controlled part names and details.').check()

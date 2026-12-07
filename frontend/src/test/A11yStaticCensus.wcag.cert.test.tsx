@@ -8,6 +8,7 @@ import fs from 'node:fs'
 // @ts-ignore -- as above
 import path from 'node:path'
 import ts from 'typescript'
+import postcss from 'postcss'
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 import Modal from '../components/ui/Modal'
@@ -18,6 +19,7 @@ const RECEIPT = path.resolve(SRC, '../../artifacts/application-certification/cer
 
 type Btn = { file: string; line: number; aria: string | null; title: boolean; labelledby: boolean }
 type Census = {
+  buttonClasses: { name: string; file: string; line: number }[]
   iconButtons: Btn[]; modalUsages: { file: string; line: number; alert: boolean }[]
   roleDialogs: { file: string; line: number; role: string }[]; overlaysWithoutDialog: { file: string; line: number }[]
   th: { file: string; line: number; scope: string | null }[]; progressbars: { file: string; line: number }[]
@@ -33,7 +35,7 @@ function walk(dir: string, out: string[] = []) {
 }
 
 function census(): Census {
-  const c: Census = { iconButtons: [], modalUsages: [], roleDialogs: [], overlaysWithoutDialog: [], th: [], progressbars: [] }
+  const c: Census = { buttonClasses: [], iconButtons: [], modalUsages: [], roleDialogs: [], overlaysWithoutDialog: [], th: [], progressbars: [] }
   for (const file of walk(SRC)) {
     const sf = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
     const rel = path.relative(SRC, file)
@@ -85,6 +87,17 @@ function census(): Census {
         if (t === 'Modal') c.modalUsages.push({ file: rel, line: line(n), alert: 'alert' in a })
         if (typeof a.role === 'string' && /dialog/.test(a.role)) c.roleDialogs.push({ file: rel, line: line(n), role: a.role })
         const cls = typeof a.className === 'string' ? a.className : ''
+        if (['button', 'Button', 'a', 'Link', 'input'].includes(t) && cls.includes('btn')) {
+          const attr = open(n).attributes.properties.find(p => ts.isJsxAttribute(p) && p.name.getText() === 'className')
+          const collect = (node: ts.Node) => {
+            if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) {
+              for (const name of node.text.split(/\s+/).filter(token => /^btn[\w-]*$/.test(token))) {
+                c.buttonClasses.push({ name, file: rel, line: line(n) })
+              }
+            } else ts.forEachChild(node, collect)
+          }
+          if (attr) collect(attr)
+        }
         if (t === 'div' && /fixed inset-0/.test(cls) && !a.role && !/role=\{?["'](alert)?dialog/.test(n.getText()) && rel !== 'components/ui/Modal.tsx')
           c.overlaysWithoutDialog.push({ file: rel, line: line(n) })
         if (t === 'th') c.th.push({ file: rel, line: line(n), scope: typeof a.scope === 'string' ? a.scope : null })
@@ -114,6 +127,19 @@ const summary = {
 fs.mkdirSync(path.dirname(RECEIPT), { recursive: true })
 fs.writeFileSync(RECEIPT, JSON.stringify(summary, null, 1))
 afterEach(cleanup)
+
+it('every btn-prefixed class named on a control is defined', () => {
+  const defined = new Set<string>()
+  for (const file of fs.readdirSync(SRC, { recursive: true })) {
+    if (typeof file !== 'string' || !file.endsWith('.css')) continue
+    const sheet = postcss.parse(fs.readFileSync(path.join(SRC, file), 'utf8'))
+    sheet.walkRules(rule => {
+      for (const match of rule.selector.matchAll(/\.(btn[\w-]*)\b/g)) defined.add(match[1])
+    })
+    sheet.walkAtRules('utility', rule => { defined.add(rule.params) })
+  }
+  expect(C.buttonClasses.filter(hit => !defined.has(hit.name))).toEqual([])
+})
 
 it('F12-12.7-03 census: at least 50 icon-only buttons carry aria-label (exact count in receipt)', () => {
   expect(summary.icon_only_with_aria_label).toBeGreaterThanOrEqual(50)

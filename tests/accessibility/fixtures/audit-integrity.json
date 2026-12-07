@@ -1,0 +1,10 @@
+{
+  "$include": ["fjord.json"],
+  "GET /api/license": {
+    "tier": "enterprise",
+    "valid": true,
+    "features": ["audit_integrity", "siem_stream"],
+    "managed_externally": true
+  },
+  "GET /api/settings/siem": []
+}
