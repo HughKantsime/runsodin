@@ -120,6 +120,7 @@ def handoff_webhook(pending, destination, engine, start, *args):
 
 
 def purge(db):
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- only a dialect clock expression from the literal '-24 hours' window is interpolated; no values
     removed = db.execute(text(
         f"DELETE FROM alert_send_claims WHERE claimed_at < {sql.now_offset('-24 hours')}")).rowcount
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- only dialect clock expressions from a fixed literal window are interpolated; prefix is bound.

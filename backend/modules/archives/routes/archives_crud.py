@@ -194,6 +194,7 @@ def compare_archives(
 ):
     """Side-by-side comparison of two archive entries."""
     row_a = db.execute(
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragment: the ARCHIVE_PRINTER_NAME module constant; archive id is bound
         text(
             f"SELECT a.*, {ARCHIVE_PRINTER_NAME} AS printer_name, p.nickname AS printer_nickname "
             "FROM print_archives a LEFT JOIN printers p ON p.id = a.printer_id "
@@ -202,6 +203,7 @@ def compare_archives(
         {"id": a},
     ).fetchone()
     row_b = db.execute(
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragment: the ARCHIVE_PRINTER_NAME module constant; archive id is bound
         text(
             f"SELECT a.*, {ARCHIVE_PRINTER_NAME} AS printer_name, p.nickname AS printer_nickname "
             "FROM print_archives a LEFT JOIN printers p ON p.id = a.printer_id "
@@ -386,6 +388,7 @@ def get_archive(
 ):
     """Get a single print archive with full detail."""
     row = db.execute(
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragment: the ARCHIVE_PRINTER_NAME module constant; archive id is bound
         text(
             f"SELECT a.*, {ARCHIVE_PRINTER_NAME} AS printer_name, p.nickname AS printer_nickname "
             "FROM print_archives a "

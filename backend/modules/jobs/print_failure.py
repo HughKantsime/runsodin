@@ -449,6 +449,7 @@ def _change_answer(db, row, job, archives, correction, user, body, parents):
     rejected = rejected_from_completed(correction)
     if not row['ended_at'] or not (row['status'] == 'completed' or row['status'] == 'failed' and rejected):
         fail('Only a completed print can be reviewed.')
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragments: the _OUTCOME_FIELDS and _OUTCOME_JOINS module constants; key prefixes and id are bound
     facts = db.execute(text(f'SELECT {_OUTCOME_FIELDS} FROM print_jobs p {_OUTCOME_JOINS} WHERE p.id=:id'),
                        dict(_KEYS, id=identifier)).mappings().one()
     if {facts['direct_parent'], facts['production_parent']} - {None} != set(parents):

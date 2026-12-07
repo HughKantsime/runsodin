@@ -248,6 +248,7 @@ def _printed_since(db, printer_id, since):
     # both, but rounds subseconds, so check its boundary candidates at full precision.
     after = ('julianday(completed_counted_at) >= julianday(:since)' if db.get_bind().dialect.name == 'sqlite'
              else 'completed_counted_at > :since')
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- after is one of two literals chosen by dialect; printer id and since are bound
     rows = db.execute(text(
         "SELECT started_at, ended_at, completed_counted_at FROM print_jobs WHERE printer_id = :p AND " + after).bindparams(
             bindparam("since", type_=DateTime(timezone=True))),
@@ -397,6 +398,7 @@ def create_maintenance_log(
         used, floor = 'used_at', ':floor'
         if db.get_bind().dialect.name == 'sqlite':
             used, floor = sqlite_utc_timestamp(used), sqlite_utc_timestamp(floor)
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- used/floor are the literal column name and bind placeholder, wrapped by sqlite_utc_timestamp on SQLite; performed_at, printer id and config key are bound
         since_grams, undated, last_lost = db.execute(text(
             f"SELECT COALESCE(SUM(CASE WHEN {used} > {floor} THEN weight_used_g END), 0), "
             "COUNT(*) - COUNT(used_at), (SELECT value FROM system_config WHERE key=:lost_key) "

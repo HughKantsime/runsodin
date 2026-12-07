@@ -287,6 +287,7 @@ def _preserved_temp_policy():
     for bundle in iter_modules(schema.__path__):
         if re.fullmatch(r"preserved[0-9]{3}", bundle.name):
             try:
+                # nosemgrep: python.lang.security.audit.non-literal-import.non-literal-import -- name comes from iter_modules over the installed core.schema package and must fullmatch preserved[0-9]{3}; no request, database or config input
                 package = import_module(f"core.schema.{bundle.name}")
             except Exception as exc:
                 logger.warning("Could not import restore bundle %s (%s)", bundle.name, type(exc).__name__)

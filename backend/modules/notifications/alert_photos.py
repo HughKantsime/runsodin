@@ -116,6 +116,7 @@ def _allowed(db, printer_id, job_id, detection_id):
         if not timedelta(0) <= age <= timedelta(minutes=10):
             return None
 
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragments: CAMERA_JOB_IDS_SQL and CAMERA_PRINT_ACTIVE_SQL from core.controlled_parts; printer id is bound
     active = db.execute(text(f"""
         {CAMERA_JOB_IDS_SQL}
         UNION SELECT id FROM jobs WHERE printer_id=:id AND CAST(status AS TEXT)='running'

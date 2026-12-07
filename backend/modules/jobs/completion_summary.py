@@ -311,6 +311,7 @@ def next_suggestion(db, printer, *, visible=None, at=None, actor=None, include_p
 
 
 def build_summary(db, attempt_uid):
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragment: the PRINTER_NAME module constant; attempt uid is bound
     row = db.execute(text(f"""
         SELECT pj.*, s.job_id AS summary_job_id, s.org_id AS summary_org_id, {PRINTER_NAME} AS summary_printer_name
         FROM job_summary_outbox s

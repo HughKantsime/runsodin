@@ -111,6 +111,7 @@ def running_candidate(view, job_id, printer_id):
 
 def _bind(view, job_id, printer_id, row, *, completing=False):
     same = 'IS NOT DISTINCT FROM' if view.dialect.name == 'postgresql' else 'IS'
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- same is a dialect-chosen operator literal; job, printer, filename and name are bound
     changed = view.execute(text(
         "UPDATE print_jobs SET scheduled_job_id=:job WHERE id=:id AND printer_id=:printer "
         "AND status='running' AND scheduled_job_id IS NULL "

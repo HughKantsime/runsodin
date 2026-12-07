@@ -16,6 +16,7 @@ _QUEUE_ORDER = (f"COALESCE({{job}}.priority, {DEFAULT_JOB_PRIORITY}), "
                 "({job}.queue_position IS NULL), {job}.queue_position, {job}.created_at, {job}.id")
 QUEUE_ORDER_SQL = _QUEUE_ORDER.format(job="j")
 # Use only with an unaliased Job query: this fragment names the jobs table.
+# nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- module constant formatted with the literal alias "jobs" and the DEFAULT_JOB_PRIORITY constant; no values
 ORM_QUEUE_ORDER = text(_QUEUE_ORDER.format(job="jobs"))
 
 

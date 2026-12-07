@@ -37,6 +37,7 @@ def tables(metadata):
             columns = ([] if shared else [seq.c.org_id]) + [seq.c.scope_kind]
             if not general:
                 columns.append(seq.c.scope_id)
+            # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- partial-index predicate built from literals chosen by the two loop booleans; no values
             where = text("active AND org_id IS " + ("NULL" if shared else "NOT NULL") +
                          " AND scope_id IS " + ("NULL" if general else "NOT NULL"))
             Index(f"uq_serial_scope_{int(shared)}_{int(general)}", *columns, unique=True,
