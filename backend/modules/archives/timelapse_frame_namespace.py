@@ -4,6 +4,7 @@ import re
 import stat
 import uuid
 from sqlalchemy import select, text
+from core.timelapse_manifest import root_relative_facts
 from core.timelapse_ownership_schema import anchors
 from core.timelapse_publication_schema import lifetimes, versions, namespaces, bindings
 
@@ -59,6 +60,8 @@ def bind_or_open_namespace(db, root_fd, root_identity, guard, *, nonce, timelaps
             _refuse()
         lifetime = db.execute(select(lifetimes).where(lifetimes.c.lifetime_nonce == nonce)).mappings().one_or_none()
         binding = db.execute(select(bindings).where(bindings.c.lifetime_nonce == nonce)).mappings().one_or_none()
+        stored_device = lifetime['root_device'] if lifetime else actual_root['device']
+        saved_root = root_relative_facts(actual_root, stored_device, root_identity.device, to_storage=True)
         if lifetime is None:
             if binding is not None:
                 _refuse()
@@ -70,7 +73,7 @@ def bind_or_open_namespace(db, root_fd, root_identity, guard, *, nonce, timelaps
                 original_printer_id=printer_id, **{'root_'+name: value for name,value in actual_root.items()}))
             db.execute(versions.insert().values(version_nonce=nonce, lifetime_nonce=nonce))
         elif (lifetime['original_timelapse_id'] != timelapse_id or lifetime['original_printer_id'] != printer_id
-              or any(lifetime['root_'+name] != value for name,value in actual_root.items())):
+              or any(lifetime['root_'+name] != value for name,value in saved_root.items())):
             _refuse()
         if binding is None:
             namespace_id = uuid.uuid4().hex
@@ -83,7 +86,7 @@ def bind_or_open_namespace(db, root_fd, root_identity, guard, *, nonce, timelaps
             os.fsync(descriptor)
             os.fsync(root_fd)
             db.execute(namespaces.insert().values(namespace_id=namespace_id, lifetime_nonce=nonce,
-                relative_path=relative, phase='bound', **facts))
+                relative_path=relative, phase='bound', **root_relative_facts(facts, stored_device, root_identity.device, to_storage=True)))
             db.execute(bindings.insert().values(lifetime_nonce=nonce, namespace_id=namespace_id, next_number=1))
         else:
             record = db.execute(select(namespaces).where(namespaces.c.namespace_id == binding['namespace_id'])).mappings().one()
@@ -92,7 +95,8 @@ def bind_or_open_namespace(db, root_fd, root_identity, guard, *, nonce, timelaps
                     or type(relative) is not str or relative != 'frames_' + record['namespace_id']):
                 _refuse()
             descriptor = os.open(relative, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
-            if any(record[name] != value for name,value in _identity(os.fstat(descriptor)).items()):
+            live_record = root_relative_facts(record, stored_device, root_identity.device)
+            if any(live_record[name] != value for name,value in _identity(os.fstat(descriptor)).items()):
                 _refuse()
         from core.timelapse_publication_validation import bind as validate_binding
         validate_binding(db, db.execute(select(bindings).where(bindings.c.lifetime_nonce == nonce)).mappings().one())

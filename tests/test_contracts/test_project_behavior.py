@@ -8,7 +8,7 @@ from tests.test_contracts.test_api_token_delegation_behavior import token_client
 def project_client(token_client,review_db):
     from modules.archives.routes import projects
     client,issue=token_client;client.app.include_router(projects.router)
-    review_db.execute(text("INSERT INTO printers(id,name,api_type,org_id,is_active) VALUES(19,'Foreign synthetic','bambu',2,1)"))
+    review_db.execute(text("INSERT INTO printers(id,name,api_type,org_id,is_active) VALUES(19,'Foreign synthetic','bambu',2,TRUE)"))
     for identifier,org,name in [(101,1,'Own project'),(102,2,'Foreign project')]:
         review_db.execute(text('INSERT INTO projects(id,name,org_id,created_by) VALUES(:id,:name,:org,3)'),{'id':identifier,'name':name,'org':org})
     for identifier,printer,name in [(201,9,'Own archive'),(202,19,'Foreign archive')]:

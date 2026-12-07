@@ -5,9 +5,9 @@ import stat
 import uuid
 from datetime import datetime,timezone
 from sqlalchemy import select,update,text
-from core.timelapse_publication_schema import publications,facts,bindings
+from core.timelapse_publication_schema import publications,facts,bindings,lifetimes
 from core.timelapse_publication_validation import operation,bind,STABLE,FILE,EMPTY
-from core.timelapse_manifest import MAX_OBJECTS
+from core.timelapse_manifest import MAX_OBJECTS,root_relative_facts
 from core.timelapse_recipes import make_recipe
 from core.timelapse_rename import rename_noreplace
 
@@ -41,6 +41,24 @@ class FrameJournal:
         self.sessions=sessions;self.root_fd=root_fd;self.root_identity=root_identity;self.guard=guard
         self.authority=authority;self.nonce=nonce;self.tid=timelapse_id;self.pid=printer_id
 
+    def live(self, row, stored_device):
+        return root_relative_facts(row, stored_device, self.root_identity.device)
+
+    def stored(self, row, stored_device):
+        return root_relative_facts(row, stored_device, self.root_identity.device, to_storage=True)
+
+    def stored_additions(self, added, saved):
+        device = next(row['device'] for row in saved if row['role'] == 'root')
+        return [self.stored(row, device) for row in added]
+
+    def bound_space(self, db):
+        binding = db.execute(select(bindings).where(bindings.c.lifetime_nonce == self.nonce)).mappings().one()
+        space = bind(db, binding)
+        life = db.execute(select(lifetimes).where(lifetimes.c.lifetime_nonce == self.nonce)).mappings().one()
+        root = {k: life['root_' + k] for k in STABLE}
+        _same({k: getattr(self.root_identity, k) for k in STABLE}, self.live(root, root['device']), STABLE)
+        return binding, space, root['device']
+
     def load(self,identifier):
         with self.sessions() as db:
             row=dict(db.execute(select(publications).where(publications.c.operation_id==identifier)).mappings().one())
@@ -52,6 +70,7 @@ class FrameJournal:
     def _advance(self,identifier,expected,target,*,snapshot,added=(),ctime=None):
         """Commit one immutable phase; unknown ACK is resolved only by exact ID."""
         original,original_facts=snapshot
+        added=self.stored_additions(added,original_facts)
         try:
             with self.sessions() as db:
                 self.authority(db,allow_ended=expected in ('output_ready','publish_pending','published'))
@@ -93,8 +112,8 @@ class FrameJournal:
 
     def _namespace(self,row):
         with self.sessions() as db:
-            binding=dict(db.execute(select(bindings).where(bindings.c.lifetime_nonce==self.nonce)).mappings().one())
-            space=bind(db,binding)
+            _,space,device=self.bound_space(db)
+            space=self.live(space,device)
         if space['namespace_id']!=row['frame_namespace_id'] or space['phase']!='bound':_refuse()
         self.guard.assert_root_identity(self.root_identity)
         descriptor=os.open(space['relative_path'],os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=self.root_fd)
@@ -106,9 +125,10 @@ class FrameJournal:
 
     def _private(self,row,saved):
         root=next(value for value in saved if value['role']=='root')
-        _same(_directory(os.fstat(self.root_fd)),root,STABLE)
+        _same(_directory(os.fstat(self.root_fd)),self.live(root,root['device']),STABLE)
         self.guard.assert_owned()
         expected=next(value for value in saved if value['role']=='private_root')
+        expected=self.live(expected,root['device'])
         descriptor=os.open(row['private_directory'],os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=self.root_fd)
         try:
             _same(_directory(os.fstat(descriptor)),expected,STABLE)
@@ -142,6 +162,7 @@ class FrameJournal:
     def inventory(self,directory):
         """Refuse unknown namespace entries; never mint receipts from disk."""
         with self.sessions() as db:
+            _,_,device=self.bound_space(db)
             rows=[dict(row) for row in db.execute(select(publications).where(publications.c.kind=='frame',
                 publications.c.source_nonce==self.nonce,publications.c.phase=='complete').limit(MAX_OBJECTS+1)).mappings()]
             if len(rows)>MAX_OBJECTS:_refuse()
@@ -149,7 +170,7 @@ class FrameJournal:
             for row in rows:
                 operation(db,row)
                 saved=dict(db.execute(select(facts).where(facts.c.operation_id==row['operation_id'],facts.c.role=='output')).mappings().one())
-                expected[row['destination_path'].split('/')[-1]]=(saved,row['published_ctime_ns'])
+                expected[row['destination_path'].split('/')[-1]]=(self.live(saved,device),row['published_ctime_ns'])
         count=0
         with os.scandir(directory) as entries:
             for entry in entries:
@@ -166,8 +187,8 @@ class FrameJournal:
         payload_digest=hashlib.sha256(payload).hexdigest()
         with self.sessions() as db:
             current=self.authority(db,allow_ended=False)
-            binding=dict(db.execute(select(bindings).where(bindings.c.lifetime_nonce==self.nonce)).mappings().one())
-            space=bind(db,binding);number=binding['next_number']
+            binding,space,device=self.bound_space(db)
+            number=binding['next_number']
             if type(number) is not int or not 1<=number<(1<<63)-1:_refuse()
             changed=db.execute(update(bindings).where(bindings.c.lifetime_nonce==self.nonce,bindings.c.next_number==number).values(next_number=number+1))
             if changed.rowcount!=1:_refuse()
@@ -179,7 +200,8 @@ class FrameJournal:
                 result_nonce=self.nonce,result_lifetime=self.nonce,result_tid=self.tid,phase='admitted',state='active',revision=1,
                 reason_code=None,published_ctime_ns=None,completed_at=None,**make_recipe('frame').columns())
             db.execute(publications.insert().values(**values))
-            for role,path,value in (('root','',_directory(os.fstat(self.root_fd))),('source_parent',space['relative_path'],dict(space)),('output_parent',space['relative_path'],dict(space))):
+            root=self.stored(_directory(os.fstat(self.root_fd)),device)
+            for role,path,value in (('root','',root),('source_parent',space['relative_path'],dict(space)),('output_parent',space['relative_path'],dict(space))):
                 clean={key:value.get(key) for key in _directory(os.fstat(self.root_fd))};clean['kind']='directory'
                 db.execute(facts.insert().values(operation_id=identifier,role=role,relative_path=path,**clean))
             operation(db,dict(db.execute(select(publications).where(publications.c.operation_id==identifier)).mappings().one()))
@@ -227,6 +249,7 @@ class FrameJournal:
             self._block(row,'phase_uncertain');return False
         if row['state']=='blocked' and row['reason_code'] not in ('writer_active','file_io'):return False
         expected=next(value for value in saved if value['role']=='output')
+        expected=self.live(expected,next(r['device'] for r in saved if r['role']=='root'))
         private=self._private(row,saved);namespace=self._namespace(row)
         try:
             name=row['destination_path'].split('/')[-1]

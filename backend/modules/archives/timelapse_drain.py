@@ -89,10 +89,11 @@ def drain_retirement(engine,root,tid,principal):
             with _root(root) as (root_fd,identity):
                 guard.assert_root_identity(identity)
                 plan,receipts=load_drain_plan(engine,tid,principal,identity)
-                protected=directory_identity('.retirement',plan.quarantine_row)
-                parent_identities={path:directory_identity(path,row) for path,row in plan.parent_rows.items()}
+                devices=dict(stored_device=plan.record['root_device'],live_device=identity.device)
+                protected=directory_identity('.retirement',plan.quarantine_row,**devices)
+                parent_identities={path:directory_identity(path,row,**devices) for path,row in plan.parent_rows.items()}
                 with quarantine_directory(root,identity,protected) as (fd,_):
-                    fs=DrainFilesystem(root_fd,fd,identity,protected,plan.objects,parent_identities,plan.move_rows,receipts,guard)
+                    fs=DrainFilesystem(root_fd,fd,identity,protected,plan.objects,parent_identities,plan.move_rows,receipts,guard,stored_device=devices['stored_device'])
                     fs.preflight()
                     ordered=sorted((row for row in plan.objects if row['state']!='originally_absent'),key=lambda row:(row['kind']=='directory',-row['relative_path'].count('/'),row['object_index']))
                     for row in ordered:

@@ -56,6 +56,24 @@ def _stable(value):
     return (value.device,value.inode,value.uid,value.gid,value.mode)
 
 
+def root_relative_facts(row, stored_device, live_device, *, to_storage=False):
+    """Project durable identity into the current mount, or journal a live fact.
+
+    Only same-root objects can be published. Prove that before assigning a
+    stored number, even when a foreign mount happens to use that old number.
+    Leave other historical devices exact when reading.
+    """
+    device = row['device']
+    if any(type(value) is not int or not 0 <= value <= MAX_SIGNED
+           for value in (device, stored_device, live_device)):
+        _refuse()
+    if to_storage:
+        if device != live_device:
+            _refuse()
+        return dict(row, device=stored_device)
+    return dict(row, device=live_device if device == stored_device else device)
+
+
 def _parts(value):
     if type(value) is not str or not value or len(value) > 4096 or '\x00' in value or '\\' in value:
         _refuse()

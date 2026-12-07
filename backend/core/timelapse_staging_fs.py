@@ -3,7 +3,7 @@ from contextlib import contextmanager
 import hashlib
 import os
 import time
-from core.timelapse_manifest import ObjectIdentity,_facts,_stable,_owned,_parts,_names,MAX_OBJECTS
+from core.timelapse_manifest import root_relative_facts,ObjectIdentity,_facts,_stable,_owned,_parts,_names,MAX_OBJECTS
 from core.timelapse_digest import MAX_BYTES,CHUNK_BYTES
 from core.timelapse_rename import rename_noreplace
 
@@ -22,9 +22,10 @@ def _refuse(reason='object_changed'):
 
 class StageFilesystem:
     """Root/quarantine descriptors remain caller-owned under its stable guard."""
-    def __init__(self,root_fd,quarantine_fd,root_identity,quarantine_identity,plan,parents,moves,guard):
+    def __init__(self,root_fd,quarantine_fd,root_identity,quarantine_identity,plan,parents,moves,guard,*,stored_device=None):
         self.root_fd=root_fd;self.quarantine_fd=quarantine_fd
         self.root=root_identity;self.quarantine=quarantine_identity;self.guard=guard
+        self.stored_device=root_identity.device if stored_device is None else stored_device
         self.plan=plan;self.parents=parents;self.moves=moves
         self.by_path={row['relative_path']:row for row in plan}
         self.deadline=time.monotonic()+60;self.remaining=3*MAX_BYTES
@@ -51,6 +52,7 @@ class StageFilesystem:
         except FileNotFoundError:return None
 
     def identity(self,row):
+        row=root_relative_facts(row,self.stored_device,self.root.device)
         return ObjectIdentity(row['relative_path'],row['kind'],**{name:row[name] for name in FACTS})
 
     def stable_directory(self,value,expected):
@@ -105,6 +107,7 @@ class StageFilesystem:
     def check_file(self,value,row,*,ignore_ctime=False,verified=None):
         if value is None or value.kind!='file':_refuse()
         _owned(value,self.root)
+        row=root_relative_facts(row,self.stored_device,self.root.device)
         for name in FACTS:
             if name=='ctime_ns' and ignore_ctime:continue
             if getattr(value,name)!=row[name]:_refuse()

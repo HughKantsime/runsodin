@@ -3,7 +3,7 @@ import os,hashlib
 from contextlib import ExitStack
 from sqlalchemy import select,text
 from sqlalchemy.orm import Session
-from core.timelapse_manifest import _root,_parts,_parent,_facts
+from core.timelapse_manifest import ManifestUnavailable,root_relative_facts,_root,_parts,_parent,_facts
 from core.timelapse_media_lock import acquire_media_guard
 from core.timelapse_publication_schema import versions,lifetimes,publications,facts
 from core.timelapse_access import assert_timelapse_access
@@ -46,19 +46,24 @@ def admitted_response(engine,root,tid,evidence,*,range_header=None,head=False,fi
                 if expected_nonce is not None and before['media'][4]!=expected_nonce:
                     from fastapi import HTTPException
                     raise HTTPException(412,'Recording version changed')
-            if any(getattr(identity,k)!=before['life']['root_'+k] for k in ('device','inode','uid','gid','mode')):_refuse('object_changed')
+            stored_device = before['life']['root_device']
+            def live(row):
+                try:return root_relative_facts(row, stored_device, identity.device)
+                except ManifestUnavailable:_refuse('object_changed')
+            root_facts = live({k: before['life']['root_' + k] for k in ('device','inode','uid','gid','mode')})
+            if any(getattr(identity,k)!=root_facts[k] for k in ('device','inode','uid','gid','mode')):_refuse('object_changed')
             guard.assert_root_identity(identity)
             path=before['media'][3];parts=_parts(path)
             known={}
             for row in before['facts']:
-                if row['role']=='output_parent':known[row['relative_path']]=row
+                if row['role']=='output_parent':known[row['relative_path']]=live(row)
             for i in range(1,len(parts)):
                 if '/'.join(parts[:i]) not in known:_refuse('phase_uncertain')
             parents={};parent,name=stack.enter_context(_parent(root_fd,parts,identity,parents))
             for p,value in parents.items():
                 if any(getattr(value,k)!=known[p][k] for k in ('device','inode','uid','gid','mode')):_refuse('object_changed')
             fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent);os.set_inheritable(fd,False)
-            output=before['output'];value=_facts(path,os.fstat(fd))
+            output=live(before['output']);value=_facts(path,os.fstat(fd))
             keys=('device','inode','uid','gid','mode','link_count','byte_count','mtime_ns')
             if any(getattr(value,k)!=output[k] for k in keys) or value.ctime_ns!=before['op']['published_ctime_ns']:_refuse('object_changed')
             budget.consume(value.byte_count);digest=hashlib.sha256();position=0

@@ -107,6 +107,7 @@ class EditJournal(FrameJournal):
             db.execute(publications.insert().values(**row))
             additions=[dict(_directory(os.fstat(self.root_fd)),role=role,relative_path='') for role in ('root','output_parent')]
             additions.append(dict(source_fact,kind='file',role='source',relative_path=row['source_filename']))
+            additions=[self.stored(value,snapshot['life']['root_device']) for value in additions]
             additions.extend(dict({k:v for k,v in value.items() if k!='operation_id'},role='source_parent') for value in snapshot['facts'] if value['role']=='output_parent' and value['relative_path'])
             for value in additions:db.execute(facts.insert().values(operation_id=identifier,**value))
             operation(db,row);self.check()
@@ -116,6 +117,7 @@ class EditJournal(FrameJournal):
                 if any(saved[key]!=value for key,value in row.items()):raise
         return self.load(identifier)
     def advance(self,row,saved,target,*,added=(),ctime=None,metadata=None):
+        added=self.stored_additions(added,saved)
         expected=row['phase'];ordered=lambda values:sorted(values,key=lambda r:(r['role'],r['relative_path']))
         with self.sessions() as db:
             self.authority(db,row)
@@ -232,7 +234,7 @@ class EditJournal(FrameJournal):
             row,saved=self.advance(row,saved,'publish_pending')
         private=self._private(row,saved)
         try:
-            expected=next(r for r in saved if r['role']=='output')
+            expected=self.live(next(r for r in saved if r['role']=='output'),next(r['device'] for r in saved if r['role']=='root'))
             if row['phase']=='publish_pending':
                 source_present=not self._absent(private,'output.mp4');dest_present=not self._absent(self.root_fd,row['destination_path'])
                 if source_present and not dest_present:

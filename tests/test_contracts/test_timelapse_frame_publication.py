@@ -17,7 +17,7 @@ def frame_writer(review_db,tmp_path,monkeypatch):
     tid=capture_plain(review_db,org=1)
     review_db.execute(text("UPDATE timelapses SET status='capturing' WHERE id=:id"),{'id':tid})
     review_db.execute(text("UPDATE jobs SET status='printing' WHERE id=444"))
-    review_db.execute(text('UPDATE printers SET timelapse_enabled=1,is_active=1 WHERE id=77'));review_db.commit()
+    review_db.execute(text('UPDATE printers SET timelapse_enabled=TRUE,is_active=TRUE WHERE id=77'));review_db.commit()
     importlib.import_module('core.schema.migrations.019_timelapse_publications').apply(review_db.connection());review_db.commit()
     nonce=review_db.execute(text('SELECT ownership_operation_id FROM timelapses WHERE id=:id'),{'id':tid}).scalar_one()
     review_db.rollback()

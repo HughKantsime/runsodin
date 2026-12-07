@@ -5,7 +5,7 @@ import time,os,copy
 from sqlalchemy import text,select
 from sqlalchemy.orm import Session
 from sqlalchemy.engine import Engine
-from core.timelapse_manifest import _root,_parts,_facts,_stable,MAX_OBJECTS
+from core.timelapse_manifest import root_relative_facts,_root,_parts,_facts,_stable,MAX_OBJECTS
 from core.timelapse_media_lock import acquire_media_guard
 from core.timelapse_quarantine import quarantine_directory
 from core.timelapse_staging_fs import StageFilesystem
@@ -38,7 +38,8 @@ def _load(db,tid,principal,nonce,root,*,lock=False,graph_scope=None,budget=None)
     b=_rows(db,bindings,bindings.c.operation_id==nonce,lock=lock)
     i=_rows(db,intent,intent.c.operation_id==nonce,lock=lock)
     if len(b)!=1 or len(i)!=1 or b[0]['phase']!='sealed' or i[0]['state'] not in ('pending','in_flight'):_refuse('phase_uncertain')
-    if (i[0]['root_device'],i[0]['root_inode'])!=(root.device,root.inode):_refuse('ownership_changed')
+    # static_binding_proof binds the intent's stored device to its lifetime below.
+    if i[0]['root_inode']!=root.inode:_refuse('ownership_changed')
     if not db.execute(text('SELECT 1 FROM '+bindings.name+' n WHERE operation_id=:op AND '+static_binding_proof('n')+' AND '+seal_proof('n',db.get_bind().dialect.name=='sqlite',admission=False)),{'op':nonce}).first():_refuse('phase_uncertain')  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant fragments: bindings.name table constant and static_binding_proof()/seal_proof() constant builders over a literal alias; values are bound
     lifetime=b[0]['lifetime_nonce']
     tables={
@@ -58,7 +59,9 @@ def _load(db,tid,principal,nonce,root,*,lock=False,graph_scope=None,budget=None)
     result['facts']=_rows(db,facts,facts.c.operation_id.in_(opids),lock=lock)
     if len(result['objects'])!=b[0]['object_count']:_refuse('phase_uncertain')
     for life in result['lifetimes']:
-        if any(life['root_'+k]!=getattr(root,k) for k in ('device','inode','uid','gid','mode')):_refuse('ownership_changed')
+        saved={k:life['root_'+k] for k in ('device','inode','uid','gid','mode')}
+        live=root_relative_facts(saved,i[0]['root_device'],root.device)
+        if any(v!=getattr(root,k) for k,v in live.items()):_refuse('ownership_changed')
     from modules.archives.timelapse_speed_dependencies import physical_partition
     owned,outgoing=physical_partition(db,lifetime,result['publications'],scope=graph_scope)
     result['owned_publications']=owned;result['outgoing_speed']=outgoing
@@ -67,6 +70,44 @@ def _load(db,tid,principal,nonce,root,*,lock=False,graph_scope=None,budget=None)
     if any(p['operation_id'] not in referenced and not (p['phase']=='admitted' and p['state']=='blocked') for p in owned):_refuse('writer_active')
     _sharing(db,result,partition=(owned,outgoing),graph_scope=graph_scope,budget=budget)
     return result
+
+
+def _foreign_collisions(db, identities, lifetime, operations, rows, scope):
+    """Keep exact matches and compare other equal inodes in a proven common root."""
+    collisions = []
+    candidates = []
+    inodes = {inode for device, inode in identities}
+    for row in rows:
+        if (row['device'], row['inode']) in identities:
+            collisions.append(row)
+        elif row['inode'] in inodes:
+            candidates.append(row)
+    if not candidates:
+        return collisions
+
+    owners = {op['operation_id']: op['result_lifetime'] for op in operations}
+    required = {owners[row['operation_id']] for row in candidates} | {lifetime}
+    roots = _rows(db, lifetimes, lifetimes.c.lifetime_nonce.in_(required))
+    if len(roots) != len(required) or scope is None:
+        _refuse('shared_workspace')
+    scope.check(db)
+    live = scope.identity
+    devices = {}
+    for life in roots:
+        saved = {k: life['root_' + k] for k in ('device','inode','uid','gid','mode')}
+        projected = root_relative_facts(saved, saved['device'], live.device)
+        if any(getattr(live, k) != value for k, value in projected.items()):
+            _refuse('shared_workspace')
+        devices[life['lifetime_nonce']] = saved['device']
+
+    selected = {(root_relative_facts({'device': device}, devices[lifetime], live.device)['device'], inode)
+                for device, inode in identities}
+    for row in candidates:
+        stored_device = devices[owners[row['operation_id']]]
+        projected = root_relative_facts(row, stored_device, live.device)
+        if (projected['device'], row['inode']) in selected:
+            collisions.append(row)
+    return collisions
 
 
 def _sharing(db,plan,*,partition=None,graph_scope=None,budget=None):
@@ -103,7 +144,8 @@ def _sharing(db,plan,*,partition=None,graph_scope=None,budget=None):
     foreign=_rows(db,publications,publications.c.result_lifetime!=lifetime)
     foreign_ids=[row['operation_id'] for row in foreign]
     if foreign_ids:
-        collisions=[row for row in _rows(db,facts,facts.c.operation_id.in_(foreign_ids)&facts.c.role.in_(('output','private_creation','private_root'))) if (row['device'],row['inode']) in identities]
+        foreign_facts=_rows(db,facts,facts.c.operation_id.in_(foreign_ids)&facts.c.role.in_(('output','private_creation','private_root')))
+        collisions=_foreign_collisions(db, identities, lifetime, foreign, foreign_facts, graph_scope)
         if collisions:
             from modules.archives.timelapse_retired_fact_proof import retired_fact_exemptions
             proved=retired_fact_exemptions(db,collisions,foreign,scope=graph_scope,budget=budget)
@@ -365,17 +407,20 @@ def retire_sealed_lifetime(engine,root,tid,evidence,*,expected_nonce,budget=None
                 budget.check();_complete(db,principal,actual)
             return RetiredMedia(expected_nonce)
         original=plan['quarantine'][0] if plan['quarantine'] else None
-        with quarantine_directory(root,identity,directory_identity('.retirement',original) if original else None,create=original is None) as (qfd,qidentity):
+        device=plan['intent']['root_device']
+        devices=dict(stored_device=device,live_device=identity.device)
+        with quarantine_directory(root,identity,directory_identity('.retirement',original,**devices) if original else None,create=original is None) as (qfd,qidentity):
             if original is None:
                 with _transaction(engine,evidence,tid,expected_nonce,identity,plan,guard=guard,handoff=handoff,budget=budget) as (db,_,actual):
                     guard.assert_root_identity(identity)
-                    _journal_delta(db,actual,'quarantine',{k:getattr(qidentity,k) for k in ('device','inode','uid','gid','mode')},insert=True)
+                    binding={k:getattr(qidentity,k) for k in ('device','inode','uid','gid','mode')}
+                    _journal_delta(db,actual,'quarantine',root_relative_facts(binding,device,identity.device,to_storage=True),insert=True)
                     _progress(db,actual,state='in_flight')
                 plan=_take_handoff(handoff,guard,tid,expected_nonce,identity)
             elif plan['intent']['state']=='pending':
                 with _transaction(engine,evidence,tid,expected_nonce,identity,plan,guard=guard,handoff=handoff,budget=budget) as (db,_,actual):_progress(db,actual,state='in_flight')
                 plan=_take_handoff(handoff,guard,tid,expected_nonce,identity)
-            parent_ids={r['relative_path']:directory_identity(r['relative_path'],r) for r in plan['parents']}
+            parent_ids={r['relative_path']:directory_identity(r['relative_path'],r,**devices) for r in plan['parents']}
             ordered=lambda rows:sorted(rows,key=lambda r:(r['kind']=='directory',-r['relative_path'].count('/'),r['object_index']))
             if any(r['kind']=='file' and r['state']=='planned' and next(m for m in plan['moves'] if m['object_index']==r['object_index'])['phase']=='planned' for r in physical):
                 with _transaction(engine,evidence,tid,expected_nonce,identity,plan,guard=guard,handoff=handoff,budget=budget) as (db,_,actual):_admit_batch(db,actual,'files')
@@ -389,7 +434,7 @@ def retire_sealed_lifetime(engine,root,tid,evidence,*,expected_nonce,budget=None
                         _journal_delta(db,actual,'moves',{'phase':'rename_pending'},index=index);_progress(db,actual)
                     plan=_take_handoff(handoff,guard,tid,expected_nonce,identity)
                 row=next(r for r in plan['objects'] if r['object_index']==index)
-                fs=StageFilesystem(root_fd,qfd,identity,qidentity,plan['objects'],parent_ids,{m['object_index']:m for m in plan['moves']},guard)
+                fs=StageFilesystem(root_fd,qfd,identity,qidentity,plan['objects'],parent_ids,{m['object_index']:m for m in plan['moves']},guard,stored_device=device)
                 fs.deadline=min(fs.deadline,deadline);fs.remaining=min(fs.remaining,remaining)
                 # Check typed originally-absent children while their parent still exists.
                 for child in plan['objects']:
@@ -410,7 +455,7 @@ def retire_sealed_lifetime(engine,root,tid,evidence,*,expected_nonce,budget=None
                 receipt=next((u for u in plan['unlinks'] if u['object_index']==index),None)
                 if receipt and receipt['phase']=='retired':continue
                 if receipt is None:_refuse('phase_uncertain')
-                fs=LifetimeDrainFilesystem(root_fd,qfd,identity,qidentity,plan['objects'],parent_ids,{m['object_index']:m for m in plan['moves']},{u['object_index']:u for u in plan['unlinks']},guard,membership=plan['members'])
+                fs=LifetimeDrainFilesystem(root_fd,qfd,identity,qidentity,plan['objects'],parent_ids,{m['object_index']:m for m in plan['moves']},{u['object_index']:u for u in plan['unlinks']},guard,membership=plan['members'],stored_device=device)
                 fs.deadline=min(fs.deadline,deadline);fs.remaining=min(fs.remaining,remaining)
                 fs.preflight()
                 if receipt['phase']=='unlink_pending':
@@ -429,7 +474,7 @@ def retire_sealed_lifetime(engine,root,tid,evidence,*,expected_nonce,budget=None
                         _journal_delta(db,actual,'unlinks',{'phase':after},index=index)
                         _journal_delta(db,actual,'objects',{'state':after},index=index);_progress(db,actual)
                     plan=_take_handoff(handoff,guard,tid,expected_nonce,identity)
-            fs=LifetimeDrainFilesystem(root_fd,qfd,identity,qidentity,plan['objects'],parent_ids,{m['object_index']:m for m in plan['moves']},{u['object_index']:u for u in plan['unlinks']},guard,membership=plan['members'])
+            fs=LifetimeDrainFilesystem(root_fd,qfd,identity,qidentity,plan['objects'],parent_ids,{m['object_index']:m for m in plan['moves']},{u['object_index']:u for u in plan['unlinks']},guard,membership=plan['members'],stored_device=device)
             fs.deadline=min(fs.deadline,deadline);fs.remaining=min(fs.remaining,remaining)
             fs.preflight()
             with _transaction(engine,evidence,tid,expected_nonce,identity,plan,guard=guard,budget=budget) as (db,principal,actual):
