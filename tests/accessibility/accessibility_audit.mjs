@@ -190,7 +190,10 @@ for (const row of runs) {
             const card = page.getByRole('region', { name: 'Audit security' })
             await card.getByLabel('Export from', { exact: true }).fill('2026-11-01')
             await card.getByLabel('Export through', { exact: true }).fill('2026-11-05')
-            for (const [role, name] of [['button', 'Verify audit chain'], ['button', 'Save destination'], ['link', 'Download signed JSON Lines']]) {
+            await card.getByRole('button', { name: 'Verify audit chain', exact: true }).click()
+            await card.getByRole('button', { name: 'Edit SOC', exact: true }).click()
+            const buttons = ['Verify audit chain', 'Initialize audit keyring', 'Acknowledge SOC', 'Edit SOC', 'Delete SOC', 'Save destination', 'Cancel edit']
+            for (const [role, name] of [...buttons.map(name => ['button', name]), ['link', 'Download signed JSON Lines']]) {
               const box = await card.getByRole(role, { name, exact: true }).boundingBox()
               finding.assertions.push({ name: `${name} has a visible 24px target`, pass: !!box && box.width >= 24 && box.height >= 24 })
             }

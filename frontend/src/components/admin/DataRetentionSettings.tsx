@@ -1,3 +1,4 @@
+import Button from '../ui/Button'
 import PageState from '../ui/PageState'
 import { useState, useEffect, useRef } from 'react'
 import { Clock, Save, Loader2, Trash2, AlertTriangle } from 'lucide-react'
@@ -108,7 +109,7 @@ export default function DataRetentionSettings() {
   }
 
   if (loading) return <p role="status">Loading data retention…</p>
-  if (!persisted) return <div><p role="alert">{error}</p><button onClick={() => setLoadAttempt(value => value + 1)}>Retry loading data retention</button></div>
+  if (!persisted) return <div><p role="alert">{error}</p><Button variant="secondary" onClick={() => setLoadAttempt(value => value + 1)}>Retry loading data retention</Button></div>
 
   return (
     <div>
@@ -142,7 +143,7 @@ export default function DataRetentionSettings() {
 
       {dirty && <p>Save policy changes before running cleanup.</p>}
       {uncertain && <p role="status">Save outcome is uncertain. Save again or reload the saved policy before cleanup.</p>}
-      {uncertain && <button disabled={saving || cleaning} onClick={() => setLoadAttempt(value => value + 1)}>Reload saved policy</button>}
+      {uncertain && <Button variant="secondary" disabled={saving || cleaning} onClick={() => setLoadAttempt(value => value + 1)}>Reload saved policy</Button>}
       <div className="flex gap-3">
         <button onClick={handleSave} disabled={saving || cleaning}
           className="flex items-center gap-2 px-4 py-2 rounded bg-[var(--brand-primary)] hover:bg-[var(--brand-primary)] text-white text-sm disabled:opacity-50">

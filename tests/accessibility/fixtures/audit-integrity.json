@@ -6,5 +6,21 @@
     "features": ["audit_integrity", "siem_stream"],
     "managed_externally": true
   },
-  "GET /api/settings/siem": []
+  "GET /api/audit-logs/verify": { "ok": false, "status": "audit_key_missing", "breaks": [] },
+  "GET /api/settings/siem": [
+    {
+      "id": "soc",
+      "name": "SOC",
+      "kind": "webhook",
+      "endpoint": "https://soc.example/events",
+      "enabled": false,
+      "tls": true,
+      "has_secret": 0,
+      "ca_bundle": null,
+      "controlled_acknowledgement": null,
+      "pending": 0,
+      "last_error": null,
+      "last_success": null
+    }
+  ]
 }

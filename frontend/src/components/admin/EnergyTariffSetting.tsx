@@ -88,6 +88,6 @@ export default function EnergyTariffSetting() {
     {query.isPending ? <p role="status">Loading electricity settings…</p>
       : query.isSuccess && hasEditorFields(query.data)
         ? <Editor key={JSON.stringify([query.data.weekday, query.data.weekend, query.data.g_co2e_per_kwh])} data={query.data} />
-        : <p role="alert">Electricity prices could not be loaded. <button type="button" onClick={() => query.refetch()}>Retry</button></p>}
+        : <p role="alert">Electricity prices could not be loaded. <Button variant="secondary" type="button" onClick={() => query.refetch()}>Retry</Button></p>}
   </section>
 }

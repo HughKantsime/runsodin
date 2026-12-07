@@ -10,7 +10,6 @@
 
 import { useState, useRef, useEffect } from 'react'
 import { HelpCircle, ExternalLink } from 'lucide-react'
-import Button from './Button'
 
 interface HelpTooltipProps {
   text: string
@@ -46,18 +45,17 @@ export default function HelpTooltip({ text, docsPath, position = 'top', size = 1
 
   return (
     <span className="relative inline-flex items-center">
-      <Button
-        variant="ghost"
-        size="icon"
+      <button
         ref={triggerRef}
         type="button"
         onClick={() => setIsOpen(!isOpen)}
         onMouseEnter={() => setIsOpen(true)}
         onMouseLeave={() => setIsOpen(false)}
+        className="inline-flex items-center justify-center text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-primary)]"
         aria-label="Help"
       >
         <HelpCircle size={size} />
-      </Button>
+      </button>
 
       {isOpen && (
         <div

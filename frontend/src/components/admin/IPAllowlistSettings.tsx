@@ -1,3 +1,4 @@
+import Button from '../ui/Button'
 import PageState from '../ui/PageState'
 import { useState, useEffect, useRef } from 'react'
 import { Shield, Plus, Trash2, Save, Loader2, AlertTriangle } from 'lucide-react'
@@ -81,7 +82,7 @@ export default function IPAllowlistSettings() {
   }
 
   if (loading) return <p role="status">Loading IP allowlist…</p>
-  if (!config) return <div><p role="alert">{error}</p><button onClick={() => setLoadAttempt(value => value + 1)}>Retry loading IP allowlist</button></div>
+  if (!config) return <div><p role="alert">{error}</p><Button variant="secondary" onClick={() => setLoadAttempt(value => value + 1)}>Retry loading IP allowlist</Button></div>
 
   return (
     <div>

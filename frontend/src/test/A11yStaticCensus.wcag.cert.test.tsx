@@ -19,6 +19,7 @@ const RECEIPT = path.resolve(SRC, '../../artifacts/application-certification/cer
 
 type Btn = { file: string; line: number; aria: string | null; title: boolean; labelledby: boolean }
 type Census = {
+  bareAdminButtons: string[]
   buttonClasses: { name: string; file: string; line: number }[]
   iconButtons: Btn[]; modalUsages: { file: string; line: number; alert: boolean }[]
   roleDialogs: { file: string; line: number; role: string }[]; overlaysWithoutDialog: { file: string; line: number }[]
@@ -35,7 +36,7 @@ function walk(dir: string, out: string[] = []) {
 }
 
 function census(): Census {
-  const c: Census = { buttonClasses: [], iconButtons: [], modalUsages: [], roleDialogs: [], overlaysWithoutDialog: [], th: [], progressbars: [] }
+  const c: Census = { bareAdminButtons: [], buttonClasses: [], iconButtons: [], modalUsages: [], roleDialogs: [], overlaysWithoutDialog: [], th: [], progressbars: [] }
   for (const file of walk(SRC)) {
     const sf = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
     const rel = path.relative(SRC, file)
@@ -84,6 +85,8 @@ function census(): Census {
         if ((t === 'button' && content === 'icon') || (t === 'Button' && (content === 'icon' || (content === 'empty' && a.icon))))
           c.iconButtons.push({ file: rel, line: line(n), aria: 'aria-label' in a ? String(a['aria-label']) : null,
             title: 'title' in a, labelledby: 'aria-labelledby' in a })
+        if (t === 'button' && rel.startsWith('components/admin/') && !('className' in a))
+          c.bareAdminButtons.push(`${rel}:${line(n)}`)
         if (t === 'Modal') c.modalUsages.push({ file: rel, line: line(n), alert: 'alert' in a })
         if (typeof a.role === 'string' && /dialog/.test(a.role)) c.roleDialogs.push({ file: rel, line: line(n), role: a.role })
         const cls = typeof a.className === 'string' ? a.className : ''
@@ -127,6 +130,10 @@ const summary = {
 fs.mkdirSync(path.dirname(RECEIPT), { recursive: true })
 fs.writeFileSync(RECEIPT, JSON.stringify(summary, null, 1))
 afterEach(cleanup)
+
+it('every native admin button has a className', () => {
+  expect(C.bareAdminButtons).toEqual([])
+})
 
 it('every btn-prefixed class named on a control is defined', () => {
   const defined = new Set<string>()
