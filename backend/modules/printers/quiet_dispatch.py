@@ -57,7 +57,7 @@ def dispatch_after_idle(printer_id, *, after_plate_clear=False, replay=False):
     if replay and marker is None:
         return
     if after_plate_clear or (replay and marker[2]):
-        outcome = attempt_dispatch(printer_id, after_plate_clear=True)
+        outcome = attempt_dispatch(printer_id, after_plate_clear=True, replay=replay)
     else:
         outcome = attempt_dispatch(printer_id)
     if outcome is not False and marker and auto_dispatch_enabled():

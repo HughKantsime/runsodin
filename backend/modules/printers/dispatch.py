@@ -775,7 +775,7 @@ def _run_admitted_dispatch(job,creds,stored_path,remote_filename,print_options,e
     return True, message if is_kobra_s1(creds) else "Print started"
 
 
-def attempt_dispatch(printer_id: int, *, after_plate_clear=False):
+def attempt_dispatch(printer_id: int, *, after_plate_clear=False, replay=False):
     """Try to dispatch the next scheduled job to this printer.
 
     Called automatically when the printer transitions to idle after a print.
@@ -789,8 +789,14 @@ def attempt_dispatch(printer_id: int, *, after_plate_clear=False):
     from modules.printers.dispatch_support import automatic_dispatch_unsupported_reason
     printer_info = _get_printer_info(printer_id)
     wait_for_plate = (printer_info or {}).get("wait_for_plate_clear")
-    if after_plate_clear and not (wait_for_plate and printer_info["is_active"]):
-        return
+    if after_plate_clear:
+        if not (printer_info or {}).get("is_active"):
+            return
+        if not wait_for_plate and not replay:
+            # A late confirmation task must leave the saved transition for idle replay.
+            return False
+        # Replay as an ordinary idle transition if the operator disabled the gate.
+        after_plate_clear = bool(wait_for_plate)
     if automatic_dispatch_unsupported_reason(printer_info):
         return
 

@@ -100,25 +100,26 @@ def select_plate_clear(db, printer_ids):
     return waiting, latest, busy
 
 
-def current_plate_confirmations(db, printer_ids, actor, *, physical_printers=()):
+def current_plate_confirmations(db, printers, actor):
     """Current confirmations for the writer and physical state, without exposing job details."""
     from core.controlled_parts import any_read_restrictions
     from core.rbac import get_org_scope
     from modules.printers.integration_floor import visible_clauses
 
-    ids = list(printer_ids)
+    ids = [p.id for p in printers]
     if not ids:
         return {}
     clauses, params = visible_clauses(actor, get_org_scope(actor), any_read_restrictions(db), 'j')
     known = {pid: as_utc(at) for pid, at in stored_plate_clear_times(db, ids, actor).items()}
-    # Scope hides names, not the physical bed state.
+    # A confirmation can become hidden on archive. Its time still counts for an opted-in bed.
+    physical = [p.id for p in printers if getattr(p, "wait_for_plate_clear", False)]
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- source-owned visibility clauses; every value is bound
     rows = db.execute(text(
         "SELECT e.printer_id,e.occurred_at FROM job_timeline_events e JOIN jobs j ON j.id=e.job_id "
         "WHERE e.printer_id IN :ids AND e.kind='bed_clear_confirmed' "
         "AND (e.printer_id IN :physical OR (" + ' AND '.join(clauses) + "))")
         .bindparams(bindparam('ids', expanding=True), bindparam('physical', expanding=True)),
-        {**params, 'ids': ids, 'physical': list(physical_printers)})
+        {**params, 'ids': ids, 'physical': physical})
     for pid, raw in rows:
         at = as_utc(raw)
         if at is not None and (known.get(pid) is None or at > known[pid]):
@@ -148,10 +149,7 @@ def plate_clear_states(db, printers, actor, *, selection=None, include_candidate
 
     legacy, latest, busy = selection or select_plate_clear(db, [p.id for p in printers])
     waiting = dict(legacy)
-    # A linked confirmation can become hidden later (for example, on archive).
-    # It still cleared the bed. Use its time only for the physical comparison.
-    opted_in = {p.id for p in printers if getattr(p, "wait_for_plate_clear", False)}
-    cleared = current_plate_confirmations(db, [p.id for p in printers], actor, physical_printers=opted_in)
+    cleared = current_plate_confirmations(db, printers, actor)
     needed = {}
     for printer in printers:
         pid = printer.id
@@ -161,7 +159,7 @@ def plate_clear_states(db, printers, actor, *, selection=None, include_candidate
         confirmed = cleared.get(pid)
         needed[pid] = not active and (pid in legacy or (last is not None and
                        (confirmed is None or confirmed < last.ended)))
-        if (include_candidate and needed[pid] and pid in opted_in and pid not in legacy
+        if (include_candidate and needed[pid] and getattr(printer, "wait_for_plate_clear", False) and pid not in legacy
                 and printer.is_active and auto_dispatch_enabled()
                 and not automatic_dispatch_unsupported_reason(printer) and not is_in_quiet_hours(db)):
             from core.printer_maintenance import hold_reason
@@ -230,7 +228,7 @@ def record_plate_clear(db, printer, actor) -> Optional[datetime]:
         if job is None or not check_org_access(actor, job[0]) or not allowed(db, "job", job_id, actor):
             return None
         org_id = job[0]
-    known = current_plate_confirmations(db, [printer.id], actor).get(printer.id)
+    known = current_plate_confirmations(db, [printer], actor).get(printer.id)
     if known is not None and known >= ended:
         return known
     now = datetime.now(timezone.utc)

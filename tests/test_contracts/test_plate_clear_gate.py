@@ -248,12 +248,18 @@ def test_archiving_the_previous_print_does_not_dirty_a_confirmed_bed(queued):
     db.execute(text("UPDATE jobs SET printer_id=199,actual_end='2026-01-01',status='completed' WHERE id=13"))
     db.commit()
     headers = issue(WRITE)
-    assert client.post('/printers/199/plate-cleared', headers=headers).status_code == 200
+    first = client.post('/printers/199/plate-cleared', headers=headers)
+    assert first.status_code == 200
     assert [event.job_id for event in events(db)] == [13]
     db.execute(text("UPDATE education_submissions SET archived_at=CURRENT_TIMESTAMP WHERE job_id=13"))
     db.commit()
     plate = client.get('/printers/199', headers=headers).json()['plate_clear']
     assert plate['needed'] is False and plate['last_print_ended_at'] is None
+    repeat = client.post('/printers/199/plate-cleared', headers=headers)
+    assert repeat.status_code == 200
+    assert repeat.json()['plate_clear_confirmed_at'] == first.json()['plate_clear_confirmed_at']
+    assert len(audits(db)) == 1 and stored_clear(db) is None
+    assert [event.job_id for event in events(db)] == [13]
 
 
 def test_next_job_facts_identify_the_wait_without_disclosing_a_hidden_candidate(queued):
@@ -328,10 +334,10 @@ def test_changed_scheduled_candidate_requires_fresh_confirmation(queued):
     assert sends == [] and stored_clear(db) is None and not audits(db)
 
 
-@pytest.mark.parametrize("disable_wait", [False, True])
-def test_restart_after_commit_before_the_dispatch_task(queued, monkeypatch, disable_wait):
+@pytest.mark.parametrize("disable_wait,run_late_task", [(False, False), (True, False), (True, True)])
+def test_restart_after_commit_before_the_dispatch_task(queued, monkeypatch, disable_wait, run_late_task):
     from fastapi import BackgroundTasks
-    from modules.printers.quiet_dispatch import retry_quiet_dispatches
+    from modules.printers.quiet_dispatch import dispatch_after_idle, retry_quiet_dispatches
     client, issue, db, sends = queued
     print_record(db)
     # The API worker exits after the response commits but before its task runs.
@@ -341,7 +347,79 @@ def test_restart_after_commit_before_the_dispatch_task(queued, monkeypatch, disa
     if disable_wait:
         db.execute(text("UPDATE printers SET wait_for_plate_clear=FALSE WHERE id=199"))
         db.commit()
+    if run_late_task:
+        dispatch_after_idle(199, after_plate_clear=True)
+        assert sends == []
     db.close()
     db.get_bind().dispose()
     retry_quiet_dispatches()
-    assert sends == ([] if disable_wait else [(199, 804, 1)])
+    retry_quiet_dispatches()
+    assert sends == [(199, 804, 1)]
+
+
+def test_inactive_printer_confirmation_creates_no_retry(queued, monkeypatch):
+    from fastapi import BackgroundTasks
+    client, issue, db, sends = queued
+    print_record(db)
+    db.execute(text("UPDATE printers SET is_active=FALSE WHERE id=199"))
+    db.commit()
+    tasks = []
+    monkeypatch.setattr(BackgroundTasks, 'add_task', lambda *args, **kwargs: tasks.append(args))
+    response = client.post('/printers/199/plate-cleared', headers=issue(WRITE))
+    assert response.status_code == 200 and response.json()['plate_clear_confirmed_at']
+    assert db.scalar(text("SELECT count(*) FROM system_config WHERE key='quiet-dispatch:199'")) == 0
+    assert tasks == [] and sends == []
+
+
+@pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
+@pytest.mark.parametrize("deferral", ["quiet_hours", "not_before"])
+def test_plate_clear_retry_after_setting_off_obeys_idle_gates(native_engine, deferral, tmp_path, monkeypatch):
+    import asyncio
+    from datetime import timedelta
+    from fastapi import BackgroundTasks
+    from sqlalchemy import select
+    from core import db_compat, scheduler_settings
+    from core.auto_start_gap import config, marker_key
+    from modules.jobs.services import not_before
+    from modules.printers import dispatch, quiet_dispatch
+    from modules.printers.routes_controls import plate_cleared
+    from tests.test_contracts.dispatch_test_support import configure_dispatch
+    from tests.test_contracts.test_education_review_workflow import review_session
+
+    monkeypatch.setattr(db_compat, "IS_SQLITE", native_engine.dialect.name == "sqlite")
+    monkeypatch.setenv("AUTO_DISPATCH", "true")
+    quiet = deferral == "quiet_hours"
+    monkeypatch.setattr(scheduler_settings, "is_in_quiet_hours", lambda *args: quiet)
+    with review_session(native_engine) as db:
+        configure_dispatch(db, tmp_path, monkeypatch)
+        db.execute(text("UPDATE printers SET wait_for_plate_clear=TRUE WHERE id=59"))
+        db.execute(text("UPDATE jobs SET status='completed',actual_end='2026-01-01' WHERE id=54"))
+        if deferral == "not_before":
+            due = not_before.now_utc() + timedelta(hours=1)
+            db.execute(text("UPDATE jobs SET not_before=:due WHERE id=53"), {"due": due})
+        db.commit()
+        calls = []
+        def adapter(job_id, *args, **kwargs):
+            calls.append(job_id)
+            return True, 'accepted'
+        monkeypatch.setattr(dispatch, "_dispatch_moonraker", adapter)
+        marker = select(config.c.value).where(config.c.key == marker_key(59))
+        quiet_dispatch.dispatch_after_idle(59)
+        assert db.scalar(marker).get("after_plate_clear") is None
+        tasks = BackgroundTasks()
+        result = asyncio.run(plate_cleared(59, tasks, {"id": 3, "role": "admin", "group_id": 1}, db))
+        assert result["plate_clear_confirmed_at"]
+        asyncio.run(tasks())
+        assert db.scalar(marker)["after_plate_clear"] is True
+        db.execute(text("UPDATE printers SET wait_for_plate_clear=FALSE WHERE id=59"))
+        db.commit()
+        quiet_dispatch.retry_quiet_dispatches()
+        assert calls == []
+        if deferral == "not_before":
+            ordinary = db.scalar(marker)
+            assert ordinary is not None and "after_plate_clear" not in ordinary
+            monkeypatch.setattr(not_before, "now_utc", lambda: due)
+        quiet = False
+        quiet_dispatch.retry_quiet_dispatches()
+        quiet_dispatch.retry_quiet_dispatches()
+        assert calls == [53] and db.scalar(marker) is None
