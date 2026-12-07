@@ -7,7 +7,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from core.audit import log_audit
-from core.timelapse_manifest import _root, _parent, _parts, _facts
+from core.timelapse_manifest import root_relative_facts, _root, _parent, _parts, _facts
 from core.timelapse_media_lock import acquire_media_guard
 from core.timelapse_publication_schema import publications, facts
 from core.timelapse_request_budget import VerificationBudget
@@ -73,12 +73,16 @@ def recheck_timelapse(engine, root, tid, evidence, *, budget=None):
             require_admin(db, evidence)
             before = _snapshot(db, evidence, tid)
             references = _source_references(db, before)
-        if any(getattr(identity, key) != before['life']['root_' + key] for key in STABLE_KEYS):
+        stored_device = before['life']['root_device']
+        def live(row):
+            return root_relative_facts(row, stored_device, identity.device)
+        root_facts = live({k: before['life']['root_' + k] for k in ('device','inode','uid','gid','mode')})
+        if any(getattr(identity, key) != root_facts[key] for key in STABLE_KEYS):
             raise RecheckRefused('root_changed')
         guard.assert_root_identity(identity)
         path = before['media'][3]
         parts = _parts(path)
-        known = {row['relative_path']: row for row in before['facts'] if row['role'] == 'output_parent'}
+        known = {row['relative_path']: live(row) for row in before['facts'] if row['role'] == 'output_parent'}
         if any('/'.join(parts[:i]) not in known for i in range(1, len(parts))):
             raise RecheckRefused('parent_facts_missing')
         parents = {}
@@ -89,7 +93,7 @@ def recheck_timelapse(engine, root, tid, evidence, *, budget=None):
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
         stack.callback(os.close, fd)
         value = _facts(path, os.fstat(fd))
-        output = before['output']
+        output = live(before['output'])
         differences = [key for key in FILE_KEYS if getattr(value, key) != output[key]]
         if value.kind != output['kind']:
             differences.append('kind')

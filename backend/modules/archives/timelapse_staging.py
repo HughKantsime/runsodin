@@ -30,10 +30,11 @@ def stage_retirement(engine,root,timelapse_id,principal):
             with _root(root) as (root_fd,root_identity):
                 guard.assert_root_identity(root_identity)
                 plan=load_stage_plan(engine,timelapse_id,principal,root_identity)
-                quarantine_identity=directory_identity('.retirement',plan.quarantine_row)
-                parent_identities={path:directory_identity(path,row) for path,row in plan.parent_rows.items()}
+                devices=dict(stored_device=plan.record['root_device'],live_device=root_identity.device)
+                quarantine_identity=directory_identity('.retirement',plan.quarantine_row,**devices)
+                parent_identities={path:directory_identity(path,row,**devices) for path,row in plan.parent_rows.items()}
                 with quarantine_directory(root,root_identity,quarantine_identity) as (quarantine_fd,_):
-                    filesystem=StageFilesystem(root_fd,quarantine_fd,root_identity,quarantine_identity,plan.objects,parent_identities,plan.move_rows,guard)
+                    filesystem=StageFilesystem(root_fd,quarantine_fd,root_identity,quarantine_identity,plan.objects,parent_identities,plan.move_rows,guard,stored_device=devices['stored_device'])
                     for row in plan.objects:
                         if row['state']=='originally_absent':filesystem.verify(row)
                     if plan.record['state']!='in_flight':

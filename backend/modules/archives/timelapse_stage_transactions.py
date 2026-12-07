@@ -4,7 +4,7 @@ import time
 from sqlalchemy.orm import Session
 from core.timelapse_retirement_schema import intent,objects
 from core.timelapse_recovery_schema import parents,moves,quarantine
-from core.timelapse_manifest import ObjectIdentity
+from core.timelapse_manifest import ObjectIdentity,root_relative_facts
 from modules.archives.timelapse_retirement import _actor,_owned,_persisted,_snapshot,_write_boundary
 
 
@@ -44,7 +44,8 @@ def load_stage_plan(engine,tid,principal,root):
         return StagePlan(operation,_snapshot(media),owner,record,planned,parent_rows,movement,dict(binding))
 
 
-def directory_identity(path,row):
+def directory_identity(path,row,*,stored_device=None,live_device=None):
+    if stored_device is not None:row=root_relative_facts(row,stored_device,live_device)
     return ObjectIdentity(path,'directory',**{name:row[name] for name in ('device','inode','uid','gid','mode')})
 
 

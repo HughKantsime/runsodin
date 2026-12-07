@@ -10,7 +10,7 @@ from core.timelapse_publication_schema import publications,facts,bindings,versio
 from core.timelapse_ownership_schema import anchors
 from core.timelapse_publication_validation import operation,bind,STABLE,FILE,EMPTY
 from core.timelapse_media_lock import acquire_media_guard
-from core.timelapse_manifest import _root,MAX_OBJECTS
+from core.timelapse_manifest import _root,MAX_OBJECTS,root_relative_facts
 from core.timelapse_recipes import make_recipe,recipe_from_row
 from core.timelapse_rename import rename_noreplace
 from core.media_process_capability import MediaEncodeCapability,worker_command,complete_media_transport
@@ -36,13 +36,15 @@ def reopen_namespace(sessions,root_fd,root_identity,guard,nonce):
         binding=dict(db.execute(select(bindings).where(bindings.c.lifetime_nonce==nonce)).mappings().one())
         space=dict(bind(db,binding))
         lifetime=dict(db.execute(select(lifetimes).where(lifetimes.c.lifetime_nonce==nonce)).mappings().one())
-    _same(_directory(os.fstat(root_fd)),{key:lifetime['root_'+key] for key in STABLE},STABLE)
+    root={key:lifetime['root_'+key] for key in STABLE}
+    _same(_directory(os.fstat(root_fd)),root_relative_facts(root,root['device'],root_identity.device),STABLE)
     if space['phase']!='bound':_refuse()
     guard.assert_root_identity(root_identity)
+    live_space=root_relative_facts(space,root['device'],root_identity.device)
     descriptor=os.open(space['relative_path'],os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=root_fd)
     try:
-        _same(_directory(os.fstat(descriptor)),space,STABLE)
-        _same(_directory(os.stat(space['relative_path'],dir_fd=root_fd,follow_symlinks=False)),space,STABLE)
+        _same(_directory(os.fstat(descriptor)),live_space,STABLE)
+        _same(_directory(os.stat(space['relative_path'],dir_fd=root_fd,follow_symlinks=False)),live_space,STABLE)
     except BaseException:os.close(descriptor);raise
     return descriptor,space
 
@@ -119,7 +121,7 @@ class EncodeJournal(FrameJournal):
         total=0;manifest=[];source_facts=[]
         for row,expected in saved:
             name='frame_'+str(row['frame_number']).zfill(6)+'.jpg'
-            actual=self._verify(directory,name,expected);total+=actual['byte_count']
+            actual=self._verify(directory,name,self.live(expected,space['device']));total+=actual['byte_count']
             if total>32*1024**3:_refuse()
             manifest.append({'number':row['frame_number'],'name':name,'facts':{key:actual[key] for key in FILE_KEYS}})
             source_facts.append(dict(actual,role='source',relative_path=space['relative_path']+'/'+name))
@@ -158,8 +160,8 @@ class EncodeJournal(FrameJournal):
                 if not entry.name.startswith('frames_'):continue
                 if entry.name not in expected:_refuse()
                 space,saved_root=expected[entry.name]
-                _same(root,saved_root,STABLE)
-                _same(_directory(entry.stat(follow_symlinks=False)),space,STABLE)
+                _same(root,self.live(saved_root,saved_root['device']),STABLE)
+                _same(_directory(entry.stat(follow_symlinks=False)),self.live(space,saved_root['device']),STABLE)
         self.guard.assert_owned()
 
     def insufficient(self,count,*,zero_snapshot=None):
@@ -204,11 +206,12 @@ class EncodeJournal(FrameJournal):
                 result_nonce=result_nonce,result_lifetime=self.nonce,result_tid=self.tid,phase='admitted',state='active',revision=1,
                 reason_code=None,published_ctime_ns=None,completed_at=None,**make_recipe('encode').columns())
             db.execute(publications.insert().values(**values))
-            additions=[dict(_directory(os.fstat(self.root_fd)),role='root',relative_path=''),
-                dict(_directory(os.fstat(self.root_fd)),role='output_parent',relative_path='')]
+            additions=[dict(self.stored(_directory(os.fstat(self.root_fd)),space['device']),role=role,relative_path='')
+                for role in ('root','output_parent')]
+            additions.extend(self.stored(value,space['device']) for value in source_facts)
             clean={key:space.get(key) for key in _directory(os.fstat(self.root_fd))};clean['kind']='directory'
             additions.append(dict(clean,role='source_parent',relative_path=space['relative_path']))
-            for value in additions+source_facts:db.execute(facts.insert().values(operation_id=identifier,**value))
+            for value in additions:db.execute(facts.insert().values(operation_id=identifier,**value))
             changed=db.execute(text("UPDATE timelapses SET status='encoding' WHERE id=:id AND ownership_operation_id=:nonce AND filename=:filename "
                 "AND status='capturing' AND retirement_operation_id IS NULL"),{'id':self.tid,'nonce':self.nonce,'filename':current['filename']})
             if changed.rowcount!=1:_refuse()
@@ -221,6 +224,7 @@ class EncodeJournal(FrameJournal):
 
     def _advance(self,identifier,expected,target,*,snapshot,added=(),ctime=None):
         original,original_facts=snapshot
+        added=self.stored_additions(added,original_facts)
         ordered=lambda values:sorted(values,key=lambda value:(value['role'],value['relative_path']))
         try:
             with self.sessions() as db:
@@ -275,10 +279,11 @@ class EncodeJournal(FrameJournal):
             group=OwnedSenderGroup(worker_command(),defer_start=True,channels={'input':a,'result':d},media=cap)
             for fd in (a,d):channels.remove(fd);os.close(fd)
             row,saved=self._advance(identifier,'private_created','worker_admitted',snapshot=(row,saved))
+            device=next(r['device'] for r in saved if r['role']=='root')
             sources=sorted((value for value in saved if value['role']=='source'),key=lambda value:int(value['relative_path'].split('/frame_')[1][:-4]))
             manifest={'operation_id':identifier,**recipe_from_row(row).columns(),'frames':[
                 {'number':int(value['relative_path'].split('/frame_')[1][:-4]),'name':value['relative_path'].split('/')[-1],
-                    'facts':{key:value[key] for key in FILE_KEYS}} for value in sources]}
+                    'facts':self.live({key:value[key] for key in FILE_KEYS},device)} for value in sources]}
             manifest={key:manifest[key] for key in ('operation_id','recipe_version','encode_fps','frames')}
             actual=complete_media_transport(group,manifest,input_writer=b,result_reader=c,namespace_fd=namespace,output_fd=output,
                 private_parent_fd=private,private_parent_facts=private_fact,deadline=self.deadline)
@@ -299,26 +304,27 @@ class EncodeJournal(FrameJournal):
 
     def resume(self,identifier):
         row,saved=self.load(identifier)
+        device=next(r['device'] for r in saved if r['role']=='root')
         if row['phase']=='complete':
             with self.sessions() as db:self._authority(db,op=row,completed=True)
             namespace=self._namespace(row)
             try:
                 self.inventory(namespace)
                 for value in saved:
-                    if value['role']=='source':self._verify(namespace,value['relative_path'].split('/')[-1],value)
+                    if value['role']=='source':self._verify(namespace,value['relative_path'].split('/')[-1],self.live(value,device))
             finally:os.close(namespace)
-            expected=next(value for value in saved if value['role']=='output')
+            expected=self.live(next(value for value in saved if value['role']=='output'),device)
             self._verify(self.root_fd,row['destination_path'],expected,published_ctime=row['published_ctime_ns'])
             return True
         if row['state']!='active':return False
         if row['phase'] in ('admitted','private_created','worker_admitted'):
             self._block(row,'phase_uncertain');return False
-        expected=next(value for value in saved if value['role']=='output')
+        expected=self.live(next(value for value in saved if value['role']=='output'),device)
         private=self._private(row,saved);namespace=self._namespace(row)
         try:
             self.inventory(namespace)
             for value in saved:
-                if value['role']=='source':self._verify(namespace,value['relative_path'].split('/')[-1],value)
+                if value['role']=='source':self._verify(namespace,value['relative_path'].split('/')[-1],self.live(value,device))
             if row['phase']=='output_ready':
                 self._verify(private,'output.mp4',expected)
                 row,saved=self._advance(identifier,'output_ready','publish_pending',snapshot=(row,saved))

@@ -3,7 +3,7 @@
 This never grants filesystem access, adopts bytes, or opens a historical path.
 """
 from sqlalchemy import select,func,case,cast,LargeBinary,String,text
-from core.timelapse_manifest import MAX_OBJECTS
+from core.timelapse_manifest import root_relative_facts,MAX_OBJECTS
 from core.timelapse_publication_schema import publications,facts,lifetimes,versions,namespaces,retained,bindings as frame_bindings
 from core.timelapse_retirement_schema import intent,objects
 from core.timelapse_retirement_membership_schema import bindings,members
@@ -110,7 +110,10 @@ def retired_fact_exemptions(db,collisions,foreign_publications,*,scope,budget):
             budget.check();owned,_outgoing=_physical_partition(view,lifetime,ops);budget.check()
             allowance[0]-=view.used_rows;allowance[1]-=view.used_bytes
             old_life=view.rows.get(lifetimes.name,{}).get((lifetime,))
-            if old_life is None or any(old_life['root_'+key]!=getattr(scope.identity,key) for key in STABLE):_refuse('shared_workspace')
+            if old_life is None:_refuse('shared_workspace')
+            root={k:old_life['root_'+k] for k in STABLE}
+            live=root_relative_facts(root,root['device'],scope.identity.device)
+            if any(live[k]!=getattr(scope.identity,k) for k in STABLE):_refuse('shared_workspace')
             old_facts=list(view.rows.get(facts.name,{}).values());operations={row['operation_id']:row for row in owned}
             old_objects=_history_rows(db,objects,objects.c.operation_id==operation_id,allowance,budget)
             old_members=_history_rows(db,members,members.c.operation_id==operation_id,allowance,budget)

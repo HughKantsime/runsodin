@@ -1,7 +1,7 @@
 """DB-closed opening of exact admitted current or durable journal MP4 facts."""
 from contextlib import contextmanager,ExitStack
 import os,time
-from core.timelapse_manifest import _parts,_parent
+from core.timelapse_manifest import root_relative_facts, _parts,_parent
 from core.timelapse_publication_validation import STABLE,FILE
 from core.timelapse_media_worker import file_facts
 from modules.archives.timelapse_frame_publication import _directory,_file,_same
@@ -19,9 +19,12 @@ def open_proven_media(*,root_fd,root_identity,guard,lifetime,path,expected,paren
     if time.monotonic()>=deadline:raise ValueError('Edit verification deadline')
     guard.assert_root_identity(root_identity)
     root={key:lifetime['root_'+key] for key in STABLE}
-    _same(_directory(os.fstat(root_fd)),root,STABLE)
+    def live(row):
+        return root_relative_facts(row, root['device'], root_identity.device)
+    _same(_directory(os.fstat(root_fd)),live(root),STABLE)
+    expected=live(expected)
     parts=_parts(path)
-    known={row['relative_path']:row for row in parent_facts}
+    known={row['relative_path']:live(row) for row in parent_facts}
     required={'/'.join(parts[:i]) for i in range(1,len(parts))}
     if set(known)!=required or len(known)!=len(parent_facts):raise ValueError('Edit parent receipt differs')
     descriptor=None

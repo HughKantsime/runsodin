@@ -30,9 +30,10 @@ class DrainFilesystem:
     hash_file = StageFilesystem.hash_file
     check_directory = StageFilesystem.check_directory
 
-    def __init__(self,root_fd,quarantine_fd,root_identity,quarantine_identity,plan,parents,moves,unlinks,guard):
+    def __init__(self,root_fd,quarantine_fd,root_identity,quarantine_identity,plan,parents,moves,unlinks,guard,*,stored_device=None):
         self.root_fd=root_fd; self.quarantine_fd=quarantine_fd
         self.root=root_identity; self.quarantine=quarantine_identity; self.guard=guard
+        self.stored_device=root_identity.device if stored_device is None else stored_device
         self.plan=plan; self.parents=parents; self.moves=moves; self.unlinks=unlinks
         self.deadline=time.monotonic()+60; self.remaining=MAX_BYTES
         by_path={row['relative_path']:row for row in plan}

@@ -6,7 +6,7 @@ from sqlalchemy import select,text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from core.timelapse_media_lock import acquire_media_guard
-from core.timelapse_manifest import _root,_parent,_parts,_facts,_owned as owned_object,_names,MediaManifest,ObjectIdentity,MAX_OBJECTS,MAX_DEPTH
+from core.timelapse_manifest import root_relative_facts,_root,_parent,_parts,_facts,_owned as owned_object,_names,MediaManifest,ObjectIdentity,MAX_OBJECTS,MAX_DEPTH
 from core.timelapse_publication_schema import lifetimes,versions,namespaces,bindings as frame_bindings,publications,facts as publication_facts,retained
 from core.timelapse_retirement_membership_schema import bindings,members
 from core.timelapse_retirement_membership_validation import validate_retained
@@ -105,7 +105,11 @@ def _capture(root,identity,inv,links,expected,deadline):
  results={};parent_facts={}
  with _root(root) as (fd,again):
   if tuple(getattr(again,k) for k in STABLE)!=tuple(getattr(identity,k) for k in STABLE):_refuse('object_changed')
-  if inv['life'] and any(inv['life']['root_'+k]!=getattr(identity,k) for k in STABLE):_refuse('object_changed')
+  def check_root(life):
+   saved={k:life['root_'+k] for k in STABLE}
+   live=root_relative_facts(saved,saved['device'],identity.device)
+   if any(live[k]!=getattr(identity,k) for k in STABLE):_refuse('object_changed')
+  if inv['life']:check_root(inv['life'])
   if inv['zero']:
    recorded={s['relative_path']:s for s in inv['all_spaces']}
    for name in _names(fd,MAX_OBJECTS):
@@ -114,7 +118,9 @@ def _capture(root,identity,inv,links,expected,deadline):
      if s is None or s['inode'] is None or s['phase']!='bound':_refuse('phase_uncertain')
      life=next((l for l in inv['all_lifetimes'] if l['lifetime_nonce']==s['lifetime_nonce']),None)
      binding=next((b for b in inv['all_bindings'] if b['namespace_id']==s['namespace_id']),None)
-     if life is None or binding is None or binding['lifetime_nonce']!=s['lifetime_nonce'] or any(life['root_'+k]!=getattr(identity,k) for k in STABLE):_refuse('object_changed')
+     if life is None or binding is None or binding['lifetime_nonce']!=s['lifetime_nonce']:_refuse('object_changed')
+     check_root(life)
+     s=root_relative_facts(s,life['root_device'],identity.device)
      st=_facts(name,os.stat(name,dir_fd=fd,follow_symlinks=False))
      if st.kind!='directory' or any(getattr(st,k)!=s[k] for k in STABLE):_refuse('object_changed')
   try:os.stat(str(inv['snapshot'][0]),dir_fd=fd,follow_symlinks=False)
@@ -150,6 +156,7 @@ def _capture(root,identity,inv,links,expected,deadline):
     if before.kind!=e['kind']:_refuse('object_changed')
     saved=e.get('space') or e.get('fact')
     fields=STABLE if before.kind=='directory' else FILE
+    if saved is not None:saved=root_relative_facts(saved,inv['life']['root_device'],identity.device)
     if saved is None or any(getattr(before,k)!=saved[k] for k in fields):_refuse('object_changed')
     if before.kind=='file':
      stamp=e['fact']['ctime_ns'] if links[path]['role']=='retained_video' else e['op']['published_ctime_ns']
@@ -196,7 +203,9 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
      if b is None:_refuse('phase_uncertain') # explicit legacy dispatch; never reinterpret old plans
      validate_retained(db.connection())
      rows=_bounded(db,objects,objects.c.operation_id==expected_nonce)
-     validate_evidence(db,expected_nonce,rows,identity)
+     saved_device=db.execute(select(intent.c.root_device).where(intent.c.operation_id==expected_nonce)).scalar_one_or_none()
+     if saved_device is None:_refuse('phase_uncertain')
+     validate_evidence(db,expected_nonce,rows,identity,stored_device=saved_device)
      return PreparedRetirement(expected_nonce,'pending',False)
     inv=_inventory(db,media,owner,graph_scope=graph_scope)
     if _evidence is not None:_preparation_sharing(db,inv,tid,graph_scope=graph_scope,budget=_budget)
@@ -223,15 +232,18 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
      db.execute(lifetimes.insert(),dict(lifetime_nonce=expected_nonce,original_timelapse_id=tid,original_printer_id=media.printer_id,**{'root_'+k:getattr(identity,k) for k in STABLE}))
      db.execute(versions.insert(),dict(version_nonce=expected_nonce,lifetime_nonce=expected_nonce))
     media.status='deleting';media.retirement_operation_id=expected_nonce;db.flush()
-    db.execute(intent.insert(),dict(operation_id=expected_nonce,timelapse_id=tid,printer_id=media.printer_id,owner_state=owner['owner_state'],owner_org_id=owner['owner_org_id'],filename=media.filename,root_device=identity.device,root_inode=identity.inode,state='pending',revision=1))
+    stored_device=inv['life']['root_device'] if inv['life'] else identity.device
+    def stored(row):return root_relative_facts(row,stored_device,identity.device,to_storage=True)
+    db.execute(intent.insert(),dict(operation_id=expected_nonce,timelapse_id=tid,printer_id=media.printer_id,owner_state=owner['owner_state'],owner_org_id=owner['owner_org_id'],filename=media.filename,root_device=stored_device,root_inode=identity.inode,state='pending',revision=1))
     db.execute(bindings.insert(),dict(operation_id=expected_nonce,version_nonce=expected_nonce,lifetime_nonce=inv['lifetime'],phase='building',object_count=len(manifest.objects),created_at=datetime.now(timezone.utc)))
     payload=[];membership=[]
     for index,value in enumerate(manifest.objects):
      absent=value.kind=='absent';path=value.relative_path
-     payload.append(dict(operation_id=expected_nonce,object_index=index,relative_path=path,kind=expected[path]['kind'] if absent else value.kind,**{k:getattr(value,k) for k in object_facts},state='originally_absent' if absent else 'planned',quarantine_name=None if absent else _quarantine(expected_nonce,index)))
+     captured={k:getattr(value,k) for k in object_facts}
+     payload.append(dict(operation_id=expected_nonce,object_index=index,relative_path=path,kind=expected[path]['kind'] if absent else value.kind,**(captured if absent else stored(captured)),state='originally_absent' if absent else 'planned',quarantine_name=None if absent else _quarantine(expected_nonce,index)))
      membership.append(dict(operation_id=expected_nonce,object_index=index,**links[path]))
     if payload:db.execute(objects.insert(),payload)
-    db.execute(parents.insert(),directory_rows)
+    db.execute(parents.insert(),[stored(row) for row in directory_rows])
     if movement:db.execute(moves.insert(),movement)
     if membership:db.execute(members.insert(),membership)
     db.execute(bindings.update().where(bindings.c.operation_id==expected_nonce,bindings.c.phase=='building').values(phase='sealed',sealed_at=datetime.now(timezone.utc)))

@@ -90,12 +90,13 @@ def _quarantine(operation,index):
     return name
 
 
-def _persisted(db,media,owner,root_identity):
+def _persisted(db,media,owner,root_identity,*,expected_device=None):
     operation=media.retirement_operation_id
     saved=db.execute(intent.select().where(intent.c.operation_id==operation)).mappings().first()
     if saved is None or saved['state'] not in ('pending','in_flight','blocked') or (
-        saved['timelapse_id'],saved['printer_id'],saved['filename'],saved['owner_state'],saved['owner_org_id'],saved['root_device'],saved['root_inode']
-    )!=(media.id,media.printer_id,media.filename,owner['owner_state'],owner['owner_org_id'],root_identity.device,root_identity.inode):_refuse()
+        saved['timelapse_id'],saved['printer_id'],saved['filename'],saved['owner_state'],saved['owner_org_id'],saved['root_inode']
+    )!=(media.id,media.printer_id,media.filename,owner['owner_state'],owner['owner_org_id'],root_identity.inode):_refuse()
+    if expected_device is not None and saved['root_device']!=expected_device:_refuse()
     plan=db.execute(objects.select().where(objects.c.operation_id==operation).order_by(objects.c.object_index)).mappings().all()
     if not 1<=len(plan)<=MAX_OBJECTS:_refuse('phase_uncertain')
     seen=set()
@@ -110,7 +111,7 @@ def _persisted(db,media,owner,root_identity):
         if relative==video and row['kind']!='file':_refuse('phase_uncertain')
         if relative==frames and row['kind']!='directory':_refuse('phase_uncertain')
     if video not in seen or frames not in seen:_refuse('phase_uncertain')
-    validate_evidence(db,operation,plan,root_identity)
+    validate_evidence(db,operation,plan,root_identity,stored_device=saved['root_device'])
     return PreparedRetirement(operation,saved['state'],False)
 
 

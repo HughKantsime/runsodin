@@ -1,8 +1,9 @@
 """Original preparation evidence only, not physical retirement authority."""
+from dataclasses import replace
 import stat
 import time
 from core.timelapse_digest import capture_file_digest,MAX_BYTES
-from core.timelapse_manifest import _parts,MAX_OBJECTS,MAX_DEPTH
+from core.timelapse_manifest import root_relative_facts,_parts,MAX_OBJECTS,MAX_DEPTH
 from core.timelapse_recovery_schema import parents,moves
 
 MAX_CAPTURE_SECONDS=60
@@ -64,11 +65,15 @@ def _directory(row,root):
     if (row['device'],row['uid'],row['gid'])!=(root.device,root.uid,root.gid):_refuse()
 
 
-def validate_evidence(db,operation,plan,root):
+def validate_evidence(db,operation,plan,root,*,stored_device=None):
     """Validate saved proof only. Never inspect, adopt or repair source files."""
     directory_rows=db.execute(parents.select().where(parents.c.operation_id==operation).limit(MAX_OBJECTS+MAX_DEPTH+2)).mappings().all()
     captured={row['relative_path']:row for row in directory_rows}
     if len(captured)!=len(directory_rows) or set(captured)!=_required(row['relative_path'] for row in plan):_refuse()
+    if stored_device is not None:
+        projected=root_relative_facts(captured[''],stored_device,root.device)
+        if captured['']['device']!=stored_device or any(projected[k]!=getattr(root,k) for k in STABLE):_refuse('ownership_changed')
+        root=replace(root,device=stored_device)
     for path,row in captured.items():
         if path:_parts(path)
         _directory(row,root)
