@@ -12,9 +12,10 @@ from fastapi import APIRouter, FastAPI, File, Form, UploadFile, params
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from starlette import formparsers
+from starlette.datastructures import Headers
 from starlette.routing import Mount, Router
 
-from core.multipart_bounds import BoundedMultiPartParser, BoundedUploadRoute, UPLOAD_LIMITS
+from core.multipart_bounds import BoundedMultiPartParser, BoundedUploadRoute, MultipartHeadersTooLarge, UPLOAD_LIMITS
 from core.print_upload_limits import MULTIPART_FRAMING_BYTES
 from tests.test_contracts.test_api_token_delegation_behavior import interactive_headers, token_client
 from tests.test_contracts.test_education_review_workflow import review_db
@@ -359,3 +360,23 @@ def test_anonymous_login_accepts_both_forms(production_client, review_db, multip
         assert response.status_code == 200
         assert response.json()["token_type"] == "bearer"
         assert response.cookies["session"] == response.json()["access_token"]
+
+
+@pytest.mark.parametrize("completed_parts", [0, 8], ids=["per-part", "per-request"])
+def test_header_overrun_is_refused_before_appending(completed_parts):
+    async def empty_stream():
+        yield b""
+
+    parser = BoundedMultiPartParser(Headers(), empty_stream())
+    header_size = 8 * 1024
+    for _ in range(completed_parts):
+        parser.on_part_begin()
+        parser.on_header_value(bytes(header_size), 0, header_size)
+        parser.on_header_end()
+    parser.on_part_begin()
+    current_size = 0 if completed_parts else header_size
+    parser.on_header_value(bytes(current_size), 0, current_size)
+    with pytest.raises(MultipartHeadersTooLarge):
+        parser.on_header_value(b"x", 0, 1)
+    assert len(parser._current_partial_header_value) == parser.part_header_bytes == current_size
+    assert parser.total_header_bytes == completed_parts * header_size + current_size

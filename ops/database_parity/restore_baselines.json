@@ -75,6 +75,11 @@
       "version": "2.9.0",
       "image_digest": "sha256:16e5d5ea9a0c1c7894e5b7a2be27522c9120f807942d37c0a1bcd7914837b6b8",
       "schema_era": 66
+    },
+    {
+      "version": "2.9.1",
+      "image_digest": "sha256:1db877c6ecbe783cfd5c0915bd2d9c3cc520bc08d183a0653a5960f40801fe6b",
+      "schema_era": 66
     }
   ]
 }
