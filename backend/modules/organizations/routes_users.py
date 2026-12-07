@@ -424,10 +424,8 @@ def delete_deferred_deliveries(db, *, user_id=None, org_id=None):
     from sqlalchemy import inspect as _inspect
     inspector = _inspect(db.connection())
     if inspector.has_table("alert_external_handoffs"):
-        if user_id is not None:
-            db.execute(text("DELETE FROM alert_external_handoffs WHERE user_id=:id"), {"id": user_id})
-        else:
-            db.execute(text("DELETE FROM alert_external_handoffs WHERE org_id=:id"), {"id": org_id})
+        if user_id is not None: db.execute(text("DELETE FROM alert_external_handoffs WHERE user_id=:id"), {"id": user_id})
+        else: db.execute(text("DELETE FROM alert_external_handoffs WHERE org_id=:id"), {"id": org_id})
     if not inspector.has_table(_DEFERRED_DELIVERIES_TABLE):
         return 0
     if user_id is not None:
