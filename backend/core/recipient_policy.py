@@ -14,6 +14,7 @@ def get_operator_admin_ids(db, group_id=None, *, members_only=False):
         predicate = 'group_id IS NULL' if group_id is None else 'group_id = :group_id'
     else:
         predicate = '1=1' if group_id is None else "(role = 'admin' OR group_id = :group_id)"
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- predicate is one of four literals chosen by members_only/group_id is None; group_id is bound
     return list(db.execute(text(
         "SELECT id FROM users WHERE is_active IS TRUE AND role IN ('operator', 'admin') AND "
         + predicate), {"group_id": group_id}).scalars())

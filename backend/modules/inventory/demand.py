@@ -82,6 +82,7 @@ def job_demand(db, actor, org, scoped):
     scope = 'AND (j.charged_to_org_id=:org OR j.charged_to_org_id IS NULL)' if scoped else ''
     # SchedulerPlanning._run_once orders candidates by priority, position, age and ID,
     # then education_order applies per-printer Education queue positions.
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- SELECTED_PRINT_FILE_JOIN_SQL constant, job_visibility's code-built predicate (allow-listed alias) and a literal org scope; statuses, org, priority and user are bound
     query = text(f"""SELECT j.id, j.item_name, m.name AS model_name, m.org_id AS model_org,
         j.quantity AS plates, j.scheduled_start, j.printer_id, j.queue_position, j.plate_index,
         s.id AS submission_id, COALESCE(s.print_file_id,j.print_file_id,m.print_file_id) AS print_file_id,

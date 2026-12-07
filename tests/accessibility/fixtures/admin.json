@@ -7,6 +7,16 @@
   },
   "GET /api/admin/quotas": [],
   "GET /api/backups": [],
+  "GET /api/budgets/current": {
+    "amount": null,
+    "can_edit": true,
+    "currency": null,
+    "mode": "warn",
+    "remaining": null,
+    "reserved": 0,
+    "spent": 0,
+    "unpriced_jobs": 0
+  },
   "GET /api/config": {
     "currency": null,
     "currency_basis": null
@@ -30,6 +40,18 @@
   },
   "GET /api/report-schedules": [],
   "GET /api/reports/chargebacks": [],
+  "GET /api/settings/energy-tariff": {
+    "g_co2e_per_kwh": null,
+    "has_carbon_history": false,
+    "weekday": [],
+    "weekend": [],
+    "weekly_average": {
+      "electricity_rate": 0.12,
+      "energy_cost_per_kwh": 0.12
+    },
+    "zone": "UTC",
+    "zone_source": "default"
+  },
   "GET /api/settings/remote-access": {
     "camera_transport": "snapshot-fallback",
     "check_url": null,

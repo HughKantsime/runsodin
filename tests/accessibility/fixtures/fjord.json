@@ -4,6 +4,13 @@
     "admin.json"
   ],
   "GET /api/alert-preferences": [],
+  "GET /api/alert-preferences/first-layer-support": [
+    {
+      "id": 1,
+      "name": "Printer 1",
+      "support": "yes"
+    }
+  ],
   "GET /api/alerts": [],
   "GET /api/alerts/digest-status": {
     "enabled": false
@@ -125,7 +132,12 @@
     "enabled": false
   },
   "GET /api/consumables": [],
+  "GET /api/custom-fields": [],
   "GET /api/filaments": [],
+  "GET /api/filaments/open-catalogue": {
+    "download_allowed": true,
+    "loaded": false
+  },
   "GET /api/inventory/conflicts": {
     "contradictions": [],
     "duplicates": [],

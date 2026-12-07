@@ -207,6 +207,7 @@ def transition_job(executor, job_id: int, to, actor: str, *,
         if not isinstance(executor, (Session, Connection)):
             raise TypeError("Re-opening a job requires a SQLAlchemy Session or Connection")
         # The read also starts the Connection's transaction before a Session joins it.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- predicate is the fixed id/status clause with generated placeholders plus the caller's where, which is code text at every call site today (a convention, not enforced); all values are bound
         job = executor.execute(text(f"SELECT charged_to_org_id, estimated_cost, created_at FROM jobs "
                                     f"WHERE {predicate}"), values).first()
         if job is None:

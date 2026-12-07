@@ -203,6 +203,7 @@ def open_components(db, actor, org, scoped):
     visible, params = model_visibility(actor) if any_controlled_data(db) else ("1=1", {})
     order_scope = "AND (o.org_id=:org OR o.org_id IS NULL)" if scoped else ""
     # All interpolated predicates are module-owned. Status values and organization are bound.
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- MATCHING_JOB constant, model_visibility's code-built predicate and a literal org scope; statuses, org and user are bound
     sql = text(f"""SELECT o.id AS order_id, o.order_number, s.order_item_id, s.ordered_quantity, s.mode,
         i.order_id AS current_order, s.product_id, i.quantity AS current_quantity,
         i.product_id AS current_product, p.id AS product_exists, p.org_id AS product_org,

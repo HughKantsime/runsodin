@@ -44,6 +44,7 @@ def record_online_heartbeat(connection, printer_id):
         observed = """json_extract(CASE WHEN json_valid(outage.value) THEN outage.value END,
                                    '$."' || :printer || '".last_online')"""
         marker = "marker.value"
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- stamp/observed/marker are literals chosen by dialect in this function; key, printer id and outage key are bound
     db.execute(text(f"""
         INSERT INTO system_config (key, value)
         SELECT :key, {stamp} FROM printers

@@ -205,6 +205,7 @@ def _derived_uuid(uid):
     if raw[0] != 0xE0:
         raw = raw[::-1]
     # Python 3.11 uuid5 accepts text only. Hash the binary name per RFC 4122.
+    # nosemgrep: python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1 -- RFC 4122 UUIDv5 mandates SHA-1; derives a tag identifier from the NFC UID, not a signature or secret (usedforsecurity=False)
     digest = hashlib.sha1(NAMESPACE.bytes + raw, usedforsecurity=False).digest()
     return str(UUID(bytes=digest[:16], version=5))
 

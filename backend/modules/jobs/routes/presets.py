@@ -321,6 +321,7 @@ def get_unlinked_print_jobs(printer_id: int = None, db: Session = Depends(get_db
 
     sql += " ORDER BY pj.started_at DESC LIMIT 20"
 
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- sql is assembled in this function from literals and the PRINT_JOB_PUBLIC_COLUMNS, PRINTER_NAME and PRINTER_VISIBLE constants; org and printer id are bound
     result = db.execute(text(sql), params).fetchall()
     from core.display_names import name_payloads
     return name_payloads(db, 'print_job', [dict(row._mapping) for row in result], current_user)

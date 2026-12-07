@@ -810,14 +810,19 @@ def test_compiled_alert_delete_failure_retry_and_persisted_badge(role_page_facto
     expect(page.get_by_text('ODIN Candidate Gate Alert',exact=True)).to_have_count(0)
     page.get_by_role('button',name='Warning',exact=True).click()
     expect(page.get_by_text('ODIN Candidate Gate Alert',exact=True)).to_be_visible()
+    # Other warning alerts can be listed (the scheduler raises one for an unplaceable gate job):
+    # act on this alert's own card.
+    delete = page.get_by_text('ODIN Candidate Gate Alert', exact=True).locator(
+        'xpath=ancestor::*[.//button[@aria-label="Delete alert"]][1]'
+    ).get_by_role('button', name='Delete alert', exact=True)
     endpoint = f'**/api/alerts/{alert_id}'
     page.route(endpoint, lambda route: route.fulfill(status=503, content_type='application/json', body='{"detail":"Synthetic refusal"}'))
-    page.get_by_role('button', name='Delete alert', exact=True).click()
+    delete.click()
     expect(page.get_by_text('Failed to delete alert', exact=True)).to_be_visible()
     expect(page.get_by_text('ODIN Candidate Gate Alert', exact=True)).to_be_visible()
     assert any(row['id']==alert_id for row in admin.get(BASE_URL+'/api/alerts', timeout=10).json())
     page.unroute(endpoint)
-    page.get_by_role('button', name='Delete alert', exact=True).click()
+    delete.click()
     expect(page.get_by_text('ODIN Candidate Gate Alert', exact=True)).to_have_count(0)
     assert not any(row['id']==alert_id for row in admin.get(BASE_URL+'/api/alerts', timeout=10).json())
     assert admin.get(BASE_URL+'/api/alerts/unread-count', timeout=10).json()['unread_count']==before-1

@@ -133,6 +133,7 @@ async def get_stats(db: Session = Depends(get_db), current_user: dict = Depends(
         if p is None and should_filter_org(current_user, org):
             physical_filter += ' AND (pj.deleted_printer_org_id=:org OR pj.deleted_printer_public IS TRUE)'
             params['org'] = org
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- physical_filter is built from literals in this loop; PRINT_DID_NOT_COMPLETE_SQL uses a fixed empty prefix; printer id and org are bound
         mqtt_terminal = db.execute(text(
             "SELECT status, started_at, ended_at, scheduled_job_id FROM print_jobs pj WHERE "
             + physical_filter + " AND (status = 'completed' OR " + PRINT_DID_NOT_COMPLETE_SQL.format(prefix="") + ")"
