@@ -3,7 +3,7 @@ from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, Me
 
 from core.schema.migrator import MigrationError
 
-MIGRATION_ID = "python:086-alert-external-handoffs"
+MIGRATION_ID = "python:087-alert-external-handoffs"
 TABLE = "alert_external_handoffs"
 
 
@@ -25,6 +25,7 @@ def table(metadata, name=TABLE):
         Column("detection_id", Integer), Column("attempts", Integer, nullable=False, server_default=text("0")),
         Column("admin_database_alert", Boolean, nullable=False, server_default=text("FALSE")),
         Column("operator_scoped", Boolean, nullable=False, server_default=text("FALSE")),
+        Column("boot_id", String(64), nullable=False),
         Column("lease_until", DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")),
         Column("created_at", DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")),
         Index("ix_" + name + "_created", "created_at", "id"))

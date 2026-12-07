@@ -27,9 +27,9 @@ def test_erase_deletes_own_rows_and_scrubs_copies_for_others(replay_erasure, rev
     _row(review_db, "hook", None, "webhook", "erase-me-synthetic submitted a job", None)
     _row(review_db, "other", 3, "push", "Printer 2 idle", "Nothing personal")
     review_db.execute(text(
-        "INSERT INTO alert_external_handoffs(id,user_id,channel,alert_type,severity,title,message,source) "
+        "INSERT INTO alert_external_handoffs(id,user_id,channel,alert_type,severity,title,message,source,boot_id) "
         "SELECT id,user_id,CASE WHEN channel='webhook' THEN 'system_webhook' ELSE channel END,"
-        "alert_type,severity,title,message,'daemon' FROM quiet_hours_deferred_deliveries"))
+        "alert_type,severity,title,message,'daemon','fixture' FROM quiet_hours_deferred_deliveries"))
     review_db.commit()
     assert replay_erasure.delete("/users/1/erase").status_code == 200
     with Session(review_db.get_bind()) as db:
@@ -45,3 +45,13 @@ def test_erase_deletes_own_rows_and_scrubs_copies_for_others(replay_erasure, rev
 def test_erase_without_the_table_is_unaffected(replay_erasure, review_db):  # noqa: F811
     review_db.execute(text(f"DROP TABLE {TABLE}")); review_db.commit()
     assert replay_erasure.delete("/users/1/erase").status_code == 200
+
+
+def test_scrub_sql_keeps_the_scoped_semgrep_annotations():
+    import inspect as source
+    from modules.organizations.gdpr_erasure import erase_user_data_sync
+
+    lines = source.getsource(erase_user_data_sync).splitlines()
+    for statement in ('SELECT title, message FROM {table}', 'UPDATE {table} SET title='):
+        line, = [line for line in lines if statement in line]
+        assert '# nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text' in line

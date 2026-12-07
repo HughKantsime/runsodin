@@ -203,11 +203,11 @@ def erase_user_data_sync(user_id, current_user, db):
         ids = _candidate_ids(table, "COALESCE(title,'') || ' ' || COALESCE(message,'')")
         for start in range(0, len(ids), CHUNK):
             for rid in ids[start:start + CHUNK]:
-                row = db.execute(text(f"SELECT title, message FROM {table} WHERE id=:id"), {"id": rid}).first()
+                row = db.execute(text(f"SELECT title, message FROM {table} WHERE id=:id"), {"id": rid}).first()  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- fixed table list and bound values
                 if row:
                     title, message = scrub_text(row.title, identifiers), scrub_text(row.message, identifiers)
                     if (title, message) != (row.title, row.message):
-                        db.execute(text(f"UPDATE {table} SET title=:t, message=:m WHERE id=:id"),
+                        db.execute(text(f"UPDATE {table} SET title=:t, message=:m WHERE id=:id"),  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- fixed table list and bound values
                                    {"t": title, "m": message, "id": rid})
             db.commit()
             log.info("GDPR erase: scrubbed %s %d/%d", table, min(start + CHUNK, len(ids)), len(ids))

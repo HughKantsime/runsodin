@@ -74,6 +74,9 @@ def _education_suppressed(db, plan, *, staging=False):
     try:
         if staging:
             engine = (db.get_bind() if isinstance(db, Session) else db).engine
+            if engine.dialect.name == "postgresql":
+                with db.begin_nested():
+                    return education_scope(db, org_id=plan.org_id, job_id=plan.job_id, printer_id=plan.printer_id)
             if (engine.dialect.name == "sqlite" and engine.url.database not in (None, "", ":memory:", "file::memory:")
                     and engine.url.query.get("mode") != "memory"):
                 # A corrupt setting poisons a SQLite writer even through a
@@ -149,25 +152,27 @@ def deliver_alert(db, plan):
     if plan.suppress_external:
         log.info("Push skip reason=quiet_hours_or_deduplicated category=%s alert_type=%s", category, atype)
         return
-    eligible, org_id = resolve_plan_scope(db, plan)
-    if org_id != plan.org_id:
-        log.info("Push skip reason=org_mismatch category=%s alert_type=%s", category, atype)
-        return
-    admin_database_alert = getattr(plan, "admin_database_alert", False)
-    if _education_suppressed(db, plan):
-        log.info("Push skip reason=education_scope category=%s alert_type=%s", category, atype)
-        return
-    # Use the in-app recipients selected by stage_alert, then recheck preferences.
-    # Education is checked explicitly because operational alerts can have no job.
-    users = {p.user_id for p in preferences_for(db, atype) if p.in_app}
-    recipients = eligible & users & set(plan.in_app_users)
-    if (set(plan.in_app_users) & eligible) - users or not plan.in_app_users:
-        log.info("Push skip reason=preference_off category=%s alert_type=%s", category, atype)
-    if set(plan.in_app_users) - eligible:
-        log.info("Push skip reason=org_mismatch_or_inactive category=%s alert_type=%s", category, atype)
-    devices = _get_devices_for_users(db, sorted(recipients))
-    if not devices:
-        log.info("Push skip reason=no_devices category=%s alert_type=%s", category, atype)
+    from core.dispatch_connection import dispatch_transaction
+    with dispatch_transaction(db.get_bind().engine) as connection, Session(bind=connection) as reader:
+        eligible, org_id = resolve_plan_scope(reader, plan)
+        if org_id != plan.org_id:
+            log.info("Push skip reason=org_mismatch category=%s alert_type=%s", category, atype)
+            return
+        admin_database_alert = getattr(plan, "admin_database_alert", False)
+        if _education_suppressed(reader, plan):
+            log.info("Push skip reason=education_scope category=%s alert_type=%s", category, atype)
+            return
+        # Use the in-app recipients selected by stage_alert, then recheck preferences.
+        # Education is checked explicitly because operational alerts can have no job.
+        users = {p.user_id for p in preferences_for(reader, atype) if p.in_app}
+        recipients = eligible & users & set(plan.in_app_users)
+        if (set(plan.in_app_users) & eligible) - users or not plan.in_app_users:
+            log.info("Push skip reason=preference_off category=%s alert_type=%s", category, atype)
+        if set(plan.in_app_users) - eligible:
+            log.info("Push skip reason=org_mismatch_or_inactive category=%s alert_type=%s", category, atype)
+        devices = _get_devices_for_users(reader, sorted(recipients))
+        if not devices:
+            log.info("Push skip reason=no_devices category=%s alert_type=%s", category, atype)
     mapping = {"title": safe_copy(getattr(plan, "title", "ODIN notification")),
                "category": CATEGORIES.get(atype, ""),
                "body": safe_copy(getattr(plan, "message", "Open ODIN to view this alert"))[:180]}

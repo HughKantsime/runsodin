@@ -8,7 +8,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import partial
+from hashlib import sha256
 import logging
+import os
+import socket
 from uuid import uuid4
 
 from sqlalchemy import bindparam, text
@@ -28,18 +31,38 @@ from modules.notifications.send_claims import SendClaim, WebhookClaim
 
 logger = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
+# Compose gives each container its own hostname and the entrypoint gives each
+# start a fresh generation. Workers in that generation share a PID namespace.
+_instance = sha256(socket.gethostname().encode()).hexdigest()[:16]
+_generation = sha256(os.environ.get("ODIN_BOOT_ID", "").encode()).hexdigest()[:12]
+BOOT_ID = f"{_instance}:{_generation}:{os.getpid()}:{uuid4().hex[:20]}"
 # SMTP, APNs and webhook requests use 10s timeouts. Allow ten minutes for
 # individual handoffs, plus 30s per copy for sequential staging fan-out.
 # Leave at least 23 hours of the lifetime available for crash recovery.
 HANDOFF_LEASE = timedelta(minutes=10)
 
 
-def delete_for_owner(db, inspector, *, user_id=None, org_id=None):
-    if inspector.has_table("alert_external_handoffs"):
-        if user_id is not None:
-            db.execute(text("DELETE FROM alert_external_handoffs WHERE user_id=:id"), {"id": user_id})
-        else:
-            db.execute(text("DELETE FROM alert_external_handoffs WHERE org_id=:id"), {"id": org_id})
+def release_stopped_leases(conn, now):
+    """Release leases only when this startup can establish that their owner stopped."""
+    instance, generation, pid, _ = BOOT_ID.split(":")
+    owners = conn.execute(text("SELECT DISTINCT boot_id FROM alert_external_handoffs "
+                               "WHERE boot_id LIKE :instance AND boot_id<>:boot AND lease_until>:now"),
+                          {"instance": instance + ":%", "boot": BOOT_ID, "now": now}).scalars().all()
+    for owner in owners:
+        parts = owner.split(":")
+        if len(parts) != 4 or not parts[2].isascii() or not parts[2].isdigit():
+            continue
+        if parts[1] == generation and parts[2] != pid:
+            try:
+                os.kill(int(parts[2]), 0)  # Existence probe, no signal delivered.
+            except ProcessLookupError:
+                pass
+            except (OSError, OverflowError):
+                continue
+            else:
+                continue  # A live sibling may be inside its transport call.
+        conn.execute(text("UPDATE alert_external_handoffs SET lease_until=:now "
+                          "WHERE boot_id=:owner AND lease_until>:now"), {"owner": owner, "now": now})
 
 
 def fingerprint(url):
@@ -121,7 +144,7 @@ def stage(db, plan, source):
         pending.rows[channel, user if user is not None else destination] = rid
         title, message = copy or (plan.title, plan.message)
         claim_key = claim.config_key if isinstance(claim, WebhookClaim) else getattr(claim, "alert_key", None)
-        rows.append(dict(id=rid, user_id=user, org_id=plan.org_id, printer_id=plan.printer_id,
+        rows.append(dict(id=rid, boot_id=BOOT_ID, user_id=user, org_id=plan.org_id, printer_id=plan.printer_id,
                          job_id=plan.job_id, spool_id=plan.spool_id, channel=channel, destination=destination,
                          fingerprint=stamp, alert_type=plan.alert_type.value, severity=plan.severity.value,
                          title=title, message=message, source=source, detection_id=plan.detection_id,
@@ -150,10 +173,10 @@ def stage(db, plan, source):
         db.execute(text(
             "INSERT INTO alert_external_handoffs (id,user_id,org_id,printer_id,job_id,spool_id,channel,destination,"
             "fingerprint,alert_type,severity,title,message,source,detection_id,claim_key,claimed_at,lease_until,"
-            "admin_database_alert,operator_scoped) VALUES "
+            "boot_id,admin_database_alert,operator_scoped) VALUES "
             "(:id,:user_id,:org_id,:printer_id,:job_id,:spool_id,:channel,:destination,:fingerprint,:alert_type,"
             ":severity,:title,:message,:source,:detection_id,:claim_key,:claimed_at,:lease_until,"
-            ":admin_database_alert,:operator_scoped)"), rows)
+            ":boot_id,:admin_database_alert,:operator_scoped)"), rows)
     return pending
 
 
@@ -211,14 +234,11 @@ def _handoff(engine, row, plan, claim):
         if row.channel == "push":
             return channels.send_push_notification(*args, **scope, immediate_claim=bool(claim))
         return channels.send_email(*args, **scope)
-    with engine.begin() as connection, Session(bind=connection) as db:
+    with Session(engine) as db:
         args = (db, row.user_id, row.title, row.message, row.severity)
         if row.channel == "email":
             return alert_dispatcher._deliver_email(*args, **on_failure) is not False
-        delivered = alert_dispatcher._deliver_browser_push(*args)
-        if db.deleted:
-            db.commit()
-        return delivered
+        return alert_dispatcher._deliver_browser_push(*args)
 
 
 def _send(engine, row, plan):
@@ -237,14 +257,16 @@ def _send(engine, row, plan):
 
 
 def replay(engine, rid, now):
-    """Return None for a quiet copy, False for discarded work, True for a handoff."""
+    """Return True for a send, None for a device-only quiet window, otherwise False."""
+    from modules.notifications import deferred_deliveries, quiet_hours
+
     remove = text("DELETE FROM alert_external_handoffs WHERE id=:id AND attempts=:attempts AND lease_until<=:now")
     with engine.begin() as conn:
         row = conn.execute(text("SELECT * FROM alert_external_handoffs WHERE id=:id AND lease_until<=:now"),
                            {"id": rid, "now": now}).first()
         if row is None:
             return False
-        params = {"id": rid, "attempts": row.attempts, "now": now, "lease_until": now + HANDOFF_LEASE}
+        params = {"id": rid, "attempts": row.attempts, "now": now, "lease_until": now + HANDOFF_LEASE, "boot": BOOT_ID}
         if row.attempts >= MAX_ATTEMPTS:
             if conn.execute(remove, params).rowcount:
                 logger.warning("External alert handoff %s exhausted %d replay attempts", rid, MAX_ATTEMPTS)
@@ -255,9 +277,22 @@ def replay(engine, rid, now):
         if current is False:
             conn.execute(remove, params)
             return False
+        if (not row.admin_database_alert
+                and quiet_hours.should_suppress_notification(org_id=row.org_id, db=conn, raise_on_error=True)
+                and not quiet_hours.critical_bypasses_quiet_hours(row.severity, row.org_id, conn)):
+            if row.channel in ("email", "push") and conn.execute(remove, params).rowcount:
+                # Consume and enqueue in the same transaction, under the original claim.
+                recorded = deferred_deliveries.record_suppressed(
+                    conn, org_id=row.org_id, scope=quiet_hours.governing_scope(row.org_id, conn),
+                    recipients={row.user_id: {row.channel}}, alert_type=row.alert_type, severity=row.severity,
+                    title=row.title, message=row.message, printer_id=row.printer_id, job_id=row.job_id,
+                    spool_id=row.spool_id, webhook=False)
+                if recorded != 1:
+                    raise RuntimeError("Could not defer external alert handoff")
+            return False
         if current is None:
             return None
-        if not conn.execute(text("UPDATE alert_external_handoffs SET attempts=attempts+1, lease_until=:lease_until "
+        if not conn.execute(text("UPDATE alert_external_handoffs SET attempts=attempts+1, lease_until=:lease_until, boot_id=:boot "
                                  "WHERE id=:id AND attempts=:attempts AND lease_until<=:now"), params).rowcount:
             return False
     _send(engine, row, plan)

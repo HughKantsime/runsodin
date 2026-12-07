@@ -43,10 +43,9 @@ def send_push_notification(user_id: int, alert_type: str, title: str, message: s
     One accepting device keeps the immediate claim even if another device fails.
     """
 
-    with get_db() as conn:
-        cur = conn.cursor()
-
-        try:
+    try:
+        with get_db() as conn:
+            cur = conn.cursor()
             # Get user's push subscriptions
             cur.execute("SELECT endpoint, p256dh_key, auth_key FROM push_subscriptions WHERE user_id = ?", (user_id,))
             subscriptions = cur.fetchall()
@@ -65,85 +64,87 @@ def send_push_notification(user_id: int, alert_type: str, title: str, message: s
                 log.warning("VAPID keys not configured, skipping push")
                 return False
 
-            # Build notification payload
-            payload = json.dumps({
-                "title": title,
-                "body": message,
-                "alert_type": alert_type,
-                "alert_id": alert_id,
-                "printer_id": printer_id,
-                "job_id": job_id,
-                "url": "/alerts"
-            })
+        # Build notification payload
+        payload = json.dumps({
+            "title": title,
+            "body": message,
+            "alert_type": alert_type,
+            "alert_id": alert_id,
+            "printer_id": printer_id,
+            "job_id": job_id,
+            "url": "/alerts"
+        })
 
-            # Send to each subscription
-            try:
-                from pywebpush import webpush
+        # Send to each subscription
+        try:
+            from pywebpush import webpush
 
-                # v1.8.9 (codex pass 18): ITAR mode hard-disables
-                # browser push entirely. The earlier
-                # enforce_request_destination check was a TOCTOU: the
-                # third-party `pywebpush` library does its own DNS
-                # lookup and connect, respects env proxies, and does
-                # not expose a pinning interface. Even a subscription
-                # endpoint that resolves private during validation
-                # can leak through an env proxy or DNS rebinding when
-                # pywebpush makes the real connection. The only safe
-                # answer under a fail-closed air-gap contract is to
-                # refuse the send outright. Operators who need push
-                # in an ITAR deployment must stand up an internal
-                # push gateway and use user-configured webhooks (which
-                # safe_post validates + DNS-pins).
-                from core.itar import is_itar_mode
-                if is_itar_mode():
-                    log.info(
-                        "Web Push skipped entirely under ITAR for user %s "
-                        "(%d subscription(s))",
-                        user_id, len(subscriptions),
+            # v1.8.9 (codex pass 18): ITAR mode hard-disables
+            # browser push entirely. The earlier
+            # enforce_request_destination check was a TOCTOU: the
+            # third-party `pywebpush` library does its own DNS
+            # lookup and connect, respects env proxies, and does
+            # not expose a pinning interface. Even a subscription
+            # endpoint that resolves private during validation
+            # can leak through an env proxy or DNS rebinding when
+            # pywebpush makes the real connection. The only safe
+            # answer under a fail-closed air-gap contract is to
+            # refuse the send outright. Operators who need push
+            # in an ITAR deployment must stand up an internal
+            # push gateway and use user-configured webhooks (which
+            # safe_post validates + DNS-pins).
+            from core.itar import is_itar_mode
+            if is_itar_mode():
+                log.info(
+                    "Web Push skipped entirely under ITAR for user %s "
+                    "(%d subscription(s))",
+                    user_id, len(subscriptions),
+                )
+                return False
+
+            delivered = True
+            accepted = False
+            expired = []
+            for endpoint, p256dh, auth in subscriptions:
+                try:
+                    webpush(
+                        subscription_info={
+                            "endpoint": endpoint,
+                            "keys": {"p256dh": p256dh, "auth": auth}
+                        },
+                        data=payload,
+                        vapid_private_key=vapid_keys["private_key"],
+                        vapid_claims={"sub": "mailto:admin@runsodin.com"},
+                        timeout=10,
                     )
-                    return False
-
-                delivered = True
-                accepted = False
-                expired = []
-                for endpoint, p256dh, auth in subscriptions:
-                    try:
-                        webpush(
-                            subscription_info={
-                                "endpoint": endpoint,
-                                "keys": {"p256dh": p256dh, "auth": auth}
-                            },
-                            data=payload,
-                            vapid_private_key=vapid_keys["private_key"],
-                            vapid_claims={"sub": "mailto:admin@runsodin.com"}
-                        )
-                        accepted = True
-                        log.info(f"Push sent to user {user_id}")
-                    except Exception as e:
-                        delivered = False
-                        if push_subscription_expired(e):
-                            expired.append(endpoint)
-                        else:
-                            log.error(f"Push failed: {e}")
-                for endpoint in expired:
-                    try:
-                        cur.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (endpoint,))
-                        conn.commit()
-                        log.info("Removed expired push subscription")
-                    except Exception as exc:
-                        log.warning("Expired push subscription cleanup failed for user %s (%s)", user_id, type(exc).__name__)
+                    accepted = True
+                    log.info(f"Push sent to user {user_id}")
+                except Exception as e:
+                    delivered = False
+                    if push_subscription_expired(e):
+                        expired.append(endpoint)
+                    else:
+                        log.error(f"Push failed: {e}")
+            if expired:
+                with get_db() as conn:
+                    cur = conn.cursor()
+                    for endpoint in expired:
                         try:
-                            conn.rollback()
-                        except Exception as rollback_error:
-                            log.warning("Push cleanup rollback failed for user %s (%s)", user_id, type(rollback_error).__name__)
-                            break
-                return accepted if immediate_claim else delivered
-            except ImportError:
-                log.debug("pywebpush not installed, skipping push notifications")
-
-        except Exception as e:
-            log.error(f"Failed to send push notification: {e}")
-
+                            cur.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (endpoint,))
+                            conn.commit()
+                            log.info("Removed expired push subscription")
+                        except Exception as exc:
+                            log.warning("Expired push subscription cleanup failed for user %s (%s)", user_id, type(exc).__name__)
+                            try:
+                                conn.rollback()
+                            except Exception as rollback_error:
+                                log.warning("Push cleanup rollback failed for user %s (%s)", user_id, type(rollback_error).__name__)
+                                break
+            return accepted if immediate_claim else delivered
+        except ImportError:
+            log.debug("pywebpush not installed, skipping push notifications")
+    except Exception as e:
+        log.error(f"Failed to send push notification: {e}")
 
     return False
 

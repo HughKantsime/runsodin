@@ -161,7 +161,12 @@ def test_replay_uses_current_recipient_and_window(restart_db, monkeypatch, caplo
     db.commit()
     assert alert_outbox.sweep(engine) == 0
     send.assert_not_called()
-    if state in ("quiet", "young"):
+    if state == "quiet":
+        assert db.execute(text("SELECT user_id,channel,title,state FROM quiet_hours_deferred_deliveries")).one() == (
+            4, "email", "Private fixture", "pending")
+        assert alert_outbox.sweep(engine) == 0
+        send.assert_not_called()
+    if state == "young":
         assert db.scalar(text("SELECT attempts FROM alert_external_handoffs")) == 0
         assert db.scalar(text("SELECT count(*) FROM quiet_hours_deferred_deliveries")) == 0
         age_copies(db)
@@ -351,8 +356,10 @@ def test_quiet_backlog_does_not_hide_other_scopes(restart_db, monkeypatch):
     monkeypatch.setattr(quiet_hours, "should_suppress_notification", quiet)
     assert alert_outbox.sweep(engine, limit=1) == 1
     assert send.call_count == 1 and send.call_args.kwargs["printer_id"] is None
-    assert db.execute(text("SELECT printer_id,attempts FROM alert_external_handoffs")).all() == [(9, 0)] * 5
-    assert [call.kwargs["org_id"] for call in quiet.call_args_list].count(1) == 1
+    assert db.execute(text("SELECT printer_id,attempts FROM alert_external_handoffs")).all() == [(9, 0)] * 4
+    assert db.execute(text("SELECT org_id,channel,state FROM quiet_hours_deferred_deliveries")).one() == (
+        1, "email", "pending")
+    assert [call.kwargs["org_id"] for call in quiet.call_args_list].count(1) == 2
 
 
 @both_databases
@@ -562,7 +569,7 @@ def test_direct_dispatch_replays_under_existing_claim(restart_db, monkeypatch):
 
 @both_databases
 @pytest.mark.parametrize("source", ["daemon", "direct"])
-def test_personal_channel_cleanup_is_batched(restart_db, monkeypatch, source):
+def test_push_cleanup_is_per_recipient_and_email_cleanup_is_batched(restart_db, monkeypatch, source):
     from sqlalchemy import event
     db = restart_db
     engine = db.get_bind()
@@ -590,7 +597,7 @@ def test_personal_channel_cleanup_is_batched(restart_db, monkeypatch, source):
     finally:
         event.remove(engine, "before_cursor_execute", capture)
     assert send.call_count == 6
-    assert 1 <= len(statements) <= 2
+    assert len(statements) == 4  # Three returned pushes and one batch of three emails.
     assert db.scalar(text("SELECT count(*) FROM alert_external_handoffs")) == 0
 
 
@@ -680,8 +687,8 @@ def test_sweep_bounds_individually_quiet_candidates(restart_db, monkeypatch):
     db = restart_db
     stamp = datetime.now(timezone.utc) - timedelta(hours=1)
     db.execute(text("INSERT INTO alert_external_handoffs "
-                    "(id, user_id, channel, alert_type, severity, title, source, lease_until, created_at) "
-                    "VALUES (:id,1,:channel,'bed_cooled','info','Window','direct',:stamp,:stamp)"),
+                    "(id, user_id, channel, alert_type, severity, title, source, boot_id, lease_until, created_at) "
+                    "VALUES (:id,1,:channel,'bed_cooled','info','Window','direct','fixture',:stamp,:stamp)"),
                [{"id": str(i), "channel": "native", "stamp": stamp} for i in range(105)] +
                [{"id": "later", "channel": "email", "stamp": stamp + timedelta(minutes=1)}])
     db.commit()
@@ -719,4 +726,256 @@ def test_direct_handoff_alone_requires_commit(restart_db, monkeypatch):
     assert db.execute(text("SELECT user_id,channel FROM alert_external_handoffs")).all() == [(1, "email")]
     age_copies(db)
     assert alert_outbox.sweep(engine) == 1
+    send.assert_called_once()
+
+
+@both_databases
+@pytest.mark.parametrize("prior_generation", ["previous", "current"])
+def test_startup_recovers_prior_boot_without_stealing_live_lease(restart_db, monkeypatch, prior_generation):
+    from modules.notifications import external_handoffs
+    from tests.test_contracts.test_first_layer_done_alert import run_startup_replay
+    db = restart_db
+    engine = db.get_bind()
+    prefs(db, 1, "bed_cooled", in_app=False, email=True)
+    monkeypatch.setattr(quiet_hours, "should_suppress_notification", lambda **_: False)
+    send = Mock(return_value=True)
+    monkeypatch.setattr(channels, "send_email", send)
+    current = "fixture:current:42:current"
+    for title, boot in [("previous", f"fixture:{prior_generation}:42:old"), ("current", current)]:
+        monkeypatch.setattr(external_handoffs, "BOOT_ID", boot)
+        with stopped_after_commit(engine, monkeypatch):
+            alert_dispatch.dispatch_alert("bed_cooled", "info", title, printer_id=9, dispatch_engine=engine)
+    now = datetime.now(timezone.utc)
+    db.execute(text("UPDATE alert_external_handoffs SET created_at=:created,lease_until=:lease"),
+               {"created": now - timedelta(seconds=1), "lease": now + timedelta(hours=1)})
+    db.commit()
+    run_startup_replay(monkeypatch)
+    assert [call.args[2] for call in send.call_args_list] == ["previous"]
+    assert db.execute(text("SELECT boot_id,title FROM alert_external_handoffs")).one() == (current, "current")
+
+
+@both_databases
+@pytest.mark.parametrize("source", ["daemon", "direct"])
+def test_push_finishes_returned_recipient_before_next_send(restart_db, monkeypatch, source):
+    db = restart_db
+    for uid in (1, 3):
+        prefs(db, uid, "bed_cooled", in_app=False, push=True)
+    send = Mock(side_effect=[True, ProcessStopped])
+    with pytest.raises(ProcessStopped):
+        if source == "direct":
+            monkeypatch.setattr(alert_dispatcher, "should_suppress_notification", lambda **_: False)
+            monkeypatch.setattr(alert_dispatcher, "_deliver_browser_push", send)
+            alert_dispatcher.dispatch_alert(db, AlertType.BED_COOLED, AlertSeverity.INFO, "Partial", printer_id=9)
+        else:
+            monkeypatch.setattr(quiet_hours, "should_suppress_notification", lambda **_: False)
+            monkeypatch.setattr(channels, "send_push_notification", send)
+            alert_dispatch.dispatch_alert("bed_cooled", "info", "Partial", printer_id=9, dispatch_engine=db.get_bind())
+    uid_index = 1 if source == "direct" else 0
+    assert db.execute(text("SELECT user_id FROM alert_external_handoffs")).scalars().all() == [
+        send.call_args.args[uid_index]]
+
+
+@both_databases
+def test_failed_education_scope_keeps_staging_transaction_usable(restart_db, monkeypatch):
+    db = restart_db
+    def invalid_scope(conn, **_):
+        conn.execute(text("SELECT * FROM nonexistent_education_scope_fixture"))
+    monkeypatch.setattr(fanout, "education_scope", invalid_scope)
+    db.execute(text("UPDATE printers SET name='Before probe' WHERE id=9"))
+    plan = SimpleNamespace(org_id=1, job_id=None, printer_id=9)
+    assert fanout._education_suppressed(db, plan, staging=True)
+    db.execute(text("UPDATE printers SET name='After probe' WHERE id=9 AND name='Before probe'"))
+    db.commit()
+    assert db.scalar(text("SELECT name FROM printers WHERE id=9")) == "After probe"
+
+
+@both_databases
+@pytest.mark.parametrize("source", ["daemon", "direct"])
+@pytest.mark.parametrize("channel", ["push", "email", "native"])
+def test_replayed_transport_has_timeout_and_releases_database(restart_db, monkeypatch, source, channel):
+    import pywebpush
+    from sqlalchemy import event
+    from core import itar_connect
+    db = restart_db
+    engine = db.get_bind()
+    monkeypatch.setattr(db_utils, "engine", engine)
+    monkeypatch.setattr(license_manager, "get_license", lambda: SimpleNamespace(has_feature=lambda _: True))
+    monkeypatch.setenv("VAPID_PRIVATE_KEY", "synthetic-noncredential")
+    monkeypatch.setattr(quiet_hours, "should_suppress_notification", lambda **_: False)
+    monkeypatch.setattr(alert_dispatcher, "should_suppress_notification", lambda **_: False)
+    prefs(db, 1, "bed_cooled", in_app=channel == "native", push=channel == "push", email=channel == "email")
+    db.execute(text("UPDATE users SET email='fixture@example.invalid' WHERE id=1"))
+    db.execute(text("INSERT INTO system_config(key,value) VALUES ('smtp_config',:config)"),
+               {"config": '{"enabled":true,"host":"example.invalid","from_address":"fixture@example.invalid"}'})
+    db.execute(text("INSERT INTO push_subscriptions(user_id,endpoint,p256dh_key,auth_key) "
+                    "VALUES(1,'https://push.example.test','fixture','fixture')"))
+    if channel == "native":
+        db.add(PushDevice(user_id=1, device_id="fixture", platform="apns", token=DEVICE))
+    db.commit()
+    if source == "daemon":
+        with stopped_after_commit(engine, monkeypatch):
+            alert_dispatch.dispatch_alert("bed_cooled", "info", "Network", printer_id=9, dispatch_engine=engine)
+    else:
+        alert_dispatcher.stage_alert(db, AlertType.BED_COOLED, AlertSeverity.INFO, "Network", printer_id=9)
+        db.commit()
+    age_copies(db)
+    connections = set()
+    def track(conn, *_):
+        connections.add(conn)
+    raw_open = []
+    original_db = channels.get_db
+    @contextmanager
+    def raw_db():
+        with original_db() as conn:
+            raw_open.append(conn)
+            try:
+                yield conn
+            finally:
+                raw_open.pop()
+    monkeypatch.setattr(channels, "get_db", raw_db)
+    observations = []
+    def observe(*args, **kwargs):
+        observations.append((kwargs.get("timeout"), bool(raw_open) or any(c.in_transaction() for c in connections)))
+        return Mock(status="accepted")
+    monkeypatch.setattr(pywebpush, "webpush", observe)
+    monkeypatch.setattr(itar_connect, "smtp_connection", observe)
+    monkeypatch.setattr(fanout, "get_provider", lambda **_: SimpleNamespace(send_push_result=observe))
+    monkeypatch.setattr(alert_dispatcher, "threading", SimpleNamespace(
+        Thread=lambda *, target, daemon: SimpleNamespace(start=target)))
+    event.listen(engine, "before_cursor_execute", track)
+    try:
+        assert alert_outbox.sweep(engine) == 1
+    finally:
+        event.remove(engine, "before_cursor_execute", track)
+    assert observations == [(None if channel == "native" else 10, False)]
+
+
+@both_databases
+@pytest.mark.parametrize("channel", ["email", "push"])
+def test_quiet_hours_start_between_two_replayed_copies(restart_db, monkeypatch, channel):
+    db = restart_db
+    engine = db.get_bind()
+    prefs(db, 1, "bed_cooled", in_app=False, email=channel == "email", push=channel == "push")
+    quiet = False
+    monkeypatch.setattr(quiet_hours, "should_suppress_notification", lambda **_: quiet)
+    for i in range(2):
+        with stopped_after_commit(engine, monkeypatch):
+            alert_dispatch.dispatch_alert("bed_cooled", "info", f"Copy {i}", printer_id=9, dispatch_engine=engine)
+    age_copies(db)
+    def enter_quiet_hours(*args, **kwargs):
+        nonlocal quiet
+        quiet = True
+        return True
+    send = Mock(side_effect=enter_quiet_hours)
+    target = "send_email" if channel == "email" else "send_push_notification"
+    monkeypatch.setattr(channels, target, send)
+    assert alert_outbox.sweep(engine) == 1
+    send.assert_called_once()
+    row = db.execute(text("SELECT user_id,channel,scope_key,title,state FROM quiet_hours_deferred_deliveries")).one()
+    assert row[:3] == (1, channel, "system")
+    assert {row.title, send.call_args.args[2]} == {"Copy 0", "Copy 1"}
+    assert row.state == "pending"
+    assert db.scalar(text("SELECT count(*) FROM alert_external_handoffs")) == 0
+    assert alert_outbox.sweep(engine) == 0
+
+
+@both_databases
+def test_ready_native_copy_behind_scan_cursor_is_revisited(restart_db, monkeypatch):
+    db = restart_db
+    db.add(PushDevice(user_id=1, device_id="fixture", platform="apns", token=DEVICE))
+    prefs(db, 1, "bed_cooled", in_app=True)
+    engine = db.get_bind()
+    monkeypatch.setattr(quiet_hours, "should_suppress_notification", lambda **_: False)
+    monkeypatch.setattr(fanout, "_is_in_quiet_hours", lambda _: False)
+    for i in range(3):
+        with stopped_after_commit(engine, monkeypatch):
+            alert_dispatch.dispatch_alert("bed_cooled", "info", f"Window {i}", printer_id=9, dispatch_engine=engine)
+    age_copies(db)
+    monkeypatch.setattr(alert_outbox, "MAX_SWEEP_CANDIDATES", 2)
+    with monkeypatch.context() as night:
+        night.setattr(fanout, "_is_in_quiet_hours", lambda _: True)
+        assert alert_outbox.sweep(engine) == 0
+    send = Mock(return_value=SimpleNamespace(status="accepted"))
+    monkeypatch.setattr(fanout, "get_provider", lambda **_: SimpleNamespace(send_push_result=send))
+    assert alert_outbox.sweep(engine) == 1
+    assert alert_outbox.sweep(engine) == 2
+    assert {call.kwargs["title"] for call in send.call_args_list} == {"Window 0", "Window 1", "Window 2"}
+    assert alert_outbox.sweep(engine) == 0
+
+
+@both_databases
+@pytest.mark.parametrize("source", ["daemon", "direct"])
+def test_failed_push_claim_release_leaves_only_unsent_recipient(restart_db, monkeypatch, source):
+    from modules.notifications.send_claims import SendClaim
+    db = restart_db
+    for uid in (1, 2, 3):
+        prefs(db, uid, "bed_cooled", in_app=False, push=True)
+    send = Mock(side_effect=[True, False])
+    monkeypatch.setattr(SendClaim, "release", Mock(side_effect=RuntimeError("release failed")))
+    if source == "direct":
+        monkeypatch.setattr(alert_dispatcher, "should_suppress_notification", lambda **_: False)
+        monkeypatch.setattr(alert_dispatcher, "_deliver_browser_push", send)
+        alert_dispatcher.dispatch_alert(db, AlertType.BED_COOLED, AlertSeverity.INFO, "Partial", printer_id=9)
+        attempted = {call.args[1] for call in send.call_args_list}
+    else:
+        monkeypatch.setattr(quiet_hours, "should_suppress_notification", lambda **_: False)
+        monkeypatch.setattr(channels, "send_push_notification", send)
+        alert_dispatch.dispatch_alert("bed_cooled", "info", "Partial", printer_id=9, dispatch_engine=db.get_bind())
+        attempted = {call.args[0] for call in send.call_args_list}
+    assert len(attempted) == 2
+    assert set(db.scalars(text("SELECT user_id FROM alert_external_handoffs"))) == {1, 2, 3} - attempted
+
+
+@both_databases
+def test_failed_digest_transfer_keeps_the_copy_for_retry(restart_db, monkeypatch):
+    from modules.notifications import deferred_deliveries
+    db = restart_db
+    engine = db.get_bind()
+    prefs(db, 1, "bed_cooled", in_app=False, email=True)
+    monkeypatch.setattr(quiet_hours, "should_suppress_notification", lambda **_: False)
+    with stopped_after_commit(engine, monkeypatch):
+        alert_dispatch.dispatch_alert("bed_cooled", "info", "Transfer", printer_id=9, dispatch_engine=engine)
+    age_copies(db)
+    monkeypatch.setattr(quiet_hours, "should_suppress_notification", lambda **_: True)
+    original = deferred_deliveries.record_suppressed
+    def stop_after_insert(conn, **kwargs):
+        assert original(conn, **kwargs) == 1
+        raise ProcessStopped
+    with monkeypatch.context() as crash:
+        crash.setattr(deferred_deliveries, "record_suppressed", stop_after_insert)
+        with pytest.raises(ProcessStopped):
+            alert_outbox.sweep(engine)
+    assert db.scalar(text("SELECT attempts FROM alert_external_handoffs")) == 0
+    assert db.scalar(text("SELECT count(*) FROM quiet_hours_deferred_deliveries")) == 0
+    db.commit()
+    assert alert_outbox.sweep(engine) == 0
+    assert db.scalar(text("SELECT count(*) FROM alert_external_handoffs")) == 0
+    assert db.scalar(text("SELECT count(*) FROM quiet_hours_deferred_deliveries")) == 1
+
+
+@both_databases
+@pytest.mark.parametrize("peer_boot", ["another-container:first:42:peer", "fixture:first:42:peer"])
+def test_startup_does_not_replay_a_live_peer(restart_db, monkeypatch, peer_boot):
+    import os
+    from modules.notifications import external_handoffs
+    from tests.test_contracts.test_first_layer_done_alert import run_startup_replay
+    db = restart_db
+    engine = db.get_bind()
+    prefs(db, 1, "bed_cooled", in_app=False, email=True)
+    monkeypatch.setattr(quiet_hours, "should_suppress_notification", lambda **_: False)
+    monkeypatch.setattr(external_handoffs, "BOOT_ID", f"fixture:first:{os.getpid()}:sender")
+
+    def during_send(*args, **kwargs):
+        if send.call_count == 1:
+            now = datetime.now(timezone.utc)
+            with engine.begin() as conn:
+                conn.execute(text("UPDATE alert_external_handoffs SET created_at=:created,lease_until=:lease"),
+                             {"created": now - timedelta(seconds=1), "lease": now + timedelta(hours=1)})
+            with monkeypatch.context() as peer:
+                peer.setattr(external_handoffs, "BOOT_ID", peer_boot)
+                run_startup_replay(peer)
+        return True
+    send = Mock(side_effect=during_send)
+    monkeypatch.setattr(channels, "send_email", send)
+    alert_dispatch.dispatch_alert("bed_cooled", "info", "Still sending", printer_id=9, dispatch_engine=engine)
     send.assert_called_once()

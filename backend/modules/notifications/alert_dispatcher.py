@@ -38,6 +38,7 @@ from typing import Optional, List, TYPE_CHECKING
 if TYPE_CHECKING:
     from modules.notifications.external_handoffs import Pending
 
+from core.dispatch_connection import dispatch_transaction
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -214,27 +215,29 @@ def _deliver_browser_push(db, user_id, title, message, severity):
     # Sign with the effective pair whose public half /push/vapid-key serves:
     # the VAPID_PRIVATE_KEY environment override when set, else the stored pair.
     from modules.notifications.vapid import read_vapid_keys
-    effective = read_vapid_keys(db)
-    vapid_private_key = effective["private_key"] if effective else None
-    vapid_email = os.environ.get("VAPID_EMAIL", "mailto:admin@example.com")
+    engine = db.get_bind().engine
+    with dispatch_transaction(engine) as connection, Session(bind=connection) as reader:
+        effective = read_vapid_keys(reader)
+        vapid_private_key = effective["private_key"] if effective else None
+        vapid_email = os.environ.get("VAPID_EMAIL", "mailto:admin@example.com")
 
-    # Avoid serializing a cold burst of job notifications behind pywebpush's
-    # import lock when push is intentionally unconfigured (the common local
-    # and self-hosted EDU case). Configuration is authoritative here.
-    if not vapid_private_key:
-        logger.debug("No VAPID key pair stored or configured — skipping browser push")
-        return False
+        # Avoid serializing a cold burst of job notifications behind pywebpush's
+        # import lock when push is intentionally unconfigured (the common local
+        # and self-hosted EDU case). Configuration is authoritative here.
+        if not vapid_private_key:
+            logger.debug("No VAPID key pair stored or configured — skipping browser push")
+            return False
 
-    try:
-        from pywebpush import webpush
-    except ImportError:
-        logger.warning("pywebpush not installed — skipping browser push")
-        return False
+        try:
+            from pywebpush import webpush
+        except ImportError:
+            logger.warning("pywebpush not installed — skipping browser push")
+            return False
 
-    subscriptions = db.query(PushSubscription).filter(
-        PushSubscription.user_id == user_id
-    ).all()
-    
+        subscriptions = reader.query(PushSubscription).filter(
+            PushSubscription.user_id == user_id
+        ).all()
+
     payload = json.dumps({
         "title": title,
         "body": message or "",
@@ -254,24 +257,30 @@ def _deliver_browser_push(db, user_id, title, message, severity):
                 },
                 data=payload,
                 vapid_private_key=vapid_private_key,
-                vapid_claims={"sub": vapid_email}
+                vapid_claims={"sub": vapid_email},
+                timeout=10,
             )
             accepted = True
         except Exception as e:
             logger.error(f"Push failed for subscription {sub.id}: {e}")
             if push_subscription_expired(e):
                 expired.append(sub)
-    for sub in expired:
+    if expired:
         try:
-            connection = db.connection()
-            if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
-                # sqlite3 can release the first savepoint as a commit unless BEGIN precedes it.
-                connection.exec_driver_sql("BEGIN")
-            with db.begin_nested():
-                db.delete(sub)
-                db.flush()
-        except Exception as exc:
-            logger.warning("Expired push subscription cleanup failed for user %s (%s)", user_id, type(exc).__name__)
+            with dispatch_transaction(engine) as connection, Session(bind=connection) as cleanup:
+                for sub in expired:
+                    try:
+                        if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+                            # sqlite3 can release the first savepoint as a commit unless BEGIN precedes it.
+                            connection.exec_driver_sql("BEGIN")
+                        with cleanup.begin_nested():
+                            cleanup.delete(sub)
+                            cleanup.flush()
+                    except Exception as exc:
+                        logger.warning("Expired push subscription cleanup failed for user %s (%s)", user_id, type(exc).__name__)
+        except Exception:
+            # A refused cleanup commit cannot undo an already accepted delivery.
+            logger.warning("Postcommit push delivery or cleanup failed")
     return accepted
 
 
@@ -303,23 +312,24 @@ def _deliver_email(db, user_id, title, message, severity, on_failure=None):
     from core.license_manager import get_license
     if not get_license().has_feature("email_notifications"):
         return False
-    smtp_config = _get_smtp_config(db)
-    if not smtp_config:
-        return False
+    from core.branding_name import email_brand_name
+    with dispatch_transaction(db.get_bind().engine) as connection, Session(bind=connection) as reader:
+        smtp_config = _get_smtp_config(reader)
+        if not smtp_config:
+            return False
     
-    user = db.execute(
-        text("SELECT email FROM users WHERE id = :id"),
-        {"id": user_id}
-    ).fetchone()
+        user = reader.execute(
+            text("SELECT email FROM users WHERE id = :id"),
+            {"id": user_id}
+        ).fetchone()
     
-    if not user or not user.email:
-        return False
-    
+        if not user or not user.email:
+            return False
+        brand_name = email_brand_name(reader)
+
     emoji_map = {"critical": "\U0001f534", "warning": "\U0001f7e1", "info": "\U0001f7e2"}
     emoji = emoji_map.get(severity, "")
 
-    from core.branding_name import email_brand_name
-    brand_name = email_brand_name(db)
     subject = f"[{brand_name}] {emoji} {title}"
     body = f"""{title}
 
@@ -346,10 +356,10 @@ Manage preferences in Settings > Notifications.
             from core.itar_connect import smtp_connection
 
             if smtp_config.get("use_tls", True):
-                server = smtp_connection(smtp_config["host"], smtp_config.get("port", 587))
+                server = smtp_connection(smtp_config["host"], smtp_config.get("port", 587), timeout=10)
                 server.starttls()
             else:
-                server = smtp_connection(smtp_config["host"], smtp_config.get("port", 25))
+                server = smtp_connection(smtp_config["host"], smtp_config.get("port", 25), timeout=10)
             
             if smtp_config.get("username") and smtp_config.get("password"):
                 server.login(smtp_config["username"], smtp_config["password"])
@@ -611,7 +621,6 @@ def deliver_staged_alert(db: Session, plan: Optional[StagedAlert]):
 
 
 def _deliver_staged_alert(db: Session, plan: StagedAlert):
-    from core.dispatch_connection import dispatch_transaction
     from core.controlled_cache import delivery_cache
     handoffs = plan.handoffs
     attempted = ()
@@ -649,7 +658,7 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
             return
         # All committed alerts use the same mobile hook, including outbox alerts.
         from modules.notifications.alert_outbox import deliver_mobile
-        with dispatch_transaction(db.get_bind()) as mobile_connection, Session(bind=mobile_connection) as mobile_db:
+        with Session(engine) as mobile_db:
             if handoffs:
                 attempted = handoffs.channel_keys("native")
             deliver_mobile(mobile_db, plan)
@@ -661,18 +670,14 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
                 # its own transaction, separate from the committed job session.
                 delivered = False
                 try:
-                    with dispatch_transaction(db.get_bind()) as push_connection, Session(bind=push_connection) as push_db:
-                        delivered = _deliver_browser_push(push_db, uid, plan.title, plan.message, plan.severity.value)
-                        if push_db.deleted:
-                            # Joins the dispatch transaction; a failure rolls the cleanup back.
-                            push_db.commit()
+                    delivered = _deliver_browser_push(db, uid, plan.title, plan.message, plan.severity.value)
                 except Exception:
                     logger.warning("Postcommit push delivery or cleanup failed")
+                if handoffs:
+                    handoffs.finish(engine, [("push", uid)])
                 claim = pending_claims.pop((uid, 'push'), None)
                 if claim and not delivered:
                     claim.release(db.get_bind().engine)
-        if handoffs:
-            handoffs.finish_channel(engine, "push")
         attempted = []
         for uid in plan.email_users:
             if uid in eligible:

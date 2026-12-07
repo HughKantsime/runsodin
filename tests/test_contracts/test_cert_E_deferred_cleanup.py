@@ -24,8 +24,8 @@ def _insert(db, row_id, user_id, org_id, scope, channel="email"):
                     "VALUES(:i,:u,:o,:s,:c,'print_failed','critical','t')"),
                {"i": row_id, "u": user_id, "o": org_id, "s": scope, "c": channel})
     if user_id is not None or org_id is not None:
-        db.execute(text("INSERT INTO alert_external_handoffs(id,user_id,org_id,channel,alert_type,severity,title,source) "
-                        "VALUES(:i,:u,:o,:c,'print_failed','critical','t','direct')"),
+        db.execute(text("INSERT INTO alert_external_handoffs(id,user_id,org_id,channel,alert_type,severity,title,source,boot_id) "
+                        "VALUES(:i,:u,:o,:c,'print_failed','critical','t','direct','fixture')"),
                    {"i": row_id, "u": user_id, "o": org_id, "c": channel})
 
 

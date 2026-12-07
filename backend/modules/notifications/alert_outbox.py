@@ -137,7 +137,7 @@ def dispatch(engine, outbox_id: int) -> bool:
         return False
 
 
-def sweep(engine, *, older_than_seconds: float = REPLAY_AFTER_SECONDS, limit: int = 100) -> int:
+def sweep(engine, *, older_than_seconds: float = REPLAY_AFTER_SECONDS, limit: int = 100, startup: bool = False) -> int:
     """Replay outbox rows a crash or a failed dispatch left behind. Returns rows staged."""
     from sqlalchemy import inspect
     if not inspect(engine).has_table(TABLE):
@@ -153,15 +153,19 @@ def sweep(engine, *, older_than_seconds: float = REPLAY_AFTER_SECONDS, limit: in
             connection.execute(text("DELETE FROM alert_outbox WHERE attempts >= :max AND created_at < :expired"), expired)
     from modules.notifications import external_handoffs, quiet_hours
     from modules.notifications.first_layer import dispatch_pending
+    if startup:
+        with engine.begin() as conn:
+            external_handoffs.release_stopped_leases(conn, now)
     if limit <= 0:
         return 0
-    # Use a positive list so a newly queued scope never inherits another scope's
-    # decision. Expired and exhausted records are removable even at night.
+    # Select a bounded page of sends and a bounded page of digest transfers.
+    # Replay checks each row's policy again before acting on it.
     native_after, native_id = _device_scan.get(engine, (_FIRST_QUEUE_TIME, ""))
     params = {
         "native_after": native_after, "native_id": native_id, "cutoff": cutoff, "now": now,
         "stale": now - timedelta(days=1), "max": MAX_ATTEMPTS,
         "max_replays": external_handoffs.MAX_ATTEMPTS, "limit": MAX_SWEEP_CANDIDATES,
+        "defer_limit": min(limit, MAX_SWEEP_CANDIDATES),
     }
     open_scopes, critical_scopes = [], []
     with engine.connect() as conn:
@@ -178,19 +182,25 @@ def sweep(engine, *, older_than_seconds: float = REPLAY_AFTER_SECONDS, limit: in
                 conn.rollback()
                 logger.warning("Quiet hours unavailable for scope %s (%s)", scope, type(exc).__name__)
         query = text("""
-            SELECT queued, source, job_row, row_key, claim FROM (
-                SELECT created_at AS queued, 0 AS source, id AS job_row, '' AS row_key, NULL AS claim
+            WITH candidates AS (
+                SELECT created_at AS queued, 0 AS source, id AS job_row, '' AS row_key, NULL AS claim, 0 AS defer_priority
                 FROM alert_outbox WHERE attempts < :max AND created_at <= :cutoff
-                UNION ALL SELECT updated_at, 1, 0, key, CAST(value AS TEXT) FROM system_config
+                UNION ALL SELECT updated_at, 1, 0, key, CAST(value AS TEXT), 0 FROM system_config
                 WHERE key LIKE 'printer.first!_layer!_fired.%' ESCAPE '!' AND CAST(value AS TEXT) LIKE '{%'
                 AND updated_at <= :cutoff
-                UNION ALL SELECT created_at, 2, 0, id, NULL FROM alert_external_handoffs
-                WHERE created_at <= :cutoff AND lease_until <= :now
-                AND (channel <> 'native' OR created_at < :stale OR (created_at, id) > (:native_after, :native_id)) AND (
-                    created_at < :stale OR attempts >= :max_replays OR admin_database_alert
+                UNION ALL SELECT created_at, 2, 0, id, NULL, CASE
+                    WHEN created_at < :stale OR attempts >= :max_replays OR admin_database_alert
                     OR COALESCE(CAST(org_id AS TEXT), 'system') IN :open_scopes
-                    OR (severity='critical' AND COALESCE(CAST(org_id AS TEXT), 'system') IN :critical_scopes))
-            ) candidates ORDER BY queued, source, job_row, row_key LIMIT :limit
+                    OR (severity='critical' AND COALESCE(CAST(org_id AS TEXT), 'system') IN :critical_scopes)
+                    THEN 0 WHEN channel IN ('email','push') THEN 1 ELSE 2 END
+                FROM alert_external_handoffs WHERE created_at <= :cutoff AND lease_until <= :now
+                AND (channel <> 'native' OR created_at < :stale OR (created_at, id) > (:native_after, :native_id))
+            ), ready AS (
+                SELECT * FROM candidates WHERE defer_priority=0 ORDER BY queued, source, job_row, row_key LIMIT :limit
+            ), quiet AS (
+                SELECT * FROM candidates WHERE defer_priority=1 ORDER BY queued, row_key LIMIT :defer_limit
+            )
+            SELECT * FROM ready UNION ALL SELECT * FROM quiet ORDER BY queued, source, job_row, row_key
         """).bindparams(bindparam("open_scopes", type_=String, expanding=True),
                         bindparam("critical_scopes", type_=String, expanding=True))
         rows = conn.execute(query, {**params, "open_scopes": open_scopes, "critical_scopes": critical_scopes}).all()
@@ -207,7 +217,10 @@ def sweep(engine, *, older_than_seconds: float = REPLAY_AFTER_SECONDS, limit: in
                 last_quiet_device = (row.queued, row.row_key)
                 continue
             staged += result
-            limit -= 1
+            # Digest transfers have their own bounded page. A scope that reopened
+            # after selection still spends a send slot.
+            if result or not row.defer_priority:
+                limit -= 1
         elif row.source == 0:
             staged += dispatch(engine, row.job_row)
             limit -= 1
@@ -217,7 +230,8 @@ def sweep(engine, *, older_than_seconds: float = REPLAY_AFTER_SECONDS, limit: in
                 limit -= 1
         if limit == 0:
             break
-    if len(rows) == MAX_SWEEP_CANDIDATES and limit > 0 and last_quiet_device is not None:
+    if (last_quiet_device is not None and limit > 0
+            and sum(row.defer_priority == 0 for row in rows) == MAX_SWEEP_CANDIDATES):
         _device_scan[engine] = last_quiet_device
     else:
         _device_scan.pop(engine, None)
@@ -230,7 +244,7 @@ SWEEP_INTERVAL_SECONDS = 30
 async def run_sweeper(interval: float = SWEEP_INTERVAL_SECONDS) -> None:
     """Lifespan task: replay left-behind rows at startup, then every ``interval`` seconds.
 
-    Startup waives the queue age threshold. External handoffs always wait for lease expiry.
+    Startup waives the queue age threshold. A confirmed stopped owner releases its handoff leases.
     Later sweeps skip rows younger than REPLAY_AFTER_SECONDS. Job staging consumes its
     claim exactly once. An interrupted external handoff may repeat."""
     import asyncio
@@ -238,7 +252,7 @@ async def run_sweeper(interval: float = SWEEP_INTERVAL_SECONDS) -> None:
     older_than = 0.0
     while True:
         try:
-            replayed = await asyncio.to_thread(sweep, current_engine(), older_than_seconds=older_than)
+            replayed = await asyncio.to_thread(sweep, current_engine(), older_than_seconds=older_than, startup=older_than == 0)
             if replayed:
                 logger.info("Alert outbox replayed %d row(s)", replayed)
         except Exception:

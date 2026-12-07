@@ -298,6 +298,8 @@ def dispatch_alert(
                     except Exception as exc:
                         log.debug("%s delivery failed for user %s (%s)", channel, uid, type(exc).__name__)
                         delivered = False
+                    if channel == 'push':
+                        handoffs.finish(dispatch_engine, [('push', uid)])
                     if claim and not delivered:
                         claim.release(dispatch_engine)
                 handoffs.finish_channel(dispatch_engine, channel)

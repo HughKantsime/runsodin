@@ -63,12 +63,8 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
-<<<<<<< ours
 - Recordings made before the server's storage was remounted or the host restarted can be downloaded, played, edited and deleted again.
-=======
 - Email, push and webhook copies of an alert are no longer lost when the server restarts at the moment the alert is raised.
-
->>>>>>> theirs
 - A planned job is moved to a new time when a job started by hand on the same printer would run into it.
 - The first layer done alert is no longer lost when the server restarts at the moment the first layer finishes.
 - A job moved by hand on the Timeline, or an Education job being scheduled, can no longer be booked over by a planning run at the same moment.

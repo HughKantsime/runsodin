@@ -146,11 +146,8 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.083_label_subject",
         "core.schema.migrations.084_serial_packing",
         "core.schema.migrations.085_printer_reservations",
-<<<<<<< ours
         "core.schema.migrations.086_plate_clear_gate",
-=======
-        "core.schema.migrations.086_alert_external_handoffs",
->>>>>>> theirs
+        "core.schema.migrations.087_alert_external_handoffs",
         "core.schema.migrations.036_ctec_pilot",
     }
 )
