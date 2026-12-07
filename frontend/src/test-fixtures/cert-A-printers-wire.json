@@ -2,6 +2,7 @@
   "scope": "Owned real-router responses after real monitor ingestion of captured Bambu A1/H2D MQTT frames and protocol-accurate Moonraker/PrusaLink/SDCP payloads. Timestamps normalized: last_seen = 2026-10-14 12:00:00 UTC (just reported), others whole minutes before it.",
   "printers": [
     {
+      "wait_for_plate_clear": false,
       "bed_clear_minutes": null,
       "name": "Cert Bambu",
       "model": "A1",
@@ -61,6 +62,7 @@
       "feeding_slot": 3,
       "chamber_temp": 5.0,
       "plate_clear_confirmed_at": null,
+      "last_print_outcome": null,
       "plate_clear": {
         "needed": false,
         "has_waiting_job": false,
@@ -311,6 +313,7 @@
       "org_id": 1,
       "has_api_key": true,
       "camera_enabled": false,
+      "org_write_allowed": true,
       "camera_source": "auto",
       "experimental_actions_enabled": false,
       "unidentified_rack": false,
@@ -319,10 +322,10 @@
       "unproven_controls": [],
       "unavailable_controls": [],
       "support_level": "supported",
-      "support_source": "Bambu Lab LAN-mode MQTT and FTPS. Skipping objects was verified on a P2S. Other supported controls were verified on real hardware.",
-      "org_write_allowed": true
+      "support_source": "Bambu Lab LAN-mode MQTT and FTPS. Skipping objects was verified on a P2S. Other supported controls were verified on real hardware."
     },
     {
+      "wait_for_plate_clear": false,
       "bed_clear_minutes": null,
       "name": "Cert Voron",
       "model": "Voron 2.4",
@@ -373,6 +376,7 @@
       "feeding_slot": null,
       "chamber_temp": null,
       "plate_clear_confirmed_at": null,
+      "last_print_outcome": null,
       "plate_clear": {
         "needed": false,
         "has_waiting_job": false,
@@ -398,6 +402,7 @@
       "org_id": 1,
       "has_api_key": false,
       "camera_enabled": true,
+      "org_write_allowed": true,
       "camera_source": "configured",
       "experimental_actions_enabled": false,
       "unidentified_rack": false,
@@ -406,10 +411,10 @@
       "unproven_controls": [],
       "unavailable_controls": [],
       "support_level": "supported",
-      "support_source": "Moonraker REST API; verified on real hardware",
-      "org_write_allowed": true
+      "support_source": "Moonraker REST API; verified on real hardware"
     },
     {
+      "wait_for_plate_clear": false,
       "bed_clear_minutes": null,
       "name": "Cert MK4",
       "model": "MK4",
@@ -458,6 +463,7 @@
       "feeding_slot": null,
       "chamber_temp": null,
       "plate_clear_confirmed_at": null,
+      "last_print_outcome": null,
       "plate_clear": {
         "needed": false,
         "has_waiting_job": false,
@@ -483,6 +489,7 @@
       "org_id": 1,
       "has_api_key": false,
       "camera_enabled": true,
+      "org_write_allowed": true,
       "camera_source": "configured",
       "experimental_actions_enabled": false,
       "unidentified_rack": false,
@@ -491,10 +498,10 @@
       "unproven_controls": [],
       "unavailable_controls": [],
       "support_level": "supported",
-      "support_source": "PrusaLink REST API; verified on real hardware",
-      "org_write_allowed": true
+      "support_source": "PrusaLink REST API; verified on real hardware"
     },
     {
+      "wait_for_plate_clear": false,
       "bed_clear_minutes": null,
       "name": "Cert Centauri",
       "model": "Centauri Carbon",
@@ -543,6 +550,7 @@
       "feeding_slot": null,
       "chamber_temp": null,
       "plate_clear_confirmed_at": null,
+      "last_print_outcome": null,
       "plate_clear": {
         "needed": false,
         "has_waiting_job": false,
@@ -568,6 +576,7 @@
       "org_id": 1,
       "has_api_key": false,
       "camera_enabled": true,
+      "org_write_allowed": true,
       "camera_source": null,
       "experimental_actions_enabled": false,
       "unidentified_rack": false,
@@ -576,8 +585,7 @@
       "unproven_controls": [],
       "unavailable_controls": [],
       "support_level": "supported",
-      "support_source": "Elegoo SDCP (port 3030); monitoring, pause, resume, speed and stop; job sending is Experimental (public SDCP documentation, not verified on real hardware) and need the per-printer opt-in",
-      "org_write_allowed": true
+      "support_source": "Elegoo SDCP (port 3030); monitoring, pause, resume, speed and stop; job sending is Experimental (public SDCP documentation, not verified on real hardware) and need the per-printer opt-in"
     }
   ],
   "telemetry_301": [

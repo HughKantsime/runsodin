@@ -133,3 +133,13 @@ it.each([['', null], ['0', 0], ['120', 120]])('saves the bed-clear setting %s', 
   fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
   expect(submit).toHaveBeenCalledWith(expect.objectContaining({ bed_clear_minutes: expected }), 199)
 })
+
+it.each([undefined, true])('saves the automatic plate wait setting from %s', initial => {
+  const submit = modal({ wait_for_plate_clear: initial })
+  const input = screen.getByRole('checkbox', { name: 'Wait for plate cleared before the next job' })
+  expect(input).toHaveProperty('checked', Boolean(initial))
+  expect(input).toHaveAccessibleDescription('After a print finishes, automatic dispatch waits until someone confirms the plate is cleared.')
+  fireEvent.click(input)
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ wait_for_plate_clear: !initial }), 199)
+})

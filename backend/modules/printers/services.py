@@ -531,9 +531,16 @@ def printer_bed_clear_minutes(db, printer_id):
     return db.query(Printer.bed_clear_minutes).filter_by(id=printer_id).scalar()
 
 
+def plate_waiting_jobs(db, printers, actor):
+    from modules.printers.plate_clear import plate_clear_states
+    opted_in = [p for p in printers if p.wait_for_plate_clear and p.is_active]
+    states = plate_clear_states(db, opted_in, actor) if opted_in else {}
+    return {state["releases_job"]["id"] for state in states.values() if state["releases_job"]}
+
+
 def uncleared_printers(db, printers):
     from modules.printers.plate_clear import plate_clear_states
-    states = plate_clear_states(db, printers, {"role": "admin", "group_id": None})
+    states = plate_clear_states(db, printers, {"role": "admin", "group_id": None}, include_candidate=False)
     return [pid for pid, state in states.items() if state["needed"]]
 
 def automatic_moonraker_pause(engine, printer_id, live_check, detection_id=None):

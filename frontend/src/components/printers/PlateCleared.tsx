@@ -67,6 +67,8 @@ function PlateControl({ printer }: Props) {
   return <div className="min-w-0 space-y-2 p-3 break-words" onClick={event => event.stopPropagation()}>
     {plate?.needed ? <>
       <p>Plate not cleared yet</p>
+      {printer.wait_for_plate_clear && plate.has_waiting_job &&
+        <p>{plate.releases_job?.name || 'A job'} is waiting for the plate to be cleared.</p>}
       {canDo('printers.edit') && <Button disabled={pending} onClick={() => { setMessage(''); setConfirmation(plate); setOpen(true) }}>Plate cleared</Button>}
     </> : at && Number.isFinite(at.getTime()) && <p>Plate cleared <time dateTime={printer.plate_clear_confirmed_at!}>{at.toLocaleString()}</time></p>}
     {message && !open && <p role="status">{message}</p>}

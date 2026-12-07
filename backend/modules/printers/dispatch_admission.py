@@ -171,6 +171,16 @@ def _check_attempt(engine,*,token,job,creds,key,payload_sha256,transport_filenam
                 with Session(bind=conn) as db:
                     raise _Refused('not_before: ' + not_before.message(current_job['not_before'], db))
             current_creds=dispatch._get_printer_info(job['printer_id'],connection=conn)
+            automatic_source = dispatch._automatic.get()
+            wait_for_plate = current_creds and current_creds.get("wait_for_plate_clear")
+            if automatic_source == "plate_clear":
+                from core.scheduler_settings import auto_dispatch_enabled
+                if not wait_for_plate or not auto_dispatch_enabled():
+                    raise _Refused("Automatic dispatch after plate clearance was disabled")
+            if automatic_source and wait_for_plate:
+                from modules.printers.plate_clear import automatic_plate_wait
+                if automatic_plate_wait(conn, job["printer_id"]):
+                    raise _Refused(f"Waiting for the plate to be cleared on {current_creds['name']}.")
             from modules.printers.printer_models import identified_h3c
             # An admitted H3C can reconcile after revocation. A rack discovered
             # during upload must still stop the attempt before another device read.

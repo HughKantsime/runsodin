@@ -162,6 +162,7 @@ class FilamentSlotResponse(FilamentSlotBase):
 # ============== Printer Schemas ==============
 
 class PrinterBase(BaseModel):
+    wait_for_plate_clear: bool = False
     bed_clear_minutes: Optional[int] = Field(default=None, strict=True, ge=0, le=120)
     name: str = Field(..., min_length=1, max_length=100)
     model: Optional[str] = None
@@ -225,6 +226,7 @@ class PrinterCreate(PrinterBase):
 
 
 class PrinterUpdate(BaseModel):
+    wait_for_plate_clear: bool = False
     bed_clear_minutes: Optional[int] = Field(default=None, strict=True, ge=0, le=120)
     _require_value = field_validator(
         'name', 'slot_count', 'is_active', 'tags', 'timelapse_enabled', 'shared'

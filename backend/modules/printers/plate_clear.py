@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime, timezone
 from itertools import groupby
 from operator import attrgetter
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from sqlalchemy import bindparam, text
 
@@ -32,6 +32,15 @@ def as_utc(value) -> Optional[datetime]:
         except ValueError:
             return None
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+class FinishedPrint(NamedTuple):
+    ended: datetime
+    identifier: int
+    monitored: bool
+    archived: bool
+    print_id: Optional[int]
+    job_id: Optional[int]
 
 
 def select_plate_clear(db, printer_ids):
@@ -68,42 +77,49 @@ def select_plate_clear(db, printer_ids):
     # the monitor closed their print with an unknown end (the B11 selection).
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- static status list; printer ids are bound
     recent = db.execute(text(
-        f"SELECT p.printer_id,p.id,p.ended_at,p.id,p.scheduled_job_id FROM print_jobs p WHERE p.printer_id IN :ids AND p.status IN {_ENDED} "
-        "AND p.ended_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM education_submissions s "
-        "WHERE s.job_id=p.scheduled_job_id AND s.archived_at IS NOT NULL) "
-        "UNION ALL SELECT j.printer_id,j.id,j.actual_end,NULL,j.id FROM jobs j "
+        "WITH physical AS (SELECT id FROM printers WHERE id IN :ids AND wait_for_plate_clear IS TRUE) "
+        "SELECT p.printer_id,p.id,p.ended_at,p.id,p.scheduled_job_id,s.archived_at FROM print_jobs p "
+        f"LEFT JOIN education_submissions s ON s.job_id=p.scheduled_job_id WHERE p.printer_id IN :ids AND p.status IN {_ENDED} "
+        "AND p.ended_at IS NOT NULL AND (s.archived_at IS NULL OR p.printer_id IN (SELECT id FROM physical)) "
+        "UNION ALL SELECT j.printer_id,j.id,j.actual_end,NULL,j.id,s.archived_at FROM jobs j "
+        "LEFT JOIN education_submissions s ON s.job_id=j.id "
         f"WHERE j.printer_id IN :ids AND j.status IN {_ENDED} AND j.actual_end IS NOT NULL "
         "AND NOT EXISTS (SELECT 1 FROM print_jobs p WHERE p.scheduled_job_id=j.id AND p.ended_at IS NOT NULL) "
-        "AND NOT EXISTS (SELECT 1 FROM education_submissions s WHERE s.job_id=j.id AND s.archived_at IS NOT NULL)").bindparams(bindparam("ids", expanding=True)),
-        {"ids": ids}).all()
+        "AND (s.archived_at IS NULL OR j.printer_id IN (SELECT id FROM physical))").bindparams(
+            bindparam("ids", expanding=True)), {"ids": ids}).all()
     latest = {}
-    for pid, identifier, raw, print_id, job_id in recent:
+    for pid, identifier, raw, print_id, job_id, archived_at in recent:
         ended = as_utc(raw)
         if ended is None:
             continue
-        candidate = (ended, identifier, print_id is not None, print_id, job_id)
+        # Only the ordering key and a physical end survive archival.
+        candidate = FinishedPrint(ended, identifier, print_id is not None, archived_at is not None,
+                                  print_id if archived_at is None else None, job_id if archived_at is None else None)
         if pid not in latest or candidate[:3] > latest[pid][:3]:
             latest[pid] = candidate
     return waiting, latest, busy
 
 
-def current_plate_confirmations(db, printer_ids, actor):
+def current_plate_confirmations(db, printers, actor):
     """Current confirmations for the writer and physical state, without exposing job details."""
     from core.controlled_parts import any_read_restrictions
     from core.rbac import get_org_scope
     from modules.printers.integration_floor import visible_clauses
 
-    ids = list(printer_ids)
+    ids = [p.id for p in printers]
     if not ids:
         return {}
     clauses, params = visible_clauses(actor, get_org_scope(actor), any_read_restrictions(db), 'j')
     known = {pid: as_utc(at) for pid, at in stored_plate_clear_times(db, ids, actor).items()}
-    # Scope hides names, not the physical bed state.
+    # A confirmation can become hidden on archive. Its time still counts for an opted-in bed.
+    physical = [p.id for p in printers if getattr(p, "wait_for_plate_clear", False)]
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- source-owned visibility clauses; every value is bound
     rows = db.execute(text(
         "SELECT e.printer_id,e.occurred_at FROM job_timeline_events e JOIN jobs j ON j.id=e.job_id "
-        "WHERE e.printer_id IN :ids AND e.kind='bed_clear_confirmed' AND " + ' AND '.join(clauses))
-        .bindparams(bindparam('ids', expanding=True)), {**params, 'ids': ids})
+        "WHERE e.printer_id IN :ids AND e.kind='bed_clear_confirmed' "
+        "AND (e.printer_id IN :physical OR (" + ' AND '.join(clauses) + "))")
+        .bindparams(bindparam('ids', expanding=True), bindparam('physical', expanding=True)),
+        {**params, 'ids': ids, 'physical': physical})
     for pid, raw in rows:
         at = as_utc(raw)
         if at is not None and (known.get(pid) is None or at > known[pid]):
@@ -119,7 +135,7 @@ def current_plate_confirmations(db, printer_ids, actor):
     return known
 
 
-def plate_clear_states(db, printers, actor):
+def plate_clear_states(db, printers, actor, *, selection=None, include_candidate=True):
     """Reader-owned job visibility and names; physical plate state needs no job name."""
     from core.controlled_parts import any_read_restrictions
     from core.display_names import display_names
@@ -127,11 +143,35 @@ def plate_clear_states(db, printers, actor):
     from core.rbac import get_org_scope
     from modules.printers.integration_floor import visible_clauses
 
-    waiting, latest, busy = select_plate_clear(db, [p.id for p in printers])
-    cleared = current_plate_confirmations(db, [p.id for p in printers], actor)
+    from core.scheduler_settings import auto_dispatch_enabled, is_in_quiet_hours
+    from modules.printers.dispatch_loading import _get_next_scheduled_job
+    from modules.printers.dispatch_support import automatic_dispatch_unsupported_reason
+
+    legacy, latest, busy = selection or select_plate_clear(db, [p.id for p in printers])
+    waiting = dict(legacy)
+    cleared = current_plate_confirmations(db, printers, actor)
+    needed = {}
+    for printer in printers:
+        pid = printer.id
+        active = (pid in busy or is_printing_state(printer.gcode_state)
+                  or str(printer.gcode_state or '').strip().upper() in ('PAUSE', 'PAUSED'))
+        last = latest.get(pid)
+        confirmed = cleared.get(pid)
+        needed[pid] = not active and (pid in legacy or (last is not None and
+                       (confirmed is None or confirmed < last.ended)))
+        if (include_candidate and needed[pid] and getattr(printer, "wait_for_plate_clear", False) and pid not in legacy
+                and printer.is_active and auto_dispatch_enabled()
+                and not automatic_dispatch_unsupported_reason(printer) and not is_in_quiet_hours(db)):
+            from core.printer_maintenance import hold_reason
+            conn = db.connection()
+            if not hold_reason(conn, pid):
+                job = _get_next_scheduled_job(pid, connection=conn)
+                if job:
+                    waiting[pid] = job["id"]
+
     visible = set()
     names = {}
-    job_ids = set(waiting.values()) | {row[4] for row in latest.values() if row[4] is not None}
+    job_ids = set(waiting.values()) | {row.job_id for row in latest.values() if row.job_id is not None}
     if job_ids and may_read(actor, 'jobs'):
         clauses, params = visible_clauses(actor, get_org_scope(actor), any_read_restrictions(db), 'j')
         # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- source-owned visibility clauses; every value is bound
@@ -142,18 +182,27 @@ def plate_clear_states(db, printers, actor):
     result = {}
     for printer in printers:
         last = latest.get(printer.id)
-        ended = last[0] if last else None
-        confirmed = as_utc(cleared.get(printer.id))
+        visible_end = last and not last.archived and (last.job_id is None or last.job_id in visible)
         job_id = waiting.get(printer.id)
-        active = (printer.id in busy or is_printing_state(printer.gcode_state)
-                  or str(printer.gcode_state or '').strip().upper() in ('PAUSE', 'PAUSED'))
         result[printer.id] = {
-            'needed': not active and (job_id is not None or (ended is not None and (confirmed is None or confirmed < ended))),
+            'needed': needed[printer.id],
             'has_waiting_job': job_id is not None,
             'releases_job': {'id': job_id, 'name': names[job_id]} if job_id in names else None,
-            'last_print_ended_at': ended if last and (last[4] is None or last[4] in visible) else None,
+            'last_print_ended_at': last.ended if visible_end else None,
         }
     return result
+
+
+def automatic_plate_wait(conn, printer_id):
+    """Read physical state on the dispatch connection, including at locked admission."""
+    from sqlalchemy.orm import Session
+    from modules.printers.models import Printer
+    with Session(bind=conn) as db:
+        printer = db.get(Printer, printer_id)
+        if printer is not None and printer.wait_for_plate_clear:
+            return plate_clear_states(db, [printer], {"role": "admin", "group_id": None},
+                                      include_candidate=False)[printer_id]["needed"]
+    return False
 
 
 def record_plate_clear(db, printer, actor) -> Optional[datetime]:
@@ -170,7 +219,8 @@ def record_plate_clear(db, printer, actor) -> Optional[datetime]:
     _, latest, busy = select_plate_clear(db, [printer.id])
     if printer.id in busy or printer.id not in latest:
         return None
-    ended, _, _, print_id, job_id = latest[printer.id]
+    last = latest[printer.id]
+    ended, print_id, job_id = last.ended, last.print_id, last.job_id
     from core.controlled_parts import allowed
     org_id = printer.org_id
     if job_id is not None:
@@ -178,7 +228,7 @@ def record_plate_clear(db, printer, actor) -> Optional[datetime]:
         if job is None or not check_org_access(actor, job[0]) or not allowed(db, "job", job_id, actor):
             return None
         org_id = job[0]
-    known = current_plate_confirmations(db, [printer.id], actor).get(printer.id)
+    known = current_plate_confirmations(db, [printer], actor).get(printer.id)
     if known is not None and known >= ended:
         return known
     now = datetime.now(timezone.utc)
@@ -198,7 +248,8 @@ def record_plate_clear(db, printer, actor) -> Optional[datetime]:
                         "ON CONFLICT(key) DO UPDATE SET value=excluded.value"),
                    {"key": plate_clear_key(printer.id), "value": json.dumps({"at": now.isoformat(),
                     "print_job_id": print_id, "org_id": org_id, "printer_created_at": str(created_at)})})
-    log_audit(db, "printer.plate_clear_confirmed", "printer", printer.id,
-              {"printer_id": printer.id, "print_job_id": print_id, "job_id": job_id,
-               "actor_token_id": token_id})
+    details = {"printer_id": printer.id, "actor_token_id": token_id}
+    if print_id is not None or job_id is not None:
+        details.update(print_job_id=print_id, job_id=job_id)
+    log_audit(db, "printer.plate_clear_confirmed", "printer", printer.id, details)
     return now

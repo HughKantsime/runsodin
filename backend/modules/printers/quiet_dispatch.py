@@ -12,11 +12,11 @@ from core.scheduler_settings import auto_dispatch_enabled
 log = logging.getLogger("odin.dispatch")
 
 
-def save_marker(printer_id):
+def save_marker(printer_id, *, after_plate_clear=False):
     from core.db import engine
     try:
         with engine.begin() as conn:
-            mark_deferred(conn, printer_id)
+            mark_deferred(conn, printer_id, after_plate_clear=after_plate_clear)
     except Exception as exc:
         log.warning("Could not save quiet-hours retry marker for printer %s (%s)", printer_id, type(exc).__name__)
 
@@ -33,7 +33,7 @@ def _delete_marker(key, observed=None):
         log.warning("Could not delete quiet-hours retry marker %s (%s)", key, type(exc).__name__)
 
 
-def dispatch_after_idle(printer_id):
+def dispatch_after_idle(printer_id, *, after_plate_clear=False, replay=False):
     """Acknowledge a deferred transition only after the normal dispatch gates return."""
     from modules.printers.dispatch import attempt_dispatch
     if not auto_dispatch_enabled():
@@ -43,7 +43,8 @@ def dispatch_after_idle(printer_id):
     try:
         from core.db import engine
         with engine.connect() as conn:
-            marker = conn.execute(select(cast(config.c.value, Text), config.c.value["job_id"].as_integer())
+            marker = conn.execute(select(cast(config.c.value, Text), config.c.value["job_id"].as_integer(),
+                                         config.c.value["after_plate_clear"].as_boolean())
                                   .where(config.c.key == key)).first()
             if marker and marker[1] is not None:
                 due = retry_at(conn)
@@ -53,7 +54,13 @@ def dispatch_after_idle(printer_id):
         log.warning("Could not read dispatch retry marker for printer %s (%s)", printer_id, type(exc).__name__)
         marker = None
     # A concurrent worker may have saved a new deferral while this attempt ran.
-    if attempt_dispatch(printer_id) is not False and marker and auto_dispatch_enabled():
+    if replay and marker is None:
+        return
+    if after_plate_clear or (replay and marker[2]):
+        outcome = attempt_dispatch(printer_id, after_plate_clear=True, replay=replay)
+    else:
+        outcome = attempt_dispatch(printer_id)
+    if outcome is not False and marker and auto_dispatch_enabled():
         _delete_marker(key, marker[0])
 
 
@@ -84,7 +91,7 @@ def retry_quiet_dispatches():
             return
     for printer_id in pending:
         try:
-            dispatch_after_idle(printer_id)
+            dispatch_after_idle(printer_id, replay=True)
         except Exception as exc:
             log.warning("Quiet-hours dispatch retry for printer %s failed (%s)", printer_id, type(exc).__name__)
 

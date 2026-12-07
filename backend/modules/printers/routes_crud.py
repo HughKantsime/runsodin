@@ -117,6 +117,7 @@ def create_printer(
         slot_count=printer.slot_count,
         is_active=printer.is_active,
         bed_clear_minutes=printer.bed_clear_minutes,
+        wait_for_plate_clear=printer.wait_for_plate_clear,
         api_type=printer.api_type,
         api_host=printer.api_host,
         api_key=encrypted_api_key,

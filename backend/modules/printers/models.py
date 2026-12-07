@@ -128,6 +128,7 @@ class Printer(Base):
     total_filament_g = Column(Float, nullable=False, server_default="0")
 
     bed_clear_minutes = Column(Integer, nullable=True)
+    wait_for_plate_clear = Column(Boolean, nullable=False, server_default=false())
 
     filament_slots = relationship("FilamentSlot", back_populates="printer", cascade="all, delete-orphan", order_by="FilamentSlot.slot_number")
     jobs = relationship("Job", back_populates="printer", passive_deletes=True)

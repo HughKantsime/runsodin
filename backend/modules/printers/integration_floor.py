@@ -799,7 +799,10 @@ class Floor:
             short = self.short.get(row["id"]) if next_job["filaments"] is not None else None
             next_job["short_spools"] = short
             colours = (next_job["ams_check"] or {}).get("status")
-            if next_job["held"] or held_out or mismatch or short or row["id"] in self.refusals:
+            plate = self.plate_clear[printer.id]
+            release = plate["releases_job"]
+            plate_wait = release and release["id"] == row["id"] and printer.wait_for_plate_clear
+            if plate_wait or next_job["held"] or held_out or mismatch or short or row["id"] in self.refusals:
                 next_job["ready"] = False
             else:
                 # Unknown spool weights never hold a dispatch, so they do not make a job unready;

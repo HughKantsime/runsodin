@@ -43,3 +43,12 @@ async def test_binary_sensor_follows_needed_and_old_feeds_are_unknown(hass, aioc
         aioclient_mock.get(STATUS_URL, json=status_next)
         await _poll(hass)
         assert hass.states.get('binary_sensor.kobra_s1_plate_needs_clearing').state == ('on' if needed else 'off')
+
+
+async def test_next_job_exposes_the_plate_clear_selection(hass, aioclient_mock, status_next):
+    plate = {'needed': True, 'has_waiting_job': True, 'releases_job': {'id': 804, 'name': 'Lid'},
+             'last_print_ended_at': None}
+    status_next['printers'][0]['plate_clear'] = plate
+    aioclient_mock.get(STATUS_URL, json=status_next)
+    await _setup(hass)
+    assert hass.states.get('sensor.x1c_next_job').attributes['plate_clear'] == plate
