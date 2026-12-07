@@ -119,6 +119,16 @@ def handoff_webhook(pending, destination, engine, start, *args):
     return True
 
 
+def release_unhanded(engine, claims, hooks, still_owed):
+    """A persisted handoff owns its claim until that channel has had its turn."""
+    for (uid, channel), claim in claims.items():
+        if (channel, uid) not in still_owed:
+            claim.release(engine)
+    for dest, claim in (hooks or {}).items():
+        if ("org_webhook", dest) not in still_owed and ("system_webhook", dest) not in still_owed:
+            claim.release(engine)
+
+
 def purge(db):
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- only a dialect clock expression from the literal '-24 hours' window is interpolated; no values
     removed = db.execute(text(

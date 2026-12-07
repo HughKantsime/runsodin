@@ -159,7 +159,7 @@ def _decrypt_webhook_url(url: str) -> str:
 
 def send_webhook(alert_type: str, title: str, message: str, severity: str = "info",
                  printer_id: int = None, job_id: int = None, *, pending_claims=None, claim_engine=None,
-                 detection_id: int = None):
+                 detection_id: int = None, destinations=None, on_handoff=None):
     """Send alert to all matching enabled webhooks.
 
     Supports discord, slack, Gotify, ntfy, telegram, pushover, whatsapp, and generic.
@@ -184,6 +184,10 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
     severity_emoji = {"critical": "\U0001f534", "error": "\U0001f534", "warning": "\U0001f7e1", "info": "\U0001f535"}
 
     selected = [row for row in webhooks if selects_event(row[3], alert_type)]
+    if destinations is not None:
+        from modules.notifications.external_handoffs import fingerprint
+        selected = [row for row in selected if f"webhook:{row[0]}" in destinations
+                    and destinations[f"webhook:{row[0]}"] == fingerprint(_decrypt_webhook_url(row[1]))]
     photo_ids = set()
     if original_allowed and printer_id and alert_type in alert_photos.EVENTS:
         photo_ids = {wid for wid, _, kind, _ in selected
@@ -335,6 +339,8 @@ def send_webhook(alert_type: str, title: str, message: str, severity: str = "inf
                 sent = True
         except Exception:
             log.error("Could not start %s webhook delivery", wtype)
+        if on_handoff:
+            on_handoff(f"webhook:{webhook_id}")
     return sent
 
 

@@ -5,6 +5,7 @@ Live source on PYTHONPATH. Archives of each era are written by the preserved029 
 """
 # Raw job INSERT exemption: fixed-ID historical PostgreSQL restore fixtures
 # must preserve the archived schema and links; SQLite allocation is not involved.
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -736,6 +737,9 @@ def main():
                            "VALUES(990070,990070,'Retired workshop',TRUE,CURRENT_TIMESTAMP,'completed')"))
             c.execute(text("DELETE FROM printers WHERE id=990070"))
             c.execute(text("UPDATE jobs SET not_before='2027-01-03 17:30:00' WHERE id=990034"))
+            c.execute(text("INSERT INTO alert_external_handoffs(id,user_id,org_id,printer_id,job_id,spool_id,"
+                           "channel,alert_type,severity,title,message,source,attempts,lease_until,admin_database_alert,operator_scoped) VALUES "
+                           "('roundtrip086',3,1,990046,990034,990046,'email','bed_cooled','info','Fixture','Copy','daemon',2,'2027-01-03 19:00:00+00',TRUE,TRUE)"))
             c.execute(text("INSERT INTO printer_reservations(printer_id,org_id,reserved_for_user_id,created_by,"
                            "starts_at,ends_at,note,created_at) VALUES(990046,1,3,3,'2027-01-03 17:00',"
                            "'2027-01-03 18:00','Workshop',CURRENT_TIMESTAMP)"))
@@ -786,6 +790,10 @@ def main():
             assert c.execute(text("SELECT arrival,printer_id,cost_center_id FROM api_tokens "
                                   "WHERE id IN (990079,990080) ORDER BY id")).all() == [
                 ('queue', 990046, None), ('education', None, 990048)]
+            assert c.execute(text("SELECT user_id,org_id,printer_id,job_id,spool_id,channel,alert_type,severity,"
+                                  "title,message,source,attempts,lease_until,admin_database_alert,operator_scoped FROM alert_external_handoffs WHERE id='roundtrip086'")).one() == (
+                3, 1, 990046, 990034, 990046, 'email', 'bed_cooled', 'info', 'Fixture', 'Copy', 'daemon', 2,
+                datetime.fromisoformat('2027-01-03T19:00:00+00:00'), True, True)
             assert c.execute(text("SELECT org_id,reserved_for_user_id,created_by,note FROM printer_reservations "
                                   "WHERE printer_id=990046")).one() == (1, 3, 3, 'Workshop')
             assert c.execute(text("SELECT bed_clear_minutes,wait_for_plate_clear FROM printers WHERE id=990046")).one() == (27, True)

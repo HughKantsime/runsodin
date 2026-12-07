@@ -26,10 +26,16 @@ def test_erase_deletes_own_rows_and_scrubs_copies_for_others(replay_erasure, rev
     _row(review_db, "reviewer", 3, "email", "erase-me-synthetic submitted a job", "Review erase-me@example.invalid's job")
     _row(review_db, "hook", None, "webhook", "erase-me-synthetic submitted a job", None)
     _row(review_db, "other", 3, "push", "Printer 2 idle", "Nothing personal")
+    review_db.execute(text(
+        "INSERT INTO alert_external_handoffs(id,user_id,channel,alert_type,severity,title,message,source) "
+        "SELECT id,user_id,CASE WHEN channel='webhook' THEN 'system_webhook' ELSE channel END,"
+        "alert_type,severity,title,message,'daemon' FROM quiet_hours_deferred_deliveries"))
     review_db.commit()
     assert replay_erasure.delete("/users/1/erase").status_code == 200
     with Session(review_db.get_bind()) as db:
         rows = {r.id: (r.title, r.message) for r in db.execute(text(f"SELECT id,title,message FROM {TABLE}"))}
+        copies = {r.id: (r.title, r.message) for r in db.execute(text("SELECT id,title,message FROM alert_external_handoffs"))}
+    assert copies == rows
     assert set(rows) == {"reviewer", "hook", "other"}
     assert rows["reviewer"] == ("[deleted-user] submitted a job", "Review [deleted-user]'s job")
     assert rows["hook"] == ("[deleted-user] submitted a job", None)

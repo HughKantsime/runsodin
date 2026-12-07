@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from core.quiet_hours_deferral_schema import TABLE as _DEFERRED_DELIVERIES_TABLE
 from core.multipart_bounds import BoundedUploadRoute
 from core.print_upload_limits import MAX_USER_CSV_BYTES
 from core.db import get_db
@@ -403,11 +404,6 @@ _USER_CREDENTIAL_TABLES = (
 )
 
 
-# Quiet-hours deferred deliveries (migration 032): cleaned up with
-# the user and the org, as a no-op while the table does not exist.
-_DEFERRED_DELIVERIES_TABLE = "quiet_hours_deferred_deliveries"
-
-
 def assert_no_admins_left_without_org(db: Session, group_id: int) -> None:
     """An admin with no organization is a platform superadmin (core.rbac). Removing an org or
     group from its admins would silently promote them: refuse (409) and name them, so they
@@ -426,7 +422,10 @@ def assert_no_admins_left_without_org(db: Session, group_id: int) -> None:
 
 def delete_deferred_deliveries(db, *, user_id=None, org_id=None):
     from sqlalchemy import inspect as _inspect
-    if not _inspect(db.connection()).has_table(_DEFERRED_DELIVERIES_TABLE):
+    inspector = _inspect(db.connection())
+    from modules.notifications.external_handoffs import delete_for_owner
+    delete_for_owner(db, inspector, user_id=user_id, org_id=org_id)
+    if not inspector.has_table(_DEFERRED_DELIVERIES_TABLE):
         return 0
     if user_id is not None:
         return db.execute(text(f"DELETE FROM {_DEFERRED_DELIVERIES_TABLE} WHERE user_id = :uid"),  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table is the _DEFERRED_DELIVERIES_TABLE module constant; values are bound

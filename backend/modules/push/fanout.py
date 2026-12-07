@@ -4,10 +4,12 @@ Respects per-device quiet hours and per-category opt-out preferences.
 """
 
 import json
+from contextlib import closing
 import logging
 from datetime import datetime, time as dtime
 from typing import Optional
 
+from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
 from modules.push.apns import get_provider, token_fingerprint
@@ -48,7 +50,67 @@ def _category_enabled(prefs: Optional[dict], category: str) -> bool:
     if not prefs:
         return True
     cats = prefs.get("categories", {})
-    return cats.get(category, True)
+    return isinstance(cats, dict) and cats.get(category, True)
+
+
+def _skip_reason(raw_preferences, category, ignore_quiet_hours):
+    try:
+        prefs = json.loads(raw_preferences) if raw_preferences else None
+    except (TypeError, ValueError):
+        prefs = None
+    if prefs and not isinstance(prefs, dict):
+        return "category_off"
+    if not ignore_quiet_hours and _is_in_quiet_hours(prefs):
+        return "quiet_hours"
+    if not _category_enabled(prefs, category):
+        return "category_off"
+    return None
+
+
+def _education_suppressed(db, plan, *, staging=False):
+    # Database integrity alerts can report the page used to configure Education itself.
+    if getattr(plan, "admin_database_alert", False):
+        return False
+    try:
+        if staging:
+            engine = (db.get_bind() if isinstance(db, Session) else db).engine
+            if (engine.dialect.name == "sqlite" and engine.url.database not in (None, "", ":memory:", "file::memory:")
+                    and engine.url.query.get("mode") != "memory"):
+                # A corrupt setting poisons a SQLite writer even through a
+                # savepoint. Probe on a separate handle, then decide against
+                # the caller's transaction so its pending changes still apply.
+                args, options = engine.dialect.create_connect_args(engine.url)
+                with closing(engine.dialect.connect(*args, **options)) as reader:
+                    reader.execute("SELECT value FROM system_config WHERE key='education_mode'").fetchone()
+        return education_scope(db, org_id=plan.org_id, job_id=plan.job_id, printer_id=plan.printer_id)
+    except Exception:
+        return True
+
+
+def alert_copies(db, plan):
+    """Snapshot the users with an eligible native channel, without reading device tokens."""
+    users = set(plan.in_app_users)
+    if not users:
+        return
+    query = text("SELECT user_id, preferences_json FROM push_devices WHERE user_id IN :users")
+    devices = db.execute(query.bindparams(bindparam("users", expanding=True)), {"users": sorted(users)}).all()
+    if not devices or _education_suppressed(db, plan, staging=True):
+        return
+    category = CATEGORIES.get(plan.alert_type.value, "")
+    enabled = {p.user_id for p in preferences_for(db, plan.alert_type) if p.in_app}
+    # One handoff per user. A quiet device holds the copy only when no other
+    # eligible device for that user can accept it now.
+    ready = {}
+    for uid, prefs in devices:
+        if uid in enabled:
+            reason = _skip_reason(prefs, category, plan.admin_database_alert)
+            if reason is None:
+                ready[uid] = True
+            elif reason == "quiet_hours" and _skip_reason(prefs, category, True) is None:
+                ready.setdefault(uid, False)
+    copy = (safe_copy(plan.title), safe_copy(plan.message or "")[:180])
+    for uid, available in ready.items():
+        yield uid, available, copy
 
 
 def _deliver_to_devices(devices: list[PushDevice], mapping: dict, data: dict, *, ignore_quiet_hours: bool = False):
@@ -59,19 +121,10 @@ def _deliver_to_devices(devices: list[PushDevice], mapping: dict, data: dict, *,
     body = mapping["body"]
 
     for device in devices:
-        prefs = None
-        if device.preferences_json:
-            try:
-                prefs = json.loads(device.preferences_json)
-            except Exception:
-                pass
-
-        if not ignore_quiet_hours and _is_in_quiet_hours(prefs):
-            log.info("Push skip reason=quiet_hours category=%s alert_type=%s device_ref=%s", category, data.get("alert_type"), token_fingerprint(device.token))
-            continue
-
-        if not _category_enabled(prefs, category):
-            log.info("Push skip reason=category_off category=%s alert_type=%s device_ref=%s", category, data.get("alert_type"), token_fingerprint(device.token))
+        reason = _skip_reason(device.preferences_json, category, ignore_quiet_hours)
+        if reason:
+            log.info("Push skip reason=%s category=%s alert_type=%s device_ref=%s", reason, category,
+                     data.get("alert_type"), token_fingerprint(device.token))
             continue
 
         sandbox = device.platform == "apns-sandbox"
@@ -101,15 +154,9 @@ def deliver_alert(db, plan):
         log.info("Push skip reason=org_mismatch category=%s alert_type=%s", category, atype)
         return
     admin_database_alert = getattr(plan, "admin_database_alert", False)
-    # Not for these: they hold no student data, and the setting's own page may be the damage they report.
-    if not admin_database_alert:
-        try:
-            suppressed = education_scope(db, org_id=org_id, job_id=plan.job_id, printer_id=plan.printer_id)
-        except Exception:
-            suppressed = True
-        if suppressed:
-            log.info("Push skip reason=education_scope category=%s alert_type=%s", category, atype)
-            return
+    if _education_suppressed(db, plan):
+        log.info("Push skip reason=education_scope category=%s alert_type=%s", category, atype)
+        return
     # Use the in-app recipients selected by stage_alert, then recheck preferences.
     # Education is checked explicitly because operational alerts can have no job.
     users = {p.user_id for p in preferences_for(db, atype) if p.in_app}

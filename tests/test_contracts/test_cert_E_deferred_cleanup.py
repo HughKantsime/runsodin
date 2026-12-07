@@ -23,6 +23,10 @@ def _insert(db, row_id, user_id, org_id, scope, channel="email"):
     db.execute(text("INSERT INTO quiet_hours_deferred_deliveries(id,user_id,org_id,scope_key,channel,alert_type,severity,title) "
                     "VALUES(:i,:u,:o,:s,:c,'print_failed','critical','t')"),
                {"i": row_id, "u": user_id, "o": org_id, "s": scope, "c": channel})
+    if user_id is not None or org_id is not None:
+        db.execute(text("INSERT INTO alert_external_handoffs(id,user_id,org_id,channel,alert_type,severity,title,source) "
+                        "VALUES(:i,:u,:o,:c,'print_failed','critical','t','direct')"),
+                   {"i": row_id, "u": user_id, "o": org_id, "c": channel})
 
 
 def test_user_deletion_removes_that_users_deferred_deliveries(deletion_case):  # noqa: F811
@@ -34,6 +38,7 @@ def test_user_deletion_removes_that_users_deferred_deliveries(deletion_case):  #
     assert client.delete("/users/31", headers=owner).status_code == 200
     with Session(db.get_bind()) as fresh:
         assert fresh.execute(text("SELECT id FROM quiet_hours_deferred_deliveries")).scalars().all() == ["other"]
+        assert fresh.execute(text("SELECT id FROM alert_external_handoffs")).scalars().all() == ["other"]
 
 
 def test_user_deletion_without_the_table_is_unaffected(deletion_case):  # noqa: F811
@@ -63,3 +68,4 @@ def test_org_deletion_removes_the_orgs_deferred_deliveries(review_db, monkeypatc
         assert client.delete("/orgs/77").status_code == 200, "org delete failed"
     with Session(review_db.get_bind()) as fresh:
         assert fresh.execute(text("SELECT id FROM quiet_hours_deferred_deliveries")).scalars().all() == ["keep"]
+        assert fresh.execute(text("SELECT id FROM alert_external_handoffs")).scalars().all() == ["keep"]

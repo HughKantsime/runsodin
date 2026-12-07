@@ -58,7 +58,11 @@ def test_ledger_restart_and_previous_migration_adoption(native_engine):
         ("python:083-label-subject", "core.schema.migrations.083_label_subject"),
         ("python:084-serial-packing", "core.schema.migrations.084_serial_packing"),
         ("python:085-printer-reservations", "core.schema.migrations.085_printer_reservations"),
+<<<<<<< ours
         ("python:086-plate-clear-gate", "core.schema.migrations.086_plate_clear_gate"),
+=======
+        ("python:086-alert-external-handoffs", "core.schema.migrations.086_alert_external_handoffs"),
+>>>>>>> theirs
     )
     assert migration.MIGRATION_ID in bootstrap_database(native_engine)["applied"]
     assert bootstrap_database(native_engine)["applied"] == []

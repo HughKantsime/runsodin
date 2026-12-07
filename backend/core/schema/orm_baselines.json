@@ -16759,9 +16759,39 @@
       ]
     }
   },
+<<<<<<< ours
   "plate_clear_gate_086": {
     "checksum": "5d3b9b2396c01ef68ec2ee6bc79ef30b112121b52768aa225657ac4b8a3ccb06",
     "manifest": {
+=======
+  "alert_external_handoffs_086": {
+    "checksum": "60b1e3788203911584bb0d64f5f95081367c5a2fd142f8b330c50bce6ad7614a",
+    "manifest": {
+      "alert_external_handoffs": [
+        "admin_database_alert",
+        "alert_type",
+        "attempts",
+        "channel",
+        "claim_key",
+        "claimed_at",
+        "created_at",
+        "destination",
+        "detection_id",
+        "fingerprint",
+        "id",
+        "job_id",
+        "lease_until",
+        "message",
+        "operator_scoped",
+        "org_id",
+        "printer_id",
+        "severity",
+        "source",
+        "spool_id",
+        "title",
+        "user_id"
+      ],
+>>>>>>> theirs
       "alert_preferences": [
         "alert_type",
         "browser_push",
@@ -17269,8 +17299,12 @@
         "total_filament_g",
         "total_print_count",
         "total_print_hours",
+<<<<<<< ours
         "updated_at",
         "wait_for_plate_clear"
+=======
+        "updated_at"
+>>>>>>> theirs
       ],
       "product_components": [
         "id",

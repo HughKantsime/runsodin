@@ -66,5 +66,13 @@ def dispatch_transaction(engine: Engine) -> Iterator[Connection]:
     connection = shared.connection()
     if connection.in_transaction():
         connection.rollback()  # never inherit another piece's open transaction
-    with connection.begin():
-        yield connection
+    try:
+        with connection.begin():
+            yield connection
+    except Exception:
+        # A deferred SQLite constraint can fail COMMIT after SQLAlchemy ended
+        # its transaction object. Release the driver's still-open transaction
+        # before the next channel uses this shared connection.
+        if connection.dialect.name == "sqlite" and not connection.invalidated:
+            connection.connection.rollback()
+        raise
