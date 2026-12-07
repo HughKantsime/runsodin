@@ -5,7 +5,7 @@ from sqlalchemy import create_engine, inspect, text
 from core.schema import bootstrap_database
 from core.schema.migrator import MigrationError
 M = importlib.import_module('core.schema.migrations.041_inventory_color')
-PRINTER_COLUMN_TAIL = ['ace_status', 'total_filament_g', 'bed_clear_minutes']  # 078 appends the last one
+PRINTER_COLUMN_TAIL = ['total_filament_g', 'bed_clear_minutes', 'wait_for_plate_clear']  # 086 appends the last one
 
 
 def test_fresh_and_repeat_boot(tmp_path):
