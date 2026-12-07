@@ -5,7 +5,7 @@ and before its row is removed can deliver it twice. Each replay reserves one of
 three attempts before calling the channel. Copies expire after 24 hours.
 """
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from hashlib import sha256
@@ -95,25 +95,64 @@ def _webhooks(db, plan, destination=None):
             yield "system_webhook", key, fingerprint(_decrypt_webhook_url(url))
 
 
+# Replay increments attempts even when it runs in the same process as the live sender.
+_LIVE_ROWS = (" WHERE id IN :ids AND boot_id=:boot AND attempts=0 "
+              "AND lease_until=:lease AND lease_until>:now RETURNING id")
+_RENEW = text("UPDATE alert_external_handoffs SET lease_until=:until" + _LIVE_ROWS).bindparams(
+    bindparam("ids", expanding=True))
+_FINISH = text("DELETE FROM alert_external_handoffs" + _LIVE_ROWS).bindparams(bindparam("ids", expanding=True))
+
+
 @dataclass
 class Pending:
     # (channel, user id or opaque webhook destination) -> row id.
     rows: dict[tuple[str, int | str], str]
+    boot_id: str
+    lease_until: datetime | None = None
+    # A missing row can have been erased, or taken by a replay. Keep its claim
+    # out of release_unhanded even when this live sender can no longer finish it.
+    lost: set[tuple[str, int | str]] = field(default_factory=set)
+
+    def _write_owned(self, engine, statement, ids, now, **params):
+        changed = set()
+        with dispatch_transaction(engine) as conn:
+            # Large fan-outs can have more pending copies than one IN list permits.
+            for start in range(0, len(ids), 500):
+                changed.update(conn.execute(statement, {
+                    "ids": ids[start:start + 500], "boot": self.boot_id,
+                    "lease": self.lease_until, "now": now, **params,
+                }).scalars())
+        return changed
+
+    def can_send(self, engine, channel, destination):
+        """Extend outstanding copies together, before the current lease runs low."""
+        if not self.rows:
+            return True
+        now = datetime.now(timezone.utc)
+        key = (channel, destination)
+        if now >= self.lease_until:
+            return key not in self.rows
+        if self.lease_until - now <= HANDOFF_LEASE / 2:
+            until = now + HANDOFF_LEASE
+            renewed = self._write_owned(engine, _RENEW, list(self.rows.values()), now, until=until)
+            self.lease_until = until
+            self.lost.update(k for k, rid in self.rows.items() if rid not in renewed)
+        return key not in self.lost
 
     def finish(self, engine, keys):
         ids = [self.rows[key] for key in keys if key in self.rows]
         if ids:
-            with dispatch_transaction(engine) as conn:
-                conn.execute(text("DELETE FROM alert_external_handoffs WHERE id IN :ids")
-                             .bindparams(bindparam("ids", expanding=True)), {"ids": ids})
+            finished = self._write_owned(engine, _FINISH, ids, datetime.now(timezone.utc))
             for key in keys:
-                self.rows.pop(key, None)
+                if self.rows.get(key) in finished:
+                    del self.rows[key]
 
     @contextmanager
     def webhook_options(self, engine):
         completed = []
         options = {}
         if self.channel_keys("system_webhook"):
+            options["before_handoff"] = partial(self.can_send, engine, "system_webhook")
             options["on_handoff"] = lambda dest: completed.append(("system_webhook", dest))
         try:
             yield options
@@ -133,7 +172,7 @@ class Pending:
 
 def stage(db, plan, source):
     """Record precisely the chosen recipients and destinations, before commit."""
-    pending = Pending({})
+    pending = Pending({}, BOOT_ID)
     if plan.suppress_external:
         return pending
     rows = []
@@ -144,7 +183,7 @@ def stage(db, plan, source):
         pending.rows[channel, user if user is not None else destination] = rid
         title, message = copy or (plan.title, plan.message)
         claim_key = claim.config_key if isinstance(claim, WebhookClaim) else getattr(claim, "alert_key", None)
-        rows.append(dict(id=rid, boot_id=BOOT_ID, user_id=user, org_id=plan.org_id, printer_id=plan.printer_id,
+        rows.append(dict(id=rid, boot_id=pending.boot_id, user_id=user, org_id=plan.org_id, printer_id=plan.printer_id,
                          job_id=plan.job_id, spool_id=plan.spool_id, channel=channel, destination=destination,
                          fingerprint=stamp, alert_type=plan.alert_type.value, severity=plan.severity.value,
                          title=title, message=message, source=source, detection_id=plan.detection_id,
@@ -167,9 +206,9 @@ def stage(db, plan, source):
             add(channel, destination=dest, stamp=stamp, claim=(plan.webhook_claims or {}).get(dest), copy=copy)
     if rows:
         lease = min(timedelta(hours=1), HANDOFF_LEASE + timedelta(seconds=30 * len(rows)))
-        lease_until = datetime.now(timezone.utc) + lease
+        pending.lease_until = datetime.now(timezone.utc) + lease
         for row in rows:
-            row["lease_until"] = lease_until
+            row["lease_until"] = pending.lease_until
         db.execute(text(
             "INSERT INTO alert_external_handoffs (id,user_id,org_id,printer_id,job_id,spool_id,channel,destination,"
             "fingerprint,alert_type,severity,title,message,source,detection_id,claim_key,claimed_at,lease_until,"

@@ -4,6 +4,7 @@ Respects per-device quiet hours and per-category opt-out preferences.
 """
 
 import json
+from collections.abc import Iterable
 from contextlib import closing
 import logging
 from datetime import datetime, time as dtime
@@ -116,7 +117,7 @@ def alert_copies(db, plan):
         yield uid, available, copy
 
 
-def _deliver_to_devices(devices: list[PushDevice], mapping: dict, data: dict, *, ignore_quiet_hours: bool = False):
+def _deliver_to_devices(devices: Iterable[PushDevice], mapping: dict, data: dict, *, ignore_quiet_hours: bool = False):
     """Fan out a notification to all eligible devices."""
     title = mapping["title"]
     category = mapping["category"]
@@ -176,6 +177,10 @@ def deliver_alert(db, plan):
     mapping = {"title": safe_copy(getattr(plan, "title", "ODIN notification")),
                "category": CATEGORIES.get(atype, ""),
                "body": safe_copy(getattr(plan, "message", "Open ODIN to view this alert"))[:180]}
+    handoffs = getattr(plan, "handoffs", None)
+    if handoffs and handoffs.rows:
+        engine = db.get_bind().engine
+        devices = (device for device in devices if handoffs.can_send(engine, "native", device.user_id))
     _deliver_to_devices(devices, mapping, {
         "alert_type": atype, "severity": plan.severity.value,
         "job_id": plan.job_id, "printer_id": plan.printer_id, "spool_id": plan.spool_id},

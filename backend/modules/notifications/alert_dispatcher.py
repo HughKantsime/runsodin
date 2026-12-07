@@ -665,7 +665,7 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
         if handoffs:
             handoffs.finish_channel(engine, "native")
         for uid in plan.push_users:
-            if uid in eligible:
+            if uid in eligible and (not handoffs or handoffs.can_send(engine, "push", uid)):
                 # Push may remove expired subscriptions. Keep that cleanup in
                 # its own transaction, separate from the committed job session.
                 delivered = False
@@ -676,26 +676,25 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
                 if handoffs:
                     handoffs.finish(engine, [("push", uid)])
                 claim = pending_claims.pop((uid, 'push'), None)
-                if claim and not delivered:
-                    claim.release(db.get_bind().engine)
-        attempted = []
+                if claim and not delivered and (not handoffs or ('push', uid) not in handoffs.rows):
+                    claim.release(engine)
         for uid in plan.email_users:
-            if uid in eligible:
+            if uid in eligible and (not handoffs or handoffs.can_send(engine, "email", uid)):
                 args = (db, uid, plan.title, plan.message, plan.severity.value)
                 claim = pending_claims.pop((uid, 'email'), None)
-                attempted.append(('email', uid))
+                attempted = [('email', uid)]
                 if claim is None:
                     _deliver_email(*args)
-                    continue
-                release = partial(claim.release, db.get_bind().engine)
-                try:
-                    if _deliver_email(*args, release) is False:
-                        release()
-                except Exception:
-                    release()
-                    logger.warning("Postcommit email handoff failed for user %s", uid)
-        if handoffs:
-            handoffs.finish_channel(engine, "email")
+                else:
+                    try:
+                        delivered = _deliver_email(*args, partial(claim.release, engine)) is not False
+                    except Exception:
+                        delivered = False
+                        logger.warning("Postcommit email handoff failed for user %s", uid)
+                if handoffs:
+                    handoffs.finish(engine, attempted)
+                if claim and not delivered and (not handoffs or ('email', uid) not in handoffs.rows):
+                    claim.release(engine)
         attempted = ()
         if not plan.suppress_webhook:
             if org_id is None:
@@ -713,7 +712,8 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
                 provider = registry.get_provider("OrgSettingsProvider")
                 with dispatch_transaction(db.get_bind()) as settings_connection:
                     settings = provider.get_org_settings(settings_connection, org_id) if provider else {}
-                if settings.get("webhook_url"):
+                if settings.get("webhook_url") and (not handoffs or handoffs.can_send(
+                        engine, "org_webhook", org_webhook_key(settings["webhook_url"]))):
                     if handoffs:
                         attempted = handoffs.channel_keys("org_webhook")
                     handoff_webhook(pending_hooks, org_webhook_key(settings["webhook_url"]), engine,

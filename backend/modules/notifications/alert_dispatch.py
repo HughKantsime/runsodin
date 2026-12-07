@@ -11,6 +11,7 @@ import json
 import logging
 import math
 import threading
+from dataclasses import replace
 from functools import partial
 from typing import Optional
 
@@ -243,7 +244,7 @@ def dispatch_alert(
             # while the recipient cursor still holds a SQLite read lock.
             try:
                 with Session(bind=dispatch_engine) as mobile_db:
-                    deliver_mobile(mobile_db, plan)
+                    deliver_mobile(mobile_db, replace(plan, handoffs=handoffs))
             except Exception:
                 handoffs.finish_channel(dispatch_engine, "native")
                 raise
@@ -265,7 +266,8 @@ def dispatch_alert(
                     if provider:
                         with dispatch_engine.connect() as connection:
                             org_settings = provider.get_org_settings(connection, resource_org_id)
-                        if org_settings.get("webhook_url"):
+                        if org_settings.get("webhook_url") and handoffs.can_send(
+                                dispatch_engine, "org_webhook", org_webhook_key(org_settings["webhook_url"])):
                             from core.controlled_events import external_copy
                             external_title, external_message = external_copy(title, message, printer_id=printer_id, job_id=job_id)
                             handoff_webhook(pending_hooks, org_webhook_key(org_settings["webhook_url"]), dispatch_engine,
@@ -290,6 +292,8 @@ def dispatch_alert(
                     handoffs.finish_channel(dispatch_engine, channel)
                     continue  # The finally block releases this channel's unsent claims.
                 for uid in users:
+                    if not handoffs.can_send(dispatch_engine, channel, uid):
+                        continue
                     claim = pending_claims.pop((uid, channel), None)
                     options = {'immediate_claim': True} if claim and channel == 'push' else {}
                     try:
@@ -298,9 +302,8 @@ def dispatch_alert(
                     except Exception as exc:
                         log.debug("%s delivery failed for user %s (%s)", channel, uid, type(exc).__name__)
                         delivered = False
-                    if channel == 'push':
-                        handoffs.finish(dispatch_engine, [('push', uid)])
-                    if claim and not delivered:
+                    handoffs.finish(dispatch_engine, [(channel, uid)])
+                    if claim and not delivered and (channel, uid) not in handoffs.rows:
                         claim.release(dispatch_engine)
                 handoffs.finish_channel(dispatch_engine, channel)
 
