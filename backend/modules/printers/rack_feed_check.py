@@ -10,7 +10,8 @@ job. This check never stops a print.
 The tool mounted before the start is not this job's feed: it is ignored until the
 printer first changes it, or until printing has begun (a report of this job with
 gcode_state RUNNING and print.layer_num >= 1). From then on every reported source
-counts, the unchanged one included. Reports are partial: the layer and the source can
+counts, the unchanged one included, provided the printer reported it during this print:
+a source seen only before the send gives no verdict. Reports are partial: the layer and the source can
 arrive in different reports, so both are kept in the record and judged together.
 
 The record belongs to one print. It is removed when that print ends (the first report of
@@ -25,6 +26,7 @@ import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
+from typing import NamedTuple
 
 from sqlalchemy import JSON, bindparam, text
 
@@ -110,7 +112,12 @@ def printing_layer(raw):
 
 
 def observe(monitor, raw, status=None):
-    """Called under the monitor's lock for every report. No database work here. Never raises."""
+    """Called under the monitor's lock for every report. No database work here. Never raises.
+
+    The monitor remembers two things only: the last known source of each extruder
+    (``_rack_feed_known``, updated by every report) and what the worker last did
+    (``_rack_feed_judged``: the key of the last input it judged, or the input it failed to
+    judge). A send's progress lives in its stored record alone."""
     try:
         if not getattr(monitor, '_identified_h3c', False) or getattr(status, 'mqtt_retained', None) is True:
             return   # a replayed report is not what the printer feeds from now
@@ -121,20 +128,20 @@ def observe(monitor, raw, status=None):
         phase = 'active' if gcode_state in ACTIVE_STATES else 'ended' if gcode_state in ENDED_STATES else None
         # Only a layer this report itself carries: a remembered one can belong to the print before.
         begun = gcode_state == 'RUNNING' and printing_layer(raw)
-        # A report is partial. It is new when it changes a source, the print or its phase,
-        # or is the first of this state to show a layer being printed.
-        known = {**(getattr(monitor, '_rack_feed_known', None) or {}), **values}
+        previous = getattr(monitor, '_rack_feed_known', None) or {}
+        known = {**previous, **values}
         monitor._rack_feed_known = known
-        seen = (tuple(sorted(known.items())), subtask, phase)
-        if phase != 'active':
-            monitor._rack_feed_begun = None
-        first_layer = begun and getattr(monitor, '_rack_feed_begun', None) != seen
-        if seen == getattr(monitor, '_rack_feed_seen', None) and not first_layer:
-            return
-        monitor._rack_feed_seen = seen
-        if begun:
-            monitor._rack_feed_begun = seen
-        _submit(_process, monitor, values, subtask, phase, begun)
+        judged = getattr(monitor, '_rack_feed_judged', None)
+        # What was already judged for this print in this phase is not news again: its layer,
+        # and each extruder whose source it reported (a repeat of an unchanged source is
+        # news once: it shows the printer reporting the source during this print).
+        same = type(judged) is tuple and judged[1:3] == (subtask, phase)
+        shown = begun or (same and phase == 'active' and judged[3])
+        told = (judged[4] if same else frozenset()) | frozenset(values)
+        key = (tuple(sorted(known.items())), subtask, phase, shown, told)
+        if key == judged:
+            return   # nothing new since the last input that was judged
+        _submit(_process, monitor, key, previous, values, subtask, phase, begun)
     except Exception:
         log.warning('Feed check not run for printer %s', getattr(monitor, 'printer_id', None), exc_info=True)
 
@@ -159,37 +166,52 @@ def _submit(target, *args):
     _worker.submit(target, *args)
 
 
-def _process(monitor, values, subtask, phase, begun=False):
-    previous = getattr(monitor, '_rack_feed_last', None) or {}
+class Unjudged(NamedTuple):
+    """An input the worker could not judge. It is judged with the next report."""
+    previous: dict
+    values: dict
+    subtask: object
+    phase: object
+    begun: bool
+
+
+def _process(monitor, key, previous, values, subtask, phase, begun=False):
+    failed = getattr(monitor, '_rack_feed_judged', None)
+    if isinstance(failed, Unjudged):
+        previous = failed.previous
+        if (failed.subtask, failed.phase) == (subtask, phase):
+            values, begun = {**failed.values, **values}, begun or failed.begun
     try:
         if phase and isinstance(subtask, str) and subtask:
             check(monitor.printer_id, previous, values, subtask, begun=begun, ended=phase == 'ended')
-        monitor._rack_feed_last = {**previous, **values}
+        monitor._rack_feed_judged = key
     except Exception:
         log.warning('Feed check failed for printer %s; the next report retries',
                     getattr(monitor, 'printer_id', None), exc_info=True)
-        monitor._rack_feed_seen = monitor._rack_feed_begun = None
+        monitor._rack_feed_judged = Unjudged(previous, values, subtask, phase, begun)
 
 
 def _judge(record, previous, values, begun):
-    """Fold one report of this print into its record. True when the record changed."""
+    """Fold one report of this print into its record. True when the record changed.
+
+    Only a source the printer reported during this print is judged (record['last']).
+    One seen only before the send is no report of what this job feeds from: no verdict."""
     before = json.dumps(record, sort_keys=True)
     record['active'] = True
     if begun:
         record['begun'] = True
     last = record.setdefault('last', {})
-    # The source each extruder had before this print's first report of it.
-    for extruder, value in sorted({**values, **previous}.items()):
-        record['baseline'].setdefault(str(extruder), value)
     for extruder, value in values.items():
+        # The source this extruder had before the print's first report of it.
+        record['baseline'].setdefault(str(extruder), previous.get(extruder, value))
         last[str(extruder)] = value
     expected = {entry['source'] for entry in record['expected']}
-    for key, value in sorted({**record['baseline'], **last}.items()):
+    for key, value in sorted(last.items()):
         if not record.get('begun') and key not in record['changed']:
             # The tool mounted before the start is not this job's feed. Before the
             # first layer it is ignored until the printer first changes it (unloading
             # it is a change). Once printing has begun, nothing is ignored.
-            if value == record['baseline'][key]:
+            if value == record['baseline'].get(key, value):
                 continue
             record['changed'].append(key)
         if type(value) is not int or value >> 8 == NO_SOURCE_UNIT:
@@ -198,6 +220,11 @@ def _judge(record, previous, values, begun):
             record['reported'] = value
             break
     return json.dumps(record, sort_keys=True) != before
+
+
+def _same(record, job, subtask):
+    """Whether this is still the record of that send (a new send replaces the row)."""
+    return record is not None and record.get('job') == job and record.get('subtask') == subtask
 
 
 def check(printer_id, previous, values, subtask, *, begun=False, ended=False):
@@ -237,32 +264,33 @@ def close(printer_id, job_id):
     return True
 
 
-def _alert(engine, printer_id, record, *, remove=False):
+def _alert(engine, printer_id, found, *, remove=False):
     """The alert consumes the finding in its own transaction: a failed delivery is retried
-    by the next report, a delivered one is never repeated for this job."""
-    subtask = record['subtask']
-    metadata = {'kind': 'rack_feed_mismatch', 'reported_source': record['reported'],
-                'expected_sources': [entry['source'] for entry in record['expected']]}
-    dispatch_mismatch(engine, printer_id, subtask, metadata)
+    by the next report, a delivered one is never repeated for this job. Every step holds
+    the row lock and acts only on the record of the same job and print name."""
+    job, subtask = found.get('job'), found['subtask']
+    metadata = {'kind': 'rack_feed_mismatch', 'reported_source': found['reported'],
+                'expected_sources': [entry['source'] for entry in found['expected']]}
+    dispatch_mismatch(engine, printer_id, subtask, metadata, job)
     with engine.begin() as conn:
         record = _locked(conn, printer_id)
-        if record is None or record.get('subtask') != subtask:
-            return
+        if not _same(record, job, subtask):
+            return   # a new send took the row: nothing of it is touched
         if not record.get('alerted'):
             raise RuntimeError('The feed alert was not staged')
         if remove:
             _remove(conn, printer_id)
 
 
-def dispatch_mismatch(engine, printer_id, subtask, metadata):
+def dispatch_mismatch(engine, printer_id, subtask, metadata, job):
     from modules.notifications.alert_dispatch import dispatch_alert
     return dispatch_alert(AlertType.PRINTER_ERROR, AlertSeverity.CRITICAL, '', printer_id=printer_id, metadata=metadata,
-                          pending_claim=partial(_take, printer_id=printer_id, subtask=subtask), dispatch_engine=engine)
+                          pending_claim=partial(_take, printer_id=printer_id, subtask=subtask, job=job), dispatch_engine=engine)
 
 
-def _take(conn, *, printer_id, subtask):
+def _take(conn, *, printer_id, subtask, job):
     record = _locked(conn, printer_id)
-    if record is None or record.get('subtask') != subtask or record.get('alerted') or 'reported' not in record:
+    if not _same(record, job, subtask) or record.get('alerted') or 'reported' not in record:
         return None
     record['alerted'] = True
     _save(conn, printer_id, record)

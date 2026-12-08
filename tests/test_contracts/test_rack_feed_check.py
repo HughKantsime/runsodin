@@ -268,14 +268,14 @@ def test_only_this_send_on_a_rack_printer_is_judged(rack):
     other = SimpleNamespace(printer_id=9, _identified_h3c=False, _state={})
     see(other, report(OLD_TOOL))
     see(other, report(wrong))
-    assert rack.alerts == [] and not hasattr(other, '_rack_feed_seen')
+    assert rack.alerts == [] and not hasattr(other, '_rack_feed_known') and not hasattr(other, '_rack_feed_judged')
     # No record for the printer (nothing sent from here): no verdict, no error.
     with rack.engine.begin() as db:
         db.execute(text('DELETE FROM system_config'))
     lone = rack.monitor()
     see(lone, report(OLD_TOOL))
     see(lone, report(wrong))
-    assert rack.alerts == [] and rack.record() is None and lone._rack_feed_last == {0: wrong}
+    assert rack.alerts == [] and rack.record() is None and lone._rack_feed_known == {0: wrong}
 
 
 @both_databases
@@ -304,7 +304,7 @@ def test_alert_writer_that_stages_nothing_is_retried(rack, monkeypatch):
     feed.record_send(9, 81, REMOTE, [7], {8: 248})
     wrong = (32 << 8) | 4
     see(monitor, report(wrong))
-    assert rack.alerts == [] and 'alerted' not in rack.record() and monitor._rack_feed_seen is None
+    assert rack.alerts == [] and 'alerted' not in rack.record() and isinstance(monitor._rack_feed_judged, feed.Unjudged)
     monkeypatch.setattr(alert_dispatch, 'dispatch_alert', working)
     see(monitor, report(wrong))
     assert len(rack.alerts) == 1 and rack.record()['alerted'] is True
@@ -323,36 +323,56 @@ def test_education_job_follows_the_printer_alert_rule(rack):
 
 def test_observe_never_raises_and_does_no_database_work_itself(monkeypatch):
     submitted = []
-    monkeypatch.setattr(feed, '_submit', lambda target, *args: submitted.append(args))
+
+    def judged(target, monitor, key, *args):   # the worker judged it: only then is the input not news
+        submitted.append(args)
+        monitor._rack_feed_judged = key
+    monkeypatch.setattr(feed, '_submit', judged)
     monkeypatch.setattr(feed, 'current_engine', None)  # any database use here would fail
     monitor = SimpleNamespace(printer_id=9, _identified_h3c=True, _state={'gcode_state': 'RUNNING', 'subtask_name': SUBTASK})
+    source = {'device': {'extruder': {'info': [{'id': 0, 'snow': EXTERNAL_8}]}}}
     feed.observe(monitor, report(OLD_TOOL))
     feed.observe(monitor, report(OLD_TOOL))  # unchanged: not submitted again
-    feed.observe(monitor, {'device': {'extruder': {'info': [{'id': 0, 'snow': EXTERNAL_8}]}}})  # a delta without state
-    assert [args[1:] for args in submitted] == [
-        ({0: OLD_TOOL}, SUBTASK, 'active', False), ({0: EXTERNAL_8}, SUBTASK, 'active', False)]
+    feed.observe(monitor, source)  # a delta without state
+    assert submitted == [({}, {0: OLD_TOOL}, SUBTASK, 'active', False),
+                         ({0: OLD_TOOL}, {0: EXTERNAL_8}, SUBTASK, 'active', False)]
     # The first layer is news even when the source is unchanged; a remembered layer is not used.
     monitor._state['layer_num'] = 54
-    feed.observe(monitor, {'device': {'extruder': {'info': [{'id': 0, 'snow': EXTERNAL_8}]}}})
-    feed.observe(monitor, {'layer_num': 1, 'device': {'extruder': {'info': [{'id': 0, 'snow': EXTERNAL_8}]}}})
-    assert [args[1:] for args in submitted[2:]] == [({0: EXTERNAL_8}, SUBTASK, 'active', True)]
-    # Partial reports: a layer without a source is news once; repeats of either part are not.
-    monitor._rack_feed_begun = None
-    feed.observe(monitor, {'layer_num': 2})
-    feed.observe(monitor, {'layer_num': 2})
-    feed.observe(monitor, {'device': {'extruder': {'info': [{'id': 0, 'snow': EXTERNAL_8}]}}})
-    feed.observe(monitor, {'mc_percent': 4})
-    assert [args[1:] for args in submitted[3:]] == [({}, SUBTASK, 'active', True)]
-    # The end of the print is submitted once, with or without a source.
+    feed.observe(monitor, source)
+    feed.observe(monitor, {'layer_num': 1, **source})
+    assert submitted[2:] == [({0: EXTERNAL_8}, {0: EXTERNAL_8}, SUBTASK, 'active', True)]
+    # Partial reports: once the layer is judged, repeats of either part are not news.
+    for raw in ({'layer_num': 2}, source, {'mc_percent': 4}, {'layer_num': 3, **source}):
+        feed.observe(monitor, raw)
+    assert len(submitted) == 3
+    # The end of the print is submitted once, with or without a source; then a new print's layer is news.
     feed.observe(monitor, {'gcode_state': 'FINISH'})
     feed.observe(monitor, {'gcode_state': 'FINISH', 'layer_num': 60})
-    assert [args[1:] for args in submitted[4:]] == [({}, SUBTASK, 'ended', False)]
-    del submitted[2:]
+    feed.observe(monitor, {'gcode_state': 'RUNNING'})
+    feed.observe(monitor, {'layer_num': 1})
+    assert submitted[3:] == [({0: EXTERNAL_8}, {}, SUBTASK, 'ended', False), ({0: EXTERNAL_8}, {}, SUBTASK, 'active', False),
+                             ({0: EXTERNAL_8}, {}, SUBTASK, 'active', True)]
+    assert monitor._rack_feed_known == {0: EXTERNAL_8}
     feed.observe(monitor, 'not a report')
     feed.observe(object(), report(OLD_TOOL))
-    # A failing check is logged, and the next report is submitted again.
-    feed._process(monitor, {0: EXTERNAL_8}, SUBTASK, 'active')
-    assert monitor._rack_feed_seen is None and monitor._rack_feed_begun is None and not hasattr(monitor, '_rack_feed_last')
+    # An input that was not judged is never deduplicated: every report submits until one succeeds.
+    monkeypatch.setattr(feed, '_submit', lambda target, *args: submitted.append(args[2:]))
+    monitor._rack_feed_judged = None
+    feed.observe(monitor, {'mc_percent': 5})
+    feed.observe(monitor, {'mc_percent': 5})
+    assert len(submitted) == 8
+    # A failing check is logged; its whole input is kept and judged with the next report.
+    feed._process(monitor, 'key', {0: OLD_TOOL}, {0: EXTERNAL_8}, SUBTASK, 'active', True)
+    assert monitor._rack_feed_judged == feed.Unjudged({0: OLD_TOOL}, {0: EXTERNAL_8}, SUBTASK, 'active', True)
+    calls = []
+    monkeypatch.setattr(feed, 'check', lambda *args, **kwargs: calls.append((args, kwargs)))
+    feed._process(monitor, 'next', {0: EXTERNAL_8}, {1: OLD_TOOL}, SUBTASK, 'active', False)
+    assert calls == [((9, {0: OLD_TOOL}, {0: EXTERNAL_8, 1: OLD_TOOL}, SUBTASK), dict(begun=True, ended=False))]
+    assert monitor._rack_feed_judged == 'next'
+    # Input of another print or phase is not carried into this one; its earlier picture is.
+    monitor._rack_feed_judged = feed.Unjudged({0: OLD_TOOL}, {0: EXTERNAL_8}, 'earlier', 'active', True)
+    feed._process(monitor, 'later', {0: EXTERNAL_8}, {}, SUBTASK, 'active', False)
+    assert calls[1:] == [((9, {0: OLD_TOOL}, {}, SUBTASK), dict(begun=False, ended=False))]
 
 
 def test_deleting_a_printer_clears_its_feed_check_state():
@@ -553,15 +573,107 @@ def test_unchanged_source_then_a_layer_report_without_a_source(rack, restart):
 
 
 @both_databases
-def test_source_seen_only_before_the_send_is_judged_when_printing_begins(rack):
-    # The printer never repeats the source during this print: the stored one from before stands.
+@pytest.mark.parametrize('restart', [False, True])
+def test_source_seen_only_before_the_send_gives_no_verdict(rack, restart):
+    # No report of the source during the send: no verdict, however far the print gets.
     monitor = rack.monitor()
     see(monitor, report(OLD_TOOL, state='IDLE', subtask='earlier'))
     feed.record_send(9, 81, REMOTE, [7], {8: 248})
     see(monitor, {'gcode_state': 'PREPARE', 'subtask_name': SUBTASK})
-    assert rack.record()['baseline'] == {'0': OLD_TOOL} and rack.record()['last'] == {} and rack.alerts == []
-    see(rack.monitor(_state={'gcode_state': 'RUNNING', 'subtask_name': SUBTASK}), {'layer_num': 1})
-    assert len(rack.alerts) == 1 and rack.alerts[0]['metadata']['reported_source'] == OLD_TOOL
+    if restart:
+        monitor = rack.monitor(_state={'gcode_state': 'PREPARE', 'subtask_name': SUBTASK})
+    see(monitor, {'gcode_state': 'RUNNING', 'layer_num': 1})
+    see(monitor, {'layer_num': 2})
+    record = rack.record()
+    assert rack.alerts == [] and (record['begun'], record['baseline'], record['last']) == (True, {}, {})
+    see(monitor, {'gcode_state': 'FINISH'})
+    assert rack.alerts == [] and rack.record() is None
+
+
+@both_databases
+@pytest.mark.parametrize('restart', [False, True])
+def test_source_repeated_once_during_the_send_is_judged_at_layer_one(rack, restart):
+    monitor = rack.monitor()
+    see(monitor, report(OLD_TOOL, state='IDLE', subtask='earlier'))
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    see(monitor, {'gcode_state': 'PREPARE', 'subtask_name': SUBTASK})
+    see(monitor, SOURCE_ONLY)   # the same value as before the send, reported during it
+    assert rack.alerts == [] and rack.record()['last'] == {'0': OLD_TOOL} and rack.record()['changed'] == []
+    if restart:
+        monitor = rack.monitor(_state={'gcode_state': 'PREPARE', 'subtask_name': SUBTASK})
+    see(monitor, {'gcode_state': 'RUNNING', 'layer_num': 0})
+    assert rack.alerts == []
+    see(monitor, {'layer_num': 1})
+    alert, = rack.alerts
+    assert alert['message'].startswith('The printer is feeding from position 3. Job 81 was sent to position 8')
+
+
+@both_databases
+def test_failed_delivery_then_a_report_without_a_source_and_then_a_new_job(rack):
+    monitor = rack.monitor()
+    see(monitor, report(OLD_TOOL, state='IDLE', subtask='earlier'))
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    rack.failures.append(RuntimeError('delivery unavailable'))
+    see(monitor, report(OLD_TOOL, layer=1))
+    assert rack.alerts == [] and rack.record()['reported'] == OLD_TOOL
+    assert monitor._rack_feed_known == {0: OLD_TOOL} and isinstance(monitor._rack_feed_judged, feed.Unjudged)
+    see(monitor, {'mc_percent': 3})   # no source, nothing new: still judged, because the last input was not
+    assert len(rack.alerts) == 1 and rack.alerts[0]['job'] == 81
+    see(monitor, {'mc_percent': 4})
+    see(monitor, {'gcode_state': 'FINISH'})
+    assert len(rack.alerts) == 1 and rack.record() is None
+    # The next job on this printer: the wrong tool is still mounted and the printer reports it again.
+    feed.record_send(9, 82, 'second.gcode.3mf', [7], {8: 248})
+    see(monitor, {'gcode_state': 'PREPARE', 'subtask_name': 'second.gcode'})
+    see(monitor, SOURCE_ONLY)
+    assert rack.record()['baseline'] == {'0': OLD_TOOL} and len(rack.alerts) == 1
+    see(monitor, {'gcode_state': 'RUNNING', 'layer_num': 1})
+    assert [alert['job'] for alert in rack.alerts] == [81, 82]
+
+
+@both_databases
+def test_check_that_fails_before_it_stores_anything_is_judged_again_in_full(rack, monkeypatch):
+    monitor = rack.monitor()
+    see(monitor, report(OLD_TOOL, state='IDLE', subtask='earlier'))
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    wrong = (32 << 8) | 4
+    working = feed.current_engine
+
+    def down():
+        raise RuntimeError('database unavailable')
+    monkeypatch.setattr(feed, 'current_engine', down)
+    see(monitor, report(wrong, layer=1))
+    assert rack.record()['baseline'] == {} and monitor._rack_feed_known == {0: wrong}
+    monkeypatch.setattr(feed, 'current_engine', working)
+    see(monitor, {'mc_percent': 3})   # neither the source nor the layer is in this report
+    assert len(rack.alerts) == 1 and rack.record()['baseline'] == {'0': OLD_TOOL} and rack.record()['begun'] is True
+
+
+@both_databases
+def test_record_replaced_by_a_new_send_of_the_same_name_is_left_alone(rack, monkeypatch):
+    """Between finding the old job's record and removing or alerting it, a new send of the
+    same file name takes the row: the new record is neither removed nor alerted."""
+    from modules.notifications import alert_dispatch
+    deliver = alert_dispatch.dispatch_alert
+
+    def replaced_meanwhile(*args, **kwargs):
+        feed.record_send(9, 82, REMOTE, [7], {8: 248})
+        return deliver(*args, **kwargs)
+    fresh = {'subtask': SUBTASK, 'job': 82, 'baseline': {}, 'changed': [],
+             'expected': [{'source': EXTERNAL_8, 'position': 8, 'external': True}]}
+    for finish in (lambda: feed.close(9, 81), lambda: feed.check(9, {}, {}, SUBTASK, ended=True),
+                   lambda: feed.check(9, {}, {}, SUBTASK)):
+        feed.record_send(9, 81, REMOTE, [7], {8: 248})
+        rack.failures.append(RuntimeError('delivery unavailable'))
+        see(rack.monitor(), report(OLD_TOOL, layer=1))
+        assert rack.record()['reported'] == OLD_TOOL and rack.record()['job'] == 81
+        monkeypatch.setattr(alert_dispatch, 'dispatch_alert', replaced_meanwhile)
+        finish()
+        monkeypatch.setattr(alert_dispatch, 'dispatch_alert', deliver)
+        assert rack.record() == fresh and rack.alerts == []
+    # The old job's end, recorded late, does not touch the new job's record either.
+    feed.close(9, 81)
+    assert rack.record() == fresh
 
 
 @both_databases
