@@ -123,6 +123,23 @@ def _ctime_drift(edit, engine, root, tid, evidence, path, admitted_response):
     assert receipt['phase'] == 'complete' and receipt['playback_available']
 
 
+def test_ctime_drift_still_refuses_delete_until_recheck(ready):
+    # B214a loosened reads only: removal keeps requiring the stored ctime.
+    from core.timelapse_request_budget import VerificationBudget
+    from modules.archives.timelapse_lifetime_prepare import prepare_request_lifetime_retirement
+    from modules.archives.timelapse_lifetime_action import RetirementUnavailable
+    engine, root, tid, evidence, path = ready
+    with Session(engine) as db:
+        nonce = db.execute(text('SELECT ownership_operation_id FROM timelapses WHERE id=:id'), {'id': tid}).scalar_one()
+    with pytest.raises(RetirementUnavailable) as refused:
+        prepare_request_lifetime_retirement(engine, root, tid, credential(engine), expected_nonce=nonce,
+                                            budget=VerificationBudget())
+    assert refused.value.reason == 'object_changed'
+    with Session(engine) as db:
+        assert db.execute(text('SELECT retirement_operation_id FROM timelapses WHERE id=:id'), {'id': tid}).scalar_one() is None
+    assert path.exists()
+
+
 def test_same_size_content_change_with_restored_mtime_refuses(ready):
     engine, root, tid, evidence, path = ready
     original = path.stat()
