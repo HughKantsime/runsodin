@@ -96,8 +96,15 @@ def test_external_feed_advisory_requires_an_identified_rack():
     slot = FilamentSlot(slot_number=3, filament_type=FilamentType.EMPTY, tray_observation={
         'rack_filament_sources': {'ams': {}, 'vir_slot': {'type': 'TPU'}}})
     printer = Printer(api_type='bambu', model='H3C')
-    assert sm.filament_compatibility_warning(printer, [slot], 'tpu') == (
-        'TPU is fed from outside the AMS at position 3. O.D.I.N. cannot send to it yet.')
+    # The printer's own reading on an identified rack counts as loaded: no advisory.
+    assert sm.filament_compatibility_warning(printer, [slot], 'tpu') is None
+    # A reading of another material is named as what the printer has.
+    assert sm.filament_compatibility_warning(printer, [slot], 'petg') == 'Job requires petg but printer has TPU loaded'
+    # An empty tray with no reading is still nothing loaded.
+    bare = FilamentSlot(slot_number=3, filament_type=FilamentType.EMPTY, tray_observation={
+        'rack_filament_sources': {'ams': {}}})
+    assert sm.filament_compatibility_warning(printer, [bare], 'tpu') == (
+        'Job requires tpu but printer has no filament loaded')
     printer.model = None
     assert sm.filament_compatibility_warning(printer, [slot], 'tpu') == (
         'Job requires tpu but printer has no filament loaded')

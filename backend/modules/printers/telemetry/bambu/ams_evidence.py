@@ -23,6 +23,9 @@ class RawTrayFact:
     extruder: int | None = None
     color_hex: str | None = None
     externally_fed: bool = False
+    # The printer's own reading for an externally fed rack position (empty AMS tray).
+    external_material: str | None = None
+    external_color_hex: str | None = None
 
 
 def parse_raw_ams_facts(print_packet, *, h3c=False) -> tuple[RawTrayFact, ...]:
@@ -64,10 +67,10 @@ def parse_raw_ams_facts(print_packet, *, h3c=False) -> tuple[RawTrayFact, ...]:
         extruder = (int(info, 16) >> 8) & 0xf if type(info) is str and re.fullmatch('[0-9a-fA-F]{1,8}', info) else None
         bindings[int(unit['id'])] = extruder if extruder in (0, 1) else None
     virtual = print_packet.get('vir_slot')
-    external_ids = set()
+    external = {}
     if h3c and isinstance(virtual, list):
-        external_ids = {str(reading.get('id')) for reading in virtual
-                        if isinstance(reading, dict) and named_filament(reading.get('tray_type'))}
+        external = {str(reading.get('id')): reading for reading in virtual
+                    if isinstance(reading, dict) and named_filament(reading.get('tray_type'))}
     result = []
     for slot, tray in entries:
         unit, tray_id = unit_and_tray(slot, h3c=h3c)
@@ -89,7 +92,10 @@ def parse_raw_ams_facts(print_packet, *, h3c=False) -> tuple[RawTrayFact, ...]:
             state = 'unknown'
         else:
             state = 'invalid'
+        reading = external.get(str(rack_slot_id(slot))) if state == 'explicit_empty' else None
         result.append(RawTrayFact(slot, unit, tray_id, material, state, extruder=bindings.get(unit),
                                   color_hex=hex_color(tray.get('tray_color')) if h3c else None,
-                                  externally_fed=state == 'explicit_empty' and str(rack_slot_id(slot)) in external_ids))
+                                  externally_fed=reading is not None,
+                                  external_material=named_filament(reading.get('tray_type')) if reading else None,
+                                  external_color_hex=hex_color(reading.get('tray_color')) if reading else None))
     return tuple(sorted(result, key=lambda fact: fact.slot_number))

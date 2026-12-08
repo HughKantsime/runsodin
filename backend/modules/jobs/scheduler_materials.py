@@ -138,28 +138,26 @@ def refusal_text(missing: Tuple[str, ...], pinned_name: Optional[str] = None, to
     return f"no printer has {labels} loaded"
 
 
-def external_material_warning(label, position):
-    return (f"{label} is fed from outside the AMS at position {position}. "
-            "O.D.I.N. cannot send to it yet.")
-
-
 def filament_compatibility_warning(printer, slots, filament_type: str) -> Optional[str]:
     """Material advisory for job creation when the printer has recorded slots."""
     from modules.printers.services import external_filament, identified_h3c
 
-    loaded_types = {
-        slot.filament_type.value.upper() for slot in slots
-        if slot.filament_type and slot.filament_type.value.upper() != 'EMPTY'
-    }
+    rack = identified_h3c(printer)
+    loaded_types, external_types = set(), set()
+    for slot in slots:
+        kind = slot.filament_type.value if slot.filament_type else None
+        # An externally fed rack position holds what the printer reads there.
+        external = rack and external_filament(slot.slot_number, slot.filament_type, slot.tray_observation)
+        if external:
+            kind = external['filament_type']
+            external_types.add(kind)
+        if kind and kind.upper() != 'EMPTY':
+            loaded_types.add(kind.upper())
     if filament_type.upper() in loaded_types:
         return None
     required = print_payload.canonical_material(filament_type)
-    if required and identified_h3c(printer) and all(
-            print_payload.canonical_loaded_material(label) != required for label in loaded_types):
-        for slot in slots:
-            external = external_filament(slot.slot_number, slot.filament_type, slot.tray_observation)
-            if external and print_payload.canonical_loaded_material(external['filament_type']) == required:
-                return external_material_warning(required, slot.slot_number)
+    if required and any(print_payload.canonical_loaded_material(label) == required for label in external_types):
+        return None
     if loaded_types:
         return f"Job requires {filament_type} but printer has {', '.join(sorted(loaded_types))} loaded"
     return f"Job requires {filament_type} but printer has no filament loaded"
@@ -176,8 +174,6 @@ class MaterialPlan:
         self.loaded = loaded or {}
         self._refused: Dict[int, List[Tuple[str, ...]]] = {}
         self._passed: Set[int] = set()
-        self._external_positions: Dict[int, Dict[str, int]] = {}
-        self._external_reasons: Dict[int, str] = {}
 
     @classmethod
     def load(cls, db: Session, printer_ids: Iterable[int], job_ids: Optional[Iterable[int]] = None) -> "MaterialPlan":
@@ -190,20 +186,13 @@ class MaterialPlan:
         from modules.printers.services import identified_h3c, external_filament
         for row in db.execute(_LOADED_SQL, {'ids': sorted(ids)}).mappings():
             pid, kind = row['printer_id'], row['filament_type']
-            by_printer.setdefault(pid, []).append(kind)
             if kind == 'empty' and row['tray_observation'] and identified_h3c(row):
+                # An externally fed rack position counts as loaded with the printer's reading.
                 external = external_filament(row['slot_number'], kind, row['tray_observation'])
                 if external:
-                    positions = plan._external_positions.setdefault(pid, {})
-                    label = print_payload.canonical_loaded_material(external['filament_type'])
-                    if label:
-                        positions.setdefault(label, row['slot_number'])
+                    kind = external['filament_type']
+            by_printer.setdefault(pid, []).append(kind)
         plan.loaded = {pid: loaded_materials(types) for pid, types in by_printer.items()}
-        # An external feed with every AMS row empty is a known empty set of
-        # sendable materials. Preserve the unknown policy for unrecognised spools.
-        for pid in plan._external_positions:
-            if all(kind == 'empty' for kind in by_printer[pid]):
-                plan.loaded[pid] = ()
         needed, params = _NEEDED_SQL, {}
         if job_ids is not None:
             # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- a fixed clause joined to the module's own constant statement; job ids are a bound expanding parameter
@@ -221,11 +210,6 @@ class MaterialPlan:
         gap = missing_materials(loaded, needed) if needed and loaded is not None else ()
         if gap and self.mode == REQUIRE:
             self._refused.setdefault(job_id, []).append(gap)
-            external = self._external_positions.get(printer_id, {})
-            for label in gap:
-                if label in external:
-                    self._external_reasons.setdefault(job_id, external_material_warning(label, external[label]))
-                    break
             return True
         self._passed.add(job_id)
         return False
@@ -245,8 +229,6 @@ class MaterialPlan:
         passed the other filters was refused for material."""
         if job_id in self._passed or job_id not in self._refused:
             return None
-        if job_id in self._external_reasons:
-            return self._external_reasons[job_id]
         gaps = self._refused[job_id]
         if pinned_name:
             return refusal_text(min(gaps, key=len), pinned_name)

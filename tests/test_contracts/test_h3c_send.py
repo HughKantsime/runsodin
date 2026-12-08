@@ -231,12 +231,15 @@ def test_offline_plate_checks_without_opt_in(target, review_db, problem, reason)
 
 
 @pytest.mark.parametrize('protocol', ['legacy', 'v2'])
-@pytest.mark.parametrize('outcome', ['manual', 'auto', 'farm_mapping', 'colour_changed', 'inventory_colour_changed', 'crossed', 'crossed_empty_tray', 'uncalibrated', 'timeout', 'busy', 'lock_unavailable', 'transfer', 'refused_connection', 'tls', 'no_suback', 'mqtt_down', 'mqtt_lost', 'sub_refused', 'write_failed', 'upload_rejected', 'start_rejected', 'no_reply', 'empty_tray', 'external_after_upload', 'live_external_only', 'cached_external_only', 'changed_tool'])
+@pytest.mark.parametrize('outcome', ['manual', 'auto', 'farm_mapping', 'colour_changed', 'inventory_colour_changed', 'crossed', 'crossed_empty_tray', 'uncalibrated', 'timeout', 'busy', 'lock_unavailable', 'transfer', 'refused_connection', 'tls', 'no_suback', 'mqtt_down', 'mqtt_lost', 'sub_refused', 'write_failed', 'upload_rejected', 'start_rejected', 'no_reply', 'empty_tray', 'external_after_upload', 'live_external_only', 'external_matching', 'external_matching_send_open', 'cached_external_only', 'changed_tool'])
 def test_one_checked_dispatch(target, review_db, monkeypatch, caplog, protocol, outcome):
     from modules.printers.telemetry.bambu import ftp_upload, project_reply
     from tests.test_contracts.test_multi_source_ams_dispatch import transport
     path, report = target
     events = []
+    if outcome == 'external_matching_send_open':
+        from modules.printers import rack_filament
+        monkeypatch.setattr(rack_filament, 'EXTERNAL_FEED_SEND_AVAILABLE', True)
     if outcome == 'auto':
         review_db.execute(text('UPDATE jobs SET ams_mapping=NULL WHERE id=53'))
         review_db.commit()
@@ -271,7 +274,11 @@ def test_one_checked_dispatch(target, review_db, monkeypatch, caplog, protocol, 
             review_db.commit()
         if outcome in ('external_after_upload', 'live_external_only'):
             next(s for s in report['vir_slot'] if s['id'] == '247')['tray_type'] = 'TPU'
-        if outcome in ('empty_tray', 'external_after_upload', 'live_external_only', 'cached_external_only'):
+        if outcome.startswith('external_matching'):
+            # Position 9: empty AMS tray, and the printer itself reads the filament the job needs.
+            next(s for s in report['vir_slot'] if s['id'] == '247').update(tray_type='PLA', tray_color=COLORS[0] + 'FF')
+        if outcome in ('empty_tray', 'external_after_upload', 'live_external_only', 'cached_external_only',
+                       'external_matching', 'external_matching_send_open'):
             report['ams']['tray_exist_bits'] = hex(255 << 28)
         if outcome == 'changed_tool':
             report['device']['nozzle']['exist'] &= ~(1 << 24)
@@ -418,8 +425,18 @@ def test_one_checked_dispatch(target, review_db, monkeypatch, caplog, protocol, 
     elif outcome == 'changed_tool':
         assert not ok and 'Position 9' in message and events == ['upload']
     elif outcome in ('external_after_upload', 'live_external_only'):
-        assert not ok and message == 'Position 9 is fed from outside the AMS. O.D.I.N. cannot send to it yet.'
-        assert 'code=external_feed' in caplog.text and events == ['upload']
+        # The printer reads TPU at the externally fed position; the job needs PLA there.
+        assert not ok and message == 'Filament 1 needs PLA. Position 9 holds TPU.'
+        assert 'code=material_mismatch' in caplog.text and events == ['upload']
+    elif outcome == 'external_matching':
+        # Every check accepts the position; the one stop before the command refuses the send.
+        assert not ok and message == 'Sending to an externally fed position is not available yet'
+        assert 'code=external_feed' in caplog.text and events == ['upload'] and sent == []
+    elif outcome == 'external_matching_send_open':
+        # With that one stop lifted nothing else refuses. The payload is not pinned here:
+        # the command for an externally fed position is still to be read from a capture.
+        assert ok, message
+        assert events == ['upload', 'start'] and len(sent) == 1
     elif outcome in ('empty_tray', 'cached_external_only'):
         assert not ok and message == 'Position 9 is empty.'
         assert 'code=tray_material_unreported' in caplog.text and events == ['upload']
@@ -1200,41 +1217,119 @@ def test_pre_upload_gate_without_refusal_keeps_its_fallback(target, monkeypatch)
     assert dispatch.dispatch_job(59, 53) == (False, dispatch._gate_refusal_message(gate))
 
 
-def test_external_feed_refused_before_upload_and_excluded_from_mapping(target, review_db, monkeypatch):
+def test_external_feed_position_is_a_candidate_until_the_send(target, review_db, monkeypatch):
+    """An externally fed position (empty AMS tray, printer reading present) is a normal candidate
+    for the chooser, automatic mapping, the saved-mapping check and the pre-upload check, judged
+    by the printer's reading. Only the one stop before the command still refuses the send."""
     from datetime import datetime, timezone
-    from core.ams_mapping import preview, validate_for_printer
-    from fastapi import HTTPException
+    from core.ams_mapping import mapping_materials, preview, validate_for_printer
+    from core.print_payload import MappingMaterialMismatch
+    from modules.printers import rack_filament
     from tests.test_contracts.test_multi_source_ams_dispatch import transport
 
-    path, _ = target
+    path, report = target
     position = MAPPING[0] + 1
     stamp = datetime.now(timezone.utc).isoformat()
-    state = {'rack_filament_sources': {'ams': {'type': ''},
-             'vir_slot': {'type': 'PLA', 'color': COLORS[0] + 'FF', 'observed_at': stamp}}}
-    review_db.execute(text("UPDATE filament_slots SET filament_type='empty',color_hex=NULL,tray_observation=:state "
-                           "WHERE printer_id=59 AND slot_number=:position"), {'position': position, 'state': json.dumps(state)})
-    review_db.commit()
-    # Give the first source an exact, usable alternative to its now external position.
-    review_db.execute(text("UPDATE filament_slots SET color_hex=:color WHERE printer_id=59 AND slot_number=1"),
-                      {'color': COLORS[0]})
-    review_db.commit()
+
+    def feed(material):
+        """Empty the AMS tray; ``material`` is the printer's own reading (None: no reading)."""
+        sources = {'ams': {'type': ''}}
+        if material:
+            sources['vir_slot'] = {'type': material, 'color': COLORS[0] + 'FF', 'observed_at': stamp}
+        review_db.execute(text("UPDATE filament_slots SET filament_type='empty',color_hex=NULL,tray_observation=:state "
+                               "WHERE printer_id=59 AND slot_number=:position"),
+                          {'position': position, 'state': json.dumps({'rack_filament_sources': sources})})
+        review_db.commit()
+
+    feed('PLA')
     job = dispatch._load_job(53)
+    creds = dispatch._get_printer_info(59)
     actor = dict(id=1, role='admin', group_id=None)
+    entries = [dict(source_slot=i+1, target_slot=t+1) for i, t in enumerate(MAPPING)]
+
+    # Chooser: eligible, carrying the reading's material and colour, and marked externally fed.
+    plan = preview(review_db, job['filaments_json'], 59, actor, stored_path=path)
+    assert position in plan['required'][0]['eligible']
+    shown = {tray['slot']: tray for tray in plan['available']}
+    assert (shown[position]['material'], shown[position]['color_hex'], shown[position]['externally_fed']) == (
+        'PLA', COLORS[0], True)
+    assert [slot for slot, tray in shown.items() if tray['externally_fed']] == [position]
+    assert plan['rack_mapping'][0] == {'source_slot': 1, 'target_slot': position}
+    # Automatic mapping, saved mapping and the pre-upload check accept it.
+    assert mapping_materials(review_db, 59, 'bambu')[position] == 'PLA'
+    auto, error = dispatch._validated_print_options({**job, 'ams_mapping': None}, creds, path, job['payload_sha256'])
+    assert error is None and auto['ams_mapping'] == MAPPING
+    assert validate_for_printer(review_db, entries, job['filaments_json'], 59, actor, stored_path=path) == MAPPING
+    options, error = dispatch._validated_print_options(job, creds, path, job['payload_sha256'])
+    assert error is None and options['ams_mapping'] == MAPPING
+    review_db.rollback()
+
+    # A reading that names another material is refused at each of the same checks.
+    feed('TPU')
+    mismatch = f'Filament 1 needs PLA. Position {position} holds TPU.'
     plan = preview(review_db, job['filaments_json'], 59, actor, stored_path=path)
     assert all(position not in source['eligible'] for source in plan['required'])
-    assert plan['rack_mapping'][0] == {'source_slot': 1, 'target_slot': 1}
-    assert all(choice['target_slot'] != position for choice in plan['rack_mapping'])
-    auto, error = dispatch._validated_print_options({**job, 'ams_mapping': None}, dispatch._get_printer_info(59),
-                                                    path, job['payload_sha256'])
-    assert error is None and auto['ams_mapping'][0] == 0 and position - 1 not in auto['ams_mapping']
-    entries = [dict(source_slot=i+1, target_slot=t+1) for i, t in enumerate(MAPPING)]
-    sentence = f'Position {position} is fed from outside the AMS. O.D.I.N. cannot send to it yet.'
-    with pytest.raises(HTTPException) as refused:
+    with pytest.raises(MappingMaterialMismatch) as refused:
         validate_for_printer(review_db, entries, job['filaments_json'], 59, actor, stored_path=path)
-    assert refused.value.detail == sentence
+    assert refused.value.detail == mismatch
+    options, error = dispatch._validated_print_options(job, creds, path, job['payload_sha256'])
+    assert options is None and (error.code, str(error)) == ('material_mismatch', mismatch)
     review_db.rollback()
+
+    # An empty tray with no printer reading stays empty.
+    feed(None)
+    assert rack_filament.external_readings(review_db, 59) == {}
+    plan = preview(review_db, job['filaments_json'], 59, actor, stored_path=path)
+    assert all(position not in source['eligible'] for source in plan['required'])
+    assert not any(tray['externally_fed'] for tray in plan['available'])
+    with pytest.raises(MappingMaterialMismatch) as refused:
+        validate_for_printer(review_db, entries, job['filaments_json'], 59, actor, stored_path=path)
+    assert refused.value.detail == f'Position {position} is empty.'
+    options, error = dispatch._validated_print_options(job, creds, path, job['payload_sha256'])
+    assert options is None and (error.code, str(error)) == ('tray_material_unreported', f'Position {position} is empty.')
+    review_db.rollback()
+
+    # Do-not-feed is unchanged: a flagged externally fed position is no candidate and no target.
+    feed('PLA')
+    review_db.execute(text("UPDATE filament_slots SET do_not_feed=:flag WHERE printer_id=59 AND slot_number=:position"),
+                      {'flag': True, 'position': position})
+    review_db.commit()
+    plan = preview(review_db, job['filaments_json'], 59, actor, stored_path=path)
+    assert all(position not in source['eligible'] for source in plan['required'])
+    options, error = dispatch._validated_print_options(job, creds, path, job['payload_sha256'])
+    assert options is None and error
+    review_db.execute(text("UPDATE filament_slots SET do_not_feed=:flag WHERE printer_id=59 AND slot_number=:position"),
+                      {'flag': False, 'position': position})
+    review_db.commit()
+
+    # The send: the printer's fresh report agrees, every check passes, the one stop refuses.
+    next(s for s in report['vir_slot'] if s['id'] == str(256 - position)).update(
+        tray_type='PLA', tray_color=COLORS[0] + 'FF')
+    report['ams']['tray_exist_bits'] = hex((511 ^ (1 << (position - 1))) << 28)
     events, refusals = [], []
     transport(monkeypatch, path, 'v2', events)
     monkeypatch.setattr(dispatch, '_notify_start_outcome', lambda job, reason, **kw: refusals.append(kw['gate_refusal']))
-    assert dispatch.dispatch_job(59, 53) == (False, sentence)
-    assert events == [] and [r.code for r in refusals] == ['external_feed']
+    assert rack_filament.EXTERNAL_FEED_SEND_AVAILABLE is False
+    assert dispatch.dispatch_job(59, 53) == (False, 'Sending to an externally fed position is not available yet')
+    assert 'start' not in events and [r.code for r in refusals] == ['external_feed']
+
+
+def test_external_feed_send_stop_is_one_flag():
+    from modules.printers import rack_filament
+    refusal = rack_filament.external_feed_send_refusal([8])
+    assert (refusal.code, str(refusal)) == ('external_feed', 'Sending to an externally fed position is not available yet')
+    assert rack_filament.external_feed_send_refusal([]) is None
+
+
+def test_fresh_tray_fact_carries_the_printers_reading_for_an_externally_fed_position(target):
+    from modules.printers.telemetry.bambu.ams_evidence import parse_raw_ams_facts
+    _, report = target
+    next(s for s in report['vir_slot'] if s['id'] == '247').update(tray_type='PLA', tray_color='FF6A13FF')
+    report['ams']['tray_exist_bits'] = hex(255 << 28)
+    facts = {fact.slot_number: fact for fact in parse_raw_ams_facts(report, h3c=True)}
+    ninth = facts[9]
+    assert (ninth.material_state, ninth.material, ninth.externally_fed) == ('explicit_empty', None, True)
+    assert (ninth.external_material, ninth.external_color_hex) == ('PLA', 'ff6a13')
+    # A tray the AMS reports loaded never takes the printer's reading.
+    assert all((f.externally_fed, f.external_material, f.external_color_hex) == (False, None, None)
+               for n, f in facts.items() if n != 9)

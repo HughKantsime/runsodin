@@ -220,28 +220,31 @@ def create_ams_start_gate(engine, *, admission_inputs, staged_path, mapping, tar
             return refuse("tray_slot_mismatch", f"Reported slots={sorted(trays)}; expected slots={list(slots)}")
         if h3c:
             from modules.printers.nozzle_capability import rack_tool_refusal
-            from modules.printers.rack_filament import external_feed_refusal
-            for tray in snapshot.trays:
-                if tray.material_state == 'explicit_empty' and tray.externally_fed:
-                    external = external_feed_refusal(tray.slot_number)
-                    return refuse(external.code, external)
             detail = rack_tool_refusal(sources, mapping, snapshot.nozzles)
             if detail:
                 return refuse('nozzle_mismatch', detail)
         warnings = []
+        external_positions = []
         for source in sources:
             tray = trays[mapping[source['source_index']] + 1]
             if h3c:
                 from modules.printers.h3c_mapping import start_color_warning, material_refusal
-                warning = start_color_warning(source, tray.slot_number, tray.color_hex,
+                # An externally fed position (empty AMS tray, printer reading present)
+                # is judged by the printer's own fresh reading of that position.
+                external = tray.material_state == 'explicit_empty' and tray.externally_fed
+                warning = start_color_warning(source, tray.slot_number,
+                                              tray.external_color_hex if external else tray.color_hex,
                                               facts.get('inventory_colors', {}).get(tray.slot_number))
                 if warning:
                     warnings.append(warning)
-                loaded = tray.material if tray.material_state == 'reported' else (
+                loaded = tray.external_material if external else tray.material if tray.material_state == 'reported' else (
                     'empty' if tray.material_state == 'explicit_empty' else None)
                 detail = material_refusal(source, tray.slot_number, loaded)
                 if detail:
-                    return refuse('material_mismatch' if tray.material_state == 'reported' else 'tray_material_unreported', detail)
+                    return refuse(detail.code, detail)
+                if external:
+                    external_positions.append(tray.slot_number)
+                    continue
             if tray.material_state != 'reported':
                 if tray.material_state == 'explicit_empty':
                     return refuse("tray_material_unreported", f"AMS slot {tray.slot_number} is empty: load a spool and set the filament type on the printer")
@@ -258,6 +261,11 @@ def create_ams_start_gate(engine, *, admission_inputs, staged_path, mapping, tar
                     return refuse("ams_binding_unverified", f"AMS slot {tray.slot_number}: H2D nozzle binding is missing or unsupported")
                 if tray.extruder != extruder:
                     return refuse("ams_binding_mismatch", f"AMS slot {tray.slot_number} feeds extruder {tray.extruder}; file source {source['source_index'] + 1} requires extruder {extruder}")
+        if external_positions:
+            from modules.printers.rack_filament import external_feed_send_refusal
+            unavailable = external_feed_send_refusal(external_positions)
+            if unavailable:
+                return refuse(unavailable.code, unavailable)
         if warnings and warnings != getattr(checked, 'color_warnings', None):
             from core.audit_dispatch import add_acceptance_details
             from modules.printers.dispatch_background import progress

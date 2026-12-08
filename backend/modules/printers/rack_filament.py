@@ -1,5 +1,7 @@
 """Last reported printer-side filament on identified rack positions with an empty AMS tray."""
 
+from sqlalchemy import text
+
 from core.base import FilamentType, slot_filament_value
 from core.display_json import display_tray_state
 from core.h3c_plate import RackMessage
@@ -32,5 +34,47 @@ def external_filament(position, stored_material, observation):
                 preset_id=preset if isinstance(preset, str) and preset else None, externally_fed=True)
 
 
-def external_feed_refusal(position):
-    return RackMessage('external_feed', f'Position {position} is fed from outside the AMS. O.D.I.N. cannot send to it yet.')
+# B163 part 2, stage 2: the start command for an externally fed position is not
+# encoded yet (the payload is read from a captured send). Every check before the
+# command accepts such a position; this flag alone keeps the send refused. Stage 2
+# adds the payload and removes this flag with external_feed_send_refusal.
+EXTERNAL_FEED_SEND_AVAILABLE = False
+
+
+def external_feed_send_refusal(positions):
+    """The one stop for a send to externally fed positions. Called once, by the
+    start gate, after every other check has accepted the mapped trays."""
+    if EXTERNAL_FEED_SEND_AVAILABLE or not positions:
+        return None
+    return RackMessage('external_feed', 'Sending to an externally fed position is not available yet')
+
+
+_READINGS_SQL = text(
+    "SELECT fs.slot_number, fs.filament_type, fs.tray_observation, p.api_type, p.model, p.machine_type "
+    "FROM filament_slots fs JOIN printers p ON p.id=fs.printer_id "
+    "WHERE fs.printer_id=:id AND fs.slot_number BETWEEN 1 AND 9 ORDER BY fs.slot_number")
+
+
+def external_readings(db, printer_id):
+    """Position -> the printer's own reading, for each externally fed position of an identified rack."""
+    from modules.printers.printer_models import identified_h3c
+    found = {}
+    for row in db.execute(_READINGS_SQL, {'id': printer_id}).mappings():
+        if not identified_h3c(row):
+            return {}
+        reading = external_filament(row['slot_number'], row['filament_type'], row['tray_observation'])
+        if reading:
+            found[row['slot_number']] = reading
+    return found
+
+
+def with_external_readings(db, printer_id, trays):
+    """Tray rows (slot, material, color_hex) as the mapping checks see them: an
+    externally fed position holds what the printer reads there."""
+    readings = external_readings(db, printer_id)
+    result = []
+    for tray in trays:
+        reading = readings.get(tray['slot'])
+        result.append({**tray, 'material': reading['filament_type'], 'color_hex': reading['color_hex'],
+                       'externally_fed': True} if reading else {**tray, 'externally_fed': False})
+    return result

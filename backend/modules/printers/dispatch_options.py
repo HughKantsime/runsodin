@@ -149,10 +149,9 @@ def _mapping_error(job, mapping, *, slot_details=False, rack_sources=(), install
         slots = mapping_materials(conn, job['printer_id'], 'bambu')
         reason = flagged_mapping_reason(conn, job['printer_id'], mapping)
         if rack_sources:
-            from modules.printers.h3c_mapping import mapped_external_refusal, material_refusal
-            external = mapped_external_refusal(conn, job['printer_id'], mapping)
-            if external or tool_refusal:
-                return external or tool_refusal
+            from modules.printers.h3c_mapping import material_refusal
+            if tool_refusal:
+                return tool_refusal
             for source in rack_sources:
                 position = mapping[source['source_index']] + 1
                 detail = material_refusal(source, position, slots.get(position))

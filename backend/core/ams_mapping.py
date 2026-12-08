@@ -58,10 +58,6 @@ def validate_for_printer(db, mapping, filaments_json, printer_id, actor, *, stor
             if exc.target_slot > 9:
                 raise HTTPException(400, 'Choose an onboard tray in positions 1 to 9.') from None
             raise
-        from modules.printers.services import mapped_external_refusal
-        external = mapped_external_refusal(db, printer_id, result)
-        if external:
-            raise HTTPException(400, external)
         sources = read_rack_sources(stored_path, plate_index)
         if not sources or {s['source_index'] for s in sources} != {i for i, n in enumerate(result) if n >= 0}:
             raise HTTPException(400, 'This mapping needs a verified H3C rack slice.')
@@ -101,6 +97,11 @@ def _ht_material(stored, reported):
 def mapping_materials(db, printer_id, api_type):
     slots = dict(db.execute(text('SELECT slot_number,filament_type FROM filament_slots WHERE printer_id=:id'),
                             {'id': printer_id}).all())
+    if api_type == 'bambu':
+        # An externally fed rack position holds what the printer reads there.
+        from modules.printers.services import external_readings
+        for position, reading in external_readings(db, printer_id).items():
+            slots[position] = reading['filament_type']
     if any(n >= 17 for n in slots):
         from core.printer_display_facts import reported_ht_slots
         # The inventory enum collapses some nylon and support materials.
@@ -178,7 +179,8 @@ def preview(db, filaments_json, printer_id, actor, *, stored_path=None, plate_in
     from modules.printers.printer_models import identified_h3c
     if identified_h3c(printer._mapping):
         from modules.printers.services import rack_preview
-        available = [tray for tray in available if 1 <= tray['slot'] <= 9]
+        from modules.printers.services import with_external_readings
+        available = with_external_readings(db, printer_id, [tray for tray in available if 1 <= tray['slot'] <= 9])
         sources = read_rack_sources(stored_path, plate_index)
         if sources:
             return rack_preview(sources, available, db.get(Printer, printer_id).installed_nozzles, stored_mapping)

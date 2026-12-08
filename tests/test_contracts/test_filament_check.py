@@ -393,3 +393,17 @@ def test_external_material_labels_a_mapped_position_without_a_spool_balance(engi
     item, = evaluate(engine, job(BLACK_PLA, [0]))['slots']
     assert (item['material'], item['color'], item['spool_id'], item['remaining_g']) == ('PLA', '000000', None, None)
     assert item['reason'] == 'no_spool' and 'PLA' in item['message']
+
+
+def test_external_position_with_a_linked_spool_is_checked_against_that_spool(engine):
+    """An externally fed position has no AMS weight: the balance comes from the spool linked to
+    the position, and without one the result stays unknown (never an estimate)."""
+    from datetime import datetime, timezone
+    seed(engine, slots=[(1, 'empty', None, 1)], spools={1: 40})
+    state = {'rack_filament_sources': {'ams': {'type': ''}, 'vir_slot': {'type': 'PLA', 'color': '000000FF',
+             'observed_at': datetime.now(timezone.utc).isoformat()}}}
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE printers SET model='H3C' WHERE id=1"))
+        conn.execute(text("UPDATE filament_slots SET tray_observation=:state"), {'state': json.dumps(state)})
+    item, = evaluate(engine, job(BLACK_PLA, [0]))['slots']
+    assert (item['material'], item['spool_id'], item['remaining_g'], item['status']) == ('PLA', 1, 40.0, 'short')
