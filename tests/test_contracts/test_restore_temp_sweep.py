@@ -223,6 +223,25 @@ def test_temp_age_uses_six_hours_and_longest_bundle(temp_root, monkeypatch, stag
     assert artifacts._sweep_preserved_temp(boundary + 1) == [entry.name]
 
 
+def test_folder_removed_by_its_owner_during_the_sweep_is_not_a_warning(temp_root, monkeypatch, caplog):
+    gone = temp_root / "odin-preserved035-sources-abcdefgh"
+    stale = temp_root / "preserved035-child-abcdefgh"
+    gone.mkdir()
+    stale.mkdir()
+    os.utime(stale, (1, 1))
+    real_scan = type(temp_root).iterdir
+
+    def scan_then_owner_removes(root):
+        entries = list(real_scan(root))
+        gone.rmdir()
+        return iter(entries)
+
+    monkeypatch.setattr(type(temp_root), "iterdir", scan_then_owner_removes)
+    with caplog.at_level("WARNING"):
+        assert artifacts._sweep_preserved_temp(time.time()) == [stale.name]
+    assert caplog.messages == []
+
+
 def test_temp_root_alias_is_scanned_once(tmp_path, temp_root, monkeypatch):
     alias = tmp_path / "alias"
     alias.symlink_to(temp_root, target_is_directory=True)
