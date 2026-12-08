@@ -18,8 +18,8 @@ All notable changes to O.D.I.N. are documented here.
 - Shortest job first: an optional job order that runs shorter prints first within the same priority (Queue order stays the default).
 - Staggered starts: with automatic dispatch on, set a wait between automatic starts so printers that become ready together do not all heat at once (off by default).
 - Gotify is now an alert channel: enter your server address and app token under Webhooks and use Test to check it. Alert channels on your own network: a platform administrator can allow Gotify, ntfy and generic webhooks to send to private network addresses (off by default).
-- Alerts when the print queue needs more of a filament than you have in stock (uses your Spool running low alert settings).
-- Demand view: shows how many days each filament lasts at your recent rate of use and how many rolls to buy to stay above the reorder level.
+- Alerts when the print queue needs more of a filament than you have in stock (uses your Spool Low alert settings).
+- Demand view: for filaments that need attention, shows how many days they last at your recent rate of use (after seven days of recorded use) and how many rolls to buy to stay above the reorder level.
 - Pack by scan: scan a piece's serial label and its order to record which pieces went into which order, with a printable order tag (Enterprise).
 - Serial labels: design a label for printed pieces and print one per serial from a completed print, with a QR code that opens the piece's record (Enterprise).
 - Automation hooks: subscribe a web address to farm events from Settings or the API. Deliveries carry the printer and job, are signed, retried and logged (Pro, Education, Enterprise).
@@ -31,17 +31,17 @@ All notable changes to O.D.I.N. are documented here.
 - Connect your slicer from Account to send sliced files to your library, print queue, or teacher for review. If you cancel while ODIN checks a file for teacher review, it discards the upload. If you choose a plate that isn’t in the file, you can send it again with the correct plate. ODIN reuses a matching library copy in the same format, or stores the resend if that copy is missing.
 - When a print finishes, ODIN asks how it came out. Mark it Good with one click or Reject it with a reason; a rejected print no longer counts toward its order, and you can change the answer until the order ships or the job is printed again.
 - You can be alerted when a print finishes its first layer. It is off until you turn it on in Settings, which also lists the printers that report layers.
-- When a printer reports a fault, its card now shows the reason with Resume, Pause and Stop beside it.
+- When a printer reports a fault during a print, its card now shows the reason with Pause or Resume and Stop beside it.
 - Administrators can enter electricity prices by time of day for weekdays and weekends. Job costs use the price at the time each print actually ran; your flat price still applies to any other time.
 - Enter your grid's carbon intensity to see an estimated carbon footprint for each print, in the jobs export and in the Analytics energy summary. Nothing is shown until you enter a value.
 - Set an earliest start time for a job, or choose a finish time and let ODIN calculate when to start.
 - Set a bed-clear time for each printer or use the farm default.
 - You can preview and import matching custom field values when adding new spools and filaments from Spoolman.
 - Design spool labels with text, QR codes and color swatches, then print individual labels or full sheets at their actual size.
-- Search and group spools, move rolls between storage locations, and export filtered spool or filament lists as CSV or JSON. Inventory views refresh when another operator makes a change.
+- Search and group spools, move rolls between storage locations, and export filtered spool or filament lists as CSV or JSON through the API. Inventory views refresh when another operator makes a change.
 - Scan an OpenPrintTag with a reader or compatible phone, review its filament details, and create a linked spool (Experimental).
 - You can link hardware tag UIDs to spools, look up spools by tag or phone Web NFC, and let tag readers report scans using a dedicated `write:tag_scan` API token scope.
-- Administrators can define custom fields on spools and filaments, enter values in forms, filter spools and filaments by them, and include them in spool CSV exports.
+- Administrators can define custom fields on spools and filaments, enter values in forms, filter spools by them (filaments through the API), and include them in spool CSV exports.
 - Administrators can load the SpoolmanDB catalogue, by uploading the file or with a download button, so you can search for a filament and add it to your library. The download button makes one GET request to donkie.github.io and sends nothing about your farm; it is not available in ITAR mode, where file upload remains.
 - When you choose a spool for a printer slot, matching sealed stock appears first with its storage location.
 - A job on the Timeline can be moved with a Move action, without dragging.
@@ -53,9 +53,9 @@ All notable changes to O.D.I.N. are documented here.
 - On non-Bambu printers, you can now enter an HTTP or HTTPS camera address, even when the camera has a different address from the printer.
 - Spools and filament slots now show how many grams the printer reports and when it last reported them.
 - Maintenance tasks can now come due after a number of completed prints or grams of filament used.
-- ODIN alerts you when a printer stops reporting. Administrators can set how long it waits.
+- ODIN alerts you when a printer stops reporting. A platform administrator can set how long it waits.
 - Filament library entries can now store density, diameter, net and empty-spool weights, printing and drying temperatures, drying time, article number, finish, pattern, translucent/glow flags, and multi-colour layouts; new spools and received rolls inherit the filament's net and empty-spool weights when not entered.
-- Spool usage can now be recorded by filament length when the filament has density and diameter set, and spools display remaining and used filament length alongside weight.
+- Spool usage can now be recorded by filament length when the filament has density and diameter set, and spools display remaining filament length alongside weight.
 - You can now preview and import spools and filaments from a linked Spoolman server into ODIN without overwriting existing records, and recording usage on a spool with an unknown remaining weight now asks you to weigh it first.
 
 ### Changed
@@ -70,7 +70,6 @@ All notable changes to O.D.I.N. are documented here.
 
 - Recordings made before the server's storage was remounted or the host restarted can be downloaded, played, edited and deleted again.
 - A planned job is moved to a new time when a job started by hand on the same printer would run into it.
-- The first layer done alert is no longer lost when the server restarts at the moment the first layer finishes.
 - A job moved by hand on the Timeline, or an Education job being scheduled, can no longer be booked over by a planning run at the same moment.
 - README corrected: it said O.D.I.N. has no update checker. An optional update check has shipped since 2.6.0. It is off unless an administrator turns it on, asks GitHub for the release list at most once a day, and stays off in ITAR mode or when `ODIN_UPDATE_CHECK=off`.
 - An organisation's Telegram alert webhook can now be saved: enter it as `bot_token|chat_id`. Before, that form was refused, so organisation Telegram alerts could not be set up.
@@ -86,7 +85,7 @@ All notable changes to O.D.I.N. are documented here.
 - Queue and maintenance alerts no longer repeat in the quiet-hours digest or on a webhook every time the scheduler runs.
 - An Elegoo Centauri Carbon 2 print started outside ODIN now shows its file name instead of 'Unknown' once the printer reports it.
 - A new Bambu tag with an unknown colour name can now find a sealed roll by its exact colour value.
-- A restore check that runs out of time no longer leaves working folders behind in the temp folder.
+- Working folders left in the temp folder by a restore check that runs out of time are now removed by a later clean-up.
 - Email and push for queue and maintenance alerts no longer depend on an old unread in-app alert when in-app alerts are turned off.
 - Creating or editing a job can no longer put it on an inactive printer or outside its model or protocol limit.
 - A printer that has already printed can now be deleted; its print history is kept.
@@ -96,7 +95,6 @@ All notable changes to O.D.I.N. are documented here.
 - A job can no longer be moved onto an inactive printer, or onto a printer outside the job's model or protocol limit.
 - Plate cleared releases the same waiting job on SQLite and PostgreSQL when a job has no priority.
 - A job without a priority no longer stops scheduling for the whole queue.
-- Email and push alerts no longer repeat within five minutes for people who turned in-app alerts off.
 - The upload page lists every accepted file type.
 - Viewers can queue jobs from the model library when approval is turned off.
 - The possible-match notice on the Spools page can now be settled from a phone browser.
@@ -105,7 +103,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Security
 
-- The webhook list no longer returns stored webhook addresses or credentials (it shows the destination host only), and organisation settings no longer return the organisation's webhook address.
+- The webhook list no longer returns stored webhook addresses or credentials (it shows a shortened destination only, such as the host or the last characters of a chat id), and organisation settings no longer return the organisation's webhook address.
 
 ## [2.9.2] - 2026-12-03
 
