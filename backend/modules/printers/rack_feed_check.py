@@ -113,6 +113,29 @@ def printing_layer(raw):
     return type(layer) is int and layer >= 1
 
 
+def attempt_trays(monitor, attempt, known, raw):
+    """The rack trays (position - 1) this report shows the attempt feeding from. Called under the monitor's lock.
+
+    The rule of ``_judge``, kept on the monitor for one attempt: the source an extruder had
+    before the attempt (``known``, else the first one reported in it) is not this print's feed
+    until the printer changes it or a RUNNING report itself carries a layer. From then on every
+    source reported during the attempt counts. An external source, no source and an unknown
+    unit name no AMS tray; an external source still counts as the change."""
+    seen = getattr(monitor, '_attempt_feed', None)
+    if seen is None or seen['attempt'] != attempt:
+        seen = monitor._attempt_feed = dict(attempt=attempt, baseline={}, changed=set(), last={}, begun=False)
+    state = getattr(monitor, '_state', None) or {}
+    if (raw.get('gcode_state') or state.get('gcode_state')) == 'RUNNING' and printing_layer(raw):
+        seen['begun'] = True
+    for extruder, value in feed_sources(raw).items():
+        if value != seen['baseline'].setdefault(extruder, known.get(extruder, value)):
+            seen['changed'].add(extruder)
+        seen['last'][extruder] = value
+    positions = {ams_slot_number(value >> 8, value & 0xFF, h3c=True) for extruder, value in seen['last'].items()
+                 if seen['begun'] or extruder in seen['changed']}
+    return {position - 1 for position in positions if position is not None}
+
+
 class Input(NamedTuple):
     """One report, as the worker judges it. Never changed after it is queued."""
     previous: dict   # each extruder's source just before this report
