@@ -251,6 +251,9 @@ def create_ams_start_gate(engine, *, admission_inputs, staged_path, mapping, tar
                 if external:
                     from modules.printers.rack_filament import external_feed_id_refusal
                     from modules.printers.telemetry.bambu.ams_identity import external_feed_id
+                    # The packet parser ties a reading to a position by its id alone, so a fact it
+                    # builds always carries one. This guards the command against a snapshot fact
+                    # that came from anywhere else without it.
                     if type(tray.external_id) is not int or external_feed_id(tray.external_id) is None:
                         detail = external_feed_id_refusal(tray.slot_number)
                         return refuse(detail.code, detail)

@@ -60,7 +60,7 @@ def external_feed_id(value):
     Captured H3C (Bambu Studio send to position 8, Dec 8 2026): 248, in the start
     command and in the feeding source the printer reports while printing.
     """
-    if isinstance(value, str) and value.strip().isdigit():
+    if isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
         value = int(value.strip())
     return value if type(value) is int and 240 <= value <= 255 else None
 
@@ -70,9 +70,12 @@ def print_mapping_fields(mapping, *, h3c=False, external_feed_ids=None):
 
     external_feed_ids: rack position -> the id the printer reported for that
     position's own reading, for each mapped position the start gate accepted as
-    externally fed. Such a position is sent as that id with slot 0.
+    externally fed. Such a position is sent as that id with slot 0. A rack mapping
+    never names one position twice (the mapping checks refuse it before the send), so
+    a second filament on an externally fed position is refused here, never re-encoded.
     """
     external = dict(external_feed_ids or {})
+    used = set()
     if external and not h3c:
         raise ValueError('An external feed id applies to a rack printer only')
     if any(AMS_HT_FIRST_UNIT <= index < AMS_HT_FIRST_UNIT + AMS_HT_UNIT_COUNT for index in mapping):
@@ -89,7 +92,10 @@ def print_mapping_fields(mapping, *, h3c=False, external_feed_ids=None):
             pairs.append({'ams_id': 255, 'slot_id': 255})
             continue
         if index + 1 in external:
-            feed = external.pop(index + 1)
+            if index + 1 in used:
+                raise ValueError(f'Two filaments are assigned to the external feed at position {index + 1}')
+            used.add(index + 1)
+            feed = external[index + 1]
             if external_feed_id(feed) is None or type(feed) is not int:
                 raise ValueError(f'The printer did not report an id for the external feed at position {index + 1}')
             flat.append(feed)
@@ -98,7 +104,7 @@ def print_mapping_fields(mapping, *, h3c=False, external_feed_ids=None):
         unit, tray = unit_and_tray(index + 1, h3c=h3c)
         flat.append(28 + tray if h3c else unit if unit >= AMS_HT_FIRST_UNIT else index)
         pairs.append({'ams_id': unit, 'slot_id': tray})
-    if external:
+    if set(external) - used:
         raise ValueError('An external feed id was given for a position the job does not use')
     return {'ams_mapping': flat, 'ams_mapping2': pairs}
 

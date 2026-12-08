@@ -105,12 +105,12 @@ def rack(native_engine, monkeypatch):
         alerts.append(dict(type=alert_type.value, severity=severity.value, title=payload[0], message=payload[1],
                            job=payload[2], printer=printer_id, metadata=metadata))
         return True
-    monkeypatch.setattr(feed, 'live_engine', native_engine)
+    monkeypatch.setattr(feed, 'current_engine', lambda: native_engine)
     monkeypatch.setattr(feed, '_submit', lambda target, *args: target(*args))
     monkeypatch.setattr(alert_dispatch, 'dispatch_alert', dispatch_alert)
 
     def monitor(**attributes):
-        return SimpleNamespace(printer_id=9, _identified_h3c=True, _state={}, **attributes)
+        return SimpleNamespace(**{'printer_id': 9, '_identified_h3c': True, '_state': {}, **attributes})
 
     def record():
         with native_engine.connect() as db:
@@ -232,7 +232,8 @@ def test_silent_printer_gives_no_verdict(rack):
     for raw in ({'gcode_state': 'RUNNING', 'subtask_name': SUBTASK}, {'gcode_state': 'RUNNING', 'ams': {'tray_now': '3'}},
                 {'device': {'extruder': {'state': 1}}}, {'device': {'extruder': {'info': []}}}, {}):
         see(monitor, raw)
-    assert not hasattr(monitor, '_rack_feed_seen') and rack.record() == before and rack.alerts == []
+    # The print is known to be active; with no source reported there is nothing to judge.
+    assert rack.record() == {**before, 'active': True, 'last': {}} and rack.alerts == []
     # "No source" (unit 255) is never a wrong source, before or after the mapped one.
     for source in (0xFFFF, 0xFFFF, EXTERNAL_8, 0xFF00, EXTERNAL_8, 0xFFFF):
         see(monitor, report(source))
@@ -323,23 +324,35 @@ def test_education_job_follows_the_printer_alert_rule(rack):
 def test_observe_never_raises_and_does_no_database_work_itself(monkeypatch):
     submitted = []
     monkeypatch.setattr(feed, '_submit', lambda target, *args: submitted.append(args))
-    monkeypatch.setattr(feed, 'live_engine', None)  # any database use here would fail
+    monkeypatch.setattr(feed, 'current_engine', None)  # any database use here would fail
     monitor = SimpleNamespace(printer_id=9, _identified_h3c=True, _state={'gcode_state': 'RUNNING', 'subtask_name': SUBTASK})
     feed.observe(monitor, report(OLD_TOOL))
     feed.observe(monitor, report(OLD_TOOL))  # unchanged: not submitted again
     feed.observe(monitor, {'device': {'extruder': {'info': [{'id': 0, 'snow': EXTERNAL_8}]}}})  # a delta without state
     assert [args[1:] for args in submitted] == [
-        ({0: OLD_TOOL}, SUBTASK, True, False), ({0: EXTERNAL_8}, SUBTASK, True, False)]
+        ({0: OLD_TOOL}, SUBTASK, 'active', False), ({0: EXTERNAL_8}, SUBTASK, 'active', False)]
     # The first layer is news even when the source is unchanged; a remembered layer is not used.
     monitor._state['layer_num'] = 54
     feed.observe(monitor, {'device': {'extruder': {'info': [{'id': 0, 'snow': EXTERNAL_8}]}}})
     feed.observe(monitor, {'layer_num': 1, 'device': {'extruder': {'info': [{'id': 0, 'snow': EXTERNAL_8}]}}})
-    assert [args[1:] for args in submitted[2:]] == [({0: EXTERNAL_8}, SUBTASK, True, True)]
+    assert [args[1:] for args in submitted[2:]] == [({0: EXTERNAL_8}, SUBTASK, 'active', True)]
+    # Partial reports: a layer without a source is news once; repeats of either part are not.
+    monitor._rack_feed_begun = None
+    feed.observe(monitor, {'layer_num': 2})
+    feed.observe(monitor, {'layer_num': 2})
+    feed.observe(monitor, {'device': {'extruder': {'info': [{'id': 0, 'snow': EXTERNAL_8}]}}})
+    feed.observe(monitor, {'mc_percent': 4})
+    assert [args[1:] for args in submitted[3:]] == [({}, SUBTASK, 'active', True)]
+    # The end of the print is submitted once, with or without a source.
+    feed.observe(monitor, {'gcode_state': 'FINISH'})
+    feed.observe(monitor, {'gcode_state': 'FINISH', 'layer_num': 60})
+    assert [args[1:] for args in submitted[4:]] == [({}, SUBTASK, 'ended', False)]
+    del submitted[2:]
     feed.observe(monitor, 'not a report')
     feed.observe(object(), report(OLD_TOOL))
     # A failing check is logged, and the next report is submitted again.
-    feed._process(monitor, {0: EXTERNAL_8}, SUBTASK, True)
-    assert monitor._rack_feed_seen is None and not hasattr(monitor, '_rack_feed_last')
+    feed._process(monitor, {0: EXTERNAL_8}, SUBTASK, 'active')
+    assert monitor._rack_feed_seen is None and monitor._rack_feed_begun is None and not hasattr(monitor, '_rack_feed_last')
 
 
 def test_deleting_a_printer_clears_its_feed_check_state():
@@ -495,3 +508,165 @@ def test_restart_after_the_first_layer_keeps_that_printing_has_begun(rack):
     # After a restart a report without the layer shows an unmapped source for the first time.
     see(rack.monitor(), report((32 << 8) | 4))
     assert len(rack.alerts) == 1
+
+
+LAYER = {'gcode_state': 'RUNNING', 'subtask_name': SUBTASK, 'layer_num': 1}
+SOURCE_ONLY = {'device': {'extruder': {'info': [{'id': 0, 'snow': OLD_TOOL}]}}}
+
+
+@both_databases
+@pytest.mark.parametrize('restart', [False, True])
+def test_layer_report_without_a_source_then_the_unchanged_source(rack, restart):
+    # Real reports are partial: layer 1 arrives without the source, the source repeats without the layer.
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    monitor = rack.monitor()
+    see(monitor, {'gcode_state': 'PREPARE', 'subtask_name': SUBTASK})
+    see(monitor, LAYER)
+    assert rack.alerts == [] and rack.record()['begun'] is True and rack.record()['baseline'] == {}
+    if restart:
+        monitor = rack.monitor(_state={'gcode_state': 'RUNNING', 'subtask_name': SUBTASK})
+    see(monitor, SOURCE_ONLY)
+    alert, = rack.alerts
+    assert alert['message'].startswith('The printer is feeding from position 3. Job 81 was sent to position 8')
+    see(monitor, SOURCE_ONLY)
+    see(monitor, LAYER)
+    assert len(rack.alerts) == 1
+
+
+@both_databases
+@pytest.mark.parametrize('restart', [False, True])
+def test_unchanged_source_then_a_layer_report_without_a_source(rack, restart):
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    monitor = rack.monitor()
+    see(monitor, report(OLD_TOOL, state='PREPARE'))
+    see(monitor, report(OLD_TOOL))
+    see(monitor, SOURCE_ONLY)
+    assert rack.alerts == [] and rack.record()['last'] == {'0': OLD_TOOL} and 'begun' not in rack.record()
+    if restart:
+        monitor = rack.monitor(_state={'gcode_state': 'RUNNING', 'subtask_name': SUBTASK})
+    # The layer report carries no source: the last one this print reported is judged at once.
+    see(monitor, {'layer_num': 1})
+    assert len(rack.alerts) == 1 and rack.record()['begun'] is True and rack.record()['changed'] == []
+    see(monitor, {'layer_num': 2})
+    see(monitor, SOURCE_ONLY)
+    assert len(rack.alerts) == 1
+
+
+@both_databases
+def test_source_seen_only_before_the_send_is_judged_when_printing_begins(rack):
+    # The printer never repeats the source during this print: the stored one from before stands.
+    monitor = rack.monitor()
+    see(monitor, report(OLD_TOOL, state='IDLE', subtask='earlier'))
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    see(monitor, {'gcode_state': 'PREPARE', 'subtask_name': SUBTASK})
+    assert rack.record()['baseline'] == {'0': OLD_TOOL} and rack.record()['last'] == {} and rack.alerts == []
+    see(rack.monitor(_state={'gcode_state': 'RUNNING', 'subtask_name': SUBTASK}), {'layer_num': 1})
+    assert len(rack.alerts) == 1 and rack.alerts[0]['metadata']['reported_source'] == OLD_TOOL
+
+
+@both_databases
+def test_layer_remembered_from_before_this_send_is_never_used(rack):
+    monitor = rack.monitor()
+    see(monitor, {'gcode_state': 'RUNNING', 'subtask_name': 'earlier', 'layer_num': 54})
+    see(monitor, {'gcode_state': 'FINISH'})
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    monitor._state['layer_num'] = 54
+    see(monitor, {'gcode_state': 'RUNNING', 'subtask_name': SUBTASK})
+    see(monitor, SOURCE_ONLY)
+    see(monitor, {'layer_num': 0})
+    # A layer of another print, and a layer while this one is not running, do not count either.
+    see(monitor, {'gcode_state': 'PAUSE', 'layer_num': 1})
+    assert rack.alerts == [] and 'begun' not in rack.record()
+    see(monitor, {'gcode_state': 'RUNNING'})
+    see(monitor, {'layer_num': 1})
+    assert len(rack.alerts) == 1
+
+
+@both_databases
+@pytest.mark.parametrize('end', ['FINISH', 'FAILED', 'IDLE'])
+def test_record_is_closed_when_its_print_ends(rack, end):
+    monitor = rack.monitor()
+    # The end of the print before this send leaves the armed record alone.
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    see(monitor, report(OLD_TOOL, state='FINISH'))
+    see(monitor, {'gcode_state': 'IDLE'})
+    assert rack.record()['job'] == 81 and 'active' not in rack.record()
+    see(monitor, report(OLD_TOOL, state='PREPARE'))
+    see(monitor, report(EXTERNAL_8, layer=1))
+    assert rack.record()['active'] is True and rack.record()['begun'] is True
+    see(monitor, {'gcode_state': end})
+    assert rack.record() is None and rack.alerts == []
+    # A reprint of the same file from the printer's own history has no record: no verdict.
+    for fresh in (monitor, rack.monitor()):
+        see(fresh, report(OLD_TOOL, state='PREPARE'))
+        see(fresh, report((32 << 8) | 4, layer=1))
+        see(fresh, {'gcode_state': 'FINISH'})
+    assert rack.record() is None and rack.alerts == []
+
+
+@both_databases
+def test_alerted_record_is_closed_at_the_end_and_a_reprint_raises_nothing(rack):
+    monitor = rack.monitor()
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    see(monitor, report(OLD_TOOL, layer=1))
+    assert len(rack.alerts) == 1 and rack.record()['alerted'] is True
+    see(monitor, report(OLD_TOOL, state='FAILED'))
+    assert rack.record() is None
+    see(monitor, report(OLD_TOOL, layer=1))
+    assert len(rack.alerts) == 1
+
+
+@both_databases
+def test_undelivered_alert_is_sent_before_the_record_is_closed(rack):
+    monitor = rack.monitor()
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    rack.failures.append(RuntimeError('writer down'))
+    see(monitor, report(OLD_TOOL, layer=1))
+    assert rack.alerts == [] and rack.record()['reported'] == OLD_TOOL
+    rack.failures.append(RuntimeError('writer down'))
+    see(monitor, {'gcode_state': 'FINISH'})
+    assert rack.alerts == [] and rack.record()['reported'] == OLD_TOOL  # kept: the next report retries
+    see(monitor, {'gcode_state': 'FINISH'})
+    assert len(rack.alerts) == 1 and rack.record() is None
+
+
+@both_databases
+def test_recorded_job_end_closes_only_that_jobs_record(rack):
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    feed.job_ended(9, None)
+    feed.job_ended(9, 82)
+    feed.job_ended(8, 81)
+    assert rack.record()['job'] == 81
+    feed.job_ended(9, 81)   # the print never became active for this monitor
+    assert rack.record() is None and rack.alerts == []
+    feed.job_ended(9, 81)
+    # A finding that was not delivered is delivered before the record goes; a failure keeps it.
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    rack.failures.append(RuntimeError('writer down'))
+    see(rack.monitor(), report(OLD_TOOL, layer=1))
+    rack.failures.append(RuntimeError('writer down'))
+    feed.job_ended(9, 81)
+    assert rack.alerts == [] and rack.record()['reported'] == OLD_TOOL
+    feed.job_ended(9, 81)
+    assert len(rack.alerts) == 1 and rack.record() is None
+
+
+@both_databases
+def test_new_send_replaces_a_record_whose_print_never_became_active(rack):
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    feed.record_send(9, 82, 'other.gcode.3mf', [2])
+    assert rack.record() == {'subtask': 'other.gcode', 'job': 82, 'baseline': {}, 'changed': [],
+                             'expected': [{'source': OLD_TOOL, 'position': 3, 'external': False}]}
+    monitor = rack.monitor()
+    see(monitor, report((32 << 8) | 4, layer=1))   # the name of the replaced send: no record, no verdict
+    assert rack.alerts == [] and 'active' not in rack.record()
+
+
+def test_monitor_closes_the_record_when_it_records_the_job_end(monkeypatch):
+    from modules.printers.monitors import mqtt_printer
+    closed = []
+    monkeypatch.setattr(mqtt_printer, 'record_job_ended', lambda **kwargs: 81)
+    monkeypatch.setattr(feed, '_submit', lambda target, *args: closed.append((target, args)))
+    monitor = SimpleNamespace(printer_id=9, name='Rack', _current_job_id=5, _linked_job_id=81, _state={}, _dispatch_alert=None)
+    mqtt_printer.PrinterMonitor._job_ended(monitor, 'completed')
+    assert closed == [(feed._close_job, (9, 81))] and monitor._current_job_id is None

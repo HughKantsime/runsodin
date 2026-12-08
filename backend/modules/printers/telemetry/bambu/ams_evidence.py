@@ -78,7 +78,8 @@ def parse_raw_ams_facts(print_packet, *, h3c=False) -> tuple[RawTrayFact, ...]:
     virtual = print_packet.get('vir_slot')
     external = {}
     if h3c and isinstance(virtual, list):
-        # Only a reading that carries a real id can be matched to a rack position.
+        # A reading is tied to a rack position by its id alone (256 - position). One without
+        # a usable id belongs to no position: it is dropped here and the position stays empty.
         external = {str(reading['id']).strip(): reading for reading in virtual
                     if isinstance(reading, dict) and _real_id(reading.get('id'))
                     and named_filament(reading.get('tray_type'))}

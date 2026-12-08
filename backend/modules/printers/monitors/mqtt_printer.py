@@ -851,6 +851,9 @@ class PrinterMonitor:
                                       or (getattr(self, '_tray_attempt_id', None) == self._current_job_id
                                           and bool(getattr(self, '_pending_attempt_trays', ())))),
         )
+        # A rack send's feed check belongs to this job only. Never raises.
+        from modules.printers.rack_feed_check import job_ended as rack_feed_job_ended
+        rack_feed_job_ended(self.printer_id, final_linked_id)
         self._current_job_id = None
         self._linked_job_id = None
 

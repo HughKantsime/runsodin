@@ -1405,6 +1405,22 @@ def test_external_feed_in_a_mixed_mapping_and_the_rack_encoding_unchanged():
         print_mapping_fields([0, 1], external_feed_ids={1: 254})
 
 
+def test_second_filament_on_an_external_position_never_falls_back_to_the_ams_encoding():
+    from modules.printers.telemetry.bambu.ams_identity import external_feed_id, print_mapping_fields
+    for mapping in ([7, 7], [7, 2, 7], [7, -1, 7]):
+        with pytest.raises(ValueError, match='Two filaments are assigned to the external feed at position 8'):
+            print_mapping_fields(mapping, h3c=True, external_feed_ids={8: 248})
+    # The caller's ids are not consumed, and an AMS-fed position is encoded as before.
+    ids = {8: 248}
+    assert print_mapping_fields([7, 2], h3c=True, external_feed_ids=ids)['ams_mapping'] == [248, 30] and ids == {8: 248}
+    assert print_mapping_fields([2, 2], h3c=True) == {
+        'ams_mapping': [30, 30], 'ams_mapping2': [{'ams_id': 32, 'slot_id': 2}] * 2}
+    # Only ASCII digits are an id.
+    assert external_feed_id('248') == 248 and external_feed_id(' 248 ') == 248
+    for odd in ('\u0662\u0664\u0668', '\uff12\uff14\uff18', '\u00b2\u2074\u2078', '2 48', '+248', '248.0', ''):
+        assert external_feed_id(odd) is None
+
+
 @pytest.mark.parametrize('ids', [{8: None}, {8: 239}, {8: 256}, {8: '248'}, {8: True}, {8: 248.0}, {5: 251}])
 def test_command_is_never_built_from_an_unusable_external_feed_id(ids):
     from modules.printers.telemetry.bambu.ams_identity import print_mapping_fields
@@ -1428,7 +1444,9 @@ def test_fresh_tray_fact_carries_the_reading_id(target, reported, carried):
 def test_send_is_refused_when_the_accepted_snapshot_has_no_id_for_the_external_feed(
         target, review_db, monkeypatch, caplog, protocol, reading_id):
     """The id comes from the printer's reading in the snapshot the gate accepted, never from a
-    formula: an externally fed position whose reading carries no integer id in 240 to 255 is not sent."""
+    formula: an externally fed position whose reading carries no integer id in 240 to 255 is not sent.
+    The packet parser cannot produce such a fact (see the test below): this is the guard for a
+    snapshot fact built any other way, reached here by replacing the parser's result."""
     from dataclasses import replace
     from modules.printers.telemetry.bambu import ams_acquisition_collector as collector
     from tests.test_contracts.test_multi_source_ams_dispatch import transport
@@ -1449,6 +1467,40 @@ def test_send_is_refused_when_the_accepted_snapshot_has_no_id_for_the_external_f
     from modules.printers import rack_feed_check
     assert review_db.execute(text('SELECT 1 FROM system_config WHERE key=:key'),
                              {'key': rack_feed_check.state_key(59)}).first() is None
+
+
+@pytest.mark.parametrize('reading_id', [None, '', 'x', True, 24.7, '0247', '\u0662\u0664\u0667', '246', 9])
+def test_reading_without_its_position_id_belongs_to_no_position(target, review_db, monkeypatch, reading_id):
+    """A reading is tied to a position only by its id (256 - position). Without that id it cannot
+    be placed, so no position is externally fed: the send is refused as an empty position, and the
+    missing-id refusal cannot arise from a printer packet."""
+    from modules.printers.telemetry.bambu.ams_evidence import parse_raw_ams_facts
+    from tests.test_contracts.test_multi_source_ams_dispatch import transport
+    path, report = target
+    reading = next(s for s in report['vir_slot'] if s['id'] == '247')
+    reading.update(tray_type='PLA', tray_color=COLORS[0] + 'FF')
+    if reading_id is None:
+        del reading['id']
+    else:
+        reading['id'] = reading_id
+    report['ams']['tray_exist_bits'] = hex(255 << 28)
+    facts = parse_raw_ams_facts(report, h3c=True)
+    assert all((f.externally_fed, f.external_id, f.external_material) == (False, None, None) for f in facts)
+    events = []
+    sent = transport(monkeypatch, path, 'v2', events)
+    ok, message = dispatch.dispatch_job(59, 53)
+    assert not ok and 'did not report an id' not in message and sent == []
+
+
+def test_every_reading_the_parser_places_carries_its_position_id(target):
+    from modules.printers.telemetry.bambu.ams_evidence import parse_raw_ams_facts
+    _, report = target
+    report['ams']['tray_exist_bits'] = hex(0)
+    report['vir_slot'] = [dict(id=form(256 - position), tray_type='PLA')
+                          for position, form in zip(range(1, 10), [str, int, lambda n: f' {n} '] * 3)]
+    facts = parse_raw_ams_facts(report, h3c=True)
+    assert [(f.slot_number, f.externally_fed, f.external_id) for f in facts] == [
+        (position, True, 256 - position) for position in range(1, 10)]
 
 
 def test_fresh_tray_fact_carries_the_printers_reading_for_an_externally_fed_position(target):

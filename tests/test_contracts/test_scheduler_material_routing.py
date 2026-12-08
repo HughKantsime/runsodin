@@ -110,6 +110,30 @@ def test_external_feed_advisory_requires_an_identified_rack():
         'Job requires tpu but printer has no filament loaded')
 
 
+def test_unrecognised_external_reading_on_an_all_empty_rack_changes_nothing(review_db):
+    """With every tray empty, a rack whose only printer reading is unrecognised routes exactly as
+    the same rack with no reading, and as any printer with nothing loaded: the reading counts as
+    an empty position. (Nothing recorded as loaded has always meant "not known", for every
+    printer; the reading neither causes that nor changes it.)"""
+    review_db.execute(text("INSERT INTO printers(id,name,api_type,model,slot_count,is_active) VALUES"
+                           "(772,'Rack 772','bambu','H3C',9,:a),(773,'Rack 773','bambu','H3C',9,:a),"
+                           "(774,'Plain 774','bambu','X1C',4,:a),(775,'Rack 775','bambu','H3C',9,:a)"), {'a': True})
+
+    def state(label):
+        return json.dumps({'rack_filament_sources': {'ams': {'type': ''}, 'vir_slot': {'type': label}}})
+    for printer, observation in ((772, state('TPU-unlisted')), (773, None), (774, None), (775, state('TPU'))):
+        for slot in (1, 8) if printer != 774 else (1, 2):
+            review_db.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type,tray_observation) "
+                                   "VALUES(:p,:s,'empty',:o)"), {'p': printer, 's': slot, 'o': observation if slot == 8 else None})
+    sm.set_mode(review_db, sm.REQUIRE)
+    review_db.commit()
+    plan = sm.MaterialPlan.load(review_db, [772, 773, 774, 775], job_ids=[])
+    assert plan.loaded == {772: None, 773: None, 774: None, 775: ('TPU',)}
+    plan.needed = {1: ('ABS',)}
+    assert [plan.excludes(1, printer) for printer in (772, 773, 774)] == [False, False, False]
+    assert plan.excludes(1, 775) and sm.loaded_materials(['empty', 'TPU-unlisted']) is None
+
+
 def test_unrecognised_external_reading_counts_as_an_empty_position(review_db):
     """A printer reading whose material label is not recognised names no material: the position
     stays empty for routing, so the printer's loaded set stays known and the advisory names
