@@ -110,6 +110,48 @@ def test_external_feed_advisory_requires_an_identified_rack():
         'Job requires tpu but printer has no filament loaded')
 
 
+def test_unrecognised_external_reading_counts_as_an_empty_position(review_db):
+    """A printer reading whose material label is not recognised names no material: the position
+    stays empty for routing, so the printer's loaded set stays known and the advisory names
+    only what is really loaded."""
+    from core.base import FilamentType
+    from modules.printers.models import FilamentSlot, Printer
+
+    def state(label):
+        return {'rack_filament_sources': {'ams': {'type': ''}, 'vir_slot': {'type': label}}}
+
+    review_db.execute(text("INSERT INTO printers(id,name,api_type,model,slot_count,is_active) "
+                           "VALUES(771,'Rack 771','bambu','H3C',9,:active)"), {'active': True})
+
+    def feed(label):
+        review_db.execute(text('DELETE FROM filament_slots WHERE printer_id=771'))
+        review_db.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type) VALUES(771,1,'PLA')"))
+        review_db.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type,tray_observation) "
+                               "VALUES(771,8,'empty',:state)"), {'state': json.dumps(state(label))})
+        review_db.commit()
+
+    sm.set_mode(review_db, sm.REQUIRE)
+    review_db.commit()
+    feed('TPU-unlisted')
+    plan = sm.MaterialPlan.load(review_db, [771], job_ids=[])
+    assert plan.loaded == {771: ('PLA',)}
+    plan.needed = {1: ('ABS',), 2: ('PLA',)}
+    assert plan.excludes(1, 771) and plan.reason(1, 'Rack 771') == 'printer Rack 771 does not have ABS loaded'
+    assert not plan.excludes(2, 771)
+    # A recognised reading still joins the loaded list.
+    feed('TPU')
+    assert sm.MaterialPlan.load(review_db, [771], job_ids=[]).loaded == {771: ('PLA', 'TPU')}
+
+    printer = Printer(api_type='bambu', model='H3C')
+    loaded = FilamentSlot(slot_number=1, filament_type=FilamentType.PLA)
+    odd = FilamentSlot(slot_number=8, filament_type=FilamentType.EMPTY, tray_observation=state('TPU-unlisted'))
+    assert sm.filament_compatibility_warning(printer, [loaded, odd], 'abs') == (
+        'Job requires abs but printer has PLA loaded')
+    assert sm.filament_compatibility_warning(printer, [loaded, odd], 'pla') is None
+    assert sm.filament_compatibility_warning(printer, [odd], 'abs') == (
+        'Job requires abs but printer has no filament loaded')
+
+
 # ---------------- one equivalence rule (the gate's) ----------------
 
 @pytest.mark.parametrize('source,target', [('PLA', 'pla'), ('PLA', 'PETG'), ('PLA-CF', 'PLA_CF'), ('PLA', 'PLA-CF'),

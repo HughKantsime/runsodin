@@ -41,6 +41,25 @@ test.each(['classic', 'foundry'])('edits a saved H3C position and shows both col
   } finally { document.documentElement.dataset.themeFamily = 'classic' }
 })
 
+test('an externally fed H3C position says so on the option and on the position line', () => {
+  const file = { ...preview, required: [{ ...preview.required[0], eligible: [1, 8] }],
+    available: [{ ...preview.available[0], material: 'PETG', color_hex: 'FF0000', externally_fed: false },
+      { ...preview.available[0], slot: 8, material: 'PETG', color_hex: '000000', externally_fed: true }],
+    rack_mapping: [{ source_slot: 4, target_slot: 1 }] }
+  const submit = vi.fn()
+  render(<Harness preview={file} stored={null as unknown as number[]} submit={submit} />)
+  const picker = screen.getByLabelText('Filament 4 position')
+  expect(within(picker).getByRole('option', { name: 'Position 8 · PETG · #000000 · externally fed' })).toBeInTheDocument()
+  expect(within(picker).getByRole('option', { name: 'Position 1 · PETG · #FF0000' })).toBeInTheDocument()
+  expect(screen.getByText('Position 1 · PETG · #FF0000', { selector: 'div' })).toBeInTheDocument()
+  expect(screen.queryByText(/externally fed/, { selector: 'div' })).toBeNull()
+  fireEvent.change(picker, { target: { value: '8' } })
+  const line = screen.getByText('Position 8 · PETG · #000000 · externally fed', { selector: 'div' })
+  expect(line.querySelector('[aria-hidden="true"]')).toHaveStyle({ backgroundColor: '#000000' })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(submit).toHaveBeenCalledWith([{ source_slot: 4, target_slot: 8 }])
+})
+
 test('restores sparse source four and sends the file ID, skipping unused entries', () => {
   const submit = vi.fn()
   render(<Harness submit={submit} />)

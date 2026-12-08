@@ -1314,6 +1314,50 @@ def test_external_feed_position_is_a_candidate_until_the_send(target, review_db,
     assert 'start' not in events and [r.code for r in refusals] == ['external_feed']
 
 
+def test_external_reading_replaces_the_rows_colour_name(target, review_db):
+    """The row's colour name belongs to the spool that left the AMS tray: it must not stay
+    beside the colour the printer reads for the externally fed position."""
+    from datetime import datetime, timezone
+    from modules.printers import h3c_mapping, rack_filament
+
+    state = {'rack_filament_sources': {'ams': {'type': ''}, 'vir_slot': {
+        'type': 'TPU', 'color': '000000FF', 'observed_at': datetime.now(timezone.utc).isoformat()}}}
+    review_db.execute(text("UPDATE filament_slots SET filament_type='empty',color='Jade White',color_hex='ffffff',"
+                           "tray_observation=:state WHERE printer_id=59 AND slot_number=8"), {'state': json.dumps(state)})
+    review_db.execute(text("UPDATE filament_slots SET color='Jade White' WHERE printer_id=59 AND slot_number=2"))
+    review_db.commit()
+    shown = {tray['slot']: tray for tray in h3c_mapping.onboard_inventory(review_db, 59)}
+    assert (shown[8]['material'], shown[8]['color_hex'], shown[8]['color'], shown[8]['externally_fed']) == (
+        'TPU', '000000', None, True)
+    # A tray the AMS feeds keeps its own colour name; a row without the key gains none.
+    assert (shown[2]['color'], shown[2]['externally_fed']) == ('Jade White', False)
+    bare, = rack_filament.with_external_readings(review_db, 59, [{'slot': 8, 'material': 'empty', 'color_hex': 'ffffff'}])
+    assert bare == {'slot': 8, 'material': 'TPU', 'color_hex': '000000', 'externally_fed': True}
+
+
+@pytest.mark.parametrize('case', ['no_id', 'null_id', 'blank_id', 'none_text_id', 'no_rack_id'])
+def test_reading_without_a_real_id_never_marks_a_position_externally_fed(target, monkeypatch, case):
+    from modules.printers.telemetry.bambu import ams_evidence
+    _, report = target
+    report['ams']['tray_exist_bits'] = hex(255 << 28)  # position 9 reports empty
+    reading = next(s for s in report['vir_slot'] if s['id'] == '247')
+    reading.update(tray_type='PLA', tray_color='FF6A13FF')
+    if case == 'no_id':
+        del reading['id']
+    elif case == 'null_id':
+        reading['id'] = None
+    elif case == 'blank_id':
+        reading['id'] = ' '
+    elif case == 'none_text_id':
+        reading['id'] = 'None'
+    if case in ('none_text_id', 'no_rack_id'):
+        # A position with no raw slot id must not meet a reading through str(None).
+        monkeypatch.setattr(ams_evidence, 'rack_slot_id', lambda position: None)
+    facts = ams_evidence.parse_raw_ams_facts(report, h3c=True)
+    assert len(facts) == 9 and facts[8].material_state == 'explicit_empty'
+    assert all((f.externally_fed, f.external_material, f.external_color_hex) == (False, None, None) for f in facts)
+
+
 def test_external_feed_send_stop_is_one_flag():
     from modules.printers import rack_filament
     refusal = rack_filament.external_feed_send_refusal([8])

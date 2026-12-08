@@ -553,6 +553,13 @@ def test_waiting_reason_counts_externally_fed_material_as_loaded(db, empty_ams):
     assert 'ABS' not in advisory and advisory.startswith('Job requires PETG but printer has ')
     if not empty_ams:
         assert reasons(db)[962] == waiting
+    # A reading whose label is not recognised names no material: the position counts as empty,
+    # so a printer with a known AMS load keeps the job's waiting reason.
+    feed('PETG-unlisted')
+    advisory, = check_filament_compatibility(9, 'PETG', current_user=OPERATOR, db=db)['filament_warnings']
+    assert advisory.startswith('Job requires PETG but printer has ') and 'UNKNOWN' not in advisory.upper()
+    if not empty_ams:
+        assert reasons(db)[962] == waiting
     # An unidentified rack never counts a reading as loaded.
     feed('PETG')
     run(db, "UPDATE printers SET model=NULL WHERE id=9")

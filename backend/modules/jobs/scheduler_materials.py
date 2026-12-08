@@ -146,9 +146,10 @@ def filament_compatibility_warning(printer, slots, filament_type: str) -> Option
     loaded_types, external_types = set(), set()
     for slot in slots:
         kind = slot.filament_type.value if slot.filament_type else None
-        # An externally fed rack position holds what the printer reads there.
+        # An externally fed rack position holds what the printer reads there. A reading whose
+        # label is not recognised names no material: the position stays empty.
         external = rack and external_filament(slot.slot_number, slot.filament_type, slot.tray_observation)
-        if external:
+        if external and print_payload.canonical_loaded_material(external['filament_type']) is not None:
             kind = external['filament_type']
             external_types.add(kind)
         if kind and kind.upper() != 'EMPTY':
@@ -188,8 +189,10 @@ class MaterialPlan:
             pid, kind = row['printer_id'], row['filament_type']
             if kind == 'empty' and row['tray_observation'] and identified_h3c(row):
                 # An externally fed rack position counts as loaded with the printer's reading.
+                # A reading whose label is not recognised names no material: for routing the
+                # position stays empty, so it cannot make the printer's loaded set unknown.
                 external = external_filament(row['slot_number'], kind, row['tray_observation'])
-                if external:
+                if external and print_payload.canonical_loaded_material(external['filament_type']) is not None:
                     kind = external['filament_type']
             by_printer.setdefault(pid, []).append(kind)
         plan.loaded = {pid: loaded_materials(types) for pid, types in by_printer.items()}

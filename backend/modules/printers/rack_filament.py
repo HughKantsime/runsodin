@@ -75,6 +75,11 @@ def with_external_readings(db, printer_id, trays):
     result = []
     for tray in trays:
         reading = readings.get(tray['slot'])
-        result.append({**tray, 'material': reading['filament_type'], 'color_hex': reading['color_hex'],
-                       'externally_fed': True} if reading else {**tray, 'externally_fed': False})
+        if not reading:
+            result.append({**tray, 'externally_fed': False})
+            continue
+        fed = {**tray, 'material': reading['filament_type'], 'color_hex': reading['color_hex'], 'externally_fed': True}
+        if 'color' in fed:
+            fed['color'] = None  # The row's colour name described the spool that left the AMS tray.
+        result.append(fed)
     return result

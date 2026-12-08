@@ -28,6 +28,13 @@ class RawTrayFact:
     external_color_hex: str | None = None
 
 
+def _real_id(value) -> bool:
+    """A printer slot id: an integer, or a string of digits. A missing id never matches."""
+    if type(value) is int:
+        return True
+    return isinstance(value, str) and value.strip().isdigit()
+
+
 def parse_raw_ams_facts(print_packet, *, h3c=False) -> tuple[RawTrayFact, ...]:
     """Parse only explicitly reported tray fields; no cache or snapshot claims.
 
@@ -69,8 +76,10 @@ def parse_raw_ams_facts(print_packet, *, h3c=False) -> tuple[RawTrayFact, ...]:
     virtual = print_packet.get('vir_slot')
     external = {}
     if h3c and isinstance(virtual, list):
-        external = {str(reading.get('id')): reading for reading in virtual
-                    if isinstance(reading, dict) and named_filament(reading.get('tray_type'))}
+        # Only a reading that carries a real id can be matched to a rack position.
+        external = {str(reading['id']).strip(): reading for reading in virtual
+                    if isinstance(reading, dict) and _real_id(reading.get('id'))
+                    and named_filament(reading.get('tray_type'))}
     result = []
     for slot, tray in entries:
         unit, tray_id = unit_and_tray(slot, h3c=h3c)
@@ -92,7 +101,8 @@ def parse_raw_ams_facts(print_packet, *, h3c=False) -> tuple[RawTrayFact, ...]:
             state = 'unknown'
         else:
             state = 'invalid'
-        reading = external.get(str(rack_slot_id(slot))) if state == 'explicit_empty' else None
+        raw_id = rack_slot_id(slot) if h3c and state == 'explicit_empty' else None
+        reading = external.get(str(raw_id)) if _real_id(raw_id) else None
         result.append(RawTrayFact(slot, unit, tray_id, material, state, extruder=bindings.get(unit),
                                   color_hex=hex_color(tray.get('tray_color')) if h3c else None,
                                   externally_fed=reading is not None,
