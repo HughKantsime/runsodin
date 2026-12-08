@@ -1,5 +1,5 @@
 """Ready publication admission to a single owned readonly descriptor."""
-import os,hashlib
+import os,hashlib,errno
 from contextlib import ExitStack
 from sqlalchemy import select,text
 from sqlalchemy.orm import Session
@@ -35,6 +35,11 @@ def _snapshot(db,evidence,tid,*,lock=False):
     if lock:lock_media_sources(db,((lifetimes,[life]),(versions,[dict(version)]),(publications,[op]),(facts,values)))
     return {'media':(media.id,media.printer_id,media.print_job_id,media.filename,nonce),'life':life,'version':dict(version),'op':op,'facts':values,'output':output[0]}
 
+def _missing():
+    # Nothing was served and nothing is audited; the fixed body names no path.
+    from fastapi import HTTPException
+    raise HTTPException(404,'Timelapse not found') from None
+
 def admitted_response(engine,root,tid,evidence,*,range_header=None,head=False,filename=None,expected_nonce=None):
     if evidence.purpose!='read':_refuse('unknown_authority')
     budget=VerificationBudget();fd=None
@@ -51,7 +56,9 @@ def admitted_response(engine,root,tid,evidence,*,range_header=None,head=False,fi
                 try:return root_relative_facts(row, stored_device, identity.device)
                 except ManifestUnavailable:_refuse('object_changed')
             root_facts = live({k: before['life']['root_' + k] for k in ('device','inode','uid','gid','mode')})
-            if any(getattr(identity,k)!=root_facts[k] for k in ('device','inode','uid','gid','mode')):_refuse('object_changed')
+            # Reads are admitted by content: the digest below is taken from the served descriptor,
+            # so stored inode, mtime and ctime are not required here. Every writer still requires them.
+            if any(getattr(identity,k)!=root_facts[k] for k in ('device','uid','gid','mode')):_refuse('object_changed')
             guard.assert_root_identity(identity)
             path=before['media'][3];parts=_parts(path)
             known={}
@@ -59,13 +66,21 @@ def admitted_response(engine,root,tid,evidence,*,range_header=None,head=False,fi
                 if row['role']=='output_parent':known[row['relative_path']]=live(row)
             for i in range(1,len(parts)):
                 if '/'.join(parts[:i]) not in known:_refuse('phase_uncertain')
-            parents={};parent,name=stack.enter_context(_parent(root_fd,parts,identity,parents))
+            parents={}
+            try:parent,name=stack.enter_context(_parent(root_fd,parts,identity,parents))
+            except FileNotFoundError:_missing()
             for p,value in parents.items():
-                if any(getattr(value,k)!=known[p][k] for k in ('device','inode','uid','gid','mode')):_refuse('object_changed')
-            fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent);os.set_inheritable(fd,False)
+                if any(getattr(value,k)!=known[p][k] for k in ('device','uid','gid','mode')):_refuse('object_changed')
+            try:fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent)
+            except FileNotFoundError:_missing()
+            except OSError as error:
+                # A symlink at the stored name is never followed and never served.
+                if error.errno!=errno.ELOOP:raise
+                _refuse('object_changed')
+            os.set_inheritable(fd,False)
             output=live(before['output']);value=_facts(path,os.fstat(fd))
-            keys=('device','inode','uid','gid','mode','link_count','byte_count','mtime_ns')
-            if any(getattr(value,k)!=output[k] for k in keys) or value.ctime_ns!=before['op']['published_ctime_ns']:_refuse('object_changed')
+            keys=('device','uid','gid','mode','link_count','byte_count')
+            if any(getattr(value,k)!=output[k] for k in keys):_refuse('object_changed')
             budget.consume(value.byte_count);digest=hashlib.sha256();position=0
             while position<value.byte_count:
                 budget.check();chunk=os.pread(fd,min(1<<20,value.byte_count-position),position)

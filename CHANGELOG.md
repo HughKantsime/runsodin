@@ -4,6 +4,10 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- After restoring a backup or moving the data folder to a new disk, recordings can be watched and downloaded again. Deleting or editing them is not yet possible after such a move.
+
 ## [2.10.0] - 2026-12-08
 
 
