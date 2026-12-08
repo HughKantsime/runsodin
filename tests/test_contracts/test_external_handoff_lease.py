@@ -12,7 +12,7 @@ from modules.notifications import (
     alert_dispatch, alert_dispatcher, alert_outbox, channels, external_handoffs, quiet_hours,
 )
 from tests.test_contracts.test_cert_E_notif_quiet import prefs
-from tests.test_contracts.test_external_alert_handoff import ProcessStopped, age_copies, assert_replay_drained
+from tests.test_contracts.test_external_alert_handoff import ProcessStopped, assert_replay_drained
 from tests.test_contracts.test_first_layer_done_alert import (
     both_databases, disposable_postgres, native_engine, pg_engine, restart_db,
 )

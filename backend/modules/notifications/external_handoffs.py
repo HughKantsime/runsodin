@@ -154,17 +154,18 @@ class Pending:
         """Extend outstanding copies together, before the current lease runs low."""
         if not self.rows:
             return True
-        now = datetime.now(timezone.utc)
         key = (channel, destination)
-        if now >= self.lease_until:
-            return key not in self.rows
-        if self.lease_until - now <= HANDOFF_LEASE / 2:
-            until = now + HANDOFF_LEASE
-            with self.lock:
+        # Read the clock under the lock: a wait for a failing worker must not renew a lease that passed meanwhile.
+        with self.lock:
+            now = datetime.now(timezone.utc)
+            if now >= self.lease_until:
+                return key not in self.rows
+            if self.lease_until - now <= HANDOFF_LEASE / 2:
+                until = now + HANDOFF_LEASE
                 renewed = self._write_owned(engine, _RENEW, list(self.rows.values()), now=now, until=until)
                 self.lease_until = until
                 self.lost.update(k for k, rid in list(self.rows.items()) if rid not in renewed)
-        return key not in self.lost
+            return key not in self.lost
 
     def finish(self, engine, keys):
         with self.lock:
