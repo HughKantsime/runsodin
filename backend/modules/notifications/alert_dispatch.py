@@ -216,6 +216,8 @@ def dispatch_alert(
 
         pending_claims = claims
         pending_hooks = webhook_claims
+        if handoffs:
+            pending_claims, pending_hooks = handoffs.owned(claims, webhook_claims)
         log.debug(f"Dispatched alert '{title}' to {len(in_app_users)} users")
 
         # Publish alert event so WebSocket hub and mqtt_republish subscribers can react
