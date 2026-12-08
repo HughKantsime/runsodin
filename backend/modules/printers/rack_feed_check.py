@@ -24,6 +24,7 @@ so a restart neither repeats an alert nor forgets the tool that was mounted befo
 """
 import json
 import logging
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import NamedTuple
@@ -41,6 +42,7 @@ log = logging.getLogger('printer_events')
 ACTIVE_STATES = ('PREPARE', 'RUNNING', 'PAUSE')
 ENDED_STATES = ('FINISH', 'FAILED', 'IDLE')
 NO_SOURCE_UNIT = 255
+QUEUE_LIMIT = 500
 _worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='rack-feed')
 
 
@@ -111,13 +113,27 @@ def printing_layer(raw):
     return type(layer) is int and layer >= 1
 
 
+class Input(NamedTuple):
+    """One report, as the worker judges it. Never changed after it is queued."""
+    previous: dict   # each extruder's source just before this report
+    values: dict     # the sources this report carried
+    subtask: str
+    phase: str       # 'active' or 'ended'
+    begun: bool      # this report shows the print on a layer
+
+
 def observe(monitor, raw, status=None):
     """Called under the monitor's lock for every report. No database work here. Never raises.
 
-    The monitor remembers two things only: the last known source of each extruder
-    (``_rack_feed_known``, updated by every report) and what the worker last did
-    (``_rack_feed_judged``: the key of the last input it judged, or the input it failed to
-    judge). A send's progress lives in its stored record alone."""
+    The monitor remembers the last known source of each extruder (``_rack_feed_known``,
+    updated by every report), the inputs not yet judged, in order (``_rack_feed_queue``),
+    and what the last queued input covered (``_rack_feed_queued``), so that a report is
+    compared with what was queued, never with what the worker has reached. A send's
+    progress lives in its stored record alone.
+
+    After a monitor restart the source mounted before the start is unknown: the first
+    source reported is taken as the one to ignore, so a wrong tool the printer itself
+    replaces before layer 1 is then not reported. From layer 1 every reported source is judged."""
     try:
         if not getattr(monitor, '_identified_h3c', False) or getattr(status, 'mqtt_retained', None) is True:
             return   # a replayed report is not what the printer feeds from now
@@ -129,19 +145,35 @@ def observe(monitor, raw, status=None):
         # Only a layer this report itself carries: a remembered one can belong to the print before.
         begun = gcode_state == 'RUNNING' and printing_layer(raw)
         previous = getattr(monitor, '_rack_feed_known', None) or {}
-        known = {**previous, **values}
-        monitor._rack_feed_known = known
-        judged = getattr(monitor, '_rack_feed_judged', None)
-        # What was already judged for this print in this phase is not news again: its layer,
-        # and each extruder whose source it reported (a repeat of an unchanged source is
-        # news once: it shows the printer reporting the source during this print).
-        same = type(judged) is tuple and judged[1:3] == (subtask, phase)
-        shown = begun or (same and phase == 'active' and judged[3])
-        told = (judged[4] if same else frozenset()) | frozenset(values)
-        key = (tuple(sorted(known.items())), subtask, phase, shown, told)
-        if key == judged:
-            return   # nothing new since the last input that was judged
-        _submit(_process, monitor, key, previous, values, subtask, phase, begun)
+        monitor._rack_feed_known = {**previous, **values}
+        queue = getattr(monitor, '_rack_feed_queue', None)
+        if queue is None:
+            queue = monitor._rack_feed_queue = deque()
+        # What the last queued input already covered for this print in this phase is not news
+        # again: its layer, and each extruder whose source was reported (a repeat of an
+        # unchanged source is news once: the printer reported it during this print).
+        last = getattr(monitor, '_rack_feed_queued', None)
+        same = last is not None and last[:2] == (subtask, phase)
+        covers = (subtask, phase, begun or (same and phase == 'active' and last[2]),
+                  (last[3] if same else frozenset()) | frozenset(values))
+        if covers != last or any(previous.get(extruder) != value for extruder, value in values.items()):
+            if not (phase and isinstance(subtask, str) and subtask):
+                monitor._rack_feed_queued = covers   # no print to judge: nothing to queue
+            elif len(queue) < QUEUE_LIMIT:
+                queue.append(Input(previous, values, subtask, phase, begun))
+                monitor._rack_feed_queued = covers
+                monitor._rack_feed_full = False
+            else:
+                # The oldest inputs carry what later ones are judged against, and their order is
+                # the retry order: they stay and the newest report is dropped. The first report
+                # after there is room again is queued whatever it carries.
+                monitor._rack_feed_queued = None
+                if not getattr(monitor, '_rack_feed_full', False):
+                    monitor._rack_feed_full = True
+                    log.warning('Feed check for printer %s is %s reports behind; new reports are not queued',
+                                getattr(monitor, 'printer_id', None), QUEUE_LIMIT)
+        if queue:
+            _submit(_drain, monitor)
     except Exception:
         log.warning('Feed check not run for printer %s', getattr(monitor, 'printer_id', None), exc_info=True)
 
@@ -166,29 +198,19 @@ def _submit(target, *args):
     _worker.submit(target, *args)
 
 
-class Unjudged(NamedTuple):
-    """An input the worker could not judge. It is judged with the next report."""
-    previous: dict
-    values: dict
-    subtask: object
-    phase: object
-    begun: bool
-
-
-def _process(monitor, key, previous, values, subtask, phase, begun=False):
-    failed = getattr(monitor, '_rack_feed_judged', None)
-    if isinstance(failed, Unjudged):
-        previous = failed.previous
-        if (failed.subtask, failed.phase) == (subtask, phase):
-            values, begun = {**failed.values, **values}, begun or failed.begun
+def _drain(monitor):
+    """Judge the queued inputs strictly in order, each in its own check. One that fails
+    stays at the head and stops the drain; the next report's drain starts with it."""
+    queue = monitor._rack_feed_queue
     try:
-        if phase and isinstance(subtask, str) and subtask:
-            check(monitor.printer_id, previous, values, subtask, begun=begun, ended=phase == 'ended')
-        monitor._rack_feed_judged = key
+        while queue:
+            item = queue[0]
+            check(monitor.printer_id, item.previous, item.values, item.subtask,
+                  begun=item.begun, ended=item.phase == 'ended')
+            queue.popleft()
     except Exception:
         log.warning('Feed check failed for printer %s; the next report retries',
                     getattr(monitor, 'printer_id', None), exc_info=True)
-        monitor._rack_feed_judged = Unjudged(previous, values, subtask, phase, begun)
 
 
 def _judge(record, previous, values, begun):
