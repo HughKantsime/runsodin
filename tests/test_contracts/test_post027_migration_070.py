@@ -47,6 +47,37 @@ def test_released_history_upgrades_twice(tmp_path):
         assert not c.execute('PRAGMA foreign_key_check').fetchall()
 
 
+def test_database_first_created_before_the_printer_reference_upgrades_twice(tmp_path):
+    """Found by the 2.10.0 dry run on a long-lived farm database: print_jobs.printer_id declared
+    without NOT NULL and without a reference. The upgrade keeps that declaration and its rows."""
+    from tests.test_contracts.test_released_database_upgrade import FIXTURES
+    script = (FIXTURES / 'odin-v1.9.24-sqlite.sql').read_text()
+    head, table = script.split('CREATE TABLE print_jobs (', 1)
+    modern = 'printer_id INTEGER NOT NULL REFERENCES printers(id),'
+    assert table.index(modern) < table.index(');')
+    path = tmp_path / 'early.db'
+    with sqlite3.connect(path) as c:
+        c.executescript(head + 'CREATE TABLE print_jobs (' + table.replace(modern, 'printer_id INTEGER,', 1))
+        assert not [key for key in c.execute('PRAGMA foreign_key_list(print_jobs)') if key[3] == 'printer_id']
+        c.execute("INSERT INTO printers(id,name) VALUES(777,'Old printer')")
+        c.execute("INSERT INTO print_jobs(id,printer_id,started_at) VALUES(987,777,CURRENT_TIMESTAMP)")
+        c.execute("INSERT INTO print_jobs(id,printer_id,started_at) VALUES(988,NULL,CURRENT_TIMESTAMP)")
+    first, second = _bootstrap(path), _bootstrap(path)
+    assert first.returncode == 0, first.stderr
+    assert second.returncode == 0, second.stderr
+    upgraded, repeated = [json.loads(run.stdout.splitlines()[-1]) for run in (first, second)]
+    assert MIGRATION in upgraded['applied'] and repeated['applied'] == []
+    with sqlite3.connect(path) as c:
+        column = next(row for row in c.execute('PRAGMA table_info(print_jobs)') if row[1] == 'printer_id')
+        assert (column[2].upper(), column[3]) == ('INTEGER', 0)
+        assert c.execute('SELECT id, printer_id, printer_name FROM print_jobs ORDER BY id').fetchall() == [
+            (987, 777, 'Old printer'), (988, None, None)]
+        with pytest.raises(sqlite3.IntegrityError, match='live printer'):
+            c.execute("INSERT INTO print_jobs(printer_id,started_at) VALUES(4242,CURRENT_TIMESTAMP)")
+        c.execute('DELETE FROM printers WHERE id=777')
+        assert c.execute('SELECT printer_id, printer_name FROM print_jobs WHERE id=987').fetchone() == (777, 'Old printer')
+
+
 @both
 def test_unledgered_boot_adopts_retained_history(native_engine):
     from core.schema import bootstrap_database

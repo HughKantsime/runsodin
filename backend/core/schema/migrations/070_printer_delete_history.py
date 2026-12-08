@@ -156,7 +156,13 @@ def apply(connection):
 def validate(connection):
     dialect = connection.dialect.name
     validate_column_shape(connection, 'print_archives', 'deleted_printer_name', 'TEXT')
-    validate_column_shape(connection, 'print_jobs', 'printer_id', 'INTEGER NOT NULL')
+    try:
+        validate_column_shape(connection, 'print_jobs', 'printer_id', 'INTEGER NOT NULL')
+    except MigrationError:
+        # Databases first created before 1.9 declare this column without NOT NULL and
+        # without a reference. The rebuild keeps the original nullability and the
+        # existence triggers already allow NULL, so that declaration is accepted too.
+        validate_column_shape(connection, 'print_jobs', 'printer_id', 'INTEGER')
     if any('printer_id' in fk['constrained_columns'] for fk in inspect(connection).get_foreign_keys('print_jobs')):
         raise MigrationError('Unexpected printer reference on print_jobs.printer_id')
     validate_column_shape(connection, 'printer_profiles', 'last_applied_printer_id', 'INTEGER')
