@@ -87,3 +87,40 @@ it('a refusal for another type keeps its existing wording', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
   await waitFor(() => expect(notices.error).toHaveBeenCalledWith('Save settings failed: Enter an https address.'))
 })
+
+it.each([
+  ['a stored address switched to Telegram', 'discord', 'telegram', 'Bot token and chat', 'bot_token|chat_id', 'Enter the bot token and chat'],
+  ['a stored Telegram value switched to an address type', 'telegram', 'slack', 'Webhook URL', 'https://...', 'Enter the webhook URL'],
+])('%s asks for the new value and does not save with the field blank', async (_name, stored, chosen, label, placeholder, message) => {
+  state.settings = { ...state.settings, webhook_type: stored, webhook_url_set: true, webhook_destination: 'stored destination' }
+  const type = await openSettings()
+  await screen.findByText('Sends to stored destination')
+  fireEvent.change(type, { target: { value: chosen } })
+  const field = screen.getByRole('textbox', { name: label })
+  expect(field).toHaveAttribute('placeholder', placeholder)
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+  expect(screen.getByRole('alert')).toHaveTextContent(message)
+  expect(state.saved).toHaveLength(0)
+  expect(notices.error).not.toHaveBeenCalled()
+
+  const value = chosen === 'telegram' ? 'fixture-token|12345' : 'https://example.test/hook'
+  fireEvent.change(field, { target: { value } })
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+  await waitFor(() => expect(state.saved).toHaveLength(1))
+  expect(state.saved[0]).toMatchObject({ webhook_type: chosen, webhook_url: value })
+})
+
+it('switching between address types keeps the stored address and saves with the field blank', async () => {
+  state.settings = { ...state.settings, webhook_type: 'discord', webhook_url_set: true, webhook_destination: 'stored destination' }
+  const type = await openSettings()
+  await screen.findByText('Sends to stored destination')
+  fireEvent.change(type, { target: { value: 'slack' } })
+  expect(screen.getByRole('textbox', { name: 'Webhook URL' })).toHaveAttribute('placeholder', 'Leave blank to keep the current address')
+  fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+  await waitFor(() => expect(state.saved).toHaveLength(1))
+  expect(state.saved[0]).toMatchObject({ webhook_type: 'slack' })
+  expect(state.saved[0]).not.toHaveProperty('webhook_url')
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})

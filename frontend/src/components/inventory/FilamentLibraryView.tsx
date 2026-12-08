@@ -18,7 +18,10 @@ export default function FilamentLibraryView() {
   const [editingFilament, setEditingFilament] = useState(null)
   const [showAddModal, setShowAddModal] = useState(false)
   const [deleteConfirm, setDeleteConfirm] = useState(null)
-  const [materialFilter, setMaterialFilter] = useState('all')
+  // '' is every material; otherwise '=' + the material in lower case, so '=' alone is "no material".
+  // The prefix keeps both apart from any real material name.
+  const [materialFilter, setMaterialFilter] = useState('')
+  const materialKey = (f: { material?: string | null }) => '=' + (f.material || '').toLowerCase()
 
   const { data: library, isLoading: libraryLoading } = useQuery({
     queryKey: ['filaments'],
@@ -67,18 +70,15 @@ export default function FilamentLibraryView() {
 
   // Get unique materials for filter (from the whole library, so a custom filter cannot drop the chosen one)
   // One choice per material whatever its letter case: the server's material filter ignores case too.
-  const materials = [...new Map((library || []).map(f => {
-    const name = f.material || 'Unrecognised material'
-    return [name.toLowerCase(), name] as const
-  })).values()]
+  const materials = [...new Map((library || []).map(f => [materialKey(f), f.material || ''] as const))]
   // What the list shows, as the server filters it: no material set is the empty value.
   const exportFilters = {
-    ...(materialFilter === 'all' ? {} : { material: materialFilter === 'Unrecognised material' ? '' : materialFilter }),
+    ...(materialFilter === '' ? {} : { material: materialFilter.slice(1) }),
     ...(customActive ? { custom } : {}),
   }
 
   const filtered = filaments?.filter(f =>
-    materialFilter === 'all' || (f.material || 'Unrecognised material').toLowerCase() === materialFilter.toLowerCase()
+    materialFilter === '' || materialKey(f) === materialFilter
   ) || []
 
   // Group by brand
@@ -102,9 +102,9 @@ export default function FilamentLibraryView() {
             onChange={(e) => setMaterialFilter(e.target.value)}
             className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-1.5 text-sm text-[var(--brand-text-secondary)]"
           >
-            <option value="all">All Materials</option>
-            {materials.map(m => (
-              <option key={m} value={m}>{materialLabel(m)}</option>
+            <option value="">All Materials</option>
+            {materials.map(([key, name]) => (
+              <option key={key} value={key}>{name ? materialLabel(name) : 'Unrecognised material'}</option>
             ))}
           </select>
           {canDo('spools.edit') && (

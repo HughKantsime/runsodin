@@ -15,15 +15,17 @@ export function faultActionsOnline(printer: FaultPrinter, controlPrinters?: Faul
 }
 
 /**
- * The Floor hands over the alert it already holds. Any other card (Classic, the Printers page, the
- * detail page) looks the same alert up, so a printer without HMS faults gives the same reason everywhere.
+ * The Floor hands over the alert it already holds: a message, or null for "there is none" (no lookup).
+ * A card that omits `alertMessage` (Classic, the Printers page, the detail page) looks the same alert up,
+ * so a printer without HMS faults gives the same reason everywhere. Cards render this only for a printer
+ * that needs attention, and the lookup runs only while that printer is online and has no HMS fault.
  */
 export default function FaultActions({ printer, alertMessage }: { printer: FaultPrinter; alertMessage?: string | null }) {
   const faults = hmsFaults(printer.hms_errors).filter(event => event?.message || event?.code != null)
   const controls = usePrintControls()
   const online = faultActionsOnline(printer, controls?.printers)
-  const lookedUp = useCurrentFaultAlert(printer, online && !faults.length && alertMessage == null)?.message
-  const reason = alertMessage ?? lookedUp
+  const lookedUp = useCurrentFaultAlert(printer, online && !faults.length && alertMessage === undefined)?.message
+  const reason = alertMessage === undefined ? lookedUp : alertMessage
   const actions = controlActivity(printer) && <PrintControls printerId={printer.id} inline messagesOnly={!online} />
   if (!online) return actions
   if (!faults.length && !reason) {

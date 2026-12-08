@@ -150,14 +150,14 @@ it('filament library: the export carries exactly the filters the list shows', as
 
   fireEvent.change(await screen.findByLabelText('Grade'), { target: { value: 'A' } })
   await waitFor(() => expect(screen.queryByText('Comet Grey')).not.toBeInTheDocument())
-  fireEvent.change(screen.getByRole('combobox', { name: 'Material' }), { target: { value: 'PLA' } })
+  fireEvent.change(screen.getByRole('combobox', { name: 'Material' }), { target: { value: '=pla' } })
   fireEvent.click(screen.getByRole('button', { name: 'Export JSON' }))
   await waitFor(() => expect(exportRequests()).toHaveLength(2))
-  expect(exportRequests()[1]).toBe('/api/filaments/export?material=PLA&custom.grade=A&format=json')
+  expect(exportRequests()[1]).toBe('/api/filaments/export?material=pla&custom.grade=A&format=json')
   expect(clicked).toHaveBeenLastCalledWith('filaments_export.json')
 
   fireEvent.click(screen.getByRole('button', { name: 'Clear custom filters' }))
-  fireEvent.change(screen.getByRole('combobox', { name: 'Material' }), { target: { value: 'Unrecognised material' } })
+  fireEvent.change(screen.getByRole('combobox', { name: 'Material' }), { target: { value: '=' } })
   expect(await screen.findByText('Nameless Blend')).toBeInTheDocument()
   fireEvent.click(await screen.findByRole('button', { name: 'Export CSV' }))
   await waitFor(() => expect(exportRequests()).toHaveLength(3))
@@ -171,4 +171,47 @@ it('filament library: a refused export shows the server reason and the list stay
   fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }))
   await waitFor(() => expect(notices.error).toHaveBeenCalledWith("Feature 'csv_export' requires a Pro licence."))
   expect(screen.getByText('Orbit Black')).toBeInTheDocument()
+})
+
+it('filament library: a material literally named like the no-material label, or "all", stays its own choice', async () => {
+  library.push(
+    { id: 'lib_4', source: 'library', brand: 'Odd', name: 'Literal Label', material: 'Unrecognised material', color_hex: null, cost_per_gram: null, custom_fields: {} } as any,
+    { id: 'lib_5', source: 'library', brand: 'Odd', name: 'Named All', material: 'all', color_hex: null, cost_per_gram: null, custom_fields: {} } as any,
+    { id: 'lib_6', source: 'library', brand: 'Odd', name: 'Lower Case', material: 'pla', color_hex: null, cost_per_gram: null, custom_fields: {} } as any,
+  )
+  try {
+    mountLibrary()
+    await screen.findByText('Literal Label')
+    const select = screen.getByRole('combobox', { name: 'Material' }) as HTMLSelectElement
+    const values = [...select.options].map(option => option.value)
+    expect(values).toEqual(['', '=pla', '=petg', '=', '=unrecognised material', '=all'])
+    expect(new Set(values).size).toBe(values.length)
+
+    fireEvent.change(select, { target: { value: '=' } })
+    expect(screen.getByText('Nameless Blend')).toBeInTheDocument()
+    expect(screen.queryByText('Literal Label')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }))
+    await waitFor(() => expect(exportRequests()).toEqual(['/api/filaments/export?material=&format=csv']))
+
+    fireEvent.change(select, { target: { value: '=unrecognised material' } })
+    expect(screen.getByText('Literal Label')).toBeInTheDocument()
+    expect(screen.queryByText('Nameless Blend')).not.toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'Export CSV' }))
+    await waitFor(() => expect(exportRequests()[1]).toBe('/api/filaments/export?material=unrecognised+material&format=csv'))
+
+    fireEvent.change(select, { target: { value: '=all' } })
+    expect(screen.getByText('Named All')).toBeInTheDocument()
+    expect(screen.queryByText('Orbit Black')).not.toBeInTheDocument()
+
+    // Letter case is ignored, as on the server: PLA and pla are one choice and one list.
+    fireEvent.change(select, { target: { value: '=pla' } })
+    expect(screen.getByText('Orbit Black')).toBeInTheDocument()
+    expect(screen.getByText('Lower Case')).toBeInTheDocument()
+
+    fireEvent.change(select, { target: { value: '' } })
+    expect(screen.getByText('Comet Grey')).toBeInTheDocument()
+    expect(screen.getByText('Named All')).toBeInTheDocument()
+  } finally {
+    library.length = 3
+  }
 })

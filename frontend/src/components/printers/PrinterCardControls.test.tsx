@@ -403,6 +403,48 @@ it.each(['Classic', 'Foundry'])('%s card with HMS faults keeps the fault list an
  expect(state.alerts).not.toHaveBeenCalled()
 })
 
+it.each([['omitted', undefined, true], ['null', null, false]] as const)('an %s alertMessage decides whether the card looks the alert up', async (_name, alertMessage, looksUp) => {
+ state.alertsPage = true
+ const target = { ...printer, api_type: 'prusalink', gcode_state: 'PAUSED', last_seen: new Date().toISOString() }
+ state.fetch.mockResolvedValue([target])
+ state.alerts.mockResolvedValue([{ id: 1, printer_id: target.id, alert_type: 'print_paused', created_at: '2026-12-01T12:00:00', message: 'Alert text.' }])
+ state.prints.mockResolvedValue([{ id: 42, printer_id: target.id, status: 'running', started_at: '2026-12-01T11:00:00' }])
+ render(<PrintControlsProvider><MemoryRouter><FoundryPrinterCard printer={target as any} {...(alertMessage === undefined ? {} : { alertMessage })} /></MemoryRouter></PrintControlsProvider>)
+ expect(await screen.findByRole('button', { name: 'Resume' })).toBeVisible()
+ if (looksUp) {
+   await waitFor(() => expect(faultRegion()).toHaveTextContent('Alert text.'))
+ } else {
+   await act(async () => {})
+   expect(screen.queryByText('Alert text.')).toBeNull()
+   expect(state.alerts).not.toHaveBeenCalled()
+   expect(state.prints).not.toHaveBeenCalled()
+ }
+})
+
+it('the Floor tells a card with no current alert so, and the card asks for nothing', async () => {
+ state.alertsPage = true
+ const target = { ...printer, api_type: 'prusalink', gcode_state: 'PAUSED', last_seen: new Date().toISOString() }
+ state.fetch.mockResolvedValue([target])
+ state.alerts.mockResolvedValue([{ id: 1, printer_id: target.id, alert_type: 'print_paused', created_at: '2026-12-01T12:00:00', message: 'Alert text.' }])
+ render(<PrintControlsProvider><MemoryRouter><Fleet printers={[target as any]} prints={[]} alerts={[]} /></MemoryRouter></PrintControlsProvider>)
+ expect(await screen.findByRole('button', { name: 'Resume' })).toBeVisible()
+ expect(state.alerts).not.toHaveBeenCalled()
+ expect(state.prints).not.toHaveBeenCalled()
+})
+
+it.each(['Classic', 'Foundry'])('%s card of a printer that does not need attention asks for no alert', async card => {
+ state.alertsPage = true
+ const idle = { ...printer, gcode_state: 'IDLE', last_seen: new Date().toISOString() }
+ const running = { ...printer, id: 200, gcode_state: 'RUNNING', last_seen: new Date().toISOString() }
+ state.fetch.mockResolvedValue([idle, running])
+ render(<PrintControlsProvider><MemoryRouter>{[idle, running].map(p => card === 'Classic'
+   ? <PrinterCard key={p.id} printer={p} {...props} /> : <FoundryPrinterCard key={p.id} printer={p as any} />)}</MemoryRouter></PrintControlsProvider>)
+ expect(await screen.findByRole('button', { name: 'Pause' })).toBeVisible()
+ expect(faultRegion()).toBeNull()
+ expect(state.alerts).not.toHaveBeenCalled()
+ expect(state.prints).not.toHaveBeenCalled()
+})
+
 it('Classic card asks for no alert when the user may not open Alerts, and shows the controls alone', async () => {
  const target = { ...printer, api_type: 'prusalink', gcode_state: 'PAUSED', last_seen: new Date().toISOString() }
  state.fetch.mockResolvedValue([target])
