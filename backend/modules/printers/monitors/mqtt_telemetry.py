@@ -140,12 +140,8 @@ def finite_nozzle_measurement(value) -> Optional[float]:
     return measured if math.isfinite(measured) else None
 
 
-def h2d_extruder_temperatures(print_section: dict) -> dict:
-    """Decode print.device.extruder.info[] into {extruder_id: (current, target)}.
-
-    Real H2D frames report per-extruder temperatures only here, packed as
-    ``current | target << 16``; they never send ``nozzle_temper_1``.
-    """
+def _extruder_info(print_section, field, limit) -> dict:
+    """print.device.extruder.info[] as {extruder_id: field}, for unsigned integers up to limit."""
     device = print_section.get('device') if isinstance(print_section, dict) else None
     extruder = device.get('extruder') if isinstance(device, dict) else None
     info = extruder.get('info') if isinstance(extruder, dict) else None
@@ -155,12 +151,33 @@ def h2d_extruder_temperatures(print_section: dict) -> dict:
     for entry in info:
         if not isinstance(entry, dict):
             continue
-        ident, packed = entry.get('id'), entry.get('temp')
+        ident, value = entry.get('id'), entry.get(field)
         if (isinstance(ident, bool) or not isinstance(ident, int)
-                or isinstance(packed, bool) or not isinstance(packed, int) or not 0 <= packed <= 0xFFFFFFFF):
+                or isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= limit):
             continue
-        result[ident] = (float(packed & 0xFFFF), float(packed >> 16))
+        result[ident] = value
     return result
+
+
+def h2d_extruder_temperatures(print_section: dict) -> dict:
+    """Decode print.device.extruder.info[] into {extruder_id: (current, target)}.
+
+    Real H2D frames report per-extruder temperatures only here, packed as
+    ``current | target << 16``; they never send ``nozzle_temper_1``.
+    """
+    return {ident: (float(packed & 0xFFFF), float(packed >> 16))
+            for ident, packed in _extruder_info(print_section, 'temp', 0xFFFFFFFF).items()}
+
+
+def feed_sources(print_section) -> dict:
+    """Decode print.device.extruder.info[].snow into {extruder_id: source}.
+
+    The source an extruder feeds from now, packed as ``unit << 8 | tray``. Captured
+    H3C (Dec 8 2026): 0x2002 is rack unit 32 tray 2, 0xF800 is the external feed the
+    printer reports with id 248, and unit 255 is no source. ``print.ams.tray_now``
+    does not name a rack source (it read "255" then "0" in the same capture).
+    """
+    return _extruder_info(print_section, 'snow', 0xFFFF)
 
 
 def parse_h2d_nozzles(state: dict) -> Optional[dict]:

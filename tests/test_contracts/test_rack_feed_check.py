@@ -1,0 +1,497 @@
+"""After a rack send the printer must feed from a position the job was sent to.
+
+The feed rows are the farm H3C's own reports while Bambu Studio's send to position 8
+(externally fed) started, Dec 8 2026: the tool mounted before (unit 32, tray 2) stays
+reported until the printer changes to the external feed (id 248).
+"""
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import text
+
+from modules.printers import rack_feed_check as feed
+from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine  # noqa: F401
+from tests.test_contracts.test_education_review_workflow import review_db  # noqa: F401
+from tests.test_contracts.test_hms_observation_boundaries import (  # noqa: F401
+    hms_boundary, monitor_db, _running_packet_monitor,
+)
+
+CAPTURE = json.loads((Path(__file__).parents[1] / 'fixtures/telemetry/h3c-external-feed-capture-2026-12-08.json').read_bytes())
+SUBTASK = 'mm11-test-plate.gcode'
+REMOTE = SUBTASK + '.3mf'
+OLD_TOOL, EXTERNAL_8 = (32 << 8) | 2, 248 << 8
+both_databases = pytest.mark.parametrize(
+    'native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+
+
+def packet(row):
+    """The capture tool flattened each report; this is the printer's own shape."""
+    return {'gcode_state': row['gcode_state'], 'subtask_name': row['subtask'], 'stg_cur': row['stg_cur'],
+            'ams': {key: row[key] for key in ('tray_now', 'tray_pre', 'tray_tar')},
+            'device': {'extruder': {'state': row['extruder_state'], 'info': row['extruder_info']}}}
+
+
+def report(source, *, state='RUNNING', subtask=SUBTASK, extruder=0, layer=None):
+    raw = {'gcode_state': state, 'subtask_name': subtask, 'device': {'extruder': {'info': [{'id': extruder, 'snow': source}]}}}
+    if layer is not None:
+        raw['layer_num'] = layer
+    return raw
+
+
+def test_capture_shows_what_the_check_reads():
+    sources = [row['extruder_info'][0]['snow'] for row in CAPTURE['feed']]
+    assert sources == [OLD_TOOL] * 4 + [EXTERNAL_8] * 3 and (OLD_TOOL, EXTERNAL_8) == (8194, 63488)
+    # tray_now does not name a rack source: "255" before and after the change, then "0".
+    assert [row['tray_now'] for row in CAPTURE['feed']] == ['255'] * 6 + ['0']
+    echo = CAPTURE['project_file_echo']['print']
+    assert feed.expected_sources([7], {8: echo['ams_mapping'][0]}) == [dict(source=EXTERNAL_8, position=8, external=True)]
+
+
+@pytest.mark.parametrize('section,expected', [
+    ({'device': {'extruder': {'info': [{'id': 0, 'snow': 63488}, {'id': 1, 'snow': 8194}]}}}, {0: 63488, 1: 8194}),
+    ({'device': {'extruder': {'info': [{'id': 0, 'snow': '63488'}, {'id': True, 'snow': 1}, {'id': 1, 'snow': True},
+                                       {'id': 2, 'snow': -1}, {'id': 3, 'snow': 65536}, {'id': 4}, 'x']}}}, {}),
+    ({'device': {'extruder': {'info': 'x'}}}, {}), ({'device': {'extruder': None}}, {}), ({'device': 7}, {}),
+    ({'ams': {'tray_now': '0'}}, {}), (None, {}),
+])
+def test_feed_source_is_parsed_in_one_place(section, expected):
+    from modules.printers.monitors.mqtt_telemetry import feed_sources, h2d_extruder_temperatures
+    assert feed_sources(section) == expected
+    # The temperature reading of the same list is unchanged.
+    assert h2d_extruder_temperatures({'device': {'extruder': {'info': [
+        {'id': 0, 'temp': 220 | (230 << 16), 'snow': 1}, {'id': 1, 'temp': True}]}}}) == {0: (220.0, 230.0)}
+
+
+@pytest.mark.parametrize('mapping,ids,expected', [
+    ([7], {8: 248}, [(EXTERNAL_8, 8, True)]),
+    ([2, -1, 8], None, [((32 << 8) | 2, 3, False), ((32 << 8) | 8, 9, False)]),
+    ([7, 2, -1, 0], {8: 248}, [(EXTERNAL_8, 8, True), ((32 << 8) | 2, 3, False), (32 << 8, 1, False)]),
+])
+def test_expected_sources_are_what_the_command_names(mapping, ids, expected):
+    assert feed.expected_sources(mapping, ids) == [dict(source=s, position=p, external=e) for s, p, e in expected]
+
+
+def test_source_labels():
+    expected = feed.expected_sources([7, 2], {8: 248})
+    assert feed.source_label(EXTERNAL_8, expected) == 'position 8 (externally fed)'
+    assert feed.source_label(OLD_TOOL, expected) == 'position 3'
+    assert feed.source_label((32 << 8) | 4) == 'position 5' and feed.source_label(247 << 8) == 'position 9 (externally fed)'
+    assert feed.source_label((2 << 8) | 1) == 'source 2/1' and feed.source_label((248 << 8) | 1) == 'source 248/1'
+
+
+@pytest.fixture
+def rack(native_engine, monkeypatch):
+    """One rack printer, the tables the check and its alert read, the worker inline, alerts captured."""
+    from modules.notifications import alert_dispatch
+    with native_engine.begin() as db:
+        db.exec_driver_sql('CREATE TABLE system_config (key VARCHAR(100) PRIMARY KEY, value JSON NOT NULL, '
+                           'updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)')
+        db.exec_driver_sql('CREATE TABLE printers (id INTEGER PRIMARY KEY, name TEXT, nickname TEXT)')
+        db.exec_driver_sql('CREATE TABLE jobs (id INTEGER PRIMARY KEY, printer_id INTEGER, status TEXT)')
+        db.exec_driver_sql('CREATE TABLE education_submissions (id INTEGER PRIMARY KEY, job_id INTEGER)')
+        db.exec_driver_sql("INSERT INTO printers VALUES (9, 'H3C-9', 'Rack nine')")
+        db.exec_driver_sql("INSERT INTO jobs VALUES (81, 9, 'printing'), (82, 9, 'pending')")
+    alerts, failures = [], []
+
+    def dispatch_alert(alert_type, severity, title, *, printer_id, metadata, pending_claim, dispatch_engine):
+        if failures:
+            raise failures.pop()
+        with dispatch_engine.begin() as conn:
+            payload = pending_claim(conn)
+        if payload is None:
+            return False
+        alerts.append(dict(type=alert_type.value, severity=severity.value, title=payload[0], message=payload[1],
+                           job=payload[2], printer=printer_id, metadata=metadata))
+        return True
+    monkeypatch.setattr(feed, 'live_engine', native_engine)
+    monkeypatch.setattr(feed, '_submit', lambda target, *args: target(*args))
+    monkeypatch.setattr(alert_dispatch, 'dispatch_alert', dispatch_alert)
+
+    def monitor(**attributes):
+        return SimpleNamespace(printer_id=9, _identified_h3c=True, _state={}, **attributes)
+
+    def record():
+        with native_engine.connect() as db:
+            value = db.execute(text('SELECT CAST(value AS TEXT) FROM system_config WHERE key=:key'),
+                               {'key': feed.state_key(9)}).scalar()
+        while isinstance(value, str):
+            value = json.loads(value)
+        return value
+    return SimpleNamespace(engine=native_engine, alerts=alerts, failures=failures, monitor=monitor, record=record)
+
+
+def see(monitor, raw, *, retained=False):
+    """As the status handler does: merge the report, then observe it."""
+    monitor._state.update({key: raw[key] for key in ('gcode_state', 'subtask_name') if key in raw})
+    feed.observe(monitor, raw, SimpleNamespace(mqtt_retained=retained))
+
+
+@both_databases
+def test_captured_send_to_the_external_feed_matches(rack):
+    monitor = rack.monitor()
+    see(monitor, packet(CAPTURE['feed'][0]))  # before the send: the previous job finished on the old tool
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    assert rack.record() == dict(subtask=SUBTASK, job=81, baseline={}, changed=[],
+                                 expected=[dict(source=EXTERNAL_8, position=8, external=True)])
+    for row in CAPTURE['feed'][1:]:
+        see(monitor, packet(row))
+    assert rack.alerts == []
+    # The old tool was ignored until the printer changed it; the change is remembered.
+    assert (rack.record()['baseline'], rack.record()['changed']) == ({'0': OLD_TOOL}, ['0'])
+    assert 'reported' not in rack.record() and 'alerted' not in rack.record()
+
+
+@both_databases
+def test_mismatch_raises_one_critical_alert_for_the_job(rack):
+    monitor = rack.monitor()
+    see(monitor, packet(CAPTURE['feed'][0]))
+    feed.record_send(9, 81, REMOTE, [7, 0], {8: 248})
+    see(monitor, report(OLD_TOOL, state='PREPARE'))
+    see(monitor, report(OLD_TOOL))
+    assert rack.alerts == []
+    wrong = (32 << 8) | 4
+    see(monitor, report(wrong))
+    alert, = rack.alerts
+    assert (alert['type'], alert['severity'], alert['printer'], alert['job']) == ('printer_error', 'critical', 9, 81)
+    assert alert['title'] == 'Rack nine: feeding from the wrong position'
+    assert alert['message'] == ('The printer is feeding from position 5. Job 81 was sent to '
+                                'position 8 (externally fed), position 1. The print was not stopped.')
+    assert alert['metadata'] == {'kind': 'rack_feed_mismatch', 'reported_source': wrong,
+                                 'expected_sources': [EXTERNAL_8, 32 << 8]}
+    # Dedupe per job: more reports, another wrong source, a pause and a monitor restart add nothing.
+    for source in (wrong, (32 << 8) | 5, EXTERNAL_8, wrong):
+        see(monitor, report(source))
+    see(monitor, report((32 << 8) | 6, state='PAUSE'))
+    see(rack.monitor(), report((32 << 8) | 6))
+    assert len(rack.alerts) == 1 and rack.record()['alerted'] is True and rack.record()['reported'] == wrong
+    # The next send to this printer is a new job with its own verdict.
+    feed.record_send(9, 82, 'next.3mf', [7], {8: 248})
+    see(monitor, report(wrong, subtask='next'))
+    assert len(rack.alerts) == 2 and rack.alerts[1]['job'] == 82
+
+
+@both_databases
+def test_mixed_mapping_accepts_every_mapped_source_in_any_order(rack):
+    monitor = rack.monitor()
+    see(monitor, report(OLD_TOOL, state='FINISH', subtask='earlier'))
+    feed.record_send(9, 81, REMOTE, [7, 2, -1, 0], {8: 248})
+    for source in (OLD_TOOL, EXTERNAL_8, 32 << 8, OLD_TOOL, EXTERNAL_8):
+        see(monitor, report(source))
+    assert rack.alerts == [] and rack.record()['changed'] == ['0']
+
+
+@both_databases
+def test_previously_mounted_tool_is_ignored_until_the_printer_changes_it(rack):
+    # The old tool is not mapped. While the printer has not changed it, there is no verdict.
+    monitor = rack.monitor()
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    for state in ('PREPARE', 'RUNNING', 'RUNNING', 'PAUSE', 'RUNNING'):
+        see(monitor, report(OLD_TOOL, state=state))
+    assert rack.alerts == [] and rack.record()['baseline'] == {'0': OLD_TOOL} and rack.record()['changed'] == []
+    # After the first change every value counts, a return to the old tool included.
+    see(monitor, report(EXTERNAL_8))
+    assert rack.alerts == []
+    see(monitor, report(OLD_TOOL))
+    assert len(rack.alerts) == 1 and 'feeding from position 3.' in rack.alerts[0]['message']
+
+
+@both_databases
+def test_tool_seen_before_the_send_is_the_one_ignored(rack):
+    # The printer may report the source only when it changes: the first report of the job
+    # then already carries the new source, and the value seen while idle is the old tool.
+    monitor = rack.monitor()
+    see(monitor, report(OLD_TOOL, state='IDLE', subtask='earlier'))
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    see(monitor, report((32 << 8) | 4))
+    assert len(rack.alerts) == 1 and rack.record()['baseline'] == {'0': OLD_TOOL}
+
+
+@both_databases
+def test_restart_keeps_the_ignored_tool_and_the_verdict(rack):
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    see(rack.monitor(), report(OLD_TOOL))
+    assert rack.record()['baseline'] == {'0': OLD_TOOL}
+    # A new monitor has no memory of its own. The stored state still ignores the old tool...
+    restarted = rack.monitor()
+    see(restarted, report(OLD_TOOL))
+    assert rack.alerts == [] and rack.record()['changed'] == []
+    # ...and judges the first change, also when a further restart falls before it.
+    see(rack.monitor(), report((32 << 8) | 4))
+    assert len(rack.alerts) == 1
+    see(rack.monitor(), report((32 << 8) | 4))
+    assert len(rack.alerts) == 1
+
+
+@both_databases
+def test_silent_printer_gives_no_verdict(rack):
+    monitor = rack.monitor()
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    before = rack.record()
+    for raw in ({'gcode_state': 'RUNNING', 'subtask_name': SUBTASK}, {'gcode_state': 'RUNNING', 'ams': {'tray_now': '3'}},
+                {'device': {'extruder': {'state': 1}}}, {'device': {'extruder': {'info': []}}}, {}):
+        see(monitor, raw)
+    assert not hasattr(monitor, '_rack_feed_seen') and rack.record() == before and rack.alerts == []
+    # "No source" (unit 255) is never a wrong source, before or after the mapped one.
+    for source in (0xFFFF, 0xFFFF, EXTERNAL_8, 0xFF00, EXTERNAL_8, 0xFFFF):
+        see(monitor, report(source))
+    assert rack.alerts == [] and rack.record()['baseline'] == {'0': 0xFFFF} and rack.record()['changed'] == ['0']
+
+
+@both_databases
+def test_unloading_the_old_tool_is_the_printers_first_change(rack):
+    monitor = rack.monitor()
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    see(monitor, report(OLD_TOOL))
+    see(monitor, report(0xFFFF))
+    assert rack.alerts == [] and rack.record()['changed'] == ['0']
+    # Loaded again during this job, the unmapped tool is what the printer chose to feed from.
+    see(monitor, report(OLD_TOOL))
+    assert len(rack.alerts) == 1
+
+
+@both_databases
+def test_only_this_send_on_a_rack_printer_is_judged(rack):
+    wrong = (32 << 8) | 4
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    # Another print (started at the printer or from the slicer), a finished one, a replayed report.
+    monitor = rack.monitor()
+    see(monitor, report(OLD_TOOL, subtask='from-studio'))
+    see(monitor, report(wrong, subtask='from-studio'))
+    see(monitor, report(wrong, state='FINISH'))
+    see(monitor, report(wrong, state='IDLE'))
+    see(monitor, report(OLD_TOOL), retained=True)
+    assert rack.alerts == [] and (rack.record()['baseline'], rack.record()['changed']) == ({}, [])
+    # A printer that is not an identified rack is never read.
+    other = SimpleNamespace(printer_id=9, _identified_h3c=False, _state={})
+    see(other, report(OLD_TOOL))
+    see(other, report(wrong))
+    assert rack.alerts == [] and not hasattr(other, '_rack_feed_seen')
+    # No record for the printer (nothing sent from here): no verdict, no error.
+    with rack.engine.begin() as db:
+        db.execute(text('DELETE FROM system_config'))
+    lone = rack.monitor()
+    see(lone, report(OLD_TOOL))
+    see(lone, report(wrong))
+    assert rack.alerts == [] and rack.record() is None and lone._rack_feed_last == {0: wrong}
+
+
+@both_databases
+def test_failed_delivery_is_retried_and_never_repeated(rack):
+    monitor = rack.monitor()
+    see(monitor, report(OLD_TOOL, state='IDLE', subtask='earlier'))
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    wrong = (32 << 8) | 4
+    rack.failures.append(RuntimeError('delivery unavailable'))
+    see(monitor, report(wrong))
+    assert rack.alerts == [] and rack.record()['reported'] == wrong and 'alerted' not in rack.record()
+    see(monitor, report(wrong))  # the same report again is enough: the failure cleared what was seen
+    assert len(rack.alerts) == 1 and rack.record()['alerted'] is True
+    see(monitor, report(wrong))
+    assert len(rack.alerts) == 1
+
+
+@both_databases
+def test_alert_writer_that_stages_nothing_is_retried(rack, monkeypatch):
+    """The alert writer may refuse without raising; the finding stays open for the next report."""
+    from modules.notifications import alert_dispatch
+    working = alert_dispatch.dispatch_alert
+    monkeypatch.setattr(alert_dispatch, 'dispatch_alert', lambda *args, **kwargs: None)
+    monitor = rack.monitor()
+    see(monitor, report(OLD_TOOL, state='IDLE', subtask='earlier'))
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    wrong = (32 << 8) | 4
+    see(monitor, report(wrong))
+    assert rack.alerts == [] and 'alerted' not in rack.record() and monitor._rack_feed_seen is None
+    monkeypatch.setattr(alert_dispatch, 'dispatch_alert', working)
+    see(monitor, report(wrong))
+    assert len(rack.alerts) == 1 and rack.record()['alerted'] is True
+
+
+@both_databases
+def test_education_job_follows_the_printer_alert_rule(rack):
+    with rack.engine.begin() as db:
+        db.exec_driver_sql('INSERT INTO education_submissions VALUES (1, 81)')
+    monitor = rack.monitor()
+    see(monitor, report(OLD_TOOL, state='IDLE', subtask='earlier'))
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    see(monitor, report((32 << 8) | 4))
+    assert rack.alerts == [] and rack.record()['alerted'] is True
+
+
+def test_observe_never_raises_and_does_no_database_work_itself(monkeypatch):
+    submitted = []
+    monkeypatch.setattr(feed, '_submit', lambda target, *args: submitted.append(args))
+    monkeypatch.setattr(feed, 'live_engine', None)  # any database use here would fail
+    monitor = SimpleNamespace(printer_id=9, _identified_h3c=True, _state={'gcode_state': 'RUNNING', 'subtask_name': SUBTASK})
+    feed.observe(monitor, report(OLD_TOOL))
+    feed.observe(monitor, report(OLD_TOOL))  # unchanged: not submitted again
+    feed.observe(monitor, {'device': {'extruder': {'info': [{'id': 0, 'snow': EXTERNAL_8}]}}})  # a delta without state
+    assert [args[1:] for args in submitted] == [
+        ({0: OLD_TOOL}, SUBTASK, True, False), ({0: EXTERNAL_8}, SUBTASK, True, False)]
+    # The first layer is news even when the source is unchanged; a remembered layer is not used.
+    monitor._state['layer_num'] = 54
+    feed.observe(monitor, {'device': {'extruder': {'info': [{'id': 0, 'snow': EXTERNAL_8}]}}})
+    feed.observe(monitor, {'layer_num': 1, 'device': {'extruder': {'info': [{'id': 0, 'snow': EXTERNAL_8}]}}})
+    assert [args[1:] for args in submitted[2:]] == [({0: EXTERNAL_8}, SUBTASK, True, True)]
+    feed.observe(monitor, 'not a report')
+    feed.observe(object(), report(OLD_TOOL))
+    # A failing check is logged, and the next report is submitted again.
+    feed._process(monitor, {0: EXTERNAL_8}, SUBTASK, True)
+    assert monitor._rack_feed_seen is None and not hasattr(monitor, '_rack_feed_last')
+
+
+def test_deleting_a_printer_clears_its_feed_check_state():
+    import inspect
+    from modules.printers import printer_deletion
+    assert "f'printer.rack_feed_check.{printer_id}'" in inspect.getsource(printer_deletion._clear_printer_config)
+    assert feed.state_key(7) == 'printer.rack_feed_check.7'
+
+
+@pytest.mark.parametrize('education', [False, True])
+def test_status_handler_runs_the_check_and_the_alert_is_stored_for_the_job(hms_boundary, monkeypatch, education):
+    """The real status handler over the real schema, with the real alert writer."""
+    db = hms_boundary[0]
+    monkeypatch.setattr(feed, '_submit', lambda target, *args: target(*args))
+    monitor = _running_packet_monitor(hms_boundary, monkeypatch)
+    monitor._reported_model = 'H3C'
+    monitor._state['subtask_name'] = 'odin-dispatch-fixture'
+    job = db.execute(text('SELECT id FROM jobs WHERE printer_id=9')).scalar_one()
+    assert db.execute(text('SELECT count(*) FROM education_submissions WHERE job_id=:job'), {'job': job}).scalar() == 1
+    if not education:
+        db.execute(text('DELETE FROM education_submissions'))
+    db.execute(text("UPDATE users SET role='admin'"))
+    db.commit()
+    feed.record_send(9, job, 'odin-dispatch-fixture.3mf', [7], {8: 248})
+
+    def send(source, **fields):
+        packet = {'device': {'extruder': {'info': [{'id': 0, 'snow': source}]}}, **fields}
+        monitor._on_status(SimpleNamespace(raw_data={'print': packet}, mqtt_retained=False, report_age_seconds=None))
+
+    def stored():
+        db.expire_all()
+        return db.execute(text('SELECT user_id,alert_type,severity,message,printer_id,job_id,metadata_json FROM alerts '
+                               'ORDER BY user_id')).all()
+    send(OLD_TOOL)
+    assert monitor._identified_h3c is True and stored() == []
+    send(EXTERNAL_8)
+    assert stored() == []
+    wrong = (32 << 8) | 4
+    for _ in range(3):
+        send(wrong)
+    send((32 << 8) | 5)
+    record = json.loads(db.execute(text('SELECT CAST(value AS TEXT) FROM system_config WHERE key=:key'),
+                                   {'key': feed.state_key(9)}).scalar_one())
+    while isinstance(record, str):
+        record = json.loads(record)
+    assert (record['baseline'], record['changed'], record['reported'], record['alerted']) == (
+        {'0': OLD_TOOL}, ['0'], wrong, True)
+    if education:
+        assert stored() == []
+        return
+    message = ('The printer is feeding from position 5. '
+               f'Job {job} was sent to position 8 (externally fed). The print was not stopped. '
+               'Check the printer before continuing.')
+    users = db.execute(text('SELECT id FROM users ORDER BY id')).scalars().all()
+    assert len(users) >= 1
+    assert [tuple(row[:6]) for row in stored()] == [(user, 'printer_error', 'critical', message, 9, job) for user in users]
+    assert all(json.loads(row[6]) == {'kind': 'rack_feed_mismatch', 'reported_source': wrong,
+                                      'expected_sources': [EXTERNAL_8]} for row in stored())
+
+
+def test_real_reports_carry_the_layer_and_the_source_together():
+    """A real H2D print (same report family): every status report with a feeding source has print.layer_num."""
+    from modules.printers.monitors.mqtt_telemetry import feed_sources
+    path = Path(__file__).parents[1] / 'fixtures/telemetry/bambu-h2d-failure-arc.jsonl'
+    reports = [json.loads(line)['payload'].get('print') for line in path.read_text().splitlines()]
+    with_source = [raw for raw in reports if isinstance(raw, dict) and feed_sources(raw)]
+    assert len(with_source) > 600 and all(type(raw.get('layer_num')) is int for raw in with_source)
+    assert any(feed.printing_layer(raw) for raw in with_source) and not all(feed.printing_layer(raw) for raw in with_source)
+
+
+@pytest.mark.parametrize('raw,begun', [({'layer_num': 1}, True), ({'layer_num': 54}, True), ({'layer_num': 0}, False),
+                                       ({}, False), ({'layer_num': None}, False), ({'layer_num': '1'}, False),
+                                       ({'layer_num': True}, False), ({'layer_num': 1.0}, False),
+                                       ({'3D': {'layer_num': 3}}, False), (None, False)])
+def test_printing_has_begun_only_on_a_reported_layer(raw, begun):
+    assert feed.printing_layer(raw) is begun
+
+
+@both_databases
+def test_wrong_tool_that_never_changes_alerts_once_printing_has_begun(rack):
+    # The job was sent to position 8; the printer keeps feeding from the tool mounted before.
+    monitor = rack.monitor()
+    see(monitor, report(OLD_TOOL, state='FINISH', subtask='earlier', layer=54))
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    see(monitor, report(OLD_TOOL, state='PREPARE', layer=0))
+    see(monitor, report(OLD_TOOL, layer=0))
+    assert rack.alerts == [] and rack.record()['baseline'] == {'0': OLD_TOOL} and 'begun' not in rack.record()
+    # Layer 1 while only preparing or paused is not printing; neither is a report without the layer.
+    see(monitor, report(OLD_TOOL, state='PREPARE', layer=1))
+    see(monitor, report(OLD_TOOL, state='PAUSE', layer=1))
+    see(monitor, report(OLD_TOOL))
+    assert rack.alerts == [] and 'begun' not in rack.record()
+    see(monitor, report(OLD_TOOL, layer=1))
+    alert, = rack.alerts
+    assert alert['message'] == ('The printer is feeding from position 3. Job 81 was sent to '
+                                'position 8 (externally fed). The print was not stopped.')
+    assert rack.record()['begun'] is True and rack.record()['changed'] == [] and rack.record()['alerted'] is True
+    for layer in (1, 2, 3):
+        see(monitor, report(OLD_TOOL, layer=layer))
+    assert len(rack.alerts) == 1
+
+
+@both_databases
+def test_unchanged_tool_that_is_mapped_never_alerts(rack):
+    # The job uses the tool that was already mounted: the source never changes, and it is right.
+    monitor = rack.monitor()
+    see(monitor, report(OLD_TOOL, state='IDLE', subtask='earlier'))
+    feed.record_send(9, 81, REMOTE, [2, 7], {8: 248})
+    for layer in (0, 1, 2, 40):
+        see(monitor, report(OLD_TOOL, layer=layer))
+    see(monitor, report(EXTERNAL_8, layer=41))
+    see(monitor, report(OLD_TOOL, layer=42))
+    assert rack.alerts == [] and rack.record()['begun'] is True
+
+
+@both_databases
+def test_report_without_a_layer_does_not_end_the_exemption(rack):
+    monitor = rack.monitor()
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    monitor._state['layer_num'] = 54  # left over from the print before
+    for state in ('PREPARE', 'RUNNING', 'RUNNING'):
+        see(monitor, report(OLD_TOOL, state=state))
+    for bad in ('1', True, None, 0):
+        see(monitor, {**report(OLD_TOOL), 'layer_num': bad})
+    assert rack.alerts == [] and 'begun' not in rack.record() and rack.record()['changed'] == []
+    # "No source" stays no source after the first layer too.
+    see(monitor, report(0xFFFF, layer=1))
+    assert rack.alerts == [] and rack.record()['begun'] is True
+    # Once begun is known, a later report without the layer is still judged.
+    see(monitor, report(OLD_TOOL))
+    assert len(rack.alerts) == 1
+
+
+@both_databases
+def test_restart_between_the_start_and_the_first_layer(rack):
+    feed.record_send(9, 81, REMOTE, [7], {8: 248})
+    see(rack.monitor(), report(OLD_TOOL, layer=0))
+    assert rack.record()['baseline'] == {'0': OLD_TOOL} and rack.alerts == []
+    # The restarted monitor first sees the print already on layer 1, source unchanged.
+    restarted = rack.monitor()
+    see(restarted, report(OLD_TOOL, layer=1))
+    assert len(rack.alerts) == 1 and rack.record()['begun'] is True
+    # A further restart repeats nothing.
+    see(rack.monitor(), report(OLD_TOOL, layer=2))
+    assert len(rack.alerts) == 1
+
+
+@both_databases
+def test_restart_after_the_first_layer_keeps_that_printing_has_begun(rack):
+    feed.record_send(9, 81, REMOTE, [7, 2], {8: 248})
+    see(rack.monitor(), report(OLD_TOOL, layer=1))  # mapped: fine
+    assert rack.alerts == [] and rack.record()['begun'] is True
+    # After a restart a report without the layer shows an unmapped source for the first time.
+    see(rack.monitor(), report((32 << 8) | 4))
+    assert len(rack.alerts) == 1

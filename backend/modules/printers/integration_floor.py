@@ -50,7 +50,7 @@ REFUSAL_WORDS = {
     "AMS_MAPPING_REQUIRED": "No AMS mapping chosen for this job",
     "MATERIAL_MISMATCH": "Loaded filament does not match the job",
     "TRAY_MATERIAL_UNREPORTED": "An AMS tray has no filament type set",
-    "EXTERNAL_FEED": "Sending to an externally fed position is not available yet",
+    "EXTERNAL_FEED": "The printer did not report an id for an externally fed position",
     "TRAY_MISSING": "A required AMS tray is missing",
     "TRAY_SLOT_MISMATCH": "AMS trays do not match the job's mapping",
     "TRAY_COUNT": "AMS trays do not match the job's mapping",

@@ -4,6 +4,11 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Bambu Lab H3C: ODIN can send a job to a rack position that is fed from outside the AMS (Experimental). The printer's own reading of that position gives the material and colour. The start command was read from a real Bambu Studio send to position 8; no job sent from ODIN to such a position has been printed yet. Filament used from an externally fed position is recorded without a spool, so no spool's remaining weight changes.
+- Bambu Lab H3C: after ODIN sends a job, it checks that the printer feeds from a position the job was sent to (Experimental). If the printer reports a different position, ODIN raises one critical alert for that job. It does not stop the print.
+
 ## [2.10.0] - 2026-12-08
 
 

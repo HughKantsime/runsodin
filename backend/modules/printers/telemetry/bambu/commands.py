@@ -285,6 +285,7 @@ class BambuCommandAdapter:
         timelapse: bool = False,
         ams_mapping: Optional[list[int]] = None,
         h3c: bool = False,
+        external_feed_ids: Optional[dict] = None,
     ) -> bool:
         """Start a print of an already-uploaded .3mf file.
 
@@ -315,7 +316,8 @@ class BambuCommandAdapter:
         }
         if ams_mapping is not None:
             from modules.printers.telemetry.bambu.ams_identity import print_mapping_fields
-            payload["print"].update(print_mapping_fields(ams_mapping, h3c=h3c))
+            # The start gate's accepted snapshot names each externally fed position's id.
+            payload["print"].update(print_mapping_fields(ams_mapping, h3c=h3c, external_feed_ids=external_feed_ids))
         if h3c:
             from modules.printers.telemetry.bambu.project_reply import ProjectNotSent, publish_project
             if not self._connected or self._client is None:

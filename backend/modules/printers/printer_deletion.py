@@ -19,7 +19,8 @@ def _clear_printer_config(db, printer_id):
             printer_display_facts.cache_key(printer_id), deferred_key(printer_id),
             f'printer.first_layer_fired.{printer_id}',
             f'pause_episode:{printer_id}', f'pause_reminder:{printer_id}',
-            f'printer.native_detection_codes.{printer_id}', f'vision_training_printer_{printer_id}']
+            f'printer.native_detection_codes.{printer_id}', f'vision_training_printer_{printer_id}',
+            f'printer.rack_feed_check.{printer_id}']
     # Each AMS unit has its own key under this printer's dotted prefix.
     zone_prefix = f'ams.zone.{printer_id}.'
     keys.extend(db.scalars(text("SELECT key FROM system_config WHERE substr(key,1,length(:prefix))=:prefix"),

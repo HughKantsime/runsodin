@@ -8,7 +8,7 @@ from core.material_identity import canonical_reported_material
 from modules.printers.nozzle_capability import rack_slot_id
 
 from modules.printers.telemetry.bambu.ams_identity import (
-    AMS_HT_FIRST_SLOT, AMS_HT_UNIT_COUNT, ams_trays_by_slot, ams_slot_number, named_filament, tray_exists, unit_and_tray,
+    AMS_HT_FIRST_SLOT, AMS_HT_UNIT_COUNT, ams_trays_by_slot, ams_slot_number, external_feed_id, named_filament, tray_exists, unit_and_tray,
 )
 
 @dataclass(frozen=True)
@@ -26,6 +26,8 @@ class RawTrayFact:
     # The printer's own reading for an externally fed rack position (empty AMS tray).
     external_material: str | None = None
     external_color_hex: str | None = None
+    # The id the printer gave that reading (vir_slot[].id); the start command carries it.
+    external_id: int | None = None
 
 
 def _real_id(value) -> bool:
@@ -107,5 +109,6 @@ def parse_raw_ams_facts(print_packet, *, h3c=False) -> tuple[RawTrayFact, ...]:
                                   color_hex=hex_color(tray.get('tray_color')) if h3c else None,
                                   externally_fed=reading is not None,
                                   external_material=named_filament(reading.get('tray_type')) if reading else None,
-                                  external_color_hex=hex_color(reading.get('tray_color')) if reading else None))
+                                  external_color_hex=hex_color(reading.get('tray_color')) if reading else None,
+                                  external_id=external_feed_id(reading.get('id')) if reading else None))
     return tuple(sorted(result, key=lambda fact: fact.slot_number))

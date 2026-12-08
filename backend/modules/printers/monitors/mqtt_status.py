@@ -249,6 +249,9 @@ def handle_status(self, status, generation, runtime):
         # only, before a terminal packet ends the print they belong to. Never raises.
         from modules.vision.services import observe_printer_detection
         observe_printer_detection(self, raw, status)
+        # A rack printer must feed from a position the job was sent to: alert only. Never raises.
+        from modules.printers.rack_feed_check import observe as observe_rack_feed
+        observe_rack_feed(self, raw, status)
 
         # Capture every fresh tray delta, including packets between heartbeats.
         # Cached AMS state can belong to a prior print, so never use it here.

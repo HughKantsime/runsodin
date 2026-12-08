@@ -137,6 +137,10 @@ def create_ams_start_gate(engine, *, admission_inputs, staged_path, mapping, tar
     used = False
     snapshot = None
     read_ms = None
+    # Rack position -> the id the printer reported for its own reading there, for each
+    # mapped externally fed position of the snapshot this gate accepted. The senders
+    # read this same object when they build the command.
+    feed_ids = {}
 
     def refuse(code, detail):
         from core.h3c_plate import RackMessage
@@ -198,6 +202,8 @@ def create_ams_start_gate(engine, *, admission_inputs, staged_path, mapping, tar
         return valid()
 
     def valid():
+        # Only a snapshot this check accepts names the external feed ids for the command.
+        feed_ids.clear()
         if snapshot is None:
             return refuse("snapshot_missing", "Fresh AMS snapshot is missing")
         if (snapshot.incarnation != captured['token'] or snapshot.configuration_key != configuration.configuration_key
@@ -224,7 +230,7 @@ def create_ams_start_gate(engine, *, admission_inputs, staged_path, mapping, tar
             if detail:
                 return refuse('nozzle_mismatch', detail)
         warnings = []
-        external_positions = []
+        accepted_feed_ids = {}
         for source in sources:
             tray = trays[mapping[source['source_index']] + 1]
             if h3c:
@@ -243,7 +249,12 @@ def create_ams_start_gate(engine, *, admission_inputs, staged_path, mapping, tar
                 if detail:
                     return refuse(detail.code, detail)
                 if external:
-                    external_positions.append(tray.slot_number)
+                    from modules.printers.rack_filament import external_feed_id_refusal
+                    from modules.printers.telemetry.bambu.ams_identity import external_feed_id
+                    if type(tray.external_id) is not int or external_feed_id(tray.external_id) is None:
+                        detail = external_feed_id_refusal(tray.slot_number)
+                        return refuse(detail.code, detail)
+                    accepted_feed_ids[tray.slot_number] = tray.external_id
                     continue
             if tray.material_state != 'reported':
                 if tray.material_state == 'explicit_empty':
@@ -261,11 +272,6 @@ def create_ams_start_gate(engine, *, admission_inputs, staged_path, mapping, tar
                     return refuse("ams_binding_unverified", f"AMS slot {tray.slot_number}: H2D nozzle binding is missing or unsupported")
                 if tray.extruder != extruder:
                     return refuse("ams_binding_mismatch", f"AMS slot {tray.slot_number} feeds extruder {tray.extruder}; file source {source['source_index'] + 1} requires extruder {extruder}")
-        if external_positions:
-            from modules.printers.rack_filament import external_feed_send_refusal
-            unavailable = external_feed_send_refusal(external_positions)
-            if unavailable:
-                return refuse(unavailable.code, unavailable)
         if warnings and warnings != getattr(checked, 'color_warnings', None):
             from core.audit_dispatch import add_acceptance_details
             from modules.printers.dispatch_background import progress
@@ -283,6 +289,7 @@ def create_ams_start_gate(engine, *, admission_inputs, staged_path, mapping, tar
             return refuse("snapshot_stale", f"Snapshot age seconds={format(age, '.1f') if math.isfinite(age) else 'invalid'}")
         if target_handle.held() is not True:
             return refuse("target_lock_lost", "Printer target lock is no longer held")
+        feed_ids.update(accepted_feed_ids)
         return True
 
     def prepare(*, deadline=None, nozzle_dual=None):
@@ -325,6 +332,7 @@ def create_ams_start_gate(engine, *, admission_inputs, staged_path, mapping, tar
         return snapshot.nozzles
 
     checked.prepare_report = prepare_report
+    checked.external_feed_ids = feed_ids
     checked.refusal = None
     checked.prepare = prepare
     return checked

@@ -190,6 +190,18 @@ def _gate_refusal_message(gate):
             f"({refusal.code}: {detail}); no print command was sent")
 
 
+def _arm_rack_feed_check(job_id, creds, remote_filename, print_options):
+    """Tell the status monitor what this rack send may feed from. Never blocks a start."""
+    if not print_options.get('h3c'):
+        return
+    try:
+        from modules.printers.rack_feed_check import record_send
+        record_send(creds.get('printer_id'), job_id, remote_filename, print_options.get('ams_mapping'),
+                    print_options.get('external_feed_ids'))
+    except Exception as exc:
+        log.warning("[dispatch] Feed check not armed for job %s (%s)", job_id, type(exc).__name__)
+
+
 def _rack_no_start(gate, reason):
     from modules.printers.dispatch_ams_gate import record_refusal
     record_refusal(gate, reason.partition(":")[0], reason)
@@ -255,6 +267,8 @@ def _dispatch_bambu_v2(job_id: int, stored_path: str, remote_filename: str, cred
         # run_command sends nothing unless this returns True, so a recorded False
         # (not an exception) is a confirmed no-start rather than an unknown outcome.
         gate["result"] = before_start is None or before_start() is True
+        if gate["result"]:
+            _arm_rack_feed_check(job_id, creds, remote_filename, print_options)
         if connected_policy and gate["result"]:
             _stamp_manual_start()
         return gate["result"]
@@ -325,6 +339,7 @@ def _dispatch_bambu_legacy(job_id: int, stored_path: str, remote_filename: str, 
         time.sleep(1)
         if not _post_upload_gate(before_start):
             return False, _gate_refusal_message(before_start)
+        _arm_rack_feed_check(job_id, creds, remote_filename, print_options)
         log.info("[dispatch] Sending Bambu print command for job %s", job_id)
         from modules.printers.maintenance_gate import ExperimentalNotEnabled
         try:

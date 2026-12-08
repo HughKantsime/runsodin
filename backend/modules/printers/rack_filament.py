@@ -34,19 +34,9 @@ def external_filament(position, stored_material, observation):
                 preset_id=preset if isinstance(preset, str) and preset else None, externally_fed=True)
 
 
-# B163 part 2, stage 2: the start command for an externally fed position is not
-# encoded yet (the payload is read from a captured send). Every check before the
-# command accepts such a position; this flag alone keeps the send refused. Stage 2
-# adds the payload and removes this flag with external_feed_send_refusal.
-EXTERNAL_FEED_SEND_AVAILABLE = False
-
-
-def external_feed_send_refusal(positions):
-    """The one stop for a send to externally fed positions. Called once, by the
-    start gate, after every other check has accepted the mapped trays."""
-    if EXTERNAL_FEED_SEND_AVAILABLE or not positions:
-        return None
-    return RackMessage('external_feed', 'Sending to an externally fed position is not available yet')
+def external_feed_id_refusal(position):
+    """The start command names an externally fed position by the id the printer reported for it."""
+    return RackMessage('external_feed', f'The printer did not report an id for the external feed at position {position}')
 
 
 _READINGS_SQL = text(
