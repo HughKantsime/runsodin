@@ -321,9 +321,9 @@ def _sweep_preserved_temp(now: float) -> list[str]:
                 try:
                     if _remove_stale_temp_dir(entry, cutoff):
                         removed.append(entry.name)
-                except FileNotFoundError:
-                    continue  # Its owner removed it between the scan and the check: nothing is left to clean.
                 except Exception as exc:
+                    if isinstance(exc, FileNotFoundError) and not os.path.lexists(entry):
+                        continue  # Its owner removed the folder itself: nothing is left to clean.
                     logger.warning("Could not remove restore temp folder %s (%s)", entry.name, type(exc).__name__)
     except Exception as exc:
         logger.warning("Could not scan the restore temp folder (%s)", type(exc).__name__)

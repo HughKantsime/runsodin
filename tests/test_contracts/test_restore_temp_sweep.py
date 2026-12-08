@@ -233,13 +233,28 @@ def test_folder_removed_by_its_owner_during_the_sweep_is_not_a_warning(temp_root
 
     def scan_then_owner_removes(root):
         entries = list(real_scan(root))
-        gone.rmdir()
+        if root == temp_root and gone.exists():
+            assert gone in entries
+            gone.rmdir()
         return iter(entries)
 
     monkeypatch.setattr(type(temp_root), "iterdir", scan_then_owner_removes)
     with caplog.at_level("WARNING"):
         assert artifacts._sweep_preserved_temp(time.time()) == [stale.name]
-    assert caplog.messages == []
+    assert caplog.messages == [] and not gone.exists()
+
+
+def test_cleanup_that_loses_a_child_but_leaves_the_folder_still_warns(temp_root, monkeypatch, caplog):
+    entry = temp_root / "preserved035-child-abcdefgh"
+    entry.mkdir()
+
+    def child_vanished(path, cutoff):
+        raise FileNotFoundError("child")
+
+    monkeypatch.setattr(artifacts, "_remove_stale_temp_dir", child_vanished)
+    with caplog.at_level("WARNING"):
+        assert artifacts._sweep_preserved_temp(time.time()) == []
+    assert caplog.messages == [f"Could not remove restore temp folder {entry.name} (FileNotFoundError)"]
 
 
 def test_temp_root_alias_is_scanned_once(tmp_path, temp_root, monkeypatch):
