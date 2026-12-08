@@ -65,6 +65,21 @@ def external_feed_id(value):
     return value if type(value) is int and 240 <= value <= 255 else None
 
 
+def rack_source_position(source):
+    """The H3C rack position a feeding source (``unit << 8 | tray``) names, or None.
+
+    Unit 32 tray t is position t + 1. An external source (external_feed_id, tray 0) is the
+    externally fed position itself, 256 - unit (captured H3C, Dec 8 2026: 248 is position 8).
+    Unit 255 is no source.
+    """
+    unit, tray = source >> 8, source & 0xFF
+    position = ams_slot_number(unit, tray, h3c=True)
+    if position is None and tray == 0 and unit != 255 and external_feed_id(unit) is not None \
+            and 256 - unit in BAMBU_RACK_POSITIONS['H3C']:
+        position = 256 - unit
+    return position
+
+
 def print_mapping_fields(mapping, *, h3c=False, external_feed_ids=None):
     """Both senders share this translation at the wire boundary.
 

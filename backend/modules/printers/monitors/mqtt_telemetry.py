@@ -6,7 +6,7 @@ to keep that method focused on state management.
 """
 
 import math
-from typing import Optional
+from typing import NamedTuple, Optional
 
 
 # Stage code to human-readable label mapping from Bambu MQTT protocol
@@ -178,6 +178,36 @@ def feed_sources(print_section) -> dict:
     does not name a rack source (it read "255" then "0" in the same capture).
     """
     return _extruder_info(print_section, 'snow', 0xFFFF)
+
+
+class RackFeed(NamedTuple):
+    position: Optional[int]   # the rack position mounted now, or None
+    idle: bool                # every reported source is unit 255 (no source)
+
+
+def rack_feeding_position(print_section) -> Optional[RackFeed]:
+    """What an identified rack printer feeds from now; None when no extruder reports a source.
+
+    Read from print.device.extruder.info[].snow, never print.ams.tray_now (which does not
+    name a rack source). An unreadable source names no position. The captured H3C reports
+    one extruder; with several, one position only when every extruder that names a source
+    names the same one.
+    """
+    from modules.printers.telemetry.bambu.ams_identity import rack_source_position
+    device = print_section.get('device') if isinstance(print_section, dict) else None
+    extruder = device.get('extruder') if isinstance(device, dict) else None
+    info = extruder.get('info') if isinstance(extruder, dict) else None
+    reported = [entry for entry in info if isinstance(entry, dict) and 'snow' in entry] if isinstance(info, list) else []
+    if not reported:
+        return None
+    sources = feed_sources(print_section)
+    if len(sources) != len(reported):
+        return RackFeed(None, False)
+    named = [source for source in sources.values() if source >> 8 != 255]
+    if not named:
+        return RackFeed(None, True)
+    positions = {rack_source_position(source) for source in named}
+    return RackFeed(positions.pop() if len(positions) == 1 else None, False)
 
 
 def parse_h2d_nozzles(state: dict) -> Optional[dict]:

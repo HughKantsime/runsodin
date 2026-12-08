@@ -581,7 +581,8 @@ def test_loaded_capture_printer_views(capture, v2_offline_monitor, offline_store
     from modules.printers import routes_ams_env, routes_integrations, routes_status
     from modules.printers.telemetry import feature_flag
     capture['gcode_state'] = 'RUNNING'
-    capture['ams']['tray_now'] = '6'
+    # A rack names the mounted position in the extruder's feeding source; tray_now ('255' here) is not read.
+    capture['device']['extruder']['info'][0]['snow'] = (32 << 8) | 6
     capture['hms'] = [{'attr': 0x0300E400, 'code': 0x00020007}]
     monitor, emit, runtime = v2_offline_monitor
     from modules.notifications import error_handling

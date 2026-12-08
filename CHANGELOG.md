@@ -12,6 +12,7 @@ All notable changes to O.D.I.N. are documented here.
 ### Fixed
 
 - Bambu Lab H3C: for a print that was not sent from ODIN, ODIN now reads which position the printer feeds from out of the printer's own feeding report, so a print fed from outside the AMS no longer takes filament off a spool in another position.
+- Bambu Lab H3C: the printer card now shows the rack position the printer is feeding from, including a position fed from outside the AMS, instead of position 1 or none.
 
 ## [2.10.0] - 2026-12-08
 

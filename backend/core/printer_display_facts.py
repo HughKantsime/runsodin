@@ -54,14 +54,12 @@ def may_read(actor, resource):
         for scope in ('admin', 'agent:read', 'agent:write', f'read:{resource}'))
 
 
-def feeding_slot(tray, *, h3c=False):
-    """Map Bambu tray_now to an ODIN slot, including single-tray AMS HT units."""
+def feeding_slot(tray):
+    """Map Bambu tray_now to an ODIN slot, including single-tray AMS HT units. Never a rack's."""
     if isinstance(tray, str) and tray.isdecimal():
         tray = int(tray) if len(tray) < 5 else None
     if type(tray) is not int:
         return None
-    if h3c:
-        return tray + 1 if 0 <= tray < 9 else None
     if 0 <= tray < 16:
         return tray + 1
     if 128 <= tray <= 135:
@@ -78,13 +76,20 @@ def observe(monitor, packet, *, retained=False):
     def put(key, value):
         facts[key] = {'value': value, 'at': now}
     ams = packet.get('ams')
+    rack = getattr(monitor, '_identified_h3c', False)
+    if rack:
+        # A rack's tray_now does not name its source; the extruder's feeding source does.
+        from modules.printers.monitors.mqtt_telemetry import rack_feeding_position
+        feed = rack_feeding_position(packet)
+        if feed is not None:
+            put('feeding_slot', feed.position)
     if isinstance(ams, dict):
-        if 'tray_now' in ams:
-            put('feeding_slot', feeding_slot(ams['tray_now'], h3c=getattr(monitor, '_identified_h3c', False)))
+        if 'tray_now' in ams and not rack:
+            put('feeding_slot', feeding_slot(ams['tray_now']))
         if 'ams' in ams:
             from modules.printers.telemetry.bambu.ams_evidence import parse_raw_ams_facts
             try:
-                trays = parse_raw_ams_facts({'ams': ams}, h3c=getattr(monitor, '_identified_h3c', False))
+                trays = parse_raw_ams_facts({'ams': ams}, h3c=rack)
                 put('ht_trays', {str(t.slot_number): t.material for t in trays if t.slot_number >= 17})
                 put('slot_extruders', {str(t.slot_number): t.extruder for t in trays if t.extruder is not None})
             except (ValueError, TypeError, KeyError):
