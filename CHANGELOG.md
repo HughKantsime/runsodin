@@ -4,6 +4,12 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-08
+
+<!-- release-date placeholder: set by ops/bump-version.sh -->
+
+<!-- summary: Weekly train release. New: budgets per organisation and printer reservations; serial numbers, serial labels and pack by scan (Enterprise); automation hooks that send farm events to a web address (Pro, Education, Enterprise); a slicer connection from Account; a Demand view and alerts when the queue needs more filament than you have; Spoolman import, custom fields, label designs and hardware tags for spools; a Good or Reject answer when a print finishes; earliest start and finish-by times for jobs; electricity prices by time of day and a carbon estimate; farm quiet hours for alerts; alerts when a printer stops reporting or finishes its first layer; maintenance due by print count or grams used; Gotify as an alert channel; Plate Cleared can hold automatic dispatch until the bed is confirmed clear (off by default). Recordings made before the host restarted can be played and downloaded again. Many smaller fixes. Twenty database migrations run on update; no setting to change. -->
+
 ### Added
 
 - Printers can now wait for plate clearance before automatic dispatch. Confirming the cleared bed retries the next queued job immediately. The setting defaults to off.

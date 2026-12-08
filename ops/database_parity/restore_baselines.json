@@ -80,6 +80,11 @@
       "version": "2.9.1",
       "image_digest": "sha256:1db877c6ecbe783cfd5c0915bd2d9c3cc520bc08d183a0653a5960f40801fe6b",
       "schema_era": 66
+    },
+    {
+      "version": "2.9.2",
+      "image_digest": "sha256:45168845e11a487559cd79df0846dd75611afcf16ba5c5aaea2054837e6abf3e",
+      "schema_era": 66
     }
   ]
 }
