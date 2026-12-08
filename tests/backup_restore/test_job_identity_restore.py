@@ -73,7 +73,7 @@ def test_identity_merge_failure_rolls_back_original_database(tmp_path, monkeypat
     candidate, _ = backup.create_online_backup(url)
     create_jobs(path, 5)
     backup.stage_restore(candidate, url)
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise RuntimeError('identity merge failed')
     monkeypatch.setattr(sqlite_restore_identity, 'preserve_job_identity', fail)
     with pytest.raises(RuntimeError, match='identity merge failed'):
