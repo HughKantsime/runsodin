@@ -898,7 +898,7 @@ Monitor prints, temperatures and Canvas slots over LAN Only. The camera uses the
 ### 22.4 Installer & Updater (v1.3.16)
 - `install.sh` — curl-pipe-bash first-time installer with preflight checks (Docker, compose, ports), interactive config, image pull, health wait
 - `update.sh` — self-updating updater with version diffing, `--force` flag, rollback instructions
-- Optional update check (since 2.6.0): off unless an administrator turns it on in Settings. When on, the server asks GitHub for the release list at most once a day and shows a notice when a newer version exists. It stays off in ITAR mode and when `ODIN_UPDATE_CHECK=off`. Nothing is installed automatically.
+- Optional update check (since 2.6.0): off unless an administrator turns it on in Settings. When on, the server asks GitHub for the release list automatically at most once a day and shows a notice when a newer version exists. It stays off in ITAR mode and when `ODIN_UPDATE_CHECK=off`. Nothing is installed automatically.
 - Non-TTY mode for automated/scripted installs (detects pipe, skips interactive prompts)
 - Security hardening: no `eval`, `.env` permissions locked to 0600, SIGINT traps for clean abort
 - Test suite (`tests/test_installer.sh`) — 43 unit/static checks plus 17 Docker integration checks of install and update, with isolated end-to-end installer tests in `tests/test_release_control/`

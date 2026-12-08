@@ -9,6 +9,8 @@ import toast from 'react-hot-toast'
 import { filaments as filamentApi } from '../../api'
 import { canDo } from '../../permissions'
 import { EditFilamentModal } from './SpoolEditModals'
+import InventoryExport from './InventoryExport'
+import { SpoolCustomFieldFilters, useCustomFieldDefinitions, useSpoolCustomFilters } from './CustomFieldsInputs'
 
 export default function FilamentLibraryView() {
   const money = useMoney()
@@ -18,10 +20,21 @@ export default function FilamentLibraryView() {
   const [deleteConfirm, setDeleteConfirm] = useState(null)
   const [materialFilter, setMaterialFilter] = useState('all')
 
-  const { data: filaments, isLoading } = useQuery({
+  const { data: library, isLoading: libraryLoading } = useQuery({
     queryKey: ['filaments'],
     queryFn: filamentApi.list
   })
+  // Same custom-field filter controls as the Spools page, from the filament definitions.
+  const { data: customDefs = [] } = useCustomFieldDefinitions('filament')
+  const { custom, controls } = useSpoolCustomFilters(customDefs)
+  const customActive = Object.keys(custom).length > 0
+  const { data: matched, isLoading: matchedLoading } = useQuery({
+    queryKey: ['filaments', { custom }],
+    queryFn: () => filamentApi.filtered({ custom }),
+    enabled: customActive,
+  })
+  const filaments = customActive ? matched : library
+  const isLoading = customActive ? matchedLoading : libraryLoading
 
   const mutErr = (label) => (err) => toast.error(`${label}: ${err?.message || 'Unknown error'}`)
 
@@ -52,11 +65,20 @@ export default function FilamentLibraryView() {
     onError: mutErr('Delete filament failed'),
   })
 
-  // Get unique materials for filter
-  const materials = [...new Set(filaments?.map(f => f.material || 'Unrecognised material') || [])]
+  // Get unique materials for filter (from the whole library, so a custom filter cannot drop the chosen one)
+  // One choice per material whatever its letter case: the server's material filter ignores case too.
+  const materials = [...new Map((library || []).map(f => {
+    const name = f.material || 'Unrecognised material'
+    return [name.toLowerCase(), name] as const
+  })).values()]
+  // What the list shows, as the server filters it: no material set is the empty value.
+  const exportFilters = {
+    ...(materialFilter === 'all' ? {} : { material: materialFilter === 'Unrecognised material' ? '' : materialFilter }),
+    ...(customActive ? { custom } : {}),
+  }
 
   const filtered = filaments?.filter(f =>
-    materialFilter === 'all' || (f.material || 'Unrecognised material') === materialFilter
+    materialFilter === 'all' || (f.material || 'Unrecognised material').toLowerCase() === materialFilter.toLowerCase()
   ) || []
 
   // Group by brand
@@ -71,10 +93,11 @@ export default function FilamentLibraryView() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-4 md:mb-6 gap-3">
         <div>
-          <p className="text-[var(--brand-text-muted)] text-sm">{filaments?.length || 0} filament types in library</p>
+          <p className="text-[var(--brand-text-muted)] text-sm">{library?.length || 0} filament types in library</p>
         </div>
-        <div className="flex items-center gap-3">
-          <select
+        <div className="flex flex-wrap items-center gap-3">
+          <InventoryExport what="filaments" run={format => filamentApi.exportList(exportFilters, format)} />
+          <select aria-label="Material"
             value={materialFilter}
             onChange={(e) => setMaterialFilter(e.target.value)}
             className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-1.5 text-sm text-[var(--brand-text-secondary)]"
@@ -95,6 +118,8 @@ export default function FilamentLibraryView() {
           )}
         </div>
       </div>
+
+      <SpoolCustomFieldFilters {...controls} />
 
       {isLoading && <PageState kind="loading" className="text-center text-[var(--brand-text-muted)] py-12">Loading filaments...</PageState>}
 

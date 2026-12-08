@@ -1,4 +1,5 @@
 import { CustomFieldsDisplay, useCustomFieldDefinitions } from './CustomFieldsInputs'
+import { usedLengthText } from './spoolLength'
 import { materialLabel, spoolSlotNumbers } from '../../utils/shared'
 import { useFoundry } from '../../hooks/themePreferences'
 import SlotTile from '../foundry/SlotTile'
@@ -157,7 +158,7 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
                   <div className="font-medium">{spoolData.name}{spoolData.color_hex && <span className="text-[var(--brand-text-muted)] ml-2">({getColorName(spoolData.color_hex)})</span>}</div>
                   <div className="text-sm text-[var(--brand-text-muted)]">
                     {spoolData.brand} {spoolData.material && materialLabel(spoolData.material)} • {spoolData.remaining_weight ?? spoolData.initial_weight}g
-                    {spoolData.remaining_length_mm != null && ` · ${(spoolData.remaining_length_mm / 1000).toFixed(1)} m`}
+                    {spoolData.remaining_length_mm != null && ` · ${(spoolData.remaining_length_mm / 1000).toFixed(1)} m${usedLengthText(spoolData)}`}
                   </div>
                 </div>
               </div>

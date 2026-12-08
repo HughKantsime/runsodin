@@ -200,17 +200,20 @@ def job_actual_costs(db, jobs, config, user):
 
 
 def job_export_energy(db, jobs, user):
-    """None retains the original export format on farms without energy settings."""
+    """(figures by job id, whether a carbon intensity has been entered).
+
+    Figures are None on farms without energy settings, which retains the original export format.
+    Carbon is a column only once an intensity exists: time-of-day prices alone add energy, not carbon."""
     from core.energy_settings import histories
     from modules.jobs.cost_actual import attempt_energy, load_attempts
     from modules.models_library.services import saved_pricing_config
     tariffs, intensities = histories(db)
     if not tariffs and not intensities:
-        return None
+        return None, False
     config, configured = saved_pricing_config(db)
     wattage = config.get("printer_wattage") if configured else None
     attempts = load_attempts(db, [job.id for job in jobs], user)
-    return {key: attempt_energy(rows, wattage, intensities) for key, rows in attempts.items()}
+    return {key: attempt_energy(rows, wattage, intensities) for key, rows in attempts.items()}, bool(intensities)
 
 
 def last_print_outcomes(db, printers, user):

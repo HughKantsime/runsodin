@@ -29,6 +29,18 @@ export function currentFaultAlert(alerts: Alert[], printerId: number, job?: Prin
     && utc(a.created_at) >= started)
     .sort((a, b) => utc(b.created_at) - utc(a.created_at) || b.id - a.id)[0]
 }
+const runningPrintsQuery = { queryKey: ['print-jobs', 'foundry-running'], queryFn: () => printJobs.list({ status: 'running', limit: 1000 }), refetchInterval: 30000 }
+// The server returns one pause/error per printer in a single request. A noisy
+// printer's history cannot crowd another paused printer out of the response.
+const needsYouAlertsQuery = { queryKey: ['alerts', 'foundry'], queryFn: () => alerts.list({ needs_you: true }), refetchInterval: 30000 }
+/** The alert any printer card gives as the reason a printer needs attention: the Floor's own queries and rule. */
+export function useCurrentFaultAlert(printer: { id: number }, enabled = true) {
+  const allowed = enabled && canAccessPage('alerts')
+  const prints = useQuery({ ...runningPrintsQuery, enabled: allowed })
+  const notices = useQuery({ ...needsYouAlertsQuery, enabled: allowed })
+  if (!allowed) return undefined
+  return currentFaultAlert(notices.data || [], printer.id, activePrint(printer as Printer, prints.data || []))
+}
 export function nextJob(printer: Printer, queue: Job[]) {
   return queue.filter(job => (job.printer_id ?? job.pinned_printer_id) === printer.id && ['scheduled', 'pending'].includes(job.status))
     .sort((a, b) => (utc(a.scheduled_start) || Infinity) - (utc(b.scheduled_start) || Infinity) || (a.queue_position ?? Infinity) - (b.queue_position ?? Infinity) || a.id - b.id)[0]
@@ -47,10 +59,8 @@ export async function readQueue(): Promise<Job[]> {
 }
 export function useFloorData() {
   const fleet = useFleet()
-  const prints = useQuery({ queryKey: ['print-jobs', 'foundry-running'], queryFn: () => printJobs.list({ status: 'running', limit: 1000 }), refetchInterval: 30000 })
+  const prints = useQuery(runningPrintsQuery)
   const queue = useQuery({ queryKey: ['jobs', 'foundry'], queryFn: readQueue, enabled: canAccessPage('jobs') || canAccessPage('timeline'), refetchInterval: 30000 })
-  // The server returns one pause/error per printer in a single request. A noisy
-  // printer's history cannot crowd another paused printer out of the response.
-  const notices = useQuery({ queryKey: ['alerts', 'foundry'], queryFn: () => alerts.list({ needs_you: true }), enabled: canAccessPage('alerts'), refetchInterval: 30000 })
+  const notices = useQuery({ ...needsYouAlertsQuery, enabled: canAccessPage('alerts') })
   return { fleet, prints, queue, notices }
 }

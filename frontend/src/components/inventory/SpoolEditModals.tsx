@@ -1,4 +1,5 @@
 import OpenCatalogueSearch from './OpenCatalogueSearch'
+import { usedLengthText } from './spoolLength'
 import type { AddedCatalogueFilament } from '../../api/inventory'
 import PrinterGramReading from './PrinterGramReading'
 import { SpoolMatchNotice } from './RfidMatchNotice'
@@ -159,7 +160,7 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
             className="w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-[var(--brand-text-primary)]"
           />
           <div className="text-xs text-[var(--brand-text-muted)] mt-1">
-            Initial: {spool.initial_weight_g}g{spool.remaining_length_mm != null ? ` · ${(spool.remaining_length_mm / 1000).toFixed(1)} m remaining` : ''}{spool.remaining_weight_g == null ? ' · Remaining is not measured; leave blank to keep it that way' : ''}
+            Initial: {spool.initial_weight_g}g{spool.remaining_length_mm != null ? ` · ${(spool.remaining_length_mm / 1000).toFixed(1)} m remaining${usedLengthText(spool)}` : ''}{spool.remaining_weight_g == null ? ' · Remaining is not measured; leave blank to keep it that way' : ''}
           </div>
           <p className="text-xs text-[var(--brand-text-muted)] mt-1">Changing this sets the balance directly. To record filament you used, use Use.</p>
         </div>

@@ -16,6 +16,7 @@ import ConfirmModal from '../../components/shared/ConfirmModal'
 import FilamentLibraryView from '../../components/inventory/FilamentLibraryView'
 import SpoolFilters, { matchingSpools, readSpoolFilters } from '../../components/inventory/SpoolFilters'
 import SpoolGrid from '../../components/inventory/SpoolGrid'
+import InventoryExport from '../../components/inventory/InventoryExport'
 import { CreateSpoolModal, LoadSpoolModal, UseSpoolModal, DryingModal } from '../../components/inventory/SpoolModals'
 import { purchaseAudience, type PurchasePrincipal } from '../../components/inventory/PurchaseEvidenceModal'
 import { EditSpoolModal } from '../../components/inventory/SpoolEditModals'
@@ -385,6 +386,8 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
                 <option value="none">None</option>
               </select></label>
               <Button variant="secondary" aria-pressed={board} onClick={() => updateSearchParams({ view: board ? '' : 'locations' })}>By location</Button>
+              {/* A highlighted spool is one row picked out of the list, not a filter the server knows. */}
+              {!highlighted && <InventoryExport what="spools" run={format => spoolsApi.exportList(filters, format)} />}
             </div>
           </div>
 

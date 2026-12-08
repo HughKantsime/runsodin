@@ -1,4 +1,4 @@
-import { fetchAPI } from './client'
+import { downloadBlob, fetchAPI } from './client'
 import type {
   Spool,
   SpoolTag,
@@ -177,23 +177,36 @@ export interface DemandPlan {
 export interface ReorderRow { material: string; color: string; color_name?: string; sealed_rolls: number; sealed_g: number; open_g: number; total_g: number; threshold_g: number; reorder: boolean; shortfall_g: number }
 export interface ReceiveRolls { filament_id?: number; brand?: string; product_line?: string; material?: string; color_name?: string; color_hex?: string; quantity: number; initial_weight_g: number; spool_weight_g?: number; storage_location: string; sealed: boolean; vendor?: string; note?: string }
 export interface RfidRoll { spool_id: number; tray_uuid: string | null; color_name: string | null; filament_name: string; outcome: 'bound' | 'created' | 'identified' | 'merged'; printer_id: number | null; slot: number | null; found_at: string; possible_duplicate: boolean; possible_duplicate_spool_ids?: number[]; possible_opened_spool_ids?: number[]; bound_event_id?: number | null; org_write_allowed?: boolean; checked: boolean }
+export type InventoryExportFormat = 'csv' | 'json'
+export interface FilamentListFilters { material?: string; custom?: Record<string, string | string[]> }
+
+function appendCustom(params: URLSearchParams, custom?: Record<string, string | string[]>) {
+  for (const [key, value] of Object.entries(custom ?? {})) {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item !== '') params.append(`custom.${key}`, item)
+      }
+    } else if (value !== '') {
+      params.append(`custom.${key}`, value)
+    }
+  }
+}
+
+function filamentParams(filters: FilamentListFilters) {
+  const params = new URLSearchParams()
+  // An empty material is a real filter: it selects filaments with no material set.
+  if (filters.material != null) params.append('material', filters.material)
+  appendCustom(params, filters.custom)
+  return params
+}
+
 function spoolParams(filters: SpoolListFilters) {
   const params = new URLSearchParams()
   if (filters.status) params.append('status', filters.status)
   if (filters.printer_id) params.append('printer_id', String(filters.printer_id))
   if (filters.org_id != null) params.append('org_id', String(filters.org_id))
   if (filters.tag) params.append('tag', filters.tag)
-  if (filters.custom) {
-    for (const [key, value] of Object.entries(filters.custom)) {
-      if (Array.isArray(value)) {
-        for (const item of value) {
-          if (item !== '') params.append(`custom.${key}`, item)
-        }
-      } else if (value !== '') {
-        params.append(`custom.${key}`, value)
-      }
-    }
-  }
+  appendCustom(params, filters.custom)
   for (const key of ['q', 'sort', 'material', 'brand', 'storage_location', 'lot_number', 'sealed', 'low_stock', 'color', 'color_distance'] as const) {
     const value = filters[key]
     if (value != null) {
@@ -222,6 +235,12 @@ export const spools = {
   linkConflicts: (): Promise<SpoolmanLinkConflict[]> => fetchAPI('/spools/spoolman-link-conflicts'),
   list: (filters: SpoolListFilters = {}): Promise<Spool[]> => {
     return fetchAPI(`/spools?${spoolParams(filters)}`)
+  },
+  /** Downloads the spools the same filters list; a refusal rejects with the server's reason. */
+  exportList: (filters: SpoolListFilters, format: InventoryExportFormat): Promise<void> => {
+    const params = spoolParams(filters)
+    params.set('format', format)
+    return downloadBlob(`/spools/export?${params}`, `spools_export.${format}`)
   },
   purchaseEvidence: (id: number): Promise<PurchaseEvidence> => fetchAPI(`/spools/${id}/purchase-evidence`),
   get: (id: number): Promise<Spool> => fetchAPI(`/spools/${id}`),
@@ -302,6 +321,13 @@ export const filaments = {
   importBambu: (file: File): Promise<{ created: number; updated: number; preserved: number; skipped: { catalogue_code: string; reason: string }[]; unrecognised_types: string[] }> => fetchAPI('/filaments/import-bambu', { method: 'POST', body: file }),
   chooseSlot: (printerId: number, slot: number, spoolId: number, filamentId: number): Promise<{ success: boolean }> => fetchAPI(`/printers/${printerId}/slots/${slot}/catalogue`, { method: 'POST', body: JSON.stringify({ spool_id: spoolId, filament_id: filamentId }) }),
   list: (): Promise<Filament[]> => fetchAPI('/filaments'),
+  filtered: (filters: FilamentListFilters): Promise<Filament[]> => fetchAPI(`/filaments?${filamentParams(filters)}`),
+  /** Downloads the filaments the same filters list; a refusal rejects with the server's reason. */
+  exportList: (filters: FilamentListFilters, format: InventoryExportFormat): Promise<void> => {
+    const params = filamentParams(filters)
+    params.set('format', format)
+    return downloadBlob(`/filaments/export?${params}`, `filaments_export.${format}`)
+  },
   combined: (): Promise<CombinedFilament[]> => fetchAPI('/filaments/combined'),
   add: (data: FilamentCreate): Promise<Filament> => fetchAPI('/filaments', { method: 'POST', body: JSON.stringify(data) }),
   create: (data: FilamentCreate): Promise<Filament> => fetchAPI('/filaments', { method: 'POST', body: JSON.stringify(data) }),

@@ -231,13 +231,26 @@ def test_csv_and_print_list(settings_client, cost_db, tier_license):
     cost_db.execute(text("UPDATE print_archives SET energy_kwh=.84 WHERE print_job_id=9006"))
     cost_db.commit()
     after = rows()
-    assert [row[:-2] for row in after] == before
-    assert after[0][-2:] == ["Energy (kWh, estimate)", "Carbon (g CO2e, estimate)"]
-    assert next(row for row in after if row[0] == "802")[-2:] == ["", ""]
-    assert next(row for row in after if row[0] == "806")[-2:] == ["0.84", ""]
+    # Time-of-day prices alone add the energy column and no carbon column (B217 g).
+    assert [row[:-1] for row in after] == before
+    assert after[0][-1] == "Energy (kWh, estimate)"
+    assert not any("Carbon" in header for header in after[0])
+    assert {len(row) for row in after} == {len(before[0]) + 1}
+    assert next(row for row in after if row[0] == "802")[-1] == ""
+    assert next(row for row in after if row[0] == "806")[-1] == "0.84"
     assert client.get("/jobs/806/cost").json()["energy"]["carbon_g"] is None
     setting(cost_db, "grid_carbon_intensity", {"versions": [{"effective_from": "2025-01-01", "g_co2e_per_kwh": 400}]})
-    assert next(row for row in rows() if row[0] == "806")[-2:] == ["0.84", "336.0"]
+    both = rows()
+    assert [row[:-2] for row in both] == before
+    assert both[0][-2:] == ["Energy (kWh, estimate)", "Carbon (g CO2e, estimate)"]
+    assert next(row for row in both if row[0] == "802")[-2:] == ["", ""]
+    assert next(row for row in both if row[0] == "806")[-2:] == ["0.84", "336.0"]
+    # A carbon intensity without time-of-day prices still gives both columns.
+    cost_db.execute(text("DELETE FROM system_config WHERE key='energy_tariff'"))
+    cost_db.commit()
+    carbon_only = rows()
+    assert carbon_only[0][-2:] == ["Energy (kWh, estimate)", "Carbon (g CO2e, estimate)"]
+    assert next(row for row in carbon_only if row[0] == "806")[-2:] == ["0.84", "336.0"]
     print_row = next(row for row in client.get("/print-jobs").json() if row["id"] == 9006)
     assert print_row["carbon_g"] == 336
 
@@ -346,8 +359,9 @@ def test_changelog_has_both_energy_feature_bullets():
     lines = (Path(__file__).resolve().parents[2] / "CHANGELOG.md").read_text().splitlines()
     assert ("- Administrators can enter electricity prices by time of day for weekdays and weekends. "
             "Job costs use the price at the time each print actually ran; your flat price still applies to any other time.") in lines
-    assert ("- Enter your grid's carbon intensity to see an estimated carbon footprint for each print, in the jobs export "
-            "and in the Analytics energy summary. Nothing is shown until you enter a value.") in lines
+    assert ("- Enter your grid's carbon intensity to see an estimated carbon footprint for prints with a known energy use "
+            "from then on, in the job cost, the jobs export and the Analytics energy summary.") in lines
+    assert not any("carbon footprint for each print" in line for line in lines)
 
 
 def test_staged_estimate_prefers_scheduled_start_to_due_hold(priced_queue, monkeypatch):

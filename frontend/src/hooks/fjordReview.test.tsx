@@ -25,7 +25,7 @@ import { printers, temperatureAlerts } from '../api'
 import HmsHistoryPanel from '../components/printers/HmsHistoryPanel'
 import { contrastRatio } from '../utils/contrast'
 
-vi.mock('../permissions', () => ({ canDo: () => true, getCurrentUser: () => ({ id: 1, role: 'operator' }) }))
+vi.mock('../permissions', () => ({ canDo: () => true, canAccessPage: () => false, getCurrentUser: () => ({ id: 1, role: 'operator' }) }))
 vi.mock('../api', async original => ({ ...await original<any>(), alerts: { unreadCount: vi.fn().mockResolvedValue({ unread_count: 3 }) },
   pricingConfig: { get: vi.fn().mockResolvedValue({ ui_mode: 'advanced' }), update: vi.fn().mockResolvedValue({}) },
   config: { get: vi.fn().mockResolvedValue({}), getNetwork: vi.fn().mockResolvedValue({}), getRemoteAccess: vi.fn().mockResolvedValue({}) },

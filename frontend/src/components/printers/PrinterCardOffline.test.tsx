@@ -10,7 +10,7 @@ import displayCases from '../../../../tests/fixtures/display_state_cases.json'
 import { printerStatusCases } from '../../test/printerStatusCases'
 import { needsYou } from '../../utils/fleetCounts'
 import { isOnline } from '../../utils/shared'
-vi.mock('../../permissions', () => ({ canDo: () => false, getCurrentUser: () => null }))
+vi.mock('../../permissions', () => ({ canDo: () => false, canAccessPage: () => false, getCurrentUser: () => null }))
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date('2026-10-11T12:00:00Z')) })
 afterEach(() => { delete document.documentElement.dataset.themeFamily; cleanup(); vi.useRealTimers() })
 const printer = {
