@@ -17,6 +17,7 @@ from modules.push.apns import get_provider, token_fingerprint
 from modules.push.models import PushDevice
 
 from core.alert_preferences import preferences_for
+from core.education_mode import read_raw_switch
 from modules.push.policy import CATEGORIES, education_scope, safe_copy
 
 log = logging.getLogger("push.fanout")
@@ -85,7 +86,7 @@ def _education_suppressed(db, plan, *, staging=False):
                 # the caller's transaction so its pending changes still apply.
                 args, options = engine.dialect.create_connect_args(engine.url)
                 with closing(engine.dialect.connect(*args, **options)) as reader:
-                    reader.execute("SELECT value FROM system_config WHERE key='education_mode'").fetchone()
+                    read_raw_switch(reader)
         return education_scope(db, org_id=plan.org_id, job_id=plan.job_id, printer_id=plan.printer_id)
     except Exception:
         return True
