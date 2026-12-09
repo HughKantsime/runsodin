@@ -627,6 +627,8 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
     engine = db.get_bind().engine
     pending_claims = {(claim.user_id, claim.channel): claim for claim in plan.claims}
     pending_hooks = plan.webhook_claims.copy() if plan.webhook_claims is not None else None
+    if handoffs:
+        pending_claims, pending_hooks = handoffs.owned(pending_claims, pending_hooks)
     try:
         with dispatch_transaction(db.get_bind()) as scope_connection, delivery_cache(scope_connection):
             eligible, org_id = resolve_plan_scope(scope_connection, plan)

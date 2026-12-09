@@ -12,6 +12,7 @@ from hashlib import sha256
 import logging
 import os
 import socket
+import threading
 from uuid import uuid4
 
 from sqlalchemy import bindparam, text
@@ -96,11 +97,33 @@ def _webhooks(db, plan, destination=None):
 
 
 # Replay increments attempts even when it runs in the same process as the live sender.
-_LIVE_ROWS = (" WHERE id IN :ids AND boot_id=:boot AND attempts=0 "
-              "AND lease_until=:lease AND lease_until>:now RETURNING id")
-_RENEW = text("UPDATE alert_external_handoffs SET lease_until=:until" + _LIVE_ROWS).bindparams(
+# A copy is its sender's own while nothing has taken it since the sender last wrote it.
+# The live sender wrote attempts 0, a replay the attempt it reserved.
+_OWN_ROWS = " WHERE id IN :ids AND boot_id=:boot AND attempts=:attempts AND lease_until=:lease"
+# A lease that has passed is never renewed. The sender still finishes its own copy.
+_RENEW = text("UPDATE alert_external_handoffs SET lease_until=:until" + _OWN_ROWS
+              + " AND lease_until>:now RETURNING id").bindparams(bindparam("ids", expanding=True))
+_FINISH = text("DELETE FROM alert_external_handoffs" + _OWN_ROWS + " RETURNING id").bindparams(
     bindparam("ids", expanding=True))
-_FINISH = text("DELETE FROM alert_external_handoffs" + _LIVE_ROWS).bindparams(bindparam("ids", expanding=True))
+
+
+class _OwnedClaim:
+    """A claim released only by the sender that still owns, or itself finished, its copy."""
+
+    def __init__(self, pending, key, claim):
+        self.pending, self.key, self.claim = pending, key, claim
+
+    def release(self, engine):
+        try:
+            with self.pending.lock:
+                # The finishing delete decides ownership. Nothing can take a deleted copy.
+                self.pending.finish(engine, [self.key])
+                owned = self.key not in self.pending.rows
+        except Exception as exc:  # Like the claim's own release: a worker must not raise here.
+            logger.warning("Could not settle failed %s alert handoff (%s)", self.key[0], type(exc).__name__)
+            return
+        if owned:
+            self.claim.release(engine)
 
 
 @dataclass
@@ -112,15 +135,18 @@ class Pending:
     # A missing row can have been erased, or taken by a replay. Keep its claim
     # out of release_unhanded even when this live sender can no longer finish it.
     lost: set[tuple[str, int | str]] = field(default_factory=set)
+    attempts: int = 0
+    # A failed transport worker finishes and releases from its own thread.
+    lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
 
-    def _write_owned(self, engine, statement, ids, now, **params):
+    def _write_owned(self, engine, statement, ids, **params):
         changed = set()
         with dispatch_transaction(engine) as conn:
             # Large fan-outs can have more pending copies than one IN list permits.
             for start in range(0, len(ids), 500):
                 changed.update(conn.execute(statement, {
                     "ids": ids[start:start + 500], "boot": self.boot_id,
-                    "lease": self.lease_until, "now": now, **params,
+                    "lease": self.lease_until, "attempts": self.attempts, **params,
                 }).scalars())
         return changed
 
@@ -128,24 +154,37 @@ class Pending:
         """Extend outstanding copies together, before the current lease runs low."""
         if not self.rows:
             return True
-        now = datetime.now(timezone.utc)
         key = (channel, destination)
-        if now >= self.lease_until:
-            return key not in self.rows
-        if self.lease_until - now <= HANDOFF_LEASE / 2:
-            until = now + HANDOFF_LEASE
-            renewed = self._write_owned(engine, _RENEW, list(self.rows.values()), now, until=until)
-            self.lease_until = until
-            self.lost.update(k for k, rid in self.rows.items() if rid not in renewed)
-        return key not in self.lost
+        # Read the clock under the lock: a wait for a failing worker must not renew a lease that passed meanwhile.
+        with self.lock:
+            now = datetime.now(timezone.utc)
+            if now >= self.lease_until:
+                return key not in self.rows
+            if self.lease_until - now <= HANDOFF_LEASE / 2:
+                until = now + HANDOFF_LEASE
+                renewed = self._write_owned(engine, _RENEW, list(self.rows.values()), now=now, until=until)
+                self.lease_until = until
+                self.lost.update(k for k, rid in list(self.rows.items()) if rid not in renewed)
+            return key not in self.lost
 
     def finish(self, engine, keys):
-        ids = [self.rows[key] for key in keys if key in self.rows]
-        if ids:
-            finished = self._write_owned(engine, _FINISH, ids, datetime.now(timezone.utc))
-            for key in keys:
-                if self.rows.get(key) in finished:
-                    del self.rows[key]
+        with self.lock:
+            ids = [self.rows[key] for key in keys if key in self.rows]
+            if ids:
+                finished = self._write_owned(engine, _FINISH, ids)
+                for key in keys:
+                    if self.rows.get(key) in finished:
+                        del self.rows[key]
+
+    def owned(self, claims, hooks=None):
+        """The same claims, each released only while this sender owns or has finished its copy."""
+        claims = {(uid, channel): _OwnedClaim(self, (channel, uid), claim)
+                  for (uid, channel), claim in claims.items()}
+        if hooks is not None:
+            hooks = {dest: _OwnedClaim(self, ("org_webhook" if ("org_webhook", dest) in self.rows
+                                              else "system_webhook", dest), claim)
+                     for dest, claim in hooks.items()}
+        return claims, hooks
 
     @contextmanager
     def webhook_options(self, engine):
@@ -164,7 +203,7 @@ class Pending:
             self.finish_channel(engine, "system_webhook")
 
     def channel_keys(self, channel):
-        return [key for key in self.rows if key[0] == channel]
+        return [key for key in list(self.rows) if key[0] == channel]
 
     def finish_channel(self, engine, channel):
         self.finish(engine, self.channel_keys(channel))
@@ -280,12 +319,14 @@ def _handoff(engine, row, plan, claim):
         return alert_dispatcher._deliver_browser_push(*args)
 
 
-def _send(engine, row, plan):
+def _send(engine, row, plan, own):
     claim = None
     if row.claim_key and row.user_id is not None:
         claim = SendClaim(row.user_id, row.channel, row.claim_key, row.claimed_at)
     elif row.claim_key:
         claim = WebhookClaim(row.claim_key, row.claimed_at)
+    if claim:
+        claim = _OwnedClaim(own, next(iter(own.rows)), claim)
     try:
         accepted = _handoff(engine, row, plan, claim)
     except Exception as exc:
@@ -334,8 +375,8 @@ def replay(engine, rid, now):
         if not conn.execute(text("UPDATE alert_external_handoffs SET attempts=attempts+1, lease_until=:lease_until, boot_id=:boot "
                                  "WHERE id=:id AND attempts=:attempts AND lease_until<=:now"), params).rowcount:
             return False
-    _send(engine, row, plan)
-    with engine.begin() as conn:
-        conn.execute(text("DELETE FROM alert_external_handoffs WHERE id=:id AND attempts=:attempts"),
-                     {"id": rid, "attempts": row.attempts + 1})
+    own = Pending({(row.channel, row.user_id if row.user_id is not None else row.destination): rid},
+                  params["boot"], params["lease_until"], attempts=row.attempts + 1)
+    _send(engine, row, plan, own)
+    own.finish(engine, list(own.rows))
     return True
