@@ -21,6 +21,6 @@ export function Fleet({ printers, prints = [], queue = [], alerts = [], now }: {
   return <div data-density={density} className="f-fleet"><div className="f-comfortable f-card-grid">{printers.map(printer => {
     const job = activePrint(printer, prints)
     return <PrinterCard key={printer.id} printer={printer} job={job} next={nextJob(printer, queue)} now={now}
-      alertMessage={currentFaultAlert(alerts, printer.id, job)?.message} />
+      alertMessage={currentFaultAlert(alerts, printer.id, job)?.message ?? null} />
   })}</div><div className="f-compact"><PrinterRows printers={printers} prints={prints} queue={queue} now={now} /></div></div>
 }

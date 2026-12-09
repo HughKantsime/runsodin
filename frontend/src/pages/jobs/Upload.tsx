@@ -16,6 +16,8 @@ import { getCurrentUser } from '../../permissions'
 
 const printFileExtensions = ['.3mf', '.gcode', '.bgcode']
 const supportedFiles = printFileExtensions.join(', ')
+// The drop zone names every accepted type, from the same list the picker and the refusal use.
+const dropHint = `Drop a ${printFileExtensions.slice(0, -1).join(', ')} or ${printFileExtensions[printFileExtensions.length - 1]} file here`
 
 function DropZone({ onFileSelect, isUploading, uploadProgress }) {
   const [isDragging, setIsDragging] = useState(false)
@@ -78,7 +80,7 @@ function DropZone({ onFileSelect, isUploading, uploadProgress }) {
               </>
             ) : (
               <>
-                <p className="text-base md:text-lg font-medium">Drop .3mf or G-code file here</p>
+                <p className="text-base md:text-lg font-medium">{dropHint}</p>
                 <p className="text-[var(--brand-text-muted)] text-sm mt-1">or click to browse</p>
               </>
             )}

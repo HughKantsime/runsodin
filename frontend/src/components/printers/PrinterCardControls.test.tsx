@@ -10,9 +10,9 @@ import NeedsYouBanner from '../foundry/NeedsYouBanner'
 import { Fleet } from '../foundry/PrinterRows'
 import faultSource from './FaultActions.tsx?raw'
 
-const state = vi.hoisted(() => ({ user: { id: 3, username: 'synthetic', role: 'operator', group_id: 1 } as any, allowed: true, fetch: vi.fn(), lights: vi.fn(), speed: vi.fn() }))
-vi.mock('../../permissions', () => ({ canDo: () => state.allowed, getCurrentUser: () => state.user }))
-vi.mock('../../api', async (original) => ({ ...await original<any>(), fetchAPI: state.fetch, printers: { toggleLights: state.lights, setSpeed: state.speed } }))
+const state = vi.hoisted(() => ({ user: { id: 3, username: 'synthetic', role: 'operator', group_id: 1 } as any, allowed: true, alertsPage: false, alerts: vi.fn(), prints: vi.fn(), fetch: vi.fn(), lights: vi.fn(), speed: vi.fn() }))
+vi.mock('../../permissions', () => ({ canDo: () => state.allowed, canAccessPage: () => state.alertsPage, getCurrentUser: () => state.user }))
+vi.mock('../../api', async (original) => ({ ...await original<any>(), fetchAPI: state.fetch, printers: { toggleLights: state.lights, setSpeed: state.speed }, alerts: { list: state.alerts }, printJobs: { list: state.prints } }))
 const printer = {
  id: 199, org_id: 1, name: 'Synthetic control', nickname: null, model: null, is_active: true,
  api_type: 'bambu', api_host: '192.0.2.1', has_api_key: true, camera_url: null,
@@ -23,6 +23,7 @@ const printer = {
 const props = { allFilaments: [], spools: [], onDelete: vi.fn(), onToggleActive: vi.fn(), onUpdateSlot: vi.fn(), onEdit: vi.fn(), onSyncAms: vi.fn() }
 beforeEach(() => {
  state.user = { id: 3, username: 'synthetic', role: 'operator', group_id: 1 }; state.allowed = true
+ state.alertsPage = false; state.alerts.mockReset().mockResolvedValue([]); state.prints.mockReset().mockResolvedValue([])
  state.lights.mockReset().mockResolvedValue({ lights_on: true }); state.speed.mockReset().mockResolvedValue({ success: true })
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
@@ -362,6 +363,98 @@ it('shows the newest current undismissed alert for that printer on the Floor car
  expect(faultRegion()).toHaveTextContent(later.message)
  expect(faultRegion()).not.toHaveTextContent(alert.message)
  expect(faultRegion()).not.toHaveTextContent(other.message)
+})
+
+// B217 f: a printer without HMS faults gives the alert as the reason on the Classic card too.
+it.each(['Classic', 'Foundry printers page', 'Floor'])('%s card shows the same current alert as the reason beside the controls', async card => {
+ state.alertsPage = true
+ const target = { ...printer, api_type: 'prusalink', gcode_state: 'PAUSED', last_seen: new Date().toISOString() }
+ const alert = { id: 1, printer_id: target.id, alert_type: 'print_paused', created_at: '2026-12-01T12:00:00', message: 'Check the spool.' }
+ const later = { ...alert, id: 2, alert_type: 'printer_error', created_at: '2026-12-01T13:00:00', message: 'Check the nozzle.' }
+ const other = { ...later, created_at: '2026-12-01T14:00:00', message: 'Irrelevant alert.' }
+ const alerts = [later, alert, { ...other, printer_id: 42 }, { ...other, is_dismissed: true }, { ...other, alert_type: 'print_complete' }]
+ const prints = [{ id: 42, printer_id: target.id, status: 'running', started_at: alert.created_at }]
+ state.fetch.mockResolvedValue([target]); state.alerts.mockResolvedValue(alerts); state.prints.mockResolvedValue(prints)
+ render(<PrintControlsProvider><MemoryRouter>{card === 'Classic' ? <PrinterCard printer={target} {...props} />
+   : card === 'Floor' ? <Fleet printers={[target as any]} prints={prints as any} alerts={alerts as any} />
+   : <FoundryPrinterCard printer={target as any} />}</MemoryRouter></PrintControlsProvider>)
+ await waitFor(() => expect(faultRegion()).toHaveTextContent(later.message))
+ const block = within(faultRegion()!)
+ expect(block.getByText(later.message).tagName).toBe('P')
+ expect(await block.findByRole('button', { name: 'Resume' })).toBeVisible()
+ expect(faultRegion()).not.toHaveTextContent(alert.message)
+ expect(faultRegion()).not.toHaveTextContent(other.message)
+ if (card !== 'Floor') {
+   expect(state.alerts).toHaveBeenCalledWith({ needs_you: true })
+   expect(state.prints).toHaveBeenCalledWith({ status: 'running', limit: 1000 })
+ }
+})
+
+it.each(['Classic', 'Foundry'])('%s card with HMS faults keeps the fault list and asks for no alert', async card => {
+ state.alertsPage = true
+ const target = { ...printer, gcode_state: 'PAUSE', hms_errors: [fault], last_seen: new Date().toISOString() }
+ state.fetch.mockResolvedValue([target])
+ state.alerts.mockResolvedValue([{ id: 1, printer_id: target.id, alert_type: 'print_paused', created_at: '2026-12-01T12:00:00', message: 'Alert text.' }])
+ state.prints.mockResolvedValue([{ id: 42, printer_id: target.id, status: 'running', started_at: '2026-12-01T11:00:00' }])
+ render(<PrintControlsProvider><MemoryRouter>{card === 'Classic' ? <PrinterCard printer={target} {...props} /> : <FoundryPrinterCard printer={target as any} />}</MemoryRouter></PrintControlsProvider>)
+ expect(await within(faultRegion()!).findByRole('button', { name: 'Resume' })).toBeVisible()
+ expect(faultRegion()).toHaveTextContent(fault.message)
+ expect(screen.queryByText('Alert text.')).toBeNull()
+ expect(state.alerts).not.toHaveBeenCalled()
+})
+
+it.each([['omitted', undefined, true], ['null', null, false]] as const)('an %s alertMessage decides whether the card looks the alert up', async (_name, alertMessage, looksUp) => {
+ state.alertsPage = true
+ const target = { ...printer, api_type: 'prusalink', gcode_state: 'PAUSED', last_seen: new Date().toISOString() }
+ state.fetch.mockResolvedValue([target])
+ state.alerts.mockResolvedValue([{ id: 1, printer_id: target.id, alert_type: 'print_paused', created_at: '2026-12-01T12:00:00', message: 'Alert text.' }])
+ state.prints.mockResolvedValue([{ id: 42, printer_id: target.id, status: 'running', started_at: '2026-12-01T11:00:00' }])
+ render(<PrintControlsProvider><MemoryRouter><FoundryPrinterCard printer={target as any} {...(alertMessage === undefined ? {} : { alertMessage })} /></MemoryRouter></PrintControlsProvider>)
+ expect(await screen.findByRole('button', { name: 'Resume' })).toBeVisible()
+ if (looksUp) {
+   await waitFor(() => expect(faultRegion()).toHaveTextContent('Alert text.'))
+ } else {
+   await act(async () => {})
+   expect(screen.queryByText('Alert text.')).toBeNull()
+   expect(state.alerts).not.toHaveBeenCalled()
+   expect(state.prints).not.toHaveBeenCalled()
+ }
+})
+
+it('the Floor tells a card with no current alert so, and the card asks for nothing', async () => {
+ state.alertsPage = true
+ const target = { ...printer, api_type: 'prusalink', gcode_state: 'PAUSED', last_seen: new Date().toISOString() }
+ state.fetch.mockResolvedValue([target])
+ state.alerts.mockResolvedValue([{ id: 1, printer_id: target.id, alert_type: 'print_paused', created_at: '2026-12-01T12:00:00', message: 'Alert text.' }])
+ render(<PrintControlsProvider><MemoryRouter><Fleet printers={[target as any]} prints={[]} alerts={[]} /></MemoryRouter></PrintControlsProvider>)
+ expect(await screen.findByRole('button', { name: 'Resume' })).toBeVisible()
+ expect(state.alerts).not.toHaveBeenCalled()
+ expect(state.prints).not.toHaveBeenCalled()
+})
+
+it.each(['Classic', 'Foundry'])('%s card of a printer that does not need attention asks for no alert', async card => {
+ state.alertsPage = true
+ const idle = { ...printer, gcode_state: 'IDLE', last_seen: new Date().toISOString() }
+ const running = { ...printer, id: 200, gcode_state: 'RUNNING', last_seen: new Date().toISOString() }
+ state.fetch.mockResolvedValue([idle, running])
+ render(<PrintControlsProvider><MemoryRouter>{[idle, running].map(p => card === 'Classic'
+   ? <PrinterCard key={p.id} printer={p} {...props} /> : <FoundryPrinterCard key={p.id} printer={p as any} />)}</MemoryRouter></PrintControlsProvider>)
+ expect(await screen.findByRole('button', { name: 'Pause' })).toBeVisible()
+ expect(faultRegion()).toBeNull()
+ expect(state.alerts).not.toHaveBeenCalled()
+ expect(state.prints).not.toHaveBeenCalled()
+})
+
+it('Classic card asks for no alert when the user may not open Alerts, and shows the controls alone', async () => {
+ const target = { ...printer, api_type: 'prusalink', gcode_state: 'PAUSED', last_seen: new Date().toISOString() }
+ state.fetch.mockResolvedValue([target])
+ state.alerts.mockResolvedValue([{ id: 1, printer_id: target.id, alert_type: 'print_paused', created_at: '2026-12-01T12:00:00', message: 'Alert text.' }])
+ state.prints.mockResolvedValue([{ id: 42, printer_id: target.id, status: 'running', started_at: '2026-12-01T11:00:00' }])
+ render(<PrintControlsProvider><PrinterCard printer={target} {...props} /></PrintControlsProvider>)
+ expect(await screen.findByRole('button', { name: 'Resume' })).toBeVisible()
+ expect(screen.queryByText('Alert text.')).toBeNull()
+ expect(state.alerts).not.toHaveBeenCalled()
+ expect(state.prints).not.toHaveBeenCalled()
 })
 
 it.each([

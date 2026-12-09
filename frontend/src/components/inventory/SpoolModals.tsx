@@ -1,4 +1,5 @@
 import OpenCatalogueSearch from './OpenCatalogueSearch'
+import { usedLengthText } from './spoolLength'
 import type { AddedCatalogueFilament } from '../../api/inventory'
 import { materialLabel, spoolSlotNumbers } from '../../utils/shared'
 import CataloguePicker from './CataloguePicker'
@@ -315,7 +316,7 @@ export function UseSpoolModal({ spool, onClose, onUse, error }: { spool: any; on
         <div className="text-sm text-[var(--brand-text-muted)]">
           {unknownWeight
             ? 'Current: Not measured yet'
-            : `Current: ${spool.remaining_weight_g?.toFixed(0)}g${spool.remaining_length_mm != null ? ` · ${(spool.remaining_length_mm / 1000).toFixed(1)} m` : ''} remaining`}
+            : `Current: ${spool.remaining_weight_g?.toFixed(0)}g${spool.remaining_length_mm != null ? ` · ${(spool.remaining_length_mm / 1000).toFixed(1)} m` : ''} remaining${spool.remaining_length_mm != null ? usedLengthText(spool) : ''}`}
         </div>
       </div>
 

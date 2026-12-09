@@ -69,7 +69,10 @@ export default function OrgManager() {
     onSuccess: (_, { orgId }) => {
       queryClient.invalidateQueries({ queryKey: ['org-settings', orgId] })
     },
-    onError: mutErr('Save settings failed'),
+    // A Telegram address is refused in the server's own words (what the field must hold), shown as is.
+    onError: (err: any, variables: any) => variables?.plainReason && err?.message
+      ? toast.error(err.message)
+      : mutErr('Save settings failed')(err),
   })
 
   if (!canDo('settings.edit')) return null
@@ -159,8 +162,22 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
   // Sync draft when settings load
   const activeDraft = { ...settings, ...draft }
   const set = (key, val) => setDraft(previous => ({ ...previous, [key]: val }))
+  // Telegram has no address: the field holds the bot token and the chat, as `bot_token|chat_id`.
+  const telegram = (activeDraft.webhook_type || 'generic') === 'telegram'
+  const addressLabel = telegram ? 'Bot token and chat' : 'Webhook URL'
+  // A stored value can be kept only while it is the same kind of thing: a Telegram bot token and chat
+  // stays with Telegram, an address stays with the address types.
+  const storedTelegram = (settings?.webhook_type || 'generic') === 'telegram'
+  const storedKept = Boolean(settings?.webhook_url_set) && storedTelegram === telegram
+  const addressNeeded = Boolean(settings?.webhook_url_set) && !storedKept && !draft?.webhook_url
+  const [addressAsked, setAddressAsked] = useState(false)
+  const addressError = addressAsked && addressNeeded ? (telegram ? 'Enter the bot token and chat' : 'Enter the webhook URL') : null
 
   const handleSave = () => {
+    if (addressNeeded) {
+      setAddressAsked(true)
+      return
+    }
     const data = { ...activeDraft }
     // Budgets are edited separately in Quotas & Restrictions.
     delete data.budget_amount
@@ -173,7 +190,7 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
     if (draft?.timezone === undefined) delete data.timezone
     // Keep the stored webhook address unless a new one was entered.
     if (!draft?.webhook_url) delete data.webhook_url
-    updateSettings.mutate({ orgId: org.id, data }, {
+    updateSettings.mutate({ orgId: org.id, data, plainReason: telegram }, {
       onSuccess: () => setDraft(null),
     })
   }
@@ -346,10 +363,10 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
               )}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="min-w-0">
-                  <div className={labelCls}>Webhook URL</div>
+                  <div className={labelCls}>{addressLabel}</div>
                   <input
-                    aria-label="Webhook URL"
-                    type="url"
+                    aria-label={addressLabel}
+                    type={telegram ? 'text' : 'url'}
                     value={draft?.webhook_url ?? ''}
                     onChange={(e) => {
                       const value = e.target.value
@@ -360,9 +377,12 @@ function OrgCard({ org, printerList, addMemberId, setAddMemberId,
                         return Object.keys(next).length ? next : null
                       })
                     }}
-                    placeholder={settings?.webhook_url_set ? 'Leave blank to keep the current address' : 'https://...'}
+                    placeholder={storedKept
+                      ? (telegram ? 'Leave blank to keep the current bot token and chat' : 'Leave blank to keep the current address')
+                      : (telegram ? 'bot_token|chat_id' : 'https://...')}
                     className={inputCls + " min-w-0 truncate focus:text-clip"}
                   />
+                  {addressError && <p role="alert" className="mt-1 text-xs text-red-400">{addressError}</p>}
                   {settings?.webhook_url_set && (
                     <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--brand-text-muted)]">
                       <span className="min-w-0 break-all">

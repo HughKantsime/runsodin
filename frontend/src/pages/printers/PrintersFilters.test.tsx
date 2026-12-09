@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import Printers from './Printers'
 vi.mock('../../LicenseContext', () => ({ useLicense: () => ({ isPro: true, atPrinterLimit: () => false }) }))
-vi.mock('../../permissions', () => ({ canDo: () => false, getCurrentUser: () => null }))
+vi.mock('../../permissions', () => ({ canDo: () => false, canAccessPage: () => false, getCurrentUser: () => null }))
 beforeEach(() => { sessionStorage.clear(); localStorage.clear() })
 afterEach(cleanup)
 const base = { nickname: null, model: 'Synthetic model', is_active: true, last_seen: new Date().toISOString(), gcode_state: 'IDLE', print_stage: 'Idle', filament_slots: [], tags: [] }

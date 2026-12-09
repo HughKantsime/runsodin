@@ -4,6 +4,20 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Spools and the filament library have an Export control (CSV or JSON) that downloads exactly the rows your current search and filters show. It is offered on tablet and desktop widths, on plans that include export.
+- The filament library can be filtered by your filament custom fields, with the same controls as the Spools page.
+
+### Fixed
+
+- Used length is shown beside remaining length on spool cards, in the spool edit and use windows and when you scan a spool, for filaments with a density and a diameter.
+- Organisation settings: with Telegram chosen, the alert address field is labelled "Bot token and chat" and asks for `bot_token|chat_id`, and a refused value shows the server's reason as written.
+- The upload drop zone names every accepted file type (.3mf, .gcode and .bgcode).
+- When a printer with no Bambu HMS fault needs attention during a print, the Classic printer card now shows the alert's reason beside Pause or Resume and Stop, as the Floor card does.
+- The jobs export no longer gains an empty carbon column when only time-of-day electricity prices are set. The carbon column appears once a grid carbon intensity is entered.
+- README corrected: with update checks on, the server asks GitHub for the release list automatically at most once a day. A check started by hand is limited to once a minute.
+
 ## [2.10.0] - 2026-12-08
 
 
@@ -33,7 +47,7 @@ All notable changes to O.D.I.N. are documented here.
 - You can be alerted when a print finishes its first layer. It is off until you turn it on in Settings, which also lists the printers that report layers.
 - When a printer reports a fault during a print, its card now shows the reason with Pause or Resume and Stop beside it.
 - Administrators can enter electricity prices by time of day for weekdays and weekends. Job costs use the price at the time each print actually ran; your flat price still applies to any other time.
-- Enter your grid's carbon intensity to see an estimated carbon footprint for each print, in the jobs export and in the Analytics energy summary. Nothing is shown until you enter a value.
+- Enter your grid's carbon intensity to see an estimated carbon footprint for prints with a known energy use from then on, in the job cost, the jobs export and the Analytics energy summary.
 - Set an earliest start time for a job, or choose a finish time and let ODIN calculate when to start.
 - Set a bed-clear time for each printer or use the farm default.
 - You can preview and import matching custom field values when adding new spools and filaments from Spoolman.

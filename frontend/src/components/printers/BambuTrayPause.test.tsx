@@ -6,7 +6,7 @@ import PauseCause from './PauseCause'
 import PrinterCard from './PrinterCard'
 import { fetchAPI } from '../../api/client'
 vi.mock('../../api/client', () => ({ fetchAPI: vi.fn() }))
-vi.mock('../../permissions', () => ({ canDo: () => true, getCurrentUser: () => ({id:1,role:'admin'}) }))
+vi.mock('../../permissions', () => ({ canDo: () => true, canAccessPage: () => false, getCurrentUser: () => ({id:1,role:'admin'}) }))
 afterEach(cleanup)
 beforeEach(() => vi.mocked(fetchAPI).mockReset())
 

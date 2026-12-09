@@ -110,7 +110,7 @@ it('lists and filters an imported type without a recognised base', async () => {
   provider(<FilamentLibraryView />)
   expect(await screen.findByText('Invented Unlisted Polymer')).toBeInTheDocument()
   expect(screen.getByText('0.125/g')).toBeVisible()
-  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'OTHER' } })
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: '=other' } })
   expect(screen.getByText('Invented Unlisted Polymer')).toBeInTheDocument()
   expect(screen.queryByText('PLA Matte Invented Orbit')).not.toBeInTheDocument()
 })

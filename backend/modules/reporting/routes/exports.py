@@ -65,8 +65,8 @@ def export_jobs_csv(
     writer = csv.writer(output)
 
     from modules.jobs.services import job_export_energy
-    energy = job_export_energy(db, jobs, current_user)
-    energy_headers = ["Energy (kWh, estimate)", "Carbon (g CO2e, estimate)"] if energy is not None else []
+    energy, carbon = job_export_energy(db, jobs, current_user)
+    energy_headers = ["Energy (kWh, estimate)", "Carbon (g CO2e, estimate)"][:2 if carbon else 1] if energy is not None else []
     # Header
     writer.writerow([
         "ID", "Item Name", "Model ID", "Quantity", "Status", "Priority",
@@ -80,6 +80,7 @@ def export_jobs_csv(
         if energy is not None:
             figures = energy[job.id]
             cells = [figures["kwh"], figures["carbon_g"]] if figures and figures["complete"] else ["", ""]
+            cells = cells[:len(energy_headers)]
         writer.writerow([
             job.id,
             job.item_name,

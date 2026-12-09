@@ -13,6 +13,7 @@ import { ProgressBar, Button, SpoolRing } from '../ui'
 import type { Spool, Printer, CustomFieldDefinition } from '../../types'
 import { useFoundry } from '../../hooks/themePreferences'
 import { effectiveDefinitions, CustomFieldsDisplay } from './CustomFieldsInputs'
+import { usedLengthText } from './spoolLength'
 
 const HYGROSCOPIC_TYPES = new Set([
   'PA', 'NYLON_CF', 'NYLON_GF', 'PPS', 'PPS_CF',
@@ -102,7 +103,7 @@ export default function SpoolCard({ spool, onLoad, onUnload, onUse, onArchive, o
           <span className="text-[var(--brand-text-muted)]">{spool.printer_reading ? 'ODIN balance' : 'Remaining'}</span>
           <span className="text-[var(--brand-text-secondary)]">{unknownRemaining
             ? (spool.printer_reading ? 'Unknown' : spool.location_printer_id ? 'Not measured on this printer model' : 'Not measured yet')
-            : `${spool.remaining_weight_g != null ? `${spool.remaining_weight_g.toFixed(0)}g` : `${Math.round(percentRemaining)}%`}${spool.initial_weight_g != null ? ` / ${spool.initial_weight_g.toFixed(0)}g` : ''}${spool.remaining_length_mm != null ? ` · ${(spool.remaining_length_mm / 1000).toFixed(1)} m` : ''}`}</span>
+            : `${spool.remaining_weight_g != null ? `${spool.remaining_weight_g.toFixed(0)}g` : `${Math.round(percentRemaining)}%`}${spool.initial_weight_g != null ? ` / ${spool.initial_weight_g.toFixed(0)}g` : ''}${spool.remaining_length_mm != null ? ` · ${(spool.remaining_length_mm / 1000).toFixed(1)} m${usedLengthText(spool)}` : ''}`}</span>
         </div>
         <PrinterGramReading reading={spool.printer_reading} balance={spool.remaining_weight_g} />
         {!unknownRemaining && <ProgressBar
