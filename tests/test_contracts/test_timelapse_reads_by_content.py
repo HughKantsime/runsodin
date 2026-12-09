@@ -2,6 +2,7 @@
 import os
 import shutil
 import stat
+import time
 
 import pytest
 from sqlalchemy import text
@@ -29,6 +30,14 @@ def copy_tree(root, *, mtime=False):
         moved = before.st_mtime_ns + (2_000_000_000 if mtime else 0)
         os.utime(dest, ns=(before.st_atime_ns, moved))
         after = dest.stat()
+        # Linux stamps ctime from a coarse clock tick, so a copy made in the same tick as the
+        # rename can carry the very same ctime. A real restore never does; wait for the next tick.
+        for _ in range(200):
+            if after.st_ctime_ns != before.st_ctime_ns:
+                break
+            time.sleep(0.005)
+            os.utime(dest, ns=(before.st_atime_ns, moved))
+            after = dest.stat()
         assert before.st_ino != after.st_ino and before.st_ctime_ns != after.st_ctime_ns
         assert after.st_mtime_ns == moved and before.st_mode == after.st_mode
         assert (before.st_uid, before.st_gid) == (after.st_uid, after.st_gid)
@@ -77,6 +86,16 @@ def assert_read(response, case, original):
 
 
 READS = ['download', 'head', 'stream', 'video', 'range']
+
+
+@pytest.fixture(autouse=True)
+def fresh_view_windows():
+    # The view-audit window cache is keyed by engine, and the PostgreSQL engine is shared by the
+    # whole module while each test starts from an empty ledger: forget windows between tests.
+    from core import audit_views
+    with audit_views._cache_lock:
+        audit_views._cache.clear()
+    yield
 
 
 @pytest.mark.parametrize('mtime', [False, True], ids=['mtime-kept', 'mtime-changed'])
