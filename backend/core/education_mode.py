@@ -23,4 +23,9 @@ def read_raw_switch(dbapi_connection):
     Used to probe a separate SQLite handle before deciding inside a writer's
     transaction; a corrupt setting raises here instead of poisoning the writer.
     """
-    return dbapi_connection.execute(_SWITCH).fetchone()
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute(_SWITCH)
+        return cursor.fetchone()
+    finally:
+        cursor.close()
