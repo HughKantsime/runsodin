@@ -65,7 +65,9 @@ def test_community_pass_raises_nothing_and_leaves_state_byte_identical(maintenan
 def test_community_pass_on_a_fresh_install_writes_no_state(maintenance_client, review_db, run_pass, tier_license):
     client, _ = maintenance_client
     tier_license(None)
-    client.delete('/api/v1/maintenance/tasks/101')
+    deleted = client.delete('/api/v1/maintenance/tasks/101')    # DELETE stays open on every tier
+    assert deleted.status_code in (200, 204), deleted.text
+    assert review_db.execute(text('SELECT 1 FROM maintenance_tasks WHERE id = 101')).first() is None
     _hours(review_db, 2100)
     run_pass()
     assert _alerts(review_db) == [] and run_pass.delivered == []
