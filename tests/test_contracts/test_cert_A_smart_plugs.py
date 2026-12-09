@@ -197,6 +197,11 @@ class ManualTimer:
     def cancel(self):
         self.cancelled = True
 
+    def is_alive(self):
+        # Never runs. Patched on the global threading module, so other Timer
+        # users (the rate limiter's storage) may hold one; keep their check working.
+        return False
+
 
 def test_completion_event_powers_off_after_configured_cooldown(plugs, monkeypatch):
     from core.event_bus import InMemoryEventBus

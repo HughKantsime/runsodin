@@ -7,10 +7,15 @@ def auto_power(monkeypatch):
     from modules.printers import smart_plug as module
     timers=[];calls=[]
     config={'type':'tasmota','host':'192.0.2.1','entity_id':None,'auth_token':None,'auto_on':False,'auto_off':True,'cooldown_minutes':0,'power_state':True}
+    # module.threading is the global threading module: anything that builds a
+    # Timer meanwhile (the rate limiter's storage does, per request) keeps this
+    # fake, so it carries the Thread surface such callers use. It never runs.
     class Timer:
+        daemon=False
         def __init__(self,delay,callback):self.delay=delay;self.callback=callback;self.cancelled=False;timers.append(self)
         def start(self):pass
         def cancel(self):self.cancelled=True
+        def is_alive(self):return False
     monkeypatch.setattr(module,'_cooldown_timers',{})
     monkeypatch.setattr(module.threading,'Timer',Timer)
     monkeypatch.setattr(module,'get_plug_config',lambda pid:dict(config))
@@ -54,9 +59,11 @@ def test_timer_refuses_changed_configuration_or_active_print(auto_power,monkeypa
 def test_timer_can_fire_immediately_without_leaving_registry_entry(auto_power,monkeypatch):
     module,config,timers,calls=auto_power
     class Immediate:
+        daemon=False
         def __init__(self,delay,callback):self.callback=callback
         def start(self):self.callback()
         def cancel(self):pass
+        def is_alive(self):return False
     monkeypatch.setattr(module.threading,'Timer',Immediate)
     module.on_print_complete(599)
     # A bare printer ID cannot manufacture the physical observation for OFF.
@@ -69,9 +76,11 @@ def test_timer_failure_cleans_up_without_private_exception_logging(auto_power,mo
     def refuse(*args,**kwargs):raise RuntimeError('synthetic private marker')
     if failure=='start':
         class Failing:
+            daemon=False
             def __init__(self,delay,callback):pass
             start=refuse
             def cancel(self):pass
+            def is_alive(self):return False
         monkeypatch.setattr(module.threading,'Timer',Failing)
     else:monkeypatch.setattr(module,'power_off',refuse)
     module.on_print_complete(599)
@@ -138,7 +147,7 @@ def test_auto_off_disabled_at_final_config_fetch_sends_no_device_command(monkeyp
         return {**config,'auto_off':len(fetches)<3}
     def timer(delay,callback):
         callbacks.append(callback)
-        return SimpleNamespace(start=lambda:None,cancel=lambda:None)
+        return SimpleNamespace(start=lambda:None,cancel=lambda:None,is_alive=lambda:False,daemon=False)
     monkeypatch.setattr(module,'_cooldown_timers',{})
     monkeypatch.setattr(module.threading,'Timer',timer)
     monkeypatch.setattr(module,'get_plug_config',current)
