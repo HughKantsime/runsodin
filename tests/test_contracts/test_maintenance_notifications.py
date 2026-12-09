@@ -16,8 +16,9 @@ LOGS = '/api/v1/maintenance/logs'
 # ---------------------------------------------------------------- helpers
 
 @pytest.fixture
-def checker(review_db, tmp_path, monkeypatch):
-    """Runs one hourly check against the test database; delivery is recorded, not sent."""
+def checker(review_db, tmp_path, monkeypatch, pro_license):
+    """Runs one hourly check against the test database under a Pro licence (maintenance
+    alerts need the maintenance feature); delivery is recorded, not sent."""
     from modules.notifications import alert_dispatcher
     from modules.system import maintenance_alerts
     monkeypatch.setattr(maintenance_alerts, 'LOCK_PATH', tmp_path / 'maintenance.lock')

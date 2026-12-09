@@ -105,8 +105,24 @@ def _stage(db, printer, task, stage):
                                         printer_id=printer["printer_id"], metadata=metadata)
 
 
+_unlicensed_skip_logged = False
+
+
 def check_maintenance(*, session_factory=None, now=None):
-    """One pass over every active printer and task. Returns a small summary."""
+    """One pass over every active printer and task. Returns a small summary.
+
+    Runs only while the licence has the maintenance feature. Without it the pass does
+    nothing at all (no alerts, no deliveries, state and service markers untouched), so a
+    renewed licence picks up from the kept state: a task that went overdue meanwhile alerts
+    once at its current stage. Records (tasks, logs, counters, raised alerts) stay as they are.
+    """
+    global _unlicensed_skip_logged
+    from license_manager import get_license
+    if not get_license().has_feature("maintenance"):
+        if not _unlicensed_skip_logged:
+            _unlicensed_skip_logged = True
+            log.info("Maintenance alerts skipped: the licence does not include the maintenance feature")
+        return {"raised": 0}
     import modules.notifications.alert_dispatcher as alert_dispatcher
     from modules.system.backup_service import restore_lock
     if session_factory is None:
