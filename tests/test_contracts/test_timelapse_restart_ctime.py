@@ -69,12 +69,39 @@ def journal(engine):
                 list(db.execute(text("SELECT * FROM audit_logs WHERE action='timelapse.facts_reverified' ORDER BY id"))))
 
 
-def test_recheck_restores_reader_and_audits_exactly_once(ready):
-    engine, root, tid, evidence, path = ready
+def test_ctime_drift_is_readable_and_recheck_restores_editing_and_audits_exactly_once(edit):
     from modules.archives.timelapse_read_lease import admitted_response
-    from modules.archives.timelapse_retirement import RetirementUnavailable
-    with pytest.raises(RetirementUnavailable):
-        admitted_response(engine, root, tid, evidence)
+    _, engine, root, tid, nonce, editor = edit
+    evidence = replace(editor, purpose='read')
+    with engine.begin() as db:
+        db.execute(text('UPDATE users SET group_id=NULL WHERE id=3'))
+        filename = db.execute(text('SELECT filename FROM timelapses WHERE id=:id'), {'id': tid}).scalar_one()
+    path = root / filename
+    drifted = path.stat().st_ctime_ns
+    time.sleep(.01)
+    os.chmod(path, path.stat().st_mode)  # Same metadata, but a real ctime change.
+    assert drifted != path.stat().st_ctime_ns
+    def fk(connection, record, proxy):
+        connection.execute('PRAGMA foreign_keys=ON')
+    event.listen(engine, 'checkout', fk)
+    try:
+        _ctime_drift(edit, engine, root, tid, evidence, path, admitted_response)
+    finally:
+        event.remove(engine, 'checkout', fk)
+
+
+def _ctime_drift(edit, engine, root, tid, evidence, path, admitted_response):
+    # B214a: reads are admitted by content, so the reader no longer needs the re-check.
+    response = admitted_response(engine, root, tid, evidence)
+    try:
+        assert response.status_code == 200 and os.pread(response.fd, 1000, 0) == path.read_bytes()
+    finally:
+        response.close()
+    # Editing still requires the stored ctime until an administrator re-checks.
+    with pytest.raises(ValueError, match='Edit source ctime differs'):
+        run(edit)
+    with Session(engine) as db:
+        assert db.execute(text("SELECT count(*) FROM timelapse_publications WHERE kind='trim'")).scalar_one() == 0
     before = journal(engine)
     result = service.recheck_timelapse(engine, root, tid, evidence)
     assert result['status'] == 'reverified' and result['new_ctime_ns'] == path.stat().st_ctime_ns
@@ -92,6 +119,25 @@ def test_recheck_restores_reader_and_audits_exactly_once(ready):
         response.close()
     assert service.recheck_timelapse(engine, root, tid, evidence)['status'] == 'unchanged'
     assert journal(engine) == after
+    receipt = run(edit)
+    assert receipt['phase'] == 'complete' and receipt['playback_available']
+
+
+def test_ctime_drift_still_refuses_delete_until_recheck(ready):
+    # B214a loosened reads only: removal keeps requiring the stored ctime.
+    from core.timelapse_request_budget import VerificationBudget
+    from modules.archives.timelapse_lifetime_prepare import prepare_request_lifetime_retirement
+    from modules.archives.timelapse_lifetime_action import RetirementUnavailable
+    engine, root, tid, evidence, path = ready
+    with Session(engine) as db:
+        nonce = db.execute(text('SELECT ownership_operation_id FROM timelapses WHERE id=:id'), {'id': tid}).scalar_one()
+    with pytest.raises(RetirementUnavailable) as refused:
+        prepare_request_lifetime_retirement(engine, root, tid, credential(engine), expected_nonce=nonce,
+                                            budget=VerificationBudget())
+    assert refused.value.reason == 'object_changed'
+    with Session(engine) as db:
+        assert db.execute(text('SELECT retirement_operation_id FROM timelapses WHERE id=:id'), {'id': tid}).scalar_one() is None
+    assert path.exists()
 
 
 def test_same_size_content_change_with_restored_mtime_refuses(ready):

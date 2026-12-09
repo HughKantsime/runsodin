@@ -21,6 +21,7 @@ All notable changes to O.D.I.N. are documented here.
 - Bambu Lab H3C: after ODIN sends a job, it checks that the printer feeds from a position the job was sent to (Experimental). If the printer reports a different position, ODIN raises one critical alert for that job. It does not stop the print.
 - Bambu Lab H3C: for a print that was not sent from ODIN, ODIN now reads which position the printer feeds from out of the printer's own feeding report, so a print fed from outside the AMS no longer takes filament off a spool in another position.
 - Bambu Lab H3C: the printer card now shows the rack position the printer is feeding from, including a position fed from outside the AMS, instead of position 1 or none.
+- After restoring a backup or moving the data folder to a new disk, recordings can be watched and downloaded again. Deleting or editing them is not yet possible after such a move.
 
 ## [2.10.0] - 2026-12-08
 

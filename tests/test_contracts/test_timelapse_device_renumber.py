@@ -148,9 +148,10 @@ def test_published_http(activated, monkeypatch, case):
 
 @pytest.mark.parametrize('case', ['same_bytes', 'different_root', 'different_device', 'digest'])
 def test_changed_media_refused(activated, monkeypatch, case):
-    client, engine, root, tid, _, token = activated
+    client, engine, root, tid, nonce, token = activated
     video = next(root.glob('encode_*.mp4'))
     original = video.stat()
+    content = video.read_bytes()
     if case == 'same_bytes':
         copy = root / 'copy'
         copy.write_bytes(video.read_bytes())
@@ -164,8 +165,27 @@ def test_changed_media_refused(activated, monkeypatch, case):
         video.write_bytes(bytes([data[0] ^ 1]) + data[1:])
     renumber(monkeypatch, root, separate=str(video) if case == 'different_device' else None,
              saved_times=(str(video), original) if case in ('same_bytes', 'digest') else None)
-    response = client.get(f'/timelapses/{tid}/download', headers={'Authorization': 'Bearer ' + token})
-    assert response.status_code == 503 and 'object_changed' in response.text
+    headers = {'Authorization': 'Bearer ' + token}
+    response = client.get(f'/timelapses/{tid}/download', headers=headers)
+    if case == 'same_bytes':
+        # B214a: reads are admitted by content; bytes that hash to the stored digest are the recording.
+        assert response.status_code == 200 and response.content == content
+    elif case == 'different_root':
+        # B214a: an empty replacement root has no file to read.
+        assert response.status_code == 404
+        replacement = root / video.name
+        replacement.write_bytes(bytes(byte ^ 1 for byte in content))
+        replacement.chmod(original.st_mode & 0o7777)
+        response = client.get(f'/timelapses/{tid}/download', headers=headers)
+        assert response.status_code == 503 and 'object_changed' in response.text
+    else:
+        assert response.status_code == 503 and 'object_changed' in response.text
+    if case in ('same_bytes', 'different_root'):
+        # Removal still requires the stored identity.
+        response = client.delete(f'/timelapses/{tid}', headers={**headers, 'If-Match': f'"{nonce}"'})
+        assert response.status_code == 503 and 'object_changed' in response.text
+        with engine.connect() as db:
+            assert db.execute(text('SELECT status FROM timelapses WHERE id=:id'), {'id': tid}).scalar_one() == 'ready'
 
 
 def test_retention(prepared_source, monkeypatch):
