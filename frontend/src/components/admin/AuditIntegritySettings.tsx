@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLicense } from '../../LicenseContext'
 import { getCurrentUser } from '../../permissions'
+import { Button, Input, Select, Textarea } from '../ui'
 import { auditIntegrity, DestinationInput, SiemDestination } from '../../api/auditIntegrity'
 
 const empty: DestinationInput = { name: '', kind: 'webhook', endpoint: '', enabled: false, tls: true }
@@ -58,14 +59,14 @@ function Controls() {
   return <section className="mt-8 space-y-4" aria-label="Audit security">
     <h2 className="text-lg font-semibold">Audit integrity & SIEM</h2>
     <p>Daily verification detects changed or missing audit records. Retention leaves authenticated checkpoints; erasures leave authenticated receipts.</p>
-    <button className="btn btn-secondary" onClick={() => verify.mutate()} disabled={verify.isPending}>Verify audit chain</button>
+    <Button variant="secondary" onClick={() => verify.mutate()} disabled={verify.isPending}>Verify audit chain</Button>
     {verify.data?.status === 'audit_key_missing' && <form className="space-y-2" onSubmit={e => {
       e.preventDefault(); initialize.mutate()
     }}>
       <p role="alert">Audit signing keys are missing. Recover the original .audit-hmac-keys.json and .audit-signed-head.json from backup when available.</p>
       <p>If the original keys cannot be restored, initialize replacement keys. This records an alert and leaves earlier evidence unverified.</p>
-      <label>Keyring initialization reason<input required minLength={10} maxLength={1000} value={keyringReason} onChange={e => setKeyringReason(e.target.value)} /></label>
-      <button type="submit" disabled={initialize.isPending || keyringReason.trim().length < 10}>Initialize audit keyring</button>
+      <Input label="Keyring initialization reason" required minLength={10} maxLength={1000} value={keyringReason} onChange={e => setKeyringReason(e.target.value)} />
+      <Button type="submit" disabled={initialize.isPending || keyringReason.trim().length < 10}>Initialize audit keyring</Button>
     </form>}
     {verify.data && verify.data.status !== 'audit_key_missing' && <p role="status">{verify.data.ok ? `Verified ${verify.data.rows} rows.` : `Integrity failure at row ${verify.data.first_break ?? 'chain head'} (${verify.data.reason}).`}</p>}
     {!!verify.data?.breaks?.length && <ul aria-label="Integrity breaks">{verify.data.breaks.map(b => <li key={b.fingerprint}>Row {b.row_id ?? 'chain evidence'}: {b.reason} ({b.known ? 'known' : 'new'})</li>)}</ul>}
@@ -73,13 +74,13 @@ function Controls() {
       e.preventDefault(); accept.mutate()
     }} className="space-y-2">
       <p>After investigating a restore, accept this database as the new baseline. Previous breaks and signed heads remain recorded. Row corruption cannot be accepted.</p>
-      <label>Restore acceptance reason<input required minLength={10} maxLength={1000} value={restoreReason} onChange={e => setRestoreReason(e.target.value)} /></label>
-      <button type="submit" disabled={accept.isPending || restoreReason.trim().length < 10}>Accept restore baseline</button>
+      <Input label="Restore acceptance reason" required minLength={10} maxLength={1000} value={restoreReason} onChange={e => setRestoreReason(e.target.value)} />
+      <Button type="submit" disabled={accept.isPending || restoreReason.trim().length < 10}>Accept restore baseline</Button>
     </form>}
     <div className="flex gap-3 flex-wrap items-end">
-      <label>Export from<input aria-label="Export from" type="date" value={from} onChange={e => setFrom(e.target.value)} /></label>
-      <label>Export through<input aria-label="Export through" type="date" value={to} onChange={e => setTo(e.target.value)} /></label>
-      {from && to && from <= to && <a href={`/api/export/audit-logs/jsonl?date_from=${from}&date_to=${to}&bundle=true`} className="btn btn-secondary" onClick={async e => {
+      <Input label="Export from" aria-label="Export from" type="date" value={from} onChange={e => setFrom(e.target.value)} />
+      <Input label="Export through" aria-label="Export through" type="date" value={to} onChange={e => setTo(e.target.value)} />
+      {from && to && from <= to && <a href={`/api/export/audit-logs/jsonl?date_from=${from}&date_to=${to}&bundle=true`} className="inline-flex items-center rounded-md border border-[var(--brand-card-border)] px-3.5 py-1.5 text-sm font-medium text-[var(--brand-text-secondary)] hover:bg-[var(--brand-surface)]" onClick={async e => {
         e.preventDefault()
         try {
           const response = await controlledDownload(e.currentTarget.href, 'signed audit export')
@@ -100,29 +101,29 @@ function Controls() {
       <p>Last success: {d.last_success || 'Never'} · Last error: {d.last_error || 'None'}</p>
       {d.controlled_acknowledgement
         ? <p>Controlled audit access acknowledged by {d.controlled_acknowledgement.user_id === null ? 'an erased user' : `user ${d.controlled_acknowledgement.user_id}`} at {d.controlled_acknowledgement.acknowledged_at}.</p>
-        : <><p>Controlled audit access requires acknowledgement.</p><button disabled={acknowledge.isPending} onClick={() => {
+        : <><p>Controlled audit access requires acknowledgement.</p><Button disabled={acknowledge.isPending} onClick={() => {
           if (window.confirm(`Acknowledge ${d.name} (${d.endpoint}) as inside your trusted boundary? It may receive controlled audit details outside your audience.`)) acknowledge.mutate(d.id)
-        }}>Acknowledge {d.name}</button></>}
-      <button onClick={() => edit(d)}>Edit {d.name}</button>{' '}
-      <button disabled={remove.isPending} onClick={() => {
+        }}>Acknowledge {d.name}</Button></>}
+      <Button variant="secondary" onClick={() => edit(d)}>Edit {d.name}</Button>{' '}
+      <Button variant="danger" disabled={remove.isPending} onClick={() => {
         if (window.confirm('Delete this destination and discard its pending deliveries?')) remove.mutate(d.id)
-      }}>Delete {d.name}</button>
+      }}>Delete {d.name}</Button>
     </div>)}
     <form className="space-y-3" onSubmit={e => { e.preventDefault(); setMessage(''); save.mutate() }}>
       <h3>{editing === 'new' ? 'Add destination' : 'Edit destination'}</h3>
-      <label className="block">Name<input required maxLength={100} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></label>
-      <label className="block">Transport<select value={form.kind} onChange={e => changeTarget({ kind: e.target.value as DestinationInput['kind'], endpoint: '', secret: undefined })}>
+      <Input label="Name" required maxLength={100} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
+      <Select label="Transport" value={form.kind} onChange={e => changeTarget({ kind: e.target.value as DestinationInput['kind'], endpoint: '', secret: undefined })}>
         <option value="webhook">HTTPS webhook</option><option value="syslog">Syslog TCP (RFC 5424)</option>
-      </select></label>
-      <label className="block">Endpoint<input required placeholder={form.kind === 'webhook' ? 'https://siem.example/events' : 'syslog://siem.example:6514'} value={form.endpoint} onChange={e => changeTarget({ endpoint: e.target.value })} /></label>
-      {form.kind === 'webhook' ? <label className="block">HMAC secret (32+ characters; leave blank to keep existing)<input type="password" autoComplete="new-password" minLength={32} value={form.secret || ''} onChange={e => changeTarget({ secret: e.target.value || undefined })} /></label>
+      </Select>
+      <Input label="Endpoint" required placeholder={form.kind === 'webhook' ? 'https://siem.example/events' : 'syslog://siem.example:6514'} value={form.endpoint} onChange={e => changeTarget({ endpoint: e.target.value })} />
+      {form.kind === 'webhook' ? <Input label="HMAC secret (32+ characters; leave blank to keep existing)" type="password" autoComplete="new-password" minLength={32} value={form.secret || ''} onChange={e => changeTarget({ secret: e.target.value || undefined })} />
         : <label className="block"><input type="checkbox" checked={form.tls} onChange={e => changeTarget({ tls: e.target.checked })} /> Use TLS with certificate verification</label>}
-      {(form.kind === 'webhook' || form.tls) && <label className="block">Private CA bundle (optional PEM)<textarea value={form.ca_bundle || ''} onChange={e => changeTarget({ ca_bundle: e.target.value || null })} /></label>}
+      {(form.kind === 'webhook' || form.tls) && <Textarea label="Private CA bundle (optional PEM)" rows={2} value={form.ca_bundle || ''} onChange={e => changeTarget({ ca_bundle: e.target.value || null })} />}
       <p className="text-sm">A custom CA bundle replaces the default trust store for both HTTPS and syslog TLS.</p>
       <label className="block"><input type="checkbox" checked={form.enabled} onChange={e => setForm({ ...form, enabled: e.target.checked })} /> Enable delivery of new audit events</label>
       <label className="block"><input type="checkbox" checked={acknowledgeSave} onChange={e => setAcknowledgeSave(e.target.checked)} /> I acknowledge this destination and its current settings as inside my trusted boundary. It may receive controlled audit details outside my audience.</label>
-      <button type="submit" className="btn btn-primary" disabled={save.isPending}>Save destination</button>{' '}
-      {editing !== 'new' && <button type="button" onClick={() => { setEditing('new'); setForm(empty); setAcknowledgeSave(false) }}>Cancel edit</button>}
+      <Button type="submit" disabled={save.isPending}>Save destination</Button>{' '}
+      {editing !== 'new' && <Button variant="secondary" type="button" onClick={() => { setEditing('new'); setForm(empty); setAcknowledgeSave(false) }}>Cancel edit</Button>}
     </form>
     {message && <p role="status">{message}</p>}
     {[list.error, verify.error, save.error, acknowledge.error, remove.error, accept.error, initialize.error].filter(Boolean).map((e, i) => <p role="alert" key={i}>{(e as Error).message}</p>)}

@@ -51,7 +51,7 @@ export default function HelpTooltip({ text, docsPath, position = 'top', size = 1
         onClick={() => setIsOpen(!isOpen)}
         onMouseEnter={() => setIsOpen(true)}
         onMouseLeave={() => setIsOpen(false)}
-        className="inline-flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors focus:outline-hidden"
+        className="inline-flex items-center justify-center text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-primary)]"
         aria-label="Help"
       >
         <HelpCircle size={size} />
@@ -70,7 +70,7 @@ export default function HelpTooltip({ text, docsPath, position = 'top', size = 1
                 href={`https://docs.runsodin.com${docsPath}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center gap-1 mt-2 text-xs text-accent hover:underline"
+                className="flex items-center gap-1 mt-2 text-xs text-[var(--brand-primary)] hover:underline"
               >
                 Learn more <ExternalLink size={10} />
               </a>

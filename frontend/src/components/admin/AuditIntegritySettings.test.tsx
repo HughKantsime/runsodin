@@ -100,7 +100,7 @@ test('restore baseline acceptance sends the reason and refreshes verification', 
   } : []), { status: 200 })))
   mount(); await screen.findByText(/No destinations/)
   fireEvent.click(screen.getByText('Verify audit chain'))
-  await screen.findByText('Accept restore baseline')
+  expect(await screen.findByRole('button', { name: 'Accept restore baseline' })).toHaveClass('bg-[var(--brand-primary)]')
   fireEvent.change(screen.getByLabelText('Restore acceptance reason'), { target: { value: 'Restored reviewed backup' } })
   fireEvent.click(screen.getByText('Accept restore baseline'))
   await screen.findByText(/Restore baseline accepted and recorded/)
@@ -114,7 +114,8 @@ test('missing-key initialization sends a reason and refreshes verification', asy
     ? { ok: false, status: 'audit_key_missing', breaks: [] } : []), { status: 200 })))
   mount(); await screen.findByText(/No destinations/)
   fireEvent.click(screen.getByText('Verify audit chain'))
-  const button = await screen.findByText('Initialize audit keyring')
+  const button = await screen.findByRole('button', { name: 'Initialize audit keyring' })
+  expect(button).toHaveClass('bg-[var(--brand-primary)]')
   expect((button as HTMLButtonElement).disabled).toBe(true)
   fireEvent.change(screen.getByLabelText('Keyring initialization reason'), { target: { value: 'Original keys cannot be recovered' } })
   fireEvent.click(button)
@@ -208,4 +209,26 @@ test('erased acknowledgement author remains visibly acknowledged', async () => {
     controlled_acknowledgement: { user_id: null, acknowledged_at: '2026-11-06T12:00:00Z' } }]), { status: 200 }))
   mount(); await screen.findByText(/acknowledged by an erased user at 2026-11-06T12:00:00Z/)
   expect(screen.queryByText('Acknowledge SOC')).toBeNull()
+})
+
+test('audit destination actions and fields use their shared control styles', async () => {
+  document.documentElement.dataset.themeFamily = 'foundry'
+  try {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify([{
+      id: 'soc', name: 'SOC', kind: 'webhook', endpoint: 'https://soc.example/events', enabled: false, tls: true, pending: 0,
+    }])))
+    mount()
+    const edit = await screen.findByRole('button', { name: 'Edit SOC' })
+    expect(edit).toHaveAttribute('data-foundry-variant', 'secondary')
+    expect(screen.getByRole('button', { name: 'Acknowledge SOC' })).toHaveAttribute('data-foundry-variant', 'primary')
+    expect(screen.getByRole('button', { name: 'Delete SOC' })).toHaveAttribute('data-foundry-variant', 'danger')
+    fireEvent.click(edit)
+    expect(screen.getByRole('button', { name: 'Cancel edit' })).toHaveAttribute('data-foundry-variant', 'secondary')
+    for (const label of ['Export from', 'Export through', 'Name', 'Transport', 'Endpoint', /HMAC secret/, /Private CA bundle/]) {
+      expect(screen.getByLabelText(label)).toHaveAttribute('data-foundry-ui', 'control')
+    }
+  } finally {
+    cleanup()
+    delete document.documentElement.dataset.themeFamily
+  }
 })

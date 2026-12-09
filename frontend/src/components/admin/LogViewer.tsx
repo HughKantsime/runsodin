@@ -1,3 +1,4 @@
+import Button from '../ui/Button'
 import { useState, useEffect, useRef } from 'react'
 import { adminLogs } from '../../api'
 
@@ -203,11 +204,11 @@ export default function LogViewer() {
 
       {error && <p role="alert">{error}</p>}
       <div className="flex items-center gap-2 text-sm">
-        <button disabled={loading || streaming || search !== appliedSearch || history.length === 0}
-          onClick={() => loadLogs(history[history.length - 1], history.slice(0, -1))}>Newer logs</button>
+        <Button variant="secondary" disabled={loading || streaming || search !== appliedSearch || history.length === 0}
+          onClick={() => loadLogs(history[history.length - 1], history.slice(0, -1))}>Newer logs</Button>
         <span>Page {history.length + 1}</span>
-        <button disabled={loading || streaming || search !== appliedSearch || !nextCursor}
-          onClick={() => nextCursor && loadLogs(nextCursor, [...history, pageCursor])}>Older logs</button>
+        <Button variant="secondary" disabled={loading || streaming || search !== appliedSearch || !nextCursor}
+          onClick={() => nextCursor && loadLogs(nextCursor, [...history, pageCursor])}>Older logs</Button>
         {loading && <span role="status">Loading logs…</span>}
       </div>
       {/* Log output */}
