@@ -281,6 +281,8 @@ LOCAL_FILES = {
     "modules/reporting/routes/analytics.py": "no connection: httpx is imported and not used",
     "modules/printers/connection_reasons.py":
         "no connection: only reads the classes of socket, ssl and httpx exceptions to name a failure",
+    "modules/notifications/external_handoffs.py":
+        "no connection: socket.gethostname() only, to name the process that holds a hand-off lease",
     "core/account_lifetime_schema.py":
         "no connection of its own: checks that a connection SQLAlchemy already opened is a psycopg.Connection; "
         "the engine is built, and its server checked under ITAR mode, in core.database_config",

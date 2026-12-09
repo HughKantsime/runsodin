@@ -236,12 +236,16 @@ def test_list_push_and_automation_hook_accept_spoolless_warning(stock, checker, 
 
     staged, = checker.deliveries
     assert staged.email_users == (3,)
-    device = SimpleNamespace(token='fixture', platform='apns', preferences_json=None)
+    device = SimpleNamespace(token='fixture', platform='apns', preferences_json=None, user_id=staged.in_app_users[0])
     lookup, provider = Mock(return_value=[device]), Mock()
     monkeypatch.setattr(fanout, '_get_devices_for_users', lookup)
     monkeypatch.setattr(fanout, 'get_provider', lambda **_: provider)
     fanout.deliver_alert(stock, staged)
-    lookup.assert_called_once_with(stock, [2, 3])
+    lookup.assert_called_once()
+    reader, recipients = lookup.call_args.args
+    assert recipients == [2, 3]
+    assert reader.get_bind().engine is stock.get_bind().engine
+    assert reader is not stock and not reader.in_transaction()
     sent = provider.send_push_result.call_args.kwargs
     assert sent['category'] == 'SPOOL_LOW' and 'spool_id' not in sent['data']
     assert (sent['title'], sent['body']) == (row.title, row.message)

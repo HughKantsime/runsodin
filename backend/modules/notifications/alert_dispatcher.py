@@ -20,7 +20,8 @@ Usage:
 
 import json
 import logging
-from dataclasses import dataclass
+from contextlib import nullcontext
+from dataclasses import dataclass, replace
 from functools import partial
 
 try:
@@ -32,8 +33,12 @@ import threading
 from datetime import datetime, timedelta, timezone
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
-from typing import Optional, List
+from typing import Optional, List, TYPE_CHECKING
 
+if TYPE_CHECKING:
+    from modules.notifications.external_handoffs import Pending
+
+from core.dispatch_connection import dispatch_transaction
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -48,7 +53,7 @@ from core.alert_preferences import preferences_for
 from modules.notifications.deferred_deliveries import org_webhook_key
 from modules.notifications.webhook_payloads import webhook_accepted
 from modules.notifications import alert_policy
-from modules.notifications.send_claims import SendClaim, WebhookClaim, claim_recipients, claim_webhooks, handoff_webhook
+from modules.notifications.send_claims import SendClaim, WebhookClaim, claim_recipients, claim_webhooks, handoff_webhook, release_unhanded
 
 logger = logging.getLogger("alert_dispatcher")
 
@@ -210,27 +215,29 @@ def _deliver_browser_push(db, user_id, title, message, severity):
     # Sign with the effective pair whose public half /push/vapid-key serves:
     # the VAPID_PRIVATE_KEY environment override when set, else the stored pair.
     from modules.notifications.vapid import read_vapid_keys
-    effective = read_vapid_keys(db)
-    vapid_private_key = effective["private_key"] if effective else None
-    vapid_email = os.environ.get("VAPID_EMAIL", "mailto:admin@example.com")
+    engine = db.get_bind().engine
+    with dispatch_transaction(engine) as connection, Session(bind=connection) as reader:
+        effective = read_vapid_keys(reader)
+        vapid_private_key = effective["private_key"] if effective else None
+        vapid_email = os.environ.get("VAPID_EMAIL", "mailto:admin@example.com")
 
-    # Avoid serializing a cold burst of job notifications behind pywebpush's
-    # import lock when push is intentionally unconfigured (the common local
-    # and self-hosted EDU case). Configuration is authoritative here.
-    if not vapid_private_key:
-        logger.debug("No VAPID key pair stored or configured — skipping browser push")
-        return False
+        # Avoid serializing a cold burst of job notifications behind pywebpush's
+        # import lock when push is intentionally unconfigured (the common local
+        # and self-hosted EDU case). Configuration is authoritative here.
+        if not vapid_private_key:
+            logger.debug("No VAPID key pair stored or configured — skipping browser push")
+            return False
 
-    try:
-        from pywebpush import webpush
-    except ImportError:
-        logger.warning("pywebpush not installed — skipping browser push")
-        return False
+        try:
+            from pywebpush import webpush
+        except ImportError:
+            logger.warning("pywebpush not installed — skipping browser push")
+            return False
 
-    subscriptions = db.query(PushSubscription).filter(
-        PushSubscription.user_id == user_id
-    ).all()
-    
+        subscriptions = reader.query(PushSubscription).filter(
+            PushSubscription.user_id == user_id
+        ).all()
+
     payload = json.dumps({
         "title": title,
         "body": message or "",
@@ -250,24 +257,30 @@ def _deliver_browser_push(db, user_id, title, message, severity):
                 },
                 data=payload,
                 vapid_private_key=vapid_private_key,
-                vapid_claims={"sub": vapid_email}
+                vapid_claims={"sub": vapid_email},
+                timeout=10,
             )
             accepted = True
         except Exception as e:
             logger.error(f"Push failed for subscription {sub.id}: {e}")
             if push_subscription_expired(e):
                 expired.append(sub)
-    for sub in expired:
+    if expired:
         try:
-            connection = db.connection()
-            if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
-                # sqlite3 can release the first savepoint as a commit unless BEGIN precedes it.
-                connection.exec_driver_sql("BEGIN")
-            with db.begin_nested():
-                db.delete(sub)
-                db.flush()
-        except Exception as exc:
-            logger.warning("Expired push subscription cleanup failed for user %s (%s)", user_id, type(exc).__name__)
+            with dispatch_transaction(engine) as connection, Session(bind=connection) as cleanup:
+                for sub in expired:
+                    try:
+                        if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+                            # sqlite3 can release the first savepoint as a commit unless BEGIN precedes it.
+                            connection.exec_driver_sql("BEGIN")
+                        with cleanup.begin_nested():
+                            cleanup.delete(sub)
+                            cleanup.flush()
+                    except Exception as exc:
+                        logger.warning("Expired push subscription cleanup failed for user %s (%s)", user_id, type(exc).__name__)
+        except Exception:
+            # A refused cleanup commit cannot undo an already accepted delivery.
+            logger.warning("Postcommit push delivery or cleanup failed")
     return accepted
 
 
@@ -299,23 +312,24 @@ def _deliver_email(db, user_id, title, message, severity, on_failure=None):
     from core.license_manager import get_license
     if not get_license().has_feature("email_notifications"):
         return False
-    smtp_config = _get_smtp_config(db)
-    if not smtp_config:
-        return False
+    from core.branding_name import email_brand_name
+    with dispatch_transaction(db.get_bind().engine) as connection, Session(bind=connection) as reader:
+        smtp_config = _get_smtp_config(reader)
+        if not smtp_config:
+            return False
     
-    user = db.execute(
-        text("SELECT email FROM users WHERE id = :id"),
-        {"id": user_id}
-    ).fetchone()
+        user = reader.execute(
+            text("SELECT email FROM users WHERE id = :id"),
+            {"id": user_id}
+        ).fetchone()
     
-    if not user or not user.email:
-        return False
-    
+        if not user or not user.email:
+            return False
+        brand_name = email_brand_name(reader)
+
     emoji_map = {"critical": "\U0001f534", "warning": "\U0001f7e1", "info": "\U0001f7e2"}
     emoji = emoji_map.get(severity, "")
 
-    from core.branding_name import email_brand_name
-    brand_name = email_brand_name(db)
     subject = f"[{brand_name}] {emoji} {title}"
     body = f"""{title}
 
@@ -342,10 +356,10 @@ Manage preferences in Settings > Notifications.
             from core.itar_connect import smtp_connection
 
             if smtp_config.get("use_tls", True):
-                server = smtp_connection(smtp_config["host"], smtp_config.get("port", 587))
+                server = smtp_connection(smtp_config["host"], smtp_config.get("port", 587), timeout=10)
                 server.starttls()
             else:
-                server = smtp_connection(smtp_config["host"], smtp_config.get("port", 25))
+                server = smtp_connection(smtp_config["host"], smtp_config.get("port", 25), timeout=10)
             
             if smtp_config.get("username") and smtp_config.get("password"):
                 server.login(smtp_config["username"], smtp_config["password"])
@@ -420,7 +434,7 @@ def stage_alert(
     metadata: dict = None,
     target_user_ids: List[int] = None,
     admin_database_alert: bool = False,
-    *, operator_group=RESOURCE_SCOPE,
+    *, operator_group=RESOURCE_SCOPE, handoff_source="direct",
 ):
     """Stage tenant-scoped in-app alerts and immutable delivery intent without committing.
 
@@ -560,11 +574,15 @@ def stage_alert(
     from modules.notifications.automation_hooks import stage_occurrence
     queued = not shared_duplicate and stage_occurrence(
         db, alert_type, severity, _printer_org_id, printer_id, job_id)
-    return StagedAlert(alerts_created, queued or attempted_claim or attempted_webhook_claim or seeded_preferences or alerts_created > 0 or deferred_recorded > 0 or
+    plan = StagedAlert(alerts_created, queued or attempted_claim or attempted_webhook_claim or seeded_preferences or alerts_created > 0 or deferred_recorded > 0 or
                        (job_id is not None and alert_type in (AlertType.QUEUE_SKIPPED, AlertType.QUEUE_FAILED_START)), alert_type, severity, title, message,
                        printer_id, job_id, spool_id, _printer_org_id,
                        _suppress_external or (shared_duplicate and not (push_users or email_users)), tuple(push_users), tuple(email_users), tuple(in_app_users), admin_database_alert, tuple(claims.values()), suppress_webhook, webhook_claims, operator_group is not RESOURCE_SCOPE,
                        detection_id=(metadata or {}).get("detection_id"))
+
+    from modules.notifications.external_handoffs import stage
+    handoffs = stage(db, plan, handoff_source)
+    return replace(plan, handoffs=handoffs, commit_required=plan.commit_required or bool(handoffs.rows))
 
 
 @dataclass(frozen=True, repr=False)
@@ -589,6 +607,7 @@ class StagedAlert:
     webhook_claims: Optional[dict[str, WebhookClaim]] = None
     operator_scoped: bool = False
     detection_id: Optional[int] = None
+    handoffs: Optional["Pending"] = None
 
 
 def deliver_staged_alert(db: Session, plan: Optional[StagedAlert]):
@@ -602,8 +621,10 @@ def deliver_staged_alert(db: Session, plan: Optional[StagedAlert]):
 
 
 def _deliver_staged_alert(db: Session, plan: StagedAlert):
-    from core.dispatch_connection import dispatch_transaction
     from core.controlled_cache import delivery_cache
+    handoffs = plan.handoffs
+    attempted = ()
+    engine = db.get_bind().engine
     pending_claims = {(claim.user_id, claim.channel): claim for claim in plan.claims}
     pending_hooks = plan.webhook_claims.copy() if plan.webhook_claims is not None else None
     try:
@@ -612,8 +633,13 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
             from core.controlled_events import external_copy
             external_title, external_message = external_copy(plan.title, plan.message, printer_id=plan.printer_id, job_id=plan.job_id, db=scope_connection)
         if org_id != plan.org_id:
+            if handoffs:
+                handoffs.finish(engine, list(handoffs.rows))
             logger.info("Push skip reason=org_mismatch alert_type=%s", plan.alert_type.value)
             return
+        if handoffs:
+            handoffs.finish(engine, [key for key in handoffs.rows
+                                     if key[0] in ("email", "push", "native") and key[1] not in eligible])
         recipients = sorted(set(plan.in_app_users) & eligible)
         if recipients:
             from core.event_bus import get_event_bus
@@ -632,62 +658,76 @@ def _deliver_staged_alert(db: Session, plan: StagedAlert):
             return
         # All committed alerts use the same mobile hook, including outbox alerts.
         from modules.notifications.alert_outbox import deliver_mobile
-        with dispatch_transaction(db.get_bind()) as mobile_connection, Session(bind=mobile_connection) as mobile_db:
+        with Session(engine) as mobile_db:
+            if handoffs:
+                attempted = handoffs.channel_keys("native")
             deliver_mobile(mobile_db, plan)
+        if handoffs:
+            handoffs.finish_channel(engine, "native")
         for uid in plan.push_users:
-            if uid in eligible:
+            if uid in eligible and (not handoffs or handoffs.can_send(engine, "push", uid)):
                 # Push may remove expired subscriptions. Keep that cleanup in
                 # its own transaction, separate from the committed job session.
                 delivered = False
                 try:
-                    with dispatch_transaction(db.get_bind()) as push_connection, Session(bind=push_connection) as push_db:
-                        delivered = _deliver_browser_push(push_db, uid, plan.title, plan.message, plan.severity.value)
-                        if push_db.deleted:
-                            # Joins the dispatch transaction; a failure rolls the cleanup back.
-                            push_db.commit()
+                    delivered = _deliver_browser_push(db, uid, plan.title, plan.message, plan.severity.value)
                 except Exception:
                     logger.warning("Postcommit push delivery or cleanup failed")
+                if handoffs:
+                    handoffs.finish(engine, [("push", uid)])
                 claim = pending_claims.pop((uid, 'push'), None)
-                if claim and not delivered:
-                    claim.release(db.get_bind().engine)
+                if claim and not delivered and (not handoffs or ('push', uid) not in handoffs.rows):
+                    claim.release(engine)
         for uid in plan.email_users:
-            if uid in eligible:
+            if uid in eligible and (not handoffs or handoffs.can_send(engine, "email", uid)):
                 args = (db, uid, plan.title, plan.message, plan.severity.value)
                 claim = pending_claims.pop((uid, 'email'), None)
+                attempted = [('email', uid)]
                 if claim is None:
                     _deliver_email(*args)
-                    continue
-                release = partial(claim.release, db.get_bind().engine)
-                try:
-                    if _deliver_email(*args, release) is False:
-                        release()
-                except Exception:
-                    release()
-                    logger.warning("Postcommit email handoff failed for user %s", uid)
+                else:
+                    try:
+                        delivered = _deliver_email(*args, partial(claim.release, engine)) is not False
+                    except Exception:
+                        delivered = False
+                        logger.warning("Postcommit email handoff failed for user %s", uid)
+                if handoffs:
+                    handoffs.finish(engine, attempted)
+                if claim and not delivered and (not handoffs or ('email', uid) not in handoffs.rows):
+                    claim.release(engine)
+        attempted = ()
         if not plan.suppress_webhook:
-            engine = db.get_bind().engine
             if org_id is None:
                 from modules.notifications.channels import send_webhook
-                send_webhook(plan.alert_type.value, plan.title, plan.message, plan.severity.value,
-                             printer_id=plan.printer_id, job_id=plan.job_id,
-                             pending_claims=pending_hooks, claim_engine=engine,
-                             **({"detection_id": plan.detection_id} if plan.detection_id is not None else {}))
+                if handoffs:
+                    attempted = handoffs.channel_keys("system_webhook")
+                with (handoffs.webhook_options(engine) if handoffs else nullcontext({})) as options:
+                    send_webhook(plan.alert_type.value, plan.title, plan.message, plan.severity.value,
+                                 printer_id=plan.printer_id, job_id=plan.job_id,
+                                 pending_claims=pending_hooks, claim_engine=engine,
+                                 **options,
+                                 **({"detection_id": plan.detection_id} if plan.detection_id is not None else {}))
             else:
                 from core.registry import registry
                 provider = registry.get_provider("OrgSettingsProvider")
                 with dispatch_transaction(db.get_bind()) as settings_connection:
                     settings = provider.get_org_settings(settings_connection, org_id) if provider else {}
-                if settings.get("webhook_url"):
+                if settings.get("webhook_url") and (not handoffs or handoffs.can_send(
+                        engine, "org_webhook", org_webhook_key(settings["webhook_url"]))):
+                    if handoffs:
+                        attempted = handoffs.channel_keys("org_webhook")
                     handoff_webhook(pending_hooks, org_webhook_key(settings["webhook_url"]), engine,
                         _send_org_webhook, settings["webhook_url"], settings.get("webhook_type", "generic"),
                         plan.alert_type.value, external_title, external_message, plan.severity.value)
     except Exception:
         logger.warning("External alert delivery failed after confirmed commit")
+        if handoffs:
+            handoffs.finish(engine, attempted)
+    else:
+        if handoffs:
+            handoffs.finish(engine, list(handoffs.rows))
     finally:
-        for claim in pending_claims.values():
-            claim.release(db.get_bind().engine)
-        for claim in (pending_hooks or {}).values():
-            claim.release(db.get_bind().engine)
+        release_unhanded(engine, pending_claims, pending_hooks, handoffs.rows if handoffs else ())
 
 
 def dispatch_alert(db: Session, alert_type: AlertType, severity: AlertSeverity,

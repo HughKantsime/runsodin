@@ -5,3 +5,8 @@ def register_mobile_delivery(outbox=None):
     if outbox is None:
         from modules.notifications import alert_outbox as outbox
     register_subscribers(outbox)
+
+
+def mobile_alert_copies(db, plan):
+    from modules.push.fanout import alert_copies
+    return alert_copies(db, plan)

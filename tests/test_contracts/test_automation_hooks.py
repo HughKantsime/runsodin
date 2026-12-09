@@ -393,7 +393,8 @@ def test_blocked_hook_does_not_delay_outbox_replay(monkeypatch):
         started.set()
         release.wait(3)
 
-    def replay(engine, *, older_than_seconds):
+    def replay(engine, *, older_than_seconds, startup):
+        assert startup == (older_than_seconds == 0)
         if started.is_set() and not release.is_set() and older_than_seconds > 0:
             replayed_while_blocked.set()
         return 0

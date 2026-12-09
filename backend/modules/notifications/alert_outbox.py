@@ -6,7 +6,8 @@ recorded atomically with the job change at the cost of one INSERT. After the com
 the alert fan-out (alert rows, preference seeding, deferred-delivery records): the
 alert and the claim commit together, so a row yields exactly one alert however often
 it is dispatched. External delivery (push, email, webhook) follows that commit, best
-effort and never retried, as before.
+effort. A staged external handoff left by a stop is replayed at least once. A stop
+after acceptance and before cleanup can send the same copy twice.
 
 A row left by a crash or a failed dispatch is replayed by ``sweep`` at startup and
 periodically. A failed dispatch increments ``attempts``; after MAX_ATTEMPTS the row is
@@ -19,8 +20,9 @@ import json
 import logging
 from datetime import datetime, timedelta, timezone
 from itertools import islice
+from weakref import WeakKeyDictionary
 
-from sqlalchemy import text
+from sqlalchemy import String, bindparam, text
 from sqlalchemy.orm import Session
 
 from core.base import AlertSeverity, AlertType
@@ -32,6 +34,11 @@ TABLE = _migration.TABLE
 KINDS = _migration.KINDS
 MAX_ATTEMPTS = 5
 REPLAY_AFTER_SECONDS = 5
+MAX_SWEEP_CANDIDATES = 100
+# A full page of individually quiet phones must not hide later work every pass.
+# This scan position is disposable. Only the database lease owns a send.
+_device_scan = WeakKeyDictionary()
+_FIRST_QUEUE_TIME = datetime.min.replace(tzinfo=timezone.utc)
 # Rows that exhausted their attempts are kept this long for inspection, then pruned.
 DEAD_LETTER_RETENTION_DAYS = 30
 
@@ -111,7 +118,7 @@ def dispatch(engine, outbox_id: int) -> bool:
                     if alert is not None:
                         alert_type, title, message, recipients = alert
                         plan = stage_alert(db, alert_type, AlertSeverity.INFO, title, message,
-                                           job_id=job["id"], target_user_ids=recipients)
+                                           job_id=job["id"], target_user_ids=recipients, handoff_source="outbox")
                 db.flush()
             if plan is not None:
                 # Legacy delivery owns several independent dispatch transactions
@@ -130,7 +137,7 @@ def dispatch(engine, outbox_id: int) -> bool:
         return False
 
 
-def sweep(engine, *, older_than_seconds: float = REPLAY_AFTER_SECONDS, limit: int = 100) -> int:
+def sweep(engine, *, older_than_seconds: float = REPLAY_AFTER_SECONDS, limit: int = 100, startup: bool = False) -> int:
     """Replay outbox rows a crash or a failed dispatch left behind. Returns rows staged."""
     from sqlalchemy import inspect
     if not inspect(engine).has_table(TABLE):
@@ -144,29 +151,90 @@ def sweep(engine, *, older_than_seconds: float = REPLAY_AFTER_SECONDS, limit: in
     if prune:
         with engine.begin() as connection:
             connection.execute(text("DELETE FROM alert_outbox WHERE attempts >= :max AND created_at < :expired"), expired)
-    with engine.connect() as connection:
-        # Select both sources in age order so a backlog of job alerts cannot
-        # starve a first-layer alert while its physical print is still running.
-        rows = connection.execute(text(
-            "SELECT id, NULL AS key, NULL AS claim, created_at AS queued FROM alert_outbox "
-            "WHERE attempts < :max AND created_at <= :cutoff "
-            "UNION ALL SELECT NULL, key, CAST(value AS TEXT), updated_at FROM system_config "
-            "WHERE key LIKE 'printer.first!_layer!_fired.%' ESCAPE '!' AND CAST(value AS TEXT) LIKE '{%' "
-            "AND updated_at <= :cutoff ORDER BY queued, id, key LIMIT :limit"
-        ), {"max": MAX_ATTEMPTS, "cutoff": cutoff, "limit": limit}).all()
-
+    from modules.notifications import external_handoffs, quiet_hours
     from modules.notifications.first_layer import dispatch_pending
+    if startup:
+        with engine.begin() as conn:
+            external_handoffs.release_stopped_leases(conn, now)
+    if limit <= 0:
+        return 0
+    # Select a bounded page of sends and a bounded page of digest transfers.
+    # Replay checks each row's policy again before acting on it.
+    native_after, native_id = _device_scan.get(engine, (_FIRST_QUEUE_TIME, ""))
+    params = {
+        "native_after": native_after, "native_id": native_id, "cutoff": cutoff, "now": now,
+        "stale": now - timedelta(days=1), "max": MAX_ATTEMPTS,
+        "max_replays": external_handoffs.MAX_ATTEMPTS, "limit": MAX_SWEEP_CANDIDATES,
+        "defer_limit": min(limit, MAX_SWEEP_CANDIDATES),
+    }
+    open_scopes, critical_scopes = [], []
+    with engine.connect() as conn:
+        scopes = conn.execute(text("SELECT DISTINCT org_id FROM alert_external_handoffs "
+                                   "WHERE created_at<=:cutoff AND lease_until<=:now"), params).scalars().all()
+        for org_id in scopes:
+            scope = "system" if org_id is None else str(org_id)
+            try:
+                if not quiet_hours.should_suppress_notification(org_id=org_id, db=conn, raise_on_error=True):
+                    open_scopes.append(scope)
+                elif quiet_hours.critical_bypasses_quiet_hours("critical", org_id, conn):
+                    critical_scopes.append(scope)
+            except Exception as exc:
+                conn.rollback()
+                logger.warning("Quiet hours unavailable for scope %s (%s)", scope, type(exc).__name__)
+        query = text("""
+            WITH candidates AS (
+                SELECT created_at AS queued, 0 AS source, id AS job_row, '' AS row_key, NULL AS claim, 0 AS defer_priority
+                FROM alert_outbox WHERE attempts < :max AND created_at <= :cutoff
+                UNION ALL SELECT updated_at, 1, 0, key, CAST(value AS TEXT), 0 FROM system_config
+                WHERE key LIKE 'printer.first!_layer!_fired.%' ESCAPE '!' AND CAST(value AS TEXT) LIKE '{%'
+                AND updated_at <= :cutoff
+                UNION ALL SELECT created_at, 2, 0, id, NULL, CASE
+                    WHEN created_at < :stale OR attempts >= :max_replays OR admin_database_alert
+                    OR COALESCE(CAST(org_id AS TEXT), 'system') IN :open_scopes
+                    OR (severity='critical' AND COALESCE(CAST(org_id AS TEXT), 'system') IN :critical_scopes)
+                    THEN 0 WHEN channel IN ('email','push') THEN 1 ELSE 2 END
+                FROM alert_external_handoffs WHERE created_at <= :cutoff AND lease_until <= :now
+                AND (channel <> 'native' OR created_at < :stale OR (created_at, id) > (:native_after, :native_id))
+            ), ready AS (
+                SELECT * FROM candidates WHERE defer_priority=0 ORDER BY queued, source, job_row, row_key LIMIT :limit
+            ), quiet AS (
+                SELECT * FROM candidates WHERE defer_priority=1 ORDER BY queued, row_key LIMIT :defer_limit
+            )
+            SELECT * FROM ready UNION ALL SELECT * FROM quiet ORDER BY queued, source, job_row, row_key
+        """).bindparams(bindparam("open_scopes", type_=String, expanding=True),
+                        bindparam("critical_scopes", type_=String, expanding=True))
+        rows = conn.execute(query, {**params, "open_scopes": open_scopes, "critical_scopes": critical_scopes}).all()
     staged = 0
+    last_quiet_device = None
     for row in rows:
-        if limit == 0:
-            break
-        if row.id is not None:
-            staged += dispatch(engine, row.id)
+        if row.source == 2:
+            try:
+                result = external_handoffs.replay(engine, row.row_key, datetime.now(timezone.utc))
+            except Exception as exc:
+                logger.warning("External handoff %s could not be replayed (%s)", row.row_key, type(exc).__name__)
+                continue
+            if result is None:
+                last_quiet_device = (row.queued, row.row_key)
+                continue
+            staged += result
+            # Digest transfers have their own bounded page. A scope that reopened
+            # after selection still spends a send slot.
+            if result or not row.defer_priority:
+                limit -= 1
+        elif row.source == 0:
+            staged += dispatch(engine, row.job_row)
             limit -= 1
         else:
             for attempt in islice(json.loads(row.claim)["pending"], limit):
-                staged += dispatch_pending(engine, row.key, int(attempt))
+                staged += dispatch_pending(engine, row.row_key, int(attempt))
                 limit -= 1
+        if limit == 0:
+            break
+    if (last_quiet_device is not None and limit > 0
+            and sum(row.defer_priority == 0 for row in rows) == MAX_SWEEP_CANDIDATES):
+        _device_scan[engine] = last_quiet_device
+    else:
+        _device_scan.pop(engine, None)
     return staged
 
 
@@ -176,15 +244,15 @@ SWEEP_INTERVAL_SECONDS = 30
 async def run_sweeper(interval: float = SWEEP_INTERVAL_SECONDS) -> None:
     """Lifespan task: replay left-behind rows at startup, then every ``interval`` seconds.
 
-    At startup every row is replayed whatever its age (its process may have died a
-    moment ago); later sweeps skip rows younger than REPLAY_AFTER_SECONDS, which their
-    own request is still dispatching. The claim keeps either case exactly-once."""
+    Startup waives the queue age threshold. A confirmed stopped owner releases its handoff leases.
+    Later sweeps skip rows younger than REPLAY_AFTER_SECONDS. Job staging consumes its
+    claim exactly once. An interrupted external handoff may repeat."""
     import asyncio
     from core.db import current_engine
     older_than = 0.0
     while True:
         try:
-            replayed = await asyncio.to_thread(sweep, current_engine(), older_than_seconds=older_than)
+            replayed = await asyncio.to_thread(sweep, current_engine(), older_than_seconds=older_than, startup=older_than == 0)
             if replayed:
                 logger.info("Alert outbox replayed %d row(s)", replayed)
         except Exception:
@@ -248,4 +316,4 @@ def _stage_terminal(db, row, outbox_id, *, summary=None):
         if outcome != 'cancelled':
             payload['message'] = summary['text']
     payload['metadata'] = {**(payload.get('metadata') or {}), 'job_name': name}
-    return stage_alert(db, **payload)
+    return stage_alert(db, **payload, handoff_source="outbox")

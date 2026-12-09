@@ -90,6 +90,9 @@ class Alert(Base):
         return f"<Alert {self.id}: {self.alert_type.value} for user {self.user_id}>"
 
 
+external_handoffs = import_module("core.schema.migrations.087_alert_external_handoffs").table(Base.metadata)
+
+
 class AlertSendClaim(Base):
     __table__ = import_module('core.schema.migrations.069_alert_send_claims').claim_table(Base.metadata)
 

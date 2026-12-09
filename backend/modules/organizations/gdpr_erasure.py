@@ -124,7 +124,6 @@ def erase_user_data_sync(user_id, current_user, db):
     delete_deferred_deliveries(db, user_id=user_id)
     db.execute(text("DELETE FROM printer_reservations WHERE reserved_for_user_id=:id"), {"id": user_id})
     db.execute(text("UPDATE printer_reservations SET created_by=NULL WHERE created_by=:id"), {"id": user_id})
-    deferred_present = inspect(db.connection()).has_table(_DEFERRED_DELIVERIES_TABLE)
 
     from modules.organizations.education_training_policy import erase_training_data
     erase_training_data(db, user_id, current_user["id"])
@@ -197,19 +196,21 @@ def erase_user_data_sync(user_id, current_user, db):
         if alert_ids:
             log.info("GDPR erase: scrubbed alerts %d/%d", min(start + CHUNK, len(alert_ids)), len(alert_ids))
 
-    # The same structural scrub for the deferred copies (title/message), when 032 is applied.
-    deferred_ids = _candidate_ids(_DEFERRED_DELIVERIES_TABLE, "COALESCE(title,'') || ' ' || COALESCE(message,'')") if deferred_present else []
-    for start in range(0, len(deferred_ids), CHUNK):
-        for deferred_id in deferred_ids[start:start + CHUNK]:
-            row = db.execute(text(f"SELECT title, message FROM {_DEFERRED_DELIVERIES_TABLE} WHERE id = :id"),  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant table name; params bound
-                             {"id": deferred_id}).one()
-            title, message = scrub_text(row.title, identifiers), scrub_text(row.message, identifiers)
-            if (title, message) != (row.title, row.message):
-                db.execute(text(f"UPDATE {_DEFERRED_DELIVERIES_TABLE} SET title = :t, message = :m WHERE id = :id"),  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant table name; params bound
-                           {"t": title, "m": message, "id": deferred_id})
-        db.commit()  # commit per chunk: bounded lock, idempotent and resumable
-        if deferred_ids:
-            log.info("GDPR erase: scrubbed deferred deliveries %d/%d", min(start + CHUNK, len(deferred_ids)), len(deferred_ids))
+    # Scrub other recipients’ and webhooks’ copies. A sweep may already have consumed a row.
+    for table in (_DEFERRED_DELIVERIES_TABLE, "alert_external_handoffs"):
+        if not inspect(db.connection()).has_table(table):
+            continue
+        ids = _candidate_ids(table, "COALESCE(title,'') || ' ' || COALESCE(message,'')")
+        for start in range(0, len(ids), CHUNK):
+            for rid in ids[start:start + CHUNK]:
+                row = db.execute(text(f"SELECT title, message FROM {table} WHERE id=:id"), {"id": rid}).first()  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- fixed table list and bound values
+                if row:
+                    title, message = scrub_text(row.title, identifiers), scrub_text(row.message, identifiers)
+                    if (title, message) != (row.title, row.message):
+                        db.execute(text(f"UPDATE {table} SET title=:t, message=:m WHERE id=:id"),  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- fixed table list and bound values
+                                   {"t": title, "m": message, "id": rid})
+            db.commit()
+            log.info("GDPR erase: scrubbed %s %d/%d", table, min(start + CHUNK, len(ids)), len(ids))
 
     # Any other audit row can still name the user in its details (failed
     # logins have no entity id; actions the user performed carry their name).

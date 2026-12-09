@@ -11,6 +11,7 @@ import json
 import logging
 import math
 import threading
+from dataclasses import replace
 from functools import partial
 from typing import Optional
 
@@ -19,7 +20,7 @@ from sqlalchemy.orm import Session
 from core.alert_preferences import preferences_for
 from modules.notifications.deferred_deliveries import org_webhook_key
 from modules.notifications import alert_policy
-from modules.notifications.send_claims import claim_recipients, claim_webhooks, handoff_webhook
+from modules.notifications.send_claims import claim_recipients, claim_webhooks, handoff_webhook, release_unhanded
 from modules.notifications.models import AlertPreference, stored_classification_matches
 
 # Resolved at use time: never a stale engine bound at import.
@@ -68,6 +69,7 @@ def dispatch_alert(
     _push_users = []  # user_ids with browser_push enabled
     _email_users = []  # user_ids with email enabled
 
+    handoffs = None
     pending_claims = {}
     pending_hooks = None
     try:
@@ -194,8 +196,23 @@ def dispatch_alert(
                     job_id=job_id, spool_id=spool_id, title=title, message=message,
                 )
                 if pending_claim is not None:
-                    # The digest may be the only destination. Stage it with the consumed claim.
+                    # A failed deferral must roll back the first-layer claim as before.
                     defer_delivery(conn)
+                else:
+                    try:
+                        with conn.begin_nested():
+                            defer_delivery(conn)
+                    except Exception as e:
+                        log.error(f"Failed to defer quiet-hours deliveries: {type(e).__name__}")
+            else:
+                from modules.notifications.alert_dispatcher import StagedAlert
+                from modules.notifications.external_handoffs import stage
+                plan = StagedAlert(len(in_app_users), False, AlertType(alert_type), AlertSeverity(severity),
+                                   title, message, printer_id, job_id, spool_id, resource_org_id,
+                                   False, tuple(_push_users), tuple(_email_users), tuple(in_app_users),
+                                   claims=tuple(claims.values()), suppress_webhook=not webhook,
+                                   webhook_claims=webhook_claims, detection_id=(metadata or {}).get("detection_id"))
+                handoffs = stage(conn, plan, "daemon")
 
         pending_claims = claims
         pending_hooks = webhook_claims
@@ -220,33 +237,28 @@ def dispatch_alert(
                 },
             ))
 
-        if suppress and pending_claim is None:
-            try:
-                with dispatch_engine.begin() as conn:
-                    defer_delivery(conn)
-            except Exception as e:
-                log.error(f"Failed to defer quiet-hours deliveries: {type(e).__name__}")
-
         if not suppress:
-            # Native push shares the committed plan and recipient policy with API alerts.
-            from modules.notifications.alert_dispatcher import StagedAlert
             from modules.notifications.alert_outbox import deliver_mobile
-            plan = StagedAlert(len(in_app_users), False, AlertType(alert_type), AlertSeverity(severity),
-                               title, message, printer_id, job_id, spool_id, resource_org_id,
-                               False, tuple(_push_users), tuple(_email_users), tuple(in_app_users))
             # Session keys its connections by the concrete Engine. The live
             # proxy misses that key on every query, opening another connection
             # while the recipient cursor still holds a SQLite read lock.
-            with Session(bind=dispatch_engine) as mobile_db:
-                deliver_mobile(mobile_db, plan)
+            try:
+                with Session(bind=dispatch_engine) as mobile_db:
+                    deliver_mobile(mobile_db, replace(plan, handoffs=handoffs))
+            except Exception:
+                handoffs.finish_channel(dispatch_engine, "native")
+                raise
+            handoffs.finish_channel(dispatch_engine, "native")
             # Webhooks (system-wide, not per-user)
             try:
                 from modules.notifications.channels import send_webhook
                 if webhook and resource_org_id is None:
-                    send_webhook(alert_type, title, message, severity,
-                                 printer_id=printer_id, job_id=job_id,
-                                 pending_claims=pending_hooks, claim_engine=dispatch_engine,
-                                 **({"detection_id": metadata["detection_id"]} if metadata and "detection_id" in metadata else {}))
+                    with handoffs.webhook_options(dispatch_engine) as options:
+                        send_webhook(alert_type, title, message, severity,
+                                     printer_id=printer_id, job_id=job_id,
+                                     pending_claims=pending_hooks, claim_engine=dispatch_engine,
+                                     **options,
+                                     **({"detection_id": metadata["detection_id"]} if metadata and "detection_id" in metadata else {}))
                 elif webhook:
                     from core.registry import registry
                     from modules.notifications.alert_dispatcher import _send_org_webhook
@@ -254,7 +266,8 @@ def dispatch_alert(
                     if provider:
                         with dispatch_engine.connect() as connection:
                             org_settings = provider.get_org_settings(connection, resource_org_id)
-                        if org_settings.get("webhook_url"):
+                        if org_settings.get("webhook_url") and handoffs.can_send(
+                                dispatch_engine, "org_webhook", org_webhook_key(org_settings["webhook_url"])):
                             from core.controlled_events import external_copy
                             external_title, external_message = external_copy(title, message, printer_id=printer_id, job_id=job_id)
                             handoff_webhook(pending_hooks, org_webhook_key(org_settings["webhook_url"]), dispatch_engine,
@@ -263,6 +276,9 @@ def dispatch_alert(
                                 alert_type, external_title, external_message, severity)
             except Exception as e:
                 log.debug(f"Webhook delivery failed: {e}")
+
+            handoffs.finish_channel(dispatch_engine, "system_webhook")
+            handoffs.finish_channel(dispatch_engine, "org_webhook")
 
             for channel, users in (('push', _push_users), ('email', _email_users)):
                 if not users:
@@ -273,8 +289,11 @@ def dispatch_alert(
                     else:
                         from modules.notifications.channels import send_email as send
                 except ImportError:
+                    handoffs.finish_channel(dispatch_engine, channel)
                     continue  # The finally block releases this channel's unsent claims.
                 for uid in users:
+                    if not handoffs.can_send(dispatch_engine, channel, uid):
+                        continue
                     claim = pending_claims.pop((uid, channel), None)
                     options = {'immediate_claim': True} if claim and channel == 'push' else {}
                     try:
@@ -283,8 +302,10 @@ def dispatch_alert(
                     except Exception as exc:
                         log.debug("%s delivery failed for user %s (%s)", channel, uid, type(exc).__name__)
                         delivered = False
-                    if claim and not delivered:
+                    handoffs.finish(dispatch_engine, [(channel, uid)])
+                    if claim and not delivered and (channel, uid) not in handoffs.rows:
                         claim.release(dispatch_engine)
+                handoffs.finish_channel(dispatch_engine, channel)
 
         if pending_claim is not None:
             return True
@@ -293,10 +314,8 @@ def dispatch_alert(
             raise
         log.error(f"Failed to dispatch alert: {e}")
     finally:
-        for claim in pending_claims.values():
-            claim.release(dispatch_engine)
-        for claim in (pending_hooks or {}).values():
-            claim.release(dispatch_engine)
+        release_unhanded(dispatch_engine, pending_claims, pending_hooks, handoffs.rows if handoffs else ())
+
 
 
 def _defer_quiet_delivery(conn, *, in_app, email, push, webhook, daily_claim, severity, metadata, **alert):
