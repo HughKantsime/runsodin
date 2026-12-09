@@ -137,6 +137,10 @@ def create_ams_start_gate(engine, *, admission_inputs, staged_path, mapping, tar
     used = False
     snapshot = None
     read_ms = None
+    # Rack position -> the id the printer reported for its own reading there, for each
+    # mapped externally fed position of the snapshot this gate accepted. The senders
+    # read this same object when they build the command.
+    feed_ids = {}
 
     def refuse(code, detail):
         from core.h3c_plate import RackMessage
@@ -198,6 +202,8 @@ def create_ams_start_gate(engine, *, admission_inputs, staged_path, mapping, tar
         return valid()
 
     def valid():
+        # Only a snapshot this check accepts names the external feed ids for the command.
+        feed_ids.clear()
         if snapshot is None:
             return refuse("snapshot_missing", "Fresh AMS snapshot is missing")
         if (snapshot.incarnation != captured['token'] or snapshot.configuration_key != configuration.configuration_key
@@ -220,28 +226,39 @@ def create_ams_start_gate(engine, *, admission_inputs, staged_path, mapping, tar
             return refuse("tray_slot_mismatch", f"Reported slots={sorted(trays)}; expected slots={list(slots)}")
         if h3c:
             from modules.printers.nozzle_capability import rack_tool_refusal
-            from modules.printers.rack_filament import external_feed_refusal
-            for tray in snapshot.trays:
-                if tray.material_state == 'explicit_empty' and tray.externally_fed:
-                    external = external_feed_refusal(tray.slot_number)
-                    return refuse(external.code, external)
             detail = rack_tool_refusal(sources, mapping, snapshot.nozzles)
             if detail:
                 return refuse('nozzle_mismatch', detail)
         warnings = []
+        accepted_feed_ids = {}
         for source in sources:
             tray = trays[mapping[source['source_index']] + 1]
             if h3c:
                 from modules.printers.h3c_mapping import start_color_warning, material_refusal
-                warning = start_color_warning(source, tray.slot_number, tray.color_hex,
+                # An externally fed position (empty AMS tray, printer reading present)
+                # is judged by the printer's own fresh reading of that position.
+                external = tray.material_state == 'explicit_empty' and tray.externally_fed
+                warning = start_color_warning(source, tray.slot_number,
+                                              tray.external_color_hex if external else tray.color_hex,
                                               facts.get('inventory_colors', {}).get(tray.slot_number))
                 if warning:
                     warnings.append(warning)
-                loaded = tray.material if tray.material_state == 'reported' else (
+                loaded = tray.external_material if external else tray.material if tray.material_state == 'reported' else (
                     'empty' if tray.material_state == 'explicit_empty' else None)
                 detail = material_refusal(source, tray.slot_number, loaded)
                 if detail:
-                    return refuse('material_mismatch' if tray.material_state == 'reported' else 'tray_material_unreported', detail)
+                    return refuse(detail.code, detail)
+                if external:
+                    from modules.printers.rack_filament import external_feed_id_refusal
+                    from modules.printers.telemetry.bambu.ams_identity import external_feed_id
+                    # The packet parser ties a reading to a position by its id alone, so a fact it
+                    # builds always carries one. This guards the command against a snapshot fact
+                    # that came from anywhere else without it.
+                    if type(tray.external_id) is not int or external_feed_id(tray.external_id) is None:
+                        detail = external_feed_id_refusal(tray.slot_number)
+                        return refuse(detail.code, detail)
+                    accepted_feed_ids[tray.slot_number] = tray.external_id
+                    continue
             if tray.material_state != 'reported':
                 if tray.material_state == 'explicit_empty':
                     return refuse("tray_material_unreported", f"AMS slot {tray.slot_number} is empty: load a spool and set the filament type on the printer")
@@ -275,6 +292,7 @@ def create_ams_start_gate(engine, *, admission_inputs, staged_path, mapping, tar
             return refuse("snapshot_stale", f"Snapshot age seconds={format(age, '.1f') if math.isfinite(age) else 'invalid'}")
         if target_handle.held() is not True:
             return refuse("target_lock_lost", "Printer target lock is no longer held")
+        feed_ids.update(accepted_feed_ids)
         return True
 
     def prepare(*, deadline=None, nozzle_dual=None):
@@ -317,6 +335,7 @@ def create_ams_start_gate(engine, *, admission_inputs, staged_path, mapping, tar
         return snapshot.nozzles
 
     checked.prepare_report = prepare_report
+    checked.external_feed_ids = feed_ids
     checked.refusal = None
     checked.prepare = prepare
     return checked

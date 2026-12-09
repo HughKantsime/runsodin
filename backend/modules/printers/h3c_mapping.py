@@ -11,23 +11,13 @@ from modules.printers.nozzle_capability import position_refusal, rack_tools
 
 
 def onboard_inventory(db, printer_id):
-    return [dict(row) for row in db.execute(text(
+    """Positions 1 to 9 as the mapping sees them. An externally fed position (empty
+    AMS tray, printer reading present) carries the reading's material and colour."""
+    from modules.printers.rack_filament import with_external_readings
+    return with_external_readings(db, printer_id, [dict(row) for row in db.execute(text(
         'SELECT slot_number AS slot, color, color_hex, filament_type AS material, do_not_feed '
         'FROM filament_slots WHERE printer_id=:id AND slot_number BETWEEN 1 AND 9 ORDER BY slot_number'
-    ), {'id': printer_id}).mappings()]
-
-
-def mapped_external_refusal(db, printer_id, mapping):
-    """An external reading can explain a refusal, never authorize a mapping."""
-    from modules.printers.rack_filament import external_filament, external_feed_refusal
-    rows = db.execute(text(
-        "SELECT slot_number, filament_type, tray_observation FROM filament_slots "
-        "WHERE printer_id=:id AND slot_number BETWEEN 1 AND 9 ORDER BY slot_number"
-    ), {'id': printer_id})
-    targets = {n + 1 for n in mapping if n >= 0}
-    for position, material, observation in rows:
-        if position in targets and external_filament(position, material, observation):
-            return external_feed_refusal(position)
+    ), {'id': printer_id}).mappings()])
 
 
 def material_refusal(source, position, loaded):

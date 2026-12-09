@@ -54,8 +54,45 @@ def has_ht_target(mapping):
     return any(AMS_HT_FIRST_SLOT <= index + 1 < AMS_HT_FIRST_SLOT + AMS_HT_UNIT_COUNT for index in mapping)
 
 
-def print_mapping_fields(mapping, *, h3c=False):
-    """Both senders share this translation at the wire boundary."""
+def external_feed_id(value):
+    """The id a rack printer reports for a position's own reading (vir_slot[].id), or None.
+
+    Captured H3C (Bambu Studio send to position 8, Dec 8 2026): 248, in the start
+    command and in the feeding source the printer reports while printing.
+    """
+    if isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
+        value = int(value.strip())
+    return value if type(value) is int and 240 <= value <= 255 else None
+
+
+def rack_source_position(source):
+    """The H3C rack position a feeding source (``unit << 8 | tray``) names, or None.
+
+    Unit 32 tray t is position t + 1. An external source (external_feed_id, tray 0) is the
+    externally fed position itself, 256 - unit (captured H3C, Dec 8 2026: 248 is position 8).
+    Unit 255 is no source.
+    """
+    unit, tray = source >> 8, source & 0xFF
+    position = ams_slot_number(unit, tray, h3c=True)
+    if position is None and tray == 0 and unit != 255 and external_feed_id(unit) is not None \
+            and 256 - unit in BAMBU_RACK_POSITIONS['H3C']:
+        position = 256 - unit
+    return position
+
+
+def print_mapping_fields(mapping, *, h3c=False, external_feed_ids=None):
+    """Both senders share this translation at the wire boundary.
+
+    external_feed_ids: rack position -> the id the printer reported for that
+    position's own reading, for each mapped position the start gate accepted as
+    externally fed. Such a position is sent as that id with slot 0. A rack mapping
+    never names one position twice (the mapping checks refuse it before the send), so
+    a second filament on an externally fed position is refused here, never re-encoded.
+    """
+    external = dict(external_feed_ids or {})
+    used = set()
+    if external and not h3c:
+        raise ValueError('An external feed id applies to a rack printer only')
     if any(AMS_HT_FIRST_UNIT <= index < AMS_HT_FIRST_UNIT + AMS_HT_UNIT_COUNT for index in mapping):
         raise ValueError('Select an AMS HT tray by its physical slot')
     if h3c and (not mapping or any(type(i) is not int or not -1 <= i < 9 for i in mapping)):
@@ -69,9 +106,21 @@ def print_mapping_fields(mapping, *, h3c=False):
             flat.append(-1)
             pairs.append({'ams_id': 255, 'slot_id': 255})
             continue
+        if index + 1 in external:
+            if index + 1 in used:
+                raise ValueError(f'Two filaments are assigned to the external feed at position {index + 1}')
+            used.add(index + 1)
+            feed = external[index + 1]
+            if external_feed_id(feed) is None or type(feed) is not int:
+                raise ValueError(f'The printer did not report an id for the external feed at position {index + 1}')
+            flat.append(feed)
+            pairs.append({'ams_id': feed, 'slot_id': 0})
+            continue
         unit, tray = unit_and_tray(index + 1, h3c=h3c)
         flat.append(28 + tray if h3c else unit if unit >= AMS_HT_FIRST_UNIT else index)
         pairs.append({'ams_id': unit, 'slot_id': tray})
+    if set(external) - used:
+        raise ValueError('An external feed id was given for a position the job does not use')
     return {'ams_mapping': flat, 'ams_mapping2': pairs}
 
 

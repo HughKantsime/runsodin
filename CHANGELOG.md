@@ -17,6 +17,10 @@ All notable changes to O.D.I.N. are documented here.
 - When a printer with no Bambu HMS fault needs attention during a print, the Classic printer card now shows the alert's reason beside Pause or Resume and Stop, as the Floor card does.
 - The jobs export no longer gains an empty carbon column when only time-of-day electricity prices are set. The carbon column appears once a grid carbon intensity is entered.
 - README corrected: with update checks on, the server asks GitHub for the release list automatically at most once a day. A check started by hand is limited to once a minute.
+- Bambu Lab H3C: ODIN can send a job to a rack position that is fed from outside the AMS (Experimental). The printer's own reading of that position gives the material and colour. The start command was read from a real Bambu Studio send to position 8; no job sent from ODIN to such a position has been printed yet. Filament used from an externally fed position is recorded without a spool, so no spool's remaining weight changes.
+- Bambu Lab H3C: after ODIN sends a job, it checks that the printer feeds from a position the job was sent to (Experimental). If the printer reports a different position, ODIN raises one critical alert for that job. It does not stop the print.
+- Bambu Lab H3C: for a print that was not sent from ODIN, ODIN now reads which position the printer feeds from out of the printer's own feeding report, so a print fed from outside the AMS no longer takes filament off a spool in another position.
+- Bambu Lab H3C: the printer card now shows the rack position the printer is feeding from, including a position fed from outside the AMS, instead of position 1 or none.
 
 ## [2.10.0] - 2026-12-08
 

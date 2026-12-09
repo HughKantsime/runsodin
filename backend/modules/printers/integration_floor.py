@@ -50,7 +50,7 @@ REFUSAL_WORDS = {
     "AMS_MAPPING_REQUIRED": "No AMS mapping chosen for this job",
     "MATERIAL_MISMATCH": "Loaded filament does not match the job",
     "TRAY_MATERIAL_UNREPORTED": "An AMS tray has no filament type set",
-    "EXTERNAL_FEED": "O.D.I.N. cannot send to a position fed from outside the AMS yet.",
+    "EXTERNAL_FEED": "The printer did not report an id for an externally fed position",
     "TRAY_MISSING": "A required AMS tray is missing",
     "TRAY_SLOT_MISMATCH": "AMS trays do not match the job's mapping",
     "TRAY_COUNT": "AMS trays do not match the job's mapping",
@@ -773,12 +773,6 @@ class Floor:
             bad = next((s for s in slots if s["slot"] == failed), None)
             reason = (f"AMS slot {failed}: needs {_words(bad['need']) or 'a filament'}, has {_words(bad['loaded']) or 'empty'}"
                       if bad else f"AMS slot {failed}: filament does not match")
-        for entry in slots:
-            if (entry['loaded'] or {}).get('externally_fed'):
-                from modules.printers.rack_filament import external_feed_refusal
-                entry['ok'] = False
-                status = 'mismatch'
-                reason = external_feed_refusal(entry['slot'])
         return {"status": status, "slots": slots}, reason
 
     # -- per printer --------------------------------------------------------

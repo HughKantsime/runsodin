@@ -61,7 +61,7 @@ export function RackSlotPreview({ preview, mapping = preview?.rack_mapping, onCh
       return <li key={file.slot} className="min-w-0 break-words">
         <div>Filament {file.slot} · {file.material ? materialLabel(file.material) : 'Material unknown'} · {fileHex || file.color || 'Colour unknown'}<RackSwatch hex={fileHex} /></div>
         {file.diameter && <div>Sliced for a {file.diameter} mm {file.tool} tool</div>}
-        {position && <div>Position {position} · {tray ? materialLabel(tray.material) : 'Contents unknown'} · {trayHex || tray?.color || 'Colour unknown'}<RackSwatch hex={trayHex} /></div>}
+        {position && <div>Position {position} · {tray ? materialLabel(tray.material) : 'Contents unknown'} · {trayHex || tray?.color || 'Colour unknown'}{tray?.externally_fed ? ' · externally fed' : ''}<RackSwatch hex={trayHex} /></div>}
         {file.selection_note && preview.rack_mapping?.some(row => row.source_slot === file.slot && row.target_slot === position)
           && <p>{file.selection_note}</p>}
         {position && file.different_colors?.includes(position) && <strong>Colour differs</strong>}
@@ -76,7 +76,7 @@ export function RackSlotPreview({ preview, mapping = preview?.rack_mapping, onCh
           <option value="">Choose a position</option>
           {position && !file.eligible.includes(position) && <option disabled value={position}>Position {position} (unavailable)</option>}
           {preview.available.filter(s => file.eligible?.includes(s.slot)).map(s =>
-            <option key={s.slot} value={s.slot}>Position {s.slot} · {materialLabel(s.material)} · {rackHex(s.color_hex || s.color) || s.color || 'Colour unknown'}</option>)}
+            <option key={s.slot} value={s.slot}>Position {s.slot} · {materialLabel(s.material)} · {rackHex(s.color_hex || s.color) || s.color || 'Colour unknown'}{s.externally_fed ? ' · externally fed' : ''}</option>)}
         </select>}
       </li>
     })}</ul>

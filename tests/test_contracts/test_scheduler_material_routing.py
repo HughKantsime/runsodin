@@ -96,11 +96,84 @@ def test_external_feed_advisory_requires_an_identified_rack():
     slot = FilamentSlot(slot_number=3, filament_type=FilamentType.EMPTY, tray_observation={
         'rack_filament_sources': {'ams': {}, 'vir_slot': {'type': 'TPU'}}})
     printer = Printer(api_type='bambu', model='H3C')
-    assert sm.filament_compatibility_warning(printer, [slot], 'tpu') == (
-        'TPU is fed from outside the AMS at position 3. O.D.I.N. cannot send to it yet.')
+    # The printer's own reading on an identified rack counts as loaded: no advisory.
+    assert sm.filament_compatibility_warning(printer, [slot], 'tpu') is None
+    # A reading of another material is named as what the printer has.
+    assert sm.filament_compatibility_warning(printer, [slot], 'petg') == 'Job requires petg but printer has TPU loaded'
+    # An empty tray with no reading is still nothing loaded.
+    bare = FilamentSlot(slot_number=3, filament_type=FilamentType.EMPTY, tray_observation={
+        'rack_filament_sources': {'ams': {}}})
+    assert sm.filament_compatibility_warning(printer, [bare], 'tpu') == (
+        'Job requires tpu but printer has no filament loaded')
     printer.model = None
     assert sm.filament_compatibility_warning(printer, [slot], 'tpu') == (
         'Job requires tpu but printer has no filament loaded')
+
+
+def test_unrecognised_external_reading_on_an_all_empty_rack_changes_nothing(review_db):
+    """With every tray empty, a rack whose only printer reading is unrecognised routes exactly as
+    the same rack with no reading, and as any printer with nothing loaded: the reading counts as
+    an empty position. (Nothing recorded as loaded has always meant "not known", for every
+    printer; the reading neither causes that nor changes it.)"""
+    review_db.execute(text("INSERT INTO printers(id,name,api_type,model,slot_count,is_active) VALUES"
+                           "(772,'Rack 772','bambu','H3C',9,:a),(773,'Rack 773','bambu','H3C',9,:a),"
+                           "(774,'Plain 774','bambu','X1C',4,:a),(775,'Rack 775','bambu','H3C',9,:a)"), {'a': True})
+
+    def state(label):
+        return json.dumps({'rack_filament_sources': {'ams': {'type': ''}, 'vir_slot': {'type': label}}})
+    for printer, observation in ((772, state('TPU-unlisted')), (773, None), (774, None), (775, state('TPU'))):
+        for slot in (1, 8) if printer != 774 else (1, 2):
+            review_db.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type,tray_observation) "
+                                   "VALUES(:p,:s,'empty',:o)"), {'p': printer, 's': slot, 'o': observation if slot == 8 else None})
+    sm.set_mode(review_db, sm.REQUIRE)
+    review_db.commit()
+    plan = sm.MaterialPlan.load(review_db, [772, 773, 774, 775], job_ids=[])
+    assert plan.loaded == {772: None, 773: None, 774: None, 775: ('TPU',)}
+    plan.needed = {1: ('ABS',)}
+    assert [plan.excludes(1, printer) for printer in (772, 773, 774)] == [False, False, False]
+    assert plan.excludes(1, 775) and sm.loaded_materials(['empty', 'TPU-unlisted']) is None
+
+
+def test_unrecognised_external_reading_counts_as_an_empty_position(review_db):
+    """A printer reading whose material label is not recognised names no material: the position
+    stays empty for routing, so the printer's loaded set stays known and the advisory names
+    only what is really loaded."""
+    from core.base import FilamentType
+    from modules.printers.models import FilamentSlot, Printer
+
+    def state(label):
+        return {'rack_filament_sources': {'ams': {'type': ''}, 'vir_slot': {'type': label}}}
+
+    review_db.execute(text("INSERT INTO printers(id,name,api_type,model,slot_count,is_active) "
+                           "VALUES(771,'Rack 771','bambu','H3C',9,:active)"), {'active': True})
+
+    def feed(label):
+        review_db.execute(text('DELETE FROM filament_slots WHERE printer_id=771'))
+        review_db.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type) VALUES(771,1,'PLA')"))
+        review_db.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type,tray_observation) "
+                               "VALUES(771,8,'empty',:state)"), {'state': json.dumps(state(label))})
+        review_db.commit()
+
+    sm.set_mode(review_db, sm.REQUIRE)
+    review_db.commit()
+    feed('TPU-unlisted')
+    plan = sm.MaterialPlan.load(review_db, [771], job_ids=[])
+    assert plan.loaded == {771: ('PLA',)}
+    plan.needed = {1: ('ABS',), 2: ('PLA',)}
+    assert plan.excludes(1, 771) and plan.reason(1, 'Rack 771') == 'printer Rack 771 does not have ABS loaded'
+    assert not plan.excludes(2, 771)
+    # A recognised reading still joins the loaded list.
+    feed('TPU')
+    assert sm.MaterialPlan.load(review_db, [771], job_ids=[]).loaded == {771: ('PLA', 'TPU')}
+
+    printer = Printer(api_type='bambu', model='H3C')
+    loaded = FilamentSlot(slot_number=1, filament_type=FilamentType.PLA)
+    odd = FilamentSlot(slot_number=8, filament_type=FilamentType.EMPTY, tray_observation=state('TPU-unlisted'))
+    assert sm.filament_compatibility_warning(printer, [loaded, odd], 'abs') == (
+        'Job requires abs but printer has PLA loaded')
+    assert sm.filament_compatibility_warning(printer, [loaded, odd], 'pla') is None
+    assert sm.filament_compatibility_warning(printer, [odd], 'abs') == (
+        'Job requires abs but printer has no filament loaded')
 
 
 # ---------------- one equivalence rule (the gate's) ----------------

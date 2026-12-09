@@ -249,6 +249,10 @@ def handle_status(self, status, generation, runtime):
         # only, before a terminal packet ends the print they belong to. Never raises.
         from modules.vision.services import observe_printer_detection
         observe_printer_detection(self, raw, status)
+        # A rack printer must feed from a position the job was sent to: alert only. Never raises.
+        from modules.printers.rack_feed_check import observe as observe_rack_feed
+        feed_known = dict(getattr(self, '_rack_feed_known', None) or {})   # each extruder's source before this report
+        observe_rack_feed(self, raw, status)
 
         # Capture every fresh tray delta, including packets between heartbeats.
         # Cached AMS state can belong to a prior print, so never use it here.
@@ -259,11 +263,17 @@ def handle_status(self, status, generation, runtime):
                 self._tray_attempt_id = self._current_job_id
                 self._recorded_attempt_trays = set()
                 self._pending_attempt_trays = set()
-            tray = accounting.valid_ams_tray(incoming_ams_report.get('tray_now')) if isinstance(incoming_ams_report, dict) else None
-            if h3c and tray is not None and tray >= 9:
-                tray = None
-            if gcode_state in ('RUNNING', 'PAUSE') and tray is not None and tray not in self._recorded_attempt_trays:
-                self._pending_attempt_trays.add(tray)
+            if h3c:
+                # A rack names the source it feeds from only in extruder.info (tray_now read "255",
+                # then "0", while it fed from an external source). A replayed report is not observed.
+                from modules.printers.rack_feed_check import attempt_trays
+                observed = (set() if getattr(status, 'mqtt_retained', None) is True
+                            else attempt_trays(self, self._current_job_id, feed_known, raw))
+            else:
+                tray = accounting.valid_ams_tray(incoming_ams_report.get('tray_now')) if isinstance(incoming_ams_report, dict) else None
+                observed = set() if tray is None else {tray}
+            if gcode_state in ('RUNNING', 'PAUSE'):
+                self._pending_attempt_trays.update(observed - self._recorded_attempt_trays)
             if self._pending_attempt_trays:
                 try:
                     with runtime.get_db() as conn:

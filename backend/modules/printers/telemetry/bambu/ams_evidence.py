@@ -8,7 +8,7 @@ from core.material_identity import canonical_reported_material
 from modules.printers.nozzle_capability import rack_slot_id
 
 from modules.printers.telemetry.bambu.ams_identity import (
-    AMS_HT_FIRST_SLOT, AMS_HT_UNIT_COUNT, ams_trays_by_slot, ams_slot_number, named_filament, tray_exists, unit_and_tray,
+    AMS_HT_FIRST_SLOT, AMS_HT_UNIT_COUNT, ams_trays_by_slot, ams_slot_number, external_feed_id, named_filament, tray_exists, unit_and_tray,
 )
 
 @dataclass(frozen=True)
@@ -23,6 +23,18 @@ class RawTrayFact:
     extruder: int | None = None
     color_hex: str | None = None
     externally_fed: bool = False
+    # The printer's own reading for an externally fed rack position (empty AMS tray).
+    external_material: str | None = None
+    external_color_hex: str | None = None
+    # The id the printer gave that reading (vir_slot[].id); the start command carries it.
+    external_id: int | None = None
+
+
+def _real_id(value) -> bool:
+    """A printer slot id: an integer, or a string of digits. A missing id never matches."""
+    if type(value) is int:
+        return True
+    return isinstance(value, str) and value.strip().isdigit()
 
 
 def parse_raw_ams_facts(print_packet, *, h3c=False) -> tuple[RawTrayFact, ...]:
@@ -64,10 +76,13 @@ def parse_raw_ams_facts(print_packet, *, h3c=False) -> tuple[RawTrayFact, ...]:
         extruder = (int(info, 16) >> 8) & 0xf if type(info) is str and re.fullmatch('[0-9a-fA-F]{1,8}', info) else None
         bindings[int(unit['id'])] = extruder if extruder in (0, 1) else None
     virtual = print_packet.get('vir_slot')
-    external_ids = set()
+    external = {}
     if h3c and isinstance(virtual, list):
-        external_ids = {str(reading.get('id')) for reading in virtual
-                        if isinstance(reading, dict) and named_filament(reading.get('tray_type'))}
+        # A reading is tied to a rack position by its id alone (256 - position). One without
+        # a usable id belongs to no position: it is dropped here and the position stays empty.
+        external = {str(reading['id']).strip(): reading for reading in virtual
+                    if isinstance(reading, dict) and _real_id(reading.get('id'))
+                    and named_filament(reading.get('tray_type'))}
     result = []
     for slot, tray in entries:
         unit, tray_id = unit_and_tray(slot, h3c=h3c)
@@ -89,7 +104,12 @@ def parse_raw_ams_facts(print_packet, *, h3c=False) -> tuple[RawTrayFact, ...]:
             state = 'unknown'
         else:
             state = 'invalid'
+        raw_id = rack_slot_id(slot) if h3c and state == 'explicit_empty' else None
+        reading = external.get(str(raw_id)) if _real_id(raw_id) else None
         result.append(RawTrayFact(slot, unit, tray_id, material, state, extruder=bindings.get(unit),
                                   color_hex=hex_color(tray.get('tray_color')) if h3c else None,
-                                  externally_fed=state == 'explicit_empty' and str(rack_slot_id(slot)) in external_ids))
+                                  externally_fed=reading is not None,
+                                  external_material=named_filament(reading.get('tray_type')) if reading else None,
+                                  external_color_hex=hex_color(reading.get('tray_color')) if reading else None,
+                                  external_id=external_feed_id(reading.get('id')) if reading else None))
     return tuple(sorted(result, key=lambda fact: fact.slot_number))

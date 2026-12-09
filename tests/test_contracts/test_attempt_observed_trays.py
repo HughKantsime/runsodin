@@ -12,6 +12,7 @@ from tests.test_contracts.test_spool_rfid_identity import identity_engine, postg
 from tests.test_contracts.test_tray_identity import print_case, USER
 
 KEY = 'quota_attempt:filament:job:87:print:129:observed_trays'
+OLD_TOOL = (32 << 8) | 2   # rack position 3, the tool mounted before the Dec 8 capture's print
 
 
 @pytest.fixture(autouse=True)
@@ -453,12 +454,14 @@ def test_h3c_running_report_charges_position_seven(inventory, monkeypatch):
         send = telemetry(inventory)
         send.runtime.parse_ams_env = parse_ams_env
         send.monitor._note_ams_report = lambda report: None
-        send(state='RUNNING', ams=packet['ams'])
+        # tray_now ('6' here) is not read on a rack: the source and the layer are.
+        send(state='RUNNING', ams=packet['ams'], layer_num=1,
+             device={'extruder': {'info': [{'id': 0, 'snow': (32 << 8) | 6}]}})
         assert send.monitor._display_facts['feeding_slot']['value'] == 7
         seventh, = [fact for fact in facts if fact.slot_number == 7]
         assert (seventh.unit_id, seventh.tray_id, seventh.material, seventh.extruder) == (32, 6, 'PLA', None)
         assert [f.slot_number for f in facts if f.material_state == 'explicit_empty'] == [2, 3, 4, 5, 6, 8]
-        send('9')  # outside this rack
+        send('0')  # tray_now names no rack source
     assert print_case(inventory, target=None, after_capture=during)[:2] == ('accounted', None)
     assert stored_trays(inventory) == [[6]]
     assert rows(inventory, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(56, 165.89)]
@@ -485,3 +488,155 @@ def test_h3c_tagless_colour_change_does_not_charge_previous_spool(inventory):
     assert print_case(inventory, target=None, observed_tray=6)[:2] == ('unresolved', 'no_bound_spool')
     assert rows(inventory, 'SELECT remaining_weight_g FROM spools WHERE id=56') == [(1000,)]
     assert rows(inventory, 'SELECT spool_id FROM spool_usage') == []
+
+
+def rack_telemetry(inventory, monkeypatch, spools):
+    """A rack printer with a spool bound at each given position, and its status handler."""
+    from modules.printers import rack_feed_check
+    monkeypatch.setattr(rack_feed_check, '_submit', lambda target, *args: None)   # the feed alert is not under test
+    for spool in spools.values():
+        seed(inventory, spool, sealed=False)
+    with inventory.begin() as c:
+        c.execute(text("UPDATE printers SET model='H3C',machine_type='N10',slot_count=9 WHERE id=1"))
+        for position, spool in spools.items():
+            c.execute(text('INSERT INTO filament_slots(printer_id,slot_number,assigned_spool_id) VALUES(1,:n,:spool)'),
+                      dict(n=position, spool=spool))
+            c.execute(text('UPDATE spools SET location_printer_id=1,location_slot=:n WHERE id=:spool'),
+                      dict(n=position, spool=spool))
+    send = telemetry(inventory)
+    send.monitor._reported_model = 'H3C'   # get_version identified the rack
+    return send
+
+
+def test_rack_print_fed_from_the_external_source_charges_no_ams_spool(inventory, monkeypatch):
+    """The Dec 8 capture: a print not sent from ODIN, fed from the external source at position 8."""
+    from tests.test_contracts.test_rack_feed_check import CAPTURE, packet
+    send = rack_telemetry(inventory, monkeypatch, {1: 38, 3: 56})
+    reports = [packet(row) for row in CAPTURE['feed'][1:]]
+    assert [r['gcode_state'] for r in reports] == ['PREPARE'] + ['RUNNING'] * 5
+    assert reports[-1]['ams']['tray_now'] == '0' and reports[-1]['device']['extruder']['info'][0]['snow'] == 248 << 8
+
+    def during():
+        for report in reports:
+            send(state=report['gcode_state'], **{k: v for k, v in report.items() if k != 'gcode_state'})
+        assert send.monitor._identified_h3c is True
+    outcome, reason, _ = print_case(inventory, target=None, after_capture=during)
+    assert rows(inventory, 'SELECT spool_id FROM spool_usage') == []
+    assert stored_trays(inventory) == []
+    assert (outcome, reason) == ('unresolved', 'missing_material_mapping')
+    assert rows(inventory, 'SELECT remaining_weight_g FROM spools ORDER BY id') == [(1000,), (1000,)]
+
+
+def snow(source, extruder=0):
+    return {'extruder': {'info': [{'id': extruder, 'snow': source}]}}
+
+
+def test_rack_position_and_reported_source_round_trip():
+    """A reported (unit, tray) maps to ODIN's tray number by the inverse of what the send writes."""
+    from modules.printers.printer_models import BAMBU_RACK_POSITIONS
+    from modules.printers.telemetry.bambu.ams_identity import ams_slot_number, print_mapping_fields, unit_and_tray
+    assert list(BAMBU_RACK_POSITIONS['H3C']) == list(range(1, 10))
+    for position in BAMBU_RACK_POSITIONS['H3C']:
+        unit, tray = unit_and_tray(position, h3c=True)
+        assert (unit, tray) == (32, position - 1)
+        assert ams_slot_number(unit, tray, h3c=True) == position
+        assert print_mapping_fields([position - 1], h3c=True)['ams_mapping2'] == [{'ams_id': unit, 'slot_id': tray}]
+    for unit, tray in ((248, 0), (240, 0), (255, 0), (255, 255), (32, 9), (0, 0), (128, 0)):
+        assert ams_slot_number(unit, tray, h3c=True) is None
+
+
+def test_rack_print_fed_from_the_tool_already_mounted_is_charged_at_layer_one(inventory, monkeypatch):
+    send = rack_telemetry(inventory, monkeypatch, {1: 38, 3: 56})
+
+    def during():
+        send(state='PREPARE', device=snow(OLD_TOOL))
+        send(state='RUNNING', device=snow(OLD_TOOL), ams={'tray_now': '0'})
+        send(state='RUNNING', layer_num=0, device=snow(OLD_TOOL))
+        assert stored_trays(inventory) == []
+        send(state='RUNNING', layer_num=1, device=snow(OLD_TOOL))
+        assert stored_trays(inventory) == [[2]]
+    assert print_case(inventory, target=None, after_capture=during)[:2] == ('accounted', None)
+    assert rows(inventory, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(56, 165.89)]
+    assert rows(inventory, 'SELECT remaining_weight_g FROM spools WHERE id=38') == [(1000,)]
+
+
+def test_rack_tool_changed_before_the_first_layer_counts_and_so_does_a_return(inventory, monkeypatch):
+    send = rack_telemetry(inventory, monkeypatch, {3: 56, 5: 38})
+    send.monitor._rack_feed_known = {0: OLD_TOOL}   # seen before this attempt
+
+    def during():
+        send(state='PREPARE', device=snow((32 << 8) | 4))   # the printer changed it; not yet printing
+        assert stored_trays(inventory) == []
+        send(state='RUNNING')
+        assert stored_trays(inventory) == [[4]]
+        send(state='PAUSE', device=snow(OLD_TOOL))
+        assert stored_trays(inventory) == [[2, 4]]
+    assert print_case(inventory, target=None, after_capture=during)[:2] == ('unresolved', 'multiple_trays_observed')
+    assert rows(inventory, 'SELECT spool_id FROM spool_usage') == []
+
+
+def test_rack_print_cancelled_before_the_first_layer_charges_nothing(inventory, monkeypatch):
+    send = rack_telemetry(inventory, monkeypatch, {1: 38, 3: 56})
+
+    def during():
+        send(state='PREPARE', device=snow(OLD_TOOL))
+        send(state='RUNNING', device=snow(OLD_TOOL), ams={'tray_now': '0'})
+        send(state='RUNNING', layer_num=0, device=snow(OLD_TOOL))
+        send(state='PAUSE', device=snow(OLD_TOOL))
+    assert print_case(inventory, target=None, after_capture=during)[:2] == ('unresolved', 'missing_material_mapping')
+    assert stored_trays(inventory) == []
+    assert rows(inventory, 'SELECT spool_id FROM spool_usage') == []
+
+
+def test_rack_monitor_restarted_mid_print_records_from_the_first_layer_report(inventory, monkeypatch):
+    send = rack_telemetry(inventory, monkeypatch, {3: 56})   # a new monitor: no source known
+    assert not hasattr(send.monitor, '_rack_feed_known')
+
+    def during():
+        send(state='RUNNING', device=snow(OLD_TOOL))
+        assert stored_trays(inventory) == []
+        send(state='RUNNING', layer_num=12)   # reports are partial: the layer arrives without the source
+        assert stored_trays(inventory) == [[2]]
+    assert print_case(inventory, target=None, after_capture=during)[:2] == ('accounted', None)
+    assert rows(inventory, 'SELECT spool_id FROM spool_usage') == [(56,)]
+
+
+@pytest.mark.parametrize('source', [255 << 8, (255 << 8) | 255, (32 << 8) | 9, 3, 248 << 8])
+def test_rack_source_that_names_no_tray_records_nothing(inventory, monkeypatch, source):
+    send = rack_telemetry(inventory, monkeypatch, {1: 38, 4: 56})
+
+    def during():
+        send(state='RUNNING', layer_num=3, device=snow(source), ams={'tray_now': '3'})
+        send(state='RUNNING', layer_num=3, device={'extruder': {'info': [{'id': 0, 'snow': '8194'}]}})
+        send(state='RUNNING', layer_num=3, ams={'tray_now': '0'})
+    assert print_case(inventory, target=None, after_capture=during)[:2] == ('unresolved', 'missing_material_mapping')
+    assert stored_trays(inventory) == []
+
+
+def test_rack_replayed_report_is_not_observed(inventory, monkeypatch):
+    from modules.printers.monitors.mqtt_status import handle_status
+    send = rack_telemetry(inventory, monkeypatch, {3: 56})
+
+    def during():
+        send(state='RUNNING')
+        raw = dict(gcode_state='RUNNING', layer_num=4, device=snow(OLD_TOOL))
+        handle_status(send.monitor, SimpleNamespace(raw_data={'print': raw}, mqtt_retained=True), 1, send.runtime)
+        assert send.monitor._identified_h3c is True
+        assert (send.monitor._attempt_feed['last'], send.monitor._attempt_feed['begun']) == ({}, False)
+        assert stored_trays(inventory) == []
+        handle_status(send.monitor, SimpleNamespace(raw_data={'print': raw}, mqtt_retained=False), 1, send.runtime)
+        assert stored_trays(inventory) == [[2]]
+    print_case(inventory, target=None, after_capture=during)
+
+
+def test_printer_without_a_rack_still_reads_tray_now_and_never_the_source(inventory):
+    setup_slots(inventory)
+
+    def during():
+        send = telemetry(inventory)
+        send(255, layer_num=1, device=snow(OLD_TOOL))
+        send(3, layer_num=1, device=snow((32 << 8) | 6))
+        assert getattr(send.monitor, '_identified_h3c', False) is False and not hasattr(send.monitor, '_attempt_feed')
+    assert print_case(inventory, target=None, after_capture=during)[:2] == ('accounted', None)
+    assert stored_trays(inventory) == [[3]]
+    assert rows(inventory, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(56, 165.89)]

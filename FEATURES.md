@@ -836,6 +836,8 @@ See [Alert settings](docs/features/alerts.md) for thresholds, delivery channels 
 ### 21.1 Bambu MQTT
 - Printers: X1C, A1, P1S, H2D
 - Rack positions show the material and colour the printer reports for an external feed.
+- Sending a job to an externally fed H3C rack position is Experimental. The start command was read from a Bambu Studio send to position 8 on a real H3C; no job sent from ODIN to such a position has been printed yet. Filament used from an externally fed position is recorded without a spool.
+- After ODIN sends a job to an H3C, it checks that the printer feeds from a position the job was sent to and raises one critical alert for the job if it does not (Experimental). The check does not stop the print.
 - Bambu Lab H3C job sending and print controls are Supported. Job sending, resume and stop were verified on a real Bambu Lab H3C. Multi-tool jobs were verified with up to five tools.
 - Main monitoring and dispatch clients use MQTT 3.1.1 over TLS on port 8883; the legacy Bambu integration/test client uses MQTT 5
 - Receives: temps, progress, state, AMS RFID, HMS errors, camera URL, fan speed

@@ -282,6 +282,10 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
                                         education_provider=provider,education_reservation=reservation),
                                     staged_path=staged.path,mapping=options['ams_mapping'],target_handle=target_handle,
                                     source_facts=source_facts)
+                                feed_ids = getattr(before_start, 'external_feed_ids', None) if rack_options else None
+                                if feed_ids is not None:
+                                    # The gate fills this from the snapshot it accepts; the sender reads it at the command.
+                                    options['external_feed_ids'] = feed_ids
                             ams_gate = before_start
                             if creds['api_type'] == 'bambu':
                                 from modules.printers.dispatch_capability_gate import create_capability_gate

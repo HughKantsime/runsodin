@@ -504,6 +504,7 @@ class BambuPrinter:
         timelapse: bool = False,
         ams_mapping: Optional[list[int]] = None,
         h3c: bool = False,
+        external_feed_ids: Optional[dict] = None,
     ) -> bool:
         """Send MQTT command to start printing an uploaded .3mf file.
 
@@ -549,7 +550,8 @@ class BambuPrinter:
         }
         if ams_mapping is not None:
             from modules.printers.telemetry.bambu.ams_identity import print_mapping_fields
-            payload["print"].update(print_mapping_fields(ams_mapping, h3c=h3c))
+            # The start gate's accepted snapshot names each externally fed position's id.
+            payload["print"].update(print_mapping_fields(ams_mapping, h3c=h3c, external_feed_ids=external_feed_ids))
         if h3c:
             from modules.printers.telemetry.bambu.project_reply import publish_project
             return publish_project(self._client, self._topic_report, self._publish, payload)

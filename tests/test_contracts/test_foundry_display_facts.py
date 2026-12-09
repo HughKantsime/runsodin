@@ -315,6 +315,64 @@ def test_reported_tray_identity_and_unload(board, tray, expected):
     assert get_printer(client, issue(['read:printers']))['feeding_slot'] == expected
 
 
+RACK_CAPTURE = json.loads((Path(__file__).parents[1] / 'fixtures/telemetry/h3c-external-feed-capture-2026-12-08.json').read_bytes())
+
+
+def snow(*sources):
+    return {'extruder': {'info': [{'id': n, 'snow': source} for n, source in enumerate(sources)]}}
+
+
+def as_rack(monitor, offline_store):
+    offline_store.execute(text("UPDATE printers SET model='H3C',machine_type='N10' WHERE id=199"))
+    offline_store.commit()
+    monitor._stored_models = None
+    monitor._reported_model = 'H3C'   # get_version identified the rack
+
+
+def test_captured_rack_feed_shows_the_mounted_position_not_tray_now(board, offline_store):
+    """Dec 8 2026 capture: position 3 is mounted, then the external feed at position 8; tray_now reads 255, then 0."""
+    monitor, client, issue = board
+    as_rack(monitor, offline_store)
+    shown = []
+    for row in RACK_CAPTURE['feed']:
+        report(monitor, gcode_state=row['gcode_state'], stg_cur=row['stg_cur'], ams={'tray_now': row['tray_now']},
+               device={'extruder': {'state': row['extruder_state'], 'info': row['extruder_info']}})
+        assert monitor._identified_h3c
+        shown.append(get_printer(client, issue(['read:printers']))['feeding_slot'])
+    assert [row['tray_now'] for row in RACK_CAPTURE['feed']] == ['255'] * 6 + ['0']
+    assert shown == [3] * 4 + [8] * 3
+
+
+@pytest.mark.parametrize('device,expected', [
+    (snow((32 << 8) | 6), 7), (snow(248 << 8), 8), (snow(247 << 8), 9),
+    (snow(255 << 8), None),               # no source
+    (snow(0xFBFF), None), (snow((248 << 8) | 1), None), (snow((2 << 8) | 1), None), (snow((32 << 8) | 9), None),
+    (snow('bad'), None), (snow(True), None), (snow(65536), None),   # unreadable
+    (snow((32 << 8) | 6, 255 << 8), 7), (snow((32 << 8) | 6, (32 << 8) | 6), 7),
+    (snow((32 << 8) | 6, 248 << 8), None),  # two extruders naming two positions: one value cannot say which
+    ({'extruder': {'info': [{'id': 0, 'temp': 26}]}}, 3), ({'extruder': {'state': 1}}, 3), (None, 3),  # no source reported
+])
+def test_rack_feeding_position_comes_from_the_reported_source(board, offline_store, device, expected):
+    monitor, client, issue = board
+    as_rack(monitor, offline_store)
+    report(monitor, device=snow((32 << 8) | 2))
+    packet = {'ams': {'tray_now': '5'}}   # never read on a rack
+    if device is not None:
+        packet['device'] = device
+    report(monitor, **packet)
+    assert get_printer(client, issue(['read:printers']))['feeding_slot'] == expected
+
+
+def test_printer_without_a_rack_still_reads_tray_now(board):
+    monitor, client, issue = board
+    report(monitor, ams={'tray_now': '4'}, device=snow(248 << 8))
+    assert get_printer(client, issue(['read:printers']))['feeding_slot'] == 5
+    report(monitor, device=snow((32 << 8) | 6))
+    assert get_printer(client, issue(['read:printers']))['feeding_slot'] == 5
+    report(monitor, ams={'tray_now': '255'}, device=snow((32 << 8) | 6))
+    assert get_printer(client, issue(['read:printers']))['feeding_slot'] is None
+
+
 @pytest.mark.parametrize('packet,expected', [({'chamber_temper': 0},0),({'chamber_temper':38},38),
     ({'device':{'ctc':{'info':{'temp':(60 << 16) | 41}}}},41),
     ({'chamber_temper':True},None),({'chamber_temper':float('nan')},None),({'chamber_temper':999},None),

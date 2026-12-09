@@ -522,22 +522,46 @@ def test_failed_recovery_hint_preserves_job_list_and_detail(db, bom_client, monk
 
 
 @pytest.mark.parametrize('empty_ams', [False, True])
-def test_waiting_reason_names_externally_fed_material(db, empty_ams):
+def test_waiting_reason_counts_externally_fed_material_as_loaded(db, empty_ams):
+    """An externally fed rack position (empty AMS tray, printer reading present) is loaded with
+    what the printer reads there: the job is not left waiting for that material, and the advisory
+    is silent. Another material, or no reading, still leaves the job waiting with the plain reason."""
     if empty_ams:
         run(db, "UPDATE filament_slots SET filament_type='empty' WHERE printer_id=9")
     add_job(db, 962, 'pending', filament_type='PETG', target_type='specific', target_filter='9')
     run(db, "UPDATE printers SET model='H3C' WHERE id=9")
-    state = {'rack_filament_sources': {'ams': {'type': ''},
-             'vir_slot': {'type': 'PETG', 'observed_at': utcnow().isoformat()}}}
-    run(db, "INSERT INTO filament_slots(printer_id,slot_number,filament_type,tray_observation) "
-            "VALUES(9,3,'empty',:state)", state=json.dumps(state))
-    assert reasons(db)[962] == {'code': 'no_printer_can_run_it', 'detail':
-        'PETG is fed from outside the AMS at position 3. O.D.I.N. cannot send to it yet.'}
     from modules.jobs.routes.jobs_crud import check_filament_compatibility
-    advisory = check_filament_compatibility(9, 'PETG', current_user=OPERATOR, db=db)
-    assert advisory['filament_warnings'] == [reasons(db)[962]['detail']]
-    if empty_ams:
-        run(db, "UPDATE jobs SET filament_type='ABS' WHERE id=962")
-        assert reasons(db)[962]['detail'] == 'printer pinned to this job does not have ABS loaded'
-    run(db, "UPDATE filament_slots SET filament_type='PETG' WHERE printer_id=9 AND slot_number=1")
+
+    def feed(material):
+        sources = {'ams': {'type': ''}}
+        if material:
+            sources['vir_slot'] = {'type': material, 'observed_at': utcnow().isoformat()}
+        run(db, "DELETE FROM filament_slots WHERE printer_id=9 AND slot_number=3")
+        run(db, "INSERT INTO filament_slots(printer_id,slot_number,filament_type,tray_observation) "
+                "VALUES(9,3,'empty',:state)", state=json.dumps({'rack_filament_sources': sources}))
+
+    waiting = {'code': 'no_printer_can_run_it', 'detail': 'printer pinned to this job does not have PETG loaded'}
+    feed('PETG')
+    assert reasons(db)[962] is None
     assert check_filament_compatibility(9, 'PETG', current_user=OPERATOR, db=db)['filament_warnings'] == []
+    feed('ABS')
+    advisory, = check_filament_compatibility(9, 'PETG', current_user=OPERATOR, db=db)['filament_warnings']
+    assert advisory.startswith('Job requires PETG but printer has ') and 'ABS' in advisory
+    assert reasons(db)[962] == waiting
+    feed(None)
+    advisory, = check_filament_compatibility(9, 'PETG', current_user=OPERATOR, db=db)['filament_warnings']
+    assert 'ABS' not in advisory and advisory.startswith('Job requires PETG but printer has ')
+    if not empty_ams:
+        assert reasons(db)[962] == waiting
+    # A reading whose label is not recognised names no material: the position counts as empty,
+    # so a printer with a known AMS load keeps the job's waiting reason.
+    feed('PETG-unlisted')
+    advisory, = check_filament_compatibility(9, 'PETG', current_user=OPERATOR, db=db)['filament_warnings']
+    assert advisory.startswith('Job requires PETG but printer has ') and 'UNKNOWN' not in advisory.upper()
+    if not empty_ams:
+        assert reasons(db)[962] == waiting
+    # An unidentified rack never counts a reading as loaded.
+    feed('PETG')
+    run(db, "UPDATE printers SET model=NULL WHERE id=9")
+    assert check_filament_compatibility(9, 'PETG', current_user=OPERATOR, db=db)['filament_warnings'] != []
+

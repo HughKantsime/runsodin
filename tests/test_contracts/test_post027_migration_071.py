@@ -1,6 +1,8 @@
 """Spool history across bootstrap, monitor events, and hardware retirement."""
+import json
 from contextlib import contextmanager
 from importlib import import_module
+from pathlib import Path
 from threading import Thread
 from types import SimpleNamespace
 
@@ -263,6 +265,68 @@ def test_pause_keeps_last_running_slot_until_finish(unknown):
     stage('FINISH', '128')
     stage('PAUSE', unknown)
     assert monitor._feeding_slot is None
+
+
+def rack_report(state, source=None, **fields):
+    raw = {'gcode_state': state, **fields}
+    if source is not None:
+        raw['device'] = {'extruder': {'info': [{'id': 0, 'snow': source}]}}
+    return raw
+
+
+def test_captured_rack_feed_sets_the_mounted_position_not_tray_now():
+    """Dec 8 2026 capture: tray_now reads 255 then 0 while the printer feeds from the external source at position 8."""
+    capture = json.loads((Path(__file__).parents[1] / 'fixtures/telemetry/h3c-external-feed-capture-2026-12-08.json').read_bytes())
+    monitor = SimpleNamespace(_identified_h3c=True)
+    seen = []
+    for row in capture['feed']:
+        live_state.stage_mqtt(monitor, SimpleNamespace(mqtt_retained=False), {
+            'gcode_state': row['gcode_state'], 'stg_cur': row['stg_cur'], 'ams': {'tray_now': row['tray_now']},
+            'device': {'extruder': {'state': row['extruder_state'], 'info': row['extruder_info']}}})
+        seen.append((row['gcode_state'], monitor._feeding_slot))
+    assert seen == [('FINISH', None), ('PREPARE', None)] + [('RUNNING', 3)] * 2 + [('RUNNING', 8)] * 3
+
+
+def test_rack_pause_keeps_the_last_mounted_position_until_finish():
+    monitor = SimpleNamespace(_identified_h3c=True)
+
+    def stage(raw, retained=False):
+        live_state.stage_mqtt(monitor, SimpleNamespace(mqtt_retained=retained), raw)
+
+    stage(rack_report('RUNNING', (32 << 8) | 2))
+    stage(rack_report('RUNNING', 248 << 8, ams={'tray_now': '0'}))
+    assert monitor._feeding_slot == 8
+    stage(rack_report('RUNNING', ams={'tray_now': '4'}))  # tray_now alone names nothing on a rack
+    stage(rack_report('PAUSE', 255 << 8))                  # a runout can report no source before the pause is handled
+    stage(rack_report('PAUSE'))
+    assert monitor._feeding_slot == 8
+    stage(rack_report('PAUSE', 'bad'))
+    assert monitor._feeding_slot is None
+    stage(rack_report('RUNNING', (32 << 8) | 6))
+    assert monitor._feeding_slot == 7
+    stage(rack_report('RUNNING', (32 << 8) | 5), retained=True)
+    assert monitor._feeding_slot is None
+    stage(rack_report('RUNNING', (32 << 8) | 6))
+    stage(rack_report('FINISH', (32 << 8) | 6))
+    stage(rack_report('PAUSE', 255 << 8))
+    assert monitor._feeding_slot is None
+
+
+@both
+def test_rack_runout_is_recorded_for_the_spool_bound_to_the_mounted_position(native_engine, runout_monitor):
+    bootstrap_database(native_engine)
+    with native_engine.begin() as c:
+        seed(c)
+        c.exec_driver_sql('INSERT INTO filament_slots(printer_id,slot_number,assigned_spool_id) VALUES(701,1,702),(701,8,701)')
+    monitor, events, finish_writes = runout_monitor
+    monitor._identified_h3c = True
+    live_state.stage_mqtt(monitor, SimpleNamespace(), rack_report('RUNNING', 248 << 8, ams={'tray_now': '0'}))
+    live_state.stage_mqtt(monitor, SimpleNamespace(), rack_report('PAUSE', 255 << 8, ams={'tray_now': '255'}))
+    monitor._on_state_change('RUNNING', 'PAUSE')
+    finish_writes()
+    assert events[:2] == ['runout', 'paused']
+    with native_engine.connect() as c:
+        assert readings(c) == [(701, 'runout', 701, None)]
 
 
 @both

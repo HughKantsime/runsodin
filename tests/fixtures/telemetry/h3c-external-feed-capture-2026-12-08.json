@@ -1,0 +1,179 @@
+{
+ "source": "Farm H3C, Bambu Studio 2.09.01.70 send to position 8 (externally fed TPU), Tue Dec 8 2026 11:47 EST. Secrets cut at capture.",
+ "project_file_echo": {
+  "time": "11:47:29",
+  "print": {
+   "ams_mapping": [
+    248
+   ],
+   "ams_mapping2": [
+    {
+     "ams_id": 248,
+     "slot_id": 0
+    }
+   ],
+   "auto_bed_leveling": 2,
+   "bed_leveling": false,
+   "bed_type": "textured_plate",
+   "cfg": "14",
+   "command": "project_file",
+   "err_code": 0,
+   "extrude_cali_flag": 0,
+   "extrude_cali_manual_mode": 0,
+   "file": "mm11-test-plate.gcode.gcode.3mf",
+   "flow_cali": false,
+   "is_from_mqtt": true,
+   "layer_inspect": true,
+   "md5": "[cut]",
+   "nozzle_offset_cali": 2,
+   "param": "Metadata/plate_1.gcode",
+   "profile_id": "0",
+   "project_id": "0",
+   "reason": "SUCCESS",
+   "result": "SUCCESS",
+   "sequence_id": "20005",
+   "subtask_id": "0",
+   "subtask_name": "mm11-test-plate.gcode",
+   "task_id": "0",
+   "timelapse": true,
+   "url": "[cut]",
+   "use_ams": true,
+   "vibration_cali": false
+  }
+ },
+ "feed": [
+  {
+   "time": "10:27:33",
+   "extruder_info": [
+    {
+     "id": 0,
+     "snow": 8194,
+     "spre": 8194,
+     "star": 8194,
+     "stat": 393216
+    }
+   ],
+   "extruder_state": 1,
+   "gcode_state": "FINISH",
+   "stg_cur": -1,
+   "subtask": "odin-dispatch-b11b7c354e154d42969cfc08c7f2a7a4",
+   "tray_now": "255",
+   "tray_pre": "255",
+   "tray_tar": "255"
+  },
+  {
+   "time": "11:47:29",
+   "extruder_info": [
+    {
+     "id": 0,
+     "snow": 8194,
+     "spre": 8194,
+     "star": 8194,
+     "stat": 393216
+    }
+   ],
+   "extruder_state": 1,
+   "gcode_state": "PREPARE",
+   "stg_cur": -1,
+   "subtask": "mm11-test-plate.gcode",
+   "tray_now": "255",
+   "tray_pre": "255",
+   "tray_tar": "255"
+  },
+  {
+   "time": "11:47:31",
+   "extruder_info": [
+    {
+     "id": 0,
+     "snow": 8194,
+     "spre": 8194,
+     "star": 8194,
+     "stat": 196608
+    }
+   ],
+   "extruder_state": 1,
+   "gcode_state": "RUNNING",
+   "stg_cur": -1,
+   "subtask": "mm11-test-plate.gcode",
+   "tray_now": "255",
+   "tray_pre": "255",
+   "tray_tar": "255"
+  },
+  {
+   "time": "11:47:37",
+   "extruder_info": [
+    {
+     "id": 0,
+     "snow": 8194,
+     "spre": 8194,
+     "star": 8194,
+     "stat": 196608
+    }
+   ],
+   "extruder_state": 1,
+   "gcode_state": "RUNNING",
+   "stg_cur": 13,
+   "subtask": "mm11-test-plate.gcode",
+   "tray_now": "255",
+   "tray_pre": "255",
+   "tray_tar": "255"
+  },
+  {
+   "time": "11:47:56",
+   "extruder_info": [
+    {
+     "id": 0,
+     "snow": 63488,
+     "spre": 63488,
+     "star": 63488,
+     "stat": 329738
+    }
+   ],
+   "extruder_state": 1,
+   "gcode_state": "RUNNING",
+   "stg_cur": 74,
+   "subtask": "mm11-test-plate.gcode",
+   "tray_now": "255",
+   "tray_pre": "255",
+   "tray_tar": "255"
+  },
+  {
+   "time": "11:47:57",
+   "extruder_info": [
+    {
+     "id": 0,
+     "snow": 63488,
+     "spre": 63488,
+     "star": 63488,
+     "stat": 328448
+    }
+   ],
+   "extruder_state": 1,
+   "gcode_state": "RUNNING",
+   "stg_cur": 74,
+   "subtask": "mm11-test-plate.gcode",
+   "tray_now": "255",
+   "tray_pre": "255",
+   "tray_tar": "255"
+  },
+  {
+   "time": "11:47:58",
+   "extruder_info": [
+    {
+     "id": 0,
+     "snow": 63488,
+     "spre": 63488,
+     "star": 63488,
+     "stat": 197376
+    }
+   ],
+   "extruder_state": 1,
+   "gcode_state": "RUNNING",
+   "stg_cur": 74,
+   "subtask": "mm11-test-plate.gcode",
+   "tray_now": "0",
+   "tray_pre": "0",
+   "tray_tar": "255"
+  }
+ ]
+}
