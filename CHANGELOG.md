@@ -11,6 +11,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Maintenance alerts are raised only when the licence includes Maintenance (Pro, Education and Enterprise). A Community install, or one whose licence has lapsed, no longer gets due-soon or overdue alerts for maintenance it cannot open; maintenance records and alerts already raised stay readable.
 - Used length is shown beside remaining length on spool cards, in the spool edit and use windows and when you scan a spool, for filaments with a density and a diameter.
 - Organisation settings: with Telegram chosen, the alert address field is labelled "Bot token and chat" and asks for `bot_token|chat_id`, and a refused value shows the server's reason as written.
 - The upload drop zone names every accepted file type (.3mf, .gcode and .bgcode).
