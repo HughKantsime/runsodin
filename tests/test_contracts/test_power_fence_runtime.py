@@ -59,7 +59,7 @@ def test_observed_on_and_cooldown_off_commit_fences(runtime):
     # Exercise the actual callback synchronously with an inert timer.
     callbacks = []
     monkey = pytest.MonkeyPatch()
-    monkey.setattr(module.threading, 'Timer', lambda delay, callback: (callbacks.append(callback) or SimpleNamespace(start=lambda: None, cancel=lambda: None)))
+    monkey.setattr(module.threading, 'Timer', lambda delay, callback: (callbacks.append(callback) or SimpleNamespace(start=lambda: None, cancel=lambda: None, is_alive=lambda: False, daemon=False)))
     try:
         module.on_print_complete(599, print_job_id=599)
         callbacks[0]()
@@ -433,7 +433,7 @@ def test_cooldown_captures_trigger_before_idle_telemetry_then_rechecks_at_send(r
     module, engine, calls, workers = runtime
     callbacks = []
     monkeypatch.setattr(module.threading, 'Timer', lambda delay, callback:
-        (callbacks.append(callback) or SimpleNamespace(start=lambda: None, cancel=lambda: None)))
+        (callbacks.append(callback) or SimpleNamespace(start=lambda: None, cancel=lambda: None, is_alive=lambda: False, daemon=False)))
     with engine.begin() as conn:
         conn.execute(text("UPDATE print_jobs SET status='completed',ended_at=CURRENT_TIMESTAMP WHERE id=599"))
     # Completion may commit before the next printer telemetry poll reaches IDLE.
