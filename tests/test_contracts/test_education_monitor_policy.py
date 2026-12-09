@@ -354,11 +354,21 @@ def test_prusalink_stopped_maps_to_cancelled_not_completed(monkeypatch) -> None:
     )
 
     class _NoopThread:
+        # Patched onto the global threading module: anything else that starts a thread meanwhile
+        # gets this, so it carries the Thread surface callers use (D198).
+        daemon = True
+
         def __init__(self, *args, **kwargs):
             pass
 
         def start(self):
             pass
+
+        def join(self, timeout=None):
+            pass
+
+        def is_alive(self):
+            return False
 
     monkeypatch.setattr(prusalink_monitor.threading, "Thread", _NoopThread)
     monitor = prusalink_monitor.PrusaLinkMonitorThread(9, "Prusa", "127.0.0.1")
