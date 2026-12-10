@@ -9,6 +9,10 @@ All notable changes to O.D.I.N. are documented here.
 - Spools and the filament library have an Export control (CSV or JSON) that downloads exactly the rows your current search and filters show. It is offered on tablet and desktop widths, on plans that include export.
 - The filament library can be filtered by your filament custom fields, with the same controls as the Spools page.
 
+### Changed
+
+- PostgreSQL backups made with ODIN 2.10.0 can be restored after a later update changes the database schema.
+
 ### Fixed
 
 - Maintenance alerts are raised only when the licence includes Maintenance (Pro, Education and Enterprise). A Community install, or one whose licence has lapsed, no longer gets due-soon or overdue alerts for maintenance it cannot open; maintenance records and alerts already raised stay readable.

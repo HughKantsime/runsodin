@@ -78,6 +78,27 @@ def test_generated_child_temp_is_private_only_in_future_eras(tmp_path, monkeypat
     assert not work.exists()
 
 
+def test_twenty_migration_era_lists_every_addition_and_keeps_private_child_temp():
+    import json
+
+    current = freeze.SCHEMA / 'preserved086'
+    manifest = json.loads((current / 'manifest.json').read_bytes())
+    frozen = freeze.control_files(manifest, 86, 66, migration='python:086-plate-clear-gate')
+    for name, raw in frozen.items():
+        assert raw == (current / name).read_bytes()
+    additions = sorted(set(manifest['ledger_ids']) - set(freeze.base_manifest(66)['ledger_ids']))
+    assert len(additions) == 20 and additions[0] == 'python:067-printer-offline-alert'
+    assert '{' + ', '.join(repr(item) for item in additions) + '}' in frozen['integrity.py'].decode()
+    parent = frozen['__init__.py'].decode()
+    assert "'TMPDIR':str(control_path.parent)}" in parent and "prefix='preserved086-parent-',dir=work)" in parent
+
+    # The next era inherits the private child temp from 086 without re-applying it.
+    future_manifest = {**manifest, 'profile': 'restore-087', 'ledger_ids': [*manifest['ledger_ids'], 'python:087-future']}
+    future = freeze.control_files(future_manifest, 87, 86, migration='python:087-future')
+    assert future['__init__.py'].decode().count("'TMPDIR':str(control_path.parent)}") == 1
+    assert "ERA_MIGRATION}" in future['integrity.py'].decode()
+
+
 @pytest.mark.parametrize('anchor', ["'PYTHONDONTWRITEBYTECODE':'1'}", "prefix='preserved066-parent-')"])
 @pytest.mark.parametrize('copies', [0, 2])
 def test_future_wrapper_requires_each_anchor_once(monkeypatch, anchor, copies):
