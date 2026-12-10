@@ -173,6 +173,7 @@ def list_orders(
             status=o.status,
             revenue=o.revenue,
             order_date=o.order_date,
+            created_at=o.created_at,
             item_count=len(o.items),
             fulfilled=bool(o.items) and all(
                 item.fulfilled_quantity >= (1 if item.quantity is None else item.quantity) for item in o.items
