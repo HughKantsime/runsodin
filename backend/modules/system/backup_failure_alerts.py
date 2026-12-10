@@ -9,7 +9,7 @@ from pathlib import Path
 from sqlalchemy import func, select, text
 
 BACKUP_ALERT_TITLE = 'Database backup failed'
-_ADMIN_DATABASE_KINDS = ('backup_failed', 'database_integrity')
+_ADMIN_DATABASE_KINDS = ('backup_failed', 'database_integrity', 'disk_space_low')
 
 
 _MISSED_MESSAGES = {
@@ -43,6 +43,11 @@ def backup_failure_reason(error):
 
 def is_admin_database_alert(metadata):
     return isinstance(metadata, dict) and metadata.get('kind') in _ADMIN_DATABASE_KINDS
+
+
+def active_platform_admins(db):
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant SQL, no user input
+    return db.execute(text("SELECT id FROM users WHERE role='admin' AND group_id IS NULL AND is_active IS TRUE")).scalars().all()
 
 
 def stage_admin_alert(db, title, message, metadata, admins):
@@ -83,8 +88,7 @@ def publish_backup_failure(error, *, session_factory=None, now=None):
         # A separate lock avoids reacquiring the restore lock held by safety backups.
         # The persisted alert query survives restarts and includes read/dismissed alerts.
         with restore_lock(Path(tempfile.gettempdir()) / 'odin-backup-failure-alerts.lock'):
-            # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant SQL, no user input
-            admins = db.execute(text("SELECT id FROM users WHERE role='admin' AND group_id IS NULL AND is_active IS TRUE")).scalars().all()
+            admins = active_platform_admins(db)
             pending = []
             for user_id in admins:
                 existing = db.execute(select(alerts.c.metadata_json).where(

@@ -78,7 +78,8 @@ def _system_info() -> dict:
 
     # Disk via os.statvfs
     try:
-        st = os.statvfs("/data")
+        from modules.system.disk_space_alerts import data_directory
+        st = os.statvfs(data_directory())
         info["disk"] = {
             "total_bytes": st.f_frsize * st.f_blocks,
             "free_bytes": st.f_frsize * st.f_bavail,

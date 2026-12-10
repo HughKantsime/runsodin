@@ -32,6 +32,7 @@ log = logging.getLogger("odin.report_runner")
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:////data/odin.db")
 POLL_INTERVAL = 60  # seconds
+DISK_CHECK_INTERVAL = 300
 GUARDIAN_WATCH_DELAY_SECONDS = 300
 _STARTED_AT = time.monotonic()
 
@@ -501,7 +502,8 @@ def _check_database_guardian():
 
 def main_loop():
     """Main polling loop."""
-    from modules.system.services import check_for_scheduled_update
+    from modules.system.services import check_disk_space, check_for_scheduled_update
+    next_disk_check = 0
     started = datetime.now(timezone.utc)
     log.info("Report runner daemon started")
 
@@ -516,6 +518,13 @@ def main_loop():
         except Exception as e:
             log.error(f"Main loop error: {e}")
 
+        now = time.monotonic()
+        if now >= next_disk_check:
+            next_disk_check = now + DISK_CHECK_INTERVAL
+            try:
+                check_disk_space(SessionLocal)
+            except Exception as exc:
+                log.error("Disk space alert check failed (%s)", type(exc).__name__)
         _check_database_guardian()
         time.sleep(POLL_INTERVAL)
         # The first update poll is after the sleep, never at process startup.

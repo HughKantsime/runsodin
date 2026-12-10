@@ -177,18 +177,26 @@ def encode_timelapse(timelapse_id: int, *, printer_id=None, nonce=None, job_id=N
 
 def finalize_stale_timelapses():
     """Copy expected tickets, then end the reader before encode/reconciliation."""
-    from core.base import JobStatus
+    from modules.archives.timelapse_encode import TERMINAL_JOB_STATES
+    from modules.archives.timelapse_refusals import warn_refusal
     try:
         with SessionLocal() as session:
-            rows=session.execute(text("SELECT t.id,t.printer_id,t.print_job_id,t.ownership_operation_id "
-                "FROM timelapses t JOIN jobs j ON j.id=t.print_job_id "
-                "WHERE t.status IN ('capturing','encoding') AND j.status IN (:completed,:failed,:cancelled) "
-                "AND t.retirement_operation_id IS NULL"),{'completed':JobStatus.COMPLETED.value,'failed':JobStatus.FAILED.value,'cancelled':JobStatus.CANCELLED.value}).fetchall()
-            tickets=[]
-            for tid,pid,jid,nonce in rows:
-                if type(nonce) is str:tickets.append((pid,CaptureTicket(tid,nonce,jid)))
-        for pid,ticket in tickets:
-            encode_timelapse(ticket.timelapse_id,printer_id=pid,nonce=ticket.nonce,job_id=ticket.job_id)
+            rows = session.execute(text(
+                "SELECT t.id,t.printer_id,t.print_job_id,t.ownership_operation_id,j.id,j.status,t.retirement_operation_id "
+                "FROM timelapses t LEFT JOIN jobs j ON j.id=t.print_job_id "
+                "WHERE t.status IN ('capturing','encoding')"
+            )).fetchall()
+        for tid, pid, jid, nonce, matched_job, status, retirement in rows:
+            if retirement is not None:
+                warn_refusal(tid, 'retirement_pending')
+            elif matched_job is None:
+                warn_refusal(tid, 'job_missing')
+            elif status not in TERMINAL_JOB_STATES:
+                warn_refusal(tid, 'job_not_terminal')
+            elif type(nonce) is not str:
+                warn_refusal(tid, 'owner_unresolved')
+            else:
+                encode_timelapse(tid, printer_id=pid, nonce=nonce, job_id=jid)
     except Exception:
         log.error('Stale timelapse finalization could not be confirmed')
 

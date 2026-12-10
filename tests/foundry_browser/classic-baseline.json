@@ -73,7 +73,7 @@
     "frontend/src/pages/models/ProfileHistory.tsx": "eff558628e11b85f42f2fa7e4ab73a42c4f22cbf455e793f9f990265adfaf90b",
     "frontend/src/pages/models/Profiles.tsx": "310ff1e5f29047c7d3287c4ef5f963fd6426257eb6dcf8b3051878c6783b675f",
     "frontend/src/pages/models/Projects.tsx": "2166497cb6be6555830fdab386afec30f0045565f1d7022964e62fbcddaa630a",
-    "frontend/src/pages/notifications/Alerts.tsx": "1214cd110c16ee5f720b2e86ca88e9423f032edb97a109a1ebf484363201e3dc",
+    "frontend/src/pages/notifications/Alerts.tsx": "a416225001537fe5c1495ddf39911fd9eaf44fa53d543a6601d62ebcde2ba316",
     "frontend/src/pages/orders/Calculator.tsx": "ecfef257872f3c13efec2a845dc16f87225d38114c80c98db8350d468b999df7",
     "frontend/src/pages/orders/Orders.tsx": "322a0840fb9c8b90b343db6b2a66e4af4d198a8f2c655192eb969ad2bea96c2a",
     "frontend/src/pages/orders/Products.tsx": "8f2dabc3b458ea701daa74f2be23bdf7508f4e003183688ae36bc941258f7daf",

@@ -253,6 +253,7 @@ export default function Alerts() {
   }
 
   const getActionLink = (alert) => {
+    if (alert.metadata_json?.kind === 'disk_space_low') return { label: 'View Timelapses', path: '/timelapses' }
     if (ADMIN_DATABASE_ALERT_KINDS.has(alert.metadata_json?.kind)) {
       return { label: 'Database Backups', path: '/settings?tab=system#backups' }
     }
