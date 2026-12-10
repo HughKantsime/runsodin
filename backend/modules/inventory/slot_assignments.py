@@ -228,7 +228,7 @@ def external_feed_departure(number, state, reason, spool_id, h3c):
             or spool_id is None or anchor.get('spool_id') != spool_id):
         return reason
     from core.base import FilamentType
-    from modules.printers.rack_filament import external_filament
+    from modules.printers.services import external_filament
     # The state this report produces; the AMS sync stamps ams_unit 32 on every H3C row.
     fed = external_filament(number, FilamentType.EMPTY, {**state, 'ams_unit': 32})
     if fed is None or fed['filament_type'] != anchor.get('filament_type'):
@@ -246,8 +246,7 @@ def link_external_feed(db, slot):
     """
     import json
     from core.display_json import display_tray_state
-    from modules.printers.printer_models import identified_h3c
-    from modules.printers.rack_filament import external_filament
+    from modules.printers.services import external_filament, identified_h3c
     anchor = None
     if slot.assigned_spool_id is not None:
         printer = db.get(Printer, slot.printer_id)
