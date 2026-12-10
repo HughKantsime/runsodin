@@ -17,6 +17,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Filament demand names the first job that will run short by scheduled start and shows its time in the farm’s time zone. Shortage alerts include that time when available and say when the shortage is for orders owed. Scanning on a device without a camera opens manual entry with a message explaining why. Order Profit & Loss identifies costs ODIN does not measure.
 - The camera address hint in the printer form now names every address type ODIN accepts for that printer.
 - On the Jobs page, a printing job now links to its printer, where you can confirm Stop. Cancel is still available for queued jobs.
 - Printer cards now say when Pause, Resume and Stop are hidden because of your role, or because ODIN cannot reach the server. The emergency panel also identifies commands a printer model does not support.

@@ -8,19 +8,18 @@ from math import ceil, floor, isfinite
 
 from sqlalchemy import DateTime, Numeric, bindparam, case, cast, func, literal_column, text
 
-from core.base import DEFAULT_JOB_PRIORITY
 from core.controlled_parts import any_controlled_data, job_visibility
 from core.db_compat import as_utc_datetime, sqlite_utc_timestamp
 from core.display_names import display_names, job_name
 from core.dispatch_payload_selection import SELECTED_PRINT_FILE_JOIN_SQL
-from core.farm_time import farm_today
+from core.farm_time import farm_zone
 from core.filament_estimates import as_json, model_grams, positive, source_grams
 from core.filament_sources import indexed_materials
 from core.print_payload import canonical_loaded_material
 from core.rbac import check_org_access, should_filter_org
 from modules.inventory.models import FilamentLibrary, Spool, SpoolUsage
 from modules.inventory.stock import source_stock_key, spool_stock_key, stock_rollup, visible_stock
-from modules.jobs.services import education_order
+from modules.jobs.services import QUEUE_ORDER_SQL, education_order
 from modules.models_library.services import cached_plate_facts
 from modules.orders.services import IN_HAND, open_components
 
@@ -82,7 +81,7 @@ def job_demand(db, actor, org, scoped):
     scope = 'AND (j.charged_to_org_id=:org OR j.charged_to_org_id IS NULL)' if scoped else ''
     # SchedulerPlanning._run_once orders candidates by priority, position, age and ID,
     # then education_order applies per-printer Education queue positions.
-    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- SELECTED_PRINT_FILE_JOIN_SQL constant, job_visibility's code-built predicate (allow-listed alias) and a literal org scope; statuses, org, priority and user are bound
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant join and queue order, job_visibility's code-built predicate (allow-listed alias) and a literal org scope; statuses, org and user are bound
     query = text(f"""SELECT j.id, j.item_name, m.name AS model_name, m.org_id AS model_org,
         j.quantity AS plates, j.scheduled_start, j.printer_id, j.queue_position, j.plate_index,
         s.id AS submission_id, COALESCE(s.print_file_id,j.print_file_id,m.print_file_id) AS print_file_id,
@@ -93,13 +92,18 @@ def job_demand(db, actor, org, scoped):
         LEFT JOIN education_submissions s ON s.job_id=j.id
         LEFT JOIN print_files pf ON {SELECTED_PRINT_FILE_JOIN_SQL}
         WHERE j.status IN :live AND s.archived_at IS NULL AND ({visible}) {scope}
-        ORDER BY COALESCE(j.priority,:priority), (j.queue_position IS NULL), j.queue_position,
-        j.created_at,j.id""").bindparams(bindparam('live', expanding=True))
-    rows = db.execute(query, dict(params, live=IN_HAND, org=org, priority=DEFAULT_JOB_PRIORITY)).mappings().all()
+        ORDER BY {QUEUE_ORDER_SQL}""").bindparams(bindparam('live', expanding=True))
+    rows = db.execute(query, dict(params, live=IN_HAND, org=org)).mappings().all()
     # The dispatch file can differ from the file used to name a job in the Jobs list.
     foreign_jobs = [r['id'] for r in rows if not check_org_access(actor, r['model_org'])]
     foreign_names = display_names(db, 'job', foreign_jobs, actor, visibility_checked=True)
-    for r in education_order(rows, {r['id'] for r in rows if r['submission_id']}, lambda r, k: r[k]):
+    queue = education_order(rows, {r['id'] for r in rows if r['submission_id']}, lambda r, k: r[k])
+    # Reserve stock by planned start. A stable sort preserves the queue for ties and untimed jobs.
+    def planned_start(row):
+        start = row['scheduled_start']
+        return start is None, as_utc_datetime(start) if start is not None else None
+
+    for r in sorted(queue, key=planned_start):
         model_visible = check_org_access(actor, r['model_org'])
         file_visible = check_org_access(actor, r['file_org'])
         if model_visible:
@@ -218,7 +222,8 @@ def demand_plan(db, actor, org, includes_orders):
     usage, oldest = usage_rates(db, actor, org, aliases, now)
     elapsed = min(Decimal(RATE_WINDOW_DAYS), Decimal(str((now - oldest).total_seconds())) / 86400) if oldest else Decimal(0)
     days = floor(elapsed)
-    today = farm_today(db, now) if days >= 7 else None
+    zone = farm_zone(db)
+    today = now.astimezone(zone).date() if days >= 7 else None
     rolls = _roll_weights(db, actor, org)
     for key, row in rows.items():
         demand = row['queued_g'] + row['owed_g']
@@ -231,5 +236,5 @@ def demand_plan(db, actor, org, includes_orders):
     notes = ['Prints already in progress count in full.']
     if any(row['daily_use_g'] is not None for row in ordered):
         notes.append(f'Run-out dates use the filament recorded as used in the last {days} days.')
-    return dict(generated_at=now, includes_orders=includes_orders, rows=ordered,
+    return dict(generated_at=now, farm_timezone=zone.key, includes_orders=includes_orders, rows=ordered,
                 unknown=unknown, notes=notes, rate_window_days=days)

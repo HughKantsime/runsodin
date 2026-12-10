@@ -117,7 +117,7 @@ describe('certD orders wire contract', () => {
     expect(within(pending).queryByRole('region', { name: 'Linked jobs' })).toBeNull()
   })
 
-  it('F09-9.3 detail P&L shows revenue, estimated BOM COGS, estimated profit/margin per order and unknown actuals', async () => {
+  it('F09-9.3 detail P&L shows revenue, estimated BOM COGS, estimated profit/margin per order and unmeasured actuals', async () => {
     await mount()
     const dialog = await openDetail(rowIndex('WIRE-ETSY-1'), 'WIRE-ETSY-1')
     const row = (label: string) => within(dialog).getByText(label).parentElement!
@@ -125,7 +125,7 @@ describe('certD orders wire contract', () => {
     expect(row('Estimated COGS (BOM)')).toHaveTextContent('EUR 17.00')
     expect(row('Est. Profit')).toHaveTextContent('EUR 40.00')
     expect(row('Est. Margin')).toHaveTextContent('66.7%')
-    for (const label of ['Actual Cost', 'Profit', 'Margin']) expect(row(label)).toHaveTextContent('Unknown')
+    for (const label of ['Actual Cost', 'Profit', 'Margin']) expect(row(label)).toHaveTextContent('Not measured')
   })
 
   it('F09-9.4-03 Download Invoice button in detail modal fetches the PDF endpoint and saves the PDF blob', async () => {

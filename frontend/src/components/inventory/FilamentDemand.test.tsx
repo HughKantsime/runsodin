@@ -12,12 +12,13 @@ const short: DemandRow = {
   threshold_g: 0, below_threshold_after: true,
   used_30d_g: 0, daily_use_g: null, rate_days: 0, rate_basis: 'not_enough_history',
   days_left: null, run_out_on: null, roll_g: 1000, buy_rolls: 1,
-  first_short_job: { job_id: 8, name: 'Bracket x4', scheduled_start: '2026-12-06T12:00:00Z' },
+  first_short_job: { job_id: 8, name: 'Bracket x4', scheduled_start: '2026-12-06T02:30:00Z' },
 }
 
 function mount(plan: Partial<DemandPlan>) {
   vi.spyOn(spools, 'demand').mockResolvedValue({
-    rows: [], unknown: [], notes: [], rate_window_days: 0, generated_at: '2026-12-01T00:00:00Z', includes_orders: true, ...plan,
+    rows: [], unknown: [], notes: [], rate_window_days: 0, generated_at: '2026-12-01T00:00:00Z',
+    farm_timezone: 'America/New_York', includes_orders: true, ...plan,
   })
   render(<MemoryRouter><QueryClientProvider client={new QueryClient()}>
     <FilamentDemand orgId={3} audience="viewer" />
@@ -33,7 +34,7 @@ it('shows amounts, first affected job and missing estimates, and folds sufficien
   expect(spools.demand).toHaveBeenCalledWith(3)
   expect(within(table).getByRole('columnheader', { name: 'Owed for orders' })).toHaveAttribute('scope', 'col')
   expect(within(table).getByText('40 g')).toBeVisible()
-  expect(screen.getByText('Short by 240 g. First job affected: Bracket x4, scheduled Dec 6.')).toBeVisible()
+  expect(screen.getByText(/Short by 240 g\. First job affected: Bracket x4, scheduled Dec 5.*9:30 PM EST\./)).toBeVisible()
   expect(screen.getByText('Gear — No filament estimate for this file')).toBeVisible()
   expect(screen.queryByText('Nothing queued')).toBeNull()
   expect(screen.getByText(/· Blue/)).not.toBeVisible()
@@ -44,6 +45,11 @@ it('shows amounts, first affected job and missing estimates, and folds sufficien
 it('shows the order number and reason when the order cannot be estimated', async () => {
   mount({ unknown: [{ kind: 'order', id: 12, name: 'Order #B12', reason: 'A required model is missing or you cannot view it.' }] })
   expect(await screen.findByText('Order #B12 — A required model is missing or you cannot view it.')).toBeVisible()
+})
+
+it('shows the same scheduled instant on the next calendar day for a UTC farm', async () => {
+  mount({ farm_timezone: 'UTC', rows: [short] })
+  expect(await screen.findByText(/Bracket x4, scheduled Dec 6.*2:30 AM UTC\./)).toBeVisible()
 })
 
 it('omits order amounts for a queue-only reader and explains an empty queue', async () => {
@@ -57,7 +63,7 @@ it('omits order amounts for a queue-only reader and explains an empty queue', as
 it('opens the Demand URL directly without loading the spool list', async () => {
   const list = vi.spyOn(spools, 'list')
   vi.spyOn(spools, 'demand').mockResolvedValue({ rows: [], unknown: [], notes: [],
-    generated_at: '2026-12-01T00:00:00Z', rate_window_days: 0, includes_orders: false })
+    generated_at: '2026-12-01T00:00:00Z', farm_timezone: 'UTC', rate_window_days: 0, includes_orders: false })
   render(<MemoryRouter initialEntries={['/spools?view=demand']}><QueryClientProvider client={new QueryClient()}>
     <Spools />
   </QueryClientProvider></MemoryRouter>)

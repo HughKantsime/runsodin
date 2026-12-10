@@ -167,6 +167,7 @@ export interface DemandRow {
 }
 export interface DemandPlan {
   generated_at: string
+  farm_timezone: string
   rate_window_days: number
   includes_orders: boolean
   rows: DemandRow[]
