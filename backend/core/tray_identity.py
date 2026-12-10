@@ -103,7 +103,8 @@ def advance(previous, tray, bound_tag=None, bound_uuid=None):
     elif observed['exists'] is not False and old and changed and any(old.get(k) != observed[k] for k in ('type', 'sub_brand', 'preset', 'color')):
         pending = True
     state = dict(id=uuid.uuid4().hex if changed or strong else previous['id'], observed=observed, pending=pending)
-    for key in ('rack_filament', 'rack_filament_sources'):
+    # external_feed is the operator's link-time anchor; inventory_moves decides whether it stays.
+    for key in ('rack_filament', 'rack_filament_sources', 'external_feed'):
         if key in previous:
             state[key] = previous[key]
     if pending:
@@ -142,6 +143,9 @@ def departure(previous, tray, bound_tag=None, bound_uuid=None):
 
 def observe(run, slot_id, state, spool_id=None):
     """Persist the pre-departure decision after RFID destinations are applied."""
+    anchor = state.get('external_feed')
+    if not isinstance(anchor, dict) or spool_id is None or anchor.get('spool_id') != spool_id:
+        state.pop('external_feed', None)  # Only the link it was written for keeps it.
     if 'printer_reading' in state:
         identified = state['observed']['tag'] or state['observed']['uuid']
         state['printer_reading'].setdefault('spool_id', spool_id if identified else None)
