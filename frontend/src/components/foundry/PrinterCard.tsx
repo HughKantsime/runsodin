@@ -65,7 +65,7 @@ export default function PrinterCard({ printer, alertMessage, job, next, now, chi
       : <PrintTelemetry job={job} now={now} printing={isPrintingState(printer)} />}
     {hasFault
       ? <FaultActions printer={printer} alertMessage={alertMessage} />
-      : controlActivity(printer) && <PrintControls printerId={printer.id} inline />}
+      : controlActivity(printer) && <PrintControls printer={printer} inline />}
     {job?.recording_note && <p>{job.recording_note}</p>}
     {next && <div className="f-next"><p>Next: {displayName(next)}</p>
       {next.hold && <p>Waiting on you · job held</p>}

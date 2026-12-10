@@ -39,6 +39,16 @@ it('keeps command targets independent of display-only activity and attention', a
  expect(screen.queryByText('Preparing')).toBeNull()
  expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
 })
+it('shows a pending Stop after the printer leaves the active print states', async () => {
+ const now = Date.now()
+ state.fetch.mockResolvedValue([{ id: 199, name: 'Finished printer', gcode_state: 'FINISH', last_seen: new Date(now).toISOString(),
+   pending_control: { action: 'stop', sent_at: new Date(now).toISOString(), deadline_at: new Date(now + 30000).toISOString() } }])
+ render(<EmergencyStop />)
+ fireEvent.click(screen.getByRole('button', { name: 'Emergency controls, 0 active prints' }))
+ expect(await screen.findByText('Stop sent, waiting for the printer')).toBeVisible()
+ expect(screen.getByText('Finished printer')).toBeVisible()
+ expect(screen.queryByRole('button', { name: /^(Pause|Resume|Stop)$/ })).toBeNull()
+})
 it('excludes active states with expired heartbeat from command targets', async () => {
  state.fetch.mockResolvedValue([{ id: 199, name: 'Synthetic stale printer', gcode_state: 'RUNNING', last_seen: '2020-01-01T00:00:00Z' }])
  render(<EmergencyStop />)
@@ -186,16 +196,18 @@ it.each([1000, 3000])('allows a confirmed repeat Stop after %i ms', async delay 
  await act(async () => { replies[1](receipt) })
 })
 
-it.each(['anycubic_lan', 'ultimaker'])('keeps the existing emergency confirmation and request for %s', async api_type => {
- const target = { id: 199, name: 'Printer', api_type, gcode_state: 'RUNNING', last_seen: new Date().toISOString(),
+it.each(['anycubic_lan', 'ultimaker'].flatMap(api_type =>
+ ['RUNNING', 'PAUSED'].map(gcode_state => ({ api_type, gcode_state }))))(
+ 'explains unavailable controls for a $gcode_state $api_type printer', async ({ api_type, gcode_state }) => {
+ const target = { id: 199, name: 'Printer', api_type, gcode_state, last_seen: new Date().toISOString(),
    unavailable_controls: ['pause', 'resume', 'stop'] }
- state.fetch.mockImplementation(async path => path === '/printers' ? [target] : { success: false })
+ state.fetch.mockResolvedValue([target])
  render(<EmergencyStop />)
- fireEvent.click(await screen.findByRole('button', { name: 'Emergency controls, 1 active prints' }))
- expect(screen.getByRole('button', { name: 'Pause' })).toBeVisible()
- fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
- expect(state.fetch).toHaveBeenCalledTimes(1)
- fireEvent.click(screen.getByRole('button', { name: 'Confirm Stop' }))
- expect(state.fetch).toHaveBeenCalledWith('/printers/199/stop', { method: 'POST' })
- expect(await screen.findByRole('status')).toHaveTextContent('Command not confirmed')
+ await act(async () => {})
+ fireEvent.click(screen.getByRole('button', { name: /Emergency controls/ }))
+ for (const action of [gcode_state === 'RUNNING' ? 'Pause' : 'Resume', 'Stop']) {
+   expect(screen.getByText(`${action} from ODIN does not work on this printer model. Use the printer's touchscreen.`)).toBeVisible()
+   expect(screen.queryByRole('button', { name: action })).toBeNull()
+ }
+ expect(state.fetch.mock.calls.map(([path]) => path)).toEqual(['/printers'])
 })

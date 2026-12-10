@@ -190,7 +190,7 @@ it.each([false, true])('gates a firmware-paused CC2 on experimental opt-in (%s)'
  const target = { ...printer, api_type: 'elegoo_cc2', experimental_actions_enabled: enabled,
    gcode_state: 'PAUSED', display_state: 'printing', last_seen: new Date().toISOString() }
  state.fetch.mockReset().mockImplementation(async path => path === '/printers' ? [target] : { success: true })
- render(<PrintControlsProvider><PrintControls printerId={target.id} /></PrintControlsProvider>)
+ render(<PrintControlsProvider><PrintControls printer={target} /></PrintControlsProvider>)
  if (enabled) {
   fireEvent.click(await screen.findByRole('button', { name: 'Resume' }))
   expect(state.fetch).toHaveBeenCalledWith('/printers/199/resume', { method: 'POST' })
@@ -222,6 +222,70 @@ it.each([['RUNNING', 'Pause', 'amber'], ['PAUSE', 'Resume', 'green']])('uses con
  expect(confirm).not.toHaveClass('animate-pulse')
 })
 
+it.each(['Classic', 'Foundry'].flatMap(card => [
+ ['viewer', 'Pause, Resume and Stop need the operator role.'],
+ ['list error', 'Printer status unavailable. Controls will return when ODIN can reach the server.'],
+ ['operator', 'Your role is not allowed to control prints. An administrator can change this in Settings.'],
+ ['admin', 'Your role is not allowed to control prints. An administrator can change this in Settings.'],
+].map(([scenario, reason]) => ({ card, scenario, reason }))))(
+ '$card explains $scenario for an active printer only', async ({ card, scenario, reason }) => {
+ const target = { ...printer, last_seen: new Date().toISOString() }
+ if (scenario !== 'list error') {
+   state.user.role = scenario
+   state.allowed = scenario === 'viewer'
+ }
+ if (scenario === 'list error') state.fetch.mockRejectedValue(new Error('Synthetic list failure'))
+ else state.fetch.mockResolvedValue([target])
+ const surface = (p: typeof target) => <PrintControlsProvider><MemoryRouter>{card === 'Classic'
+   ? <PrinterCard printer={p} {...props} /> : <FoundryPrinterCard printer={p as any} />}</MemoryRouter></PrintControlsProvider>
+ const view = render(surface(target))
+ expect(await screen.findByText(reason)).toBeVisible()
+ expect(screen.queryByRole('button', { name: /^(Pause|Resume|Stop)$/ })).toBeNull()
+ view.rerender(surface({ ...target, gcode_state: 'IDLE' }))
+ expect(screen.queryByText(reason)).toBeNull()
+ expect(screen.queryByRole('button', { name: /^(Pause|Resume|Stop)$/ })).toBeNull()
+})
+
+it('stays empty across successful polls that omit a printing printer', async () => {
+ vi.useFakeTimers()
+ state.fetch.mockReset().mockResolvedValue([])
+ const view = render(<PrintControlsProvider><PrintControls printer={printer} /></PrintControlsProvider>)
+ await act(async () => {})
+ expect(view.container).toBeEmptyDOMElement()
+ await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+ expect(state.fetch).toHaveBeenCalledTimes(2)
+ expect(view.container).toBeEmptyDOMElement()
+})
+
+it('renders nothing when the polled print finishes', async () => {
+ vi.useFakeTimers()
+ state.fetch.mockReset().mockResolvedValueOnce([printer]).mockResolvedValue([{ ...printer, gcode_state: 'FINISH' }])
+ const view = render(<PrintControlsProvider><PrintControls printer={printer} /></PrintControlsProvider>)
+ await act(async () => {})
+ expect(screen.getByRole('button', { name: 'Stop' })).toBeVisible()
+ await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+ expect(view.container).toBeEmptyDOMElement()
+})
+
+it.each(['viewer', 'list error'])('shows no %s reason when the caller supplies only an id', async scenario => {
+ if (scenario === 'viewer') state.user.role = 'viewer'
+ state.fetch.mockRejectedValue(new Error('Synthetic list failure'))
+ const view = render(<PrintControlsProvider><PrintControls printer={{ id: printer.id }} /></PrintControlsProvider>)
+ await act(async () => {})
+ expect(view.container).toBeEmptyDOMElement()
+})
+
+it.each(['IDLE', 'FINISH', 'rack'])('directly mounted controls stay quiet for %s', async scenario => {
+ const target = { ...printer, last_seen: new Date().toISOString() }
+ state.fetch.mockReset().mockResolvedValue([target])
+ const surface = (p: typeof target & { unidentified_rack?: boolean }) => <PrintControlsProvider><PrintControls printer={p} /></PrintControlsProvider>
+ const view = render(surface(target))
+ expect(await screen.findByRole('button', { name: 'Stop' })).toBeVisible()
+ state.user.role = 'viewer'
+ view.rerender(surface(scenario === 'rack' ? { ...target, unidentified_rack: true } : { ...target, gcode_state: scenario }))
+ expect(view.container).toBeEmptyDOMElement()
+})
+
 it.each([true, false])('card and floating controls share permission, Stop confirmation, and pending state (allowed=%s)', async allowed => {
  state.allowed = allowed
  const target = { ...printer, api_type: 'moonraker', last_seen: new Date().toISOString() }
@@ -233,6 +297,7 @@ it.each([true, false])('card and floating controls share permission, Stop confir
  await act(async () => {})
  const card = within(screen.getByTestId('printer-card'))
  if (!allowed) {
+   expect(card.getByText('Your role is not allowed to control prints. An administrator can change this in Settings.')).toBeVisible()
    expect(card.queryByRole('button', { name: 'Pause' })).toBeNull()
    expect(card.queryByRole('button', { name: 'Stop' })).toBeNull()
    return
@@ -513,6 +578,9 @@ it.each(['Classic', 'Foundry'].flatMap(card => [false, true].map(freshPoll => ({
  render(<PrintControlsProvider><MemoryRouter>{card === 'Classic' ? <PrinterCard printer={target} {...props} />
    : <FoundryPrinterCard printer={target as any} />}</MemoryRouter></PrintControlsProvider>)
  expect(await screen.findByText('Stop sent, waiting for the printer')).toBeVisible()
- expect(screen.queryByRole('button', {name: /^(Stop|Resume)$/})).toBeNull()
+ for (const name of ['Resume', 'Stop']) {
+   if (freshPoll) expect(screen.getByRole('button', { name })).toBeEnabled()
+   else expect(screen.queryByRole('button', { name })).toBeNull()
+ }
  expect(faultRegion()).toBeNull()
 })

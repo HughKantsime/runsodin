@@ -15,7 +15,7 @@ export default function EmergencyStop() {
 
   return (
     <>
-      {listError && <PageState kind="error" role="alert">Printer status unavailable. Controls are disabled until status refreshes.</PageState>}
+      {listError && <PageState kind="error" role="alert">Printer status unavailable. Controls will return when ODIN can reach the server.</PageState>}
       {outcome && <div role="status">{outcome.text}</div>}
       {/* Floating Button */}
       <button
@@ -60,7 +60,7 @@ export default function EmergencyStop() {
                     </span>
                   </div>
 
-                  <PrintControls printerId={printer.id} emergency />
+                  <PrintControls printer={printer} />
                 </div>
               )
             })}

@@ -150,7 +150,7 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
   const rack = isH3C(printer)
   const inlineControls = !foundry && (needsYou(printer)
     ? <FaultActions printer={printer} />
-    : controlActivity(printer) && <PrintControls printerId={printer.id} inline />)
+    : controlActivity(printer) && <PrintControls printer={printer} inline />)
   const externallyManagedFilament = printer.filament_source === 'filament-ledger'
 
   const [syncing, setSyncing] = useState(false)

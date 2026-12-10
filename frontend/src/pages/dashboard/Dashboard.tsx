@@ -63,7 +63,7 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
   const isHeating = (bedTarget && bedTarget > 0) || (nozTarget && nozTarget > 0)
   const stage = printer.print_stage && printer.print_stage !== 'Idle' ? printer.print_stage : null
   
-  const inlineControls = controlActivity(printer) && <PrintControls printerId={printer.id} inline />
+  const inlineControls = controlActivity(printer) && <PrintControls printer={printer} inline />
   const isPrinting = online && isActivePrintState(printer)
   const hasError = hmsFaults(printer.hms_errors).length > 0 || (online && displayState(printer) === 'needs_attention')
   const statusColor = hasError ? 'bg-red-500' : isPrinting ? 'bg-[var(--status-completed)]' : online ? 'bg-yellow-500' : 'bg-[var(--brand-text-muted)]'
@@ -206,7 +206,7 @@ function JobQueueItem({ job, onStart, onComplete, onCancel }) {
               <CheckCircle size={14} className="md:w-4 md:h-4" />
             </button>
           )}
-          {canDo('jobs.cancel') && (job.status === 'scheduled' || job.status === 'printing' || job.status === 'pending') && (
+          {canDo('jobs.cancel') && (job.status === 'scheduled' || job.status === 'pending') && (
             <button onClick={() => onCancel(job.id)} className="p-1.5 md:p-2 bg-[var(--brand-input-bg)] hover:bg-red-600 rounded-md transition-colors" aria-label="Cancel job">
               <XCircle size={14} className="md:w-4 md:h-4" />
             </button>

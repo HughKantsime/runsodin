@@ -311,7 +311,7 @@ function JobQueue() {
   const handleAction = (action, jobId, jobName, existingReason, existingNotes) => {
     switch (action) {
       case 'cancel':
-        setConfirmAction({ action: 'cancel', jobId, title: 'Cancel Job', message: 'Cancel this job? If printing, the printer will NOT be stopped automatically.', confirmText: 'Cancel Job', confirmVariant: 'danger' })
+        setConfirmAction({ action: 'cancel', jobId, title: 'Cancel Job', message: 'Cancel this job?', confirmText: 'Cancel Job', confirmVariant: 'danger' })
         break
       case 'repeat': repeatJob.mutate(jobId); break
       case 'delete':

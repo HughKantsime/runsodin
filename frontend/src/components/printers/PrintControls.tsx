@@ -8,16 +8,15 @@ import type { Printer, PrintControlAction } from '../../types/printer'
 import { isOnline } from '../../utils/shared'
 import { activeControl, controlActivity, useControlDeadlines, controlLabel, pendingMessage, unavailableMessage, unprovenHelp, type ControlReceipt } from '../../utils/printControl'
 
-export function mayControlPrint() {
+function controlPermissionReason() {
   const user = getCurrentUser()
-  return !!user && ['operator', 'admin'].includes(user.role) && canDo('printers.edit')
+  if (!user || !['operator', 'admin'].includes(user.role)) return 'Pause, Resume and Stop need the operator role.'
+  if (!canDo('printers.edit')) return 'Your role is not allowed to control prints. An administrator can change this in Settings.'
+  return null
 }
 
-function controlUnavailable(printer: Printer, action: PrintControlAction, emergency: boolean) {
-  // Monitor-only capability labels apply to cards. The emergency panel keeps its
-  // existing request path, where the server decides whether a command can run.
-  if (emergency && ['anycubic_lan', 'ultimaker'].includes(printer.api_type?.trim().toLowerCase() || '')) return false
-  return printer.unavailable_controls?.includes(action)
+export function mayControlPrint() {
+  return controlPermissionReason() === null
 }
 
 function useControlState() {
@@ -62,13 +61,13 @@ function useControlState() {
 
   useControlDeadlines(printers)
 
-  const sendCommand = async (printerId: number, action: PrintControlAction, emergency: boolean) => {
+  const sendCommand = async (printerId: number, action: PrintControlAction) => {
     const target = printers.find(p => p.id === printerId)
     const key = target?.api_type === 'moonraker' ? printerId + action : String(printerId)
     const principal = getCurrentUser()
     if (!target || !mayControlPrint() || !isOnline(target) || !controlActivity(target) ||
         (target.api_type === 'elegoo_cc2' && !target.experimental_actions_enabled) ||
-        controlUnavailable(target, action, emergency) || listError || busy.current.has(key)) return
+        target.unavailable_controls?.includes(action) || listError || busy.current.has(key)) return
     const request = Symbol()
     busy.current.set(key, request)
     latest.current.set(printerId, request)
@@ -123,10 +122,20 @@ export function PrintControlsProvider({ children }: { children: ReactNode }) {
   return <ControlContext.Provider value={state}>{children}</ControlContext.Provider>
 }
 
-export function PrintControls({ printerId, inline = false, emergency = false, messagesOnly = false }: { printerId: number; inline?: boolean; emergency?: boolean; messagesOnly?: boolean }) {
+const muted = 'text-xs text-[var(--brand-text-muted)]'
+
+type PrinterFacts = Pick<Printer, 'id'> & Partial<Pick<Printer, 'gcode_state' | 'unidentified_rack'>>
+
+export function PrintControls({ printer: facts, inline = false }: { printer: PrinterFacts; inline?: boolean }) {
   const controls = usePrintControls()
-  const printer = controls?.printers.find(p => p.id === printerId)
-  if (!controls || !printer || !mayControlPrint()) return null
+  if (!controls) return null
+  const permissionReason = controlPermissionReason()
+  if (permissionReason || controls.listError) {
+    if (!controlActivity(facts) || facts.unidentified_rack) return null
+    return <p className={muted}>{permissionReason || 'Printer status unavailable. Controls will return when ODIN can reach the server.'}</p>
+  }
+  const printer = controls.printers.find(p => p.id === facts.id)
+  if (!printer) return null
   const { loading, confirmStop, setConfirmStop, busy, lastStops, sendCommand, outcome } = controls
   if (printer.api_type === 'elegoo_cc2' && !printer.experimental_actions_enabled) {
     return <p className="text-xs">A platform administrator can enable pause, resume and stop for this Experimental printer.</p>
@@ -140,16 +149,16 @@ export function PrintControls({ printerId, inline = false, emergency = false, me
     : null
   const disabled = (action: PrintControlAction) => (action !== 'stop' && pending?.action === action) ||
     (printer.api_type === 'moonraker' ? isLoading(action) : busy.current.has(String(printer.id)))
-  const unavailable = (action: PrintControlAction) => controlUnavailable(printer, action, emergency)
+  const unavailable = (action: PrintControlAction) => printer.unavailable_controls?.includes(action)
   const toggle = isPaused ? 'resume' : 'pause'
 
   return <>
     {pending && <p>{pendingMessage(printer)}</p>}
-    {!messagesOnly && isOnline(printer) && controlActivity(printer) && <>
+    {isOnline(printer) && controlActivity(printer) && <>
     <div className="flex gap-2">
       {unavailable(toggle) ? <p>{unavailableMessage(toggle)}</p> : isPaused ? (
         <button
-          onClick={() => sendCommand(printer.id, 'resume', emergency)}
+          onClick={() => sendCommand(printer.id, 'resume')}
           disabled={disabled('resume')}
           className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 bg-green-700 text-white hover:bg-green-800 rounded-md text-sm transition-colors disabled:opacity-50"
         >
@@ -158,7 +167,7 @@ export function PrintControls({ printerId, inline = false, emergency = false, me
         </button>
       ) : (
         <button
-          onClick={() => sendCommand(printer.id, 'pause', emergency)}
+          onClick={() => sendCommand(printer.id, 'pause')}
           disabled={disabled('pause')}
           className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 bg-amber-700 text-white hover:bg-amber-800 rounded-md text-sm transition-colors disabled:opacity-50"
         >
@@ -169,7 +178,7 @@ export function PrintControls({ printerId, inline = false, emergency = false, me
 
       {unavailable('stop') ? <p>{unavailableMessage('stop')}</p> : confirmStop === printer.id ? (
         <button
-          onClick={() => sendCommand(printer.id, 'stop', emergency)}
+          onClick={() => sendCommand(printer.id, 'stop')}
           disabled={disabled('stop')}
           className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 bg-red-700 text-white hover:bg-red-800 rounded-md text-sm transition-colors disabled:opacity-50"
         >
@@ -189,6 +198,6 @@ export function PrintControls({ printerId, inline = false, emergency = false, me
     </div>
     {(printer.unproven_controls?.includes(toggle) || printer.unproven_controls?.includes('stop')) && <p>{unprovenHelp}</p>}
     </>}
-    {inline && outcome?.printerId === printerId && <p role="status">{outcome.text}</p>}
+    {inline && outcome?.printerId === facts.id && <p role="status">{outcome.text}</p>}
   </>
 }
