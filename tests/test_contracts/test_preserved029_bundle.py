@@ -457,7 +457,7 @@ def test_killed_child_drops_only_databases_it_created(tmp_path, monkeypatch):
 @pytest.mark.parametrize(("failed_drop", "deadline_expired"), [
     (None, False), ("stage", False), ("child", False), ("stage", True),
 ])
-def test_killed_child_create_finishes_before_cleanup(tmp_path, monkeypatch, caplog, failed_drop, deadline_expired):
+def test_killed_child_create_finishes_before_cleanup(restore_temp_root, tmp_path, monkeypatch, caplog, failed_drop, deadline_expired):
     from unittest.mock import MagicMock
     from sqlalchemy.engine import make_url
     from core import database_config
@@ -548,7 +548,7 @@ def test_killed_child_create_finishes_before_cleanup(tmp_path, monkeypatch, capl
 
 
 @pytest.mark.parametrize("outcome", ["raises", "partial", "unreported", "still present", "fresh stage"])
-def test_sweep_waits_for_stages_before_legacy_child(tmp_path, monkeypatch, outcome):
+def test_sweep_waits_for_stages_before_legacy_child(restore_temp_root, tmp_path, monkeypatch, outcome):
     from modules.system import restore_artifacts as artifacts
     stages = ["odin_validate_" + digit * 20 for digit in "ab"]
     child = "odin_validate_" + "0" * 20
@@ -593,7 +593,7 @@ def test_sweep_waits_for_stages_before_legacy_child(tmp_path, monkeypatch, outco
     assert not databases and not artifacts.journal_entries(tmp_path)
 
 
-def test_sweep_top_level_child_checks_recorded_parent(tmp_path, monkeypatch):
+def test_sweep_top_level_child_checks_recorded_parent(restore_temp_root, tmp_path, monkeypatch):
     from modules.system import restore_artifacts as artifacts
     parent, child = ["odin_validate_" + digit * 20 for digit in "f0"]
     artifacts.record(tmp_path, child, parent=parent)
@@ -637,7 +637,7 @@ def test_maintenance_login_denied_on_owned_stage(tmp_path, monkeypatch):
     assert len(calls) == 2 and calls[1].args[0].startswith("DROP DATABASE IF EXISTS ")
 
 
-def test_startup_sweep_drops_only_stale_journaled_databases_and_files(tmp_path):
+def test_startup_sweep_drops_only_stale_journaled_databases_and_files(restore_temp_root, tmp_path):
     from modules.system import restore_artifacts
     backups = tmp_path / "backups"; backups.mkdir()
     old, fresh = "odin_validate_" + "1" * 20, "odin_validate_" + "2" * 20
@@ -719,7 +719,7 @@ def test_supervised_cleans_up_when_listing_existing_databases_fails(tmp_path):
     assert not work.exists() and not (journal / work.name).exists()
 
 
-def test_sweep_never_drops_intent_only_names_and_removes_empty_child_journals(tmp_path):
+def test_sweep_never_drops_intent_only_names_and_removes_empty_child_journals(restore_temp_root, tmp_path):
     from modules.system import restore_artifacts
     backups = tmp_path / "backups"; backups.mkdir()
     journal = restore_artifacts.journal_dir(backups)
@@ -767,3 +767,9 @@ def test_an_early_ledger_refusal_stops_pg_restore_at_once(routed, monkeypatch, t
     else:
         raise AssertionError("pg_restore kept running after the ledger was refused")
     assert held
+
+
+def test_stale_029_work_and_confirmed_child_journal_are_cleaned(tmp_path, restore_temp_root):
+    from .preserved_restore_helpers import assert_stale_restore_cleanup
+
+    assert_stale_restore_cleanup("029", tmp_path / "backups", restore_temp_root)

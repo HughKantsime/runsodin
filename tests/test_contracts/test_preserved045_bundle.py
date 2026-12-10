@@ -109,3 +109,9 @@ def test_known_defect_postgres_restore_cannot_import_its_backup_service():
     result = run_frozen(RUNNER, RESTORE_CLOSURE)
     assert result.returncode != 0
     assert 'Preserved045 dependency is not admitted: modules.system.backup_failure_alerts' in result.stderr
+
+
+def test_stale_045_work_and_confirmed_child_journal_are_cleaned(tmp_path, restore_temp_root):
+    from .preserved_restore_helpers import assert_stale_restore_cleanup
+
+    assert_stale_restore_cleanup("045", tmp_path / "backups", restore_temp_root)

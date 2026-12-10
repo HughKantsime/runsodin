@@ -115,30 +115,10 @@ def test_child_parent_protocol_matches():
     assert preserved066._ACK.fullmatch(b'preserved066-validated:66\n')
 
 
-def test_stale_066_work_and_confirmed_child_journal_are_cleaned(tmp_path, monkeypatch):
-    import os
-    import time
-    from modules.system import restore_artifacts as artifacts
-    monkeypatch.setattr(artifacts.tempfile, "tempdir", str(tmp_path))
-    monkeypatch.setattr(artifacts, "_POSIX_TEMP_DIRS", (tmp_path,))
-    journal = artifacts.journal_dir(tmp_path)
-    child = journal/('.odin-preserved066-'+'a'*20)
-    child.mkdir(mode=0o700)
-    confirmed = 'odin_validate_'+'b'*20
-    intended = 'odin_validate_'+'c'*20
-    (child/confirmed).write_text('')
-    (child/(intended+'.intent')).write_text('')
-    work = tmp_path/('.odin-preserved066-'+'d'*20)
-    work.mkdir()
-    unrelated = tmp_path/'keep-me'
-    unrelated.mkdir()
-    old = time.time()-7*3600
-    for path in (child/confirmed, child/(intended+'.intent'), child, work, unrelated):
-        os.utime(path, (old, old))
-    asked = []
-    result = artifacts.sweep_stale(tmp_path, 'unused', None, drop=lambda names: asked.extend(names) or names)
-    assert asked == [confirmed] and result['databases'] == [confirmed]
-    assert not child.exists() and not work.exists() and unrelated.exists()
+def test_stale_066_work_and_confirmed_child_journal_are_cleaned(tmp_path, restore_temp_root):
+    from .preserved_restore_helpers import assert_stale_restore_cleanup
+
+    assert_stale_restore_cleanup("066", tmp_path / "backups", restore_temp_root)
 
 
 def test_released066_restore_closure_imports_only_frozen_sources():

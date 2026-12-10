@@ -52,3 +52,9 @@ def test_preserved036_tampered_sources_refused(tmp_path, changed):
     with (target/changed).open('ab') as file:file.write(b'\n# changed\n')
     with pytest.raises(Preserved036Error,match='differs'):
         check_package(target)
+
+
+def test_stale_036_work_and_confirmed_child_journal_are_cleaned(tmp_path, restore_temp_root):
+    from .preserved_restore_helpers import assert_stale_restore_cleanup
+
+    assert_stale_restore_cleanup("036", tmp_path / "backups", restore_temp_root)
