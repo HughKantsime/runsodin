@@ -188,6 +188,59 @@ def verify_released066_data(connection):
     assert rows == [('Model service', 'models', json.dumps(['X1', 'P1S'])), ('General service', None, None)]
 
 
+RELEASED086_MIGRATIONS = (
+    'python:067-printer-offline-alert', 'python:068-maintenance-intervals', 'python:069-alert-send-claims',
+    'python:070-printer-delete-history', 'python:071-spool-weight-readings', 'python:072-filament-record',
+    'python:073-spoolman-filament-id', 'python:074-open-catalogue', 'python:075-custom-fields',
+    'python:076-spool-tags', 'python:077-label-designs', 'python:078-job-not-before-printer-bed-clear',
+    'python:079-slicer-arrival', 'python:080-first-layer-done-alert', 'python:081-serial-sequences',
+    'python:082-automation-hooks', 'python:083-label-subject', 'python:084-serial-packing',
+    'python:085-printer-reservations', 'python:086-plate-clear-gate',
+)
+
+
+RELEASED086_ARCHIVE_SOURCE = '''
+import importlib,json,os,sys
+import core
+from sqlalchemy import text
+from core.database_config import create_database_engine
+from core.schema import bootstrap_database
+from core.schema.bootstrap import POST027_MIGRATIONS
+
+assert core.__file__.startswith(sys.argv[1]) and '/preserved' not in core.__file__,core.__file__
+assert POST027_MIGRATIONS[-21][0] == 'python:066-maintenance-task-targets'
+assert tuple(mid for mid,_ in POST027_MIGRATIONS[-20:]) == RELEASED086_MIGRATIONS
+engine = create_database_engine(os.environ['DATABASE_URL'],role='restore',password_file=os.environ['DATABASE_PASSWORD_FILE'])
+bootstrap_database(engine)
+with engine.begin() as c:
+    c.execute(text("INSERT INTO system_config(key,value) VALUES('historical_marker',:v)"), {'v':json.dumps('source86')})
+    c.execute(text("INSERT INTO users(id,username,password_hash,role) VALUES(990860,'released086','fixture','viewer')"))
+    c.execute(text("INSERT INTO printers(id,name,bed_clear_minutes,wait_for_plate_clear) "
+                   "VALUES(990860,'Released 086 gated',15,TRUE),(990861,'Released 086 open',NULL,FALSE)"))
+    c.execute(text("INSERT INTO jobs(id,item_name,status,not_before) VALUES(990860,'released086','pending','2027-01-03 17:30:00')"))
+    c.execute(text("INSERT INTO printer_reservations(printer_id,reserved_for_user_id,created_by,starts_at,ends_at,note,created_at) "
+                   "VALUES(990860,990860,990860,'2027-01-03 17:00:00','2027-01-03 18:00:00','Released 086 class','2026-12-09 22:00:00')"))
+    for name in ('078_job_not_before_printer_bed_clear', '085_printer_reservations', '086_plate_clear_gate'):
+        importlib.import_module('core.schema.migrations.' + name).validate(c)
+    print(json.dumps(sorted(row[0] for row in c.execute(text('SELECT migration_id FROM odin_schema_migrations')))))
+engine.dispose()
+'''.replace('RELEASED086_MIGRATIONS', repr(RELEASED086_MIGRATIONS))
+
+
+def verify_released086_data(connection):
+    from sqlalchemy import text
+
+    rows = connection.execute(text("SELECT id,bed_clear_minutes,wait_for_plate_clear FROM printers "
+                                   "WHERE id IN (990860,990861) ORDER BY id")).all()
+    assert rows == [(990860, 15, True), (990861, None, False)], rows
+    assert str(connection.execute(text("SELECT not_before FROM jobs WHERE id=990860")).scalar_one()) == '2027-01-03 17:30:00'
+    reservation = connection.execute(text("SELECT printer_id,org_id,reserved_for_user_id,created_by,starts_at,ends_at,note,"
+                                          "created_at,cancelled_at FROM printer_reservations WHERE printer_id=990860")).one()
+    assert tuple(str(value) if index in (4, 5, 7) else value for index, value in enumerate(reservation)) == (
+        990860, None, 990860, 990860, '2027-01-03 17:00:00', '2027-01-03 18:00:00', 'Released 086 class',
+        '2026-12-09 22:00:00', None), reservation
+
+
 # Run the unmodified isolated runner. Its first journal rename happens after
 # CREATE commits and before the intent becomes a confirmed entry.
 KILL_AT_JOURNAL_CONFIRMATION = """
@@ -536,6 +589,46 @@ def main():
         assert not list(backups.glob('.odin-preserved066-*')) and not list(backups.glob('.odin-upgraded029-*'))
         assert not list(restore_artifacts.journal_dir(backups).glob('.odin-preserved066-*'))
         print('post027-native-released066-independent-archive-frozen-stage-validated-staged-applied-maintenance-targets-preserved-no-leftovers-pass', flush=True)
+
+        # Build the 2.10.0 archive independently of the bundle that must read it.
+        from core.schema import preserved086
+        released086 = os.environ['POST027_RELEASED086_SOURCE']
+        fresh('post027_released086').dispose()
+        db086 = server + '/post027_released086'
+        env086 = {**os.environ, 'DATABASE_URL': db086, 'PYTHONPATH': released086, 'PYTHONDONTWRITEBYTECODE': '1'}
+        made086 = subprocess.run([sys.executable, '-c', RELEASED086_ARCHIVE_SOURCE, released086],
+                                 cwd=root, env=env086, capture_output=True, text=True, timeout=600)
+        assert made086.returncode == 0, made086.stderr[-4000:]
+        ledger086 = set(json.loads(made086.stdout.strip().splitlines()[-1]))
+        assert ledger086 == preserved086.ledger_ids()
+        archive086 = root / 'released086.dump'
+        b._run_pg_tool(['pg_dump', '--format=custom', '--schema', 'public', '--no-owner', '--no-privileges',
+                        '--no-comments', '--file', str(archive086), '--dbname', db086], maintenance, str(credential), root)
+        sha086 = b._sha256(archive086)
+        routing = patch.object(stage, 'identify_contract', identify_future) if ledger086 >= set(post_ids) else nullcontext()
+        with routing:
+            assert stage.identify_contract(archive086, target, str(credential), root) is stage.PRESERVED086
+            before = marker()
+            metadata = b.validate_postgres_restore(archive086, target, maintenance, **args)
+            assert metadata['sha256'] == sha086 and metadata['source_schema_version'] == 86
+            assert metadata['prepared_schema_version'] == current_era and marker() == before
+            staged = b.stage_postgres_restore(archive086, target, maintenance, **args)
+            assert staged['candidate_sha256'] == sha086
+            release_sessions(engine)
+            result = b.apply_pending_postgres_restore(target, maintenance, acknowledgement=sha086, **args)
+            assert result['status'] == 'restored' and marker() == 'source86'
+        with engine.connect() as c:
+            assert set(c.execute(text('SELECT migration_id FROM odin_schema_migrations')).scalars()) == ledger086 | set(post_ids)
+            verify_released086_data(c)
+            for name in ('078_job_not_before_printer_bed_clear', '085_printer_reservations', '086_plate_clear_gate'):
+                importlib.import_module('core.schema.migrations.'+name).validate(c)
+            validate_executables(c)
+        again086 = bootstrap_database(engine)
+        assert again086['applied'] == [] and bootstrap_database(engine)['schema_fingerprint'] == again086['schema_fingerprint']
+        assert b._sha256(archive086) == sha086 and leftover() == 0
+        assert not list(backups.glob('.odin-preserved086-*')) and not list(backups.glob('.odin-upgraded029-*'))
+        assert not list(restore_artifacts.journal_dir(backups).glob('.odin-preserved086-*'))
+        print('post027-native-released086-independent-archive-frozen-stage-validated-staged-applied-plate-clear-and-reservations-preserved-no-leftovers-pass', flush=True)
 
         # Release 2.2.0 writes an independent archive, then exercises the frozen 057 stage.
         # Before a later migration ships, simulate a future registry only for identification;
@@ -1000,7 +1093,7 @@ def main():
         preserved029.integrity.check_package()
         with admin.connect() as c:
             assert c.execute(text("SELECT count(*) FROM pg_database WHERE datname LIKE 'odin_validate_%'")).scalar_one() == 0
-            for name in ('post027_target', 'post027_fresh', 'post027_released', 'post027_released056', 'post027_released057', 'post027_released060', 'post027_released062', 'post027_released065', 'post027_released066', 'post027_published034', 'post027_baseline_target', 'post027_baseline'):c.exec_driver_sql('DROP DATABASE IF EXISTS ' + name + ' WITH (FORCE)')
+            for name in ('post027_target', 'post027_fresh', 'post027_released', 'post027_released056', 'post027_released057', 'post027_released060', 'post027_released062', 'post027_released065', 'post027_released066', 'post027_released086', 'post027_published034', 'post027_baseline_target', 'post027_baseline'):c.exec_driver_sql('DROP DATABASE IF EXISTS ' + name + ' WITH (FORCE)')
         admin.dispose()
     print('post027-native-pass', flush=True)
 

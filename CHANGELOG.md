@@ -4,6 +4,10 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- PostgreSQL backups made with ODIN 2.10.0 can be restored after a later update changes the database schema.
+
 ## [2.10.0] - 2026-12-08
 
 
