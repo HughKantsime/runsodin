@@ -272,7 +272,9 @@ def test_postgres_migration_032_deferred_deliveries_table_and_outbox_logic(pg_en
     purge cycle on PostgreSQL types (timestamptz)."""
     import importlib
     from datetime import timedelta
+    from core.system_config_values import write_config_text
     from modules.notifications import deferred_deliveries as dd
+    from modules.notifications import digest_queue
     migration = importlib.import_module('core.schema.migrations.032_quiet_hours_deferred_deliveries')
     with pg_engine.begin() as c:
         assert dd.available(c) is True  # registered: the bootstrapped database has it
@@ -295,11 +297,14 @@ def test_postgres_migration_032_deferred_deliveries_table_and_outbox_logic(pg_en
             c.execute(text("INSERT INTO quiet_hours_deferred_deliveries(id,user_id,scope_key,channel,alert_type,severity,title) "
                            "VALUES('bad2',1,'system','webhook','print_failed','info','t')"))
     now = datetime.now(timezone.utc)
-    from modules.notifications import digest_queue
     with Session(pg_engine) as session:
+        # This database is shared. Make all three pending deliveries eligible at read time.
+        write_config_text(session, 'quiet_hours_enabled', 'false')
+        write_config_text(session, 'quiet_hours_digest', 'true')
         rows = digest_queue.ready(session, 'system', now)
         assert sorted(r['channel'] for r in rows) == ['email', 'push', 'webhook']
         assert {r['org_id'] for r in rows} == {1}
+        assert [(r['user_id'], r['title']) for r in rows if r['channel'] == 'webhook'] == [(None, 'PG deferred')]
         assert digest_queue.ready(session, 'org:1', now) == []
     with pg_engine.begin() as c:
         ids = [r['id'] for r in rows]
