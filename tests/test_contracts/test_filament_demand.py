@@ -165,7 +165,7 @@ def test_shared_stock_repeats_held_printing_and_terminal_states(stock):
 def test_equal_or_unscheduled_starts_keep_queue_order_after_earlier_job(stock, tail_start):
     job(stock, 20, 'scheduled', priority=5)
     job(stock, 21, quantity=4, priority=1)
-    job(stock, 22, 'paused', priority=4)
+    job(stock, 22, priority=4)
     job(stock, 23, priority=4)
     stock.execute(text("UPDATE jobs SET queue_position=1 WHERE id=23"))
     stock.execute(text("UPDATE jobs SET scheduled_start=:start WHERE id IN (21,22,23)"), {'start': tail_start})
@@ -174,6 +174,25 @@ def test_equal_or_unscheduled_starts_keep_queue_order_after_earlier_job(stock, t
     # Print 20 and high-priority Print 21 exactly fit. The positioned job is next.
     assert row['first_short_job'] == dict(job_id=23, name='Print 23', scheduled_start=tail_start)
     assert row['queued_g'] == 1400 and row['shortfall_g'] == 400 and row['after_g'] == -400
+
+
+def test_running_job_reserves_stock_before_a_scheduled_job(stock):
+    job(stock, 20, 'printing', quantity=3, priority=4)
+    job(stock, 21, 'scheduled', quantity=3, priority=1)
+    start = '2027-01-06 12:00:00'
+    stock.execute(text('UPDATE jobs SET scheduled_start=:start WHERE id=21'), {'start': start})
+    row, = plan(stock)['rows']
+    assert row['first_short_job'] == dict(job_id=21, name='Print 21', scheduled_start=start)
+    assert (row['stock_g'], row['queued_g'], row['after_g'], row['shortfall_g']) == (1000, 1200, -200, 200)
+
+
+def test_running_jobs_keep_queue_order_and_omit_their_planned_start(stock):
+    job(stock, 20, 'paused', quantity=3, priority=4)
+    job(stock, 21, 'printing', quantity=3, priority=1)
+    stock.execute(text("UPDATE jobs SET scheduled_start='2026-12-05 12:00:00' WHERE id=20"))
+    row, = plan(stock)['rows']
+    assert row['first_short_job'] == dict(job_id=20, name='Print 20', scheduled_start=None)
+    assert (row['stock_g'], row['queued_g'], row['after_g'], row['shortfall_g']) == (1000, 1200, -200, 200)
 
 
 def test_sooner_low_priority_job_crosses_first(stock):

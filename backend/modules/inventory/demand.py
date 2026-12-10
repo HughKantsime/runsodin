@@ -8,6 +8,7 @@ from math import ceil, floor, isfinite
 
 from sqlalchemy import DateTime, Numeric, bindparam, case, cast, func, literal_column, text
 
+from core.base import JobStatus
 from core.controlled_parts import any_controlled_data, job_visibility
 from core.db_compat import as_utc_datetime, sqlite_utc_timestamp
 from core.display_names import display_names, job_name
@@ -25,6 +26,7 @@ from modules.orders.services import IN_HAND, open_components
 
 NO_ESTIMATE = 'No filament estimate for this file'
 RATE_WINDOW_DAYS = 30
+IN_PROGRESS = (JobStatus.PRINTING, JobStatus.PAUSED)
 _STOCK_FIELDS = (FilamentLibrary.material, Spool.color_name, Spool.color_hex, FilamentLibrary.color_hex)
 
 
@@ -83,7 +85,7 @@ def job_demand(db, actor, org, scoped):
     # then education_order applies per-printer Education queue positions.
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant join and queue order, job_visibility's code-built predicate (allow-listed alias) and a literal org scope; statuses, org and user are bound
     query = text(f"""SELECT j.id, j.item_name, m.name AS model_name, m.org_id AS model_org,
-        j.quantity AS plates, j.scheduled_start, j.printer_id, j.queue_position, j.plate_index,
+        j.quantity AS plates, j.status, j.scheduled_start, j.printer_id, j.queue_position, j.plate_index,
         s.id AS submission_id, COALESCE(s.print_file_id,j.print_file_id,m.print_file_id) AS print_file_id,
         m.color_requirements, COALESCE(j.filament_type,m.default_filament_type) AS default_filament_type,
         pf.filaments_json, pf.file_hash, pf.blob_state,
@@ -98,10 +100,12 @@ def job_demand(db, actor, org, scoped):
     foreign_jobs = [r['id'] for r in rows if not check_org_access(actor, r['model_org'])]
     foreign_names = display_names(db, 'job', foreign_jobs, actor, visibility_checked=True)
     queue = education_order(rows, {r['id'] for r in rows if r['submission_id']}, lambda r, k: r[k])
-    # Reserve stock by planned start. A stable sort preserves the queue for ties and untimed jobs.
+    # A stable sort keeps the queue order for running jobs, tied starts and untimed jobs.
     def planned_start(row):
+        if row['status'] in IN_PROGRESS:
+            return 0, None
         start = row['scheduled_start']
-        return start is None, as_utc_datetime(start) if start is not None else None
+        return (1, as_utc_datetime(start)) if start is not None else (2, None)
 
     for r in sorted(queue, key=planned_start):
         model_visible = check_org_access(actor, r['model_org'])
@@ -214,7 +218,7 @@ def demand_plan(db, actor, org, includes_orders):
                 row['queued_jobs'] += 1
                 if row['first_short_job'] is None and row['queued_g'] > row['stock_g']:
                     row['first_short_job'] = dict(job_id=line['id'], name=line['name'],
-                                                  scheduled_start=line['scheduled_start'])
+                                                  scheduled_start=None if line['status'] in IN_PROGRESS else line['scheduled_start'])
             else:
                 row['owed_g'] += amount
                 row['owed_plates'] += count

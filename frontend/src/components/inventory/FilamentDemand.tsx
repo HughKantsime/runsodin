@@ -7,15 +7,26 @@ import Table from '../ui/Table'
 
 const grams = (value: number) => `${value.toLocaleString(undefined, { maximumFractionDigits: 3 })} g`
 
+function scheduledTime(start: string, timeZone: string) {
+  const date = parseServerDate(start)
+  const options: Intl.DateTimeFormatOptions = {
+    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+  }
+  try {
+    return date.toLocaleString(undefined, { ...options, timeZone })
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    return date.toLocaleString(undefined, options)
+  }
+}
+
 function shortage(row: DemandRow, timeZone: string) {
   const job = row.first_short_job
   let message = `Short by ${grams(row.shortfall_g)}.`
   if (job) {
     message += ` First job affected: ${job.name}`
     if (job.scheduled_start) {
-      message += `, scheduled ${parseServerDate(job.scheduled_start).toLocaleString(undefined, {
-        timeZone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
-      })}`
+      message += `, scheduled ${scheduledTime(job.scheduled_start, timeZone)}`
     }
     message += '.'
   }
