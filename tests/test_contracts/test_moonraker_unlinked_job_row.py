@@ -52,7 +52,7 @@ def hand_print(terminal_environment, monkeypatch):
         conn.execute(text('UPDATE print_jobs SET scheduled_job_id=NULL,started_at=:start WHERE id=553'), {'start': start})
         conn.execute(text('DELETE FROM jobs WHERE id=552'))
 
-    def end(source, status, identifier=553):
+    def end(source, status, identifier=553, *, filament_used_mm=0):
         if source == 'bambu':
             mqtt.record_job_ended(551, 'Owned terminal', identifier, None, status,
                                   {'subtask_name': 'owned.gcode'}, {}, Mock())
@@ -61,7 +61,7 @@ def hand_print(terminal_environment, monkeypatch):
             monitor.printer = SimpleNamespace(is_kobra_s1=source == 'kobra')
             monitor._current_job_db_id = identifier
             monitor._last_filename = 'owned.gcode'
-            monitor._job_ended(status, SimpleNamespace(filename='owned.gcode', filament_used_mm=0, error_message=None))
+            monitor._job_ended(status, SimpleNamespace(filename='owned.gcode', filament_used_mm=filament_used_mm, error_message=None))
         elif status == 'cancelled':
             job_events.job_cancelled(551, identifier)
         else:
@@ -310,3 +310,22 @@ def test_fresh_attempt_delivers_one_alert_webhook_and_archive(hand_print, monkey
         assert conn.execute(text('SELECT count(*) FROM print_archives WHERE print_job_id=:id'), {'id': identifier}).scalar_one() == 1
         assert conn.execute(text('SELECT count(*) FROM job_summary_outbox WHERE job_id=:job'), {'job': linked}).scalar_one() == 0
     assert webhook.call_count == 1
+
+
+def test_single_slot_without_organizations_charges_history_job_once(hand_print, monkeypatch):
+    from modules.archives import archive
+    from modules.archives.attempt_accounting import capture_attempt_spools
+    monkeypatch.setattr(archive, 'create_print_archive', real_create_print_archive)
+    with hand_print.engine.begin() as conn:
+        conn.execute(text('UPDATE groups SET is_org=FALSE'))
+        conn.execute(text("UPDATE printers SET org_id=NULL,api_type='moonraker',slot_count=1 WHERE id=551"))
+        conn.execute(text("INSERT INTO filament_library(id,brand,name) VALUES(9001,'Fixture','PLA')"))
+        conn.execute(text('INSERT INTO spools(id,filament_id,remaining_weight_g) VALUES(9001,9001,1000)'))
+        conn.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type,assigned_spool_id) VALUES(551,1,'PLA',9001)"))
+        assert capture_attempt_spools(conn, 553, 551, source='contract-single-slot')
+    hand_print.end('moonraker', 'completed', filament_used_mm=5000)
+    hand_print.end('moonraker', 'completed', filament_used_mm=5000)
+    with hand_print.engine.connect() as conn:
+        assert conn.execute(text('SELECT ownership_state,accounting_state,accounting_reason FROM print_archives WHERE print_job_id=553')).one() == ('unresolved','accounted',None)
+        assert conn.execute(text('SELECT weight_used_g FROM spool_usage WHERE print_job_id=553')).scalars().all() == [14.9]
+        assert conn.execute(text('SELECT remaining_weight_g FROM spools WHERE id=9001')).scalar_one() == pytest.approx(985.1)

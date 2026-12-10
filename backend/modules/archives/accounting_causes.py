@@ -6,7 +6,7 @@ archive_ownership_unresolved attempt_already_accounted attempt_linkage_changed a
 conflicting_material_quantities contradictory_start_identity ended_while_unconfirmed external_accounting
 first_seen_mid_print foreign_file foreign_job_printer foreign_spool incomplete_mapping invalid_captured_spool
 invalid_mapping invalid_material_metadata invalid_material_quantity invalid_measured_quantity invalid_start_snapshot
-inventory_shortfall job_usage_unattributed legacy_usage_unattributed material_source_bound_exceeded
+inventory_shortfall job_usage_unattributed legacy_usage_unattributed material_source_bound_exceeded manual_usage_during_print
 measured_material_distribution_unknown missing_explicit_file missing_file missing_material_mapping missing_material_plan
 missing_or_invalid_start_snapshot missing_physical_print missing_scheduled_job missing_spool multiple_trays_observed
 no_bound_spool non_successful_attempt_quantity_unconfirmed non_successful_material_distribution_unknown nothing_deducted
@@ -23,6 +23,7 @@ for reasons, title, next_step in [
     ('first_seen_mid_print ended_while_unconfirmed', 'ODIN did not see the whole print', 'Settle with the grams used'),
     ('attempt_usage_without_archive job_usage_unattributed legacy_usage_unattributed',
      'Filament was already deducted another way', 'Settle: keep the existing deduction'),
+    ('manual_usage_during_print', 'Someone logged filament use by hand on this spool after the print started', 'Settle this print'),
     ('inventory_shortfall', 'The spool had less filament than the print used', 'Weigh the spool'),
 ]:
     for reason in reasons.split():

@@ -348,11 +348,19 @@ def _material_plan(connection, print_job_id, printer_id, printer_org_id, slots, 
         # Only fresh attempt observations can resolve an unmapped Bambu plan.
         target = None
         # A Kobra S1 always has four ACE slots, whatever slot count is stored: never slot 1 by default.
-        from modules.printers.services import is_kobra_s1
-        if printer and printer[0] != 'bambu' and printer[1] == 1 and not is_kobra_s1(dict(api_type=printer[0], model=printer[2], machine_type=printer[3])):
+        from modules.printers.services import is_kobra_s1, normalize_api_type
+        from core.dispatch_observation_executor import TransactionView
+        from core.tenancy_mode import install_has_organizations
+        hand_started = (job_id is None and printer_org_id is None
+                        and not install_has_organizations(TransactionView(connection)))
+        protocol = printer[0] if printer else None
+        if hand_started:
+            protocol = normalize_api_type(protocol)
+        single_slot = protocol == 'moonraker' if hand_started else protocol != 'bambu'
+        if printer and single_slot and printer[1] == 1 and not is_kobra_s1(dict(api_type=printer[0], model=printer[2], machine_type=printer[3])):
             target = 1
         if target is None:
-            if printer and printer[0] == 'bambu' and plan['print_file_id'] is not None:
+            if protocol == 'bambu' and (plan['print_file_id'] is not None or hand_started):
                 grams = materials[0].get('used_grams') if materials else None
                 grams = total if grams is None else grams
                 if any(value is not None and not _finite_quantity(value) for value in (grams, total)):
@@ -425,8 +433,25 @@ def _prior_accounting_status(prior):
     }.get(prior)
 
 
+def prior_accounting_status(connection, job_id, print_job_id):
+    from core import filament_ledger
+    return _prior_accounting_status(filament_ledger.prior_attempt_usage(_ledger_runner(connection), job_id, print_job_id))
+
+
+def _manual_usage_during_print(connection, archive_id, spool_id):
+    from core.db_compat import sql, sqlite_utc_timestamp
+    from core.filament_ledger import row_kind
+    used, start, end = 'u.used_at', 'a.started_at', 'a.created_at'
+    if sql.is_sqlite:
+        used, start, end = map(sqlite_utc_timestamp, (used, start, end))
+    rows = execute(connection, 'SELECT u.notes FROM spool_usage u JOIN print_archives a ON a.id=? '
+                   'WHERE u.spool_id=? AND u.print_job_id IS NULL '
+                   f'AND {used} BETWEEN {start} AND {end}', (archive_id, spool_id))
+    return any(row_kind(row[0]) == 'manual' for row in rows.fetchall())
+
+
 def account_archive(connection, *, archive_id, print_job_id, printer_id, snapshot_json,
-                    scheduled_job_id, measured_grams, success):
+                    scheduled_job_id, measured_grams, success, history_link=False):
     """Persist local consumption and its delivery outbox in the archive transaction.
 
     Return an explicit unresolved reason before any stock mutation when evidence
@@ -446,9 +471,7 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
         if physical[0] != printer_id:
             return unresolved('foreign_job_printer')
         if uses_external_filament_accounting(physical[0]):
-            from core import filament_ledger
-            prior = filament_ledger.prior_attempt_usage(_ledger_runner(connection), scheduled_job_id, print_job_id)
-            prior_status = _prior_accounting_status(prior)
+            prior_status = prior_accounting_status(connection, scheduled_job_id, print_job_id)
             if prior_status is not None:
                 return prior_status
             return 'externally_managed', 'external_accounting', []
@@ -466,7 +489,8 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
             execute(connection, 'UPDATE print_archives SET consumption_json=? WHERE id=?',
                     (json.dumps([dict(spool_id=None, grams_used=grams, reason=reason)]), archive_id))
             return unresolved(reason)
-        if plan.get('scheduled_job_id') != scheduled_job_id:
+        if plan.get('scheduled_job_id') != scheduled_job_id and not (
+                history_link and plan.get('scheduled_job_id') is None and plan.get('print_file_id') is None):
             return unresolved('attempt_linkage_changed')
         allocations = plan.get('allocations')
         if not isinstance(allocations, list) or not allocations:
@@ -476,6 +500,12 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
         if not success and len(allocations) != 1:
             return unresolved('non_successful_material_distribution_unknown')
         allocations = [dict(item) for item in allocations]
+        single_slot_history = history_link and 'observed_tray_fallback' not in snapshot['material_plan']
+        if history_link:
+            if len(allocations) != 1 or (single_slot_history and allocations[0].get('slot_number') != 1):
+                return unresolved('missing_material_mapping')
+            if allocations[0].get('spool_id') is None:
+                return unresolved('no_bound_spool')
         pending = []
         from core.tray_identity import decode
         held_row = execute(connection, 'SELECT consumption_json FROM print_archives WHERE id=?', (archive_id,)).fetchone()
@@ -531,7 +561,7 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
             provenance = 'sliced_estimate'
             if len(allocations) == 1 and measured_grams is not None:
                 grams, provenance = measured_grams, 'measured'
-            if grams is None:
+            if grams is None or (history_link and measured_grams is None) or (single_slot_history and grams == 0):
                 return unresolved('unknown_material_quantity')
             if not _finite_quantity(grams):
                 return unresolved('invalid_material_quantity')
@@ -580,8 +610,10 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
         item = consumption[spool_id]
         if row[0] != item['spool_org_id'] or (row[0] is not None and row[0] != plan.get('org_id')):
             return unresolved('spool_owner_changed')
-        if (row[1] is None and spool_id not in confirmed_ids) or (row[1] is not None and (type(row[1]) not in (int, float) or not math.isfinite(row[1]) or row[1] < 0)):
+        if (row[1] is None and (single_slot_history or spool_id not in confirmed_ids)) or (row[1] is not None and (type(row[1]) not in (int, float) or not math.isfinite(row[1]) or row[1] < 0)):
             return unresolved('unknown_spool_balance')
+        if history_link and _manual_usage_during_print(connection, archive_id, spool_id):
+            return unresolved('manual_usage_during_print')
         rows[spool_id] = row
     outcome = filament_ledger.record_job_filament(
         ledger_run, scheduled_job_id, source='archive', print_job_id=print_job_id,

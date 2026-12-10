@@ -95,7 +95,7 @@ def _print_seq_key(print_job_id) -> str:
     return f"{PREFIX}print_seq:{int(print_job_id)}"
 
 
-def bind_print_attempt(run, print_job_id, job_id=None, *, seq=None) -> None:
+def bind_print_attempt(run, print_job_id, job_id=None, *, seq=None, history_job=False) -> None:
     """Record which attempt of its job a physical print belongs to (first binding wins).
 
     Called wherever a print is created for, or linked to, a job, so a late end or
@@ -109,15 +109,18 @@ def bind_print_attempt(run, print_job_id, job_id=None, *, seq=None) -> None:
         job_id = row[0] if row else None
     if job_id is None:
         return
+    binding = {"job_id": int(job_id), "seq": attempt_seq(run, job_id) if seq is None else int(seq)}
+    if history_job:
+        binding["history_job"] = True
     run("INSERT INTO system_config (key, value) VALUES (:k, :v) ON CONFLICT (key) DO NOTHING",
         {"k": _print_seq_key(print_job_id),
-         "v": json.dumps({"job_id": int(job_id), "seq": attempt_seq(run, job_id) if seq is None else int(seq)})})
+         "v": json.dumps(binding)})
 
     from core.filament_ledger import carry_job_candidates
     carry_job_candidates(run, print_job_id, job_id)
 
 
-def bound_print_attempt(run, print_job_id, job_id):
+def bound_print_attempt(run, print_job_id, job_id, *, history_only=False):
     """The bound attempt seq of a print for this job, or None (unbound or bound elsewhere)."""
     row = run('SELECT value FROM system_config WHERE key=:k', {'k': _print_seq_key(print_job_id)}).fetchone()
     if not row:
@@ -128,7 +131,8 @@ def bound_print_attempt(run, print_job_id, job_id):
     except ValueError:
         return None
     if isinstance(value, dict) and value.get("job_id") == int(job_id) and isinstance(value.get("seq"), int):
-        return value["seq"]
+        if not history_only or value.get("history_job") is True:
+            return value["seq"]
     return None
 
 
