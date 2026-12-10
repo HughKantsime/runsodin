@@ -96,7 +96,7 @@ def running_prints(db, printer_ids):
         return {}
     rows = db.execute(
         text("SELECT id, printer_id, economic_uid, COALESCE(job_name, filename) AS job_name, "
-             "progress_percent, current_layer, total_layers, remaining_minutes "
+             "started_at, progress_percent, current_layer, total_layers, remaining_minutes "
              "FROM print_jobs WHERE status = 'running' AND printer_id IN :ids "
              "ORDER BY started_at DESC, id DESC").bindparams(bindparam("ids", expanding=True)),
         {"ids": printer_ids},
@@ -370,6 +370,19 @@ def _amount(value):
     return round(float(value), 1)
 
 
+def ordered_filament_slots(db, printer_ids):
+    """Load the slot rows and everything FilamentSlotResponse reads in one query."""
+    from sqlalchemy.orm import joinedload
+    from modules.printers.models import FilamentSlot
+    if not printer_ids:
+        return []
+    spool = FilamentSlot.assigned_spool.property.mapper.class_
+    return (db.query(FilamentSlot)
+            .options(joinedload(FilamentSlot.assigned_spool).joinedload(spool.filament))
+            .filter(FilamentSlot.printer_id.in_(list(printer_ids)))
+            .order_by(FilamentSlot.printer_id, FilamentSlot.slot_number).all())
+
+
 def printer_slots(db, printers, actor):
     """{printer_id: [slot, ...]}: what each printer has loaded, as the Printers page shows it.
 
@@ -380,16 +393,10 @@ def printer_slots(db, printers, actor):
     """
     if not printers:
         return {}
-    from sqlalchemy.orm import joinedload
     from core.rbac import check_org_access
-    from modules.printers.models import FilamentSlot
     from modules.printers.schemas import FilamentSlotResponse
-    spool = FilamentSlot.assigned_spool.property.mapper.class_
     owners = {printer.id: check_org_access(actor, printer.org_id) for printer in printers}
-    rows = (db.query(FilamentSlot)
-            .options(joinedload(FilamentSlot.assigned_spool).joinedload(spool.filament))
-            .filter(FilamentSlot.printer_id.in_(list(owners)))
-            .order_by(FilamentSlot.printer_id, FilamentSlot.slot_number).all())
+    rows = ordered_filament_slots(db, owners)
     found = {}
     for row in rows:
         try:

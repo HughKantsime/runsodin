@@ -2,7 +2,7 @@
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, text
 from sqlalchemy.orm import Session
 
 from core.models import SystemConfig
@@ -124,6 +124,10 @@ def test_fleet_status_reads_the_native_monitor_snapshot(pg_engine, printer_id):
         save_snapshot(db.connection(), {'printer_id': printer_id, 'telemetry_at': LATEST, 'progress': 39})
         row = next(r for r in get_all_printers_live_status_early(actor, db) if r['printer_id'] == printer_id)
         assert row['progress'] == 39 and row['wifi_signal'] is None and row['last_seen'].endswith('Z')
+        db.execute(text("INSERT INTO print_jobs(printer_id,status,started_at,progress_percent) "
+                        "VALUES(:id,'running',:start,2)"), {'id': printer_id, 'start': datetime(2026, 11, 21)})
+        row = next(r for r in get_all_printers_live_status_early(actor, db) if r['printer_id'] == printer_id)
+        assert row['progress'] == 2
         printer.last_seen = None
         db.flush()
         row = next(r for r in get_all_printers_live_status_early(actor, db) if r['printer_id'] == printer_id)

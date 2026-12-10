@@ -204,7 +204,7 @@ def reported_ht_slots(db, printer_id):
     return {}
 
 
-def read_facts(db, printers):
+def read_facts(db, printers, *, protocol=None):
     if not printers:
         return {}
     rows = db.execute(text('SELECT key,value FROM system_config WHERE key IN :keys')
@@ -217,7 +217,8 @@ def read_facts(db, printers):
             entry = stored.get(cache_key(printer.id), {})
             entry = json.loads(entry) if isinstance(entry, str) else entry
             # Protect against deleted/recreated printer ids and stale/offline caches.
-            if (printer.api_type not in ('bambu', 'elegoo_cc2') or printer.api_type != entry.get('protocol', 'bambu')
+            kind = protocol if protocol is not None else printer.api_type
+            if (kind not in ('bambu', 'elegoo_cc2') or kind != entry.get('protocol', 'bambu')
                     or str(printer.created_at) != entry.get('printer_created_at') or (printer.gcode_state or '').upper() == 'OFFLINE'):
                 continue
             result[printer.id] = {key: fact['value'] for key, fact in entry.get('facts', {}).items()

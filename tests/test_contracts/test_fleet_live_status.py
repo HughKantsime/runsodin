@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 
 from core.printer_live_values import save_snapshot
 from modules.printers import routes_crud, routes_status
@@ -72,7 +72,8 @@ def test_disconnected_printer_only_returns_identity_and_heartbeat(token_client, 
     }]
 
 
-def test_rack_preserves_slot_details_and_observed_feeding_position(token_client, review_db):
+@pytest.mark.parametrize('api_type', ['bambu', 'BamBu', None])
+def test_rack_preserves_slot_details_and_observed_feeding_position(token_client, review_db, api_type):
     import json
     from core.printer_display_facts import cache_key
     from modules.printers.models import Printer
@@ -82,6 +83,7 @@ def test_rack_preserves_slot_details_and_observed_feeding_position(token_client,
     client.app.include_router(routes_crud.router)
     printer = review_db.get(Printer, 9)
     printer.machine_type = 'H3C'
+    printer.api_type = api_type
     printer.api_host = 'printer.invalid'
     setattr(printer, 'api_key', 'fixture')  # placeholder: the fleet route must never read it
     printer.last_seen = datetime.now(timezone.utc)
@@ -149,3 +151,95 @@ def test_history_placeholders_are_not_reported_as_observed_layers(token_client, 
     review_db.commit()
     row, = client.get('/printers/live-status', headers=issue(['read:printers'])).json()
     assert (row['progress'], row['layer'], row['total_layers']) == (22, None, None)
+
+
+def test_new_print_uses_history_until_snapshot_catches_up(review_db):
+    now = datetime.now(timezone.utc)
+    start = now.astimezone(timezone(timedelta(hours=-5)))
+    review_db.execute(text("UPDATE printers SET api_host='printer.invalid', api_key='fixture', "
+                           "gcode_state='RUNNING', last_seen=:now WHERE id=9"), {'now': now})
+    review_db.execute(text("INSERT INTO print_jobs(printer_id,status,started_at,progress_percent,current_layer,"
+                           "total_layers,remaining_minutes) VALUES(9,'running',:start,3,1,40,70)"), {'start': start})
+    for delta, progress, expected in [(-1, 98, (3, 1, 40, 70)), (0, 5, (5, None, 42, 60))]:
+        stamp = (now + timedelta(microseconds=delta)).isoformat()
+        save_snapshot(review_db.connection(), {'printer_id': 9, 'telemetry_at': stamp, 'progress': progress,
+                                               'current_layer': None, 'total_layers': 42, 'remaining_min': 60})
+        row, = routes_crud.get_all_printers_live_status_early({'role': 'admin'}, review_db)
+        assert tuple(row[k] for k in ('progress', 'layer', 'total_layers', 'time_remaining')) == expected
+
+
+def test_fleet_lists_rows_selected_by_the_monitor_loaders(review_db):
+    known = ['moonraker', 'prusalink', 'elegoo', 'elegoo_cc2', 'octoprint', 'ultimaker', 'anycubic_lan']
+    host = 'printer.invalid'
+    # Bambu alone accepts a NULL active flag and a NULL protocol. Its key must be nonempty.
+    cases = [(kind, host, None, True, True) for kind in known]
+    cases += [(None, host, 'fixture', None, True), ('BAMBU', host, 'fixture', True, True),
+              ('bambu', host, None, True, False), (None, host, '', True, False),
+              ('unknown', host, 'fixture', True, False), ('', host, 'fixture', True, False),
+              ('Moonraker', host, 'fixture', True, False), (' bambu ', host, 'fixture', True, False),
+              ('moonraker', None, None, True, False), ('moonraker', host, 'fixture', None, False),
+              ('anycubic_lan', host, None, False, False)]
+    expected = set()
+    for pid, (kind, address, key, active, included) in enumerate(cases, 80):
+        review_db.execute(text("INSERT INTO printers(id,name,api_type,api_host,api_key,is_active) "
+                               "VALUES(:pid,:name,:kind,:host,:key,:active)"),
+                          dict(pid=pid, name=f'Printer {pid}', kind=kind, host=address, key=key, active=active))
+        if included:
+            expected.add(pid)
+    rows = routes_crud.get_all_printers_live_status_early({'role': 'admin'}, review_db)
+    assert {row['printer_id'] for row in rows} == expected
+
+
+def test_replay_monitor_lists_only_one_globally_unambiguous_simulated_printer(review_db, monkeypatch):
+    monkeypatch.setenv('ODIN_EDU_SANDBOX_SEED', '1')
+    monkeypatch.setenv('ODIN_EDU_BAMBU_REPLAY', '1')
+    review_db.execute(text("UPDATE printers SET is_active=FALSE WHERE id=10"))
+    review_db.execute(text("INSERT INTO printers(id,name,api_type,is_active,org_id) "
+                           "VALUES(80,'Other org','bambu',TRUE,2)"))
+    actor = {'role': 'viewer', 'group_id': 1}
+    assert routes_crud.get_all_printers_live_status_early(actor, review_db) == []
+    review_db.execute(text("UPDATE printers SET is_active=FALSE WHERE id=80"))
+    row, = routes_crud.get_all_printers_live_status_early(actor, review_db)
+    assert row['printer_id'] == 9
+    monkeypatch.delenv('ODIN_EDU_SANDBOX_SEED')
+    assert routes_crud.get_all_printers_live_status_early(actor, review_db) == []
+
+
+def test_stored_anycubic_reading_normalizes_the_protocol(review_db):
+    from modules.printers.fleet_status import stored_fleet_status
+    from modules.printers.models import Printer
+
+    printer = review_db.get(Printer, 9)
+    printer.api_type, printer.fan_speed = ' Anycubic_LAN ', 77
+    printer.last_seen = datetime.now(timezone.utc)
+    row, = stored_fleet_status(review_db, [printer], {'role': 'admin'})
+    assert row['fan_speed'] == 77 and 'progress' not in row
+
+
+def test_rack_queries_are_constant_for_one_and_ten_printers(review_db):
+    statements = []
+
+    def count(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    def measure(size):
+        statements.clear()
+        event.listen(review_db.get_bind(), 'before_cursor_execute', count)
+        try:
+            rows = routes_crud.get_all_printers_live_status_early({'role': 'admin'}, review_db)
+        finally:
+            event.remove(review_db.get_bind(), 'before_cursor_execute', count)
+        assert len(rows) == size and all(len(row['filament_slots']) == 1 for row in rows)
+        return len(statements)
+
+    for pid in range(80, 90):
+        review_db.execute(text("INSERT INTO printers(id,name,machine_type,api_type,api_host,api_key,is_active,"
+                               "gcode_state,last_seen) VALUES(:pid,:name,'H3C','bambu','printer.invalid',"
+                               "'fixture',TRUE,'RUNNING',CURRENT_TIMESTAMP)"), {'pid': pid, 'name': f'Rack {pid}'})
+        review_db.execute(text("INSERT INTO filament_library(id,brand,name) VALUES(:pid,'Example','PLA')"), {'pid': pid})
+        review_db.execute(text("INSERT INTO spools(id,filament_id) VALUES(:pid,:pid)"), {'pid': pid})
+        review_db.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type,assigned_spool_id) "
+                               "VALUES(:pid,1,'PLA',:pid)"), {'pid': pid})
+        if pid == 80:
+            small = measure(1)
+    assert measure(10) == small == 6
