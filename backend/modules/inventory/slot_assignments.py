@@ -152,6 +152,7 @@ def assign_slot(db, slot, spool_id, current_user=None, *, telemetry_departure=Fa
             if row.id != slot.id:
                 row.assigned_spool_id = None
                 row.spool_confirmed = False
+                link_external_feed(db, row)
         # Release old unique links before setting the destination (ORM update order is by id).
         db.flush()
         slot.assigned_spool_id = spool_id
@@ -163,6 +164,7 @@ def assign_slot(db, slot, spool_id, current_user=None, *, telemetry_departure=Fa
             target.storage_location = None
         else:
             slot.spool_confirmed = False
+        link_external_feed(db, slot)
 
 
 def unload_spool_graph(db, spool, current_user=None):
@@ -181,6 +183,7 @@ def unload_spool_graph(db, spool, current_user=None):
     for slot in slots:
         slot.assigned_spool_id = None
         slot.spool_confirmed = False
+        link_external_feed(db, slot)
     spool.location_printer_id = None
     spool.location_slot = None
 
@@ -209,33 +212,56 @@ def slot_integrity_report(db):
     return dict(duplicates=[dict(spool_id=key, filament_slot_ids=sorted(value)) for key, value in sorted(links.items()) if len(value) > 1], contradictions=contradictions)
 
 
-def external_feed_departure(number, previous, state, reason, spool_id, h3c):
-    """An empty AMS tray at an externally fed identified-H3C position keeps its linked spool.
+def external_feed_departure(number, state, reason, spool_id, h3c):
+    """An empty AMS tray at an externally fed identified-H3C position keeps a spool the
+    operator linked there while it was externally fed (link_external_feed's anchor).
 
-    The printer's own reading there (vir_slot) is the evidence: the link stays while that
-    reading names the material it named when the link was first kept. Colour is not
-    compared: for an external feed it is what the operator typed at the printer. Every
-    other printer, tray and reason is returned unchanged. Records the kept link in state.
+    The link stays while the printer's own reading names the anchor's material; a changed
+    or missing reading ends it. Colour is not compared: for an external feed it is what
+    the operator typed at the printer. Without an anchor for this spool the reason is
+    returned unchanged. The anchor stays in state only while this link is kept.
     """
-    if not h3c or reason != 'empty' or spool_id is None:
+    anchor = state.pop('external_feed', None)
+    if not isinstance(anchor, dict) or spool_id is None or anchor.get('spool_id') != spool_id:
         return reason
-    from core.base import FilamentType
-    from modules.printers.rack_filament import external_filament
-    # The state this report produces; the AMS sync stamps ams_unit 32 on every H3C row.
-    fed = external_filament(number, FilamentType.EMPTY, {**state, 'ams_unit': 32})
-    anchor = previous.get('external_feed')
-    if not isinstance(anchor, dict) or anchor.get('spool_id') != spool_id:
-        # A link that survived an empty tray in the last report was made on the empty
-        # position. A spool the AMS tray held until now has left it: an ordinary departure.
-        prior = previous.get('observed')
-        prior_empty = isinstance(prior, dict) and (prior.get('exists') is False or not prior.get('type'))
-        if fed is None or not prior_empty:
+    if reason is not None:
+        if not h3c or reason != 'empty':
             return reason
-        anchor = {'spool_id': spool_id, 'filament_type': fed['filament_type']}
-    if fed is None or fed['filament_type'] != anchor['filament_type']:
-        return 'external_feed_changed'
+        from core.base import FilamentType
+        from modules.printers.rack_filament import external_filament
+        # The state this report produces; the AMS sync stamps ams_unit 32 on every H3C row.
+        fed = external_filament(number, FilamentType.EMPTY, {**state, 'ams_unit': 32})
+        if fed is None or fed['filament_type'] != anchor.get('filament_type'):
+            return 'external_feed_changed'
     state['external_feed'] = anchor
     return None
+
+
+def link_external_feed(db, slot):
+    """Write or clear the external-feed anchor for the slot's current link, at link time.
+
+    A spool linked to an identified H3C position the printer reads as fed from outside
+    the AMS records that reading's material; any other link, or no link, records none.
+    Call after every change to slot.assigned_spool_id outside the AMS report.
+    """
+    import json
+    from core.display_json import display_tray_state
+    from modules.printers.printer_models import identified_h3c
+    from modules.printers.rack_filament import external_filament
+    anchor = None
+    if slot.assigned_spool_id is not None:
+        printer = db.get(Printer, slot.printer_id)
+        fed = external_filament(slot.slot_number, slot.filament_type, slot.tray_observation) \
+            if printer is not None and identified_h3c(printer) else None
+        if fed:
+            anchor = {'spool_id': slot.assigned_spool_id, 'filament_type': fed['filament_type']}
+    state = display_tray_state(slot.tray_observation)
+    if state.get('external_feed') == anchor:
+        return
+    state.pop('external_feed', None)
+    if anchor is not None:
+        state['external_feed'] = anchor
+    slot.tray_observation = json.dumps(state)
 
 
 class TelemetryInventoryMoves:
@@ -277,7 +303,7 @@ class TelemetryInventoryMoves:
             tray = trays[number] if trays is not None else {'tray_type': '' if empty else 'loaded', 'tag_uid': tag}
             previous = decode(slot.tray_observation) if trays is not None else {}
             state, reason = departure(previous, tray, spool.rfid_tag if spool else None, spool.tray_uuid if spool else None)
-            reason = external_feed_departure(number, previous, state, reason, spool.id if spool else None, h3c)
+            reason = external_feed_departure(number, state, reason, spool.id if spool else None, h3c)
             states[number] = state
             if not reason:
                 continue
@@ -320,7 +346,7 @@ class TelemetryInventoryMoves:
             tray = trays[number] if trays is not None else {'tray_type': material, 'tag_uid': tag}
             previous = decode(slot[2]) if trays is not None else {}
             state, reason = departure(previous, tray, spool[0] if spool else None, spool[3] if spool else None)
-            reason = external_feed_departure(number, previous, state, reason, slot[1], h3c)
+            reason = external_feed_departure(number, state, reason, slot[1], h3c)
             states[number] = state
             if not reason:
                 continue

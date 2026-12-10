@@ -207,6 +207,9 @@ def confirm_tray_identity(printer_id: int, slot_number: int, body: ConfirmTrayId
         raise HTTPException(409, 'Select a different spool or confirm Same spool')
     assign_slot(db, slot, target, current_user)
     slot.spool_confirmed = True
+    # assign_slot owns the external-feed anchor for the link it just made.
+    state.pop('external_feed', None)
+    state.update({key: value for key, value in decode(slot.tray_observation).items() if key == 'external_feed'})
     hold_id = state.get('hold_id', body.observed_state)
     state['pending'] = False
     state['confirmation_id'] = hold_id

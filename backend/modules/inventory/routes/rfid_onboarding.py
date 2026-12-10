@@ -19,7 +19,7 @@ from core.print_attempts import sqlalchemy_runner
 from core.filament_ledger import restore_sealed_rfid_balance, transfer_rfid_balance
 from modules.inventory.models import Spool, SpoolUsage
 from modules.inventory import rfid_identity as rfid
-from modules.inventory.slot_assignments import lock_slot_graph, _involved_graph
+from modules.inventory.slot_assignments import lock_slot_graph, _involved_graph, link_external_feed
 from modules.inventory.stock import break_seal
 from modules.printers.models import Printer, FilamentSlot
 from core.interfaces.filament_ownership import ensure_local_filament_management
@@ -247,6 +247,7 @@ def _merge(db, user, source_id, target_id):
         for previous in assigned_slots(db, target):
             previous.assigned_spool_id = None
             previous.spool_confirmed = False
+            link_external_feed(db, previous)
     fields = ('tray_uuid', 'rfid_tag', 'location_printer_id', 'location_slot')
     db.flush()
     transfer_rfid_balance(sqlalchemy_runner(db), source_id, target_id)
@@ -271,6 +272,7 @@ def _merge(db, user, source_id, target_id):
         setattr(target, key, value)
     for slot in slots:
         slot.assigned_spool_id = target_id
+        link_external_feed(db, slot)
     break_seal(db, target_id)
     log_audit(db, 'inventory.rfid_merged', 'spool', target_id,
               dict(spool_id=target_id, source_spool_id=source_id, tray_uuid=target.tray_uuid,
@@ -327,6 +329,7 @@ def undo_binding(spool_id: int, body: UndoBinding,
         opened.status = source.status
         for assigned in slots:
             assigned.assigned_spool_id = new_id
+            link_external_feed(db, assigned)
         source.status = SpoolStatus.ACTIVE
         restore_sealed_rfid_balance(run, source.id, shelf)
         db.expire(source, ['remaining_weight_g', 'remaining_measured_at',
