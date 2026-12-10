@@ -8,6 +8,7 @@ organisation budget, and the Timeline reservation. Each answers 200 with seeded 
 """
 from __future__ import annotations
 
+import secrets
 import sys
 from pathlib import Path
 
@@ -21,7 +22,8 @@ ROOT = Path(__file__).resolve().parents[2]
 OPS_DIR = ROOT / "ops"
 BACKEND_DIR = ROOT / "backend"
 ADMIN = "demo-admin"
-PASSWORD = "Contract-Test-Only-2100!"
+# A fresh value per run for the throwaway database; nothing is stored.
+PASSWORD = secrets.token_urlsafe(18) + "aA1!"
 
 
 def _app_on(db_path, monkeypatch):
