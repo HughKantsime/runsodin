@@ -413,7 +413,7 @@ def h2s_plate(guard=H2S_209_LASER_GUARD):
 
 
 def test_b112_studio_209_h2d_hotend_detection_is_admitted(tmp_path):
-    payload, bare = studio_209_h2d(), fixture()
+    payload, bare = studio_209_h2d('T1001 O0'), studio_209_h2d('T1001')
     accepted(tmp_path, payload, {0: 0, 1: 1})
     # Same sources and nozzle map as the same plate with the bare sentinel.
     assert inspect_ams_sources(payload) == inspect_ams_sources(bare)
@@ -429,7 +429,10 @@ def test_b112_studio_209_h2s_laser_guard_is_admitted(tmp_path):
     payload = h2s_plate()
     result = inspect_single_source_ams(payload)
     assert (result.source_index, result.material) == (0, 'PLA')
-    assert inspect_ams_sources(payload) == inspect_ams_sources(h2s_plate(guard=''))
+    # Same plate, only the command differs: the bare sentinel the 2.09 template uses later.
+    bare = h2s_plate(H2S_209_LASER_GUARD.replace('T1000 O0 ', 'T1000 '))
+    assert bare != payload
+    assert inspect_ams_sources(payload) == inspect_ams_sources(bare)
     path = tmp_path / 'h2s.3mf'; path.write_bytes(payload)
     assert inspect_payload(path, 1, 'H2S')['mapping_refusal'] is None
 
