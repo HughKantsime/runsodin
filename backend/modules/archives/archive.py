@@ -34,7 +34,7 @@ def create_print_archive(print_job_id: int, printer_id: int | None, success: boo
     import json
     import math
     from core.db_compat import as_utc_datetime
-    from .attempt_accounting import account_archive
+    from .attempt_accounting import account_archive, prior_accounting_status
     try:
         from core.spool_weight_changes import notify_after_spool_commit
         with notify_after_spool_commit(), get_db() as conn:
@@ -126,7 +126,7 @@ def create_print_archive(print_job_id: int, printer_id: int | None, success: boo
                            or snapshot_source == 'bambu-operator-first-seen-mid-print' else None)
                 unconfirmed = bool(restart and restart.get("outcome") == "ended_unconfirmed")
                 midprint = bool(restart and restart.get("first_seen_mid_print"))
-                from .ownership import capture_content_owner
+                from .ownership import capture_content_owner, printer_only_attempt, printer_only_context
                 current_owner = capture_content_owner(conn, scheduled)
                 captured_owner = captured.get('content_owner') if isinstance(captured, dict) else None
                 owner = dict(current_owner)
@@ -159,12 +159,24 @@ def create_print_archive(print_job_id: int, printer_id: int | None, success: boo
                     cur.execute('UPDATE print_archives SET actual_duration_seconds=NULL,filament_used_grams=NULL,cost_estimate=NULL,notes=? WHERE id=?',
                                 ('First seen mid-print; full duration and filament use are unverified.' if midprint else 'Ended while unconfirmed; duration and filament use are unverified.', archive_id))
                     accounting_state, reason = 'unresolved', 'first_seen_mid_print' if midprint else 'ended_while_unconfirmed'
-                elif owner_state == 'known':
-                    accounting_state, reason, _ = account_archive(conn, archive_id=archive_id,
-                        print_job_id=print_job_id, printer_id=printer_id, snapshot_json=accounting_snapshot,
-                        scheduled_job_id=scheduled, measured_grams=measured, success=status=='completed')
                 else:
+                    history_link = False
                     accounting_state, reason = 'unresolved', 'archive_ownership_unresolved'
+                    if owner_state == 'unresolved' and current_owner['education_submission_id'] is None:
+                        context = printer_only_context(conn, archive_id)
+                        if context is not None:
+                            prior = prior_accounting_status(conn, scheduled, print_job_id)
+                            if prior is not None:
+                                accounting_state, reason, _ = prior
+                            elif printer_only_attempt(conn, context):
+                                history_link = True
+                            else:
+                                reason = 'attempt_linkage_changed'
+                    if owner_state == 'known' or history_link:
+                        accounting_state, reason, _ = account_archive(conn, archive_id=archive_id,
+                            print_job_id=print_job_id, printer_id=printer_id, snapshot_json=accounting_snapshot,
+                            scheduled_job_id=scheduled, measured_grams=measured, success=status=='completed',
+                            history_link=history_link)
                 cur.execute('UPDATE print_archives SET accounting_state=?,accounting_reason=? WHERE id=?',
                             (accounting_state, reason, archive_id))
                 _retain_terminal_safely(conn, print_job_id, archive_id=archive_id, ownership_known=owner_state=='known' and not (unconfirmed or midprint), reconciliation_reason=reason)

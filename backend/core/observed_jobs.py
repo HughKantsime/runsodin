@@ -7,6 +7,7 @@ from core.dispatch_observation_executor import TransactionView
 from core.display_names import observed_item_name
 from core.interfaces.education_policy import is_education_reserved_filename
 from core.job_identity import insert_job
+from core.tenancy_mode import install_has_organizations
 from core.print_attempts import bind_print_attempt, sqlalchemy_runner
 
 
@@ -41,5 +42,6 @@ def link_ended_print(executor, print_job_id, *, duration_hours=None):
           'hours': duration_hours, 'org': org_id, 'priority': DEFAULT_JOB_PRIORITY}).scalar_one()
     db.execute(text('UPDATE print_jobs SET scheduled_job_id=:job WHERE id=:id'),
                {'job': job_id, 'id': print_job_id})
-    bind_print_attempt(sqlalchemy_runner(db), print_job_id, job_id)
+    bind_print_attempt(sqlalchemy_runner(db), print_job_id, job_id,
+                       history_job=org_id is None and not install_has_organizations(db))
     return job_id

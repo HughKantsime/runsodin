@@ -90,6 +90,63 @@ def manual_estimate_without_file_owner(connection, job_id, print_id):
     return current['source'] == 'missing_job_file'
 
 
+def printer_only_context(connection, archive_id, *, lock_print=False):
+    """Return the live link only inside the single-install, non-Education boundary."""
+    from core.dispatch_observation_executor import TransactionView
+    from core.interfaces.education_policy import is_education_reserved_filename
+    from core.tenancy_mode import NO_ORGANIZATIONS_SQL
+    from sqlalchemy import text
+    db = TransactionView(connection)
+    # Confirmation already holds spool locks, while a terminal writer may hold
+    # the print lock and need a spool. Never wait in the opposite lock order.
+    lock = ' FOR UPDATE OF p NOWAIT' if lock_print and db.dialect.name == 'postgresql' else ''
+    row = db.execute(text(
+        'SELECT p.id,p.filename,p.job_name,p.scheduled_job_id,a.job_id AS archived_job,j.item_name,'
+        'p.spool_snapshot,p.filament_used_g,a.started_at '
+        'FROM print_archives a JOIN print_jobs p ON p.id=a.print_job_id AND p.printer_id=a.printer_id '
+        'JOIN printers device ON device.id=p.printer_id LEFT JOIN jobs j ON j.id=p.scheduled_job_id '
+        "WHERE a.id=:id AND a.ownership_state='unresolved' AND a.org_id IS NULL AND device.org_id IS NULL "
+        'AND a.education_submission_id IS NULL AND NOT EXISTS '
+        '(SELECT 1 FROM education_submissions s WHERE s.job_id=p.scheduled_job_id) AND ' + NO_ORGANIZATIONS_SQL + lock
+    ), {'id': archive_id}).mappings().first()
+    if row and not any(is_education_reserved_filename(row[key]) for key in ('filename', 'job_name', 'item_name')):
+        return row
+    return None
+
+
+def printer_only_attempt(connection, context):
+    """Only a frozen fileless start and its own end-created history link may charge."""
+    from core.print_attempts import bound_print_attempt
+    from .attempt_accounting import _ledger_runner
+    if context is None or context['started_at'] is None:
+        return False
+    snapshot = context['spool_snapshot']
+    if isinstance(snapshot, str):
+        try:
+            snapshot = json.loads(snapshot)
+        except ValueError:
+            return False
+    if not isinstance(snapshot, dict) or 'printer_org_id' not in snapshot or snapshot['printer_org_id'] is not None:
+        return False
+    owner = snapshot.get('content_owner')
+    plan = snapshot.get('material_plan')
+    if (not isinstance(owner, dict) or owner.get('state') != 'unresolved' or owner.get('source') != 'missing_job_file'
+            or any(key not in owner or owner[key] is not None for key in ('scheduled_job_id', 'print_file_id', 'org_id', 'education_submission_id'))
+            or not isinstance(plan, dict) or any(key not in plan or plan[key] is not None for key in ('scheduled_job_id', 'print_file_id', 'org_id'))):
+        return False
+    job_id = context['scheduled_job_id']
+    if job_id != context['archived_job']:
+        return False
+    if job_id is None:
+        return True
+    if bound_print_attempt(_ledger_runner(connection), context['id'], job_id, history_only=True) is None:
+        return False
+    return execute(connection,
+        'SELECT 1 FROM jobs j WHERE j.id=? AND j.print_file_id IS NULL AND j.model_id IS NULL '
+        'AND j.ams_mapping IS NULL AND j.charged_to_org_id IS NULL '
+        'AND NOT EXISTS (SELECT 1 FROM print_files f WHERE f.job_id=j.id)', (job_id,)).fetchone() is not None
+
+
 def capture_sharing(value):
     if value is None:
         return False

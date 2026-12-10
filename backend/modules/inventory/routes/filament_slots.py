@@ -221,7 +221,9 @@ def confirm_tray_identity(printer_id: int, slot_number: int, body: ConfirmTrayId
     from core.interfaces.attempt_accounting import attempt_accounting
     archives = db.execute(text('''SELECT a.id,a.print_job_id,a.job_id,a.status,a.consumption_json,p.spool_snapshot,p.filament_used_g
         FROM print_archives a JOIN print_jobs p ON p.id=a.print_job_id
-        WHERE a.printer_id=:printer AND a.ownership_state='known' AND a.accounting_state='unresolved'
+        WHERE a.printer_id=:printer AND (a.ownership_state='known' OR (a.ownership_state='unresolved' AND a.org_id IS NULL
+        AND a.education_submission_id IS NULL AND NOT EXISTS (SELECT 1 FROM groups WHERE is_org IS TRUE)))
+        AND a.accounting_state='unresolved'
         AND a.accounting_reason='spool_change_pending' ORDER BY a.id'''), dict(printer=printer_id)).all()
     reconciled = []
     for archive in archives:
@@ -231,12 +233,29 @@ def confirm_tray_identity(printer_id: int, slot_number: int, body: ConfirmTrayId
         # A zero-deduction settlement may have finished after this candidate was selected.
         # Preserve spool -> archive lock order and never overwrite a final settlement.
         db.execute(text('UPDATE print_archives SET id=id WHERE id=:id'), {'id': archive[0]})
-        current = db.execute(text('SELECT accounting_state,accounting_reason FROM print_archives WHERE id=:id'),
+        current = db.execute(text('SELECT accounting_state,accounting_reason,ownership_state FROM print_archives WHERE id=:id'),
                              {'id': archive[0]}).first()
-        if current is None or tuple(current) != ('unresolved', 'spool_change_pending'):
+        if current is None or current[:2] != ('unresolved', 'spool_change_pending') or current[2] not in ('known', 'unresolved'):
             continue
+        job_id, snapshot, measured = archive[2], archive[5], archive[6]
+        history_link = current[2] == 'unresolved'
+        if history_link:
+            from modules.archives.services import printer_only_attempt, printer_only_context
+            from sqlalchemy.exc import OperationalError
+            try:
+                context = printer_only_context(db.connection(), archive[0], lock_print=True)
+            except OperationalError as exc:
+                sqlstate = getattr(exc.orig, 'sqlstate', None) or getattr(exc.orig, 'pgcode', None)
+                if sqlstate == '55P03':
+                    db.rollback()
+                    raise HTTPException(409, 'The print is being updated. Try confirming the spool again.') from None
+                raise
+            if not printer_only_attempt(db.connection(), context):
+                continue
+            job_id, snapshot, measured = context['scheduled_job_id'], context['spool_snapshot'], context['filament_used_g']
         outcome, reason, _ = attempt_accounting().account_archive(db.connection(), archive_id=archive[0], print_job_id=archive[1],
-            printer_id=printer_id, snapshot_json=archive[5], scheduled_job_id=archive[2], measured_grams=archive[6], success=archive[3] == 'completed')
+            printer_id=printer_id, snapshot_json=snapshot, scheduled_job_id=job_id, measured_grams=measured,
+            success=archive[3] == 'completed', history_link=history_link)
         db.execute(text('UPDATE print_archives SET accounting_state=:state,accounting_reason=:reason WHERE id=:id'),
                    dict(state=outcome, reason=reason, id=archive[0]))
         if outcome in ('accounted', 'reconciliation_required'):

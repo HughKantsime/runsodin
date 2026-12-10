@@ -11,6 +11,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- On an installation without organisations, a print started at the printer now deducts its measured filament when ODIN can identify the spool on a single-slot Klipper printer or the one tray used on a Bambu printer. If filament use was already logged by hand on that spool since the print started, ODIN skips the automatic deduction and asks you to settle the print.
 - PostgreSQL backups made with ODIN 2.10.0 can be restored after a later update changes the database schema.
 
 ### Fixed
