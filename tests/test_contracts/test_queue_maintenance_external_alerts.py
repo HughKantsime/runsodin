@@ -649,8 +649,6 @@ def test_system_webhooks_have_independent_windows_and_retries(review_db, monkeyp
 @pytest.mark.parametrize('system', [False, True], ids=['org', 'system'])
 def test_quiet_webhook_digest_routes_each_alert_once_per_destination(review_db, monkeypatch, pro_license, system,
                                                                      dispatch_cycle):
-    from datetime import datetime, timedelta, timezone
-    from modules.notifications.deferred_deliveries import pending_for_window
     from modules.reporting import report_runner
 
     _patch_delivery(monkeypatch, review_db.get_bind())
@@ -669,12 +667,11 @@ def test_quiet_webhook_digest_routes_each_alert_once_per_destination(review_db, 
         review_db.execute(text("""UPDATE groups SET settings_json='{"webhook_url":"https://other.example.test"}' WHERE id=1"""))
         review_db.commit()
     dispatch_cycle(review_db, 'maintenance_overdue', printer_id=printer)
-    end = datetime.now(timezone.utc) + timedelta(minutes=1)
-    rows = pending_for_window(review_db, 'system', end - timedelta(hours=1), end, channels=('webhook',))
+    rows = review_db.execute(text("SELECT * FROM quiet_hours_deferred_deliveries WHERE channel='webhook'")).mappings().all()
     assert len(rows) == 1
     post = Mock(return_value=True)
     monkeypatch.setattr(report_runner, '_deliver_digest_webhook', post)
-    report_runner._deliver_webhook_digests(review_db, None, 'system', {}, end, rows, from_rows=True)
+    report_runner._deliver_webhook_digests(review_db, None, 'system', {}, rows)
     expected = ['https://hooks.example.test/1', 'https://hooks.example.test/2'] if system else ['https://other.example.test']
     assert [(call.args[0], len(call.args[2])) for call in post.call_args_list] == [(url, 1) for url in expected]
 
@@ -682,7 +679,6 @@ def test_quiet_webhook_digest_routes_each_alert_once_per_destination(review_db, 
 @pytest.mark.parametrize('system', [False, True], ids=['org', 'system'])
 def test_configured_digest_url_receives_daily_alert(review_db, monkeypatch, pro_license, system, dispatch_cycle):
     from datetime import datetime, timedelta, timezone
-    from modules.notifications.deferred_deliveries import pending_for_window
     from modules.reporting import report_runner
 
     _patch_delivery(monkeypatch, review_db.get_bind())
@@ -700,23 +696,24 @@ def test_configured_digest_url_receives_daily_alert(review_db, monkeypatch, pro_
         dispatch_cycle(review_db, kind, printer_id=printer)
 
     end = datetime.now(timezone.utc) + timedelta(minutes=1)
-    rows = pending_for_window(review_db, scope, end - timedelta(hours=1), end, channels=('webhook',))
+    rows = review_db.execute(text("SELECT * FROM quiet_hours_deferred_deliveries WHERE channel='webhook'")).mappings().all()
     assert len(rows) == 1
     assert review_db.execute(text(
         "SELECT outcome_reason FROM quiet_hours_deferred_deliveries WHERE id=:id"
     ), {'id': rows[0]['id']}).scalar_one() is None
+    from tests.test_contracts.test_cert_E_notif_quiet import move_quiet_clock
+    move_quiet_clock(monkeypatch, end.replace(hour=12))
     digest_url = 'https://digest.example.test/alerts'
     post = Mock(return_value=True)
     monkeypatch.setattr(report_runner, '_deliver_digest_webhook', post)
-    report_runner._deliver_webhook_digests(review_db, owner, scope, {'webhook_url': digest_url},
-                                          end, rows, from_rows=True)
+    report_runner._deliver_webhook_digests(review_db, owner, scope, {'webhook_url': digest_url}, rows)
     expected = [('https://hooks.example.test/1', [kind])] if system else []
     expected.append((digest_url, [kind]))
     assert [(call.args[0], [row['alert_type'] for row in call.args[2]]) for call in post.call_args_list] == expected
     assert review_db.scalar(text("SELECT state FROM quiet_hours_deferred_deliveries")) == 'sent'
 
 
-def test_digest_claims_exclude_user_with_in_app_row(review_db, monkeypatch, dispatch_cycle):
+def test_daily_digest_includes_both_in_app_and_external_only_channels(review_db, monkeypatch, dispatch_cycle):
     _patch_delivery(monkeypatch, review_db.get_bind())
     _quiet(monkeypatch)
     for uid in (1, 2):
@@ -724,8 +721,8 @@ def test_digest_claims_exclude_user_with_in_app_row(review_db, monkeypatch, disp
     dispatch_cycle(review_db, 'queue_skipped', target_user_ids=(1, 2))
     assert review_db.scalars(text('SELECT user_id FROM alerts')).all() == [1]
     assert review_db.execute(text(
-        'SELECT user_id,channel FROM quiet_hours_deferred_deliveries ORDER BY channel'
-    )).all() == [(2, 'email'), (2, 'push')]
+        'SELECT user_id,channel FROM quiet_hours_deferred_deliveries ORDER BY user_id,channel'
+    )).all() == [(1, 'email'), (1, 'push'), (2, 'email'), (2, 'push')]
 
 
 def test_org_destination_identity_depends_on_server_key(monkeypatch):

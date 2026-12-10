@@ -2146,7 +2146,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 50,
+      "line": 46,
       "path": "backend/modules/notifications/channels.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2154,7 +2154,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 134,
+      "line": 130,
       "path": "backend/modules/notifications/channels.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2162,7 +2162,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 378,
+      "line": 374,
       "path": "backend/modules/notifications/channels.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",

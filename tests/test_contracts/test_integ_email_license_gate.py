@@ -7,7 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from tests.test_contracts.test_education_review_workflow import review_db  # noqa: F401
-from tests.test_contracts.test_quiet_hours_delivery_behavior import digest_setup  # noqa: F401
+from tests.test_contracts.test_quiet_hours_delivery_behavior import digest_setup, seed_delivery  # noqa: F401
 from tests.test_contracts.test_report_daemon_behavior import seed
 
 
@@ -33,6 +33,7 @@ def test_due_report_is_emailed_on_pro(review_db, monkeypatch, tier_license):  # 
 
 
 def _digest(digest_setup, review_db, monkeypatch):  # noqa: F811
+    seed_delivery(review_db)
     runner = digest_setup
     review_db.execute(text("INSERT INTO alert_preferences(user_id,alert_type,email,browser_push) VALUES(3,'print_complete',1,0)"))
     review_db.commit()

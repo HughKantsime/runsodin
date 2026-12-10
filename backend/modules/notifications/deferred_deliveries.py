@@ -1,9 +1,7 @@
 """Quiet-hours deferred external deliveries (table from migration 032).
 
-When quiet hours suppress an alert's email/push delivery for a recipient who has
-no in-app alert row, the delivery is recorded here instead of being lost; the
-quiet-hours digest delivers it after the window and marks it sent (or failed).
-Recipients with an in-app row are already covered by the alerts table.
+The dispatcher records each suppressed email, push and webhook in the alert's
+transaction, including external channels for recipients with an in-app alert.
 
 Every function accepts a SQLAlchemy Connection or Session and runs inside the
 caller's transaction. When the table is absent (a database not yet upgraded by
@@ -19,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import inspect, text
 
 from core import crypto
-from core.quiet_hours_deferral_schema import CHANNELS, TABLE
+from core.quiet_hours_deferral_schema import TABLE
 from modules.notifications.event_selection import allows_webhook_scope, selects_event
 
 log = logging.getLogger("odin.notifications")
@@ -76,13 +74,13 @@ def webhook_destination_exists(executor, org_id, alert_type) -> bool:
 
 
 def digest_recipients(in_app_users, email_users, push_users, claims):
-    """Group daily claim winners, or all external-only channels for other alert types."""
-    channels = claims if claims is not None else (
-        (uid, channel) for channel, users in (('email', email_users), ('push', push_users))
-        for uid in users if uid not in in_app_users)
+    """Inbox recipients passed inbox deduplication; external-only daily alerts must win their claim."""
+    inbox = set(in_app_users)
     recipients = {}
-    for uid, channel in channels:
-        recipients.setdefault(uid, set()).add(channel)
+    for channel, users in (("email", email_users), ("push", push_users)):
+        for uid in users:
+            if claims is None or uid in inbox or (uid, channel) in claims:
+                recipients.setdefault(uid, set()).add(channel)
     return recipients
 
 
@@ -92,47 +90,29 @@ def record_suppressed(executor, *, org_id, scope, recipients, alert_type, severi
 
     ``scope`` is the quiet-hours scope that caused the suppression ('system' or
     'org:<id>', see quiet_hours.governing_scope); the matching digest delivers the
-    rows. ``recipients`` maps user_id -> {'email','push'} for recipients without an
-    in-app row; ``webhook`` adds the one per-alert webhook row.
+    rows. ``recipients`` maps user_id -> {'email','push'} for suppressed recipients; ``webhook`` adds the one per-alert webhook row.
     """
     if not available(executor):
         return 0
+    from modules.notifications import digest_queue
     base = {"org_id": org_id, "scope": scope, "atype": str(alert_type).lower(), "sev": str(severity).lower(),
-            "title": title, "msg": message, "pid": printer_id, "jid": job_id, "sid": spool_id}
+            "created": digest_queue.utc_now(), "title": title, "msg": message, "pid": printer_id, "jid": job_id, "sid": spool_id}
     rows = []
     for user_id, channels in sorted((recipients or {}).items()):
         for channel in sorted(set(channels) & {"email", "push"}):
             rows.append({**base, "id": uuid.uuid4().hex, "user_id": int(user_id), "channel": channel})
     if webhook and allows_webhook_scope(alert_type, org_id):
         rows.append({**base, "id": uuid.uuid4().hex, "user_id": None, "channel": "webhook"})
+    if rows:
+        digest_queue.observe_suppression(executor, org_id, scope, base["created"])
     for row in rows:
         executor.execute(text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table is the TABLE module constant; values are bound
             f"INSERT INTO {TABLE}(id,user_id,org_id,scope_key,channel,alert_type,severity,title,message,"
-            "printer_id,job_id,spool_id,state) VALUES(:id,:user_id,:org_id,:scope,:channel,:atype,:sev,:title,"
-            ":msg,:pid,:jid,:sid,'pending')"), row)
+            "printer_id,job_id,spool_id,state,created_at) VALUES(:id,:user_id,:org_id,:scope,:channel,:atype,:sev,:title,"
+            ":msg,:pid,:jid,:sid,'pending',:created)"), row)
     if rows:
         log.info("Quiet hours deferred %s deliveries (%s) for the digest", len(rows), scope)
     return len(rows)
-
-
-def pending_for_window(executor, scope, window_start, window_end, channels=("email", "push")) -> list:
-    """Pending rows recorded under ``scope`` inside the window, as alert-shaped dicts."""
-    if not available(executor):
-        return []
-    dialect = _bind(executor).dialect.name
-    predicate = ("datetime(created_at)>=datetime(:start) AND datetime(created_at)<datetime(:end)"
-                 if dialect == "sqlite" else "created_at>=:start AND created_at<:end")
-    wanted = [c for c in channels if c in CHANNELS]
-    if not wanted:
-        return []
-    channel_list = ",".join(f"'{c}'" for c in wanted)  # literals from the fixed CHANNELS tuple
-    rows = executor.execute(text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table is the TABLE constant; channels checked against the CHANNELS allowlist; values are bound
-        f"SELECT id,user_id,org_id,channel,alert_type,severity,title,message,printer_id,job_id,spool_id,created_at "
-        f"FROM {TABLE} WHERE scope_key=:scope AND state='pending' AND channel IN ({channel_list}) AND {predicate} "
-        "ORDER BY created_at, id"),
-        {"scope": scope, "start": _sqlite_stamp(window_start, dialect),
-         "end": _sqlite_stamp(window_end, dialect)}).mappings().all()
-    return [dict(row) for row in rows]
 
 
 def _sqlite_stamp(value, dialect):
@@ -154,7 +134,7 @@ def mark(executor, ids, state, reason=None) -> int:
     return count
 
 
-def purge(executor, now=None) -> int:
+def purge(executor, now=None, *, include_pending=True) -> int:
     """Retention: sent rows after SENT_RETENTION_DAYS, failed/pending after UNSENT_RETENTION_DAYS."""
     if not available(executor):
         return 0
@@ -162,7 +142,8 @@ def purge(executor, now=None) -> int:
     dialect = _bind(executor).dialect.name
     clock = "datetime(created_at)<datetime(:cutoff)" if dialect == "sqlite" else "created_at<:cutoff"
     removed = 0
-    for states, days in ((("sent",), SENT_RETENTION_DAYS), (("failed", "pending"), UNSENT_RETENTION_DAYS)):
+    unsent = ("failed", "pending") if include_pending else ("failed",)
+    for states, days in ((("sent",), SENT_RETENTION_DAYS), (unsent, UNSENT_RETENTION_DAYS)):
         cutoff = _sqlite_stamp(now - timedelta(days=days), dialect)
         placeholders = ",".join(f"'{state}'" for state in states)  # fixed literals only
         result = executor.execute(text(f"DELETE FROM {TABLE} WHERE state IN ({placeholders}) AND {clock}"),  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table is the TABLE module constant; states are literals from a fixed tuple and clock is a closed literal dialect pair; cutoff is bound

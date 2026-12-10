@@ -5,7 +5,7 @@ Checks system_config for quiet_hours_enabled, quiet_hours_start, quiet_hours_end
 During quiet hours, real-time notifications (email, push, webhook) are suppressed.
 Alerts still get created in the database — just not dispatched externally.
 
-At quiet_hours_end, a digest email summarizes all alerts from the quiet period.
+When quiet hours end, the digest summarizes the deliveries that were held.
 """
 
 import html
@@ -17,7 +17,7 @@ from functools import lru_cache
 from typing import Optional, Dict, Any, Tuple
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import column, select, table, text
+from sqlalchemy import text
 
 # Resolved at use time: never a stale engine bound at import.
 from core.db import live_engine as engine
@@ -34,6 +34,21 @@ CONFIG_TTL = 30  # seconds
 from core.system_config_values import config_bool, config_text  # noqa: E402 -- re-exported for callers
 
 
+def _load_config(conn):
+    result = conn.execute(text("SELECT key, value FROM system_config WHERE key LIKE 'quiet_hours_%'"))
+    rows = {r._mapping["key"]: config_text(r._mapping["value"]) for r in result.fetchall()}
+
+    zone = alert_local_timezone(conn) if config_bool(rows.get("quiet_hours_timezone_confirmed")) else "UTC"
+    return {
+        "timezone": zone,
+        "enabled": rows.get("quiet_hours_enabled", "false").lower() in ("true", "1"),
+        "start": rows.get("quiet_hours_start", "22:00"),  # 24h format HH:MM
+        "end": rows.get("quiet_hours_end", "07:00"),
+        "critical_override": config_bool(rows.get("quiet_hours_critical_override")),
+        "digest_enabled": rows.get("quiet_hours_digest", "true").lower() in ("true", "1"),
+    }
+
+
 def _get_config() -> Dict[str, Any]:
     """Load quiet hours config from DB, cached."""
     global _config_cache, _config_ts
@@ -44,18 +59,7 @@ def _get_config() -> Dict[str, Any]:
 
     try:
         with engine.connect() as conn:
-            result = conn.execute(text("SELECT key, value FROM system_config WHERE key LIKE 'quiet_hours_%'"))
-            rows = {r._mapping["key"]: config_text(r._mapping["value"]) for r in result.fetchall()}
-
-            zone = alert_local_timezone(conn) if config_bool(rows.get("quiet_hours_timezone_confirmed")) else "UTC"
-        _config_cache = {
-            "timezone": zone,
-            "enabled": rows.get("quiet_hours_enabled", "false").lower() in ("true", "1"),
-            "start": rows.get("quiet_hours_start", "22:00"),  # 24h format HH:MM
-            "end": rows.get("quiet_hours_end", "07:00"),
-            "critical_override": config_bool(rows.get("quiet_hours_critical_override")),
-            "digest_enabled": rows.get("quiet_hours_digest", "true").lower() in ("true", "1"),
-        }
+            _config_cache = _load_config(conn)
         _config_ts = now
         return _config_cache
 
@@ -143,16 +147,6 @@ def governing_scope(org_id=None, conn=None) -> str:
         return "system"
 
 
-def governed_by(owner, digest_org_id, conn=None) -> bool:
-    """Whether an alert owned by ``owner`` belongs to the digest of ``digest_org_id``
-    (None = system digest). Org digests exist only for orgs with their own quiet
-    hours, so they take their own alerts; the system digest takes unscoped alerts
-    and alerts of orgs without their own quiet hours."""
-    if digest_org_id is not None:
-        return owner == digest_org_id
-    return owner is None or governing_scope(owner, conn) == "system"
-
-
 def critical_bypasses_quiet_hours(severity, org_id, db):
     if severity != "critical":
         return False
@@ -179,45 +173,6 @@ def should_suppress_notification(org_id: int = None, db=None, *, raise_on_error=
                 raise
             log.debug(f"Error checking org quiet hours: {e}")
     return is_quiet_time()
-
-
-def _digest_rows(conn, fields, start, end, *, for_delivery=False):
-    predicate, bounds = _alert_window_filter(conn, start, end)
-    query = (select(fields, column("metadata_json")).select_from(table("alerts"))
-             .where(predicate).order_by(text("created_at DESC")))
-    for record in conn.execute(query, bounds).mappings():
-        row = dict(record)
-        metadata = row.pop("metadata_json")
-        if isinstance(metadata, str):
-            try:
-                metadata = json.loads(metadata)
-            except (ValueError, RecursionError):
-                metadata = None
-        if isinstance(metadata, dict) and metadata.get("quiet_hours_bypassed") is True:
-            continue
-        # Demand warnings have no spool or job to establish the owner. Their
-        # external channels are recorded with that owner in the deferred table.
-        if for_delivery and isinstance(metadata, dict) and metadata.get("kind") == "demand_short":
-            continue
-        yield row
-
-
-def get_queued_alerts_for_digest() -> list:
-    """Get all alerts created during the most recent quiet period for digest."""
-    config = _get_config()
-    if not config["enabled"] or not config["digest_enabled"]:
-        return []
-
-    try:
-        quiet_start, quiet_end = _last_ended_window(config, datetime.now(timezone.utc))
-
-        with engine.connect() as conn:
-            fields = text("alert_type, severity, title, message, created_at")
-            return list(_digest_rows(conn, fields, quiet_start, quiet_end))
-
-    except Exception as e:
-        log.debug(f"Error getting digest alerts: {e}")
-        return []
 
 
 def format_digest_html(alerts: list, *, app_name: str | None = None) -> str:
@@ -386,61 +341,6 @@ def _last_ended_window(config, now):
 def compute_window_bounds(config: Dict[str, Any], window_end: datetime) -> Tuple[datetime, datetime]:
     """UTC bounds for the completed local window used by the digest."""
     return _last_ended_window(config, window_end)
-
-
-def _alert_window_filter(conn, start, end):
-    if conn.dialect.name == "sqlite":
-        # SQLite accepts ISO timestamps for datetime(), including bounds from datetime subclasses.
-        return (text("datetime(created_at)>=datetime(:start) AND datetime(created_at)<datetime(:end)"),
-                {"start": start.isoformat(), "end": end.isoformat()})
-    return text("created_at>=:start AND created_at<:end"), {"start": start, "end": end}
-
-
-def get_suppressed_alerts_for_window(
-    window_start: datetime,
-    window_end: datetime,
-    org_id: Optional[int] = None,
-) -> list:
-    """Fetch alerts saved during a specific window.
-
-    When org_id is provided, only alerts whose printer belongs to that
-    org are returned. Without org_id, system-wide alerts are returned
-    (used for the system-level quiet-hours digest).
-
-    Returns rows with: id, user_id, alert_type, severity, title, message,
-    printer_id, created_at.
-    """
-    from modules.notifications.recipient_policy import resolve_alert_scope
-    try:
-        with engine.connect() as conn:
-            fields = text("id,user_id,alert_type,severity,title,message,printer_id,job_id,spool_id,created_at")
-            result = []
-            for row in _digest_rows(conn, fields, window_start, window_end, for_delivery=True):
-                try:
-                    eligible, owner = resolve_alert_scope(conn, printer_id=row['printer_id'],
-                        job_id=row['job_id'], spool_id=row['spool_id'])
-                except ValueError:
-                    continue
-                # The alert belongs to this digest when this scope's quiet hours
-                # governed it: its own org's, or the system's for unscoped alerts
-                # and for orgs without their own quiet hours.
-                if row['user_id'] in eligible and governed_by(owner, org_id, conn):
-                    result.append(row)
-            return result
-    except Exception:
-        log.exception("Digest alert scope resolution failed")
-        return []
-
-
-def group_suppressed_by_user(alerts: list) -> Dict[int, list]:
-    """Map user_id → list[alerts]. Drops rows with NULL user_id."""
-    out: Dict[int, list] = {}
-    for a in alerts:
-        uid = a.get("user_id")
-        if uid is None:
-            continue
-        out.setdefault(int(uid), []).append(a)
-    return out
 
 
 def _decrypt_org_webhook_url(value):

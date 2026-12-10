@@ -139,6 +139,7 @@ def test_unconfirmed_window_in_app_alert_reaches_digest_email(org_api, notif_env
     from unittest.mock import Mock
     from modules.reporting import report_runner
 
+    run_digest(notif_env)
     base, start, end = window()
     put_org(org_api, 1, quiet_hours_enabled=True, quiet_hours_start=start, quiet_hours_end=end)
     prefs(notif_env, 1, 'print_failed', in_app=True, email=True)
@@ -152,13 +153,14 @@ def test_unconfirmed_window_in_app_alert_reaches_digest_email(org_api, notif_env
     send.assert_called_once()
     _, recipient, subject, body = send.call_args.args
     assert recipient == 'student@example.test'
-    assert f'window ended {(base + timedelta(minutes=30)):%Y-%m-%d %H:%M UTC}' in subject
+    assert f'sent {(base + timedelta(minutes=35)):%Y-%m-%d %H:%M UTC}' in subject
     assert body.count('P1S-09: print failed') == 1
 
 
 @pytest.mark.parametrize('path', ['orm', 'daemon'])
 def test_window_end_digest_per_user_email_and_push_respect_preferences(
         org_api, admin_api, push_api, notif_env, receiver, smtp_peer, vapid, browser, monkeypatch, path):
+    run_digest(notif_env)
     base, start, end = window()
     receiver.status = 201
     put_org(org_api, 1, quiet_hours_enabled=True, quiet_hours_start=start, quiet_hours_end=end)
@@ -185,7 +187,7 @@ def test_window_end_digest_per_user_email_and_push_respect_preferences(
     run_digest(notif_env)
     message, = smtp_peer.wait(1)
     assert message['To'] == 'student@example.test'
-    assert str(message['Subject']).startswith('O.D.I.N. Quiet Hours Digest — 2 alerts (window ended ')
+    assert str(message['Subject']).startswith('O.D.I.N. Quiet Hours Digest — 2 alerts (sent ')
     html = message.get_body(preferencelist=('html',)).get_content()
     assert html.count('P1S-09: print failed') == 1
     assert html.count('P1S-09: print finished') == 1
@@ -196,13 +198,14 @@ def test_window_end_digest_per_user_email_and_push_respect_preferences(
     assert payload['title'] == '1 alert during quiet hours' and payload['alert_type'] == 'quiet_hours_digest'
     with notif_env.get_bind().connect() as conn:
         claims = dict(conn.execute(text('SELECT user_id,delivery_status FROM quiet_hours_digest_sends')).all())
-    assert claims == {1: 'sent', 3: 'failed:no_enabled_channel'}
+    assert claims == {1: 'sent'}
     # Next poll within the same ended window: no duplicate sends.
     run_digest(notif_env)
     assert len(smtp_peer.messages) == 1 and len(receiver.requests) == 1
 
 
 def test_window_end_org_digest_webhook_configured_over_http(org_api, notif_env, receiver, synthetic_dns, monkeypatch):
+    run_digest(notif_env)
     base, start, end = window()
     put_org(org_api, 1, quiet_hours_enabled=True, quiet_hours_start=start, quiet_hours_end=end,
             webhook_url=f'{synthetic_dns}/digest', webhook_type='generic')
@@ -213,6 +216,9 @@ def test_window_end_org_digest_webhook_configured_over_http(org_api, notif_env, 
     request, = receiver.wait(1, timeout=1)
     body = json.loads(request['body'])
     assert body['event'] == 'quiet_hours_digest' and body['alert_count'] == 1
+    stamps = ((base + timedelta(minutes=30)).isoformat(), (base + timedelta(minutes=35)).isoformat())
+    assert (body['window_ended_at'], body['sent_at']) == stamps
+    assert notif_env.execute(text("SELECT window_ended_at,sent_at FROM quiet_hours_org_digest_sends")).one() == stamps
 
 
 def legacy_plaintext_org(db, start, end, url, kind):
@@ -223,6 +229,7 @@ def legacy_plaintext_org(db, start, end, url, kind):
 
 
 def test_org_digest_webhook_combined_payload_with_plaintext_url(org_api, notif_env, receiver, synthetic_dns, monkeypatch):
+    run_digest(notif_env)
     base, start, end = window()
     legacy_plaintext_org(notif_env, start, end, f'{synthetic_dns}/digest', 'generic')
     prefs(notif_env, 1, 'print_failed')
@@ -244,6 +251,7 @@ def test_org_digest_webhook_combined_payload_with_plaintext_url(org_api, notif_e
 
 
 def test_org_digest_webhook_uses_discord_payload_for_discord_org(org_api, notif_env, receiver, synthetic_dns, monkeypatch):
+    run_digest(notif_env)
     base, start, end = window()
     legacy_plaintext_org(notif_env, start, end, f'{synthetic_dns}/discord', 'discord')
     prefs(notif_env, 1, 'print_failed')
@@ -259,6 +267,7 @@ def test_org_digest_webhook_uses_discord_payload_for_discord_org(org_api, notif_
 
 
 def test_org_digest_webhook_uses_slack_payload_for_slack_org(org_api, notif_env, receiver, synthetic_dns, monkeypatch):
+    run_digest(notif_env)
     base, start, end = window()
     put_org(org_api, 1, quiet_hours_enabled=True, quiet_hours_start=start, quiet_hours_end=end,
             webhook_url=f'{synthetic_dns}/slack', webhook_type='slack')
@@ -273,6 +282,7 @@ def test_org_digest_webhook_uses_slack_payload_for_slack_org(org_api, notif_env,
 
 
 def test_org_digest_webhook_http_error_recorded_as_failed(org_api, notif_env, receiver, synthetic_dns, monkeypatch):
+    run_digest(notif_env)
     base, start, end = window()
     receiver.status = 500
     legacy_plaintext_org(notif_env, start, end, f'{synthetic_dns}/digest', 'generic')
@@ -288,6 +298,7 @@ def test_org_digest_webhook_http_error_recorded_as_failed(org_api, notif_env, re
 @pytest.mark.parametrize('path', ['orm', 'daemon'])
 def test_email_only_user_receives_digest_of_suppressed_alert(
         org_api, admin_api, notif_env, smtp_peer, monkeypatch, path):
+    run_digest(notif_env)
     base, start, end = window()
     put_org(org_api, 1, quiet_hours_enabled=True, quiet_hours_start=start, quiet_hours_end=end)
     configure_smtp(admin_api, smtp_peer)
@@ -310,6 +321,7 @@ def test_email_only_user_receives_digest_of_suppressed_alert(
 def test_system_scope_global_webhooks_receive_typed_digest(admin_api, notif_env, receiver, synthetic_dns, monkeypatch):
     """System-wide quiet hours suppress the global webhook channels (webhooks table);
     after the window each selecting webhook receives one digest in its own payload shape."""
+    run_digest(notif_env)
     base, start, end = window()
     from modules.notifications import quiet_hours
     for key, value in [('quiet_hours_enabled', 'true'), ('quiet_hours_start', start), ('quiet_hours_end', end)]:

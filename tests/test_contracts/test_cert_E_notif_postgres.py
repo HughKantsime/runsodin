@@ -86,8 +86,13 @@ def test_postgres_digest_claim_uniques_match_scoped_contract(pg_engine):
 
 @pytest.mark.parametrize('claim', ['user', 'org'])
 def test_postgres_racing_claims_admit_exactly_one_sender(pg_engine, claim):
-    from modules.reporting import report_runner
-    window = datetime(2026, 10, 11, 7, tzinfo=timezone.utc) if claim == 'user' else datetime(2026, 10, 12, 7, tzinfo=timezone.utc)
+    from modules.notifications import deferred_deliveries, digest_queue
+    with pg_engine.begin() as conn:
+        deferred_deliveries.record_suppressed(conn, org_id=1, scope="org:1",
+            recipients={1: {"email"}} if claim == "user" else {}, webhook=claim == "org",
+            alert_type="print_failed", severity="info", title=claim)
+        row = conn.execute(text("SELECT * FROM quiet_hours_deferred_deliveries WHERE title=:title"),
+                           {"title": claim}).mappings().one()
     workers = 8
     barrier = threading.Barrier(workers)
     outcomes, errors = [], []
@@ -96,9 +101,7 @@ def test_postgres_racing_claims_admit_exactly_one_sender(pg_engine, claim):
         try:
             with Session(pg_engine) as session:
                 barrier.wait(timeout=10)
-                won = (report_runner._claim_digest_send(session, 1, 1, window) if claim == 'user'
-                       else report_runner._claim_org_webhook_send(session, 1, window))
-                outcomes.append(won)
+                outcomes.append(bool(digest_queue.claim(session, [row])))
         except Exception as exc:  # pragma: no cover - recorded
             errors.append(repr(exc))
     threads = [threading.Thread(target=worker) for _ in range(workers)]
@@ -108,8 +111,7 @@ def test_postgres_racing_claims_admit_exactly_one_sender(pg_engine, claim):
     # Restart: a fresh engine sees the durable claim and declines.
     fresh = create_engine(pg_engine.url)
     with Session(fresh) as session:
-        again = (report_runner._claim_digest_send(session, 1, 1, window) if claim == 'user'
-                 else report_runner._claim_org_webhook_send(session, 1, window))
+        again = bool(digest_queue.claim(session, [row]))
     fresh.dispose()
     assert again is False
 
@@ -266,11 +268,13 @@ def test_postgres_mqtt_republish_config_put_round_trips(pg_engine, monkeypatch):
 
 def test_postgres_migration_032_deferred_deliveries_table_and_outbox_logic(pg_engine):
     """Native probe for migration 032: registered (bootstrap creates the table), additive onto a
-    pre-032 database, idempotent, constraint-enforced, and the record -> window read -> mark ->
+    pre-032 database, idempotent, constraint-enforced, and the record -> pending read -> mark ->
     purge cycle on PostgreSQL types (timestamptz)."""
     import importlib
     from datetime import timedelta
+    from core.system_config_values import write_config_text
     from modules.notifications import deferred_deliveries as dd
+    from modules.notifications import digest_queue
     migration = importlib.import_module('core.schema.migrations.032_quiet_hours_deferred_deliveries')
     with pg_engine.begin() as c:
         assert dd.available(c) is True  # registered: the bootstrapped database has it
@@ -293,14 +297,17 @@ def test_postgres_migration_032_deferred_deliveries_table_and_outbox_logic(pg_en
             c.execute(text("INSERT INTO quiet_hours_deferred_deliveries(id,user_id,scope_key,channel,alert_type,severity,title) "
                            "VALUES('bad2',1,'system','webhook','print_failed','info','t')"))
     now = datetime.now(timezone.utc)
-    window = (now - timedelta(minutes=5), now + timedelta(minutes=5))
+    with Session(pg_engine) as session:
+        # This database is shared. Make all three pending deliveries eligible at read time.
+        write_config_text(session, 'quiet_hours_enabled', 'false')
+        write_config_text(session, 'quiet_hours_digest', 'true')
+        rows = digest_queue.ready(session, 'system', now)
+        assert sorted(r['channel'] for r in rows) == ['email', 'push', 'webhook']
+        assert {r['org_id'] for r in rows} == {1}
+        assert [(r['user_id'], r['title']) for r in rows if r['channel'] == 'webhook'] == [(None, 'PG deferred')]
+        assert digest_queue.ready(session, 'org:1', now) == []
     with pg_engine.begin() as c:
-        rows = dd.pending_for_window(c, 'system', *window)
-        assert sorted(r['channel'] for r in rows) == ['email', 'push'] and {r['org_id'] for r in rows} == {1}
-        hooks = dd.pending_for_window(c, 'system', *window, channels=('webhook',))
-        assert [(r['user_id'], r['title']) for r in hooks] == [(None, 'PG deferred')]
-        assert dd.pending_for_window(c, 'org:1', *window) == []
-        ids = [r['id'] for r in rows + hooks]
+        ids = [r['id'] for r in rows]
         assert dd.mark(c, ids, 'sent') == 3
         assert dd.mark(c, ids, 'sent') == 0  # idempotent
     with pg_engine.begin() as c:

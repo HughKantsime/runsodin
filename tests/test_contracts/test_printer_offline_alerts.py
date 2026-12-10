@@ -1,6 +1,6 @@
 """Fleet presence checks on a disposable database with no printer or delivery connections."""
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 from threading import Barrier
 from types import SimpleNamespace
@@ -91,8 +91,7 @@ def test_severity_copy_preferences_and_quiet_digest(farm, monkeypatch):
     assert north["title"] == "North stopped reporting" and "may still be running" in north["message"]
     assert "10:00 UTC" in south["message"] and "print may" not in south["message"]
     assert all(p.suppress_external and p.in_app_users == (1,) and p.push_users == (1,) for p in farm.delivered)
-    now = datetime.now(timezone.utc)
-    digest = quiet_hours.get_suppressed_alerts_for_window(now-timedelta(minutes=2), now+timedelta(minutes=2))
+    digest = execute(farm, "SELECT * FROM quiet_hours_deferred_deliveries WHERE channel='push'").mappings()
     assert {(a["alert_type"], a["printer_id"], a["user_id"]) for a in digest} == {
         ("printer_offline", 1, 1), ("printer_offline", 2, 1)}
 

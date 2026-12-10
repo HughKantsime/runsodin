@@ -136,7 +136,10 @@ def test_quiet_hours_keep_inbox_and_defer_channels(paused, monkeypatch):
     assert [row['user_id'] for row in alerts(paused)] == [1]
     assert paused.delivered[0].suppress_external is True
     rows = execute(paused, 'SELECT user_id,channel,state FROM quiet_hours_deferred_deliveries').all()
-    assert set(rows) == {(2, 'email', 'pending'), (2, 'push', 'pending'), (None, 'webhook', 'pending')}
+    assert set(rows) == {
+        (1, 'email', 'pending'), (1, 'push', 'pending'),
+        (2, 'email', 'pending'), (2, 'push', 'pending'), (None, 'webhook', 'pending'),
+    }
 
 
 def test_failed_staging_rolls_back_and_retries(paused, monkeypatch, caplog):

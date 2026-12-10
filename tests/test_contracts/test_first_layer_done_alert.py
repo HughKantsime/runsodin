@@ -637,8 +637,7 @@ def test_quiet_digest_only_sends_to_explicit_destination(notif_env, monkeypatch)
     rows = db.execute(text("SELECT * FROM quiet_hours_deferred_deliveries")).mappings().all()
     deliver = Mock(return_value=True)
     monkeypatch.setattr(report_runner, "_deliver_digest_webhook", deliver)
-    report_runner._deliver_webhook_digests(db, None, "System", {"webhook_url": "https://system.example.test"},
-                                          datetime.now(timezone.utc), rows, from_rows=True)
+    report_runner._deliver_webhook_digests(db, None, "System", {"webhook_url": "https://system.example.test"}, rows)
     assert [call.args[0] for call in deliver.call_args_list] == ["https://explicit.example.test"]
     assert db.scalar(text("SELECT state FROM quiet_hours_deferred_deliveries")) == "sent"
 

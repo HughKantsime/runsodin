@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import text
 
 from core import webhook_utils
-from modules.notifications import alert_dispatcher, channels
+from modules.notifications import alert_dispatcher, channels, deferred_deliveries
 from modules.notifications.routes import automation, webhooks
 from modules.reporting import report_runner
 from tests.test_contracts.test_api_token_delegation_behavior import token_client
@@ -106,8 +106,10 @@ def test_all_installation_senders_and_revocation(wire_app, notif_env, posts, mon
             assert result["message"] == REFUSED
         channels.send_webhook("print_failed", "Print failed", "Stopped", "error")
         webhooks._dispatch_to_webhooks(notif_env, "print_failed", "Print failed", "Stopped", "error")
-        digest = report_runner._deliver_global_webhook_digests(notif_env, [alert], datetime.now(timezone.utc))
-        assert digest[id(alert)] is allowed
+        deferred_deliveries.record_suppressed(notif_env, org_id=None, scope="system", recipients={}, **alert)
+        notif_env.commit()
+        report_runner.process_quiet_hours_digest(notif_env)
+        assert notif_env.scalar(text("SELECT count(*) FROM quiet_hours_deferred_deliveries WHERE state='failed'")) == int(not allowed)
         assert len(posts) == 4
     assert all(ips == [PRIVATE] for _, ips in posts)
     if kind == "gotify":

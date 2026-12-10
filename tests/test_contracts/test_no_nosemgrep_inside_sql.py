@@ -65,8 +65,6 @@ def test_composed_organization_sql_keeps_its_audit_triage(filename, function):
 
 
 @pytest.mark.parametrize(("module", "function"), [
-    ("notifications/quiet_hours", "get_queued_alerts_for_digest"),
-    ("notifications/quiet_hours", "_alert_window_filter"),
     ("printers/moonraker_controls", "_matches_attempt"),
     ("printers/moonraker_controls", "_begin"),
 ])

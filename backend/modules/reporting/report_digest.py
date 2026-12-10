@@ -1,9 +1,8 @@
 """Quiet-hours digest implementation moved from report_runner for its line budget."""
 import json
 import logging
-from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
-from core.db_compat import sql
+from modules.notifications.services import digest_queue
 
 log = logging.getLogger('odin.report_runner')
 
@@ -27,74 +26,35 @@ def _digest_scope_key(org_id):
     return "system" if org_id is None else f"org:{int(org_id)}"
 
 
-def _claim_digest_send(session, user_id: int, org_id, window_ended_at) -> bool:
-    """Claim before delivery; historical claims block all scopes conservatively."""
-    window = window_ended_at.isoformat()
+def _write_status(session, statement, params):
+    # This is the Alerts page's history. A status-log failure must not gate delivery.
     try:
-        legacy = session.execute(text(
-            "SELECT 1 FROM quiet_hours_digest_sends WHERE user_id=:uid "
-            "AND window_ended_at=:window AND scope_key='legacy'"
-        ), {"uid": user_id, "window": window}).first()
-        if legacy:
-            return False
-        session.execute(text(
-            "INSERT INTO quiet_hours_digest_sends "
-            "(user_id,org_id,scope_key,window_ended_at,delivery_status) "
-            "VALUES (:uid,:org,:scope,:window,'pending')"
-        ), {"uid": user_id, "org": org_id, "scope": _digest_scope_key(org_id), "window": window})
+        session.execute(statement, params)
         session.commit()
-        return True
-    except Exception:
+    except Exception as exc:
         session.rollback()
-        return False
+        log.error("Could not record quiet-hours digest status (%s)", type(exc).__name__)
 
 
-def _update_digest_status(session, user_id, window_ended_at, status, org_id=None):
-    try:
-        session.execute(text(
-            "UPDATE quiet_hours_digest_sends SET delivery_status=:status "
-            "WHERE user_id=:uid AND scope_key=:scope AND window_ended_at=:window"
-        ), {"status": status[:120], "uid": user_id, "scope": _digest_scope_key(org_id),
-            "window": window_ended_at.isoformat()})
-        session.commit()
-    except Exception:
-        session.rollback()
+def _update_digest_status(session, user_id, window_end, status, org_id=None, *, sent_at=None):
+    _write_status(session, text(
+        "INSERT INTO quiet_hours_digest_sends(user_id,org_id,scope_key,window_ended_at,sent_at,delivery_status) "
+        "VALUES(:uid,:org,:scope,:stamp,:sent,:status) ON CONFLICT(user_id,scope_key,window_ended_at) "
+        "DO UPDATE SET sent_at=excluded.sent_at,delivery_status=excluded.delivery_status"
+    ), {"uid": user_id, "org": org_id, "scope": _digest_scope_key(org_id),
+        "sent": (sent_at or digest_queue.utc_now()).isoformat(), "stamp": window_end.isoformat(), "status": status[:120]})
 
 
-def _claim_org_webhook_send(session, org_id, window_ended_at, scope_key=None):
-    window = window_ended_at.isoformat()
-    scope_key = scope_key or _digest_scope_key(org_id)
-    try:
-        legacy = session.execute(text(
-            "SELECT 1 FROM quiet_hours_org_digest_sends WHERE scope_key LIKE 'legacy:%' "
-            "AND window_ended_at=:window AND (org_id=:org OR (org_id IS NULL AND :org IS NULL))"
-        ), {"window": window, "org": org_id}).first()
-        if legacy:
-            return False
-        session.execute(text(
-            "INSERT INTO quiet_hours_org_digest_sends(org_id,scope_key,window_ended_at,delivery_status) "
-            "VALUES (:org,:scope,:window,'pending')"
-        ), {"org": org_id, "scope": scope_key, "window": window})
-        session.commit()
-        return True
-    except Exception:
-        session.rollback()
-        return False
+def _update_org_digest_status(session, org_id, window_end, status, scope_key=None, *, sent_at=None):
+    _write_status(session, text(
+        "INSERT INTO quiet_hours_org_digest_sends(org_id,scope_key,window_ended_at,sent_at,delivery_status) "
+        "VALUES(:org,:scope,:stamp,:sent,:status) ON CONFLICT(scope_key,window_ended_at) "
+        "DO UPDATE SET sent_at=excluded.sent_at,delivery_status=excluded.delivery_status"
+    ), {"org": org_id, "scope": scope_key or _digest_scope_key(org_id),
+        "sent": (sent_at or digest_queue.utc_now()).isoformat(), "stamp": window_end.isoformat(), "status": status})
 
 
-def _update_org_digest_status(session, org_id, window_ended_at, status, scope_key=None):
-    try:
-        session.execute(text(
-            "UPDATE quiet_hours_org_digest_sends SET delivery_status=:status "
-            "WHERE scope_key=:scope AND window_ended_at=:window"
-        ), {"status": status[:120], "scope": scope_key or _digest_scope_key(org_id),
-            "window": window_ended_at.isoformat()})
-        session.commit()
-    except Exception:
-        session.rollback()
-
-
-def _deliver_digest_email(session, smtp_config, user_id, alerts, window_end):
+def _deliver_digest_email(session, smtp_config, user_id, alerts, sent_at):
     """Send a digest email to one user via the existing SMTP plumbing."""
     user_row = session.execute(text(
         "SELECT email FROM users WHERE id = :id"
@@ -110,12 +70,12 @@ def _deliver_digest_email(session, smtp_config, user_id, alerts, window_end):
     subject = (
         f"{brand_name} Quiet Hours Digest — {len(alerts)} alert"
         f"{'s' if len(alerts) != 1 else ''} "
-        f"(window ended {window_end.strftime('%Y-%m-%d %H:%M UTC')})"
+        f"(sent {sent_at.strftime('%Y-%m-%d %H:%M UTC')})"
     )
     return send_report_email(smtp_config, user_row[0], subject, html)
 
 
-def _deliver_digest_push(session, user_id, alerts, window_end):
+def _deliver_digest_push(session, user_id, alerts, sent_at):
     """Fire a single push notification summarizing the digest to a user's
     subscribed devices. Reuses the existing `send_push_notification` path
     so VAPID / subscription bookkeeping stays centralized."""
@@ -130,7 +90,7 @@ def _deliver_digest_push(session, user_id, alerts, window_end):
             alert_type="quiet_hours_digest",
             title=f"{len(alerts)} alert{'s' if len(alerts) != 1 else ''} during quiet hours",
             message=(
-                f"Window ended {window_end.strftime('%H:%M UTC')} — "
+                f"Digest sent {sent_at.strftime('%H:%M UTC')} — "
                 "tap to review in ODIN."
             ),
         ) is True
@@ -139,12 +99,12 @@ def _deliver_digest_push(session, user_id, alerts, window_end):
         return False
 
 
-def _digest_webhook_text(alerts: list, org_name: str, window_end):
+def _digest_webhook_text(alerts: list, org_name: str, sent_at):
     count = len(alerts)
     title = f"O.D.I.N. quiet hours digest: {count} alert{'s' if count != 1 else ''}"
     if org_name:
         title += f" ({org_name})"
-    lines = [f"Window ended {window_end.strftime('%Y-%m-%d %H:%M UTC')}"]
+    lines = [f"Digest sent {sent_at.strftime('%Y-%m-%d %H:%M UTC')}"]
     for alert in alerts[:50]:
         lines.append(f"- [{alert.get('severity') or 'info'}] {alert.get('title') or ''}")
     if count > 50:
@@ -152,7 +112,7 @@ def _digest_webhook_text(alerts: list, org_name: str, window_end):
     return title, "\n".join(lines)
 
 
-def _deliver_digest_webhook(url: str, wtype: str, alerts: list, org_name: str, window_end, *,
+def _deliver_digest_webhook(url: str, wtype: str, alerts: list, org_name: str, window_end, *, sent_at=None,
                             installation=False, allow_hook_private=False):
     """POST an aggregated digest in the webhook type's payload shape.
 
@@ -167,17 +127,19 @@ def _deliver_digest_webhook(url: str, wtype: str, alerts: list, org_name: str, w
 
     if (wtype or "").strip().lower() == "gotify" and not installation:
         return False
+    sent_at = sent_at or digest_queue.utc_now()
     summary = {
         "event": "quiet_hours_digest",
         "org": org_name,
         "window_ended_at": window_end.isoformat(),
+        "sent_at": sent_at.isoformat(),
         "alert_count": len(alerts),
         "alerts": [
             {
                 "alert_type": a.get("alert_type"),
                 "severity": a.get("severity"),
                 "title": a.get("title"),
-                "created_at": a.get("created_at"),
+                "created_at": str(a.get("created_at") or ""),
             }
             for a in alerts[:50]  # cap payload size
         ],
@@ -185,33 +147,13 @@ def _deliver_digest_webhook(url: str, wtype: str, alerts: list, org_name: str, w
     }
     severities = {a.get("severity") for a in alerts}
     severity = next((level for level in ("critical", "error", "warning") if level in severities), "info")
-    title, message = _digest_webhook_text(alerts, org_name, window_end)
+    title, message = _digest_webhook_text(alerts, org_name, sent_at)
     return post_typed_webhook(url, wtype, event="quiet_hours_digest", title=title, message=message,
                               severity=severity, generic_body=summary, allow_hook_private=allow_hook_private)
 
 
-def _dedupe_alerts(session, alerts: list) -> list:
-    """One entry per alert from per-recipient in-app rows, with its owning org."""
-    from core.recipient_policy import resolve_alert_scope
-    seen, out = set(), []
-    for alert in alerts:
-        key = (alert.get("alert_type"), alert.get("title"), alert.get("printer_id"), alert.get("job_id"),
-               alert.get("spool_id"), str(alert.get("created_at"))[:19])
-        if key in seen:
-            continue
-        seen.add(key)
-        try:
-            _eligible, owner = resolve_alert_scope(session, printer_id=alert.get("printer_id"),
-                                                   job_id=alert.get("job_id"), spool_id=alert.get("spool_id"))
-        except ValueError:
-            continue
-        out.append({**alert, "org_id": owner})
-    return out
-
-
 def _org_webhook_settings(session, org_id):
     """(url, type, name) of an org's settings webhook, URL decrypted; None when unset."""
-    import json
     row = session.execute(text("SELECT name, settings_json FROM groups WHERE id=:id"), {"id": org_id}).fetchone()
     if not row or not row[1]:
         return None
