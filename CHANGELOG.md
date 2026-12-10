@@ -15,6 +15,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- A printer added through the API with a differently capitalised type, such as “Moonraker”, is now monitored.
 - Plates sliced with Bambu Studio 2.09 for the H2D and H2S are no longer refused at upload.
 - Maintenance alerts are raised only when the licence includes Maintenance (Pro, Education and Enterprise). A Community install, or one whose licence has lapsed, no longer gets due-soon or overdue alerts for maintenance it cannot open; maintenance records and alerts already raised stay readable.
 - Used length is shown beside remaining length on spool cards, in the spool edit and use windows and when you scan a spool, for filaments with a density and a diameter.
