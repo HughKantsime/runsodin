@@ -94,19 +94,22 @@ def record_suppressed(executor, *, org_id, scope, recipients, alert_type, severi
     """
     if not available(executor):
         return 0
+    from modules.notifications import digest_queue
     base = {"org_id": org_id, "scope": scope, "atype": str(alert_type).lower(), "sev": str(severity).lower(),
-            "title": title, "msg": message, "pid": printer_id, "jid": job_id, "sid": spool_id}
+            "created": digest_queue.utc_now(), "title": title, "msg": message, "pid": printer_id, "jid": job_id, "sid": spool_id}
     rows = []
     for user_id, channels in sorted((recipients or {}).items()):
         for channel in sorted(set(channels) & {"email", "push"}):
             rows.append({**base, "id": uuid.uuid4().hex, "user_id": int(user_id), "channel": channel})
     if webhook and allows_webhook_scope(alert_type, org_id):
         rows.append({**base, "id": uuid.uuid4().hex, "user_id": None, "channel": "webhook"})
+    if rows:
+        digest_queue.observe_suppression(executor, org_id, scope, base["created"])
     for row in rows:
         executor.execute(text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table is the TABLE module constant; values are bound
             f"INSERT INTO {TABLE}(id,user_id,org_id,scope_key,channel,alert_type,severity,title,message,"
-            "printer_id,job_id,spool_id,state) VALUES(:id,:user_id,:org_id,:scope,:channel,:atype,:sev,:title,"
-            ":msg,:pid,:jid,:sid,'pending')"), row)
+            "printer_id,job_id,spool_id,state,created_at) VALUES(:id,:user_id,:org_id,:scope,:channel,:atype,:sev,:title,"
+            ":msg,:pid,:jid,:sid,'pending',:created)"), row)
     if rows:
         log.info("Quiet hours deferred %s deliveries (%s) for the digest", len(rows), scope)
     return len(rows)
@@ -116,19 +119,17 @@ def pending_for_window(executor, scope, window_start, window_end, channels=("ema
     """Pending rows recorded under ``scope`` inside the window, as alert-shaped dicts."""
     if not available(executor):
         return []
-    dialect = _bind(executor).dialect.name
-    predicate = ("datetime(created_at)>=datetime(:start) AND datetime(created_at)<datetime(:end)"
-                 if dialect == "sqlite" else "created_at>=:start AND created_at<:end")
+    from modules.notifications.quiet_hours import _alert_window_filter
+    predicate, bounds = _alert_window_filter(_bind(executor), window_start, window_end)
     wanted = [c for c in channels if c in CHANNELS]
     if not wanted:
         return []
     channel_list = ",".join(f"'{c}'" for c in wanted)  # literals from the fixed CHANNELS tuple
     rows = executor.execute(text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table is the TABLE constant; channels checked against the CHANNELS allowlist; values are bound
-        f"SELECT id,user_id,org_id,channel,alert_type,severity,title,message,printer_id,job_id,spool_id,created_at "
+        f"SELECT id,user_id,org_id,scope_key,channel,alert_type,severity,title,message,printer_id,job_id,spool_id,created_at "
         f"FROM {TABLE} WHERE scope_key=:scope AND state='pending' AND channel IN ({channel_list}) AND {predicate} "
         "ORDER BY created_at, id"),
-        {"scope": scope, "start": _sqlite_stamp(window_start, dialect),
-         "end": _sqlite_stamp(window_end, dialect)}).mappings().all()
+        {"scope": scope, **bounds}).mappings().all()
     return [dict(row) for row in rows]
 
 

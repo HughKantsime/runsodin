@@ -674,7 +674,7 @@ def test_quiet_webhook_digest_routes_each_alert_once_per_destination(review_db, 
     assert len(rows) == 1
     post = Mock(return_value=True)
     monkeypatch.setattr(report_runner, '_deliver_digest_webhook', post)
-    report_runner._deliver_webhook_digests(review_db, None, 'system', {}, end, rows)
+    report_runner._deliver_webhook_digests(review_db, None, 'system', {}, rows)
     expected = ['https://hooks.example.test/1', 'https://hooks.example.test/2'] if system else ['https://other.example.test']
     assert [(call.args[0], len(call.args[2])) for call in post.call_args_list] == [(url, 1) for url in expected]
 
@@ -705,11 +705,12 @@ def test_configured_digest_url_receives_daily_alert(review_db, monkeypatch, pro_
     assert review_db.execute(text(
         "SELECT outcome_reason FROM quiet_hours_deferred_deliveries WHERE id=:id"
     ), {'id': rows[0]['id']}).scalar_one() is None
+    from tests.test_contracts.test_cert_E_notif_quiet import move_quiet_clock
+    move_quiet_clock(monkeypatch, end.replace(hour=12))
     digest_url = 'https://digest.example.test/alerts'
     post = Mock(return_value=True)
     monkeypatch.setattr(report_runner, '_deliver_digest_webhook', post)
-    report_runner._deliver_webhook_digests(review_db, owner, scope, {'webhook_url': digest_url},
-                                          end, rows)
+    report_runner._deliver_webhook_digests(review_db, owner, scope, {'webhook_url': digest_url}, rows)
     expected = [('https://hooks.example.test/1', [kind])] if system else []
     expected.append((digest_url, [kind]))
     assert [(call.args[0], [row['alert_type'] for row in call.args[2]]) for call in post.call_args_list] == expected

@@ -77,6 +77,7 @@ def pg_engine(pg_url):
         from modules.notifications import deferred_deliveries
         assert deferred_deliveries.record_suppressed(c, org_id=1, scope='org:1', recipients={3: {"email", "push"}}, alert_type='print_complete',
                                                      severity='info', title='Synthetic finished', printer_id=9) == 3
+        c.execute(text("UPDATE quiet_hours_deferred_deliveries SET created_at=:t"), {"t": END})
         c.execute(text("UPDATE groups SET settings_json=:settings WHERE id=1"),
                   {"settings": json.dumps({"webhook_url": "https://hooks.example.invalid/x"})})
     yield engine, receipt
@@ -85,8 +86,9 @@ def pg_engine(pg_url):
 
 @pytest.fixture
 def digest(monkeypatch):
-    from modules.notifications import quiet_hours
+    from modules.notifications import digest_queue
     from modules.reporting import report_runner
+    monkeypatch.setattr(digest_queue, "utc_now", lambda: END)
     monkeypatch.setattr(report_runner, 'get_smtp_config', lambda session: {'server': 'synthetic.invalid'})
     calls = []
     lock = threading.Lock()
@@ -127,6 +129,8 @@ def test_postgres_racing_workers_and_restart_deliver_each_channel_once(pg_engine
         runner.process_quiet_hours_digest(session)
     restarted.dispose()
     with engine.connect() as c:
+        from core.system_config_values import config_text
+        assert config_text(c.scalars(text("SELECT value FROM system_config WHERE key='quiet_hours_digest_cutover'")).one()) == END.isoformat()
         user_rows = c.execute(text('SELECT user_id,org_id,scope_key,window_ended_at,delivery_status FROM quiet_hours_digest_sends')).fetchall()
         org_rows = c.execute(text('SELECT org_id,scope_key,window_ended_at,delivery_status FROM quiet_hours_org_digest_sends')).fetchall()
     receipt['race'] = {'workers': workers, 'restart_runs': 1, 'delivery_calls': sorted(calls),

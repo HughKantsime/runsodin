@@ -242,7 +242,7 @@ from modules.reporting.report_digest import (
     _org_webhook_settings,
 )
 
-def _deliver_webhook_digests(session, org_id, org_name, config, sent_at, entries):
+def _deliver_webhook_digests(session, org_id, org_name, config, entries):
     """Claim each per-alert webhook row once, then fan out to its selected destinations."""
     from modules.notifications.services import allows_webhook_scope, digest_queue
     from modules.notifications.channels import selects_event
@@ -253,6 +253,7 @@ def _deliver_webhook_digests(session, org_id, org_name, config, sent_at, entries
         claimed = digest_queue.claim(session, rows)
         if not claimed:
             continue
+        sent_at = digest_queue.utc_now()
         eligible, private = [], []
         for row in claimed:
             if allows_webhook_scope(row["alert_type"], owner):
@@ -285,17 +286,20 @@ def _deliver_webhook_digests(session, org_id, org_name, config, sent_at, entries
 
 
 def _send_webhook_batch(session, owner, destination, rows, sent_at, outcomes, scope=None, **options):
+    from modules.notifications.services import digest_queue
+    window_end = max(row.get("window_ended_at", sent_at) for row in rows)
+    sent_at = digest_queue.utc_now()
     url, kind, name = destination
-    _update_org_digest_status(session, owner, sent_at, "pending", scope_key=scope)
+    _update_org_digest_status(session, owner, window_end, "pending", scope_key=scope, sent_at=sent_at)
     try:
-        ok = _deliver_digest_webhook(url, kind, _external_digest_rows(session, rows), name, sent_at, **options) is True
+        ok = _deliver_digest_webhook(url, kind, _external_digest_rows(session, rows), name, window_end, sent_at=sent_at, **options) is True
     except Exception as exc:
         session.rollback()
         log.error("Webhook digest delivery failed (%s)", type(exc).__name__)
         ok = False
     for row in rows:
         outcomes[id(row)] = ok and outcomes[id(row)] is not False
-    _update_org_digest_status(session, owner, sent_at, "sent" if ok else "failed:webhook", scope_key=scope)
+    _update_org_digest_status(session, owner, window_end, "sent" if ok else "failed:webhook", scope_key=scope, sent_at=sent_at)
 
 
 def _deliver_global_webhook_digests(session, alerts, sent_at):
@@ -322,13 +326,15 @@ def _deliver_global_webhook_digests(session, alerts, sent_at):
     return outcomes
 
 
-def _deliver_user_digest(session, org_id, user_id, rows, smtp, sent_at):
+def _deliver_user_digest(session, org_id, user_id, rows, smtp):
     from core.recipient_policy import resolve_deferred_scope
     from modules.notifications.services import digest_queue
     claimed = digest_queue.claim(session, rows)
     if not claimed:
         return
-    _update_digest_status(session, user_id, sent_at, "pending", org_id)
+    sent_at = digest_queue.utc_now()
+    window_end = max(row["window_ended_at"] for row in claimed)
+    _update_digest_status(session, user_id, window_end, "pending", org_id, sent_at=sent_at)
     channels, failures = {}, []
     for row in claimed:
         try:
@@ -363,28 +369,31 @@ def _deliver_user_digest(session, org_id, user_id, rows, smtp, sent_at):
             digest_queue.fail_claimed(session, alerts, reason)
             failures.append(reason)
     status = "failed:" + ",".join(failures) if failures else "sent"
-    _update_digest_status(session, user_id, sent_at, status, org_id)
+    _update_digest_status(session, user_id, window_end, status, org_id, sent_at=sent_at)
 
 
 def process_quiet_hours_digest(session):
     """Deliver pending recipient/channel rows on the first poll outside quiet hours."""
     from modules.notifications.services import digest_queue
-    now, farm, scopes = digest_queue.prepare(session)
-    if not scopes:
+    from modules.reporting.legacy_digest import process_legacy_window
+    cutover, scopes, windows = digest_queue.prepare(session)
+    if not scopes and not windows:
         return
     smtp = get_smtp_config(session)
+    for key, org, start, end in digest_queue.legacy_windows(session, windows, cutover):
+        if process_legacy_window(session, org, start, end, cutover, smtp):
+            digest_queue.finish_legacy_window(session, key)
     for scope in scopes:
-        rows = digest_queue.ready(session, scope, farm, now)
+        rows = digest_queue.ready(session, scope, cutover, digest_queue.utc_now())
         org_id = None if scope == "system" else int(scope.removeprefix("org:"))
         by_user = {}
         for row in rows:
             by_user.setdefault(row["user_id"], []).append(row)
         for user_id, batch in by_user.items():
-            sent_at = digest_queue.utc_now()
             if user_id is None:
-                _deliver_webhook_digests(session, org_id, scope, {}, sent_at, batch)
+                _deliver_webhook_digests(session, org_id, scope, {}, batch)
             else:
-                _deliver_user_digest(session, org_id, user_id, batch, smtp, sent_at)
+                _deliver_user_digest(session, org_id, user_id, batch, smtp)
 
 
 # =============================================================================

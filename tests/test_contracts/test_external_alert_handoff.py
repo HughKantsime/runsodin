@@ -1270,6 +1270,7 @@ def test_accepted_push_keeps_claim_when_cleanup_connection_fails(restart_db, mon
 def test_replay_defers_in_app_recipient_and_digest_sends_each_channel_once(restart_db, monkeypatch):
     from modules.reporting import report_runner
     db = restart_db
+    report_runner.process_quiet_hours_digest(db)
     engine = db.get_bind()
     prefs(db, 1, "bed_cooled", in_app=True, email=True, push=True)
     monkeypatch.setattr(quiet_hours, "should_suppress_notification", lambda **_: False)

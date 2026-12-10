@@ -8,6 +8,7 @@ Alerts still get created in the database — just not dispatched externally.
 At quiet_hours_end, a digest email summarizes all alerts from the quiet period.
 """
 
+from contextlib import nullcontext
 import html
 import time
 import json
@@ -22,6 +23,7 @@ from sqlalchemy import column, select, table, text
 # Resolved at use time: never a stale engine bound at import.
 from core.db import live_engine as engine
 from core.farm_time import alert_local_timezone
+from core.db_compat import sqlite_utc_timestamp
 
 log = logging.getLogger("quiet_hours")
 
@@ -395,9 +397,11 @@ def compute_window_bounds(config: Dict[str, Any], window_end: datetime) -> Tuple
 
 def _alert_window_filter(conn, start, end):
     if conn.dialect.name == "sqlite":
-        # SQLite accepts ISO timestamps for datetime(), including bounds from datetime subclasses.
-        return (text("datetime(created_at)>=datetime(:start) AND datetime(created_at)<datetime(:end)"),
-                {"start": start.isoformat(), "end": end.isoformat()})
+        # datetime() rounds fractional seconds and can drop the final row before cutover.
+        stamp = sqlite_utc_timestamp("created_at")
+        return (text(f"{stamp} >= :start AND {stamp} < :end"),
+                {"start": _as_utc(start).strftime("%Y-%m-%d %H:%M:%S.%f"),
+                 "end": _as_utc(end).strftime("%Y-%m-%d %H:%M:%S.%f")})
     return text("created_at>=:start AND created_at<:end"), {"start": start, "end": end}
 
 
@@ -405,6 +409,7 @@ def get_suppressed_alerts_for_window(
     window_start: datetime,
     window_end: datetime,
     org_id: Optional[int] = None,
+    *, conn=None,
 ) -> list:
     """Fetch alerts saved during a specific window.
 
@@ -417,7 +422,7 @@ def get_suppressed_alerts_for_window(
     """
     from modules.notifications.recipient_policy import resolve_alert_scope
     try:
-        with engine.connect() as conn:
+        with (engine.connect() if conn is None else nullcontext(conn)) as conn:
             fields = text("id,user_id,alert_type,severity,title,message,printer_id,job_id,spool_id,created_at")
             result = []
             for row in _digest_rows(conn, fields, window_start, window_end, for_delivery=True):

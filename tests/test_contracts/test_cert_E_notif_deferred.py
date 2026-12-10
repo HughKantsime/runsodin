@@ -12,6 +12,9 @@ from datetime import timedelta
 import http_ece
 import pytest
 from sqlalchemy import inspect, text
+from tests.test_contracts.test_first_layer_done_alert import (
+    both_databases, disposable_postgres, native_engine, pg_engine, restart_db,
+)
 
 from tests.test_contracts.test_cert_E_notif_quiet import (  # noqa: F401
     admin_api, browser, configure_smtp, dispatch_printer, move_quiet_clock, notif_env, org_api, prefs, push_api,
@@ -58,6 +61,7 @@ def test_migration_032_is_additive_and_idempotent(notif_env):
 @pytest.mark.parametrize("path", ["orm", "daemon"])
 def test_email_only_user_receives_digest_of_suppressed_alert(org_api, admin_api, notif_env, deferral_table, smtp_peer,
                                                              monkeypatch, path):
+    run_digest(notif_env)
     base, start, end = window()
     put_org(org_api, 1, quiet_hours_enabled=True, quiet_hours_start=start, quiet_hours_end=end)
     configure_smtp(admin_api, smtp_peer)
@@ -85,6 +89,7 @@ def test_email_only_user_receives_digest_of_suppressed_alert(org_api, admin_api,
 def test_push_only_user_and_in_app_user_are_not_double_delivered(org_api, admin_api, push_api, notif_env, deferral_table,
                                                                  receiver, smtp_peer, vapid, browser, monkeypatch):
     """Push-only user gets the deferred push; an in-app recipient gets one email row."""
+    run_digest(notif_env)
     base, start, end = window()
     receiver.status = 201
     put_org(org_api, 1, quiet_hours_enabled=True, quiet_hours_start=start, quiet_hours_end=end)
@@ -103,22 +108,30 @@ def test_push_only_user_and_in_app_user_are_not_double_delivered(org_api, admin_
     assert _rows(deferral_table)[0]["state"] == "sent"
 
 
-def test_sibling_org_rows_stay_in_their_own_scope(org_api, admin_api, notif_env, deferral_table, smtp_peer, monkeypatch):
-    """Org-scoped: an org-2 row is not digested by org 1's window."""
+def test_sibling_org_rows_stay_in_their_own_scope(org_api, notif_env, deferral_table, monkeypatch):
+    """The resource-free row cannot establish its claimed org-2 ownership."""
+    from unittest.mock import Mock
+    from modules.reporting import report_runner
+    send = Mock(return_value=True)
+    monkeypatch.setattr(report_runner, "_deliver_digest_email", send)
+    run_digest(notif_env)
     base, start, end = window()
     put_org(org_api, 1, quiet_hours_enabled=True, quiet_hours_start=start, quiet_hours_end=end)
-    configure_smtp(admin_api, smtp_peer)
+    monkeypatch.setattr(report_runner, "get_smtp_config", lambda _: {"enabled": True})
     with notif_env.get_bind().begin() as conn:
         conn.execute(text("INSERT INTO quiet_hours_deferred_deliveries(id,user_id,org_id,scope_key,channel,alert_type,severity,title) "
                           "VALUES('org2row',1,2,'org:2','email','print_failed','critical','Other org alert')"))
+        conn.execute(text("UPDATE quiet_hours_deferred_deliveries SET created_at=:at WHERE id='org2row'"),
+                     {"at": base + timedelta(minutes=1)})
     move_quiet_clock(monkeypatch, base + timedelta(minutes=35))
     run_digest(notif_env)
-    assert smtp_peer.messages == []
+    send.assert_not_called()
     assert [(r["state"], r["outcome_reason"]) for r in _rows(deferral_table)] == [("failed", "recipient_not_authorized")]
 
 
 def test_undeliverable_deferred_row_is_marked_failed_with_reason(org_api, notif_env, deferral_table, monkeypatch):
     """No SMTP configured: the row is recorded failed (visible), never silently kept or resent."""
+    run_digest(notif_env)
     base, start, end = window()
     put_org(org_api, 1, quiet_hours_enabled=True, quiet_hours_start=start, quiet_hours_end=end)
     prefs(notif_env, 1, "print_failed", in_app=False, email=True)
@@ -178,6 +191,7 @@ def test_org_alert_suppressed_by_system_quiet_hours_is_digested_by_the_system_di
     alert. The deferral records scope 'system' and the system digest delivers it exactly once;
     the in-app recipient's digest (inherited gap) is delivered by the same system digest."""
     from modules.notifications import quiet_hours
+    run_digest(notif_env)
     base, start, end = window()
     system_quiet_hours(notif_env, start, end)
     configure_smtp(admin_api, smtp_peer)
@@ -201,6 +215,7 @@ def test_webhook_digest_lists_each_alert_once_including_alerts_without_in_app_ro
         org_api, notif_env, deferral_table, receiver, synthetic_dns, monkeypatch):
     """Review M2: two in-app recipients of one alert, plus a second alert nobody receives in-app:
     the org webhook digest carries each alert exactly once."""
+    run_digest(notif_env)
     base, start, end = window()
     receiver.status = 204
     put_org(org_api, 1, quiet_hours_enabled=True, quiet_hours_start=start, quiet_hours_end=end,
@@ -226,7 +241,7 @@ def test_webhook_digest_lists_each_alert_once_including_alerts_without_in_app_ro
 
 
 @pytest.fixture
-def held_clock(notif_env, monkeypatch):
+def held_clock(monkeypatch):
     from datetime import datetime, timezone
     from unittest.mock import Mock
     from modules.reporting import report_runner
@@ -291,7 +306,10 @@ def test_held_rows_follow_current_settings(notif_env, held_clock, monkeypatch, c
     _set_farm(db, quiet_hours_enabled=change not in ("org_off", "org_disabled", "live"))
     if change in ("org_off", "org_disabled"):
         org(quiet_hours_enabled=True)
+    if change == "expired":
+        move_quiet_clock(monkeypatch, held - timedelta(days=3))
     run_digest(db)
+    move_quiet_clock(monkeypatch, held)
     prefs(db, 1, "print_failed", in_app=True, email=True)
     from unittest.mock import Mock
     from modules.notifications import alert_dispatcher
@@ -338,16 +356,17 @@ def test_held_rows_follow_current_settings(notif_env, held_clock, monkeypatch, c
         assert [r["state"] for r in rows] == ["sent"]
 
 
-def test_upgrade_open_window_backfills_only_missing_channels(notif_env, held_clock, monkeypatch):
+@pytest.mark.parametrize("inbox_copies", [1, 2])
+def test_upgrade_uses_base_inbox_plus_deferred_selection(notif_env, held_clock, monkeypatch, inbox_copies):
     held, send = held_clock
     _set_farm(notif_env, quiet_hours_enabled=True)
     prefs(notif_env, 1, "print_failed", in_app=True, email=True)
     from modules.notifications import deferred_deliveries
-    for title in ("With row", "Without row"):
+    for _ in range(inbox_copies):
         notif_env.execute(text("INSERT INTO alerts(user_id,alert_type,severity,title,printer_id,created_at) "
-                               "VALUES(1,'print_failed','critical',:title,9,:ts)"), {"title": title, "ts": held-timedelta(hours=1)})
+                               "VALUES(1,'print_failed','warning',:title,9,:ts)"), {"title": "Repeated warning", "ts": held-timedelta(hours=1)})
     deferred_deliveries.record_suppressed(notif_env, org_id=1, scope="system", recipients={1: {"email"}},
-        title="With row", alert_type="print_failed", severity="critical", printer_id=9, webhook=False)
+        title="Repeated warning", alert_type="print_failed", severity="warning", printer_id=9, webhook=False)
     notif_env.execute(text("UPDATE quiet_hours_deferred_deliveries SET created_at=:ts"), {"ts": held-timedelta(hours=1) + timedelta(seconds=2)})
     notif_env.commit()
     notif_env.execute(text("INSERT INTO alerts(user_id,alert_type,severity,title,printer_id,created_at,metadata_json) "
@@ -362,10 +381,10 @@ def test_upgrade_open_window_backfills_only_missing_channels(notif_env, held_clo
     run_digest(notif_env)
     run_digest(notif_env)
     send.assert_called_once()
-    assert sorted(r["title"] for r in send.call_args.args[3]) == ["With row", "Without row"]
+    assert sorted(r["title"] for r in send.call_args.args[3]) == ["Repeated warning"] * (inbox_copies + 1)
 
 
-def test_max_hold_boundary_and_late_row_after_first_send(notif_env, held_clock):
+def test_max_hold_boundary_and_late_row_after_first_send(notif_env, held_clock, monkeypatch):
     from modules.notifications.deferred_deliveries import record_suppressed
     held, send = held_clock
     def enqueue(title, stamp):
@@ -374,6 +393,9 @@ def test_max_hold_boundary_and_late_row_after_first_send(notif_env, held_clock):
         notif_env.execute(text("UPDATE quiet_hours_deferred_deliveries SET created_at=:ts WHERE title=:title"),
                           {"ts": stamp, "title": title})
         notif_env.commit()
+    move_quiet_clock(monkeypatch, held - timedelta(days=3))
+    run_digest(notif_env)
+    move_quiet_clock(monkeypatch, held)
     enqueue("At the limit", held - timedelta(hours=48))
     enqueue("Too old", held - timedelta(hours=48, microseconds=1))
     run_digest(notif_env)
@@ -400,3 +422,200 @@ def test_poll_flushes_a_monitor_suppression_using_stale_settings(notif_env, held
     run_digest(notif_env)
     send.assert_called_once()
     assert [r["state"] for r in _rows(notif_env.get_bind())] == ["sent"]
+
+
+def _held_email(db, stamp, *, owner=1, uid=1, printer=9, scope="system", title="Held"):
+    from modules.notifications.deferred_deliveries import record_suppressed
+    record_suppressed(db, org_id=owner, scope=scope, recipients={uid: {"email"}},
+                      title=title, alert_type="print_failed", severity="warning", printer_id=printer, webhook=False)
+    db.execute(text("UPDATE quiet_hours_deferred_deliveries SET created_at=:ts WHERE title=:title"),
+               {"ts": stamp, "title": title})
+    db.commit()
+
+
+def _org_hours(db, org, enabled, end="07:00"):
+    db.execute(text("UPDATE groups SET settings_json=:s WHERE id=:org"),
+               {"org": org, "s": json.dumps({"quiet_hours_enabled": enabled, "quiet_hours_start": "22:00",
+                                             "quiet_hours_end": end, "quiet_hours_digest_enabled": True})})
+    db.commit()
+
+
+@pytest.mark.parametrize("claimed", [True, False])
+@both_databases
+@pytest.mark.usefixtures("pro_license")
+def test_upgrade_ended_window_respects_old_claim_and_cutover(restart_db, held_clock, monkeypatch, claimed):
+    db = restart_db
+    held, send = held_clock
+    end = held.replace(hour=7)
+    _set_farm(db, quiet_hours_enabled=True)
+    _held_email(db, held, title="Old")
+    _held_email(db, held - timedelta(days=4), title="Orphan")
+    if claimed:
+        db.execute(text("INSERT INTO quiet_hours_digest_sends(user_id,scope_key,window_ended_at,delivery_status) "
+                        "VALUES(1,'system',:end,'sent')"), {"end": end.isoformat()})
+        db.commit()
+    move_quiet_clock(monkeypatch, end + timedelta(minutes=10))
+    run_digest(db)
+    run_digest(db)
+    assert send.call_count == int(not claimed)
+    assert db.scalar(text("SELECT state FROM quiet_hours_deferred_deliveries WHERE title='Orphan'")) == "pending"
+    assert db.scalar(text("SELECT state FROM quiet_hours_deferred_deliveries WHERE title='Old'")) == (
+        "pending" if claimed else "sent")
+    move_quiet_clock(monkeypatch, end + timedelta(days=31))
+    run_digest(db)
+    assert db.scalar(text("SELECT count(*) FROM quiet_hours_deferred_deliveries")) == 0
+    assert send.call_count == int(not claimed)
+
+
+@both_databases
+@pytest.mark.usefixtures("pro_license")
+@pytest.mark.parametrize("edit_end", [False, True])
+def test_upgrade_partitions_open_window_at_exact_cutover(restart_db, held_clock, monkeypatch, edit_end):
+    held, send = held_clock
+    db = restart_db
+    cutover = held + timedelta(microseconds=500000)
+    move_quiet_clock(monkeypatch, cutover)
+    _set_farm(db, quiet_hours_enabled=True)
+    _held_email(db, cutover - timedelta(microseconds=1), title="Before")
+    run_digest(db)
+    _held_email(db, cutover, title="After")
+    prefs(db, 1, "print_failed", in_app=True, email=True)
+    db.execute(text("INSERT INTO alerts(user_id,alert_type,severity,title,printer_id,created_at) "
+                    "VALUES(1,'print_failed','warning','After',9,:t)"), {"t": cutover})
+    db.commit()
+    if edit_end:
+        _set_farm(db, quiet_hours_end="06:00")
+    move_quiet_clock(monkeypatch, held.replace(hour=6 if edit_end else 7, minute=5))
+    run_digest(db)
+    run_digest(db)
+    assert [[r["title"] for r in call.args[3]] for call in send.call_args_list] == [["Before"], ["After"]]
+
+
+def test_live_email_before_cutover_and_later_enable_stays_live(notif_env, held_clock, monkeypatch):
+    from unittest.mock import Mock
+    from modules.notifications import alert_dispatcher
+    held, digest = held_clock
+    live = Mock(return_value=True)
+    monkeypatch.setattr(alert_dispatcher, "_deliver_email", live)
+    prefs(notif_env, 1, "print_failed", in_app=True, email=True)
+    dispatch_printer("orm", 9, notif_env)
+    live.assert_called_once()
+    notif_env.execute(text("UPDATE alerts SET created_at=:ts"), {"ts": held - timedelta(minutes=1)})
+    notif_env.commit()
+    run_digest(notif_env)
+    _set_farm(notif_env, quiet_hours_enabled=True)
+    move_quiet_clock(monkeypatch, held.replace(hour=7))
+    run_digest(notif_env)
+    digest.assert_not_called()
+
+
+@pytest.mark.parametrize("switch_off", [False, True])
+@both_databases
+@pytest.mark.usefixtures("pro_license")
+def test_org_rows_use_recorded_digest_switch_and_own_recipient(restart_db, held_clock, monkeypatch, switch_off):
+    held, send = held_clock
+    db = restart_db
+    _set_farm(db, quiet_hours_enabled=False, quiet_hours_digest=False)
+    _org_hours(db, 1, True)
+    _org_hours(db, 2, True, end="09:00")
+    db.execute(text("INSERT INTO printers(id,name,org_id) VALUES(11,'Other printer',2)"))
+    db.commit()
+    run_digest(db)
+    _held_email(db, held, title="First", scope="org:1")
+    _held_email(db, held, title="Second", scope="org:2", owner=2, uid=5, printer=11)
+    if switch_off:
+        _org_hours(db, 1, False)
+    move_quiet_clock(monkeypatch, held.replace(hour=7))
+    run_digest(db)
+    assert [(c.args[2], c.args[3][0]["title"]) for c in send.call_args_list] == [(1, "First")]
+    assert db.scalar(text("SELECT state FROM quiet_hours_deferred_deliveries WHERE title='Second'")) == "pending"
+    db.execute(text("UPDATE groups SET settings_json=NULL WHERE id=2"))
+    db.commit()
+    run_digest(db)
+    assert [(c.args[2], c.args[3][0]["title"]) for c in send.call_args_list] == [(1, "First"), (5, "Second")]
+
+
+@both_databases
+@pytest.mark.usefixtures("pro_license")
+@pytest.mark.parametrize("reopen_by", ["clock", "settings"])
+def test_reopened_window_leaves_next_recipient_pending(restart_db, held_clock, monkeypatch, reopen_by):
+    held, send = held_clock
+    db = restart_db
+    _set_farm(db, quiet_hours_enabled=True)
+    run_digest(db)
+    for uid in (1, 3):
+        _held_email(db, held, title=str(uid), uid=uid)
+    move_quiet_clock(monkeypatch, held.replace(hour=7, minute=2))
+    def reopen(*args):
+        if reopen_by == "clock":
+            move_quiet_clock(monkeypatch, held.replace(hour=22))
+        else:
+            _set_farm(db, quiet_hours_end="09:00")
+        return True
+    send.side_effect = reopen
+    run_digest(db)
+    send.assert_called_once()
+    assert sorted(r["state"] for r in _rows(db.get_bind())) == ["pending", "sent"]
+    from core.db_compat import as_utc_datetime
+    ended, sent = db.execute(text("SELECT window_ended_at,sent_at FROM quiet_hours_digest_sends")).one()
+    assert (as_utc_datetime(ended), as_utc_datetime(sent)) == (held.replace(hour=7), held.replace(hour=7, minute=2))
+
+
+@pytest.mark.parametrize("release", ["scheduled", "edited", "legacy"])
+@both_databases
+@pytest.mark.usefixtures("pro_license")
+def test_generic_webhook_reports_window_end_and_attempt_separately(restart_db, held_clock, monkeypatch, release):
+    from modules.notifications import channels, deferred_deliveries
+    held, _ = held_clock
+    db = restart_db
+    _org_hours(db, 1, True)
+    db.execute(text("UPDATE groups SET settings_json=:s WHERE id=1"), {"s": json.dumps({
+        "quiet_hours_enabled": True, "webhook_url": "https://example.invalid/hook"})})
+    db.commit()
+    if release != "legacy":
+        run_digest(db)
+    deferred_deliveries.record_suppressed(db, org_id=1, scope="org:1", recipients={}, webhook=True,
+        alert_type="print_failed", severity="warning", title="Printer warning", printer_id=9)
+    db.execute(text("UPDATE quiet_hours_deferred_deliveries SET created_at=:at"), {"at": held})
+    db.commit()
+    move_quiet_clock(monkeypatch, held + timedelta(minutes=1))
+    run_digest(db)
+    attempt = held.replace(hour=4 if release == "edited" else 7, minute=5)
+    move_quiet_clock(monkeypatch, attempt)
+    if release == "edited":
+        db.execute(text("UPDATE groups SET settings_json=:s WHERE id=1"), {"s": json.dumps({
+            "quiet_hours_enabled": True, "quiet_hours_end": "03:00", "webhook_url": "https://example.invalid/hook"})})
+        db.commit()
+    bodies = []
+    def post(*args, **kwargs):
+        bodies.append(kwargs["generic_body"])
+        move_quiet_clock(monkeypatch, attempt + timedelta(minutes=10))
+        return True
+    monkeypatch.setattr(channels, "post_typed_webhook", post)
+    run_digest(db)
+    run_digest(db)
+    body, = bodies
+    stamps = ((attempt if release == "edited" else held.replace(hour=7)).isoformat(), attempt.isoformat())
+    assert (body["window_ended_at"], body["sent_at"]) == stamps
+    assert db.execute(text("SELECT window_ended_at,sent_at FROM quiet_hours_org_digest_sends")).one() == stamps
+
+
+def test_upgrade_excludes_inbox_mail_before_farm_hours_were_first_enabled(notif_env, held_clock, monkeypatch):
+    from modules.notifications import alert_dispatcher
+    from unittest.mock import Mock
+    db = notif_env
+    held, digest = held_clock
+    live = Mock(return_value=True)
+    monkeypatch.setattr(alert_dispatcher, "_deliver_email", live)
+    prefs(db, 1, "print_failed", in_app=True, email=True)
+    dispatch_printer("orm", 9, db)
+    live.assert_called_once()
+    db.execute(text("UPDATE alerts SET created_at=:ts"), {"ts": held - timedelta(minutes=10)})
+    _set_farm(db, quiet_hours_enabled=True)
+    db.execute(text("UPDATE system_config SET updated_at=:ts WHERE key='quiet_hours_enabled'"),
+               {"ts": held - timedelta(minutes=5)})
+    db.commit()
+    run_digest(db)
+    move_quiet_clock(monkeypatch, held.replace(hour=7))
+    run_digest(db)
+    digest.assert_not_called()

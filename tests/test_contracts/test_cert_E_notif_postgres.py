@@ -91,7 +91,7 @@ def test_postgres_racing_claims_admit_exactly_one_sender(pg_engine, claim):
         deferred_deliveries.record_suppressed(conn, org_id=1, scope="org:1",
             recipients={1: {"email"}} if claim == "user" else {}, webhook=claim == "org",
             alert_type="print_failed", severity="info", title=claim)
-        row = conn.execute(text("SELECT id FROM quiet_hours_deferred_deliveries WHERE title=:title"),
+        row = conn.execute(text("SELECT * FROM quiet_hours_deferred_deliveries WHERE title=:title"),
                            {"title": claim}).mappings().one()
     workers = 8
     barrier = threading.Barrier(workers)

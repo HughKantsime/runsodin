@@ -2,6 +2,7 @@
 import json
 import logging
 from sqlalchemy import text
+from modules.notifications.services import digest_queue
 
 log = logging.getLogger('odin.report_runner')
 
@@ -35,22 +36,22 @@ def _write_status(session, statement, params):
         log.error("Could not record quiet-hours digest status (%s)", type(exc).__name__)
 
 
-def _update_digest_status(session, user_id, sent_at, status, org_id=None):
+def _update_digest_status(session, user_id, window_end, status, org_id=None, *, sent_at=None):
     _write_status(session, text(
-        "INSERT INTO quiet_hours_digest_sends(user_id,org_id,scope_key,window_ended_at,delivery_status) "
-        "VALUES(:uid,:org,:scope,:stamp,:status) ON CONFLICT(user_id,scope_key,window_ended_at) "
-        "DO UPDATE SET delivery_status=excluded.delivery_status"
+        "INSERT INTO quiet_hours_digest_sends(user_id,org_id,scope_key,window_ended_at,sent_at,delivery_status) "
+        "VALUES(:uid,:org,:scope,:stamp,:sent,:status) ON CONFLICT(user_id,scope_key,window_ended_at) "
+        "DO UPDATE SET sent_at=excluded.sent_at,delivery_status=excluded.delivery_status"
     ), {"uid": user_id, "org": org_id, "scope": _digest_scope_key(org_id),
-        "stamp": sent_at.isoformat(), "status": status[:120]})
+        "sent": (sent_at or digest_queue.utc_now()).isoformat(), "stamp": window_end.isoformat(), "status": status[:120]})
 
 
-def _update_org_digest_status(session, org_id, sent_at, status, scope_key=None):
+def _update_org_digest_status(session, org_id, window_end, status, scope_key=None, *, sent_at=None):
     _write_status(session, text(
-        "INSERT INTO quiet_hours_org_digest_sends(org_id,scope_key,window_ended_at,delivery_status) "
-        "VALUES(:org,:scope,:stamp,:status) ON CONFLICT(scope_key,window_ended_at) "
-        "DO UPDATE SET delivery_status=excluded.delivery_status"
+        "INSERT INTO quiet_hours_org_digest_sends(org_id,scope_key,window_ended_at,sent_at,delivery_status) "
+        "VALUES(:org,:scope,:stamp,:sent,:status) ON CONFLICT(scope_key,window_ended_at) "
+        "DO UPDATE SET sent_at=excluded.sent_at,delivery_status=excluded.delivery_status"
     ), {"org": org_id, "scope": scope_key or _digest_scope_key(org_id),
-        "stamp": sent_at.isoformat(), "status": status})
+        "sent": (sent_at or digest_queue.utc_now()).isoformat(), "stamp": window_end.isoformat(), "status": status})
 
 
 def _deliver_digest_email(session, smtp_config, user_id, alerts, sent_at):
@@ -111,7 +112,7 @@ def _digest_webhook_text(alerts: list, org_name: str, sent_at):
     return title, "\n".join(lines)
 
 
-def _deliver_digest_webhook(url: str, wtype: str, alerts: list, org_name: str, sent_at, *,
+def _deliver_digest_webhook(url: str, wtype: str, alerts: list, org_name: str, window_end, *, sent_at=None,
                             installation=False, allow_hook_private=False):
     """POST an aggregated digest in the webhook type's payload shape.
 
@@ -126,10 +127,12 @@ def _deliver_digest_webhook(url: str, wtype: str, alerts: list, org_name: str, s
 
     if (wtype or "").strip().lower() == "gotify" and not installation:
         return False
+    sent_at = sent_at or digest_queue.utc_now()
     summary = {
         "event": "quiet_hours_digest",
         "org": org_name,
-        "window_ended_at": sent_at.isoformat(),
+        "window_ended_at": window_end.isoformat(),
+        "sent_at": sent_at.isoformat(),
         "alert_count": len(alerts),
         "alerts": [
             {

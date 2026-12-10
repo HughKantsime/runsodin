@@ -15,6 +15,7 @@ END=datetime(2026,10,10,7,tzinfo=timezone.utc)
 def digest_setup(review_db,monkeypatch):
     from modules.reporting import report_runner
     monkeypatch.setattr(report_runner,'get_smtp_config',lambda session:{'server':'synthetic.invalid'})
+    report_runner.process_quiet_hours_digest(review_db)
     return report_runner
 
 
@@ -109,8 +110,14 @@ def test_competing_workers_claim_once_and_restart_retains_claim(review_db,digest
         barrier.wait(timeout=10)
         return original_claim(db, rows)
     monkeypatch.setattr(digest_queue, "claim", compete)
+    # Race on a fresh upgrade as well as on the two rows created at its boundary.
+    review_db.execute(text("DELETE FROM system_config WHERE key='quiet_hours_digest_cutover'"))
+    from tests.test_contracts.test_cert_E_notif_quiet import move_quiet_clock
+    move_quiet_clock(monkeypatch, END)
     seed_delivery(review_db)
     seed_delivery(review_db, title="Second copy")
+    review_db.execute(text("UPDATE quiet_hours_deferred_deliveries SET created_at=:t"), {"t": END})
+    review_db.commit()
     calls = []
     def deliver(session, smtp, user_id, rows, sent_at):
         with Session(review_db.get_bind()) as observer:
@@ -124,7 +131,12 @@ def test_competing_workers_claim_once_and_restart_retains_claim(review_db,digest
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(worker, range(4)))
     with Session(review_db.get_bind()) as restarted:
+        from datetime import timedelta
+        import json
+        move_quiet_clock(monkeypatch, END + timedelta(minutes=5))
         runner.process_quiet_hours_digest(restarted)
+        assert json.loads(restarted.scalars(text(
+            "SELECT value FROM system_config WHERE key='quiet_hours_digest_cutover'")).one()) == END.isoformat()
     assert calls == [["Second copy", "Synthetic finished"]]
 
 
@@ -132,9 +144,11 @@ def test_competing_workers_claim_once_and_restart_retains_claim(review_db,digest
 def test_previous_status_never_gates_a_new_row(status, review_db, digest_setup, monkeypatch):
     from unittest.mock import Mock
     from tests.test_contracts.test_cert_E_notif_quiet import move_quiet_clock
-    move_quiet_clock(monkeypatch, END)
+    from datetime import timedelta
+    end = datetime.now(timezone.utc) + timedelta(minutes=1)
+    move_quiet_clock(monkeypatch, end)
     review_db.execute(text("INSERT INTO quiet_hours_digest_sends(user_id,org_id,scope_key,window_ended_at,delivery_status) "
-                           "VALUES(3,1,'org:1',:stamp,:status)"), {"stamp": END.isoformat(), "status": status})
+                           "VALUES(3,1,'org:1',:stamp,:status)"), {"stamp": end.isoformat(), "status": status})
     seed_delivery(review_db)
     send = Mock(return_value=True)
     monkeypatch.setattr(digest_setup, "_deliver_digest_email", send)
@@ -289,6 +303,9 @@ def test_global_and_tenant_webhooks_do_not_mix_content(deferral_table,review_db,
     from modules.reporting import report_runner as runner
     from datetime import timedelta
     start=END-timedelta(hours=9)
+    from tests.test_contracts.test_cert_E_notif_quiet import move_quiet_clock
+    move_quiet_clock(monkeypatch, start)
+    runner.process_quiet_hours_digest(review_db)
     if deferral_table=='absent':
         review_db.execute(text("DROP TABLE quiet_hours_deferred_deliveries"))
     review_db.execute(text("INSERT INTO printers(id,name,org_id) VALUES(12,'Global',NULL)"))
@@ -334,11 +351,12 @@ def test_global_and_tenant_webhooks_do_not_mix_content(deferral_table,review_db,
 
 
 @pytest.mark.parametrize("org_hours", [True, False])
-def test_org_digest_opt_out_applies_to_recipients_of_farm_digest(review_db, monkeypatch, org_hours):
+def test_farm_digest_uses_farm_switch_for_all_recipients(review_db, monkeypatch, org_hours):
     import json
     from modules.notifications import deferred_deliveries
     from unittest.mock import Mock
     from modules.reporting import report_runner
+    report_runner.process_quiet_hours_digest(review_db)
     review_db.execute(text("UPDATE groups SET settings_json=:settings WHERE id=1"),
                       {"settings": json.dumps({"quiet_hours_enabled": org_hours, "quiet_hours_digest_enabled": False})})
     assert deferred_deliveries.record_suppressed(review_db, scope="system", org_id=None, recipients={3: {"push"}},
@@ -348,6 +366,5 @@ def test_org_digest_opt_out_applies_to_recipients_of_farm_digest(review_db, monk
     monkeypatch.setattr(report_runner, '_deliver_digest_push', push)
     report_runner.process_quiet_hours_digest(review_db)
     report_runner.process_quiet_hours_digest(review_db)
-    assert sorted(call.args[1] for call in push.call_args_list) == ([5] if org_hours else [3, 5])
-    assert review_db.execute(text("SELECT state FROM quiet_hours_deferred_deliveries WHERE user_id=3")).scalar_one() == (
-        "failed" if org_hours else "sent")
+    assert sorted(call.args[1] for call in push.call_args_list) == [3, 5]
+    assert review_db.execute(text("SELECT state FROM quiet_hours_deferred_deliveries WHERE user_id=3")).scalar_one() == "sent"

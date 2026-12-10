@@ -200,6 +200,8 @@ def test_first_send_after_quiet_hours(review_db, deliveries, monkeypatch, path, 
     review_db.commit()
     before = datetime.now(timezone.utc).replace(hour=6, minute=59, second=0, microsecond=0)
     move_quiet_clock(monkeypatch, before)
+    from modules.reporting import report_runner
+    report_runner.process_quiet_hours_digest(review_db)
     send(path, review_db)
     assert review_db.scalar(text('SELECT count(*) FROM alert_send_claims')) == 0
     assert [m.call_count for m in deliveries] == [0, 0]
