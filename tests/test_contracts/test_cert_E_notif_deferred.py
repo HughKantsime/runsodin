@@ -12,6 +12,7 @@ from datetime import timedelta
 import http_ece
 import pytest
 from sqlalchemy import inspect, text
+from core.db_compat import as_utc_datetime
 from tests.test_contracts.test_first_layer_done_alert import (
     both_databases, disposable_postgres, native_engine, pg_engine, restart_db,
 )
@@ -419,14 +420,17 @@ def test_upgrade_delivers_only_recorded_holds(restart_db, held_clock, monkeypatc
                     "severity,title,printer_id,created_at) VALUES('old',3,1,'system','email','print_failed',"
                     "'warning','Old external alert',9,:t)"), {"t": held})
     db.commit()
-    move_quiet_clock(monkeypatch, held + timedelta(minutes=5))
-    run_digest(db)
-    send.assert_not_called()
+    move_quiet_clock(monkeypatch, held.replace(hour=7))
+    _race_poll(db, monkeypatch)
+    send.assert_called_once()
+    assert send.call_args.args[2] == 3
+    assert [r["title"] for r in send.call_args.args[3]] == ["Old external alert"]
+    move_quiet_clock(monkeypatch, held.replace(hour=22))
     from core.base import AlertSeverity, AlertType
     from modules.notifications.alert_dispatcher import dispatch_alert
     assert dispatch_alert(db, AlertType.PRINT_FAILED, AlertSeverity.WARNING, "New inbox alert",
                           printer_id=9, target_user_ids=[1]) == 1
-    move_quiet_clock(monkeypatch, held.replace(hour=7))
+    move_quiet_clock(monkeypatch, held.replace(hour=7) + timedelta(days=1))
     run_digest(db)
     run_digest(db)
     assert sorted((c.args[2], [r["title"] for r in c.args[3]]) for c in send.call_args_list) == [
@@ -493,7 +497,6 @@ def test_reopened_window_leaves_next_recipient_pending(restart_db, held_clock, m
     run_digest(db)
     send.assert_called_once()
     assert sorted(r["state"] for r in _rows(db.get_bind())) == ["pending", "sent"]
-    from core.db_compat import as_utc_datetime
     ended, sent = db.execute(text("SELECT window_ended_at,sent_at FROM quiet_hours_digest_sends")).one()
     assert (as_utc_datetime(ended), as_utc_datetime(sent)) == (held.replace(hour=7), held.replace(hour=7, minute=2))
 
@@ -530,9 +533,10 @@ def test_generic_webhook_reports_window_end_and_attempt_separately(restart_db, h
     run_digest(db)
     run_digest(db)
     body, = bodies
-    stamps = ((attempt if release == "edited" else held.replace(hour=7)).isoformat(), attempt.isoformat())
-    assert (body["window_ended_at"], body["sent_at"]) == stamps
-    assert db.execute(text("SELECT window_ended_at,sent_at FROM quiet_hours_org_digest_sends")).one() == stamps
+    stamps = (attempt if release == "edited" else held.replace(hour=7), attempt)
+    assert (body["window_ended_at"], body["sent_at"]) == tuple(t.isoformat() for t in stamps)
+    row = db.execute(text("SELECT window_ended_at,sent_at FROM quiet_hours_org_digest_sends")).one()
+    assert tuple(map(as_utc_datetime, row)) == stamps
 
 
 def _race_poll(db, monkeypatch):
@@ -580,33 +584,55 @@ def test_quiet_reopens_after_claim_before_first_call(restart_db, held_clock, mon
         run_digest(db)
     send.assert_not_called()
     assert db.execute(text("SELECT state, delivered_at FROM quiet_hours_deferred_deliveries")).one() == ("pending", None)
-    move_quiet_clock(monkeypatch, held.replace(hour=7) + timedelta(days=1))
+    history = "quiet_hours_org_digest_sends" if channel == "webhook" else "quiet_hours_digest_sends"
+    query = text(f"SELECT window_ended_at,delivery_status FROM {history}")
+    assert db.execute(query).all() == []
+    next_end = held.replace(hour=7) + timedelta(days=1)
+    move_quiet_clock(monkeypatch, next_end)
     run_digest(db)
     send.assert_called_once()
+    end, status = db.execute(query).one()
+    assert (as_utc_datetime(end), status) == (next_end, "sent")
 
 
 @both_databases
 @pytest.mark.usefixtures("pro_license")
-def test_quiet_reopens_between_email_and_push(restart_db, held_clock, monkeypatch):
+@pytest.mark.parametrize("change", ["quiet", "disabled", "org_disabled"])
+def test_recheck_between_email_and_push(restart_db, held_clock, monkeypatch, change):
     from unittest.mock import Mock
     from modules.notifications.deferred_deliveries import record_suppressed
     from modules.reporting import report_runner
     db = restart_db
     held, email = held_clock
     _set_farm(db, quiet_hours_enabled=True)
-    record_suppressed(db, org_id=1, scope="system", recipients={1: {"email", "push"}},
+    scope = "org:1" if change == "org_disabled" else "system"
+    if scope == "org:1":
+        _org_hours(db, 1, True)
+    record_suppressed(db, org_id=1, scope=scope, recipients={1: {"email", "push"}},
                       title="Held", alert_type="print_failed", severity="warning", printer_id=9, webhook=False)
     db.commit()
     move_quiet_clock(monkeypatch, held.replace(hour=7))
-    def reopen(*_):
-        move_quiet_clock(monkeypatch, held.replace(hour=22))
+    def after_email(*_):
+        assert db.scalar(text("SELECT delivery_status FROM quiet_hours_digest_sends")) == "pending"
+        if change == "disabled":
+            _set_farm(db, quiet_hours_digest=False)
+        elif change == "org_disabled":
+            db.execute(text("UPDATE groups SET settings_json=:settings WHERE id=1"),
+                       {"settings": json.dumps({"quiet_hours_enabled": True, "quiet_hours_digest_enabled": False})})
+            db.commit()
+        else:
+            move_quiet_clock(monkeypatch, held.replace(hour=22))
         return True
-    email.side_effect = reopen
+    email.side_effect = after_email
     push = Mock(return_value=True)
     monkeypatch.setattr(report_runner, "_deliver_digest_push", push)
     run_digest(db)
     email.assert_called_once()
     push.assert_not_called()
+    if change != "quiet":
+        assert db.execute(text("SELECT channel,state,outcome_reason FROM quiet_hours_deferred_deliveries "
+                               "ORDER BY channel")).all() == [("email", "sent", None), ("push", "failed", "digest_disabled")]
+        return
     assert db.execute(text("SELECT channel,state FROM quiet_hours_deferred_deliveries ORDER BY channel")).all() == [
         ("email", "sent"), ("push", "pending")]
     db.commit()
@@ -619,8 +645,8 @@ def test_quiet_reopens_between_email_and_push(restart_db, held_clock, monkeypatc
 
 @both_databases
 @pytest.mark.usefixtures("pro_license")
-@pytest.mark.parametrize("first_ok", [True, False])
-def test_quiet_reopens_between_webhook_destinations(restart_db, held_clock, monkeypatch, first_ok):
+@pytest.mark.parametrize("first_ok,expire", [(True, False), (False, False), (True, True)])
+def test_recheck_between_webhook_destinations(restart_db, held_clock, monkeypatch, first_ok, expire):
     from modules.notifications.deferred_deliveries import record_suppressed
     from modules.reporting import report_runner
     db = restart_db
@@ -632,6 +658,10 @@ def test_quiet_reopens_between_webhook_destinations(restart_db, held_clock, monk
                    {"url": url})
     record_suppressed(db, org_id=None, scope="system", recipients={}, title="Held",
                       alert_type="print_failed", severity="warning")
+    end = held.replace(hour=7)
+    if expire:
+        db.execute(text("UPDATE quiet_hours_deferred_deliveries SET created_at=:stamp"),
+                   {"stamp": end - timedelta(hours=48)})
     db.commit()
     stale_row = db.execute(text("SELECT * FROM quiet_hours_deferred_deliveries")).mappings().one()
     db.commit()
@@ -639,13 +669,23 @@ def test_quiet_reopens_between_webhook_destinations(restart_db, held_clock, monk
     def deliver(url, *_args, **_kwargs):
         calls.append(url)
         if url == urls[0]:
-            move_quiet_clock(monkeypatch, held.replace(hour=22))
+            move_quiet_clock(monkeypatch, end + timedelta(microseconds=1) if expire else held.replace(hour=22))
             return first_ok
         return True
     monkeypatch.setattr(report_runner, "_deliver_digest_webhook", deliver)
     move_quiet_clock(monkeypatch, held.replace(hour=7))
     run_digest(db)
     assert calls == urls[:1]
+    hook_ids = db.scalars(text("SELECT id FROM webhooks ORDER BY id")).all()
+    history = text("SELECT scope_key,window_ended_at,delivery_status FROM quiet_hours_org_digest_sends ORDER BY window_ended_at")
+    first_status = "sent" if first_ok else "failed:webhook"
+    first = db.execute(history).one()
+    assert (first.scope_key, as_utc_datetime(first.window_ended_at), first.delivery_status) == (
+        f"webhook:{hook_ids[0]}", end, first_status)
+    if expire:
+        assert db.execute(text("SELECT state,outcome_reason FROM quiet_hours_deferred_deliveries")).one() == (
+            "failed", "expired")
+        return
     assert db.scalar(text("SELECT state FROM quiet_hours_deferred_deliveries")) == "pending"
     db.commit()
     move_quiet_clock(monkeypatch, held.replace(hour=7) + timedelta(days=1))
@@ -655,4 +695,6 @@ def test_quiet_reopens_between_webhook_destinations(restart_db, held_clock, monk
     _race_poll(db, monkeypatch)
     run_digest(db)
     assert calls == urls
+    assert [(key, as_utc_datetime(stamp), status) for key, stamp, status in db.execute(history)] == [
+        (f"webhook:{hook_ids[0]}", end, first_status), (f"webhook:{hook_ids[1]}", end + timedelta(days=1), "sent")]
     assert db.scalar(text("SELECT state FROM quiet_hours_deferred_deliveries")) == ("sent" if first_ok else "failed")

@@ -79,19 +79,20 @@ def _policies(db, scope, rows):
     return enabled, configs
 
 
-def _ready_rows(db, scope, rows, now):
+def _eligibility(db, scope, rows, now):
     enabled, configs = _policies(db, scope, rows)
     windows = {owner: _observed_window(db, owner, cfg, now) for owner, cfg in configs.items()}
-    ready = []
     for row in rows:
         created = as_utc_datetime(row["created_at"])
         owner = row["org_id"]
         current, observed = windows[owner]
         if created < now - MAX_HOLD:
-            deferred_deliveries.mark(db, [row["id"]], "failed", "expired")
+            yield row, "expired"
         elif not enabled:
-            deferred_deliveries.mark(db, [row["id"]], "failed", "digest_disabled")
-        elif not current:
+            yield row, "digest_disabled"
+        elif current:
+            yield row, "quiet"
+        else:
             ended = row.get("window_ended_at", now)
             bounds = _containing_window(configs[owner], created)
             if observed and created < observed[1]:
@@ -100,7 +101,16 @@ def _ready_rows(db, scope, rows, now):
                     ended = observed[1]
             elif bounds and bounds[1] <= now:
                 ended = bounds[1]
-            ready.append({**row, "window_ended_at": ended})
+            yield {**row, "window_ended_at": ended}, None
+
+
+def _ready_rows(db, scope, rows, now):
+    ready = []
+    for row, reason in _eligibility(db, scope, rows, now):
+        if reason is None:
+            ready.append(row)
+        elif reason != "quiet":
+            deferred_deliveries.mark(db, [row["id"]], "failed", reason)
     return ready
 
 
@@ -132,23 +142,34 @@ def claim(db, rows):
     return [row for row in rows if row["id"] in won_ids]
 
 
-def delivery_window(db, rows):
-    """Return the check time and the owners currently in quiet hours."""
-    _, configs = _policies(db, rows[0]["scope_key"], rows)
+def delivery_window(db, rows, webhook_attempts=None):
+    """Recheck claimed rows and return only those still eligible for this send."""
     now = utc_now()
-    return now, {owner for owner, cfg in configs.items() if _observed_window(db, owner, cfg, now)[0]}
+    ready, stopped = [], set()
+    for row, reason in _eligibility(db, rows[0]["scope_key"], rows, now):
+        if reason is None:
+            ready.append(row)
+            continue
+        stopped.add(row["id"])
+        if reason == "quiet":
+            results = webhook_attempts and webhook_attempts[row["id"]]
+            _update_claimed(db, row, state="pending", delivered_at=None,
+                            outcome_reason=json.dumps(results) if results else None)
+        else:
+            _update_claimed(db, row, state="failed", outcome_reason=reason)
+    if stopped:
+        db.commit()
+    return now, ready, stopped
 
 
-def release(db, rows, reason=None):
-    db.execute(update(deliveries).where(deliveries.c.id.in_([r["id"] for r in rows]), deliveries.c.state == "sent")
-               .values(state="pending", delivered_at=None, outcome_reason=reason))
-    db.commit()
+def _update_claimed(db, row, **values):
+    db.execute(update(deliveries).where(deliveries.c.id == row["id"], deliveries.c.state == "sent")
+               .values(**values))
 
 
 def fail_claimed(db, rows, reason):
     if not rows:
         return
     for row in rows:
-        db.execute(update(deliveries).where(deliveries.c.id == row["id"], deliveries.c.state == "sent")
-                   .values(state="failed", outcome_reason=reason))
+        _update_claimed(db, row, state="failed", outcome_reason=reason)
     db.commit()

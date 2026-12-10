@@ -16,6 +16,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- If you turn off a quiet-hours digest while it is being sent, ODIN skips the remaining deliveries. It also skips alerts that pass the 48-hour limit between sends. Digest history records a delivery paused by quiet hours when ODIN actually attempts it.
 - Email, browser push and webhook alerts held during quiet hours now go into the digest even if you change the time zone, edit the hours or switch quiet hours off. ODIN checks every minute and sends when the applicable quiet hours have ended. Turning the digest off discards held deliveries. Alerts held for more than 48 hours expire. Alerts held by the previous version during the quiet hours that are open while you update stay in the app, but recipients who see alerts in the app do not get them in that one email or push digest. Recipients without in-app alerts still get their digest.
 - The all-printers live status in the API uses the latest readings from ODIN’s monitors. Polling the fleet no longer opens a connection to each printer or waits for printers to respond. Each entry includes the time ODIN last heard from that printer. A printer’s job name appears only while a print is running.
 - A printer added through the API with a differently capitalised type, such as “Moonraker”, is now monitored.

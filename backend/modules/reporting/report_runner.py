@@ -263,20 +263,21 @@ def _deliver_webhook_digests(session, org_id, org_name, config, entries):
             continue
         # One held alert can go to several hooks. A paused row carries just the
         # destination keys and outcomes already attempted, never URLs.
-        paused = set()
+        stopped = set()
         try:
             attempts = {r["id"]: json.loads(r.get("outcome_reason") or "{}") for r in eligible}
             for scope, destination, selected, options in _webhook_batches(session, owner, org_id, org_name, config, eligible):
-                rows = [r for r in selected if r["id"] not in paused and scope not in attempts[r["id"]]]
+                candidates = [r for r in selected if r["id"] not in stopped and scope not in attempts[r["id"]]]
+                if not candidates:
+                    continue
+                payload = _external_digest_rows(session, candidates)
+                sent_at, rows, skipped = digest_queue.delivery_window(session, candidates, attempts)
+                stopped.update(skipped)
                 if not rows:
                     continue
-                payload = _external_digest_rows(session, rows)
+                payload = [alert for row, alert in zip(candidates, payload) if row["id"] not in skipped]
                 window_end = max(r["window_ended_at"] for r in rows)
-                _update_org_digest_status(session, owner, window_end, "pending", scope_key=scope)
-                sent_at, quiet = digest_queue.delivery_window(session, rows)
-                if owner in quiet:
-                    paused.update(r["id"] for r in rows)
-                    continue
+                _update_org_digest_status(session, owner, window_end, "pending", scope_key=scope, sent_at=sent_at)
                 url, kind, name = destination
                 try:
                     ok = _deliver_digest_webhook(url, kind, payload, name, window_end, sent_at=sent_at, **options) is True
@@ -290,14 +291,15 @@ def _deliver_webhook_digests(session, org_id, org_name, config, entries):
                                           scope_key=scope, sent_at=sent_at)
         except Exception as exc:
             session.rollback()
-            digest_queue.fail_claimed(session, eligible, f"webhook:{type(exc).__name__}")
+            remaining = [r for r in eligible if r["id"] not in stopped]
+            digest_queue.fail_claimed(session, remaining, f"webhook:{type(exc).__name__}")
             log.error("Webhook digest failed (%s)", type(exc).__name__)
             continue
         for row in eligible:
+            if row["id"] in stopped:
+                continue
             results = attempts[row["id"]]
-            if row["id"] in paused:
-                digest_queue.release(session, [row], json.dumps(results) if results else None)
-            elif not results or not all(results.values()):
+            if not results or not all(results.values()):
                 reason = "webhook:not_delivered" if results else "webhook:no_destination"
                 digest_queue.fail_claimed(session, [row], reason)
 
@@ -334,9 +336,7 @@ def _deliver_user_digest(session, org_id, user_id, rows, smtp):
     claimed = digest_queue.claim(session, rows)
     if not claimed:
         return
-    sent_at = digest_queue.utc_now()
     window_end = max(row["window_ended_at"] for row in claimed)
-    _update_digest_status(session, user_id, window_end, "pending", org_id, sent_at=sent_at)
     channels, failures = {}, []
     for row in claimed:
         try:
@@ -359,22 +359,22 @@ def _deliver_user_digest(session, org_id, user_id, rows, smtp):
         reason = None
         try:
             licensed = channel != "email" or email_is_licensed()
-            sent_at, quiet = digest_queue.delivery_window(session, alerts)
-            if quiet:
-                digest_queue.release(session, [r for r in alerts if r["org_id"] in quiet])
-                alerts = [r for r in alerts if r["org_id"] not in quiet]
-                if not alerts:
-                    continue
+            sent_at, alerts, _ = digest_queue.delivery_window(session, alerts)
+            if not alerts:
+                continue
             last_attempt = sent_at
-            if channel == "push":
-                if _deliver_digest_push(session, user_id, alerts, sent_at) is not True:
-                    reason = "push:rejected"
-            elif not licensed:
+            if not licensed:
                 reason = "email:unlicensed"
-            elif not smtp:
+            elif channel == "email" and not smtp:
                 reason = "email:unconfigured"
-            elif _deliver_digest_email(session, smtp, user_id, alerts, sent_at) is not True:
-                reason = "email:rejected"
+            else:
+                _update_digest_status(session, user_id, window_end, "pending", org_id, sent_at=sent_at)
+                if channel == "push":
+                    ok = _deliver_digest_push(session, user_id, alerts, sent_at)
+                else:
+                    ok = _deliver_digest_email(session, smtp, user_id, alerts, sent_at)
+                if ok is not True:
+                    reason = f"{channel}:rejected"
         except Exception as exc:
             session.rollback()
             reason = f"{channel}:{type(exc).__name__}"
@@ -385,7 +385,7 @@ def _deliver_user_digest(session, org_id, user_id, rows, smtp):
     if last_attempt is None and not failures:
         return
     status = "failed:" + ",".join(failures) if failures else "sent"
-    _update_digest_status(session, user_id, window_end, status, org_id, sent_at=last_attempt or sent_at)
+    _update_digest_status(session, user_id, window_end, status, org_id, sent_at=last_attempt)
 
 
 def process_quiet_hours_digest(session):
