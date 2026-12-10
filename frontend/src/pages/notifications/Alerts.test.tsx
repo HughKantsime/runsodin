@@ -29,6 +29,7 @@ test.each(['printer_error', 'PRINTER_ERROR'])('shows the server’s %s alert in 
 test.each([
  ['backup_failed', 'Database Backups', '/settings?tab=system#backups'],
  ['database_integrity', 'Database Backups', '/settings?tab=system#backups'],
+ ['disk_space_low', 'View Timelapses', '/timelapses'],
  ['maintenance_task', 'View Maintenance', '/maintenance'],
  [undefined, 'View Maintenance', '/maintenance'],
 ])('opens the right page for maintenance-classified alerts (%s)', async (kind, label, href) => {

@@ -19,6 +19,7 @@ from modules.reporting.recipient_policy import normalize_recipients
 from modules.reporting.chargeback_sql import ARCHIVE_GRAMS_BY_JOB_SQL
 import logging
 import smtplib
+from threading import Thread
 from datetime import datetime, timedelta, timezone
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
@@ -32,6 +33,7 @@ log = logging.getLogger("odin.report_runner")
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:////data/odin.db")
 POLL_INTERVAL = 60  # seconds
+DISK_CHECK_INTERVAL = 300
 GUARDIAN_WATCH_DELAY_SECONDS = 300
 _STARTED_AT = time.monotonic()
 
@@ -499,9 +501,25 @@ def _check_database_guardian():
         log.error(f"Database guardian check failed ({type(e).__name__})")
 
 
+def _start_disk_check(session_factory):
+    def run():
+        try:
+            from modules.system.services import check_disk_space
+            check_disk_space(session_factory)
+        except Exception as exc:
+            log.error("Disk space alert check failed (%s)", type(exc).__name__)
+
+    worker = Thread(target=run, name="disk-space-check", daemon=True)
+    worker.start()
+    return worker
+
+
 def main_loop():
     """Main polling loop."""
     from modules.system.services import check_for_scheduled_update
+    next_disk_check = 0
+    disk_worker = None
+    last_stall_warning = None
     started = datetime.now(timezone.utc)
     log.info("Report runner daemon started")
 
@@ -516,6 +534,18 @@ def main_loop():
         except Exception as e:
             log.error(f"Main loop error: {e}")
 
+        now = time.monotonic()
+        if now >= next_disk_check:
+            next_disk_check = now + DISK_CHECK_INTERVAL
+            if disk_worker is not None and disk_worker.is_alive():
+                if last_stall_warning is None or now - last_stall_warning >= 24 * 60 * 60:
+                    log.warning("disk check has not returned")
+                    last_stall_warning = now
+            else:
+                try:
+                    disk_worker = _start_disk_check(SessionLocal)
+                except RuntimeError as exc:
+                    log.error("Could not start the disk space check (%s)", type(exc).__name__)
         _check_database_guardian()
         time.sleep(POLL_INTERVAL)
         # The first update poll is after the sleep, never at process startup.

@@ -3,6 +3,11 @@ from .backup_failure_alerts import is_admin_database_alert
 from .update_check import run_check
 
 
+def check_disk_space(session_factory):
+    from .disk_space_alerts import check_disk_space as check
+    check(session_factory)
+
+
 def check_for_scheduled_update(db, started):
     run_check(db, started=started)
 

@@ -9,6 +9,7 @@ from core.timelapse_publication_schema import bindings
 from core.timelapse_ownership_schema import anchors
 from modules.archives.timelapse_frame_namespace import bind_or_open_namespace
 from modules.archives.ownership import capture_content_owner, capture_sharing
+from modules.archives.timelapse_refusals import EncodeUnavailable, MISSING_ROW
 
 MAX_BYTES=16*1024*1024
 MAX_PIXELS=4096*4096
@@ -51,7 +52,7 @@ def _lock_graph_rows(db, table, identifiers):
         raise ValueError('Unsupported capture graph lock target')
     for identifier in sorted(set(identifiers)):
         if db.execute(text(f'SELECT id FROM {table} WHERE id=:id FOR UPDATE NOWAIT'), {'id': identifier}).first() is None:  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table checked against the _CAMERA_GRAPH_LOCK_TABLES allowlist; values are bound
-            raise ValueError('Capture graph authority unavailable')
+            raise EncodeUnavailable('print_file_changed' if table == 'print_files' else 'owner_unresolved', 'Capture graph authority unavailable')
 
 
 def _lock_camera_graph(db, job_id):
@@ -72,7 +73,7 @@ def _lock_camera_graph(db, job_id):
     else:
         files = [job['print_file_id']]
     if len(files) != 1:
-        raise ValueError('Capture file authority unavailable')
+        raise EncodeUnavailable('print_file_changed', 'Capture file authority unavailable')
     file_id = files[0]
     lock = lambda table, identifiers: _lock_graph_rows(db, table, identifiers)
     # The file lock protects stored_path/model_id before selecting its graph.
@@ -80,7 +81,7 @@ def _lock_camera_graph(db, job_id):
     education = db.execute(text('SELECT model_id,submitted_by,cost_center_id FROM education_submissions '
         'WHERE job_id=:job OR print_file_id=:file ORDER BY id'), {'job': job_id, 'file': file_id}).mappings().all()
     if len(education) > 1:
-        raise ValueError('Capture graph authority ambiguous')
+        raise EncodeUnavailable('owner_unresolved', 'Capture graph authority ambiguous')
     # Fixed table order, sorted exact row IDs; no camera-time graph reuse.
     lock('education_cost_centers', [row['cost_center_id'] for row in education])
     lock('models', ([job['model_id']] if job['model_id'] is not None else []) + [row['model_id'] for row in education])
@@ -89,41 +90,53 @@ def _lock_camera_graph(db, job_id):
 
 def _camera_authority(db,nonce,printer_id,job_id):
     _lock_camera_graph(db, job_id)
-    owner=db.execute(select(anchors).where(anchors.c.operation_id==nonce)).mappings().one()
+    owner=db.execute(select(anchors).where(anchors.c.operation_id==nonce)).mappings().one_or_none()
+    if owner is None:
+        raise EncodeUnavailable('owner_unresolved', 'Capture authority unavailable')
     printer=db.execute(text('SELECT org_id,shared,is_active,COALESCE(timelapse_enabled,FALSE) AS timelapse_enabled FROM printers WHERE id=:id'),{'id':printer_id}).mappings().one()
     def truth(value):
         if type(value) is bool:return value
         if type(value) is int and value in (0,1):return value==1
-        raise ValueError('Capture visibility unavailable')
+        raise EncodeUnavailable('audience_changed', 'Capture visibility unavailable')
     current=capture_content_owner(db.connection(),job_id)
     from core.tenancy_mode import printer_visible_install_wide
     # Same audience rule as capture creation; an organization created mid-print
     # changes it and stops capture (fail-closed).
     shared = capture_sharing(printer['shared'])
     audience=printer_visible_install_wide(db.connection(),printer['org_id'],shared)
-    if (not truth(printer['is_active']) or not truth(printer['timelapse_enabled'])
-        or printer['org_id']!=owner['capture_printer_org_id'] or audience!=bool(owner['capture_printer_shared'])
-        or current['state']!='known' or current['org_id']!=owner['owner_org_id']
-        or current['print_file_id']!=owner['print_file_id'] or current['education_submission_id']!=owner['education_submission_id']):
-        raise ValueError('Capture authority changed')
+    if not truth(printer['is_active']):
+        raise EncodeUnavailable('printer_inactive', 'Capture authority changed')
+    if not truth(printer['timelapse_enabled']):
+        raise EncodeUnavailable('timelapse_disabled', 'Capture authority changed')
+    if printer['org_id'] != owner['capture_printer_org_id'] or audience != bool(owner['capture_printer_shared']):
+        raise EncodeUnavailable('audience_changed', 'Capture authority changed')
+    if current['print_file_id'] != owner['print_file_id']:
+        raise EncodeUnavailable('print_file_changed', 'Capture authority changed')
+    if current['state'] != 'known':
+        raise EncodeUnavailable('owner_unresolved', 'Capture authority changed')
+    if current['org_id'] != owner['owner_org_id'] or current['education_submission_id'] != owner['education_submission_id']:
+        raise EncodeUnavailable('audience_changed', 'Capture authority changed')
 
 
 def _capture_authority(db, *, nonce, timelapse_id, printer_id, job_id, allow_ended=False):
     import re
     if type(nonce) is not str or re.fullmatch('[0-9a-f]{32}',nonce) is None or any(type(v) is not int or v<=0 for v in (timelapse_id,printer_id,job_id)):
-        raise ValueError('Capture ticket unavailable')
+        raise EncodeUnavailable('ticket_invalid', 'Capture ticket unavailable')
     for table,identifier in (('jobs',job_id),('printers',printer_id),('timelapses',timelapse_id)):
         if db.get_bind().dialect.name=='postgresql':
-            if db.execute(text(f'SELECT id FROM {table} WHERE id=:id FOR UPDATE NOWAIT'),{'id':identifier}).first() is None:raise ValueError('Capture authority unavailable')  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table iterates the literal ('jobs','printers','timelapses') tuple in this function (closed set); values are bound
-        elif db.execute(text(f'UPDATE {table} SET id=id WHERE id=:id'),{'id':identifier}).rowcount!=1:raise ValueError('Capture authority unavailable')  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table iterates the literal ('jobs','printers','timelapses') tuple in this function (closed set); values are bound
+            if db.execute(text(f'SELECT id FROM {table} WHERE id=:id FOR UPDATE NOWAIT'),{'id':identifier}).first() is None:raise EncodeUnavailable(MISSING_ROW[table], 'Capture authority unavailable')  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table iterates the literal ('jobs','printers','timelapses') tuple in this function (closed set); values are bound
+        elif db.execute(text(f'UPDATE {table} SET id=id WHERE id=:id'),{'id':identifier}).rowcount!=1:raise EncodeUnavailable(MISSING_ROW[table], 'Capture authority unavailable')  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table iterates the literal ('jobs','printers','timelapses') tuple in this function (closed set); values are bound
     row=dict(db.execute(text('SELECT printer_id,print_job_id,filename,status,ownership_operation_id,retirement_operation_id FROM timelapses WHERE id=:id'),{'id':timelapse_id}).mappings().one())
-    owner=db.execute(select(anchors).where(anchors.c.operation_id==nonce)).mappings().one()
+    owner=db.execute(select(anchors).where(anchors.c.operation_id==nonce)).mappings().one_or_none()
+    if owner is None:
+        raise EncodeUnavailable('owner_unresolved', 'Capture authority unavailable')
     job=db.execute(text('SELECT printer_id,status FROM jobs WHERE id=:id'),{'id':job_id}).mappings().one()
     if (row['printer_id']!=printer_id or row['print_job_id']!=job_id or row['ownership_operation_id']!=nonce or row['status']!='capturing' or row['retirement_operation_id'] is not None
         or owner['timelapse_id']!=timelapse_id or owner['printer_id']!=printer_id or owner['scheduled_job_id']!=job_id or owner['filename']!=row['filename']
-        or owner['owner_state'] not in ('known','shared') or owner['ownership_source']!='first_capture_job_file'
         or job['printer_id']!=printer_id or (not allow_ended and job['status']!='printing')):
-        raise ValueError('Capture authority changed')
+        raise EncodeUnavailable('timelapse_changed', 'Capture authority changed')
+    if owner['owner_state'] not in ('known','shared') or owner['ownership_source'] != 'first_capture_job_file':
+        raise EncodeUnavailable('owner_unresolved', 'Capture authority changed')
     _camera_authority(db,nonce,printer_id,job_id)
     return row
 

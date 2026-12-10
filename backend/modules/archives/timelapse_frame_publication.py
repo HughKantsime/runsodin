@@ -10,6 +10,7 @@ from core.timelapse_publication_validation import operation,bind,STABLE,FILE,EMP
 from core.timelapse_manifest import MAX_OBJECTS,root_relative_facts
 from core.timelapse_recipes import make_recipe
 from core.timelapse_rename import rename_noreplace
+from modules.archives.timelapse_refusals import EncodeUnavailable
 
 
 class FramePublicationUnavailable(ValueError):
@@ -93,11 +94,13 @@ class FrameJournal:
                     if counted.rowcount!=1:_refuse()
                 operation(db,dict(db.execute(select(publications).where(publications.c.operation_id==identifier)).mappings().one()))
                 self.guard.assert_owned();db.commit()
-        except Exception:
+        except Exception as error:
             # A commit may have succeeded before its acknowledgment failed.
             current,current_facts=self.load(identifier)
             mutable={'phase','state','reason_code','revision','published_ctime_ns','completed_at'}
-            if current['phase']!=target or current['revision']!=original['revision']+1 or any(current[key]!=value for key,value in original.items() if key not in mutable):_refuse()
+            if current['phase']!=target or current['revision']!=original['revision']+1 or any(current[key]!=value for key,value in original.items() if key not in mutable):
+                if isinstance(error, EncodeUnavailable):raise
+                _refuse()
             expected_facts=original_facts+[dict(value,operation_id=identifier) for value in added]
             if sorted(current_facts,key=lambda value:(value['role'],value['relative_path']))!=sorted(expected_facts,key=lambda value:(value['role'],value['relative_path'])):_refuse()
         return self.load(identifier)

@@ -39,7 +39,7 @@ def test_database_alerts_stay_in_bell_but_do_not_count_as_maintenance(request, d
               else request.getfixturevalue('review_db').get_bind())
     admin = {'id': 3, 'role': 'admin'}
     with Session(engine) as db:
-        for metadata in ({'kind': 'maintenance_task'}, None, {'kind': 'backup_failed'}, {'kind': 'database_integrity'}):
+        for metadata in ({'kind': 'maintenance_task'}, None, {'kind': 'backup_failed'}, {'kind': 'database_integrity'}, {'kind': 'disk_space_low'}):
             db.execute(Alert.__table__.insert().values(
                 user_id=admin['id'], alert_type='maintenance_overdue', severity='warning',
                 title='Synthetic alert', metadata_json=metadata))
@@ -52,7 +52,7 @@ def test_database_alerts_stay_in_bell_but_do_not_count_as_maintenance(request, d
             ), dict(user=admin['id'], read=False, dismissed=False))
         summary = asyncio.run(get_alert_summary(admin, db))
         expected_maint = 3 if database == 'sqlite' else 2
-        expected_unread = 5 if database == 'sqlite' else 4
+        expected_unread = 6 if database == 'sqlite' else 5
         assert summary.model_dump() == {
             'print_failed': 0, 'spool_low': 0,
             'maintenance_overdue': expected_maint, 'total': expected_maint,

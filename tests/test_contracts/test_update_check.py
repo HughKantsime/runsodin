@@ -425,7 +425,9 @@ def test_supervised_runner_across_three_days(sessions, monkeypatch, enabled, fai
     monkeypatch.setattr(checks, "now", lambda: clock[0])
     monkeypatch.setattr(checks, "fetch_releases", partial(releases.fetch_releases, transport=httpx.MockTransport(reply)))
     monkeypatch.setattr(runner, "datetime", Clock)
-    monkeypatch.setattr(runner, "time", SimpleNamespace(sleep=sleep))
+    monkeypatch.setattr(runner, "time", SimpleNamespace(sleep=sleep, monotonic=lambda: (clock[0] - START).total_seconds()))
+    disk_checks = []
+    monkeypatch.setattr(runner, "_start_disk_check", lambda factory: disk_checks.append(clock[0]))
     monkeypatch.setattr(runner, "SessionLocal", sessions)
     delays = []
     def process_reports(db):
@@ -438,6 +440,7 @@ def test_supervised_runner_across_three_days(sessions, monkeypatch, enabled, fai
     monkeypatch.setattr(runner, "_check_database_guardian", lambda: None)
     with pytest.raises(Finished):
         runner.main_loop()
+    assert disk_checks == [START + timedelta(minutes=i) for i in range(0, 3 * 24 * 60, 5)]
     assert delays == ([START + timedelta(days=2, minutes=14)] if delayed else [])
     assert attempts == ([START + timedelta(days=d, minutes=max(offset, 15)) for d in range(3)] if enabled else [])
 

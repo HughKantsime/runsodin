@@ -157,7 +157,9 @@ def test_insufficient_frames_are_terminal_with_truthful_audit_and_no_output(fram
     assert not writer.encode_timelapse(tid,printer_id=77,nonce=nonce,job_id=444)
 
 
-def test_destination_collision_never_overwrites_and_reconciles_only_own_inode(encoder,monkeypatch,review_db):
+def test_destination_collision_never_overwrites_and_reconciles_only_own_inode(encoder,monkeypatch,review_db,caplog):
+    from collections import OrderedDict
+    monkeypatch.setattr("modules.archives.timelapse_refusals._recent", OrderedDict())
     writer,tid,root,nonce,module,orders=encoder;actual=module.rename_noreplace;foreign=[]
     def collide(source_fd,source_name,destination_fd,destination_name):
         target=root/destination_name;target.write_bytes(b'foreign output');foreign.append(target)
@@ -167,6 +169,7 @@ def test_destination_collision_never_overwrites_and_reconciles_only_own_inode(en
     assert foreign[0].read_bytes()==b'foreign output'
     monkeypatch.setattr(module,'rename_noreplace',actual)
     assert not encode(encoder) and len(orders)==1
+    assert caplog.messages.count(f'Timelapse {tid} encode refused: output_conflict') == 1
     assert foreign[0].read_bytes()==b'foreign output'
     assert (next(root.glob('publish_*/output.mp4'))).read_bytes()==b'explicit synthetic MP4 phase evidence'
     op=review_db.execute(select(publications).where(publications.c.kind=='encode')).mappings().one()
