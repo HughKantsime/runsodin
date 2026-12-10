@@ -16,9 +16,9 @@ def finished_print(db):
     db.commit()
 
 
-@pytest.mark.parametrize('surface', ['websocket', 'status', 'crud'])
+@pytest.mark.parametrize('surface', ['websocket', 'status'])
 def test_finished_printer_names_remain_controlled(marked, monkeypatch, surface):
-    from modules.printers import routes_status, routes_crud
+    from modules.printers import routes_status
     from core.controlled_events import audience_messages
     import core.db
     finished_print(marked)
@@ -29,9 +29,7 @@ def test_finished_printer_names_remain_controlled(marked, monkeypatch, surface):
     def read(who):
         if surface == 'websocket':
             return audience_messages([who], {'type':'printer_telemetry','data':payload})[0]['data']
-        if surface == 'status':
-            return routes_status.get_printer_live_status(1, db=marked, current_user=who)
-        return routes_crud.get_all_printers_live_status_early(db=marked, current_user=who)[0]
+        return routes_status.get_printer_live_status(1, db=marked, current_user=who)
     assert all(read(actor(2))[key] == '[controlled]' for key in ('gcode_file','subtask_name','job_name'))
     assert read(actor()) == payload
     # New physical work, including an outside-ODIN print, replaces the stale name.
@@ -203,3 +201,27 @@ def test_log_stream_rechecks_marks_after_connect(database, tmp_path, monkeypatch
     with pytest.raises(HTTPException) as exc:
         asyncio.run(read())
     assert exc.value.status_code == 403
+
+
+def test_fleet_redacts_names_of_current_and_finished_controlled_prints(marked):
+    from modules.printers.routes_crud import get_all_printers_live_status_early
+
+    finished_print(marked)
+    marked.execute(text("UPDATE printers SET api_host='fixture', api_key='fixture', gcode_state='RUNNING', "
+                        "last_seen=CURRENT_TIMESTAMP WHERE id=1"))
+    marked.execute(text("UPDATE print_jobs SET status='running' WHERE id=50"))
+    marked.commit()
+
+    def job_name(who):
+        return get_all_printers_live_status_early(db=marked, current_user=who)[0]['job_name']
+
+    assert job_name(actor()) == 'secret.3mf'
+    assert job_name(actor(2)) == '[controlled]'
+    marked.execute(text("UPDATE print_jobs SET status='completed' WHERE id=50"))
+    marked.commit()
+    assert job_name(actor()) is None
+    assert job_name(actor(2)) == '[controlled]'
+    marked.execute(text("INSERT INTO print_jobs(id,printer_id,job_name,status,started_at) "
+                        "VALUES(51,1,'public.gcode','running',CURRENT_TIMESTAMP)"))
+    marked.commit()
+    assert job_name(actor(2)) == 'public.gcode'

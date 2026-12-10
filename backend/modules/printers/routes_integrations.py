@@ -4,8 +4,8 @@ Spec: .claude/specs/home-assistant-integration.md (Part A).
 
 Every value comes from ODIN's database. This route never contacts a printer,
 an adapter or an MQTT broker, so an integration may poll it every few seconds
-without taking printer connection slots (unlike /printers/live-status, which
-opens a session to each printer per call).
+without taking printer connection slots. The fleet live-status route also returns
+the latest values ODIN's monitors hold.
 """
 import json
 from datetime import datetime, timedelta, timezone
@@ -21,7 +21,7 @@ from core.printer_utils import is_idle_state
 from core.display_names import display_names
 from core.hms_state import distinct_entries, is_notice, historical_hms_notice
 from core.rbac import get_org_scope, require_role, require_scope, should_filter_org
-from modules.printers.integration_floor import HIDDEN_ERROR_MESSAGE, Floor, iso as _iso, to_utc as _utc
+from modules.printers.integration_floor import HIDDEN_ERROR_MESSAGE, Floor, iso as _iso, running_prints, to_utc as _utc
 from modules.printers.models import Printer
 from modules.printers.route_utils import get_camera_url
 
@@ -161,16 +161,11 @@ def home_assistant_status(
 
     from core.controlled_parts import allowed, any_controlled_data
     controlled = any_controlled_data(db)
-    running, latest_start = {}, {}
+    printer_ids = [p.id for p in printers]
+    running = running_prints(db, printer_ids)
+    latest_start = {}
     if printers:
-        ids = {"ids": [p.id for p in printers]}
-        rows = db.execute(
-            text("SELECT id, printer_id, economic_uid, progress_percent, current_layer, total_layers, remaining_minutes "
-                 "FROM print_jobs WHERE status = 'running' AND printer_id IN :ids "
-                 "ORDER BY started_at DESC, id DESC").bindparams(bindparam("ids", expanding=True)), ids,
-        ).mappings().all()
-        for row in rows:
-            running.setdefault(row["printer_id"], row)
+        ids = {"ids": printer_ids}
         latest_start = dict(db.execute(
             text("SELECT printer_id, MAX(started_at) FROM print_jobs WHERE printer_id IN :ids "
                  "GROUP BY printer_id").bindparams(bindparam("ids", expanding=True)), ids,

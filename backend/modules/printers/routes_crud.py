@@ -14,8 +14,8 @@ import time
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel as PydanticBaseModel
-from sqlalchemy import text, or_
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, func, or_, text
+from sqlalchemy.orm import Session, defer
 from sqlalchemy.exc import OperationalError
 
 from core.display_names import name_printers, human_name
@@ -194,22 +194,17 @@ def get_all_printers_live_status_early(
     current_user: dict = Depends(require_role("viewer", scope="read:printers")),
     db: Session = Depends(get_db),
 ):
-    """Get real-time status from all Bambu printers."""
-    from modules.printers.routes_status import _fetch_printer_live_status
-    query = db.query(Printer).filter(
-        Printer.api_host.isnot(None),
-        or_(Printer.api_key.isnot(None), Printer.api_type == "anycubic_lan"),
-        # Fleet-wide polling skips inactive printers; a single printer's live
-        # status stays available on request.
-        Printer.is_active.isnot(False),
-    )
-    scope = get_org_scope(current_user)
-    if should_filter_org(current_user, scope):
-        query = query.filter(or_(Printer.org_id == scope, Printer.org_id.is_(None), Printer.shared.is_(True)))
-    printers = query.all()
-    from core.controlled_parts import allowed
-    from core.controlled_redaction import printer_status
-    return [printer_status(db, printer.id, current_user, _fetch_printer_live_status(printer.id, db)) for printer in printers]
+    """Return the latest values ODIN's monitors hold for each printer."""
+    from modules.printers.fleet_status import stored_fleet_status
+    # Match monitor discovery. Only Bambu accepts legacy NULL types/active flags
+    # and requires a nonempty stored key. The fleet reader needs no credentials.
+    bambu = and_(func.lower(func.coalesce(Printer.api_type, 'bambu')) == 'bambu',
+                 Printer.is_active.is_not(False), Printer.api_key != '')
+    other = and_(Printer.api_type.in_(('moonraker', 'prusalink', 'elegoo', 'elegoo_cc2',
+                                       'octoprint', 'ultimaker', 'anycubic_lan')), Printer.is_active.is_(True))
+    monitored = and_(Printer.api_host.is_not(None), or_(bambu, other))
+    query = visible_printer_list_query(db, current_user).filter(monitored).options(defer(Printer.api_key))
+    return stored_fleet_status(db, query.all(), current_user)
 
 
 @router.get("/printers/{printer_id}", response_model=PrinterResponse, tags=["Printers"])

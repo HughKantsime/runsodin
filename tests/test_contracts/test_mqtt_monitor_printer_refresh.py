@@ -142,8 +142,8 @@ def test_bambu_loader_skips_inactive_and_non_bambu_rows_but_keeps_legacy_null_ty
     assert loaded == {501, 504, 506}
 
 
-def test_fleet_live_status_skips_inactive_printers(token_client, review_db, monkeypatch):  # noqa: F811
-    from modules.printers import routes_crud, routes_status
+def test_fleet_live_status_skips_inactive_printers(token_client, review_db):  # noqa: F811
+    from modules.printers import routes_crud
     client, issue = token_client
     client.app.include_router(routes_crud.router)
     for pid, active in ((601, 1), (602, 0)):
@@ -151,12 +151,10 @@ def test_fleet_live_status_skips_inactive_printers(token_client, review_db, monk
             "INSERT INTO printers(id,name,api_type,api_host,api_key,org_id,slot_count,is_active,tags,timelapse_enabled,shared) "
             "VALUES(:id,:name,'bambu','10.0.0.6','x',1,4,:a,'[]',0,0)"), {'id': pid, 'name': f'L{pid}', 'a': active})
     review_db.commit()
-    fetched = []
-    monkeypatch.setattr(routes_status, '_fetch_printer_live_status',
-                        lambda pid, db: fetched.append(pid) or {'printer_id': pid})
     response = client.get('/printers/live-status', headers=issue(['read:printers']))
     assert response.status_code == 200, response.text
-    assert 601 in fetched and 602 not in fetched
+    ids = [row["printer_id"] for row in response.json()]
+    assert 601 in ids and 602 not in ids
 
 
 def test_id_moving_from_moonraker_to_bambu_keeps_the_new_bambu_monitor(daemon):
