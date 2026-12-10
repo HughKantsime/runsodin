@@ -679,3 +679,37 @@ def test_spool_leaving_the_ams_tray_departs_when_the_position_becomes_externally
     feed_externally(inventory)
     sync(EMPTY_RACK_TRAY, h3c=True)
     departed(inventory, sync, 'empty')
+
+
+# A tag-less spool in the AMS tray whose colour reads like the empty tray's: the tray rules
+# keep the link (a pending identity change), so the position is no longer externally fed.
+LOADED_KEPT_TRAY = {**EMPTY_RACK_TRAY, 'tray_type': 'PETG', 'tray_info_idx': 'GFG02'}
+
+
+def test_loaded_ams_tray_ends_the_external_feed_record(inventory, sync):
+    linked_external_feed(inventory, sync)
+    sync(EMPTY_RACK_TRAY, h3c=True)
+    sync(LOADED_KEPT_TRAY, h3c=True)
+    assert rows(inventory, 'SELECT assigned_spool_id FROM filament_slots') == [(56,)]
+    assert 'external_feed' not in observation(inventory)
+
+
+def test_spool_pulled_after_a_loaded_report_departs_as_empty(inventory, sync):
+    linked_external_feed(inventory, sync)
+    sync(EMPTY_RACK_TRAY, h3c=True)
+    sync(LOADED_KEPT_TRAY, h3c=True)
+    # Pulled again while the printer's cached reading still names TPU: the tray rules decide.
+    sync(EMPTY_RACK_TRAY, h3c=True)
+    departed(inventory, sync, 'empty')
+
+
+def test_non_h3c_report_never_keeps_an_external_feed_record(inventory, sync):
+    seed(inventory, sealed=False)
+    sync(FIXTURES['tagless']); assign(inventory)
+    with inventory.begin() as c:
+        state = json.loads(c.execute(text('SELECT tray_observation FROM filament_slots')).scalar_one())
+        state['external_feed'] = {'spool_id': 56, 'filament_type': 'PETG'}
+        c.execute(text('UPDATE filament_slots SET tray_observation=:state'), dict(state=json.dumps(state)))
+    sync(FIXTURES['tagless'])
+    assert rows(inventory, 'SELECT assigned_spool_id FROM filament_slots') == [(56,)]
+    assert 'external_feed' not in observation(inventory)

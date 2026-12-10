@@ -219,20 +219,20 @@ def external_feed_departure(number, state, reason, spool_id, h3c):
     The link stays while the printer's own reading names the anchor's material; a changed
     or missing reading ends it. Colour is not compared: for an external feed it is what
     the operator typed at the printer. Without an anchor for this spool the reason is
-    returned unchanged. The anchor stays in state only while this link is kept.
+    returned unchanged. The anchor stays in state only while an empty tray keeps this link.
     """
+    # advance() carries the anchor; it survives only a report that keeps the link on the
+    # external feed. A loaded tray or any other outcome hands the slot to the tray rules.
     anchor = state.pop('external_feed', None)
-    if not isinstance(anchor, dict) or spool_id is None or anchor.get('spool_id') != spool_id:
+    if (not h3c or reason != 'empty' or not isinstance(anchor, dict)
+            or spool_id is None or anchor.get('spool_id') != spool_id):
         return reason
-    if reason is not None:
-        if not h3c or reason != 'empty':
-            return reason
-        from core.base import FilamentType
-        from modules.printers.rack_filament import external_filament
-        # The state this report produces; the AMS sync stamps ams_unit 32 on every H3C row.
-        fed = external_filament(number, FilamentType.EMPTY, {**state, 'ams_unit': 32})
-        if fed is None or fed['filament_type'] != anchor.get('filament_type'):
-            return 'external_feed_changed'
+    from core.base import FilamentType
+    from modules.printers.rack_filament import external_filament
+    # The state this report produces; the AMS sync stamps ams_unit 32 on every H3C row.
+    fed = external_filament(number, FilamentType.EMPTY, {**state, 'ams_unit': 32})
+    if fed is None or fed['filament_type'] != anchor.get('filament_type'):
+        return 'external_feed_changed'
     state['external_feed'] = anchor
     return None
 
