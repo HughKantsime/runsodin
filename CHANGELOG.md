@@ -16,8 +16,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
-- Online printers no longer appear offline while print controls refresh. Operators with permission to control prints can open the printer from a printing job in the dashboard queue.
-- A printing job now links to its printer, where you can confirm Stop. Cancel is still available for queued jobs.
+- On the Jobs page, a printing job now links to its printer, where you can confirm Stop. Cancel is still available for queued jobs.
 - ODIN explains when print controls are unavailable because of your role, an offline printer or a server connection problem. The emergency panel also identifies commands a printer model does not support.
 - If you turn off a quiet-hours digest while it is being sent, ODIN skips the remaining deliveries. It also skips alerts that pass the 48-hour limit between sends. Digest history records a delivery paused by quiet hours when ODIN actually attempts it.
 - Email, browser push and webhook alerts held during quiet hours now go into the digest even if you change the time zone, edit the hours or switch quiet hours off. ODIN checks every minute and sends when the applicable quiet hours have ended. Turning the digest off discards held deliveries. Alerts held for more than 48 hours expire. Alerts held by the previous version during the quiet hours that are open while you update stay in the app, but recipients who see alerts in the app do not get them in that one email or push digest. Recipients without in-app alerts still get their digest.

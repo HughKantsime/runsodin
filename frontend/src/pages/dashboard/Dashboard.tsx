@@ -1,4 +1,3 @@
-import StopPrintLink from '../../components/jobs/StopPrintLink'
 import ActiveHms from '../../components/printers/ActiveHms'
 import { hmsFaults } from '../../utils/hms'
 import { displayState } from '../../utils/fleetCounts'
@@ -118,6 +117,7 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
             {activeJob?.recording_note && <p className="text-xs">{activeJob.recording_note}</p>}
           </div>
         ) : inlineControls}
+
         <div className="grid grid-cols-4 gap-1.5 md:gap-2">
           {slots.map((slot, idx) => (
             <div key={idx} className="bg-[var(--brand-input-bg)] rounded-md p-1 text-center min-w-0 flex flex-col items-center gap-1 overflow-hidden">
@@ -201,7 +201,6 @@ function JobQueueItem({ job, onStart, onComplete, onCancel }) {
               'bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)]'
             )}>{job.status}</span>
           )}
-          <StopPrintLink job={job} />
           {canDo('jobs.complete') && job.status === 'printing' && (
             <button onClick={() => onComplete(job.id)} className="p-1.5 md:p-2 bg-green-600 hover:bg-green-500 rounded-md transition-colors" aria-label="Mark job complete">
               <CheckCircle size={14} className="md:w-4 md:h-4" />
@@ -405,8 +404,6 @@ function ClassicDashboard() {
   const { data: activeJobs, isLoading: jobsLoading } = useQuery({ queryKey: ['jobs', 'active'], queryFn: () => jobs.list() })
   const { data: allPrintJobs } = useQuery({ queryKey: ['print-jobs'], queryFn: () => printJobs.list({ limit: 20 }), refetchInterval: 30000 })
 
-  const queueJobs = activeJobs?.filter(job => ['pending', 'scheduled', 'printing'].includes(job.status)) || []
-
   // Split MQTT jobs into running vs completed
   const runningMqttJobs = allPrintJobs?.filter(j => j.status === 'running') || []
   const completedMqttJobs = allPrintJobs?.filter(j => j.status !== 'running') || []
@@ -562,17 +559,17 @@ function ClassicDashboard() {
           </div>
         </SectionErrorBoundary>
 
-        {/* Job Queue — full width */}
+        {/* Scheduled Jobs — full width */}
         <SectionErrorBoundary>
           <div>
             <div className="flex items-center justify-between mb-4">
-              <h2 className="font-semibold text-sm text-[var(--brand-text-primary)]">Job Queue</h2>
-              {queueJobs.length > 12 && (
+              <h2 className="font-semibold text-sm text-[var(--brand-text-primary)]">Scheduled Jobs</h2>
+              {activeJobs?.filter(j => ['scheduled', 'pending'].includes(j.status)).length > 12 && (
                 <a href="/jobs" className="text-xs text-[var(--brand-primary)] hover:text-[var(--brand-primary)] transition-colors">View all →</a>
               )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {queueJobs
+              {activeJobs?.filter(j => ['scheduled', 'pending'].includes(j.status))
                 .slice(0, 12)
                 .map((job) => (
                   <JobQueueItem
@@ -584,9 +581,9 @@ function ClassicDashboard() {
                   />
                 ))}
             </div>
-            {queueJobs.length === 0 && (
+            {(!activeJobs || activeJobs.filter(j => ['scheduled', 'pending'].includes(j.status)).length === 0) && (
               <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)]">
-                <EmptyState title="No queued or printing jobs" />
+                <EmptyState title="No scheduled jobs" />
               </div>
             )}
           </div>
