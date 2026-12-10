@@ -441,12 +441,15 @@ def prior_accounting_status(connection, job_id, print_job_id):
 def _manual_usage_during_print(connection, archive_id, spool_id):
     from core.db_compat import sql, sqlite_utc_timestamp
     from core.filament_ledger import row_kind
-    used, start, end = 'u.used_at', 'a.started_at', 'a.created_at'
+    used, start = 'u.used_at', 'a.started_at'
     if sql.is_sqlite:
-        used, start, end = map(sqlite_utc_timestamp, (used, start, end))
+        used, start = map(sqlite_utc_timestamp, (used, start))
+    else:
+        # The ledger stores naive UTC. Compare the timestamptz start in UTC too.
+        start = "a.started_at AT TIME ZONE 'UTC'"
     rows = execute(connection, 'SELECT u.notes FROM spool_usage u JOIN print_archives a ON a.id=? '
                    'WHERE u.spool_id=? AND u.print_job_id IS NULL '
-                   f'AND {used} BETWEEN {start} AND {end}', (archive_id, spool_id))
+                   f'AND {used} >= {start}', (archive_id, spool_id))
     return any(row_kind(row[0]) == 'manual' for row in rows.fetchall())
 
 

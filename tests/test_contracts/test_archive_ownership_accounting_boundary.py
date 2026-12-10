@@ -37,6 +37,8 @@ def printer_print(native_engine, monkeypatch):
     def database():
         raw = native_engine.raw_connection()
         try:
+            if postgres:
+                raw.execute("SET LOCAL TIME ZONE 'America/New_York'")
             yield _ConnectionAdapter(raw, postgres)
         finally:
             raw.close()
@@ -79,7 +81,7 @@ def start_and_end(engine, family, scenario):
                         "VALUES(7001,9,:name,'Part','running','2026-01-01 11:00:00')"), dict(name=name))
         assert capture_attempt_spools(db, 7001, 9, source='contract-hand-start')
         if family == 'bambu':
-            assert record_attempt_tray(db, 7001, 9, 0)
+            assert record_attempt_tray(db, 7001, 9, 2 if scenario == 'tray_three' else 0)
             if scenario == 'two_trays':
                 assert record_attempt_tray(db, 7001, 9, 1)
             if scenario == 'incomplete':
@@ -106,6 +108,65 @@ def start_and_end(engine, family, scenario):
         if scenario == 'reserved_job':
             db.execute(text('UPDATE jobs SET item_name=:name WHERE id=:job'), dict(name='odin-' + 'b'*32 + '.gcode', job=job))
         return job
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+def test_hand_started_archive_keeps_database_creation_time(printer_print, monkeypatch):
+    archive, engine = printer_print
+    start_and_end(engine, 'bambu', 'pending')
+    archive_db = archive.get_db
+    database_time = None
+
+    @contextmanager
+    def capture_database_time():
+        nonlocal database_time
+        with archive_db() as conn:
+            cur = conn.cursor()
+            cur.execute('SELECT CURRENT_TIMESTAMP')
+            database_time = cur.fetchone()[0]
+            yield conn
+
+    monkeypatch.setattr(archive, 'get_db', capture_database_time)
+    identifier = archive.create_print_archive(7001, 9, True)
+    with engine.connect() as db:
+        created, now = db.execute(text('SELECT created_at,CURRENT_TIMESTAMP FROM print_archives WHERE id=:id'), dict(id=identifier)).one()
+        if engine.dialect.name == 'postgresql':
+            assert created == database_time  # The database default is the transaction timestamp.
+        else:
+            assert database_time <= created <= now and len(created) == len(database_time)
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+def test_single_observed_third_tray_charges_only_its_spool(printer_print):
+    archive, engine = printer_print
+    with engine.begin() as db:
+        db.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type,assigned_spool_id) VALUES(9,3,'PLA',7002)"))
+    start_and_end(engine, 'bambu', 'tray_three')
+    identifier = archive.create_print_archive(7001, 9, True)
+    assert identifier is not None
+    assert archive.create_print_archive(7001, 9, True) == identifier
+    with engine.connect() as db:
+        assert db.execute(text('SELECT spool_id,weight_used_g FROM spool_usage WHERE print_job_id=7001')).all() == [(7002,12)]
+        assert db.execute(text('SELECT remaining_weight_g FROM spools ORDER BY id')).scalars().all() == [100,88]
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+@pytest.mark.parametrize('used_at,blocked', [
+    ('2026-01-01 10:59:59.999999', False),
+    ('2026-01-01 11:00:00', True),
+    ('2026-01-01 11:00:00.000001', True),
+])
+def test_manual_usage_at_print_start(printer_print, used_at, blocked):
+    archive, engine = printer_print
+    start_and_end(engine, 'moonraker', 'manual')
+    with engine.begin() as db:
+        db.execute(text("UPDATE print_jobs SET started_at='2026-01-01T06:00:00-05:00' WHERE id=7001"))
+        db.execute(text('UPDATE spool_usage SET used_at=:used WHERE spool_id=7001'), dict(used=used_at))
+    identifier = archive.create_print_archive(7001, 9, True)
+    with engine.connect() as db:
+        reason = db.execute(text('SELECT accounting_reason FROM print_archives WHERE id=:id'), dict(id=identifier)).scalar_one()
+        assert reason == ('manual_usage_during_print' if blocked else None)
+        assert db.execute(text('SELECT remaining_weight_g FROM spools WHERE id=7001')).scalar_one() == (93 if blocked else 81)
 
 
 @pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
@@ -182,6 +243,7 @@ def test_hand_started_tray_confirmation(printer_print, scenario):
             from core.filament_ledger import record_manual_usage
             from core.print_attempts import sqlalchemy_runner
             assert record_manual_usage(sqlalchemy_runner(db), 7001, 7)
+            db.commit()
         body = ConfirmTrayIdentity(observed_state='a'*32, decision='same')
         if scenario == 'pending_manual_new_spool':
             body = ConfirmTrayIdentity(observed_state='a'*32, decision='new', spool_id=7002)
@@ -189,8 +251,35 @@ def test_hand_started_tray_confirmation(printer_print, scenario):
         assert confirm_tray_identity(9, 1, body, current_user=user, db=db)['success']
         assert confirm_tray_identity(9, 1, body, current_user=user, db=db)['replayed']
         row = db.execute(text('SELECT ownership_state,accounting_state,accounting_reason FROM print_archives WHERE id=:id'), dict(id=identifier)).one()
-        reason = {'pending': None, 'pending_manual_after': None, 'pending_manual':'manual_usage_during_print',
+        reason = {'pending': None, 'pending_manual_after':'manual_usage_during_print', 'pending_manual':'manual_usage_during_print',
                   'pending_manual_new_spool':'manual_usage_during_print'}.get(scenario, 'spool_change_pending')
         assert row == ('unresolved', 'unresolved' if reason else 'accounted', reason)
         assert db.execute(text('SELECT count(*) FROM spool_usage WHERE print_job_id=7001')).scalar_one() == int(reason is None)
-        assert db.execute(text('SELECT remaining_weight_g FROM spools WHERE id=7001')).scalar_one() == {'pending':88,'pending_manual':93,'pending_manual_after':81}.get(scenario,100)
+        assert db.execute(text('SELECT remaining_weight_g FROM spools WHERE id=7001')).scalar_one() == {'pending':88,'pending_manual':93,'pending_manual_after':93}.get(scenario,100)
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite'], indirect=True)
+@pytest.mark.parametrize('attribute', ['sqlstate', 'pgcode'])
+def test_busy_print_rolls_back_tray_confirmation(printer_print, monkeypatch, attribute):
+    from sqlalchemy.exc import OperationalError
+    from modules.archives import services
+    from modules.inventory.routes.filament_slots import ConfirmTrayIdentity, confirm_tray_identity
+
+    archive, engine = printer_print
+    start_and_end(engine, 'bambu', 'pending')
+    identifier = archive.create_print_archive(7001, 9, True)
+
+    def locked(*args, **kwargs):
+        error = Exception()
+        setattr(error, attribute, '55P03')
+        raise OperationalError(None, None, error)
+
+    monkeypatch.setattr(services, 'printer_only_context', locked)
+    with Session(engine) as db:
+        body = ConfirmTrayIdentity(observed_state='a'*32, decision='same')
+        user = dict(id=3, username='admin', role='admin', group_id=None)
+        with pytest.raises(HTTPException) as busy:
+            confirm_tray_identity(9, 1, body, current_user=user, db=db)
+        assert busy.value.status_code == 409
+        assert db.execute(text('SELECT COUNT(*) FROM tray_confirmations')).scalar_one() == 0
+        assert db.execute(text('SELECT accounting_reason FROM print_archives WHERE id=:id'), dict(id=identifier)).scalar_one() == 'spool_change_pending'

@@ -245,7 +245,8 @@ def confirm_tray_identity(printer_id: int, slot_number: int, body: ConfirmTrayId
             try:
                 context = printer_only_context(db.connection(), archive[0], lock_print=True)
             except OperationalError as exc:
-                if getattr(exc.orig, 'sqlstate', None) == '55P03':
+                sqlstate = getattr(exc.orig, 'sqlstate', None) or getattr(exc.orig, 'pgcode', None)
+                if sqlstate == '55P03':
                     db.rollback()
                     raise HTTPException(409, 'The print is being updated. Try confirming the spool again.') from None
                 raise

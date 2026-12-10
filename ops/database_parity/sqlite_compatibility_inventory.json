@@ -1546,15 +1546,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 176,
-      "path": "backend/modules/archives/archive.py",
-      "pattern": "qmark-parameter",
-      "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
-      "source": "cur.execute('UPDATE print_archives SET created_at=? WHERE id=?',"
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 185,
+      "line": 180,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -1562,7 +1554,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 259,
+      "line": 254,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -1570,7 +1562,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 265,
+      "line": 260,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -1578,7 +1570,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 280,
+      "line": 275,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -1586,7 +1578,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 313,
+      "line": 308,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -1594,7 +1586,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 398,
+      "line": 393,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -1762,7 +1754,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 447,
+      "line": 450,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1770,7 +1762,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 468,
+      "line": 471,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1778,7 +1770,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 489,
+      "line": 492,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1786,7 +1778,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 511,
+      "line": 514,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1794,7 +1786,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 519,
+      "line": 522,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1802,7 +1794,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 528,
+      "line": 531,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1810,7 +1802,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 543,
+      "line": 546,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1818,7 +1810,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 604,
+      "line": 607,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1826,7 +1818,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 608,
+      "line": 611,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1834,7 +1826,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 640,
+      "line": 643,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1842,7 +1834,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 647,
+      "line": 650,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",

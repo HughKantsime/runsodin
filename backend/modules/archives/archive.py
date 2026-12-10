@@ -170,11 +170,6 @@ def create_print_archive(print_job_id: int, printer_id: int | None, success: boo
                                 accounting_state, reason, _ = prior
                             elif printer_only_attempt(conn, context):
                                 history_link = True
-                                # SQLite's default truncates the write time to seconds. Keep the
-                                # precise cutoff for manual uses, including on later confirmation.
-                                from datetime import datetime, timezone
-                                cur.execute('UPDATE print_archives SET created_at=? WHERE id=?',
-                                            (datetime.now(timezone.utc).replace(tzinfo=None), archive_id))
                             else:
                                 reason = 'attempt_linkage_changed'
                     if owner_state == 'known' or history_link:

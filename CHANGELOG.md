@@ -11,11 +11,12 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
-- On an installation without organisations, a print started at the printer now deducts its measured filament when ODIN can identify the spool on a single-slot Klipper printer or the one tray used on a Bambu printer. If someone logged use on that spool by hand between the start of the print and the time ODIN archived it, ODIN asks you to settle the print.
+- On an installation without organisations, a print started at the printer now deducts its measured filament when ODIN can identify the spool on a single-slot Klipper printer or the one tray used on a Bambu printer.
 - PostgreSQL backups made with ODIN 2.10.0 can be restored after a later update changes the database schema.
 
 ### Fixed
 
+- On an installation without organisations, if you log filament use by hand on the same spool after a print starts at the printer, ODIN asks you to settle the print and skips the automatic deduction. This also applies if you log the use while the archived print is waiting for tray confirmation.
 - A printer added through the API with a differently capitalised type, such as “Moonraker”, is now monitored.
 - Plates sliced with Bambu Studio 2.09 for the H2D and H2S are no longer refused at upload.
 - Maintenance alerts are raised only when the licence includes Maintenance (Pro, Education and Enterprise). A Community install, or one whose licence has lapsed, no longer gets due-soon or overdue alerts for maintenance it cannot open; maintenance records and alerts already raised stay readable.
