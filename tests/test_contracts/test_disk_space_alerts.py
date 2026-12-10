@@ -1,5 +1,6 @@
 """Exercise disk readings, persistent cooldown and real administrator routing."""
 from datetime import timedelta
+from threading import Event, current_thread
 from types import SimpleNamespace
 
 import pytest
@@ -40,7 +41,7 @@ def test_thresholds_reminders_recovery_and_idle_writes(request, database, monkey
     event.listen(engine, 'before_cursor_execute', observe)
     try:
         disk.check_disk_space(factory, now=NIGHT)
-        assert set(statements) == {'SELECT'}  # Exactly 10% and 2 GB is healthy.
+        assert not statements  # Exactly 10% and 2 GB is in the neutral band.
         usage.total = 30 * disk.GB  # Low percentage alone.
         disk.check_disk_space(factory, now=NIGHT)
         assert sorted(_rows(engine, 'Low disk space')) == admins
@@ -60,6 +61,79 @@ def test_thresholds_reminders_recovery_and_idle_writes(request, database, monkey
             assert [title for _, title in phone.sent] == ['Low disk space'] * 3
     finally:
         event.remove(engine, 'before_cursor_execute', observe)
+
+
+@pytest.mark.parametrize("recovery_gb,recovery_percent", [(3.5, 13), (3, 12)])
+def test_only_full_recovery_rearms_alert(phones, monkeypatch, recovery_gb, recovery_percent):
+    usage = measurement(monkeypatch, 1.99, 15)
+    def check(free, total, expected_alerts):
+        usage.free, usage.total = free * disk.GB, total * disk.GB
+        disk.check_disk_space(phones.factory, now=NIGHT)
+        assert sorted(_rows(phones.engine, 'Low disk space')) == sorted([1, 2] * expected_alerts)
+
+    check(1.99, 15, 1)
+    check(2.01, 15, 1)  # Above 12%, still below 3 GB.
+    check(1.99, 15, 1)
+    check(3.5, 32, 1)  # Above 3 GB, still below 12%.
+    check(1.99, 15, 1)
+    check(recovery_gb, recovery_gb * 100 / recovery_percent, 1)
+    check(1.99, 15, 2)
+
+
+def test_runner_keeps_polling_during_a_blocked_disk_read(phones, monkeypatch, caplog):
+    from modules.reporting import report_runner as runner
+    from modules.system import services
+
+    entered, release = Event(), Event()
+    workers, sessions, passes = [], [], []
+    def measure(path):
+        workers.append(current_thread())
+        entered.set()
+        if not release.wait(timeout=5):
+            raise OSError("Test disk read timed out")
+        return SimpleNamespace(free=disk.GB, total=20 * disk.GB)
+
+    def session_factory():
+        sessions.append(current_thread())
+        return phones.factory()
+
+    class StopRunner(Exception):
+        pass
+
+    ticks = iter([60, 300, 600, 86400, 86700])
+    now = 0
+    def sleep(seconds):
+        nonlocal now
+        assert entered.wait(timeout=5) and not release.is_set()
+        passes.append(now)
+        expected = int(now >= 300) + int(now >= 86700)
+        assert caplog.messages.count("disk check has not returned") == expected
+        now = next(ticks, None)
+        if now is None:
+            raise StopRunner
+
+    monkeypatch.setattr(disk.shutil, 'disk_usage', measure)
+    monkeypatch.setattr(runner, 'time', SimpleNamespace(monotonic=lambda: now, sleep=sleep))
+    monkeypatch.setattr(runner, 'SessionLocal', session_factory)
+    monkeypatch.setattr(runner, 'process_due_reports', lambda session: None)
+    monkeypatch.setattr(runner, 'process_quiet_hours_digest', lambda session: None)
+    monkeypatch.setattr(runner, '_check_database_guardian', lambda: None)
+    monkeypatch.setattr(services, 'check_for_scheduled_update', lambda session, started: None)
+    try:
+        with pytest.raises(StopRunner):
+            runner.main_loop()
+        assert passes == [0, 60, 300, 600, 86400, 86700]
+        assert len(workers) == 1 and workers[0].daemon
+        assert workers[0] not in sessions
+        assert _rows(phones.engine, 'Low disk space') == []
+    finally:
+        release.set()
+        for worker in workers:
+            if worker is not current_thread():
+                worker.join(timeout=5)
+    assert not workers[0].is_alive()
+    assert sessions.count(workers[0]) == 1
+    assert sorted(_rows(phones.engine, 'Low disk space')) == [1, 2]
 
 
 def test_disk_read_failure_is_logged_daily_and_next_check_runs(monkeypatch, tmp_path, phones, caplog):

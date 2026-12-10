@@ -1,6 +1,8 @@
 """Stale recovery gives the operator one warning per timelapse and cause per day."""
 import logging
-from collections import OrderedDict
+from collections import Counter, OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from unittest.mock import Mock, call
 
 import pytest
@@ -113,6 +115,37 @@ def test_refusal_clock_is_per_id_and_reason_and_expires_at_24h(monkeypatch, capl
     warn(1, 'job_missing')
     assert caplog.messages == ['Timelapse 1 encode refused: job_missing', 'Timelapse 2 encode refused: job_missing',
                                'Timelapse 1 encode refused: frame_mismatch', 'Timelapse 1 encode refused: job_missing']
+
+
+def test_concurrent_refusals_expire_and_log_each_key_once(monkeypatch, caplog):
+    clock = [0]
+    monkeypatch.setattr(timelapse_refusals, 'monotonic', lambda: clock[0])
+    keys = [(tid, reason) for tid in range(10) for reason in ('job_missing', 'frame_mismatch')]
+    for key in keys:
+        timelapse_refusals.warn_refusal(*key)
+    clock[0] = 86400
+    caplog.clear()
+    together = Barrier(16)
+    def warn_all():
+        together.wait(timeout=5)
+        for key in keys:
+            timelapse_refusals.warn_refusal(*key)
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        attempts = [pool.submit(warn_all) for _ in range(16)]
+        for attempt in attempts:
+            attempt.result(timeout=5)
+    assert Counter(caplog.messages) == Counter(f'Timelapse {tid} encode refused: {reason}' for tid, reason in keys)
+
+
+@pytest.mark.parametrize('fault', ['clock', 'logger'])
+def test_refusal_diagnostic_errors_return_false(monkeypatch, fault):
+    broken = Mock(side_effect=RuntimeError('Diagnostic unavailable'))
+    if fault == 'clock':
+        monkeypatch.setattr(timelapse_refusals, 'monotonic', broken)
+    else:
+        monkeypatch.setattr(timelapse_refusals.log, 'warning', broken)
+    assert timelapse_refusals.warn_refusal(1, 'job_missing') is False
+    broken.assert_called_once()
 
 
 @pytest.mark.parametrize('database', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)])

@@ -16,6 +16,8 @@ log = logging.getLogger("odin.disk_space")
 GB = 10**9
 MIN_FREE_BYTES = 2 * GB
 MIN_FREE_PERCENT = 10
+RECOVERY_FREE_BYTES = 3 * GB
+RECOVERY_FREE_PERCENT = 12
 REPEAT = timedelta(days=1)
 LAST_ALERT = "disk_space_low_last_alert_at"
 _last_read_warning = None
@@ -27,22 +29,27 @@ def data_directory():
 
 def check_disk_space(session_factory, *, now=None):
     global _last_read_warning
-    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     try:
         usage = shutil.disk_usage(data_directory())
         if usage.total <= 0:
             raise OSError("Volume size unavailable")
     except OSError:
+        now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
         if _last_read_warning is None or now - _last_read_warning >= REPEAT:
             log.warning("Could not read the free space on the data disk")
             _last_read_warning = now
         return
 
     percent = 100 * usage.free / usage.total
+    low = percent < MIN_FREE_PERCENT or usage.free < MIN_FREE_BYTES
+    recovered = percent >= RECOVERY_FREE_PERCENT and usage.free >= RECOVERY_FREE_BYTES
+    if not low and not recovered:
+        return
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     with session_factory() as db:
         config = SystemConfig.__table__
         marker = db.get(SystemConfig, LAST_ALERT)
-        if percent >= MIN_FREE_PERCENT and usage.free >= MIN_FREE_BYTES:
+        if recovered:
             if marker is not None:
                 db.execute(delete(config).where(config.c.key == LAST_ALERT,
                                                 config.c.value['at'].as_string() == marker.value['at']))

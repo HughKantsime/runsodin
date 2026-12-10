@@ -427,7 +427,7 @@ def test_supervised_runner_across_three_days(sessions, monkeypatch, enabled, fai
     monkeypatch.setattr(runner, "datetime", Clock)
     monkeypatch.setattr(runner, "time", SimpleNamespace(sleep=sleep, monotonic=lambda: (clock[0] - START).total_seconds()))
     disk_checks = []
-    monkeypatch.setattr("modules.system.services.check_disk_space", lambda factory: disk_checks.append(clock[0]))
+    monkeypatch.setattr(runner, "_start_disk_check", lambda factory: disk_checks.append(clock[0]))
     monkeypatch.setattr(runner, "SessionLocal", sessions)
     delays = []
     def process_reports(db):

@@ -1,6 +1,7 @@
 """Stable, rate-limited diagnostics for the capture daemon's encode attempts."""
 import logging
 from collections import OrderedDict
+from threading import Lock
 from time import monotonic
 
 log = logging.getLogger("odin.timelapse")
@@ -8,6 +9,7 @@ MISSING_ROW = {"jobs": "job_missing", "printers": "printer_missing", "timelapses
 NORMAL_REFUSAL_CUTOFF = '-72 hours'
 _DAY = 24 * 60 * 60
 _recent = OrderedDict()
+_recent_lock = Lock()
 
 
 class EncodeUnavailable(ValueError):
@@ -18,10 +20,16 @@ class EncodeUnavailable(ValueError):
 
 
 def warn_refusal(timelapse_id, reason):
-    now = monotonic()
-    while _recent and next(iter(_recent.values())) <= now - _DAY:
-        _recent.popitem(last=False)
-    key = (timelapse_id, reason)
-    if key not in _recent:
-        _recent[key] = now
+    try:
+        with _recent_lock:
+            now = monotonic()
+            while _recent and next(iter(_recent.values())) <= now - _DAY:
+                _recent.popitem(last=False)
+            key = (timelapse_id, reason)
+            if key in _recent:
+                return
+            _recent[key] = now
         log.warning("Timelapse %s encode refused: %s", timelapse_id, reason)
+    except Exception:
+        # A diagnostic failure must not interrupt the encode.
+        return False
