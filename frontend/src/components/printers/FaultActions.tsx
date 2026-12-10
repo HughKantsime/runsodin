@@ -26,7 +26,7 @@ export default function FaultActions({ printer, alertMessage }: { printer: Fault
   const online = faultActionsOnline(printer, controls?.printers)
   const lookedUp = useCurrentFaultAlert(printer, online && !faults.length && alertMessage === undefined)?.message
   const reason = alertMessage === undefined ? lookedUp : alertMessage
-  const actions = controlActivity(printer) && <PrintControls printerId={printer.id} inline messagesOnly={!online} />
+  const actions = controlActivity(printer) && <PrintControls printer={printer} inline messagesOnly={!online} />
   if (!online) return actions
   if (!faults.length && !reason) {
     const target = controls?.printers.find(p => p.id === printer.id)

@@ -1,3 +1,4 @@
+import StopPrintLink from '../../components/jobs/StopPrintLink'
 import ActiveHms from '../../components/printers/ActiveHms'
 import { hmsFaults } from '../../utils/hms'
 import { displayState } from '../../utils/fleetCounts'
@@ -47,7 +48,7 @@ import { browserTimeZone, farmDayNote } from '../../utils/farmTime'
 import { canDo } from '../../permissions'
 import { getShortName, slotFullName, formatHours, formatTime, formatDuration, isOnline, isActivePrintState } from '../../utils/shared'
 
-export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, hasPrintingJob, onClick }: { printer: any; hasCamera: boolean; onCameraClick: (id: number) => void; activeJob?: any; hasPrintingJob?: boolean; onClick: () => void }) {
+export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onClick }: { printer: any; hasCamera: boolean; onCameraClick: (id: number) => void; activeJob?: any; onClick: () => void }) {
   const foundry = useFoundry()
   const slots = printer.filament_slots || []
   const LOW_SPOOL_THRESHOLD = 100
@@ -63,7 +64,7 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, hasP
   const isHeating = (bedTarget && bedTarget > 0) || (nozTarget && nozTarget > 0)
   const stage = printer.print_stage && printer.print_stage !== 'Idle' ? printer.print_stage : null
   
-  const inlineControls = controlActivity(printer) && <PrintControls printerId={printer.id} inline />
+  const inlineControls = controlActivity(printer) && <PrintControls printer={printer} inline />
   const isPrinting = online && isActivePrintState(printer)
   const hasError = hmsFaults(printer.hms_errors).length > 0 || (online && displayState(printer) === 'needs_attention')
   const statusColor = hasError ? 'bg-red-500' : isPrinting ? 'bg-[var(--status-completed)]' : online ? 'bg-yellow-500' : 'bg-[var(--brand-text-muted)]'
@@ -117,10 +118,6 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, hasP
             {activeJob?.recording_note && <p className="text-xs">{activeJob.recording_note}</p>}
           </div>
         ) : inlineControls}
-        {(hasPrintingJob || (activeJob?.printer_id != null && !activeJob.awaiting_confirmation)) && (
-          <a href={`/printers/${printer.id}`} className="text-sm underline">Stop print</a>
-        )}
-
         <div className="grid grid-cols-4 gap-1.5 md:gap-2">
           {slots.map((slot, idx) => (
             <div key={idx} className="bg-[var(--brand-input-bg)] rounded-md p-1 text-center min-w-0 flex flex-col items-center gap-1 overflow-hidden">
@@ -204,6 +201,7 @@ function JobQueueItem({ job, onStart, onComplete, onCancel }) {
               'bg-[var(--brand-input-bg)] text-[var(--brand-text-secondary)]'
             )}>{job.status}</span>
           )}
+          <StopPrintLink job={job} />
           {canDo('jobs.complete') && job.status === 'printing' && (
             <button onClick={() => onComplete(job.id)} className="p-1.5 md:p-2 bg-green-600 hover:bg-green-500 rounded-md transition-colors" aria-label="Mark job complete">
               <CheckCircle size={14} className="md:w-4 md:h-4" />
@@ -407,6 +405,8 @@ function ClassicDashboard() {
   const { data: activeJobs, isLoading: jobsLoading } = useQuery({ queryKey: ['jobs', 'active'], queryFn: () => jobs.list() })
   const { data: allPrintJobs } = useQuery({ queryKey: ['print-jobs'], queryFn: () => printJobs.list({ limit: 20 }), refetchInterval: 30000 })
 
+  const queueJobs = activeJobs?.filter(job => ['pending', 'scheduled', 'printing'].includes(job.status)) || []
+
   // Split MQTT jobs into running vs completed
   const runningMqttJobs = allPrintJobs?.filter(j => j.status === 'running') || []
   const completedMqttJobs = allPrintJobs?.filter(j => j.status !== 'running') || []
@@ -547,7 +547,6 @@ function ClassicDashboard() {
                   printer={printer}
                   hasCamera={cameraIds.has(printer.id)}
                   onCameraClick={setCameraTarget}
-                  hasPrintingJob={activeJobs?.some(j => j.printer_id === printer.id && j.status === 'printing')}
                   activeJob={runningMqttJobs.find(j => j.printer_id === printer.id)}
                   onClick={() => navigate('/printers')}
                 />
@@ -563,17 +562,17 @@ function ClassicDashboard() {
           </div>
         </SectionErrorBoundary>
 
-        {/* Scheduled Jobs — full width */}
+        {/* Job Queue — full width */}
         <SectionErrorBoundary>
           <div>
             <div className="flex items-center justify-between mb-4">
-              <h2 className="font-semibold text-sm text-[var(--brand-text-primary)]">Scheduled Jobs</h2>
-              {activeJobs?.filter(j => ['scheduled', 'pending'].includes(j.status)).length > 12 && (
+              <h2 className="font-semibold text-sm text-[var(--brand-text-primary)]">Job Queue</h2>
+              {queueJobs.length > 12 && (
                 <a href="/jobs" className="text-xs text-[var(--brand-primary)] hover:text-[var(--brand-primary)] transition-colors">View all →</a>
               )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {activeJobs?.filter(j => ['scheduled', 'pending'].includes(j.status))
+              {queueJobs
                 .slice(0, 12)
                 .map((job) => (
                   <JobQueueItem
@@ -585,9 +584,9 @@ function ClassicDashboard() {
                   />
                 ))}
             </div>
-            {(!activeJobs || activeJobs.filter(j => ['scheduled', 'pending'].includes(j.status)).length === 0) && (
+            {queueJobs.length === 0 && (
               <div className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)]">
-                <EmptyState title="No scheduled jobs" />
+                <EmptyState title="No queued or printing jobs" />
               </div>
             )}
           </div>

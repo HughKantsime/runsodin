@@ -195,7 +195,7 @@ export default function PrinterDetail() {
             No job currently running.
           </p>
         )}
-        {!foundry && controlActivity(printer) && <PrintControls printerId={printer.id} inline />}
+        {!foundry && controlActivity(printer) && <PrintControls printer={printer} inline />}
       </Card>
 
       </DetailPresentation>

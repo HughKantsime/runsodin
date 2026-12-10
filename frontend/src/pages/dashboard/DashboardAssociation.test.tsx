@@ -1,9 +1,10 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import Dashboard from './Dashboard'
-vi.mock('../../permissions', async original => ({ ...await original<typeof import('../../permissions')>(), canDo: (action: string) => action === 'jobs.cancel' }))
+const permissions = vi.hoisted(() => ({ role: 'operator', edit: true }))
+vi.mock('../../permissions', async original => ({ ...await original<typeof import('../../permissions')>(), getCurrentUser: () => ({ role: permissions.role }), canDo: (action: string) => action === 'jobs.cancel' || (action === 'printers.edit' && permissions.edit) }))
 afterEach(cleanup)
 it('associates only running jobs with the matching printer in the actual dashboard page', () => {
  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
@@ -29,7 +30,11 @@ it('associates only running jobs with the matching printer in the actual dashboa
  expect(within(beta).getByText('2h 5m left')).toBeInTheDocument()
 })
 
-it('links an assigned printing job from its printer card and keeps Cancel on a queued job', () => {
+it.each([
+ ['operator', true], ['viewer', true], ['admin', false],
+] as const)('shows the queue Stop link only with control permission (%s, edit=%s)', (role, edit) => {
+ permissions.role = role
+ permissions.edit = edit
  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
  client.setQueryData(['stats'], { jobs: {} })
  client.setQueryData(['printers', 'active', null, null], [
@@ -37,14 +42,27 @@ it('links an assigned printing job from its printer card and keeps Cancel on a q
   { id: 200, name: 'Printer Beta', gcode_state: 'IDLE', filament_slots: [] },
  ])
  client.setQueryData(['jobs', 'active'], [
-  { id: 1, status: 'printing', printer_id: 199 },
-  { id: 2, status: 'printing', printer_id: null },
+  { id: 1, status: 'printing', printer_id: 199, item_name: 'Assigned print' },
+  { id: 2, status: 'printing', printer_id: null, item_name: 'Unassigned print' },
   { id: 3, status: 'pending', printer_id: 200, item_name: 'Queued job' },
  ])
- render(<QueryClientProvider client={client}><MemoryRouter><Dashboard /></MemoryRouter></QueryClientProvider>)
+ const clicked = vi.fn()
+ function Path() { return <output>{useLocation().pathname}</output> }
+ render(<QueryClientProvider client={client}><MemoryRouter><Path /><div onClick={clicked}><Dashboard /></div></MemoryRouter></QueryClientProvider>)
  const alpha = within(screen.getByRole('heading', { name: 'Printer Alpha' }).closest<HTMLElement>('.dashboard-printer-card')!)
- expect(alpha.getByRole('link', { name: 'Stop print' })).toHaveAttribute('href', '/printers/199')
- expect(alpha.queryByRole('button', { name: 'Cancel job' })).toBeNull()
- expect(screen.getAllByRole('link', { name: 'Stop print' })).toHaveLength(1)
- expect(screen.getByRole('button', { name: 'Cancel job' })).toBeVisible()
+ expect(alpha.queryByRole('link', { name: /Stop print/ })).toBeNull()
+ const queueItem = (name: string) => within(screen.getByRole('heading', { name }).closest<HTMLElement>('.border-l-4')!)
+ const printing = queueItem('Assigned print')
+ expect(printing.queryByRole('button', { name: 'Cancel job' })).toBeNull()
+ expect(queueItem('Unassigned print').queryByRole('link', { name: /Stop print/ })).toBeNull()
+ expect(queueItem('Queued job').getByRole('button', { name: 'Cancel job' })).toBeVisible()
+ if (role === 'operator' && edit) {
+  const link = printing.getByRole('link', { name: 'Stop print on printer 199' })
+  expect(link).toHaveAttribute('href', '/printers/199')
+  fireEvent.click(link)
+  expect(screen.getByText('/printers/199')).toBeVisible()
+  expect(clicked).not.toHaveBeenCalled()
+ } else {
+  expect(printing.queryByRole('link', { name: /Stop print/ })).toBeNull()
+ }
 })

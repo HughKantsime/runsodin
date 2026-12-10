@@ -190,7 +190,7 @@ it.each([false, true])('gates a firmware-paused CC2 on experimental opt-in (%s)'
  const target = { ...printer, api_type: 'elegoo_cc2', experimental_actions_enabled: enabled,
    gcode_state: 'PAUSED', display_state: 'printing', last_seen: new Date().toISOString() }
  state.fetch.mockReset().mockImplementation(async path => path === '/printers' ? [target] : { success: true })
- render(<PrintControlsProvider><PrintControls printerId={target.id} /></PrintControlsProvider>)
+ render(<PrintControlsProvider><PrintControls printer={target} /></PrintControlsProvider>)
  if (enabled) {
   fireEvent.click(await screen.findByRole('button', { name: 'Resume' }))
   expect(state.fetch).toHaveBeenCalledWith('/printers/199/resume', { method: 'POST' })
@@ -228,7 +228,7 @@ it.each(['Classic', 'Foundry'].flatMap(card => [
  ['offline', 'Printer offline. Controls unavailable.'],
 ].map(([scenario, reason]) => ({ card, scenario, reason }))))(
  '$card explains $scenario for an active printer only', async ({ card, scenario, reason }) => {
- const target = { ...printer, last_seen: new Date().toISOString() }
+ const target = { ...printer, last_seen: scenario === 'offline' ? '2020-01-01T00:00:00Z' : new Date().toISOString() }
  if (scenario === 'viewer') state.user.role = 'viewer'
  if (scenario === 'list error') state.fetch.mockRejectedValue(new Error('Synthetic list failure'))
  else state.fetch.mockResolvedValue(scenario === 'offline' ? [] : [target])
@@ -242,6 +242,46 @@ it.each(['Classic', 'Foundry'].flatMap(card => [
  expect(screen.queryByRole('button', { name: /^(Pause|Resume|Stop)$/ })).toBeNull()
 })
 
+it.each([true, false])('waits for the next controls poll after a print starts (target appears: %s)', async appears => {
+ vi.useFakeTimers()
+ const target = { ...printer, last_seen: new Date().toISOString() }
+ const idle = { ...target, gcode_state: 'IDLE' }
+ state.fetch.mockReset().mockResolvedValueOnce([idle]).mockResolvedValue(appears ? [target] : [])
+ const surface = (p: typeof target) => <PrintControlsProvider><PrinterCard printer={p} {...props} /></PrintControlsProvider>
+ const view = render(surface(idle))
+ await act(async () => {})
+ view.rerender(surface(target))
+ await act(async () => { await vi.advanceTimersByTimeAsync(4999) })
+ expect(screen.queryByText(/Controls unavailable/i)).toBeNull()
+ expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+ await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+ if (appears) expect(screen.getByRole('button', { name: 'Stop' })).toBeVisible()
+ else expect(screen.getByText('Controls unavailable for this printer.')).toBeVisible()
+ expect(screen.queryByText(/Printer offline/i)).toBeNull()
+ view.rerender(surface(idle))
+ expect(screen.queryByText(/Controls unavailable/i)).toBeNull()
+ expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+})
+
+it('keeps online messages-only controls quiet', async () => {
+ const target = { ...printer, last_seen: new Date().toISOString() }
+ state.fetch.mockReset().mockResolvedValue([target])
+ const view = render(<PrintControlsProvider><PrintControls printer={target} messagesOnly /></PrintControlsProvider>)
+ await act(async () => {})
+ expect(view.container).toBeEmptyDOMElement()
+})
+
+it.each(['IDLE', 'FINISH', 'rack'])('directly mounted controls stay quiet for %s', async scenario => {
+ const target = { ...printer, last_seen: new Date().toISOString() }
+ state.fetch.mockReset().mockResolvedValue([target])
+ const surface = (p: typeof target & { unidentified_rack?: boolean }) => <PrintControlsProvider><PrintControls printer={p} /></PrintControlsProvider>
+ const view = render(surface(target))
+ expect(await screen.findByRole('button', { name: 'Stop' })).toBeVisible()
+ state.user.role = 'viewer'
+ view.rerender(surface(scenario === 'rack' ? { ...target, unidentified_rack: true } : { ...target, gcode_state: scenario }))
+ expect(view.container).toBeEmptyDOMElement()
+})
+
 it.each([true, false])('card and floating controls share permission, Stop confirmation, and pending state (allowed=%s)', async allowed => {
  state.allowed = allowed
  const target = { ...printer, api_type: 'moonraker', last_seen: new Date().toISOString() }
@@ -253,7 +293,7 @@ it.each([true, false])('card and floating controls share permission, Stop confir
  await act(async () => {})
  const card = within(screen.getByTestId('printer-card'))
  if (!allowed) {
-   expect(card.getByText('Your role does not have permission to control prints.')).toBeVisible()
+   expect(card.getByText('Your role is not allowed to control prints. An administrator can change this in Settings.')).toBeVisible()
    expect(card.queryByRole('button', { name: 'Pause' })).toBeNull()
    expect(card.queryByRole('button', { name: 'Stop' })).toBeNull()
    return

@@ -1,6 +1,7 @@
 // A queued job says what it is waiting for (server-computed waiting_reason): one plain line on the
 // table row and on the phone card, with a button only where an existing action fixes the wait.
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import JobRow, { JobCardList } from './JobRow'
@@ -10,7 +11,7 @@ vi.mock('./OutcomeCorrection', () => ({ default: () => null }))
 vi.mock('../../permissions', () => ({ canDo: () => perms.allowed, getCurrentUser: () => ({ id: 3, role: perms.role }) }))
 
 const job = (over: any = {}) => ({ id: 4, item_name: 'Bracket', status: 'scheduled', printer_id: 9, printer: { name: 'P1S-A' }, priority: 3, quantity: 1, hold: false, is_locked: false, ...over })
-const wrap = (node: React.ReactNode) => render(<QueryClientProvider client={new QueryClient()}>{node}</QueryClientProvider>)
+const wrap = (node: React.ReactNode) => render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>{node}</MemoryRouter></QueryClientProvider>)
 function row(j: any, onAction = vi.fn()) {
   wrap(<table><tbody><JobRow job={j} onAction={onAction} isSelected={false} onToggleSelect={vi.fn()} /></tbody></table>)
   return onAction

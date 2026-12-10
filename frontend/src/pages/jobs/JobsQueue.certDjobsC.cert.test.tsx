@@ -63,16 +63,21 @@ it('links an assigned printing job to its printer and keeps Cancel for queued wo
   await mount()
   const printing = within(row('CertC printing'))
   expect(printing.queryByRole('button', { name: 'Cancel job' })).toBeNull()
-  expect(printing.getByRole('link', { name: 'Stop print' })).toHaveAttribute('href', '/printers/9')
+  expect(printing.getByRole('link', { name: 'Stop print on P1S-09' })).toHaveAttribute('href', '/printers/9')
   const unassigned = within(row('Unassigned print'))
-  expect(unassigned.queryByRole('link', { name: 'Stop print' })).toBeNull()
+  expect(unassigned.queryByRole('link', { name: /Stop print/ })).toBeNull()
   expect(unassigned.queryByRole('button', { name: 'Cancel job' })).toBeNull()
   const queued = within(row('CertC adhoc pending A'))
-  expect(queued.queryByRole('link', { name: 'Stop print' })).toBeNull()
+  expect(queued.queryByRole('link', { name: /Stop print/ })).toBeNull()
   fireEvent.click(queued.getByRole('button', { name: 'Cancel job' }))
   expect(screen.getByRole('alertdialog')).toHaveTextContent('Cancel this job?')
   expect(screen.getByRole('alertdialog')).not.toHaveTextContent(/printing/i)
   expect(api.cancel).not.toHaveBeenCalled()
+})
+
+it('hides the Stop print link from viewers', async () => {
+  await mount(wire.me_viewer)
+  expect(within(row('CertC printing')).queryByRole('link', { name: /Stop print/ })).toBeNull()
 })
 
 // ---- F04-4.3-02 tabs ----
