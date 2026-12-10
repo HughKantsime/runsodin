@@ -129,8 +129,6 @@ def test_postgres_racing_workers_and_restart_deliver_each_channel_once(pg_engine
         runner.process_quiet_hours_digest(session)
     restarted.dispose()
     with engine.connect() as c:
-        from core.system_config_values import config_text
-        assert config_text(c.scalars(text("SELECT value FROM system_config WHERE key='quiet_hours_digest_cutover'")).one()) == END.isoformat()
         user_rows = c.execute(text('SELECT user_id,org_id,scope_key,window_ended_at,delivery_status FROM quiet_hours_digest_sends')).fetchall()
         org_rows = c.execute(text('SELECT org_id,scope_key,window_ended_at,delivery_status FROM quiet_hours_org_digest_sends')).fetchall()
     receipt['race'] = {'workers': workers, 'restart_runs': 1, 'delivery_calls': sorted(calls),
@@ -158,34 +156,6 @@ def test_postgres_unique_constraint_shape_and_duplicate_insert_rejected(pg_engin
         with engine.begin() as c:
             c.execute(text("INSERT INTO quiet_hours_digest_sends(user_id,org_id,scope_key,window_ended_at) VALUES(3,1,'org:1',:w)"), {'w': window})
     receipt['duplicate_insert_rejected'] = True
-
-
-@pytest.mark.postgresql
-@pytest.mark.parametrize("storage", ["native", "text"])
-def test_postgres_digest_metadata_storage(pg_engine, monkeypatch, storage):
-    from contextlib import nullcontext
-    from types import SimpleNamespace
-    from modules.notifications import quiet_hours
-    engine, _ = pg_engine
-    start = END.replace(hour=0)
-    monkeypatch.setattr(quiet_hours, '_get_config', lambda: dict(enabled=True, digest_enabled=True))
-    monkeypatch.setattr(quiet_hours, '_last_ended_window', lambda *_: (start, END))
-    with engine.begin() as conn:
-        declared = conn.execute(text("SELECT data_type FROM information_schema.columns WHERE table_schema='public' "
-                                     "AND table_name='alerts' AND column_name='metadata_json'")).scalar_one()
-        assert declared == 'json'
-        conn.execute(text("CREATE TEMP TABLE alerts (LIKE public.alerts) ON COMMIT DROP"))
-        if storage == "text":
-            conn.execute(text("ALTER TABLE pg_temp.alerts ALTER COLUMN metadata_json TYPE TEXT"))
-        # Use a transaction-local copy to exercise the installed JSON column and an explicit TEXT column.
-        for i, (title, meta) in enumerate([('ordinary', None), ('sent', '{"quiet_hours_bypassed":true}'),
-                                           ('damaged', '{' if storage == 'text' else '"invalid"')], 1):
-            conn.execute(text("INSERT INTO pg_temp.alerts(id,user_id,alert_type,severity,title,metadata_json,"
-                              "created_at) VALUES(:id,3,'print_complete','info',:title,:meta,:at)"),
-                         {'id': i, 'title': title, 'meta': meta, 'at': END.replace(hour=5)})
-        monkeypatch.setattr(quiet_hours, 'engine', SimpleNamespace(connect=lambda: nullcontext(conn)))
-        for rows in (quiet_hours.get_queued_alerts_for_digest(), quiet_hours.get_suppressed_alerts_for_window(start, END)):
-            assert {row['title'] for row in rows} == {'ordinary', 'damaged'}
 
 
 @pytest.mark.postgresql

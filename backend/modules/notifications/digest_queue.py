@@ -1,21 +1,16 @@
-"""Quiet-hours digest selection and upgrade from time-based delivery (2.11.0)."""
+"""Selection and claims for held quiet-hours deliveries."""
 from datetime import timedelta, timezone
 import json
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select, text, update
+from sqlalchemy import func, select, text, update
 
-from core.db_compat import as_utc_datetime, sqlite_utc_timestamp
+from core.db_compat import as_utc_datetime
 from core.quiet_hours_deferral_schema import deferred_deliveries as deliveries
-from core.system_config_values import config_text
 from modules.notifications import deferred_deliveries, quiet_hours as quiet
 
 # Prevent a burst of stale digests, especially on upgrade with up to 30 days of pending rows.
 MAX_HOLD = timedelta(hours=48)
-
-
-CUTOVER_KEY = "quiet_hours_digest_cutover"
-LEGACY_PREFIX = "digest-window:"
 
 
 def utc_now():
@@ -59,90 +54,18 @@ def observe_suppression(db, owner, scope, now):
     _observed_window(db, owner, config, now)
 
 
-def _cutover(db, farm, now):
-    """Remove in 2.13.0. Freeze only the legacy window identities, never alert content."""
-    inserted = db.execute(text("INSERT INTO system_config(key,value) VALUES(:key,:stamp) "
-                               "ON CONFLICT(key) DO NOTHING"),
-                          {"key": CUTOVER_KEY, "stamp": json.dumps(now.isoformat())})
-    if inserted.rowcount:
-        configs = {"system": farm}
-        for org, raw in db.execute(text("SELECT id,settings_json FROM groups WHERE settings_json IS NOT NULL")):
-            settings = quiet._parse_org_settings(raw, org)
-            if settings.get("quiet_hours_enabled") and settings.get("quiet_hours_digest_enabled") is not False:
-                configs[f"org:{org}"] = quiet._org_window(db, settings)
-        for scope, cfg in configs.items():
-            if not cfg.get("enabled") or cfg.get("digest_enabled") is False:
-                continue
-            bounds = _containing_window(cfg, now)
-            if not bounds:
-                end = quiet.compute_last_window_end(cfg, now)
-                if end is None:
-                    continue
-                bounds = quiet.compute_window_bounds(cfg, end)
-            db.execute(text("INSERT INTO system_config(key,value) VALUES(:key,:bounds)"),
-                       {"key": LEGACY_PREFIX + scope, "bounds": json.dumps([v.isoformat() for v in bounds])})
-    stamp = db.scalar(text("SELECT value FROM system_config WHERE key=:key"), {"key": CUTOVER_KEY})
-    return as_utc_datetime(config_text(stamp))
-
-
-def legacy_config(db, org):
-    if org is None:
-        config = quiet._load_config(db.connection())
-        return config if config["enabled"] and config["digest_enabled"] else None
-    settings = quiet._org_quiet_settings(db, org)
-    if settings.get("quiet_hours_enabled") and settings.get("quiet_hours_digest_enabled") is not False:
-        return quiet._org_window(db, settings)
-
-
-def is_quiet(config):
-    return quiet._is_quiet_time_for_config(config, utc_now())
-
-
-def legacy_windows(db, windows, cutover):
-    for key, raw in windows:
-        scope = key.removeprefix(LEGACY_PREFIX)
-        org = None if scope == "system" else int(scope.removeprefix("org:"))
-        start, end = map(as_utc_datetime, json.loads(raw) if isinstance(raw, str) else raw)
-        config = legacy_config(db, org)
-        now = utc_now()
-        if config and quiet._is_quiet_time_for_config(config, now):
-            continue
-        last_end = quiet.compute_last_window_end(config, now) if config else None
-        if last_end:
-            last_start, _ = quiet.compute_window_bounds(config, last_end)
-            if last_end == end or (start <= cutover < end and last_start <= cutover < last_end):
-                yield key, org, max(start, last_start), last_end
-                continue
-        finish_legacy_window(db, key)
-
-
-def finish_legacy_window(db, key):
-    db.execute(text("DELETE FROM system_config WHERE key=:key"), {"key": key})
-    db.commit()
-
-
-def _new_rows(db, cutover):
-    if db.get_bind().dialect.name == "sqlite":
-        # Released SQLite databases have both offset ISO and space-separated timestamps.
-        return text(sqlite_utc_timestamp("created_at") + " >= :cutover").bindparams(
-            cutover=cutover.strftime("%Y-%m-%d %H:%M:%S.%f"))
-    return deliveries.c.created_at >= cutover
-
-
 def prepare(db):
     now = utc_now()
     if not deferred_deliveries.available(db):
-        return None, [], []
-    farm = quiet._load_config(db.connection())
-    cutover = _cutover(db, farm, now)
-    deferred_deliveries.purge(db, now=now)
+        return []
+    # Even after a long shutdown, close old pending rows as expired on this pass.
+    deferred_deliveries.purge(db, now=now, include_pending=False)
     db.execute(text("DELETE FROM system_config WHERE key LIKE 'digest-observed:%' AND updated_at < :cutoff"),
                {"cutoff": now - MAX_HOLD})
-    scopes = db.scalars(select(deliveries.c.scope_key).where(deliveries.c.state == "pending", _new_rows(db, cutover))
+    scopes = db.scalars(select(deliveries.c.scope_key).where(deliveries.c.state == "pending")
                         .distinct().order_by(deliveries.c.scope_key)).all()
-    windows = db.execute(text("SELECT key,value FROM system_config WHERE key LIKE 'digest-window:%'")).all()
     db.commit()
-    return cutover, scopes, windows
+    return scopes
 
 
 def _policies(db, scope, rows):
@@ -181,10 +104,9 @@ def _ready_rows(db, scope, rows, now):
     return ready
 
 
-def ready(db, scope, cutover, now):
-    rows = db.execute(select(deliveries).where(deliveries.c.scope_key == scope, deliveries.c.state == "pending",
-                                               _new_rows(db, cutover)).order_by(deliveries.c.created_at.desc(),
-                                                                               deliveries.c.id)).mappings().all()
+def ready(db, scope, now):
+    rows = db.execute(select(deliveries).where(deliveries.c.scope_key == scope, deliveries.c.state == "pending")
+                      .order_by(deliveries.c.created_at.desc(), deliveries.c.id)).mappings().all()
     result = _ready_rows(db, scope, rows, now)
     db.commit()
     return result
@@ -196,10 +118,31 @@ def claim(db, rows):
     rows = _ready_rows(db, rows[0]["scope_key"], rows, utc_now())
     # At most once: a crash after this commit can lose the digest, but a second
     # worker or a restart cannot send any of these rows a second time.
-    won_ids = {row["id"] for row in sorted(rows, key=lambda r: r["id"])
-               if deferred_deliveries.mark(db, [row["id"]], "sent") == 1}
+    won_ids = set()
+    for row in sorted(rows, key=lambda r: r["id"]):
+        # A runner may have read this row before another worker paused webhook
+        # fan-out. Only claim the version whose destination results we read.
+        result = db.execute(update(deliveries).where(
+            deliveries.c.id == row["id"], deliveries.c.state == "pending",
+            deliveries.c.outcome_reason.is_not_distinct_from(row.get("outcome_reason")),
+        ).values(state="sent", outcome_reason=None, delivered_at=func.current_timestamp()))
+        if result.rowcount:
+            won_ids.add(row["id"])
     db.commit()
     return [row for row in rows if row["id"] in won_ids]
+
+
+def delivery_window(db, rows):
+    """Return the check time and the owners currently in quiet hours."""
+    _, configs = _policies(db, rows[0]["scope_key"], rows)
+    now = utc_now()
+    return now, {owner for owner, cfg in configs.items() if _observed_window(db, owner, cfg, now)[0]}
+
+
+def release(db, rows, reason=None):
+    db.execute(update(deliveries).where(deliveries.c.id.in_([r["id"] for r in rows]), deliveries.c.state == "sent")
+               .values(state="pending", delivered_at=None, outcome_reason=reason))
+    db.commit()
 
 
 def fail_claimed(db, rows, reason):

@@ -649,8 +649,6 @@ def test_system_webhooks_have_independent_windows_and_retries(review_db, monkeyp
 @pytest.mark.parametrize('system', [False, True], ids=['org', 'system'])
 def test_quiet_webhook_digest_routes_each_alert_once_per_destination(review_db, monkeypatch, pro_license, system,
                                                                      dispatch_cycle):
-    from datetime import datetime, timedelta, timezone
-    from modules.notifications.deferred_deliveries import pending_for_window
     from modules.reporting import report_runner
 
     _patch_delivery(monkeypatch, review_db.get_bind())
@@ -669,8 +667,7 @@ def test_quiet_webhook_digest_routes_each_alert_once_per_destination(review_db, 
         review_db.execute(text("""UPDATE groups SET settings_json='{"webhook_url":"https://other.example.test"}' WHERE id=1"""))
         review_db.commit()
     dispatch_cycle(review_db, 'maintenance_overdue', printer_id=printer)
-    end = datetime.now(timezone.utc) + timedelta(minutes=1)
-    rows = pending_for_window(review_db, 'system', end - timedelta(hours=1), end, channels=('webhook',))
+    rows = review_db.execute(text("SELECT * FROM quiet_hours_deferred_deliveries WHERE channel='webhook'")).mappings().all()
     assert len(rows) == 1
     post = Mock(return_value=True)
     monkeypatch.setattr(report_runner, '_deliver_digest_webhook', post)
@@ -682,7 +679,6 @@ def test_quiet_webhook_digest_routes_each_alert_once_per_destination(review_db, 
 @pytest.mark.parametrize('system', [False, True], ids=['org', 'system'])
 def test_configured_digest_url_receives_daily_alert(review_db, monkeypatch, pro_license, system, dispatch_cycle):
     from datetime import datetime, timedelta, timezone
-    from modules.notifications.deferred_deliveries import pending_for_window
     from modules.reporting import report_runner
 
     _patch_delivery(monkeypatch, review_db.get_bind())
@@ -700,7 +696,7 @@ def test_configured_digest_url_receives_daily_alert(review_db, monkeypatch, pro_
         dispatch_cycle(review_db, kind, printer_id=printer)
 
     end = datetime.now(timezone.utc) + timedelta(minutes=1)
-    rows = pending_for_window(review_db, scope, end - timedelta(hours=1), end, channels=('webhook',))
+    rows = review_db.execute(text("SELECT * FROM quiet_hours_deferred_deliveries WHERE channel='webhook'")).mappings().all()
     assert len(rows) == 1
     assert review_db.execute(text(
         "SELECT outcome_reason FROM quiet_hours_deferred_deliveries WHERE id=:id"

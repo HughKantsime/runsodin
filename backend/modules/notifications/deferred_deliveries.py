@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import inspect, text
 
 from core import crypto
-from core.quiet_hours_deferral_schema import CHANNELS, TABLE
+from core.quiet_hours_deferral_schema import TABLE
 from modules.notifications.event_selection import allows_webhook_scope, selects_event
 
 log = logging.getLogger("odin.notifications")
@@ -115,24 +115,6 @@ def record_suppressed(executor, *, org_id, scope, recipients, alert_type, severi
     return len(rows)
 
 
-def pending_for_window(executor, scope, window_start, window_end, channels=("email", "push")) -> list:
-    """Pending rows recorded under ``scope`` inside the window, as alert-shaped dicts."""
-    if not available(executor):
-        return []
-    from modules.notifications.quiet_hours import _alert_window_filter
-    predicate, bounds = _alert_window_filter(_bind(executor), window_start, window_end)
-    wanted = [c for c in channels if c in CHANNELS]
-    if not wanted:
-        return []
-    channel_list = ",".join(f"'{c}'" for c in wanted)  # literals from the fixed CHANNELS tuple
-    rows = executor.execute(text(  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table is the TABLE constant; channels checked against the CHANNELS allowlist; values are bound
-        f"SELECT id,user_id,org_id,scope_key,channel,alert_type,severity,title,message,printer_id,job_id,spool_id,created_at "
-        f"FROM {TABLE} WHERE scope_key=:scope AND state='pending' AND channel IN ({channel_list}) AND {predicate} "
-        "ORDER BY created_at, id"),
-        {"scope": scope, **bounds}).mappings().all()
-    return [dict(row) for row in rows]
-
-
 def _sqlite_stamp(value, dialect):
     if dialect != "sqlite":
         return value
@@ -152,7 +134,7 @@ def mark(executor, ids, state, reason=None) -> int:
     return count
 
 
-def purge(executor, now=None) -> int:
+def purge(executor, now=None, *, include_pending=True) -> int:
     """Retention: sent rows after SENT_RETENTION_DAYS, failed/pending after UNSENT_RETENTION_DAYS."""
     if not available(executor):
         return 0
@@ -160,7 +142,8 @@ def purge(executor, now=None) -> int:
     dialect = _bind(executor).dialect.name
     clock = "datetime(created_at)<datetime(:cutoff)" if dialect == "sqlite" else "created_at<:cutoff"
     removed = 0
-    for states, days in ((("sent",), SENT_RETENTION_DAYS), (("failed", "pending"), UNSENT_RETENTION_DAYS)):
+    unsent = ("failed", "pending") if include_pending else ("failed",)
+    for states, days in ((("sent",), SENT_RETENTION_DAYS), (unsent, UNSENT_RETENTION_DAYS)):
         cutoff = _sqlite_stamp(now - timedelta(days=days), dialect)
         placeholders = ",".join(f"'{state}'" for state in states)  # fixed literals only
         result = executor.execute(text(f"DELETE FROM {TABLE} WHERE state IN ({placeholders}) AND {clock}"),  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table is the TABLE module constant; states are literals from a fixed tuple and clock is a closed literal dialect pair; cutoff is bound

@@ -368,8 +368,7 @@ def test_detection_id_survives_both_immediate_dispatch_paths(delivery, detection
 
 
 def test_digest_test_button_legacy_dispatch_and_org_sender_use_text(delivery, wire_app, monkeypatch):
-    from datetime import datetime, timezone
-    from modules.notifications import alert_dispatcher
+    from modules.notifications import alert_dispatcher, deferred_deliveries
     from modules.notifications.routes import webhooks
     from modules.reporting import report_runner
     hook_id = delivery.hook("discord")
@@ -385,7 +384,9 @@ def test_digest_test_button_legacy_dispatch_and_org_sender_use_text(delivery, wi
     webhooks._dispatch_to_webhooks(delivery.db, "print_failed", "Title", "Details", "critical")
     alert_dispatcher._send_org_webhook("https://org.test", "discord", "print_failed", "Title", "Details", "critical")
     alert = {"alert_type": "print_failed", "printer_id": 19, "title": "Title", "severity": "critical"}
-    assert report_runner._deliver_global_webhook_digests(delivery.db, [alert], datetime.now(timezone.utc))[id(alert)]
+    deferred_deliveries.record_suppressed(delivery.db, org_id=None, scope="system", recipients={}, **alert)
+    delivery.db.commit()
+    report_runner.process_quiet_hours_digest(delivery.db)
     assert len(delivery.posts) == 4 and all("files" not in request for _, request in delivery.posts)
     delivery.capture.assert_not_called()
     sender.assert_not_called()

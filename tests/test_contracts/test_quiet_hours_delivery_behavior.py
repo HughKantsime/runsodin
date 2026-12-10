@@ -15,7 +15,6 @@ END=datetime(2026,10,10,7,tzinfo=timezone.utc)
 def digest_setup(review_db,monkeypatch):
     from modules.reporting import report_runner
     monkeypatch.setattr(report_runner,'get_smtp_config',lambda session:{'server':'synthetic.invalid'})
-    report_runner.process_quiet_hours_digest(review_db)
     return report_runner
 
 
@@ -63,42 +62,6 @@ def test_digest_window_uses_explicit_clock(hour,minute,expected,monkeypatch):
     assert result==(None if expected is None else now.replace(hour=expected,minute=0))
 
 
-def test_digest_resource_scope_and_half_open_boundaries(review_db,monkeypatch):
-    from modules.notifications import quiet_hours
-    from datetime import timedelta
-    start=END-timedelta(hours=9)
-    review_db.execute(text("INSERT INTO printers(id,name,org_id,is_active) VALUES(11,'Foreign',2,1),(12,'Global',NULL,1)"))
-    review_db.execute(text("INSERT INTO jobs(id,item_name,charged_to_org_id,status) VALUES(201,'Own',1,'completed'),(202,'Foreign',2,'completed')"))
-    review_db.execute(text("INSERT INTO filament_library(id,brand,name) VALUES(201,'Synthetic','PLA')"))
-    review_db.execute(text('INSERT INTO spools(id,filament_id,org_id) VALUES(201,201,1)'))
-    review_db.execute(text('UPDATE users SET is_active=0 WHERE id=4'))
-    # Orgs 1 and 2 have their own quiet hours, so their alerts belong to their own digests;
-    # an org without them would be governed (and digested) by the system scope.
-    review_db.execute(text('''UPDATE groups SET settings_json='{"quiet_hours_enabled": true}' WHERE id IN (1,2)'''))
-    cases=[(1,3,None,201,None,start+timedelta(minutes=1)),
-        (2,3,None,None,201,start+timedelta(minutes=2)),(3,3,11,None,None,start),
-        (4,3,12,None,None,start),
-        (6,3,9,202,None,start),(7,4,9,None,None,start),(8,3,9,None,None,END),
-        (9,3,9,None,None,start-timedelta(seconds=1)),(10,3,None,201,None,start),
-        (11,5,11,None,None,start)]
-    for id,user,printer,job,spool,created in cases:
-        review_db.execute(text("INSERT INTO alerts(id,user_id,alert_type,severity,title,printer_id,job_id,spool_id,created_at) VALUES(:id,:user,'print_complete','info','Synthetic',:printer,:job,:spool,:created)"),
-            {'id':id,'user':user,'printer':printer,'job':job,'spool':spool,'created':created.isoformat()})
-    review_db.commit()
-    # Simulate a historical damaged reference in this disposable database.
-    raw=review_db.get_bind().raw_connection()
-    try:
-        raw.execute('PRAGMA foreign_keys=OFF')
-        raw.execute("INSERT INTO alerts(id,user_id,alert_type,severity,title,job_id,created_at) VALUES(5,3,'print_complete','info','Legacy missing resource',9999,?)",(start.isoformat(),))
-        raw.commit()
-        raw.execute('PRAGMA foreign_keys=ON')
-    finally:raw.close()
-    monkeypatch.setattr(quiet_hours,'engine',review_db.get_bind())
-    assert {r['id'] for r in quiet_hours.get_suppressed_alerts_for_window(start,END,1)}=={1,2,10}
-    assert {r['id'] for r in quiet_hours.get_suppressed_alerts_for_window(start,END,None)}=={4}
-    assert {r['id'] for r in quiet_hours.get_suppressed_alerts_for_window(start,END,2)}=={11}
-
-
 def test_competing_workers_claim_once_and_restart_retains_claim(review_db,digest_setup,monkeypatch):
     import threading
     from concurrent.futures import ThreadPoolExecutor
@@ -110,8 +73,6 @@ def test_competing_workers_claim_once_and_restart_retains_claim(review_db,digest
         barrier.wait(timeout=10)
         return original_claim(db, rows)
     monkeypatch.setattr(digest_queue, "claim", compete)
-    # Race on a fresh upgrade as well as on the two rows created at its boundary.
-    review_db.execute(text("DELETE FROM system_config WHERE key='quiet_hours_digest_cutover'"))
     from tests.test_contracts.test_cert_E_notif_quiet import move_quiet_clock
     move_quiet_clock(monkeypatch, END)
     seed_delivery(review_db)
@@ -132,11 +93,8 @@ def test_competing_workers_claim_once_and_restart_retains_claim(review_db,digest
         list(pool.map(worker, range(4)))
     with Session(review_db.get_bind()) as restarted:
         from datetime import timedelta
-        import json
         move_quiet_clock(monkeypatch, END + timedelta(minutes=5))
         runner.process_quiet_hours_digest(restarted)
-        assert json.loads(restarted.scalars(text(
-            "SELECT value FROM system_config WHERE key='quiet_hours_digest_cutover'")).one()) == END.isoformat()
     assert calls == [["Second copy", "Synthetic finished"]]
 
 
@@ -264,23 +222,6 @@ def test_webpush_truthful_aggregate_and_digest_propagation(problem,channels_db,r
     assert outcome is (problem=='success')
     assert len(calls)==(2 if problem in ('partial','success') else 0)
     assert review_db.execute(text('SELECT count(*) FROM push_subscriptions WHERE user_id=3')).scalar_one()==(0 if problem=='none' else 2)
-
-
-@pytest.mark.parametrize('storage',['orm','iso_offset'])
-def test_digest_query_accepts_actual_orm_and_legacy_time_formats(storage,review_db,monkeypatch):
-    from datetime import timedelta
-    from modules.notifications import quiet_hours
-    from modules.notifications.models import Alert
-    start=END-timedelta(hours=9)
-    if storage=='orm':
-        review_db.add(Alert(user_id=3,alert_type='print_complete',severity='info',title='Actual ORM time',printer_id=9,created_at=start+timedelta(minutes=30)))
-    else:
-        stamp=(END-timedelta(minutes=5)).astimezone(timezone(timedelta(hours=2))).isoformat()
-        review_db.execute(text("INSERT INTO alerts(user_id,alert_type,severity,title,printer_id,created_at) VALUES(3,'print_complete','info','Legacy offset',9,:stamp)"),{'stamp':stamp})
-    review_db.commit()
-    monkeypatch.setattr(quiet_hours,'engine',review_db.get_bind())
-    rows=quiet_hours.get_suppressed_alerts_for_window(start,END,1)
-    assert len(rows)==1 and rows[0]['user_id']==3
 
 
 def test_digest_uses_the_recorded_channel_for_each_alert_type(digest_setup,review_db,monkeypatch):

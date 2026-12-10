@@ -268,7 +268,7 @@ def test_postgres_mqtt_republish_config_put_round_trips(pg_engine, monkeypatch):
 
 def test_postgres_migration_032_deferred_deliveries_table_and_outbox_logic(pg_engine):
     """Native probe for migration 032: registered (bootstrap creates the table), additive onto a
-    pre-032 database, idempotent, constraint-enforced, and the record -> window read -> mark ->
+    pre-032 database, idempotent, constraint-enforced, and the record -> pending read -> mark ->
     purge cycle on PostgreSQL types (timestamptz)."""
     import importlib
     from datetime import timedelta
@@ -295,14 +295,14 @@ def test_postgres_migration_032_deferred_deliveries_table_and_outbox_logic(pg_en
             c.execute(text("INSERT INTO quiet_hours_deferred_deliveries(id,user_id,scope_key,channel,alert_type,severity,title) "
                            "VALUES('bad2',1,'system','webhook','print_failed','info','t')"))
     now = datetime.now(timezone.utc)
-    window = (now - timedelta(minutes=5), now + timedelta(minutes=5))
+    from modules.notifications import digest_queue
+    with Session(pg_engine) as session:
+        rows = digest_queue.ready(session, 'system', now)
+        assert sorted(r['channel'] for r in rows) == ['email', 'push', 'webhook']
+        assert {r['org_id'] for r in rows} == {1}
+        assert digest_queue.ready(session, 'org:1', now) == []
     with pg_engine.begin() as c:
-        rows = dd.pending_for_window(c, 'system', *window)
-        assert sorted(r['channel'] for r in rows) == ['email', 'push'] and {r['org_id'] for r in rows} == {1}
-        hooks = dd.pending_for_window(c, 'system', *window, channels=('webhook',))
-        assert [(r['user_id'], r['title']) for r in hooks] == [(None, 'PG deferred')]
-        assert dd.pending_for_window(c, 'org:1', *window) == []
-        ids = [r['id'] for r in rows + hooks]
+        ids = [r['id'] for r in rows]
         assert dd.mark(c, ids, 'sent') == 3
         assert dd.mark(c, ids, 'sent') == 0  # idempotent
     with pg_engine.begin() as c:

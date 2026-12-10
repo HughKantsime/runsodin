@@ -3,6 +3,7 @@
 Thin, lazy wrappers: the logic stays in the files named in each function.
 """
 from modules.notifications import digest_queue  # Public digest queue operations for the report runner.
+from modules.notifications.event_selection import selects_event  # Public webhook destination filter.
 
 
 def allows_webhook_scope(event, org_id):

@@ -45,7 +45,7 @@ class TestMigration:
 
 
 class TestQuietHoursHelpers:
-    """All 5 helpers must exist and be callable."""
+    """Configuration helpers must exist and be callable."""
 
     def test_compute_last_window_end_exists(self):
         src = QUIET_HOURS.read_text()
@@ -58,34 +58,6 @@ class TestQuietHoursHelpers:
         src = QUIET_HOURS.read_text()
         assert _get_function_source(src, "compute_window_bounds"), (
             "compute_window_bounds helper missing."
-        )
-
-    def test_get_suppressed_alerts_for_window_exists(self):
-        src = QUIET_HOURS.read_text()
-        fn = _get_function_source(src, "get_suppressed_alerts_for_window")
-        assert fn, (
-            "get_suppressed_alerts_for_window helper missing — this is "
-            "how the driver reads alerts scoped to one org's window."
-        )
-        # Must filter by org when org_id passed
-        assert "org_id" in fn, (
-            "get_suppressed_alerts_for_window must accept org_id so "
-            "per-org digests don't leak other orgs' alerts."
-        )
-        # Shared policy validates printer, job and spool ownership. Behavioral
-        # fixtures verify missing/conflicting references and actual recipients.
-        assert "resolve_alert_scope" in fn, (
-            "Digest selection must use the shared resource recipient policy."
-        )
-
-    def test_group_suppressed_by_user_exists(self):
-        src = QUIET_HOURS.read_text()
-        fn = _get_function_source(src, "group_suppressed_by_user")
-        assert fn, "group_suppressed_by_user helper missing"
-        # Must skip NULL user_id rows rather than crash
-        assert "None" in fn or "is None" in fn, (
-            "group_suppressed_by_user should skip NULL user_id rows "
-            "rather than raise KeyError."
         )
 
     def test_iter_orgs_with_digest_enabled_exists(self):
@@ -138,7 +110,7 @@ class TestDigestDriver:
     def test_driver_claims_before_deliver(self):
         src = REPORT_RUNNER.read_text()
         for helper, delivery in (("_deliver_user_digest", "_deliver_digest_email"),
-                                 ("_deliver_webhook_digests", "_deliver_global_webhook_digests")):
+                                 ("_deliver_webhook_digests", "_deliver_digest_webhook")):
             fn = _get_function_source(src, helper)
             assert fn.index("digest_queue.claim") < fn.index(delivery)
 

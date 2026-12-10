@@ -93,8 +93,8 @@ def test_real_configuration_controls_all_external_channels_and_retains_alerts(qu
         review_db.execute(text('UPDATE groups SET settings_json=:s WHERE id=1'), {'s': json.dumps(settings)})
         review_db.commit()
         quiet_config.invalidate_cache()
-        rows = quiet_config.get_suppressed_alerts_for_window(datetime(2020,1,1), datetime(2099,1,1), 1 if scoped else None)
-        assert {r['user_id'] for r in rows} == (expected if suppressed else set())
+        recipients = set(review_db.scalars(text("SELECT user_id FROM quiet_hours_deferred_deliveries WHERE channel='email'")))
+        assert recipients == (expected if suppressed else set())
 
 
 @pytest.mark.parametrize("legacy_saved_utc", [False, True])
@@ -234,31 +234,6 @@ def test_one_org_zone_failure_does_not_skip_the_next_org(quiet_config, review_db
     assert [target["id"] for target in quiet_config.iter_orgs_with_digest_enabled()] == [2, None]
 
 
-def test_digest_readers_include_only_the_half_open_window(quiet_config, review_db, monkeypatch):
-    start = datetime(2026, 10, 10, 22, tzinfo=timezone.utc)
-    end = datetime(2026, 10, 11, 7, tzinfo=timezone.utc)
-    monkeypatch.setattr(quiet_config, "_last_ended_window", lambda *_: (start, end))
-    review_db.execute(text("INSERT INTO alerts(user_id, alert_type, severity, title, created_at) "
-                           "VALUES(1, 'print_complete', 'info', :title, :created)"), [
-        {"title": "start", "created": "2026-10-10 22:00:00"},
-        {"title": "inside", "created": "2026-10-11T06:59:59"},
-        {"title": "end", "created": "2026-10-11T07:00:00"},
-    ])
-    review_db.commit()
-    for rows in (quiet_config.get_queued_alerts_for_digest(), quiet_config.get_suppressed_alerts_for_window(start, end)):
-        assert [row["title"] for row in rows] == ["inside", "start"]
-
-
-def test_digest_query_logs_the_original_exception(quiet_config, monkeypatch, caplog):
-    def fail(*args):
-        raise ValueError("unreadable digest bounds")
-    monkeypatch.setattr(quiet_config, "_alert_window_filter", fail)
-    now = datetime.now(timezone.utc)
-    assert quiet_config.get_suppressed_alerts_for_window(now, now) == []
-    assert any(record.exc_info and str(record.exc_info[1]) == "unreadable digest bounds"
-               for record in caplog.records)
-
-
 def test_farm_card_settings_are_platform_admin_only_and_audited(quiet_config, review_db):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -308,22 +283,6 @@ def test_mqtt_alerts_use_the_governing_critical_override(quiet_config, review_db
     send('warning')
     publish.assert_called_once()
     assert publish.call_args.kwargs['severity'] == 'critical'
-
-
-def test_digest_handles_malformed_null_and_bypassed_metadata(quiet_config, review_db, monkeypatch):
-    start = datetime(2026, 10, 11, tzinfo=timezone.utc)
-    end = start.replace(hour=7)
-    monkeypatch.setattr(quiet_config, "_last_ended_window", lambda *_: (start, end))
-    review_db.execute(text("INSERT INTO alerts(user_id,alert_type,severity,title,metadata_json,created_at) "
-                           "VALUES(1,'print_complete','info',:title,:meta,'2026-10-11 05:00:00')"),
-                      [{"title": "invalid", "meta": "{"}, {"title": "null", "meta": None},
-                       {"title": "sent", "meta": '{"quiet_hours_bypassed":true}'}])
-    review_db.commit()
-    declarations = {row.name: row.type for row in review_db.execute(text("PRAGMA table_info(alerts)"))}
-    assert declarations["metadata_json"].upper() == "JSON"
-    assert review_db.execute(text("SELECT typeof(metadata_json) FROM alerts WHERE title='invalid'")).scalar_one() == "text"
-    for rows in (quiet_config.get_queued_alerts_for_digest(), quiet_config.get_suppressed_alerts_for_window(start, end)):
-        assert {r["title"] for r in rows} == {"invalid", "null"}
 
 
 @pytest.mark.parametrize("stored,expected", [('"true"', True), ('"false"', False), ("yes", True),

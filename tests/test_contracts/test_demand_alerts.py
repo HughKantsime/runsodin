@@ -2,7 +2,6 @@
 import asyncio
 import importlib
 import json
-from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -113,12 +112,6 @@ def test_quiet_hours_and_delivery_recheck_use_owner(stock, checker, monkeypatch)
     assert [deferred.user_id, admin_email.user_id] == [2, 3]
     assert deferred.org_id == admin_email.org_id == 1
     assert resolve_deferred_scope(stock, deferred) == ({2, 3}, 1)
-    from modules.notifications import quiet_hours
-    monkeypatch.setattr(quiet_hours, 'engine', stock.get_bind())
-    now = datetime.now(timezone.utc)
-    window = (now - timedelta(minutes=1), now + timedelta(minutes=1))
-    assert quiet_hours.get_suppressed_alerts_for_window(*window, org_id=1) == []  # Already deferred once.
-    assert quiet_hours.get_suppressed_alerts_for_window(*window, org_id=2) == []
     stock.execute(text("UPDATE users SET group_id=2 WHERE id=2"))
     assert resolve_deferred_scope(stock, deferred) == resolve_plan_scope(stock, staged) == ({3}, 1)
 
