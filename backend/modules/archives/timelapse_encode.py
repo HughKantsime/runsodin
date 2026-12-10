@@ -20,10 +20,11 @@ from core.sender_process_group import OwnedSenderGroup,OwnedGroupStartupError
 from core.timelapse_media_worker import file_facts,FILE_KEYS
 from core.audit import log_audit
 from core.base import JobStatus
+from core.db_compat import sql
 
 from modules.archives.timelapse_frame_publication import FrameJournal,FramePublicationUnavailable,_directory,_file,_same
 from modules.archives.timelapse_frame_capture import _capture_authority,_camera_authority
-from modules.archives.timelapse_refusals import EncodeUnavailable, MISSING_ROW, warn_refusal
+from modules.archives.timelapse_refusals import EncodeUnavailable, MISSING_ROW, NORMAL_REFUSAL_CUTOFF, warn_refusal
 
 TERMINAL_JOB_STATES=frozenset(value.value for value in (JobStatus.COMPLETED,JobStatus.FAILED,JobStatus.CANCELLED))
 
@@ -61,7 +62,8 @@ class EncodeJournal(FrameJournal):
             if db.get_bind().dialect.name=='postgresql':
                 if db.execute(text(f'SELECT id FROM {table} WHERE id=:id FOR UPDATE NOWAIT'),{'id':identifier}).first() is None:_refuse(MISSING_ROW[table])  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table iterates the literal ('jobs','printers','timelapses') tuple in this function (closed set); values are bound
             elif db.execute(text(f'UPDATE {table} SET id=id WHERE id=:id'),{'id':identifier}).rowcount!=1:_refuse(MISSING_ROW[table])  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table iterates the literal ('jobs','printers','timelapses') tuple in this function (closed set); values are bound
-        row=dict(db.execute(text('SELECT printer_id,print_job_id,filename,status,ownership_operation_id,retirement_operation_id,frame_count,duration_seconds,file_size_mb,completed_at '
+        row=dict(db.execute(text('SELECT printer_id,print_job_id,filename,status,ownership_operation_id,retirement_operation_id,frame_count,duration_seconds,file_size_mb,completed_at, '
+            f'created_at < {sql.now_offset(NORMAL_REFUSAL_CUTOFF)} AS overdue '
             'FROM timelapses WHERE id=:id'),{'id':self.tid}).mappings().one())
         owner=db.execute(select(anchors).where(anchors.c.operation_id==self.nonce)).mappings().one_or_none()
         if owner is None or owner['owner_state'] not in ('known','shared') or owner['ownership_source']!='first_capture_job_file':
@@ -74,8 +76,10 @@ class EncodeJournal(FrameJournal):
             or row['filename']!=expected_filename or row['status']!=expected_status
             or owner['timelapse_id']!=self.tid or owner['printer_id']!=self.pid or owner['scheduled_job_id']!=self.job_id
             or job['printer_id']!=self.pid):_refuse('timelapse_changed')
-        if row['retirement_operation_id'] is not None:_refuse('retirement_pending')
-        if type(job['status']) is not str or job['status'] not in TERMINAL_JOB_STATES:_refuse('job_not_terminal')
+        if row['retirement_operation_id'] is not None:
+            raise EncodeUnavailable('retirement_pending', warn=row['overdue'])
+        if type(job['status']) is not str or job['status'] not in TERMINAL_JOB_STATES:
+            raise EncodeUnavailable('job_not_terminal', warn=row['overdue'])
         _camera_authority(db,self.nonce,self.pid,self.job_id)
         if completed:
             saved=[dict(value) for value in db.execute(select(facts).where(facts.c.operation_id==op['operation_id'])).mappings()]
@@ -404,6 +408,8 @@ def encode_owned_timelapse(*,sessions,root,timelapse_id,printer_id,nonce,job_id)
         error.group.retire()
         return False
     except EncodeUnavailable as error:
+        if not error.warn:
+            return False
         reason = error.reason
     except MediaGuardUnavailable:
         reason = 'media_guard_unavailable'

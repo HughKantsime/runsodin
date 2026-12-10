@@ -1,11 +1,13 @@
 """Stale recovery gives the operator one warning per timelapse and cause per day."""
 import logging
 from collections import OrderedDict
+from unittest.mock import Mock, call
 
 import pytest
 from sqlalchemy import event, text
 from sqlalchemy.orm import sessionmaker
 
+from core.db_compat import sql
 from modules.archives import timelapse_refusals
 from tests.test_contracts.test_cert_E_notif_postgres import pg_engine
 from tests.test_contracts.test_timelapse_encoder_publication import encoder, encode
@@ -19,7 +21,6 @@ def fresh_warnings(monkeypatch):
 
 @pytest.mark.parametrize(('reason', 'change'), [
     ('job_missing', 'UPDATE timelapses SET print_job_id=NULL'),
-    ('job_not_terminal', "UPDATE jobs SET status='paused' WHERE id=444"),
     ('owner_unresolved', 'UPDATE timelapses SET ownership_operation_id=NULL'),
     ('owner_unresolved', "UPDATE print_files SET org_id=2 WHERE id=111"),
     ('printer_inactive', 'UPDATE printers SET is_active=FALSE WHERE id=77'),
@@ -28,7 +29,6 @@ def fresh_warnings(monkeypatch):
     ('print_file_changed', 'UPDATE jobs SET print_file_id=NULL WHERE id=444'),
     ('timelapse_changed', "UPDATE timelapses SET filename='other.mp4'"),
     ('ticket_invalid', "UPDATE timelapses SET ownership_operation_id='invalid'"),
-    ('retirement_pending', "UPDATE timelapses SET retirement_operation_id='pending'"),
     ('frame_mismatch', None),
     ('insufficient_frames', None),
     ('media_guard_unavailable', None),
@@ -51,6 +51,55 @@ def test_stale_row_logs_each_refusal_once(frame_writer, review_db, reason, chang
     assert review_db.execute(text('SELECT status FROM timelapses WHERE id=:id'), {'id': tid}).scalar_one() == expected_status
 
 
+@pytest.mark.parametrize('reason', ['job_not_terminal', 'retirement_pending'])
+@pytest.mark.parametrize(('age', 'should_warn'), [('-1 hour', False), ('-4 days', True)])
+@pytest.mark.parametrize('entry_point', ['finalizer', 'encoder'])
+def test_normal_refusals_warn_only_for_old_captures(frame_writer, review_db, caplog, reason, age, should_warn, entry_point):
+    writer, tid, _, nonce = frame_writer
+    if reason == 'retirement_pending':
+        review_db.execute(text("UPDATE jobs SET status='completed' WHERE id=444"))
+        review_db.execute(text("UPDATE timelapses SET retirement_operation_id='pending' WHERE id=:id"), {'id': tid})
+    review_db.execute(text(f"UPDATE timelapses SET created_at={sql.now_offset(age)} WHERE id=:id"), {'id': tid})
+    review_db.commit()
+
+    for _ in range(2):
+        if entry_point == 'finalizer':
+            writer.finalize_stale_timelapses()
+        else:
+            assert not writer.encode_timelapse(tid, printer_id=77, nonce=nonce, job_id=444)
+    assert caplog.messages == ([f'Timelapse {tid} encode refused: {reason}'] if should_warn else [])
+
+
+def test_encoder_calls_match_base_recovery(frame_writer, review_db, monkeypatch):
+    writer, tid, _, nonce = frame_writer
+    review_db.execute(text("UPDATE jobs SET status='completed' WHERE id=444"))
+    review_db.execute(text("INSERT INTO jobs(id,item_name,printer_id,status) VALUES(445,'Running',77,'printing')"))
+    review_db.execute(text(
+        "INSERT INTO timelapses(printer_id,filename,status,print_job_id,ownership_operation_id,retirement_operation_id) "
+        "VALUES(77,'running.mp4','capturing',445,'running',NULL),"
+        "(77,'missing.mp4','encoding',NULL,'missing',NULL),"
+        "(77,'retiring.mp4','encoding',444,'retiring','pending'),"
+        "(77,'unresolved.mp4','capturing',444,NULL,NULL),"
+        "(77,'ready.mp4','ready',444,'ready',NULL)"
+    ))
+    review_db.commit()
+
+    # The original recovery query was followed by a string-ticket check in Python.
+    rows = review_db.execute(text(
+        "SELECT t.id,t.printer_id,t.print_job_id,t.ownership_operation_id "
+        "FROM timelapses t JOIN jobs j ON j.id=t.print_job_id "
+        "WHERE t.status IN ('capturing','encoding') AND j.status IN ('completed','failed','cancelled') "
+        "AND t.retirement_operation_id IS NULL"
+    ))
+    expected = [call(row_id, printer_id=pid, nonce=ticket, job_id=jid)
+                for row_id, pid, jid, ticket in rows if type(ticket) is str]
+    assert expected == [call(tid, printer_id=77, nonce=nonce, job_id=444)]
+    encode_spy = Mock()
+    monkeypatch.setattr(writer, 'encode_timelapse', encode_spy)
+    writer.finalize_stale_timelapses()
+    assert encode_spy.call_args_list == expected
+
+
 def test_refusal_clock_is_per_id_and_reason_and_expires_at_24h(monkeypatch, caplog):
     clock = [0]
     monkeypatch.setattr(timelapse_refusals, 'monotonic', lambda: clock[0])
@@ -71,6 +120,7 @@ def test_finalizer_skips_missing_job_without_any_write(request, database, monkey
     from modules.archives import timelapse_capture
     engine = (request.getfixturevalue('pg_engine') if database == 'postgresql'
               else request.getfixturevalue('review_db').get_bind())
+    monkeypatch.setattr('core.db_compat.IS_SQLITE', database == 'sqlite')
     with engine.begin() as conn:
         conn.execute(text("INSERT INTO printers(id,name) VALUES(791,'Unassigned')"))
         conn.execute(text("INSERT INTO timelapses(id,printer_id,filename,status) VALUES(791,791,'old.mp4','encoding')"))

@@ -178,21 +178,24 @@ def encode_timelapse(timelapse_id: int, *, printer_id=None, nonce=None, job_id=N
 def finalize_stale_timelapses():
     """Copy expected tickets, then end the reader before encode/reconciliation."""
     from modules.archives.timelapse_encode import TERMINAL_JOB_STATES
-    from modules.archives.timelapse_refusals import warn_refusal
+    from modules.archives.timelapse_refusals import NORMAL_REFUSAL_CUTOFF, warn_refusal
     try:
         with SessionLocal() as session:
             rows = session.execute(text(
-                "SELECT t.id,t.printer_id,t.print_job_id,t.ownership_operation_id,j.id,j.status,t.retirement_operation_id "
+                "SELECT t.id,t.printer_id,t.print_job_id,t.ownership_operation_id,j.id,j.status,t.retirement_operation_id, "
+                f"t.created_at < {sql.now_offset(NORMAL_REFUSAL_CUTOFF)} AS overdue "
                 "FROM timelapses t LEFT JOIN jobs j ON j.id=t.print_job_id "
                 "WHERE t.status IN ('capturing','encoding')"
             )).fetchall()
-        for tid, pid, jid, nonce, matched_job, status, retirement in rows:
+        for tid, pid, jid, nonce, matched_job, status, retirement, overdue in rows:
             if retirement is not None:
-                warn_refusal(tid, 'retirement_pending')
+                if overdue:
+                    warn_refusal(tid, 'retirement_pending')
             elif matched_job is None:
                 warn_refusal(tid, 'job_missing')
             elif status not in TERMINAL_JOB_STATES:
-                warn_refusal(tid, 'job_not_terminal')
+                if overdue:
+                    warn_refusal(tid, 'job_not_terminal')
             elif type(nonce) is not str:
                 warn_refusal(tid, 'owner_unresolved')
             else:
