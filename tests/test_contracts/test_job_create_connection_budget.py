@@ -24,8 +24,12 @@ app, tokens = _prepare_database(Path(tempfile.mkdtemp()) / "odin.db")
 opened = []
 @event.listens_for(Pool, "connect")
 def connect(*_):
-    opened.append(" <- ".join(f"{Path(f.filename).name}:{f.name}" for f in traceback.extract_stack()
-                              if "/backend/" in f.filename)[-200:])
+    stack = " <- ".join(f"{Path(f.filename).name}:{f.name}" for f in traceback.extract_stack()
+                        if "/backend/" in f.filename)[-200:]
+    # The idle WebSocket broadcaster re-reads its watermark on its own timer, in its own
+    # thread. It is not part of a request and landed inside the window on a loaded runner.
+    if stack != "ws_hub.py:current_event_id":
+        opened.append(stack)
 with TestClient(app) as client:
     headers = {"Authorization": "Bearer " + tokens["viewer"][0]}
     for index in range(3):  # warm the policy, quiet-hours, republish and VAPID caches
