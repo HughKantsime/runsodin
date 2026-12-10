@@ -559,10 +559,15 @@ def inspect_ams_sources(payload: bytes, plate_index: int = 0, *, single_source=F
                         # H2D uses T1001 in its start template, T65535 to pull
                         # filament back to AMS, and T65279 in its end template.
                         # These are non-source sentinels, never numbered trays.
-                        if not re.fullmatch(rf'T(?:{source_pattern}(?:\s+H-1)?|255|1000|1001|1100|65535|65279)', command):
+                        # Bambu Studio 2.09 system profiles add O0 to two of
+                        # them: H2D "Hotend Type Detection" writes T1001 O0,
+                        # H2S and A2L start templates write T1000 O0. Only
+                        # those two exact forms; any other O value or O on any
+                        # other T command stays refused.
+                        if not re.fullmatch(rf'T(?:{source_pattern}(?:\s+H-1)?|255|1000|1001|1100|65535|65279'
+                                            r'|100[01] +O0)', command):
                             if proof:
-                                reason = 'unsupported_T1001_O0' if command == 'T1001 O0' else 'unsupported_T_command'
-                                raise _SourceRefusal(f'{reason}, line {line_number}')
+                                raise _SourceRefusal(f'unsupported_T_command, line {line_number}')
                             raise ValueError(refusal)
                     if not re.match(r'^M62[01](?:\s|\.|$)', command):
                         continue

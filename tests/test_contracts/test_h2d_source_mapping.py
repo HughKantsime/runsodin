@@ -1,4 +1,5 @@
-"""Short synthetic Studio-shaped files; no copied profiles or machine templates."""
+"""Short synthetic Studio-shaped files; no copied profiles or machine templates beyond the
+few B112 lines quoted from Bambu Studio 2.09 below."""
 import io
 import json
 import zipfile
@@ -183,7 +184,7 @@ def test_duplicate_embedded_maps_refuse(tmp_path, key):
     ('T0 H0', 'dynamic_hotend_unsupported'),
     ('M620.6 I0 H0 W1', 'dynamic_hotend_unsupported'),
     ('M620.17 T1 S200 L0', 'gcode_M620.17_disagrees'),
-    ('T1001 O0', 'unsupported_T1001_O0'),
+    ('T1001 O1', 'unsupported_T_command'),
     ('M620.11 P0 I0 E0', 'an M620.11 tool change has no B'),
     ('M620.11 S1 I0 E0 F200', 'an M620.11 tool change has no B'),
 ])
@@ -370,3 +371,81 @@ def test_plate_json_cannot_remove_verified_nozzle_requirements(tmp_path, name):
 def test_gcode_filament_map_alone_is_an_independent_record(tmp_path):
     accepted(tmp_path, fixture(rows=False, tower=True,
         xml=lambda p: [f.attrib.pop('group_id') for f in p.findall('filament')]), {0: 0, 1: 1})
+
+
+# B112: lines copied verbatim from Bambu Studio 2.09 (02.09.01.70) system profiles, BBL/machine.
+# "Bambu Lab H2D 0.4 nozzle template machine_start_gcode.json", step "Hotend Type Detection".
+H2D_209_HOTEND_DETECTION = ('M1002 gcode_claim_action : 72 ; Hotend Type Detection\n'
+                            'T1001 O0\n'
+                            'M972 S14 P0 T5000 ; nozzle type detection\n')
+# "Bambu Lab H2S 0.4 nozzle template machine_start_gcode.json"; the bare T1000 comes later.
+H2S_209_LASER_GUARD = ('G150.3 F18000\n'
+                       'T1000 O0 ;Preventing 3D Print Misalignment After Laser Operations\n'
+                       '\n'
+                       'G150.1 F18000 ; wipe mouth to avoid filament stick to heatbed\n')
+STAYS_REFUSED = ('T1001 O1', 'T1000 O0 X', 'T3 O0', 'T65535 O0')
+
+
+def studio_209_h2d(line='T1001 O0'):
+    def start(code):
+        assert code.count('\nT1001\n') == 1
+        return code.replace('\nT1001\n', '\n' + H2D_209_HOTEND_DETECTION.replace('T1001 O0', line))
+    return fixture(code=start)
+
+
+def h2s_plate(guard=H2S_209_LASER_GUARD):
+    """A single-source H2S plate; project fields as the 2.09 H2S 0.4 machine profile has them."""
+    settings = {'printer_model': 'Bambu Lab H2S', 'filament_type': ['PLA'], 'nozzle_diameter': ['0.4'],
+                'physical_extruder_map': ['0'], 'extruder_max_nozzle_count': ['1']}
+    plate = ET.Element('plate')
+    ET.SubElement(plate, 'metadata', key='index', value='1')
+    ET.SubElement(plate, 'filament', id='1', type='PLA', used_g='1')
+    root = ET.Element('config'); root.append(plate)
+    gcode = ('; filament_type = PLA\n' + guard + 'M620 M\nM620 S0A\nT0\nM621 S0A\n'
+             'G1 X10 Y10 E1\nT1000\nM620 S255\nT255\nM621 S255\n')
+    result = io.BytesIO()
+    with zipfile.ZipFile(result, 'w') as package:
+        package.writestr('Metadata/project_settings.config', json.dumps(settings))
+        package.writestr('Metadata/slice_info.config', ET.tostring(root))
+        package.writestr('Metadata/plate_1.json', json.dumps({'filament_ids': [0]}))
+        package.writestr('Metadata/plate_1.gcode', gcode)
+    return result.getvalue()
+
+
+def test_b112_studio_209_h2d_hotend_detection_is_admitted(tmp_path):
+    payload, bare = studio_209_h2d('T1001 O0'), studio_209_h2d('T1001')
+    accepted(tmp_path, payload, {0: 0, 1: 1})
+    # Same sources and nozzle map as the same plate with the bare sentinel.
+    assert inspect_ams_sources(payload) == inspect_ams_sources(bare)
+    assert facts(tmp_path, payload) == facts(tmp_path, bare)
+
+
+@pytest.mark.parametrize('spaces', [' ', '   '])
+def test_b112_studio_209_h2d_admits_one_or_more_spaces(tmp_path, spaces):
+    accepted(tmp_path, studio_209_h2d(f'T1001{spaces}O0'), {0: 0, 1: 1})
+
+
+def test_b112_studio_209_h2s_laser_guard_is_admitted(tmp_path):
+    payload = h2s_plate()
+    result = inspect_single_source_ams(payload)
+    assert (result.source_index, result.material) == (0, 'PLA')
+    # Same plate, only the command differs: the bare sentinel the 2.09 template uses later.
+    bare = h2s_plate(H2S_209_LASER_GUARD.replace('T1000 O0 ', 'T1000 '))
+    assert bare != payload
+    assert inspect_ams_sources(payload) == inspect_ams_sources(bare)
+    path = tmp_path / 'h2s.3mf'; path.write_bytes(payload)
+    assert inspect_payload(path, 1, 'H2S')['mapping_refusal'] is None
+
+
+@pytest.mark.parametrize('command', STAYS_REFUSED)
+def test_b112_other_o_forms_stay_refused_on_h2d(tmp_path, command):
+    with pytest.raises(ValueError, match=r'^unsupported_T_command, line [0-9]+$'):
+        inspect_ams_sources(studio_209_h2d(command))
+
+
+@pytest.mark.parametrize('command', STAYS_REFUSED)
+def test_b112_other_o_forms_stay_refused_on_h2s(command):
+    guard = H2S_209_LASER_GUARD.replace('T1000 O0 ', command + ' ')
+    assert command in guard
+    with pytest.raises(ValueError, match='^Unverifiable source mapping$'):
+        inspect_ams_sources(h2s_plate(guard))
