@@ -307,6 +307,7 @@
  "invoice_magic_b64": "JVBERi0=",
  "list_after_schedule": [
   {
+   "created_at": "2026-10-01T12:00:00",
    "customer_name": "Wire Customer",
    "estimated_cogs": 17.0,
    "estimated_margin_percent": 66.7,
@@ -322,6 +323,7 @@
    "status": "fulfilled"
   },
   {
+   "created_at": "2026-10-01T12:00:00",
    "customer_name": "Second Buyer",
    "estimated_cogs": 8.5,
    "estimated_margin_percent": 78.8,
@@ -337,6 +339,7 @@
    "status": "in_progress"
   },
   {
+   "created_at": "2026-10-01T12:00:00",
    "customer_name": "Shop Partner",
    "estimated_cogs": 34.0,
    "estimated_margin_percent": 66.0,
@@ -354,6 +357,7 @@
  ],
  "list_after_ship": [
   {
+   "created_at": "2026-10-01T12:00:00",
    "customer_name": "Wire Customer",
    "estimated_cogs": 17.0,
    "estimated_margin_percent": 66.7,
@@ -369,6 +373,7 @@
    "status": "shipped"
   },
   {
+   "created_at": "2026-10-01T12:00:00",
    "customer_name": "Second Buyer",
    "estimated_cogs": 8.5,
    "estimated_margin_percent": 78.8,
@@ -384,6 +389,7 @@
    "status": "in_progress"
   },
   {
+   "created_at": "2026-10-01T12:00:00",
    "customer_name": "Shop Partner",
    "estimated_cogs": 34.0,
    "estimated_margin_percent": 66.0,
@@ -401,6 +407,7 @@
  ],
  "list_initial": [
   {
+   "created_at": "2026-10-01T12:00:00",
    "customer_name": "Wire Customer",
    "estimated_cogs": 17.0,
    "estimated_margin_percent": 66.7,
@@ -416,6 +423,7 @@
    "status": "fulfilled"
   },
   {
+   "created_at": "2026-10-01T12:00:00",
    "customer_name": "Second Buyer",
    "estimated_cogs": 8.5,
    "estimated_margin_percent": 78.8,
@@ -431,6 +439,7 @@
    "status": "pending"
   },
   {
+   "created_at": "2026-10-01T12:00:00",
    "customer_name": "Shop Partner",
    "estimated_cogs": 34.0,
    "estimated_margin_percent": 66.0,
