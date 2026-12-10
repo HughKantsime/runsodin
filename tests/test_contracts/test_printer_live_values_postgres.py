@@ -107,3 +107,25 @@ def test_event_is_committed_before_a_failed_snapshot_write(pg_engine, printer_id
     assert event["data"]["printer_id"] == printer_id and event["data"]["progress"] == 42
     with pg_engine.connect() as conn:
         assert stored_snapshot(conn, printer_id) is None
+
+
+def test_fleet_status_reads_the_native_monitor_snapshot(pg_engine, printer_id):
+    from datetime import datetime, timezone
+    from modules.printers.models import Printer
+    from modules.printers.routes_crud import get_all_printers_live_status_early
+
+    actor = {'id': 1, 'role': 'viewer', 'group_id': 1}
+    with Session(pg_engine) as db:
+        printer = db.get(Printer, printer_id)
+        printer.api_type, printer.api_host, printer.api_key = 'bambu', 'printer.invalid', 'fixture'
+        printer.org_id, printer.gcode_state = 1, 'RUNNING'
+        printer.last_seen = datetime.now(timezone.utc).replace(tzinfo=None)
+        db.flush()
+        save_snapshot(db.connection(), {'printer_id': printer_id, 'telemetry_at': LATEST, 'progress': 39})
+        row = next(r for r in get_all_printers_live_status_early(actor, db) if r['printer_id'] == printer_id)
+        assert row['progress'] == 39 and row['wifi_signal'] is None and row['last_seen'].endswith('Z')
+        printer.last_seen = None
+        db.flush()
+        row = next(r for r in get_all_printers_live_status_early(actor, db) if r['printer_id'] == printer_id)
+        assert row == {'printer_id': printer_id, 'printer_name': printer.name, 'last_seen': None,
+                       'error': 'This printer is not connected to ODIN.'}

@@ -16,6 +16,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- The all-printers live status in the API uses the latest readings from ODIN’s monitors. Polling the fleet no longer opens a connection to each printer or waits for printers to respond. Each entry includes the time ODIN last heard from that printer.
 - A printer added through the API with a differently capitalised type, such as “Moonraker”, is now monitored.
 - Plates sliced with Bambu Studio 2.09 for the H2D and H2S are no longer refused at upload.
 - Maintenance alerts are raised only when the licence includes Maintenance (Pro, Education and Enterprise). A Community install, or one whose licence has lapsed, no longer gets due-soon or overdue alerts for maintenance it cannot open; maintenance records and alerts already raised stay readable.

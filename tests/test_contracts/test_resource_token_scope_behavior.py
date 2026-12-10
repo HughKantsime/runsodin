@@ -225,20 +225,14 @@ def test_matching_scope_can_access_owned_auxiliary_resource(foreign_auxiliary,re
         elif operation=='variant_delete':assert db.execute(text('SELECT COUNT(*) FROM print_files WHERE id=71')).scalar_one()==0
 
 @pytest.mark.parametrize('operation',['live','reorder'])
-def test_printer_auxiliary_operations_respect_all_tenants(foreign_auxiliary,review_db,monkeypatch,operation):
-    from modules.printers import routes_status
+def test_printer_auxiliary_operations_respect_all_tenants(foreign_auxiliary,review_db,operation):
     client,issue,_=foreign_auxiliary
-    fetched=[]
-    def fetch(identifier,db):fetched.append(identifier);return {'id':identifier}
-    monkeypatch.setattr(routes_status,'_fetch_printer_live_status',fetch)
-    # Synthetic unusable transport values, never consumed because fetch is replaced.
     review_db.execute(text("UPDATE printers SET api_host='printer.example.test',api_key='synthetic-unusable' WHERE id IN (9,71)"))
     review_db.execute(text('UPDATE printers SET display_order=10 WHERE id IN (9,71)'));review_db.commit()
     if operation=='live':
         response=client.get('/printers/live-status',headers=issue(['read:printers']))
         assert response.status_code==200
-        assert fetched==[9]
-        assert response.json()==[{'id':9}]
+        assert [row['printer_id'] for row in response.json()]==[9]
     else:
         response=client.post('/printers/reorder',headers=issue(['write:printers']),json={'printer_ids':[9,71]})
         assert response.status_code==404
@@ -256,17 +250,14 @@ def test_owned_reorder_preflights_all_ids(crud_resource_client,review_db,ids,sta
         assert actual==([0,1] if ids==[9,10] else [10,10])
 
 @pytest.mark.parametrize('shared,superadmin',[(True,False),(False,True)])
-def test_live_status_retains_explicit_shared_and_superadmin_visibility(foreign_auxiliary,review_db,monkeypatch,shared,superadmin):
-    from modules.printers import routes_status
-    client,issue,_=foreign_auxiliary;fetched=[]
-    def fetch(identifier,db):fetched.append(identifier);return {'id':identifier}
-    monkeypatch.setattr(routes_status,'_fetch_printer_live_status',fetch)
+def test_live_status_retains_explicit_shared_and_superadmin_visibility(foreign_auxiliary,review_db,shared,superadmin):
+    client,issue,_=foreign_auxiliary
     review_db.execute(text("UPDATE printers SET api_host='printer.example.test',api_key='synthetic-unusable',shared=:shared WHERE id=71"),{'shared':int(shared)})
     if superadmin:review_db.execute(text('UPDATE users SET group_id=NULL WHERE id=3'))
     review_db.commit()
     response=client.get('/printers/live-status',headers=issue(['read:printers']))
     assert response.status_code==200
-    assert fetched==[71]
+    assert [row['printer_id'] for row in response.json()]==[71]
 
 
 def test_read_token_cannot_rediscover_camera(token_client):

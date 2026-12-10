@@ -90,6 +90,23 @@ def iso(value):
     return value.isoformat().replace("+00:00", "Z") if value else None
 
 
+def running_prints(db, printer_ids):
+    """Latest running monitor record per requested printer, shared by both fleet views."""
+    if not printer_ids:
+        return {}
+    rows = db.execute(
+        text("SELECT id, printer_id, economic_uid, COALESCE(job_name, filename) AS job_name, "
+             "progress_percent, current_layer, total_layers, remaining_minutes "
+             "FROM print_jobs WHERE status = 'running' AND printer_id IN :ids "
+             "ORDER BY started_at DESC, id DESC").bindparams(bindparam("ids", expanding=True)),
+        {"ids": printer_ids},
+    ).mappings()
+    running = {}
+    for row in rows:
+        running.setdefault(row["printer_id"], row)
+    return running
+
+
 def _json(value):
     if isinstance(value, (list, dict)):
         return value

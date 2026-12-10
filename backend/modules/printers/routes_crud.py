@@ -194,8 +194,8 @@ def get_all_printers_live_status_early(
     current_user: dict = Depends(require_role("viewer", scope="read:printers")),
     db: Session = Depends(get_db),
 ):
-    """Get real-time status from all Bambu printers."""
-    from modules.printers.routes_status import _fetch_printer_live_status
+    """Return the latest values ODIN's monitors hold for each printer."""
+    from modules.printers.fleet_status import stored_fleet_status
     query = db.query(Printer).filter(
         Printer.api_host.isnot(None),
         or_(Printer.api_key.isnot(None), Printer.api_type == "anycubic_lan"),
@@ -206,10 +206,7 @@ def get_all_printers_live_status_early(
     scope = get_org_scope(current_user)
     if should_filter_org(current_user, scope):
         query = query.filter(or_(Printer.org_id == scope, Printer.org_id.is_(None), Printer.shared.is_(True)))
-    printers = query.all()
-    from core.controlled_parts import allowed
-    from core.controlled_redaction import printer_status
-    return [printer_status(db, printer.id, current_user, _fetch_printer_live_status(printer.id, db)) for printer in printers]
+    return stored_fleet_status(db, query.all(), current_user)
 
 
 @router.get("/printers/{printer_id}", response_model=PrinterResponse, tags=["Printers"])
