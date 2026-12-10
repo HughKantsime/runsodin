@@ -18,8 +18,9 @@ migration = import_module("core.schema.migrations.088_printer_api_type_backfill"
 
 
 def test_frozen_types_match_write_path():
-    assert migration.KNOWN_TYPES == support_levels.SUPPORT_TABLE.keys()
-    for kind in support_levels.SUPPORT_TABLE:
+    # 088 is frozen: adapters added later are not in it, and it never names a type the app dropped.
+    assert migration.KNOWN_TYPES <= support_levels.SUPPORT_TABLE.keys()
+    for kind in migration.KNOWN_TYPES:
         for spelling in (kind, kind.title(), f"\t{kind.upper()}\u00a0"):
             assert migration._canonical_type(spelling) == support_levels.printer_type_for_write(spelling) == kind
     for blank in (None, "", " \t\u00a0"):
@@ -88,3 +89,15 @@ def test_published_fixture_upgrades_through_088(tmp_path):
         assert conn.scalar(text("SELECT 1 FROM odin_schema_migrations WHERE migration_id=:id"),
                            {"id": migration.MIGRATION_ID})
     engine.dispose()
+
+
+def test_a_column_that_forbids_null_is_refused_before_any_write():
+    from sqlalchemy import create_engine, text
+    from core.schema.migrator import MigrationError
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE printers (id INTEGER PRIMARY KEY, api_type VARCHAR(50) NOT NULL)"))
+        connection.execute(text("INSERT INTO printers (id, api_type) VALUES (1, ''), (2, 'Moonraker')"))
+        with pytest.raises(MigrationError):
+            migration.apply(connection)
+        assert connection.execute(text("SELECT api_type FROM printers ORDER BY id")).scalars().all() == ["", "Moonraker"]
