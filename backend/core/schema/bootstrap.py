@@ -418,6 +418,7 @@ POST027_MIGRATIONS = (
     ("python:085-printer-reservations", "core.schema.migrations.085_printer_reservations"),
     ("python:086-plate-clear-gate", "core.schema.migrations.086_plate_clear_gate"),
     ("python:087-alert-external-handoffs", "core.schema.migrations.087_alert_external_handoffs"),
+    ("python:088-printer-api-type-backfill", "core.schema.migrations.088_printer_api_type_backfill"),
 )
 
 
@@ -684,7 +685,7 @@ def _bootstrap_database_contract(
             applied.append("python:027-power-target-operations")
         if contract is None:
             for migration_id, module_name in POST027_MIGRATIONS:
-                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert", "python:068-maintenance-intervals", "python:069-alert-send-claims", "python:070-printer-delete-history", "python:071-spool-weight-readings", "python:072-filament-record", "python:073-spoolman-filament-id", "python:074-open-catalogue", "python:075-custom-fields", "python:076-spool-tags", "python:077-label-designs", "python:078-job-not-before-printer-bed-clear", "python:079-slicer-arrival", "python:080-first-layer-done-alert", "python:081-serial-sequences", "python:082-automation-hooks", "python:083-label-subject", "python:084-serial-packing", "python:085-printer-reservations", "python:086-plate-clear-gate", "python:087-alert-external-handoffs"}:
+                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert", "python:068-maintenance-intervals", "python:069-alert-send-claims", "python:070-printer-delete-history", "python:071-spool-weight-readings", "python:072-filament-record", "python:073-spoolman-filament-id", "python:074-open-catalogue", "python:075-custom-fields", "python:076-spool-tags", "python:077-label-designs", "python:078-job-not-before-printer-bed-clear", "python:079-slicer-arrival", "python:080-first-layer-done-alert", "python:081-serial-sequences", "python:082-automation-hooks", "python:083-label-subject", "python:084-serial-packing", "python:085-printer-reservations", "python:086-plate-clear-gate", "python:087-alert-external-handoffs", "python:088-printer-api-type-backfill"}:
                     continue
                 if apply_python_migration(connection, module_name):
                     applied.append(migration_id)
@@ -767,6 +768,8 @@ def _bootstrap_database_contract(
             applied.append("python:086-plate-clear-gate")
         if contract is None and apply_python_migration(connection, "core.schema.migrations.087_alert_external_handoffs"):
             applied.append("python:087-alert-external-handoffs")
+        if contract is None and apply_python_migration(connection, "core.schema.migrations.088_printer_api_type_backfill"):
+            applied.append("python:088-printer-api-type-backfill")
         if _record_orm_baseline(connection):
             applied.append("orm-baseline:1")
         if contract is None:

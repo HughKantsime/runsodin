@@ -143,6 +143,7 @@ POST027_RAW_TABLES = {
     "python:085-printer-reservations": {},  # ORM-managed table.
     "python:086-plate-clear-gate": {},  # ORM-managed printer column.
     "python:087-alert-external-handoffs": {},  # ORM-managed table.
+    "python:088-printer-api-type-backfill": {},  # Data-only printer type backfill.
     "python:084-serial-packing": {},  # Columns on an ORM-managed table.
     "python:080-first-layer-done-alert": {},  # Enum label only.
     "python:070-printer-delete-history": {},  # Columns on existing raw tables.
