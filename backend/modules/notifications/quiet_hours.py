@@ -34,6 +34,21 @@ CONFIG_TTL = 30  # seconds
 from core.system_config_values import config_bool, config_text  # noqa: E402 -- re-exported for callers
 
 
+def _load_config(conn):
+    result = conn.execute(text("SELECT key, value FROM system_config WHERE key LIKE 'quiet_hours_%'"))
+    rows = {r._mapping["key"]: config_text(r._mapping["value"]) for r in result.fetchall()}
+
+    zone = alert_local_timezone(conn) if config_bool(rows.get("quiet_hours_timezone_confirmed")) else "UTC"
+    return {
+        "timezone": zone,
+        "enabled": rows.get("quiet_hours_enabled", "false").lower() in ("true", "1"),
+        "start": rows.get("quiet_hours_start", "22:00"),  # 24h format HH:MM
+        "end": rows.get("quiet_hours_end", "07:00"),
+        "critical_override": config_bool(rows.get("quiet_hours_critical_override")),
+        "digest_enabled": rows.get("quiet_hours_digest", "true").lower() in ("true", "1"),
+    }
+
+
 def _get_config() -> Dict[str, Any]:
     """Load quiet hours config from DB, cached."""
     global _config_cache, _config_ts
@@ -44,18 +59,7 @@ def _get_config() -> Dict[str, Any]:
 
     try:
         with engine.connect() as conn:
-            result = conn.execute(text("SELECT key, value FROM system_config WHERE key LIKE 'quiet_hours_%'"))
-            rows = {r._mapping["key"]: config_text(r._mapping["value"]) for r in result.fetchall()}
-
-            zone = alert_local_timezone(conn) if config_bool(rows.get("quiet_hours_timezone_confirmed")) else "UTC"
-        _config_cache = {
-            "timezone": zone,
-            "enabled": rows.get("quiet_hours_enabled", "false").lower() in ("true", "1"),
-            "start": rows.get("quiet_hours_start", "22:00"),  # 24h format HH:MM
-            "end": rows.get("quiet_hours_end", "07:00"),
-            "critical_override": config_bool(rows.get("quiet_hours_critical_override")),
-            "digest_enabled": rows.get("quiet_hours_digest", "true").lower() in ("true", "1"),
-        }
+            _config_cache = _load_config(conn)
         _config_ts = now
         return _config_cache
 
@@ -195,10 +199,11 @@ def _digest_rows(conn, fields, start, end, *, for_delivery=False):
                 metadata = None
         if isinstance(metadata, dict) and metadata.get("quiet_hours_bypassed") is True:
             continue
-        # Demand warnings have no spool or job to establish the owner. Their
-        # external channels are recorded with that owner in the deferred table.
-        if for_delivery and isinstance(metadata, dict) and metadata.get("kind") == "demand_short":
-            continue
+        if for_delivery and isinstance(metadata, dict):
+            from modules.system.services import is_admin_database_alert
+            # Demand warnings already had deferred rows. Database health alerts always went live.
+            if metadata.get("kind") == "demand_short" or is_admin_database_alert(metadata):
+                continue
         yield row
 
 

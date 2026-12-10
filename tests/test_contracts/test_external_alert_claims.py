@@ -195,6 +195,9 @@ def test_first_send_after_quiet_hours(review_db, deliveries, monkeypatch, path, 
     prefs(review_db, 1, 'bed_cooled', in_app=False, email=True, push=True)
     monkeypatch.setattr(quiet_hours, '_get_config', lambda: dict(
         enabled=True, start='22:00', end='07:00', timezone='UTC', digest_enabled=digest))
+    review_db.execute(text("INSERT INTO system_config(key,value) VALUES('quiet_hours_digest',:digest)"),
+                      {"digest": str(digest).lower()})
+    review_db.commit()
     before = datetime.now(timezone.utc).replace(hour=6, minute=59, second=0, microsecond=0)
     move_quiet_clock(monkeypatch, before)
     send(path, review_db)

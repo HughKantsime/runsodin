@@ -1,9 +1,7 @@
 """Quiet-hours deferred external deliveries (table from migration 032).
 
-When quiet hours suppress an alert's email/push delivery for a recipient who has
-no in-app alert row, the delivery is recorded here instead of being lost; the
-quiet-hours digest delivers it after the window and marks it sent (or failed).
-Recipients with an in-app row are already covered by the alerts table.
+The dispatcher records each suppressed email, push and webhook in the alert's
+transaction, including external channels for recipients with an in-app alert.
 
 Every function accepts a SQLAlchemy Connection or Session and runs inside the
 caller's transaction. When the table is absent (a database not yet upgraded by
@@ -76,13 +74,13 @@ def webhook_destination_exists(executor, org_id, alert_type) -> bool:
 
 
 def digest_recipients(in_app_users, email_users, push_users, claims):
-    """Group daily claim winners, or all external-only channels for other alert types."""
-    channels = claims if claims is not None else (
-        (uid, channel) for channel, users in (('email', email_users), ('push', push_users))
-        for uid in users if uid not in in_app_users)
+    """Inbox recipients passed inbox deduplication; external-only daily alerts must win their claim."""
+    inbox = set(in_app_users)
     recipients = {}
-    for uid, channel in channels:
-        recipients.setdefault(uid, set()).add(channel)
+    for channel, users in (("email", email_users), ("push", push_users)):
+        for uid in users:
+            if claims is None or uid in inbox or (uid, channel) in claims:
+                recipients.setdefault(uid, set()).add(channel)
     return recipients
 
 
@@ -92,8 +90,7 @@ def record_suppressed(executor, *, org_id, scope, recipients, alert_type, severi
 
     ``scope`` is the quiet-hours scope that caused the suppression ('system' or
     'org:<id>', see quiet_hours.governing_scope); the matching digest delivers the
-    rows. ``recipients`` maps user_id -> {'email','push'} for recipients without an
-    in-app row; ``webhook`` adds the one per-alert webhook row.
+    rows. ``recipients`` maps user_id -> {'email','push'} for suppressed recipients; ``webhook`` adds the one per-alert webhook row.
     """
     if not available(executor):
         return 0

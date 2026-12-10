@@ -152,7 +152,7 @@ def test_unconfirmed_window_in_app_alert_reaches_digest_email(org_api, notif_env
     send.assert_called_once()
     _, recipient, subject, body = send.call_args.args
     assert recipient == 'student@example.test'
-    assert f'window ended {(base + timedelta(minutes=30)):%Y-%m-%d %H:%M UTC}' in subject
+    assert f'sent {(base + timedelta(minutes=35)):%Y-%m-%d %H:%M UTC}' in subject
     assert body.count('P1S-09: print failed') == 1
 
 
@@ -185,7 +185,7 @@ def test_window_end_digest_per_user_email_and_push_respect_preferences(
     run_digest(notif_env)
     message, = smtp_peer.wait(1)
     assert message['To'] == 'student@example.test'
-    assert str(message['Subject']).startswith('O.D.I.N. Quiet Hours Digest — 2 alerts (window ended ')
+    assert str(message['Subject']).startswith('O.D.I.N. Quiet Hours Digest — 2 alerts (sent ')
     html = message.get_body(preferencelist=('html',)).get_content()
     assert html.count('P1S-09: print failed') == 1
     assert html.count('P1S-09: print finished') == 1
@@ -196,7 +196,7 @@ def test_window_end_digest_per_user_email_and_push_respect_preferences(
     assert payload['title'] == '1 alert during quiet hours' and payload['alert_type'] == 'quiet_hours_digest'
     with notif_env.get_bind().connect() as conn:
         claims = dict(conn.execute(text('SELECT user_id,delivery_status FROM quiet_hours_digest_sends')).all())
-    assert claims == {1: 'sent', 3: 'failed:no_enabled_channel'}
+    assert claims == {1: 'sent'}
     # Next poll within the same ended window: no duplicate sends.
     run_digest(notif_env)
     assert len(smtp_peer.messages) == 1 and len(receiver.requests) == 1

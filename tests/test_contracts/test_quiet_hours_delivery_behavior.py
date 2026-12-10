@@ -13,15 +13,17 @@ END=datetime(2026,10,10,7,tzinfo=timezone.utc)
 
 @pytest.fixture
 def digest_setup(review_db,monkeypatch):
-    from modules.notifications import quiet_hours
     from modules.reporting import report_runner
-    target={'id':1,'name':'Synthetic school','config':{'enabled':True,'start':'22:00','end':'07:00'}}
-    alerts=[{'user_id':3,'printer_id':9,'alert_type':'print_complete','severity':'info','title':'Synthetic finished','created_at':END.isoformat()}]
-    monkeypatch.setattr(quiet_hours,'iter_orgs_with_digest_enabled',lambda:[target])
-    monkeypatch.setattr(quiet_hours,'compute_last_window_end',lambda config:END)
-    monkeypatch.setattr(quiet_hours,'get_suppressed_alerts_for_window',lambda *a,**k:alerts)
     monkeypatch.setattr(report_runner,'get_smtp_config',lambda session:{'server':'synthetic.invalid'})
     return report_runner
+
+
+def seed_delivery(db, channel="email", kind="print_complete", title="Synthetic finished", uid=3, printer=9, owner=1):
+    from modules.notifications.deferred_deliveries import record_suppressed
+    record_suppressed(db, scope="system" if owner is None else f"org:{owner}", org_id=owner,
+                      alert_type=kind, severity="info", title=title, printer_id=printer,
+                      recipients={uid: {channel}}, webhook=False)
+    db.commit()
 
 
 @pytest.mark.parametrize('channel',['email','push'])
@@ -29,6 +31,7 @@ def test_failed_delivery_retains_failed_claim_and_does_not_repeat(channel,digest
     runner=digest_setup
     review_db.execute(text('INSERT INTO alert_preferences(user_id,alert_type,email,browser_push) VALUES(3,\'print_complete\',:email,:push)'),
         {'email':int(channel=='email'),'push':int(channel=='push')});review_db.commit()
+    seed_delivery(review_db, channel)
     calls=[]
     monkeypatch.setattr(runner,'_deliver_digest_'+channel,lambda *a,**k:calls.append(channel) or False)
     runner.process_quiet_hours_digest(review_db)
@@ -57,22 +60,6 @@ def test_digest_window_uses_explicit_clock(hour,minute,expected,monkeypatch):
     now=datetime(2026,10,10,hour,minute,tzinfo=timezone.utc)
     result=quiet_hours.compute_last_window_end({'enabled':True,'start':'22:00','end':'07:00'},now=now)
     assert result==(None if expected is None else now.replace(hour=expected,minute=0))
-
-
-def test_digest_claims_distinguish_scopes_and_global_repeat(review_db):
-    from modules.reporting.report_runner import _claim_digest_send,_claim_org_webhook_send
-    assert _claim_digest_send(review_db,3,1,END) is True
-    assert _claim_digest_send(review_db,3,1,END) is False
-    assert _claim_digest_send(review_db,3,2,END) is True
-    assert _claim_digest_send(review_db,3,None,END) is True
-    assert _claim_org_webhook_send(review_db,None,END) is True
-    assert _claim_org_webhook_send(review_db,None,END) is False
-
-
-def test_global_webhook_claim_is_unique_even_without_org(review_db):
-    from modules.reporting.report_runner import _claim_org_webhook_send
-    assert _claim_org_webhook_send(review_db,None,END) is True
-    assert _claim_org_webhook_send(review_db,None,END) is False
 
 
 def test_digest_resource_scope_and_half_open_boundaries(review_db,monkeypatch):
@@ -115,30 +102,45 @@ def test_competing_workers_claim_once_and_restart_retains_claim(review_db,digest
     import threading
     from concurrent.futures import ThreadPoolExecutor
     runner=digest_setup
+    from modules.notifications import digest_queue
     barrier=threading.Barrier(4)
+    original_claim = digest_queue.claim
+    def compete(db, rows):
+        barrier.wait(timeout=10)
+        return original_claim(db, rows)
+    monkeypatch.setattr(digest_queue, "claim", compete)
+    seed_delivery(review_db)
+    seed_delivery(review_db, title="Second copy")
+    calls = []
+    def deliver(session, smtp, user_id, rows, sent_at):
+        with Session(review_db.get_bind()) as observer:
+            assert observer.scalars(text("SELECT DISTINCT state FROM quiet_hours_deferred_deliveries")).all() == ["sent"]
+        calls.append(sorted(row["title"] for row in rows))
+        return True
+    monkeypatch.setattr(runner, "_deliver_digest_email", deliver)
     def worker(_):
         with Session(review_db.get_bind()) as session:
-            barrier.wait(timeout=3)
-            return runner._claim_digest_send(session,3,1,END)
-    with ThreadPoolExecutor(max_workers=4) as pool:outcomes=list(pool.map(worker,range(4)))
-    assert outcomes.count(True)==1 and outcomes.count(False)==3
-    calls=[]
-    monkeypatch.setattr(runner,'_deliver_digest_email',lambda *a,**k:calls.append('email') or True)
-    monkeypatch.setattr(runner,'_deliver_digest_push',lambda *a,**k:calls.append('push') or True)
+            runner.process_quiet_hours_digest(session)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(worker, range(4)))
     with Session(review_db.get_bind()) as restarted:
         runner.process_quiet_hours_digest(restarted)
-        assert restarted.execute(text('SELECT delivery_status FROM quiet_hours_digest_sends')).scalar_one()=='pending'
-    assert calls==[]
+    assert calls == [["Second copy", "Synthetic finished"]]
 
 
-@pytest.mark.parametrize('status',['sent','pending','failed:email'])
-def test_legacy_claim_prevents_all_scopes_after_upgrade(status,review_db):
-    from modules.reporting import report_runner as runner
-    review_db.execute(text("INSERT INTO quiet_hours_digest_sends(user_id,org_id,scope_key,window_ended_at,delivery_status) VALUES(3,1,'legacy',:end,:status)"),{'end':END.isoformat(),'status':status})
-    review_db.execute(text("INSERT INTO quiet_hours_org_digest_sends(org_id,scope_key,window_ended_at,delivery_status) VALUES(NULL,'legacy:1',:end,:status)"),{'end':END.isoformat(),'status':status});review_db.commit()
-    for scope in [1,2,None]:assert runner._claim_digest_send(review_db,3,scope,END) is False
-    assert runner._claim_org_webhook_send(review_db,None,END) is False
-    assert review_db.execute(text('SELECT count(*) FROM quiet_hours_digest_sends')).scalar_one()==1
+@pytest.mark.parametrize("status", ["sent", "pending", "failed:email"])
+def test_previous_status_never_gates_a_new_row(status, review_db, digest_setup, monkeypatch):
+    from unittest.mock import Mock
+    from tests.test_contracts.test_cert_E_notif_quiet import move_quiet_clock
+    move_quiet_clock(monkeypatch, END)
+    review_db.execute(text("INSERT INTO quiet_hours_digest_sends(user_id,org_id,scope_key,window_ended_at,delivery_status) "
+                           "VALUES(3,1,'org:1',:stamp,:status)"), {"stamp": END.isoformat(), "status": status})
+    seed_delivery(review_db)
+    send = Mock(return_value=True)
+    monkeypatch.setattr(digest_setup, "_deliver_digest_email", send)
+    digest_setup.process_quiet_hours_digest(review_db)
+    send.assert_called_once()
+    assert review_db.scalar(text("SELECT delivery_status FROM quiet_hours_digest_sends")) == "sent"
 
 
 @pytest.mark.parametrize('outcome',[None,False,'exception'])
@@ -146,6 +148,7 @@ def test_digest_non_success_outcomes_are_failed(outcome,digest_setup,review_db,m
     runner=digest_setup
     review_db.execute(text("INSERT INTO alert_preferences(user_id,alert_type,email) VALUES(3,'print_complete',1)"));review_db.commit()
     calls=[]
+    seed_delivery(review_db)
     def deliver(*args):
         calls.append(1)
         if outcome=='exception':raise RuntimeError('Synthetic rejection')
@@ -164,11 +167,17 @@ def test_digest_unavailable_or_unauthorized_never_calls_channel(problem,digest_s
     elif problem=='inactive':review_db.execute(text('UPDATE users SET is_active=0 WHERE id=3'))
     elif problem=='revoked':review_db.execute(text('UPDATE users SET group_id=2 WHERE id=3'))
     review_db.commit();calls=[]
+    if problem != "no_preferences":
+        seed_delivery(review_db)
     monkeypatch.setattr(runner,'_deliver_digest_email',lambda *a,**k:calls.append('forbidden') or True)
     monkeypatch.setattr(runner,'_deliver_digest_push',lambda *a,**k:calls.append('forbidden') or True)
     runner.process_quiet_hours_digest(review_db)
     assert calls==[]
-    assert review_db.execute(text('SELECT delivery_status FROM quiet_hours_digest_sends')).scalar_one().startswith('failed:')
+    status = review_db.scalar(text('SELECT delivery_status FROM quiet_hours_digest_sends'))
+    if problem == "no_preferences":
+        assert status is None
+    else:
+        assert status.startswith("failed:")
 
 
 from tests.test_contracts.test_notification_channel_behavior import smtp_peer,channels_db
@@ -177,12 +186,9 @@ from tests.test_contracts.test_notification_channel_behavior import smtp_peer,ch
 def test_digest_driver_actual_smtp_escapes_and_records_success(digest_setup,review_db,monkeypatch,smtp_peer):
     from email import policy
     from email.parser import BytesParser
-    from modules.notifications import quiet_hours
     port,received=smtp_peer;runner=digest_setup
     monkeypatch.setattr(runner,'get_smtp_config',lambda _: {'host':'127.0.0.1','port':port,'use_tls':False,'from_address':'odin@example.test'})
-    monkeypatch.setattr(quiet_hours,'get_suppressed_alerts_for_window',lambda *a,**k:[{
-        'user_id':3,'printer_id':9,'alert_type':'print_complete','severity':'info',
-        'title':'<script>synthetic</script>','created_at':END.isoformat()}])
+    seed_delivery(review_db, title="<script>synthetic</script>")
     review_db.execute(text("INSERT INTO alert_preferences(user_id,alert_type,email) VALUES(3,'print_complete',1)"));review_db.commit()
     runner.process_quiet_hours_digest(review_db)
     assert len(received)==1
@@ -215,6 +221,7 @@ def test_digest_driver_actual_smtp_rejection_preserves_failure(digest_setup,revi
     worker=threading.Thread(target=server.serve_forever,daemon=True);worker.start()
     monkeypatch.setattr(runner,'get_smtp_config',lambda _: {'host':'127.0.0.1','port':server.server_address[1],'use_tls':False})
     review_db.execute(text("INSERT INTO alert_preferences(user_id,alert_type,email) VALUES(3,'print_complete',1)"));review_db.commit()
+    seed_delivery(review_db)
     try:
         runner.process_quiet_hours_digest(review_db)
         runner.process_quiet_hours_digest(review_db)
@@ -262,12 +269,10 @@ def test_digest_query_accepts_actual_orm_and_legacy_time_formats(storage,review_
     assert len(rows)==1 and rows[0]['user_id']==3
 
 
-def test_digest_preferences_filter_each_channel_by_alert_type(digest_setup,review_db,monkeypatch):
-    from modules.notifications import quiet_hours
+def test_digest_uses_the_recorded_channel_for_each_alert_type(digest_setup,review_db,monkeypatch):
     runner=digest_setup
-    alerts=[{'user_id':3,'printer_id':9,'alert_type':kind,'title':kind} for kind in ('print_complete','print_failed','low_stock')]
-    monkeypatch.setattr(quiet_hours,'get_suppressed_alerts_for_window',lambda *a,**k:alerts)
-    review_db.execute(text("INSERT INTO alert_preferences(user_id,alert_type,email,browser_push) VALUES(3,'print_complete',1,0),(3,'print_failed',0,1),(3,'low_stock',0,0)"));review_db.commit()
+    seed_delivery(review_db, "email", "print_complete")
+    seed_delivery(review_db, "push", "print_failed")
     delivered={}
     def email(session,config,user,rows,end):delivered['email']=[r['alert_type'] for r in rows];return True
     def push(session,user,rows,end):delivered['push']=[r['alert_type'] for r in rows];return True
@@ -279,9 +284,7 @@ def test_digest_preferences_filter_each_channel_by_alert_type(digest_setup,revie
 
 @pytest.mark.parametrize('deferral_table',['absent','registered'])
 def test_global_and_tenant_webhooks_do_not_mix_content(deferral_table,review_db,monkeypatch):
-    """absent: a database not yet upgraded by 032 (webhook digests come from deduplicated in-app
-    rows). registered: 032's per-alert webhook rows are authoritative for webhook digests."""
-    from modules.notifications import quiet_hours
+    """Only recorded webhook rows may leave the installation, scoped to their owner."""
     from modules.notifications import deferred_deliveries
     from modules.reporting import report_runner as runner
     from datetime import timedelta
@@ -310,55 +313,41 @@ def test_global_and_tenant_webhooks_do_not_mix_content(deferral_table,review_db,
     if deferral_table=='registered':
         review_db.execute(text("UPDATE quiet_hours_deferred_deliveries SET created_at=:stamp"),{'stamp':(start+timedelta(hours=1)).replace(tzinfo=None).isoformat(sep=' ')})
     review_db.commit()
-    monkeypatch.setattr(quiet_hours,'engine',review_db.get_bind())
-    config={'enabled':True,'start':'22:00','end':'07:00','webhook_url':'https://synthetic.example.test/digest'}
-    monkeypatch.setattr(quiet_hours,'iter_orgs_with_digest_enabled',lambda:[{'id':1,'name':'Tenant','config':config},{'id':None,'name':'Global','config':config}])
-    monkeypatch.setattr(quiet_hours,'compute_last_window_end',lambda _:END)
-    monkeypatch.setattr(runner,'get_smtp_config',lambda _:None)
+    from tests.test_contracts.test_cert_E_notif_quiet import move_quiet_clock
+    move_quiet_clock(monkeypatch, END)
+    review_db.execute(text("UPDATE groups SET settings_json=:settings WHERE id=1"),
+                      {"settings": '{"webhook_url":"https://tenant.example.test/digest"}'})
+    review_db.execute(text("INSERT INTO webhooks(name,url,webhook_type,is_enabled) VALUES('Global','https://global.example.test/digest','generic',TRUE)"))
+    review_db.commit()
     deliveries=[]
-    def capture(url,kind,alerts,name,end):deliveries.append((name,[a['title'] for a in alerts]));return True
+    def capture(url,kind,alerts,name,end,**kwargs):
+        deliveries.append((url,[a["title"] for a in alerts]))
+        return True
     monkeypatch.setattr(runner,'_deliver_digest_webhook',capture)
-    # Retention runs against the wall clock; anchor it to this fixed window so the
-    # rows do not age out (they did once 30 days passed after END).
-    from modules.notifications import channels
-    real_purge=deferred_deliveries.purge
-    monkeypatch.setattr(channels,'purge_deferred',lambda executor,now=None:real_purge(executor,now=now or END))
     runner.process_quiet_hours_digest(review_db);runner.process_quiet_hours_digest(review_db)
-    for owner in (None, 1):
-        rows = quiet_hours.get_suppressed_alerts_for_window(start, END, org_id=owner)
-        assert any(row["alert_type"] == "audit_integrity" and row["user_id"] == 6 for row in rows)
     if deferral_table == 'registered':
         assert review_db.execute(text("SELECT DISTINCT state FROM quiet_hours_deferred_deliveries WHERE alert_type='audit_integrity'")).scalars().all() == ['failed']
-    assert deliveries==[('Tenant',['Tenant secret']),('Global',['Global state'])]
-    assert {r[0] for r in review_db.execute(text('SELECT scope_key FROM quiet_hours_digest_sends'))}=={'org:1','system'}
+        assert deliveries == [('https://tenant.example.test/digest',['Tenant secret']),
+                              ('https://global.example.test/digest',['Global state'])]
+    else:
+        assert deliveries == []
 
 
 @pytest.mark.parametrize("org_hours", [True, False])
 def test_org_digest_opt_out_applies_to_recipients_of_farm_digest(review_db, monkeypatch, org_hours):
     import json
-    from modules.notifications import deferred_deliveries, channels
+    from modules.notifications import deferred_deliveries
     from unittest.mock import Mock
-    from modules.notifications import quiet_hours
     from modules.reporting import report_runner
     review_db.execute(text("UPDATE groups SET settings_json=:settings WHERE id=1"),
                       {"settings": json.dumps({"quiet_hours_enabled": org_hours, "quiet_hours_digest_enabled": False})})
     assert deferred_deliveries.record_suppressed(review_db, scope="system", org_id=None, recipients={3: {"push"}},
         alert_type="print_complete", severity="info", title="Deferred print", webhook=False) == 1
-    review_db.execute(text("UPDATE quiet_hours_deferred_deliveries SET created_at=:ts"), {"ts": END.replace(hour=5)})
-    monkeypatch.setattr(channels, "purge_deferred", lambda db: deferred_deliveries.purge(db, now=END))
-    for uid in (3, 5):
-        review_db.execute(text("INSERT INTO alert_preferences(user_id,alert_type,browser_push) VALUES(:uid,'bed_cooled',TRUE)"), {"uid": uid})
-        review_db.execute(text("INSERT INTO alerts(user_id,alert_type,severity,title,created_at) "
-                               "VALUES(:uid,'bed_cooled','info','Cooled',:ts)"), {"uid": uid, "ts": END.replace(hour=5)})
-    review_db.commit()
-    monkeypatch.setattr(quiet_hours, 'engine', review_db.get_bind())
-    monkeypatch.setattr(quiet_hours, '_get_config', lambda: dict(enabled=True, digest_enabled=True, start='22:00', end='07:00'))
-    monkeypatch.setattr(quiet_hours, 'compute_last_window_end', lambda config: END)
-    monkeypatch.setattr(report_runner, 'get_smtp_config', lambda _: None)
+    seed_delivery(review_db, "push", "bed_cooled", uid=5, printer=None, owner=None)
     push = Mock(return_value=True)
     monkeypatch.setattr(report_runner, '_deliver_digest_push', push)
     report_runner.process_quiet_hours_digest(review_db)
     report_runner.process_quiet_hours_digest(review_db)
     assert sorted(call.args[1] for call in push.call_args_list) == ([5] if org_hours else [3, 5])
-    assert review_db.execute(text("SELECT state FROM quiet_hours_deferred_deliveries")).scalar_one() == (
-        "pending" if org_hours else "sent")
+    assert review_db.execute(text("SELECT state FROM quiet_hours_deferred_deliveries WHERE user_id=3")).scalar_one() == (
+        "failed" if org_hours else "sent")

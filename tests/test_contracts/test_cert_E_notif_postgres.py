@@ -86,8 +86,13 @@ def test_postgres_digest_claim_uniques_match_scoped_contract(pg_engine):
 
 @pytest.mark.parametrize('claim', ['user', 'org'])
 def test_postgres_racing_claims_admit_exactly_one_sender(pg_engine, claim):
-    from modules.reporting import report_runner
-    window = datetime(2026, 10, 11, 7, tzinfo=timezone.utc) if claim == 'user' else datetime(2026, 10, 12, 7, tzinfo=timezone.utc)
+    from modules.notifications import deferred_deliveries, digest_queue
+    with pg_engine.begin() as conn:
+        deferred_deliveries.record_suppressed(conn, org_id=1, scope="org:1",
+            recipients={1: {"email"}} if claim == "user" else {}, webhook=claim == "org",
+            alert_type="print_failed", severity="info", title=claim)
+        row = conn.execute(text("SELECT id FROM quiet_hours_deferred_deliveries WHERE title=:title"),
+                           {"title": claim}).mappings().one()
     workers = 8
     barrier = threading.Barrier(workers)
     outcomes, errors = [], []
@@ -96,9 +101,7 @@ def test_postgres_racing_claims_admit_exactly_one_sender(pg_engine, claim):
         try:
             with Session(pg_engine) as session:
                 barrier.wait(timeout=10)
-                won = (report_runner._claim_digest_send(session, 1, 1, window) if claim == 'user'
-                       else report_runner._claim_org_webhook_send(session, 1, window))
-                outcomes.append(won)
+                outcomes.append(bool(digest_queue.claim(session, [row])))
         except Exception as exc:  # pragma: no cover - recorded
             errors.append(repr(exc))
     threads = [threading.Thread(target=worker) for _ in range(workers)]
@@ -108,8 +111,7 @@ def test_postgres_racing_claims_admit_exactly_one_sender(pg_engine, claim):
     # Restart: a fresh engine sees the durable claim and declines.
     fresh = create_engine(pg_engine.url)
     with Session(fresh) as session:
-        again = (report_runner._claim_digest_send(session, 1, 1, window) if claim == 'user'
-                 else report_runner._claim_org_webhook_send(session, 1, window))
+        again = bool(digest_queue.claim(session, [row]))
     fresh.dispose()
     assert again is False
 

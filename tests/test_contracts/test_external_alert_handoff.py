@@ -1264,3 +1264,31 @@ def test_accepted_push_keeps_claim_when_cleanup_connection_fails(restart_db, mon
     assert db.scalars(text("SELECT channel FROM alert_send_claims WHERE user_id=1")).all() == ["push"]
     alert_dispatch.dispatch_alert(*args, printer_id=9, dispatch_engine=engine)
     assert send.call_count == 2
+
+
+@both_databases
+def test_replay_defers_in_app_recipient_and_digest_sends_each_channel_once(restart_db, monkeypatch):
+    from modules.reporting import report_runner
+    db = restart_db
+    engine = db.get_bind()
+    prefs(db, 1, "bed_cooled", in_app=True, email=True, push=True)
+    monkeypatch.setattr(quiet_hours, "should_suppress_notification", lambda **_: False)
+    with stopped_after_commit(engine, monkeypatch):
+        alert_dispatch.dispatch_alert("bed_cooled", "info", "Cool bed", printer_id=9, dispatch_engine=engine)
+    assert db.scalar(text("SELECT count(*) FROM alerts WHERE user_id=1")) == 1
+    age_copies(db)
+    monkeypatch.setattr(quiet_hours, "should_suppress_notification", lambda **_: True)
+    alert_outbox.sweep(engine)
+    assert db.execute(text("SELECT channel,state FROM quiet_hours_deferred_deliveries ORDER BY channel")).all() == [
+        ("email", "pending"), ("push", "pending")]
+    email, push = Mock(return_value=True), Mock(return_value=True)
+    monkeypatch.setattr(report_runner, "_deliver_digest_email", email)
+    monkeypatch.setattr(report_runner, "_deliver_digest_push", push)
+    monkeypatch.setattr(report_runner, "email_is_licensed", lambda: True)
+    monkeypatch.setattr(report_runner, "get_smtp_config", lambda _: {"enabled": True})
+    report_runner.process_quiet_hours_digest(db)
+    report_runner.process_quiet_hours_digest(db)
+    email.assert_called_once()
+    push.assert_called_once()
+    assert [r["title"] for r in email.call_args.args[3]] == ["Cool bed"]
+    assert [r["title"] for r in push.call_args.args[2]] == ["Cool bed"]

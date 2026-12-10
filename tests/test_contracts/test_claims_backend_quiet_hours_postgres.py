@@ -75,9 +75,10 @@ def pg_engine(pg_url):
         # Migration 032 is registered: webhook digests come from the per-alert deferral row the
         # dispatcher records when quiet hours suppress the org webhook (record_suppressed).
         from modules.notifications import deferred_deliveries
-        assert deferred_deliveries.record_suppressed(c, org_id=1, scope='org:1', recipients={}, alert_type='print_complete',
-                                                     severity='info', title='Synthetic finished', printer_id=9) == 1
-        c.execute(text("UPDATE quiet_hours_deferred_deliveries SET created_at=:stamp"), {'stamp': END.replace(hour=6)})
+        assert deferred_deliveries.record_suppressed(c, org_id=1, scope='org:1', recipients={3: {"email", "push"}}, alert_type='print_complete',
+                                                     severity='info', title='Synthetic finished', printer_id=9) == 3
+        c.execute(text("UPDATE groups SET settings_json=:settings WHERE id=1"),
+                  {"settings": json.dumps({"webhook_url": "https://hooks.example.invalid/x"})})
     yield engine, receipt
     engine.dispose()
 
@@ -86,17 +87,7 @@ def pg_engine(pg_url):
 def digest(monkeypatch):
     from modules.notifications import quiet_hours
     from modules.reporting import report_runner
-    target = {'id': 1, 'name': 'Synthetic school', 'config': {'enabled': True, 'start': '22:00', 'end': '07:00', 'webhook_url': 'https://hooks.example.invalid/x'}}
-    alerts = [{'user_id': 3, 'printer_id': 9, 'alert_type': 'print_complete', 'severity': 'info', 'title': 'Synthetic finished', 'created_at': END.isoformat()}]
-    monkeypatch.setattr(quiet_hours, 'iter_orgs_with_digest_enabled', lambda: [target])
-    monkeypatch.setattr(quiet_hours, 'compute_last_window_end', lambda config: END)
-    monkeypatch.setattr(quiet_hours, 'get_suppressed_alerts_for_window', lambda *a, **k: alerts)
     monkeypatch.setattr(report_runner, 'get_smtp_config', lambda session: {'server': 'synthetic.invalid'})
-    # The 30-day deferred-delivery retention runs on the real clock; anchor it at the
-    # fixture window so the deferral row recorded at END is not purged as time passes.
-    from modules.notifications import channels, deferred_deliveries
-    real_purge = deferred_deliveries.purge
-    monkeypatch.setattr(channels, 'purge_deferred', lambda executor, now=None: real_purge(executor, now=now or END))
     calls = []
     lock = threading.Lock()
 
@@ -143,6 +134,10 @@ def test_postgres_racing_workers_and_restart_deliver_each_channel_once(pg_engine
     assert sorted(calls) == ['email', 'push', 'webhook']
     assert len(user_rows) == 1 and user_rows[0][4] == 'sent'
     assert len(org_rows) == 1 and org_rows[0][3] == 'sent'
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT channel,state FROM quiet_hours_deferred_deliveries ORDER BY channel")).all() == [
+            ("email", "sent"), ("push", "sent"), ("webhook", "sent")]
+
 
 
 def test_postgres_unique_constraint_shape_and_duplicate_insert_rejected(pg_engine):

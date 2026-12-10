@@ -540,7 +540,7 @@ def stage_alert(
     if _suppress_external and not (bool(preferences) and deduplicated == len(preferences)):
         # Quiet hours: record what was suppressed so the digest of the scope that
         # caused it delivers it once (same transaction): external channels of
-        # recipients without an in-app row, and one webhook row per alert.
+        # all recipients, and one webhook row per alert.
         from modules.notifications.deferred_deliveries import (
             available as deferred_available, digest_recipients, record_suppressed, webhook_destination_exists,
         )
@@ -553,10 +553,7 @@ def stage_alert(
                     db, in_app_users, email_users, push_users, alert_type=alert_type,
                     org_id=_printer_org_id, printer_id=printer_id, job_id=job_id,
                     spool_id=spool_id, title=title, message=message, metadata=metadata)
-            # For a demand warning the deferred row holds the owner even when
-            # the recipient also has an inbox row (which has no resource id).
-            covered_by_inbox = in_app_users if operator_group is RESOURCE_SCOPE else ()
-            deferred = digest_recipients(covered_by_inbox, email_users, push_users, digest_claims)
+            deferred = digest_recipients(in_app_users, email_users, push_users, digest_claims)
             atype = alert_type.value if hasattr(alert_type, "value") else alert_type
             if not shared_duplicate and daily_claim:
                 attempted_webhook_claim = True

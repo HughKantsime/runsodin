@@ -10,6 +10,8 @@ Set **Spool Low** to the weight at which you want an alert. The default is 100 g
 
 Platform administrators can set **Farm alert quiet hours** in the web app at any screen width. Choose start and end times and whether to send a digest when the window ends. Hours use UTC until you confirm the displayed local time zone. An organization with its own quiet hours uses its own settings.
 
+ODIN holds email, browser push and webhook alerts and checks every minute for digests to send. Changing the time zone, editing the hours or switching quiet hours off releases held alerts once the current quiet hours have ended. Turning the digest off discards held deliveries. Alerts held for more than 48 hours expire. In-app alerts stay available, and the Alerts page shows the time of the digest delivery attempt. Quiet hours can also silence native mobile notifications and MQTT alerts. Those channels do not receive a digest.
+
 Turn on **Critical alerts ignore quiet hours** to receive critical alerts immediately and omit them from the digest. The switch starts off. Warning alerts still wait, and in-app alerts remain available throughout the window. Existing urgent database health alerts retain their immediate delivery.
 
 ## Camera photos for webhook alerts
