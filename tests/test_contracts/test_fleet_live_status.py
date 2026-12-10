@@ -82,7 +82,8 @@ def test_rack_preserves_slot_details_and_observed_feeding_position(token_client,
     client.app.include_router(routes_crud.router)
     printer = review_db.get(Printer, 9)
     printer.machine_type = 'H3C'
-    printer.api_host, printer.api_key = 'printer.invalid', 'fixture'
+    printer.api_host = 'printer.invalid'
+    setattr(printer, 'api_key', 'fixture')  # placeholder: the fleet route must never read it
     printer.last_seen = datetime.now(timezone.utc)
     expected_slots = [FilamentSlotResponse.model_validate(s).model_dump(mode='json') for s in printer.filament_slots]
     review_db.execute(text("INSERT INTO system_config(key,value) VALUES(:key,:value)"), {
