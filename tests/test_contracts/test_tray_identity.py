@@ -445,3 +445,156 @@ def test_departure_effects_roll_back_with_caller(inventory, sync, monkeypatch):
     assert rows(inventory, "SELECT key FROM system_config WHERE key='inventory.sealed.56'") == [('inventory.sealed.56',)]
     for table in ('audit_logs', 'inventory_repairs'):
         assert rows(inventory, f"SELECT count(*) FROM {table} WHERE action LIKE 'telemetry.%'") == [(0,)]
+
+
+# B219: an H3C rack position fed from outside the AMS. The AMS tray reports empty and the
+# printer's own reading (vir_slot) names the filament; an operator links a spool to the position.
+EMPTY_RACK_TRAY = {**FIXTURES['tagless'], 'tray_type': '', 'tray_color': '00000000', 'tray_info_idx': '', 'tray_sub_brands': ''}
+
+
+def h3c(engine):
+    with engine.begin() as c:
+        c.execute(text("UPDATE printers SET model='H3C',machine_type=NULL WHERE id=1"))
+
+
+def feed_externally(engine, material='TPU', color='000000FF', at='2026-12-10T12:00:00+00:00'):
+    """Store the printer's own reading at position 1 the way the nozzle report writer does."""
+    from modules.printers.monitors.nozzle_observations import _updated_rack_filament
+    from modules.printers.nozzle_capability import rack_slot_id
+    fields = {'type': material, 'preset': 'GFU06' if material else '', 'color': color}
+    readings = {'ams': (at, {key: (at, '') for key in ('type', 'preset', 'color')}),
+                'vir_slot': (at, {key: (at, value) for key, value in fields.items()})}
+    with engine.begin() as c:
+        prior = c.execute(text('SELECT tray_observation FROM filament_slots WHERE printer_id=1 AND slot_number=1')).scalar_one()
+        state = _updated_rack_filament(rack_slot_id(1), prior, readings)
+        c.execute(text('UPDATE filament_slots SET tray_observation=:state WHERE printer_id=1 AND slot_number=1'),
+                  dict(state=json.dumps(state)))
+
+
+def linked_external_feed(engine, sync):
+    seed(engine, sealed=False)
+    h3c(engine)
+    sync(EMPTY_RACK_TRAY, h3c=True)
+    feed_externally(engine)
+    from modules.printers.rack_filament import external_readings
+    with Session(engine) as db:
+        assert external_readings(db, 1)[1]['externally_fed']
+    assign(engine)
+    with engine.begin() as c:
+        c.execute(text("UPDATE spools SET storage_location=NULL WHERE id=56"))
+        c.execute(text("INSERT INTO system_config(key,value) VALUES('inventory.sealed.56','true')"))
+    assert rows(engine, 'SELECT assigned_spool_id FROM filament_slots') == [(56,)]
+
+
+def kept(engine):
+    assert rows(engine, 'SELECT assigned_spool_id FROM filament_slots') == [(56,)]
+    assert rows(engine, 'SELECT location_printer_id,location_slot,status,storage_location FROM spools') == [(1, 1, 'active', None)]
+    assert rows(engine, "SELECT key FROM system_config WHERE key='inventory.sealed.56'") == [('inventory.sealed.56',)]
+    for table in ('audit_logs', 'inventory_repairs'):
+        assert rows(engine, f"SELECT count(*) FROM {table} WHERE action LIKE 'telemetry.%'") == [(0,)]
+
+
+def departed(engine, sync, reason):
+    assert rows(engine, 'SELECT assigned_spool_id FROM filament_slots') == [(None,)]
+    assert rows(engine, 'SELECT location_printer_id,location_slot,status,storage_location FROM spools') == [
+        (None, None, 'active', 'Unlocated (removed from slot)')]
+    assert rows(engine, "SELECT key FROM system_config WHERE key='inventory.sealed.56'") == []
+    if sync.path == 'api':
+        details, = rows(engine, "SELECT details FROM audit_logs WHERE action='telemetry.relocate'")[0]
+    else:
+        details, = rows(engine, "SELECT before_json FROM inventory_repairs WHERE action='telemetry.relocate'")[0]
+    assert (json.loads(details) if isinstance(details, str) else details)['reason'] == reason
+
+
+def test_externally_fed_rack_position_keeps_its_linked_spool(inventory, sync):
+    linked_external_feed(inventory, sync)
+    sync(EMPTY_RACK_TRAY, h3c=True)
+    kept(inventory)
+    sync(EMPTY_RACK_TRAY, h3c=True)
+    kept(inventory)
+
+
+def test_plain_ams_tray_going_empty_still_departs(inventory, sync):
+    seed(inventory, sealed=False)
+    sync(FIXTURES['tagless']); assign(inventory)
+    with inventory.begin() as c:
+        c.execute(text("INSERT INTO system_config(key,value) VALUES('inventory.sealed.56','true')"))
+    sync(EMPTY_RACK_TRAY)
+    departed(inventory, sync, 'empty')
+
+
+# Spool 56 is PLA and the printer reads TPU: rule 5, that mismatch is the dispatch check's business.
+def test_externally_fed_link_survives_a_colour_change_alone(inventory, sync):
+    linked_external_feed(inventory, sync)
+    sync(EMPTY_RACK_TRAY, h3c=True)
+    feed_externally(inventory, color='FF0000FF', at='2026-12-10T12:05:00+00:00')
+    sync(EMPTY_RACK_TRAY, h3c=True)
+    kept(inventory)
+
+
+@pytest.mark.parametrize('material', ['PETG', ''])
+def test_externally_fed_link_ends_when_the_printer_reading_changes(inventory, sync, material):
+    linked_external_feed(inventory, sync)
+    sync(EMPTY_RACK_TRAY, h3c=True)
+    kept(inventory)
+    feed_externally(inventory, material=material, at='2026-12-10T12:05:00+00:00')
+    sync(EMPTY_RACK_TRAY, h3c=True)
+    departed(inventory, sync, 'external_feed_changed')
+    assert 'external_feed' not in json.loads(rows(inventory, 'SELECT tray_observation FROM filament_slots')[0][0])
+
+
+def test_first_report_after_linking_sets_the_material_the_link_keeps(inventory, sync):
+    # The link itself records no reading; the first AMS report after it does.
+    linked_external_feed(inventory, sync)
+    feed_externally(inventory, material='PETG', at='2026-12-10T12:05:00+00:00')
+    sync(EMPTY_RACK_TRAY, h3c=True)
+    kept(inventory)
+    assert json.loads(rows(inventory, 'SELECT tray_observation FROM filament_slots')[0][0])['external_feed'] == {
+        'spool_id': 56, 'filament_type': 'PETG'}
+    feed_externally(inventory, material='TPU', at='2026-12-10T12:10:00+00:00')
+    sync(EMPTY_RACK_TRAY, h3c=True)
+    departed(inventory, sync, 'external_feed_changed')
+
+
+def test_external_feed_gone_before_the_first_report_is_an_ordinary_empty_tray(inventory, sync):
+    linked_external_feed(inventory, sync)
+    feed_externally(inventory, material='', at='2026-12-10T12:05:00+00:00')
+    sync(EMPTY_RACK_TRAY, h3c=True)
+    departed(inventory, sync, 'empty')
+
+
+def test_externally_fed_link_follows_tray_rules_when_the_ams_reports_a_spool(inventory, sync):
+    linked_external_feed(inventory, sync)
+    sync(EMPTY_RACK_TRAY, h3c=True)
+    sync(FIXTURES['tagless'], h3c=True)
+    departed(inventory, sync, 'tray_changed')
+
+
+def test_external_feed_rule_needs_an_identified_rack(inventory, sync):
+    linked_external_feed(inventory, sync)
+    with inventory.begin() as c:
+        c.execute(text("UPDATE printers SET model='X1C',machine_type='X1C' WHERE id=1"))
+    sync(EMPTY_RACK_TRAY)
+    departed(inventory, sync, 'empty')
+
+
+def test_kept_external_feed_link_deducts_through_attempt_accounting(inventory, sync):
+    linked_external_feed(inventory, sync)
+    sync(EMPTY_RACK_TRAY, h3c=True)
+    outcome, reason, entries = print_case(inventory, target=0, after_capture=lambda: sync(EMPTY_RACK_TRAY, h3c=True))
+    assert (outcome, reason) == ('accounted', None)
+    assert [(entry['spool_id'], entry['grams_used']) for entry in entries] == [(56, 165.89)]
+    assert rows(inventory, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(56, 165.89)]
+    assert rows(inventory, 'SELECT remaining_weight_g FROM spools') == [(1000 - 165.89,)]
+    assert rows(inventory, 'SELECT assigned_spool_id FROM filament_slots') == [(56,)]
+
+
+def test_spool_leaving_the_ams_tray_departs_when_the_position_becomes_externally_fed(inventory, sync):
+    seed(inventory, sealed=False)
+    h3c(inventory)
+    sync(FIXTURES['tagless'], h3c=True); assign(inventory)
+    with inventory.begin() as c:
+        c.execute(text("INSERT INTO system_config(key,value) VALUES('inventory.sealed.56','true')"))
+    feed_externally(inventory)
+    sync(EMPTY_RACK_TRAY, h3c=True)
+    departed(inventory, sync, 'empty')

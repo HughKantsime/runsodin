@@ -469,7 +469,7 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
     states = inventory_moves().observe_slots(db, printer_id,
         [(s.slot_number, s.empty, t['tag_uid']) for s, t in zip(bambu_status.ams_slots, trays)],
         set(known_ids), current_user,
-        trays={s.slot_number: t for s, t in zip(bambu_status.ams_slots, trays)})
+        trays={s.slot_number: t for s, t in zip(bambu_status.ams_slots, trays)}, h3c=h3c)
     updated_slots = []
     used_candidates = set()
     for ams_slot, tray in zip(bambu_status.ams_slots, trays):

@@ -209,6 +209,35 @@ def slot_integrity_report(db):
     return dict(duplicates=[dict(spool_id=key, filament_slot_ids=sorted(value)) for key, value in sorted(links.items()) if len(value) > 1], contradictions=contradictions)
 
 
+def external_feed_departure(number, previous, state, reason, spool_id, h3c):
+    """An empty AMS tray at an externally fed identified-H3C position keeps its linked spool.
+
+    The printer's own reading there (vir_slot) is the evidence: the link stays while that
+    reading names the material it named when the link was first kept. Colour is not
+    compared: for an external feed it is what the operator typed at the printer. Every
+    other printer, tray and reason is returned unchanged. Records the kept link in state.
+    """
+    if not h3c or reason != 'empty' or spool_id is None:
+        return reason
+    from core.base import FilamentType
+    from modules.printers.rack_filament import external_filament
+    # The state this report produces; the AMS sync stamps ams_unit 32 on every H3C row.
+    fed = external_filament(number, FilamentType.EMPTY, {**state, 'ams_unit': 32})
+    anchor = previous.get('external_feed')
+    if not isinstance(anchor, dict) or anchor.get('spool_id') != spool_id:
+        # A link that survived an empty tray in the last report was made on the empty
+        # position. A spool the AMS tray held until now has left it: an ordinary departure.
+        prior = previous.get('observed')
+        prior_empty = isinstance(prior, dict) and (prior.get('exists') is False or not prior.get('type'))
+        if fed is None or not prior_empty:
+            return reason
+        anchor = {'spool_id': spool_id, 'filament_type': fed['filament_type']}
+    if fed is None or fed['filament_type'] != anchor['filament_type']:
+        return 'external_feed_changed'
+    state['external_feed'] = anchor
+    return None
+
+
 class TelemetryInventoryMoves:
     lock_slot_graph = staticmethod(lock_slot_graph)
 
@@ -232,7 +261,7 @@ class TelemetryInventoryMoves:
             db.flush()
             db.commit()
 
-    def observe_slots(self, db, printer_id, observations, incoming_ids, current_user, *, trays=None):
+    def observe_slots(self, db, printer_id, observations, incoming_ids, current_user, *, trays=None, h3c=False):
         from core.dependencies import log_audit
         from core.base import SpoolStatus
         from modules.inventory.stock import break_seal
@@ -246,8 +275,9 @@ class TelemetryInventoryMoves:
             db.refresh(slot)
             spool = db.query(Spool).filter_by(id=slot.assigned_spool_id).populate_existing().first() if slot.assigned_spool_id is not None else None
             tray = trays[number] if trays is not None else {'tray_type': '' if empty else 'loaded', 'tag_uid': tag}
-            state, reason = departure(decode(slot.tray_observation) if trays is not None else {}, tray,
-                                      spool.rfid_tag if spool else None, spool.tray_uuid if spool else None)
+            previous = decode(slot.tray_observation) if trays is not None else {}
+            state, reason = departure(previous, tray, spool.rfid_tag if spool else None, spool.tray_uuid if spool else None)
+            reason = external_feed_departure(number, previous, state, reason, spool.id if spool else None, h3c)
             states[number] = state
             if not reason:
                 continue
@@ -275,7 +305,7 @@ class TelemetryInventoryMoves:
         from core.spool_seals import break_spool_seal
         break_spool_seal(qmark_runner(conn), spool_id)
 
-    def observed_departures(self, conn, printer_id, observations, incoming_ids, *, trays=None):
+    def observed_departures(self, conn, printer_id, observations, incoming_ids, *, trays=None, h3c=False):
         import json
         import uuid
         from core.tray_identity import decode, departure
@@ -288,8 +318,9 @@ class TelemetryInventoryMoves:
             if slot[1] is not None and not spool:
                 raise ValueError('Locked spool disappeared')
             tray = trays[number] if trays is not None else {'tray_type': material, 'tag_uid': tag}
-            state, reason = departure(decode(slot[2]) if trays is not None else {}, tray,
-                                      spool[0] if spool else None, spool[3] if spool else None)
+            previous = decode(slot[2]) if trays is not None else {}
+            state, reason = departure(previous, tray, spool[0] if spool else None, spool[3] if spool else None)
+            reason = external_feed_departure(number, previous, state, reason, slot[1], h3c)
             states[number] = state
             if not reason:
                 continue

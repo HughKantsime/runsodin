@@ -221,7 +221,7 @@ def sync_ams_inventory(conn, printer_id, units, *, h3c=False):
     from core.tray_identity import advance, observe
     states = moves.observed_departures(conn, printer_id,
         [(number, tray.get('tray_type') or '', tray.get('tag_uid')) for number, tray in identified],
-        {value for value in destinations.values() if value is not None}, trays=dict(identified))
+        {value for value in destinations.values() if value is not None}, trays=dict(identified), h3c=h3c)
     for number, spool_id in destinations.items():
         if spool_id is None:
             continue
