@@ -5,8 +5,15 @@ import { canDo } from '../../permissions'
 import { Button, StatusBadge } from '../ui'
 import { parseServerDate } from '../../utils/shared'
 import { orderPlatformLabel, orderStatusLabel } from '../../utils/orderLabels'
+import type { OrderSummary } from '../../types'
 
-export default function OrderTable({ orders, STATUS_CLASSES, onDetail, onEdit, onSchedule, onShip, onCancel, onDelete }: { orders: any[]; STATUS_CLASSES: Record<string, string>; onDetail: (order: any) => void; onEdit: (order: any) => void; onSchedule: (id: number) => void; onShip: (order: any) => void; onCancel: (order: any) => void; onDelete: (id: number) => void }) {
+// The order's own date; orders entered in the app have none, so the day they were entered.
+const orderDay = (order: OrderSummary) => {
+  const date = order.order_date ?? order.created_at
+  return date ? parseServerDate(date).toLocaleDateString() : null
+}
+
+export default function OrderTable({ orders, STATUS_CLASSES, onDetail, onEdit, onSchedule, onShip, onCancel, onDelete }: { orders: OrderSummary[]; STATUS_CLASSES: Record<string, string>; onDetail: (order: OrderSummary) => void; onEdit: (order: OrderSummary) => void; onSchedule: (id: number) => void; onShip: (order: OrderSummary) => void; onCancel: (order: OrderSummary) => void; onDelete: (id: number) => void }) {
   const money = useMoney()
   return (
     <div tabIndex={0} role="region" aria-label="Orders" className="bg-[var(--brand-card-bg)] rounded-md border border-[var(--brand-card-border)] overflow-hidden">
@@ -28,7 +35,7 @@ export default function OrderTable({ orders, STATUS_CLASSES, onDetail, onEdit, o
               <div>Customer: {order.customer_name || '-'}</div>
               <div>Items: {order.item_count || 0}</div>
               <div>Revenue: <span className="font-mono">{order.revenue != null ? money(order.revenue) : '-'}</span></div>
-              {order.created_at && <div>Date: {parseServerDate(order.created_at).toLocaleDateString()}</div>}
+              {orderDay(order) && <div>Date: {orderDay(order)}</div>}
             </div>
             <div className="flex gap-1 max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11">
               <Button variant="ghost" size="icon" icon={Eye} onClick={() => onDetail(order)} className="text-[var(--brand-primary)] hover:bg-[var(--brand-primary)]/10" title="View Details" />
@@ -75,7 +82,7 @@ export default function OrderTable({ orders, STATUS_CLASSES, onDetail, onEdit, o
                 </button>
               </td>
               <td className="px-4 py-3 text-[var(--brand-muted)] text-sm">
-                {order.created_at ? parseServerDate(order.created_at).toLocaleDateString() : '-'}
+                {orderDay(order) ?? '-'}
               </td>
               <td className="px-4 py-3 text-[var(--brand-text-secondary)]">{order.platform ? orderPlatformLabel(order.platform) : '-'}</td>
               <td className="px-4 py-3 text-[var(--brand-text-secondary)]">{order.customer_name || '-'}</td>

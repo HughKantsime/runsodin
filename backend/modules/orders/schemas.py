@@ -268,6 +268,8 @@ class OrderSummary(BaseModel):
     status: StoredOrderStatus
     revenue: Optional[float] = None
     order_date: Optional[datetime] = None
+    # Orders entered in the app carry no order_date; the list falls back to this.
+    created_at: Optional[datetime] = None
     item_count: int = 0
     fulfilled: bool = False
     estimated_cogs: Optional[float] = None

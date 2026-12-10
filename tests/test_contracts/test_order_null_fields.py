@@ -38,6 +38,20 @@ def test_order_status_and_item_quantity(bom_client, review_db):
     assert bom_client.get(order_path).json()["items"][0]["can_confirm_production"] is True
 
 
+def test_order_list_carries_order_date_and_entry_date(bom_client):
+    """Orders entered in the app have no order_date; the list row still carries a date."""
+    from core.dependencies import get_current_user
+    bom_client.app.dependency_overrides[get_current_user] = lambda: {"id": 3, "role": "admin", "group_id": 1}
+    entered = bom_client.post("/orders", json={"order_number": "HAND-1"}).json()
+    dated = bom_client.post("/orders", json={"order_number": "ETSY-1", "order_date": "2026-10-13T12:00:00"}).json()
+    rows = {row["id"]: row for row in bom_client.get("/orders").json()}
+    assert rows[entered["id"]]["order_date"] is None
+    assert entered["created_at"]
+    assert rows[entered["id"]]["created_at"] == entered["created_at"]
+    assert rows[dated["id"]]["order_date"] == "2026-10-13T12:00:00"
+    assert rows[dated["id"]]["created_at"] == dated["created_at"]
+
+
 @pytest.mark.parametrize("field", ["name", "unit", "current_stock", "min_stock", "status"])
 def test_consumable_required_fields(consumable_client, field):
     client, _ = consumable_client

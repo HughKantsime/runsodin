@@ -139,6 +139,25 @@ export interface Order {
   jobs_complete: number | null;
 }
 
+/** One row of GET /orders (backend OrderSummary), lighter than Order. */
+export interface OrderSummary {
+  id: number;
+  order_number: string | null;
+  platform: string | null;
+  customer_name: string | null;
+  status: OrderStatus;
+  revenue: number | null;
+  /** The order's own date; null for orders entered in the app. */
+  order_date: string | null;
+  created_at: string | null;
+  item_count: number;
+  fulfilled: boolean;
+  has_show_fulfillment: boolean;
+  estimated_cogs: number | null;
+  estimated_profit: number | null;
+  estimated_margin_percent: number | null;
+}
+
 export interface OrderCreate {
   order_number?: string;
   platform?: string;

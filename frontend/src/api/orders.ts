@@ -6,6 +6,7 @@ import type {
   ProductComponentCreate,
   ProductConsumableCreate,
   Order,
+  OrderSummary,
   OrderCreate,
   OrderUpdate,
   OrderItemCreate,
@@ -59,7 +60,7 @@ export const orders = {
   queueOwed: (id: number, expected: ExpectedOwedComponent[]): Promise<{ order_id: number; jobs_created: number; details: { model: string; quantity_on_bed: number; job_id: number }[] }> =>
     fetchAPI(`/orders/${id}/queue-owed`, { method: 'POST', body: JSON.stringify({ expected }) }),
   measuredCosts: (id: number): Promise<OrderMeasuredCosts> => fetchAPI(`/orders/${id}/measured-costs`),
-  list: (status?: string, platform?: string): Promise<Order[]> => {
+  list: (status?: string, platform?: string): Promise<OrderSummary[]> => {
     const params = new URLSearchParams()
     if (status) params.append('status_filter', status)
     if (platform) params.append('platform', platform)
