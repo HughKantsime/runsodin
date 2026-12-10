@@ -39,6 +39,16 @@ it('keeps command targets independent of display-only activity and attention', a
  expect(screen.queryByText('Preparing')).toBeNull()
  expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
 })
+it('shows a pending Stop after the printer leaves the active print states', async () => {
+ const now = Date.now()
+ state.fetch.mockResolvedValue([{ id: 199, name: 'Finished printer', gcode_state: 'FINISH', last_seen: new Date(now).toISOString(),
+   pending_control: { action: 'stop', sent_at: new Date(now).toISOString(), deadline_at: new Date(now + 30000).toISOString() } }])
+ render(<EmergencyStop />)
+ fireEvent.click(screen.getByRole('button', { name: 'Emergency controls, 0 active prints' }))
+ expect(await screen.findByText('Stop sent, waiting for the printer')).toBeVisible()
+ expect(screen.getByText('Finished printer')).toBeVisible()
+ expect(screen.queryByRole('button', { name: /^(Pause|Resume|Stop)$/ })).toBeNull()
+})
 it('excludes active states with expired heartbeat from command targets', async () => {
  state.fetch.mockResolvedValue([{ id: 199, name: 'Synthetic stale printer', gcode_state: 'RUNNING', last_seen: '2020-01-01T00:00:00Z' }])
  render(<EmergencyStop />)

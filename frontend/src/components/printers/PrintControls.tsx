@@ -23,9 +23,7 @@ function useControlState() {
   const [printers, setPrinters] = useState<Printer[]>([])
   const [loading, setLoading] = useState<Record<string, boolean>>({})
   const [confirmStop, setConfirmStop] = useState<number | null>(null)
-  const [listStatus, setListStatus] = useState<'loading' | 'ready' | 'error'>('loading')
-  const [poll, setPoll] = useState(0)
-  const listError = listStatus === 'error'
+  const [listError, setListError] = useState(false)
   const [outcome, setOutcome] = useState<{ printerId: number; text: string } | null>(null)
   const busy = useRef(new Map<string, symbol>())
   const lastStops = useRef(new Map<number, { sentAt: number; inFlight: boolean }>())
@@ -46,12 +44,11 @@ function useControlState() {
         for (const [id, stop] of lastStops.current) {
           if (!stop.inFlight) lastStops.current.delete(id)
         }
-        setPoll(request)
-        setListStatus('ready')
+        setListError(false)
         setPrinters(data.filter((p: Printer) => !p.unidentified_rack && (p.pending_control || (isOnline(p) && controlActivity(p)))))
       } catch {
         if (!active || request !== sequence) return
-        setListStatus('error')
+        setListError(true)
         setPrinters([])
         setConfirmStop(null)
       }
@@ -114,7 +111,7 @@ function useControlState() {
     }
   }
 
-  return { printers, poll, loading, confirmStop, setConfirmStop, listStatus, listError, outcome, busy, lastStops, sendCommand }
+  return { printers, loading, confirmStop, setConfirmStop, listError, outcome, busy, lastStops, sendCommand }
 }
 
 const ControlContext = createContext<ReturnType<typeof useControlState> | null>(null)
@@ -127,29 +124,20 @@ export function PrintControlsProvider({ children }: { children: ReactNode }) {
 
 const muted = 'text-xs text-[var(--brand-text-muted)]'
 
-function MissingControlTarget({ poll }: { poll: number }) {
-  const [firstPoll] = useState(poll)
-  return poll === firstPoll ? null : <p className={muted}>Controls unavailable for this printer.</p>
-}
+type PrinterFacts = Pick<Printer, 'id'> & Partial<Pick<Printer, 'gcode_state' | 'unidentified_rack'>>
 
-type PrinterFacts = Pick<Printer, 'id'> & Partial<Pick<Printer, 'gcode_state' | 'last_seen' | 'display_state' | 'unidentified_rack'>>
-
-export function PrintControls({ printer: facts, inline = false, messagesOnly = false }: { printer: PrinterFacts; inline?: boolean; messagesOnly?: boolean }) {
+export function PrintControls({ printer: facts, inline = false }: { printer: PrinterFacts; inline?: boolean }) {
   const controls = usePrintControls()
-  if (!controls || !controlActivity(facts) || facts.unidentified_rack) return null
+  if (!controls) return null
   const permissionReason = controlPermissionReason()
-  if (permissionReason) return <p className={muted}>{permissionReason}</p>
-  if (controls.listError) return <p className={muted}>Printer status unavailable. Controls will return when ODIN can reach the server.</p>
-  const printer = controls.printers.find(p => p.id === facts.id)
-  // Some detail responses omit last_seen. A polled heartbeat can fill that gap.
-  const offline = facts.display_state === 'offline' || (facts.last_seen !== undefined && !isOnline(facts))
-  if (!printer) {
-    if (offline) return <p className={muted}>Printer offline. Controls unavailable.</p>
-    if (controls.listStatus === 'loading') return null
-    return <MissingControlTarget key={facts.id} poll={controls.poll} />
+  if (permissionReason || controls.listError) {
+    if (!controlActivity(facts) || facts.unidentified_rack) return null
+    return <p className={muted}>{permissionReason || 'Printer status unavailable. Controls will return when ODIN can reach the server.'}</p>
   }
+  const printer = controls.printers.find(p => p.id === facts.id)
+  if (!printer) return null
   const { loading, confirmStop, setConfirmStop, busy, lastStops, sendCommand, outcome } = controls
-  if (!offline && printer.api_type === 'elegoo_cc2' && !printer.experimental_actions_enabled) {
+  if (printer.api_type === 'elegoo_cc2' && !printer.experimental_actions_enabled) {
     return <p className="text-xs">A platform administrator can enable pause, resume and stop for this Experimental printer.</p>
   }
   const isPaused = controlActivity(printer) === 'paused'
@@ -165,9 +153,8 @@ export function PrintControls({ printer: facts, inline = false, messagesOnly = f
   const toggle = isPaused ? 'resume' : 'pause'
 
   return <>
-    {offline && <p className={muted}>Printer offline. Controls unavailable.</p>}
     {pending && <p>{pendingMessage(printer)}</p>}
-    {!offline && !messagesOnly && isOnline(printer) && controlActivity(printer) && <>
+    {isOnline(printer) && controlActivity(printer) && <>
     <div className="flex gap-2">
       {unavailable(toggle) ? <p>{unavailableMessage(toggle)}</p> : isPaused ? (
         <button
