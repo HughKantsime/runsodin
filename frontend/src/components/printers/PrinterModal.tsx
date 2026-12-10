@@ -392,6 +392,8 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
   const connectionUnverified = !!formData.api_type && connectionKey(formData) !== verifiedConnection
 
   const cameraHint = formData.api_type === 'bambu' ? bambuCameraHint(formData.model) : undefined
+  // Older Bambu type spellings have the same address limits, but no built-in camera lookup.
+  const legacyBambuCamera = formData.api_type !== 'bambu' && formData.api_type.trim().toLowerCase() === 'bambu'
   const savedCamera = foundCamera ?? (printer?.camera_source === 'auto' ? '' : printer?.camera_url || '')
   const rack = isH3C({ ...formData, machine_type: printer?.machine_type })
   const slotCount = rack ? 9 : formData.slot_count
@@ -753,7 +755,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
             <p className="text-xs text-[var(--brand-text-muted)] mt-1">Leave blank to auto-detect the built-in camera on P1P, P1S, A1 and A1 Mini. These cameras run at about 1 frame every 2 seconds. ODIN uses one of the printer's two camera connections. For a separate camera, enter its rtsp:// or rtsps:// address.</p>
           ) : cameraHint === 'automatic' ? (
             <p className="text-xs text-[var(--brand-text-muted)] mt-1">Leave blank to use the printer’s built-in camera. For a separate camera, enter its rtsp:// or rtsps:// address.</p>
-          ) : cameraHint === 'manual' ? (
+          ) : cameraHint === 'manual' || legacyBambuCamera ? (
             <p className="text-xs text-[var(--brand-text-muted)] mt-1">To use a camera, enter its rtsp:// or rtsps:// address.</p>
           ) : formData.api_type === 'bambu' ? (
             <p className="text-xs text-[var(--brand-text-muted)] mt-1">To use a camera, enter its rtsp:// or rtsps:// address. ODIN can’t determine a built-in camera address from this model name.</p>

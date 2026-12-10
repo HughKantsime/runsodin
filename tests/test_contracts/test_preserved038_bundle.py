@@ -44,3 +44,9 @@ def test_tamper_refused(tmp_path,changed):
     (tmp_path/'preserved037').symlink_to(base.parent/'preserved037',target_is_directory=True)
     with (target/changed).open('ab') as file:file.write(b'\n# changed\n')
     with pytest.raises(Preserved038Error,match='differs'):check_package(target)
+
+
+def test_stale_038_work_and_confirmed_child_journal_are_cleaned(tmp_path, restore_temp_root):
+    from .preserved_restore_helpers import assert_stale_restore_cleanup
+
+    assert_stale_restore_cleanup("038", tmp_path / "backups", restore_temp_root)

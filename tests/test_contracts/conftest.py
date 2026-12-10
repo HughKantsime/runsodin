@@ -32,6 +32,17 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "real_bootstrap: exercise the real schema migration path")
 
 
+@pytest.fixture
+def restore_temp_root(tmp_path, monkeypatch):
+    from modules.system import restore_artifacts
+
+    root = tmp_path / "tmp"
+    root.mkdir()
+    monkeypatch.setattr(restore_artifacts.tempfile, "tempdir", str(root))
+    monkeypatch.setattr(restore_artifacts, "_POSIX_TEMP_DIRS", (root,))
+    return root
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _build_bootstrap_template(tmp_path_factory):
     # Session scope precedes per-test monkeypatches, including the first test's.

@@ -5,6 +5,42 @@ import tempfile
 from pathlib import Path
 
 
+def assert_stale_restore_cleanup(era, backups, temp_root):
+    from modules.system import restore_artifacts
+
+    work_name = f".odin-preserved{era}-" + "a" * 20
+    child = restore_artifacts.journal_dir(backups) / work_name
+    child.mkdir(mode=0o700)
+    confirmed = "odin_validate_" + "b" * 20
+    intent = child / ("odin_validate_" + "c" * 20 + ".intent")
+    (child / confirmed).touch()
+    intent.touch()
+
+    work = backups / work_name
+    child_temp = temp_root / f"preserved{era}-child-abcdefgh"
+    disposable = [work, child_temp]
+    if era != "029":  # 029 runs its sources in place.
+        disposable.append(temp_root / f"odin-preserved{era}-sources-abcdefgh")
+    keep = [backups / "keep-me", temp_root / "keep-me", temp_root / work_name, backups / child_temp.name]
+    for folder in disposable + keep:
+        folder.mkdir()
+    for path in [child / confirmed, intent, child, *disposable, *keep]:
+        os.utime(path, (1, 1))
+
+    asked = []
+
+    def drop(names):
+        asked.extend(names)
+        return names
+
+    result = restore_artifacts.sweep_stale(backups, "unused", None, drop=drop)
+    assert asked == result["databases"] == [confirmed]
+    for path in [child, *disposable]:
+        assert not path.exists(), path
+    for folder in keep:
+        assert folder.is_dir(), folder
+
+
 def run_frozen(runner, body, *args, timeout=120):
     """Run ``body`` in the bundle's isolated interpreter, with its closed-source importer active."""
     return subprocess.run([sys.executable, '-I', '-c', RESTORE_ENV_PROGRAM + body, str(runner), *map(str, args)],

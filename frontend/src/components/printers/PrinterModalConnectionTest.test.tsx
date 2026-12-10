@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import PrinterModal, { KNOWN_PRINTER_BEDS } from './PrinterModal'
 import coverage from '../../utils/bambuModels.json'
@@ -237,6 +237,19 @@ it('keeps both dual-nozzle maps aligned with all identified models and firmware 
 })
 
 const nonBambuCameraHint = 'Enter an rtsp:// or rtsps:// address, or use http:// or https:// for an MJPEG stream. Leave the username and password out of HTTP addresses.'
+// backend/modules/printers/camera_urls.py: camera_url_for_storage allows HTTP(S)
+// only for non-Bambu types. matches_protocol_target trims and lowercases the type.
+const cameraSchemes = {
+  bambu: ['rtsp://', 'rtsps://'],
+  other: ['http://', 'https://', 'rtsp://', 'rtsps://'],
+}
+
+function expectCameraSchemes(expected: string[]) {
+  const section = screen.getByPlaceholderText('e.g. rtsp://192.168.1.50/live').parentElement!
+  const hint = within(section).getByText(/:\/\//)
+  expect(hint.textContent?.match(/[a-z][a-z0-9+.-]*:\/\//gi)?.sort()).toEqual(expected)
+}
+
 const cameraDialogs = ['', ...PRINTER_TYPE_OPTIONS.map(option => option.value)].flatMap(protocol =>
   ['Add', 'Edit'].map(dialog => ({ protocol, dialog })),
 )
@@ -248,13 +261,13 @@ it.each(cameraDialogs)('shows the accepted camera addresses in $dialog Printer f
     const menu = screen.getByRole('option', { name: 'Manual (no connection)' }).closest('select')!
     fireEvent.change(menu, { target: { value: protocol } })
   }
-  const field = screen.getByPlaceholderText('e.g. rtsp://192.168.1.50/live').parentElement!
-  if (protocol === 'bambu') {
-    expect(field).toHaveTextContent('rtsp:// or rtsps://')
-    expect(field).not.toHaveTextContent('http://')
-  } else {
-    expect(screen.getByText(nonBambuCameraHint)).toBeInTheDocument()
-  }
+  expectCameraSchemes(protocol === 'bambu' ? cameraSchemes.bambu : cameraSchemes.other)
+  if (protocol !== 'bambu') expect(screen.getByText(nonBambuCameraHint)).toBeInTheDocument()
+})
+
+it('shows the accepted camera addresses for a saved legacy Bambu type', () => {
+  render(<PrinterModal isOpen printer={{ ...saved, api_type: ' Bambu ' }} onClose={vi.fn()} onSubmit={vi.fn()} />)
+  expectCameraSchemes(cameraSchemes.bambu)
 })
 
 it('sends the selected manual connection when replacing a Bambu camera with an HTTP camera', () => {
@@ -303,6 +316,7 @@ it.each(coverage)('matches the declared Add Printer options and defaults for $mo
     manual: 'To use a camera, enter its rtsp:// or rtsps:// address.',
   }
   expect(screen.getByText(hints[row.hint as keyof typeof hints])).toBeInTheDocument()
+  expectCameraSchemes(cameraSchemes.bambu)
 })
 
 it('pins the Bambu menu and model defaults independently of the declaration', () => {
