@@ -190,21 +190,6 @@ def test_fleet_lists_rows_selected_by_the_monitor_loaders(review_db):
     assert {row['printer_id'] for row in rows} == expected
 
 
-def test_replay_monitor_lists_only_one_globally_unambiguous_simulated_printer(review_db, monkeypatch):
-    monkeypatch.setenv('ODIN_EDU_SANDBOX_SEED', '1')
-    monkeypatch.setenv('ODIN_EDU_BAMBU_REPLAY', '1')
-    review_db.execute(text("UPDATE printers SET is_active=FALSE WHERE id=10"))
-    review_db.execute(text("INSERT INTO printers(id,name,api_type,is_active,org_id) "
-                           "VALUES(80,'Other org','bambu',TRUE,2)"))
-    actor = {'role': 'viewer', 'group_id': 1}
-    assert routes_crud.get_all_printers_live_status_early(actor, review_db) == []
-    review_db.execute(text("UPDATE printers SET is_active=FALSE WHERE id=80"))
-    row, = routes_crud.get_all_printers_live_status_early(actor, review_db)
-    assert row['printer_id'] == 9
-    monkeypatch.delenv('ODIN_EDU_SANDBOX_SEED')
-    assert routes_crud.get_all_printers_live_status_early(actor, review_db) == []
-
-
 def test_stored_anycubic_reading_normalizes_the_protocol(review_db):
     from modules.printers.fleet_status import stored_fleet_status
     from modules.printers.models import Printer

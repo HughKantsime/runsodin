@@ -10,12 +10,11 @@ from datetime import datetime, timezone
 from typing import List, Optional
 import json
 import logging
-import os
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel as PydanticBaseModel
-from sqlalchemy import and_, func, or_, select, text
+from sqlalchemy import and_, func, or_, text
 from sqlalchemy.orm import Session, defer
 from sqlalchemy.exc import OperationalError
 
@@ -204,12 +203,6 @@ def get_all_printers_live_status_early(
     other = and_(Printer.api_type.in_(('moonraker', 'prusalink', 'elegoo', 'elegoo_cc2',
                                        'octoprint', 'ultimaker', 'anycubic_lan')), Printer.is_active.is_(True))
     monitored = and_(Printer.api_host.is_not(None), or_(bambu, other))
-    if os.environ.get('ODIN_EDU_SANDBOX_SEED') == '1' and os.environ.get('ODIN_EDU_BAMBU_REPLAY') == '1':
-        # The replay monitor accepts exactly one such row across all organizations.
-        replay_id = (select(func.min(Printer.id)).where(Printer.api_type == 'bambu', Printer.is_active.is_(True),
-                     Printer.api_host.is_(None), Printer.api_key.is_(None)).having(func.count() == 1)
-                     .correlate(None).scalar_subquery())
-        monitored = or_(monitored, Printer.id == replay_id)
     query = visible_printer_list_query(db, current_user).filter(monitored).options(defer(Printer.api_key))
     return stored_fleet_status(db, query.all(), current_user)
 
