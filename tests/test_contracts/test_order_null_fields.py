@@ -46,6 +46,7 @@ def test_order_list_carries_order_date_and_entry_date(bom_client):
     dated = bom_client.post("/orders", json={"order_number": "ETSY-1", "order_date": "2026-10-13T12:00:00"}).json()
     rows = {row["id"]: row for row in bom_client.get("/orders").json()}
     assert rows[entered["id"]]["order_date"] is None
+    assert entered["created_at"]
     assert rows[entered["id"]]["created_at"] == entered["created_at"]
     assert rows[dated["id"]]["order_date"] == "2026-10-13T12:00:00"
     assert rows[dated["id"]]["created_at"] == dated["created_at"]
