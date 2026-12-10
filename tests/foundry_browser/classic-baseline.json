@@ -28,7 +28,7 @@
     "frontend/src/components/orders/OrderTable.tsx": "8a1da5589cae81584c6513546fb580e74bd4b90e57e779718e6929bef571247f",
     "frontend/src/components/printers/AmsEnvironmentChart.tsx": "05a079aaf01fc4b6f65c2f0f0f2b54eb0b57436bfd81dce22a89514669c7c8e6",
     "frontend/src/components/printers/CameraModal.tsx": "4e50b5f11b1c2e25452191c5b66a5df7fbae556f97b99808afad37625f1d7bc2",
-    "frontend/src/components/printers/EmergencyStop.tsx": "3d45d2af07bd2213748ad7f9d618b5764be56763fbe916e477e1eb86ffba3ef0",
+    "frontend/src/components/printers/EmergencyStop.tsx": "c9eb1cbadbf98c2c580f157688750eb3ac71dd6fcb3a3d0c344138e4f46195ca",
     "frontend/src/components/printers/FilamentSlotEditor.tsx": "011293c8c6bbe831e2a805a37de4a67fce0da023c2d1af73cf7bedf938b95840",
     "frontend/src/components/printers/HmsHistoryPanel.tsx": "bda2987c8eee769147fd6c6fd686901f7cd099445628f6b4ad23c9136a27dce2",
     "frontend/src/components/printers/InstalledNozzles.tsx": "6fabc039e447d131f271084f689cbb179c71ba51c7feb8d4b0d63e98b5cc624f",
@@ -61,13 +61,13 @@
     "frontend/src/pages/analytics/Utilization.tsx": "ef1eef0b39accce6e94431d6d5c8134c84a435dc0bd8bd68adead07d1ab62c57",
     "frontend/src/pages/archives/Archives.tsx": "88fdaf1a9675557db55a7677258cfec2a4fe122e1ad3db5d63723ac8ca22a478",
     "frontend/src/pages/archives/Timelapses.tsx": "0ec983d329a1dbd882806ab7376c21148d5eae57819d3a5f2e5026dd1ad93c69",
-    "frontend/src/pages/dashboard/Dashboard.tsx": "74e2e6113e3e44fe3cdfde3ea5eb3e2360c3f736a865cb35d3a523caae73b023",
+    "frontend/src/pages/dashboard/Dashboard.tsx": "0f9882e4a0ce7d24a70716da074f48a39c7898efaf2483331293d5334b1a7f9b",
     "frontend/src/pages/dashboard/Overlay.tsx": "71eb686443427599a0fc936642817735754e9715c0382b0ec8d07c32bf2fb488",
     "frontend/src/pages/dashboard/TVDashboard.tsx": "d5be2912ee6c8570c39cd623e890752ad8e83e1ea83805cc0af0782ec029bc04",
     "frontend/src/pages/education/EducationWorkbench.tsx": "c4aaa1605fb96000b973bed54f2773339825823660418fd6417622ea2e4b0436",
     "frontend/src/pages/inventory/Consumables.tsx": "6e3e28a5c8836f8d683972ec785a7cf96960521d373ad8828ca762d79c59a6d0",
     "frontend/src/pages/inventory/Spools.tsx": "d7c2d28c1cb5ff7be938036d2bb168dabba973d65dddf72cc0ef71845c205687",
-    "frontend/src/pages/jobs/Jobs.tsx": "0b355ddc2069acc00890c315e82511070ddac3c435cf251a5b0580ab38bbfb1b",
+    "frontend/src/pages/jobs/Jobs.tsx": "168d97c9038df2a2a413f1e63b712dafdb9e5d95e0ae3c6ae6e8261eead3f98e",
     "frontend/src/pages/jobs/Timeline.tsx": "2ded5a0b7f4af7b520c5a85f76ebb9e15a1efe79a1f6516eedcba86c63bf2195",
     "frontend/src/pages/models/Models.tsx": "d4a6462bc045ff52fd0be904ec9480a14a4deca4035361844ec43fe423cc0982",
     "frontend/src/pages/models/ProfileHistory.tsx": "eff558628e11b85f42f2fa7e4ab73a42c4f22cbf455e793f9f990265adfaf90b",
@@ -98,9 +98,9 @@
     "reason": "These files changed in 2.0.42 and 2.0.43 (pause cause, tray settings, outcome correction, timelapse re-check, audit CSV notice, planned mappings). Their digests were re-pinned from the merged release; every other digest is unchanged from 3d372ba2. Classic is verified by pixel comparison against the pre-Foundry 2.0.43 frontend."
   },
   "printer_live_values_changes": {
-    "frontend/src/pages/dashboard/Dashboard.tsx": "Show live readings and shared print controls on dashboard printer cards, with active-job progress when no snapshot exists.",
+    "frontend/src/pages/dashboard/Dashboard.tsx": "Show live readings and shared print controls on dashboard printer cards, with active-job progress when no snapshot exists. Link active jobs to their printer for Stop.",
     "frontend/src/App.tsx": "Share the existing print control state between the floating panel, cards, and detail.",
-    "frontend/src/components/printers/EmergencyStop.tsx": "Render the shared controls in the existing floating panel.",
+    "frontend/src/components/printers/EmergencyStop.tsx": "Render the shared controls in the floating panel and respect each model’s unavailable commands.",
     "frontend/src/components/printers/PrinterCard.tsx": "Show the age of the last readings and offer print controls on the card.",
     "frontend/src/pages/printers/PrinterDetail.tsx": "Use timestamped printer readings and show print controls on detail."
   },
@@ -111,7 +111,7 @@
     "frontend/src/components/auth/OIDCBootstrap.tsx": "D4: browser-bound roster sign-in; retain literal covered OIDC exchange path. B68 preserves MFA completion in browser history across the callback reload.",
     "frontend/src/pages/admin/Permissions.tsx": "D1/D2/D4/E4: training, class, roster and traceability permissions.",
     "frontend/src/pages/education/EducationWorkbench.tsx": "D1/D2/D5: licensed training, class, portfolio and term retention panels; clarify cost center label.",
-    "frontend/src/pages/jobs/Jobs.tsx": "E4: traceability controls.",
+    "frontend/src/pages/jobs/Jobs.tsx": "E4: traceability controls. The queue cancellation confirmation applies to queued work.",
     "frontend/src/pages/printers/Printers.tsx": "D1: display training impact warnings after printer edits/deletion."
   }
 }

@@ -238,7 +238,10 @@ function JobActions({ job, onAction, isDispatching, dispatchFenced, correctionPr
         job.status === 'rejected' && correctionPrincipal?.role === 'viewer' && Number.isInteger(correctionPrincipal.id) && correctionPrincipal.id > 0 && correctionPrincipal.id === job.submitted_by && Number.isInteger(correctionPrincipal.group_id) && correctionPrincipal.group_id > 0 && correctionPrincipal.group_id === job.charged_to_org_id) && (
         <Button variant="ghost" size="icon" icon={Pencil} onClick={() => onAction('edit', job.id)} className="text-[var(--brand-text-secondary)] hover:text-[var(--brand-primary)] hover:bg-[var(--brand-primary)]/10" aria-label="Edit job" />
       )}
-      {canDo('jobs.cancel') && ['pending', 'submitted', 'scheduled', 'printing'].includes(job.status) && (
+      {job.status === 'printing' && job.printer_id != null && (
+        <a href={`/printers/${job.printer_id}`} className="text-sm underline">Stop print</a>
+      )}
+      {canDo('jobs.cancel') && ['pending', 'submitted', 'scheduled'].includes(job.status) && (
         <Button variant="ghost" size="icon" icon={XCircle} onClick={() => onAction('cancel', job.id)} className="text-red-400 hover:bg-red-900/50" aria-label="Cancel job" />
       )}
       {job.status === 'failed' && (

@@ -222,6 +222,26 @@ it.each([['RUNNING', 'Pause', 'amber'], ['PAUSE', 'Resume', 'green']])('uses con
  expect(confirm).not.toHaveClass('animate-pulse')
 })
 
+it.each(['Classic', 'Foundry'].flatMap(card => [
+ ['viewer', 'Pause, Resume and Stop need the operator role.'],
+ ['list error', 'Printer status unavailable. Controls will return when ODIN can reach the server.'],
+ ['offline', 'Printer offline. Controls unavailable.'],
+].map(([scenario, reason]) => ({ card, scenario, reason }))))(
+ '$card explains $scenario for an active printer only', async ({ card, scenario, reason }) => {
+ const target = { ...printer, last_seen: new Date().toISOString() }
+ if (scenario === 'viewer') state.user.role = 'viewer'
+ if (scenario === 'list error') state.fetch.mockRejectedValue(new Error('Synthetic list failure'))
+ else state.fetch.mockResolvedValue(scenario === 'offline' ? [] : [target])
+ const surface = (p: typeof target) => <PrintControlsProvider><MemoryRouter>{card === 'Classic'
+   ? <PrinterCard printer={p} {...props} /> : <FoundryPrinterCard printer={p as any} />}</MemoryRouter></PrintControlsProvider>
+ const view = render(surface(target))
+ expect(await screen.findByText(reason)).toBeVisible()
+ expect(screen.queryByRole('button', { name: /^(Pause|Resume|Stop)$/ })).toBeNull()
+ view.rerender(surface({ ...target, gcode_state: 'IDLE' }))
+ expect(screen.queryByText(reason)).toBeNull()
+ expect(screen.queryByRole('button', { name: /^(Pause|Resume|Stop)$/ })).toBeNull()
+})
+
 it.each([true, false])('card and floating controls share permission, Stop confirmation, and pending state (allowed=%s)', async allowed => {
  state.allowed = allowed
  const target = { ...printer, api_type: 'moonraker', last_seen: new Date().toISOString() }
@@ -233,6 +253,7 @@ it.each([true, false])('card and floating controls share permission, Stop confir
  await act(async () => {})
  const card = within(screen.getByTestId('printer-card'))
  if (!allowed) {
+   expect(card.getByText('Your role does not have permission to control prints.')).toBeVisible()
    expect(card.queryByRole('button', { name: 'Pause' })).toBeNull()
    expect(card.queryByRole('button', { name: 'Stop' })).toBeNull()
    return

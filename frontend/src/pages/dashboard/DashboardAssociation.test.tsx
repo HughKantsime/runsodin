@@ -1,8 +1,9 @@
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import Dashboard from './Dashboard'
+vi.mock('../../permissions', async original => ({ ...await original<typeof import('../../permissions')>(), canDo: (action: string) => action === 'jobs.cancel' }))
 afterEach(cleanup)
 it('associates only running jobs with the matching printer in the actual dashboard page', () => {
  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
@@ -26,4 +27,24 @@ it('associates only running jobs with the matching printer in the actual dashboa
  expect(within(beta).getByText('Beta current')).toBeInTheDocument()
  expect(within(beta).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '72')
  expect(within(beta).getByText('2h 5m left')).toBeInTheDocument()
+})
+
+it('links an assigned printing job from its printer card and keeps Cancel on a queued job', () => {
+ const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+ client.setQueryData(['stats'], { jobs: {} })
+ client.setQueryData(['printers', 'active', null, null], [
+  { id: 199, name: 'Printer Alpha', gcode_state: 'RUNNING', last_seen: new Date().toISOString(), filament_slots: [] },
+  { id: 200, name: 'Printer Beta', gcode_state: 'IDLE', filament_slots: [] },
+ ])
+ client.setQueryData(['jobs', 'active'], [
+  { id: 1, status: 'printing', printer_id: 199 },
+  { id: 2, status: 'printing', printer_id: null },
+  { id: 3, status: 'pending', printer_id: 200, item_name: 'Queued job' },
+ ])
+ render(<QueryClientProvider client={client}><MemoryRouter><Dashboard /></MemoryRouter></QueryClientProvider>)
+ const alpha = within(screen.getByRole('heading', { name: 'Printer Alpha' }).closest<HTMLElement>('.dashboard-printer-card')!)
+ expect(alpha.getByRole('link', { name: 'Stop print' })).toHaveAttribute('href', '/printers/199')
+ expect(alpha.queryByRole('button', { name: 'Cancel job' })).toBeNull()
+ expect(screen.getAllByRole('link', { name: 'Stop print' })).toHaveLength(1)
+ expect(screen.getByRole('button', { name: 'Cancel job' })).toBeVisible()
 })

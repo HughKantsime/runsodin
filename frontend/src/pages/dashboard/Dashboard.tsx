@@ -47,7 +47,7 @@ import { browserTimeZone, farmDayNote } from '../../utils/farmTime'
 import { canDo } from '../../permissions'
 import { getShortName, slotFullName, formatHours, formatTime, formatDuration, isOnline, isActivePrintState } from '../../utils/shared'
 
-export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onClick }: { printer: any; hasCamera: boolean; onCameraClick: (id: number) => void; activeJob?: any; onClick: () => void }) {
+export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, hasPrintingJob, onClick }: { printer: any; hasCamera: boolean; onCameraClick: (id: number) => void; activeJob?: any; hasPrintingJob?: boolean; onClick: () => void }) {
   const foundry = useFoundry()
   const slots = printer.filament_slots || []
   const LOW_SPOOL_THRESHOLD = 100
@@ -117,6 +117,9 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
             {activeJob?.recording_note && <p className="text-xs">{activeJob.recording_note}</p>}
           </div>
         ) : inlineControls}
+        {(hasPrintingJob || (activeJob?.printer_id != null && !activeJob.awaiting_confirmation)) && (
+          <a href={`/printers/${printer.id}`} className="text-sm underline">Stop print</a>
+        )}
 
         <div className="grid grid-cols-4 gap-1.5 md:gap-2">
           {slots.map((slot, idx) => (
@@ -206,7 +209,7 @@ function JobQueueItem({ job, onStart, onComplete, onCancel }) {
               <CheckCircle size={14} className="md:w-4 md:h-4" />
             </button>
           )}
-          {canDo('jobs.cancel') && (job.status === 'scheduled' || job.status === 'printing' || job.status === 'pending') && (
+          {canDo('jobs.cancel') && (job.status === 'scheduled' || job.status === 'pending') && (
             <button onClick={() => onCancel(job.id)} className="p-1.5 md:p-2 bg-[var(--brand-input-bg)] hover:bg-red-600 rounded-md transition-colors" aria-label="Cancel job">
               <XCircle size={14} className="md:w-4 md:h-4" />
             </button>
@@ -544,6 +547,7 @@ function ClassicDashboard() {
                   printer={printer}
                   hasCamera={cameraIds.has(printer.id)}
                   onCameraClick={setCameraTarget}
+                  hasPrintingJob={activeJobs?.some(j => j.printer_id === printer.id && j.status === 'printing')}
                   activeJob={runningMqttJobs.find(j => j.printer_id === printer.id)}
                   onClick={() => navigate('/printers')}
                 />
