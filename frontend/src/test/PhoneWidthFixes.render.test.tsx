@@ -95,7 +95,7 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     css = (await postcss([tailwind()]).process(await readFile(from, 'utf8'), { from })).css
     const { build } = await import('vite')
     // Under Vitest the build would use the development JSX runtime, which production React lacks.
-    const bundle = await build({ configFile: false, publicDir: false, logLevel: 'silent', mode: 'production', esbuild: { jsxDev: false },
+    const bundle = await build({ configFile: false, publicDir: false, logLevel: 'silent', mode: 'production', oxc: { jsx: { development: false } },
       define: { 'process.env.NODE_ENV': '"production"' },
       build: { write: false, lib: { entry: 'src/test/reservationTimelineFixture.tsx', name: 'TimelineFixture', formats: ['iife'] } } })
     const output = Array.isArray(bundle) ? bundle[0] : bundle
