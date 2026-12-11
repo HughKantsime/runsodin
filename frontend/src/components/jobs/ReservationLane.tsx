@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { orgs, timeline, users } from '../../api'
@@ -17,6 +17,41 @@ type Props = {
 
 type Selection = { at: number } | { booking: PrinterReservation }
 
+// Use the painted widths so zoom, font changes and the sticky printer column
+// all participate in the same fit check as the reservation buttons.
+function ReserveLabel({ rows, start, end }: { rows: PrinterReservation[]; start: number; end: number }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  const [left, setLeft] = useState<number | null>(null)
+  useLayoutEffect(() => {
+    const label = ref.current!
+    const button = label.parentElement!
+    const lane = button.parentElement!
+    const scroller = lane.closest('.overflow-auto, .f-schedule-scroll')
+    const printerCell = lane.closest('.timeline-grid, .f-lane-track')?.previousElementSibling
+    const bookings = [...lane.querySelectorAll('button')].filter(el => el !== button)
+    function measure() {
+      const bounds = button.getBoundingClientRect()
+      const width = label.getBoundingClientRect().width
+      const limit = Math.min(bounds.right, scroller?.getBoundingClientRect().right ?? bounds.right)
+      let x = Math.max(bounds.left, printerCell?.getBoundingClientRect().right ?? bounds.left)
+      const occupied = bookings.map(el => el.getBoundingClientRect()).sort((a, b) => a.left - b.left)
+      for (const box of occupied) {
+        if (x + width <= box.left) break
+        x = Math.max(x, box.right)
+      }
+      setLeft(width > 0 && x + width <= limit ? x - bounds.left : null)
+    }
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    for (const el of [label, button, scroller, printerCell, ...bookings]) if (el) observer?.observe(el)
+    scroller?.addEventListener('scroll', measure, { passive: true })
+    return () => { observer?.disconnect(); scroller?.removeEventListener('scroll', measure) }
+  }, [rows, start, end])
+  return <span ref={ref} aria-hidden="true"
+    className="absolute top-1/2 -translate-y-1/2 z-30 w-max whitespace-nowrap px-1 bg-[var(--brand-card-bg)]"
+    style={{ left: left ?? 0, visibility: left == null ? 'hidden' : 'visible' }}>Reserve</span>
+}
+
 export default function ReservationLane({ data, printer, start, end, list }: Props) {
   const [selection, setSelection] = useState<Selection | null>(null)
   const actor = getCurrentUser()
@@ -25,11 +60,8 @@ export default function ReservationLane({ data, printer, start, end, list }: Pro
   const rows = (data.reservations || []).filter(r => r.printer_id === printer.id)
   const canReserve = actor?.id && ['operator', 'admin'].includes(actor.role)
   const name = printer.nickname || printer.name
-  // Keep the raised label inside the free space before the first visible booking.
-  const firstBooking = rows.reduce((first, r) => Date.parse(r.ends_at) > start
-    ? Math.min(first, Math.max(start, Date.parse(r.starts_at))) : first, end)
   const reserve = canReserve ? <button type="button" aria-label={`Reserve ${name}`}
-    className={list ? 'underline' : 'absolute inset-0 w-full text-left hover:bg-[var(--brand-input-bg)]'}
+    className={list ? 'underline' : 'reserve-space absolute inset-0 w-full text-left hover:bg-[var(--brand-input-bg)]'}
     onClick={event => {
       event.stopPropagation()
       const box = event.currentTarget.getBoundingClientRect()
@@ -37,16 +69,11 @@ export default function ReservationLane({ data, printer, start, end, list }: Pro
         : start + Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) * (end - start)
       setSelection({ at: Math.floor(Math.min(at, end - 900000) / 900000) * 900000 })
     }}>
-    {list ? 'Reserve' : (
-      <span className="relative z-30 inline-block overflow-hidden align-middle bg-[var(--brand-card-bg)]"
-        style={{ maxWidth: `${100 * (firstBooking - start) / (end - start)}%` }}>
-        <span className="px-1">Reserve</span>
-      </span>
-    )}
+    {list ? 'Reserve' : <ReserveLabel rows={rows} start={start} end={end} />}
   </button> : null
 
   return <>
-    <div className={list ? 'space-y-1 p-2' : 'absolute inset-x-0 bottom-0 h-5 overflow-hidden text-xs'}
+    <div className={list ? 'space-y-1 p-2' : 'reservation-lane absolute inset-x-0 bottom-0 h-5 overflow-hidden text-xs'}
       aria-label={`${name} reservations`}>
       {list && (canReserve || rows.length > 0) && <strong className="mr-2">{name}</strong>}
       {reserve}
@@ -56,7 +83,7 @@ export default function ReservationLane({ data, printer, start, end, list }: Pro
         const times = reservationTimes(r, zone)
         const label = `${r.holder}${r.note ? ' · ' + r.note : ''}`
         return <button type="button" key={r.id} title={`${label} · ${times}`} aria-label={`${label} · ${times}`}
-          className={list ? 'block underline' : 'absolute inset-y-0 z-10 truncate border-x px-1 text-left bg-[var(--brand-card-bg)]'}
+          className={list ? 'block underline' : 'reservation-booking absolute inset-y-0 z-10 truncate border-x px-1 text-left bg-[var(--brand-card-bg)]'}
           style={list ? undefined : { left: `${100 * (left - start) / (end - start)}%`, width: `${100 * (right - left) / (end - start)}%`,
             backgroundImage: 'repeating-linear-gradient(135deg, transparent 0 4px, var(--brand-card-border) 4px 6px)' }}
           onClick={e => { e.stopPropagation(); setSelection({ booking: r }) }}>{label}{list && ` · ${times}`}</button>

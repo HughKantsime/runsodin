@@ -577,15 +577,14 @@ def test_printer_slot_nozzles_on_list_and_detail(board, offline_store, protocol,
         check([None] * 3)
 
 
-def test_mapping_preview_uses_verified_file_source_ids_and_reported_slot_numbers(board, offline_store, tmp_path):
+@pytest.fixture
+def nozzle_picker(board, offline_store, tmp_path):
     from modules.archives.routes import archives_crud
     from modules.models_library.routes import print_files
-    from tests.test_contracts.test_h2d_source_mapping import fixture
     monitor, client, issue = board
     client.app.include_router(print_files.router)
     client.app.include_router(archives_crud.router)
     path = tmp_path / 'sparse.3mf'
-    path.write_bytes(fixture(used=(1,), tower=True))
     report(monitor, ams={'ams': [{'id': '1', 'info': '0', 'tray': [{'id': '0', 'tray_type': 'PLA'}]}]})
     offline_store.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type) "
                                "SELECT 199,5,'PLA' WHERE NOT EXISTS (SELECT 1 FROM filament_slots "
@@ -597,12 +596,19 @@ def test_mapping_preview_uses_verified_file_source_ids_and_reported_slot_numbers
                                "VALUES(701,701,199,701,1,'known')"))
     offline_store.commit()
 
-    def picker(route, headers):
-        response = client.get(route + '?printer_id=199', headers=headers)
+    def picker(route, headers, **params):
+        response = client.get(route, params={'printer_id': 199, **params}, headers=headers)
         assert response.status_code == 200, response.text
         result = response.json()
         return result.get('ams_preview', result)
 
+    return path, picker, issue
+
+
+def test_mapping_preview_uses_verified_file_source_ids_and_reported_slot_numbers(nozzle_picker):
+    from tests.test_contracts.test_h2d_source_mapping import fixture
+    path, picker, issue = nozzle_picker
+    path.write_bytes(fixture(used=(1,), tower=True))
     headers = issue(['read:printers', 'read:models', 'read:jobs'])
     for route in ('/print-files/701', '/archives/701/ams-preview'):
         result = picker(route, headers)
@@ -612,3 +618,34 @@ def test_mapping_preview_uses_verified_file_source_ids_and_reported_slot_numbers
     assert all('nozzle' not in slot for slot in restricted['available'])
     path.unlink()
     assert 'extruder' not in picker('/print-files/701', headers)['required'][0]
+
+
+def test_archive_nozzle_preview_reads_only_the_requested_plate(nozzle_picker, offline_store):
+    import io
+    import zipfile
+    from xml.etree import ElementTree as ET
+    from tests.test_contracts.test_h2d_source_mapping import fixture
+    path, picker, issue = nozzle_picker
+    offline_store.execute(text("UPDATE print_files SET filaments_json=:rows WHERE id=701"),
+                          {'rows': json.dumps([{'slot': 1, 'type': 'PLA'}])})
+    offline_store.commit()
+    root = ET.Element('config')
+    with zipfile.ZipFile(path, 'w') as package:
+        for number in (1, 2):
+            with zipfile.ZipFile(io.BytesIO(fixture(mapping=(number,), tower=True))) as source:
+                if number == 1:
+                    package.writestr('Metadata/project_settings.config', source.read('Metadata/project_settings.config'))
+                plate = ET.fromstring(source.read('Metadata/slice_info.config')).find('plate')
+                plate.find("metadata[@key='index']").set('value', str(number))
+                root.append(plate)
+                for ext in ('json', 'gcode'):
+                    package.writestr(f'Metadata/plate_{number}.{ext}', source.read(f'Metadata/plate_1.{ext}'))
+        package.writestr('Metadata/slice_info.config', ET.tostring(root))
+    headers = issue(['read:printers', 'read:models', 'read:jobs'])
+    route = '/archives/701/ams-preview'
+    for index, expected in ((0, 1), (1, 0)):
+        assert picker(route, headers, plate_index=index)['required'][0]['extruder'] == expected
+    for params in ({}, {'plate_index': 2}):
+        result = picker(route, headers, **params)
+        assert 'extruder' not in result['required'][0]
+        assert next(s for s in result['available'] if s['slot'] == 5)['nozzle'] == 'right'

@@ -232,6 +232,18 @@
   }
 }
 
+/* Keep the lane's keyboard outline inside the clip and visible across bookings. */
+.reserve-space:focus-visible { outline-offset: -3px !important; }
+.reserve-space:focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  outline: inherit;
+  outline-offset: inherit;
+  pointer-events: none;
+}
+
 /* Selection color */
 ::selection {
   background: var(--brand-selection-bg);

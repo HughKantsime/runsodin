@@ -83,9 +83,9 @@ function TimelineHeader({ startDate, days, slotWidth, zone }) {
   }
 
   return (
-    <div className="flex bg-[var(--brand-card-bg)] border-b border-[var(--brand-card-border)] sticky top-0 z-10">
+    <div className="flex bg-[var(--brand-card-bg)] border-b border-[var(--brand-card-border)] sticky top-0 z-50">
       <div
-        className="shrink-0 sticky left-0 z-20 bg-[var(--brand-card-bg)] border-r border-[var(--brand-card-border)] px-3 py-2 font-medium text-sm"
+        className="shrink-0 sticky left-0 z-[60] bg-[var(--brand-card-bg)] border-r border-[var(--brand-card-border)] px-3 py-2 font-medium text-sm"
         style={{ width: PRINTER_COL_WIDTH }}
       >
         Printer{zone && <div className="truncate text-xs font-normal" title={zone}>{zone}</div>}
@@ -506,7 +506,7 @@ function ClassicTimeline() {
       </div>
 
       {/* Desktop Gantt chart (md+) */}
-      <div className="hidden md:flex flex-1 overflow-auto relative" ref={scrollAreaRef}>
+      <div className="hidden md:flex flex-1 overflow-auto relative isolate" ref={scrollAreaRef}>
         {isLoading ? (
           <PageState kind="loading" className="flex items-center justify-center h-64 text-[var(--brand-text-muted)] text-sm w-full">Loading...</PageState>
         ) : (!timelineData?.slots?.length && !printersData?.length) ? (
@@ -516,7 +516,7 @@ function ClassicTimeline() {
             <button onClick={() => navigate('/jobs')} className="text-sm text-[var(--brand-primary)] hover:text-[var(--brand-primary)]/80 transition-colors">Go to Jobs &rarr;</button>
           </div>
         ) : (
-          <div className="min-w-max">
+          <div className="min-w-max self-start">
             <TimelineDateHeader startDate={startDate} days={days} slotWidth={slotWidth} zone={calendarZone} />
             <TimelineHeader startDate={startDate} days={days} slotWidth={slotWidth} zone={calendarZone} />
 

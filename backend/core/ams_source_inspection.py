@@ -411,7 +411,7 @@ def inspect_single_source_ams(payload: bytes, plate_index: int = 0) -> VerifiedS
     return VerifiedSingleSource(verified.plate_index, source.source_index, source.material, source.extruder)
 
 
-def inspect_ams_sources(payload: bytes, plate_index: int = 0, *, single_source=False) -> VerifiedSources:
+def inspect_ams_sources(payload: bytes, plate_index: int = 0, *, single_source=False, allow_multiple_plates=False) -> VerifiedSources:
     """Refuse ambiguous/unsupported sources; never infer metadata array order."""
     refusal = 'Unverifiable source mapping'
     try:
@@ -422,8 +422,10 @@ def inspect_ams_sources(payload: bytes, plate_index: int = 0, *, single_source=F
         if size > MAX_ARCHIVE_BYTES:
             raise _SourceRefusal(f'the file is too large to check ({size / (1024 * 1024):.1f} MiB; '
                                  f'the limit is {MAX_ARCHIVE_BYTES // (1024 * 1024)} MiB)')
-        if type(plate_index) is not int or plate_index != 0:
+        if type(plate_index) is not int or plate_index < 0 or (plate_index != 0 and not allow_multiple_plates):
             raise ValueError(refusal)
+        plate_number = str(plate_index + 1)
+        plate_path = f'Metadata/plate_{plate_number}'
         # The member count is checked from the end record before the directory is listed.
         from core.zip_bounds import open_bounded
         with open_bounded(source, max_members=512) as package:
@@ -434,7 +436,7 @@ def inspect_ams_sources(payload: bytes, plate_index: int = 0, *, single_source=F
                 raise _SourceRefusal('archive_member_case_collision')
             plate_members = [e.filename for e in entries
                              if re.fullmatch(r'Metadata/plate_[0-9]+\.gcode', e.filename)]
-            if plate_members != ['Metadata/plate_1.gcode']:
+            if not allow_multiple_plates and plate_members != ['Metadata/plate_1.gcode']:
                 raise ValueError(refusal)
             def member_info(name, limit):
                 member = package.getinfo(name)
@@ -452,19 +454,21 @@ def inspect_ams_sources(payload: bytes, plate_index: int = 0, *, single_source=F
                 if len(result) > limit:
                     raise ValueError(refusal)
                 return result
-            member_info('Metadata/plate_1.gcode', MAX_GCODE_BYTES)
+            member_info(plate_path + '.gcode', MAX_GCODE_BYTES)
             from core.zip_bounds import check_expansion
             check_expansion(package)
             xml = ElementTree.fromstring(read('Metadata/slice_info.config', MAX_XML_BYTES))
             plates = xml.findall('plate')
-            if len(plates) != 1:
-                raise ValueError(refusal)
             if xml.findall('.//plate') != plates:
                 raise _SourceRefusal('slice_plate_structure_unsupported')
-            indexes = [m.get('value') for m in plates[0].findall('metadata') if m.get('key') == 'index']
-            if indexes != ['1']:
+            if not allow_multiple_plates and len(plates) != 1:
                 raise ValueError(refusal)
-            filaments = plates[0].findall('filament')
+            matches = [plate for plate in plates
+                       if plate.find(f"metadata[@key='index'][@value='{plate_number}']") is not None]
+            if len(matches) != 1 or len(matches[0].findall("metadata[@key='index']")) != 1:
+                raise ValueError(refusal)
+            selected = matches[0]
+            filaments = selected.findall('filament')
             if (not 1 <= len(filaments) <= 16
                     or any(not re.fullmatch(r'[1-9]|1[0-6]', f.get('id', '')) for f in filaments)):
                 raise ValueError(refusal)
@@ -475,8 +479,8 @@ def inspect_ams_sources(payload: bytes, plate_index: int = 0, *, single_source=F
                 raise MultipleAMSSources('AMS read and approval require a single-source file; multi-source files are unsupported')
             used = set(by_source)
             source_pattern = '(?:' + '|'.join(str(i) for i in sorted(used)) + ')'
-            if 'Metadata/plate_1.json' in package.namelist():
-                plate = json.loads(read('Metadata/plate_1.json', MAX_XML_BYTES))
+            if plate_path + '.json' in package.namelist():
+                plate = json.loads(read(plate_path + '.json', MAX_XML_BYTES))
                 # Older slicers omit filament_ids; the plate XML and command
                 # scan still verify the source. A present value must agree.
                 if not isinstance(plate, dict):
@@ -491,8 +495,8 @@ def inspect_ams_sources(payload: bytes, plate_index: int = 0, *, single_source=F
             if not isinstance(materials, list) or not max(used) < len(materials) <= 16:
                 raise ValueError(refusal)
             rack = settings.get('printer_model') in ('Bambu Lab H2C', 'H2C')
-            h3c = RackPlate(settings, plates[0], by_source) if settings.get('printer_model') in ('H3C', 'Bambu Lab H3C') else None
-            proof = PlateExtruders(settings, plates[0], used) if not h3c and requires_extruder_proof(settings) else None
+            h3c = RackPlate(settings, selected, by_source) if settings.get('printer_model') in ('H3C', 'Bambu Lab H3C') else None
+            proof = PlateExtruders(settings, selected, used) if not h3c and requires_extruder_proof(settings) else None
             support_flags = settings.get('filament_is_support')
             sources = []
             for index, filament in sorted(by_source.items()):
@@ -517,20 +521,20 @@ def inspect_ams_sources(payload: bytes, plate_index: int = 0, *, single_source=F
                     continue
                 sources.append(VerifiedSource(index, material,
                     proof.extruders[index] if proof else
-                    _rack_source_extruder(settings, plates[0], index) if rack and not single_source else None, grams))
+                    _rack_source_extruder(settings, selected, index) if rack and not single_source else None, grams))
             extruders = {source.source_index: source.extruder for source in sources}
             p2s = _P2STemplate(used) if settings.get('printer_model') == _P2S_MODEL else None
             headers = []
             switches = {620: set(), 621: set()}
             total = 0
-            with package.open(member_info('Metadata/plate_1.gcode', MAX_GCODE_BYTES)) as member, \
+            with package.open(member_info(plate_path + '.gcode', MAX_GCODE_BYTES)) as member, \
                     io.BufferedReader(member, buffer_size=64 * 1024) as code:
                 for line_number, raw_line in enumerate(iter(lambda: code.readline(MAX_GCODE_LINE_BYTES + 1), b''), 1):
                     if len(raw_line) > MAX_GCODE_LINE_BYTES:
                         raise ValueError(refusal)
                     total += len(raw_line)
                     if total > MAX_GCODE_BYTES:
-                        raise _SourceRefusal(f'plate_1.gcode is too large to check ({total} bytes; '
+                        raise _SourceRefusal(f'plate_{plate_number}.gcode is too large to check ({total} bytes; '
                                              f'the limit is {MAX_GCODE_BYTES} bytes)')
                     line = raw_line.decode('utf-8')
                     line = line[:-2] if line.endswith('\r\n') else line.removesuffix('\n')
@@ -624,7 +628,7 @@ def inspect_ams_sources(payload: bytes, plate_index: int = 0, *, single_source=F
             if (any(value is None for value in expected_materials) or headers != [expected_materials]
                     or (not h3c and switches != {620: used, 621: used})):
                 raise ValueError(refusal)
-        return VerifiedSources(0, tuple(sources))
+        return VerifiedSources(plate_index, tuple(sources))
     except (MultipleAMSSources, _SourceRefusal, RackPlateError):
         raise
     except Exception:

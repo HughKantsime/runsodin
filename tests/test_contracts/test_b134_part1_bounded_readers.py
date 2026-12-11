@@ -442,9 +442,9 @@ def test_h3c_rack_sources_runs_on_3mf_executor_thread(tmp_path, monkeypatch):
     ams_mapping._file_sources.cache_clear()
     original = ams_mapping._file_sources.__wrapped__
 
-    def spy(path, identity, plate_index):
+    def spy(path, identity, plate_index, allow_multiple_plates):
         observed_threads.append(threading.current_thread().name)
-        return original(path, identity, plate_index)
+        return original(path, identity, plate_index, allow_multiple_plates)
 
     monkeypatch.setattr(ams_mapping, "_file_sources", spy)
     caller_thread = threading.current_thread().name

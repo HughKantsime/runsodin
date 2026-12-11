@@ -166,7 +166,7 @@ def create_ams_start_gate(engine, *, admission_inputs, staged_path, mapping, tar
         if isinstance(detail, RackMessage):
             return record_refusal(checked, detail.code, detail)
         if read_ms is not None:
-            detail += f'; ams_read_ms={read_ms}'
+            detail += f' (ams_read_ms={read_ms})' if code == 'ams_binding_mismatch' else f'; ams_read_ms={read_ms}'
         return record_refusal(checked, code, detail)
 
     def runtime_current():

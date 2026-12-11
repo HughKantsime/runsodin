@@ -3,7 +3,6 @@ import SerialNumberSettings from '../components/jobs/SerialNumberSettings'
 import PackByScan from '../components/orders/PackByScan'
 import type { OrderItem } from '../types/order'
 import SerialLookup from '../pages/jobs/SerialLookup'
-import Timeline from '../pages/jobs/Timeline'
 import { Routes, Route } from 'react-router-dom'
 import PieceSerials from '../components/jobs/PieceSerials'
 import { serialSequences } from '../api/serialSequences'
@@ -15,7 +14,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
-import { chromium, type Browser } from '@playwright/test'
+import { chromium, type Browser, type Page } from '@playwright/test'
 import postcss from 'postcss'
 import tailwind from '@tailwindcss/postcss'
 import { CreateJobModal, EditJobModal } from '../components/jobs/JobModals'
@@ -71,33 +70,46 @@ function mount(children: React.ReactNode, client = new QueryClient({ defaultOpti
   return render(<QueryClientProvider client={client}><MemoryRouter>{children}</MemoryRouter></QueryClientProvider>)
 }
 
+// Keep React mounted in Chromium for lane measurement, focus and real booking clicks.
+let timelineScript: string
+async function openTimeline(page: Page, family = 'classic', mode = 'dark') {
+  await page.clock.setFixedTime(new Date('2026-10-12T00:15:00Z'))
+  await page.route('**/*', route => {
+    switch (new URL(route.request().url()).pathname) {
+      case '/': return route.fulfill({ contentType: 'text/html', body:
+        `<!doctype html><html class="${mode}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><div id="root" style="height:480px"></div></html>` })
+      case '/api/auth/me': return route.fulfill({ json: { id: 2, role: 'operator', username: 'Operator' } })
+      case '/api/permissions': return route.fulfill({ json: { page_access: {}, action_access: {} } })
+      default: return route.abort()
+    }
+  })
+  await page.goto('http://timeline.test/')
+  await page.addScriptTag({ content: timelineScript })
+}
+
 // Same opt-in as RestartQuestion.render.test.tsx: uses installed Chromium only,
 // setContent rather than a server, and refuses all browser network requests.
 describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered layout', () => {
   beforeAll(async () => {
     const from = join(process.cwd(), 'src/index.css')
     css = (await postcss([tailwind()]).process(await readFile(from, 'utf8'), { from })).css
+    const { build } = await import('vite')
+    // Under Vitest the build would use the development JSX runtime, which production React lacks.
+    const bundle = await build({ configFile: false, publicDir: false, logLevel: 'silent', mode: 'production', esbuild: { jsxDev: false },
+      define: { 'process.env.NODE_ENV': '"production"' },
+      build: { write: false, lib: { entry: 'src/test/reservationTimelineFixture.tsx', name: 'TimelineFixture', formats: ['iife'] } } })
+    const output = Array.isArray(bundle) ? bundle[0] : bundle
+    if (!('output' in output)) throw new Error('Expected a browser bundle')
+    timelineScript = output.output.find(chunk => chunk.type === 'chunk')!.code
     browser = await chromium.launch({ headless: true })
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
 
   it.each(['dark', 'light'])('keeps Reserve readable in the %s Timeline on desktop and phone', async mode => {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 844 } })
+    const page = await browser.newPage({ timezoneId: 'UTC', viewport: { width: 1280, height: 844 } })
     try {
-      const midnight = new Date(2026, 9, 12)
-      vi.useFakeTimers({ toFake: ['Date'] })
-      vi.setSystemTime(+midnight + 15 * 60000) // At default zoom the line crosses the label 20 px into the lane.
-      vi.spyOn(permissions, 'getCurrentUser').mockReturnValue({ id: 2, role: 'operator', username: 'Operator' })
-      const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
-      client.setQueryData(['printers'], [{ id: 1, name: 'West' }, { id: 2, name: 'East' }])
-      const start = midnight.toISOString(), end = new Date(+midnight + 3600000).toISOString()
-      client.setQueryData(['timeline', start, 7], { reservations_enabled: true, farm_timezone: 'UTC',
-        slots: [{ printer_id: 1, job_id: 1, item_name: 'Bracket', status: 'printing', start, end }],
-        reservations: [{ id: 1, printer_id: 2, holder: 'Workshop', starts_at: start, ends_at: end }] })
-      const view = mount(<Timeline />, client)
-      await page.route('**/*', route => route.abort())
-      await page.setContent(`<!doctype html><html class="${mode}"><head><meta name="viewport" content="width=device-width"><style>${css}</style></head><body>${view.container.innerHTML}</body></html>`)
+      await openTimeline(page, 'classic', mode)
       const reserve = page.getByRole('button', { name: 'Reserve West' })
       const label = reserve.locator(':scope > span')
       const line = page.getByTestId('timeline-now-line')
@@ -134,7 +146,82 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       expect(phoneLabel.x).toBeGreaterThanOrEqual(printer.x + printer.width)
       expect(phoneLabel.x + phoneLabel.width).toBeLessThanOrEqual(390)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
-    } finally { vi.useRealTimers(); await page.close() }
+    } finally { await page.close() }
+  })
+
+  it.each(['classic', 'foundry'])('keeps the time header above scrolled printer cells and Reserve labels in %s', async family => {
+    const page = await browser.newPage({ timezoneId: 'UTC', viewport: { width: 1280, height: 844 } })
+    try {
+      await openTimeline(page, family)
+      if (family === 'foundry') await page.getByText('Open the job planner').click()
+      const grid = page.locator('.timeline-grid[data-printer-id="1"]')
+      await grid.waitFor({ state: 'visible' })
+      const covered = await grid.evaluate(el => {
+        const scroller = el.closest<HTMLElement>('.overflow-auto')!
+        scroller.style.flex = 'none'
+        scroller.style.height = '230px'
+        scroller.scrollIntoView({ block: 'center' })
+        const header = scroller.querySelector<HTMLElement>('.sticky.top-0')!
+        const corner = header.firstElementChild!
+        const label = el.querySelector<HTMLElement>('button[aria-label="Reserve West"] > span')!
+        scroller.scrollTop += label.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 6
+        const y = label.getBoundingClientRect().top + 4
+        const name = el.previousElementSibling!
+        const stack = (x: number) => document.elementsFromPoint(x, y)
+        const atLabel = stack(label.getBoundingClientRect().left + 5)
+        const atName = stack(name.getBoundingClientRect().left + 5)
+        return { scrolled: scroller.scrollTop > 0, label: atLabel.includes(label) && header.contains(atLabel[0]),
+          printer: atName.includes(name) && corner.contains(atName[0]) }
+      })
+      expect(covered).toEqual({ scrolled: true, label: true, printer: true })
+    } finally { await page.close() }
+  })
+
+  it.each(['classic', 'foundry'])('places Reserve in the first fitting gap and opens the adjacent booking in %s', async family => {
+    const page = await browser.newPage({ timezoneId: 'UTC', viewport: { width: 1280, height: 844 } })
+    try {
+      await openTimeline(page, family)
+      const reserve = page.getByRole('button', { name: 'Reserve East' })
+      const label = reserve.locator('span')
+      await label.waitFor({ state: 'visible' })
+      const box = (await label.boundingBox())!
+      expect(await label.evaluate(el => {
+        const word = document.createRange()
+        word.selectNodeContents(el)
+        const text = word.getBoundingClientRect(), painted = el.getBoundingClientRect()
+        return text.width > 0 && text.left >= painted.left && text.right <= painted.right
+      })).toBe(true)
+      for (const holder of ['Workshop', 'Class']) {
+        const booking = (await page.getByRole('button', { name: new RegExp('^' + holder) }).boundingBox())!
+        expect(box.x).toBeGreaterThanOrEqual(booking.x + booking.width - 0.02)
+      }
+      const booking = page.getByRole('button', { name: /^Class/ })
+      const edge = (await booking.boundingBox())!
+      expect(box.x).toBeCloseTo(edge.x + edge.width, 1)
+      const fullLane = page.getByRole('button', { name: 'Reserve South' })
+      expect(await fullLane.isVisible()).toBe(true)
+      expect(await fullLane.locator('span').isVisible()).toBe(false)
+
+      for (let step = 0; step < 60 && !await reserve.evaluate(el => el === document.activeElement); step++) {
+        await page.keyboard.press('Tab')
+      }
+      expect(await reserve.evaluate(el => {
+        if (!el.matches(':focus-visible')) return false
+        const style = getComputedStyle(el)
+        const extent = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset)
+        const button = el.getBoundingClientRect(), lane = el.parentElement!.getBoundingClientRect()
+        return style.outlineStyle === 'solid' && parseFloat(style.outlineWidth) > 0 &&
+          button.top - extent >= lane.top && button.bottom + extent <= lane.bottom &&
+          button.left - extent >= lane.left && button.right + extent <= lane.right
+      })).toBe(true)
+      // Use the physical right edge so a raised label stealing pointer events fails the test.
+      await booking.scrollIntoViewIfNeeded()
+      const rect = (await booking.boundingBox())!
+      await page.mouse.click(rect.x + rect.width - 2, rect.y + rect.height / 2)
+      const drawer = page.getByRole('dialog', { name: 'Reservation on East' })
+      await drawer.waitFor()
+      expect(await drawer.getByText('Class', { exact: true }).isVisible()).toBe(true)
+    } finally { await page.close() }
   })
 
   it('shows hook history and hides hook setup at 390 px', async () => {

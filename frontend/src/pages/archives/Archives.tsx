@@ -153,11 +153,11 @@ function ArchiveDetail({ archive, onClose, onDelete, onNotesUpdate, onTagsUpdate
   const plateCount = archive.plate_count || 1
   const targetPrinter = (printerList || []).find(p => String(p.id) === String(reprintPrinterId))
   const { data: amsPreview, isLoading: amsLoading, isError: amsError } = useQuery({
-    queryKey: ['archive-ams-preview', archive.id, reprintPrinterId],
-    queryFn: () => archives.amsPreview(archive.id, parseInt(reprintPrinterId)),
+    queryKey: ['archive-ams-preview', archive.id, reprintPrinterId, reprintPlate],
+    queryFn: () => archives.amsPreview(archive.id, parseInt(reprintPrinterId), reprintPlate),
     enabled: showReprint && !!reprintPrinterId,
   })
-  const mapping = useAmsMapping(amsPreview, `${archive.id}:${reprintPrinterId}`)
+  const mapping = useAmsMapping(amsPreview, `${archive.id}:${reprintPrinterId}:${reprintPlate}`)
   const canApplyMapping = supportsFilamentMapping(targetPrinter)
 
   const handleReprint = async () => {
