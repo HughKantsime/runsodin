@@ -828,6 +828,8 @@ def main():
             c.execute(text("INSERT INTO filament_slots(id,printer_id,slot_number,tray_observation,do_not_feed,do_not_feed_note) VALUES(990046,990046,990046,:state,TRUE,'Feed fault')"), {'state':'{"id":"roundtrip046"}'})
             c.execute(text("INSERT INTO tray_confirmations(state_id,slot_id,decision,spool_id) VALUES(:state,990046,'same',990046)"), {'state':'6'*32})
             c.execute(text("INSERT INTO printers(id,name) VALUES(990070,'Retired workshop')"))
+            c.execute(text("INSERT INTO print_jobs(id,printer_id,status,started_at,legacy_tray_id_cutoff) "
+                           "VALUES(990088,990046,'running',CURRENT_TIMESTAMP,990088)"))
             c.execute(text("INSERT INTO print_jobs(id,printer_id,printer_name,deleted_printer_public,started_at,status) "
                            "VALUES(990070,990070,'Retired workshop',TRUE,CURRENT_TIMESTAMP,'completed')"))
             c.execute(text("DELETE FROM printers WHERE id=990070"))
@@ -930,6 +932,8 @@ def main():
             assert c.execute(text("SELECT user_id,code_salt,code_hash,used_at IS NOT NULL FROM mfa_recovery_codes "
                                   "WHERE id=990063")).one() == (3, "0" * 32, "0" * 64, True)
             assert c.execute(text("SELECT humidity_percent FROM ams_telemetry WHERE id=990062")).scalar_one() == 38
+            assert c.execute(text("SELECT id,legacy_tray_id_cutoff FROM print_jobs WHERE id IN (990070,990088) ORDER BY id")).all() == [
+                (990070, None), (990088, 990088)]
             assert c.execute(text("SELECT print_birth_nonce,kind,slot,payload FROM print_attempt_evidence "
                                   "WHERE print_job_id=990089")).one() == ("c" * 32, "tray", 3, {})
             assert c.execute(text("SELECT kind,claim,spool_id,grams FROM print_filament_evidence WHERE print_job_id=990061")).one() == ('usage',1,990061,40)

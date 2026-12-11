@@ -303,8 +303,8 @@ def upgrade_tray_evidence(inventory):
 
 
 @pytest.mark.parametrize('case,expected', [
-    ('second_tray_after_end', ('unresolved', 'multiple_trays_observed')),
-    ('incomplete_after_end', ('unresolved', 'tray_evidence_incomplete')),
+    ('other_job_after_end', ('accounted', None)),
+    ('unlinked_incomplete_after_end', ('accounted', None)),
     ('one_tray', ('accounted', None)),
     ('running_during_upgrade', ('unresolved', 'multiple_trays_observed')),
 ])
@@ -321,11 +321,11 @@ def test_legacy_tray_accounting_across_upgrade(inventory, upgrade_tray_evidence,
                       {'key': KEY, 'stamp': None if case == 'one_tray' else '2025-01-01 12:00:10'})
             if case != 'running_during_upgrade':
                 c.execute(text("UPDATE print_jobs SET status='completed',ended_at='2025-01-01 12:01:00' WHERE id=129"))
-            if case in ('second_tray_after_end', 'incomplete_after_end'):
-                key = KEY.replace('job:87:', '')
+            if case in ('other_job_after_end', 'unlinked_incomplete_after_end'):
+                key = KEY.replace('job:87:', 'job:86:')
                 value = '[2]'
-                if case == 'incomplete_after_end':
-                    key, value = key.replace('observed_trays', 'tray_evidence_incomplete'), 'true'
+                if case == 'unlinked_incomplete_after_end':
+                    key, value = KEY.replace('job:87:', '').replace('observed_trays', 'tray_evidence_incomplete'), 'true'
                 c.execute(text("INSERT INTO system_config(key,value,updated_at) VALUES(:key,:value,'2025-01-01 12:01:01')"),
                           {'key': key, 'value': value})
             upgrade_tray_evidence(c)
@@ -333,11 +333,42 @@ def test_legacy_tray_accounting_across_upgrade(inventory, upgrade_tray_evidence,
                 assert record_attempt_tray(c, 129, 1, 2)
 
     assert print_case(inventory, target=None, after_capture=during)[:2] == expected
-    charged = case == 'one_tray'
+    charged = expected[0] == 'accounted'
     assert rows(inventory, 'SELECT spool_id,weight_used_g FROM spool_usage') == ([(56, 165.89)] if charged else [])
     balances = rows(inventory, 'SELECT remaining_weight_g FROM spools WHERE id IN (38,56) ORDER BY id')
     assert balances[0] == (1000,)
     assert balances[1][0] == pytest.approx(834.11 if charged else 1000)
+
+
+@pytest.mark.parametrize('link_birth,reason', [
+    (None, 'missing_material_mapping'),
+    ('previous', 'missing_material_mapping'),
+    ('current', 'tray_evidence_incomplete'),
+])
+def test_pre089_reused_print_ignores_previous_jobs_tray(inventory, upgrade_tray_evidence, link_birth, reason):
+    from core.print_attempts import clear_job_attempts, sqlalchemy_runner
+    setup_slots(inventory)
+    with inventory.begin() as c:
+        c.execute(text("INSERT INTO jobs(id,item_name,printer_id) VALUES(87,'Previous job',1)"))
+        c.execute(text("INSERT INTO print_jobs(id,printer_id,scheduled_job_id,status,started_at) "
+                       "VALUES(129,1,87,'completed',CURRENT_TIMESTAMP)"))
+        c.execute(text("INSERT INTO system_config(key,value) VALUES(:key,'[3]')"), {'key': KEY})
+        c.execute(text("DELETE FROM print_jobs WHERE id=129"))
+
+    def during():
+        with inventory.begin() as c:
+            upgrade_tray_evidence(c)
+            clear_job_attempts(sqlalchemy_runner(c), 87)
+            c.execute(text('DELETE FROM jobs WHERE id=87'))
+            if link_birth is not None:
+                nonce = c.scalar(text("SELECT COALESCE(economic_birth_nonce,'') FROM print_jobs WHERE id=129"))
+                c.execute(text("INSERT INTO print_attempt_evidence(print_job_id,print_birth_nonce,kind,payload) "
+                               "VALUES(129,:birth,'link','{}')"),
+                          {'birth': nonce if link_birth == 'current' else 'previous'})
+
+    assert print_case(inventory, target=None, after_capture=during, job_id=88)[:2] == ('unresolved', reason)
+    assert rows(inventory, 'SELECT spool_id FROM spool_usage') == []
+    assert rows(inventory, 'SELECT remaining_weight_g FROM spools ORDER BY id') == [(1000,)] * 3
 
 
 def test_concurrent_new_trays_union_without_lost_update(inventory):
@@ -377,7 +408,7 @@ def test_driver_json_representation_preserves_tray_union_and_accounting(inventor
         with inventory.begin() as connection:
             connection.execute(text("INSERT INTO system_config(key,value) VALUES(:key,'[3]')"), {'key': KEY})
             upgrade_tray_evidence(connection)
-            assert attempt_accounting._tray_evidence(connection, 129) == ([3], False)
+            assert attempt_accounting._tray_evidence(connection, 129, 87) == ([3], False)
             assert attempt_accounting.record_attempt_tray(connection, 129, 1, 3)
             assert not attempt_accounting.record_attempt_tray(connection, 129, 1, 3)
         observe(inventory, [3, 255])
@@ -760,9 +791,10 @@ def test_print_evidence_spans_a_job_link_and_deletion(inventory, upgrade_tray_ev
         c.execute(text('UPDATE print_jobs SET scheduled_job_id=NULL WHERE id=129'))
         c.execute(text('DELETE FROM jobs WHERE id=87'))
         from modules.archives.attempt_accounting import _tray_evidence
-        assert _tray_evidence(c, 129) == ([1, 2, 3, 4], marker != 'none')
+        incomplete = marker in ('before', 'after', 'legacy_jobless')
+        assert _tray_evidence(c, 129, None) == ([1, 2, 3], incomplete)
         assert resolve_attempt_material_plan(c, {'material_plan': plan}, 129)['reason'] == (
-            'multiple_trays_observed' if marker == 'none' else 'tray_evidence_incomplete')
+            'tray_evidence_incomplete' if incomplete else 'multiple_trays_observed')
 
 
 def test_evidence_is_append_only_and_scoped_to_the_print_birth(inventory):
@@ -778,7 +810,7 @@ def test_evidence_is_append_only_and_scoped_to_the_print_birth(inventory):
             c.execute(text("INSERT OR REPLACE INTO print_attempt_evidence(print_job_id,print_birth_nonce,kind,payload) "
                            "VALUES(129,'','incomplete','true')"))
             assert c.scalar(text("SELECT payload FROM print_attempt_evidence WHERE kind='incomplete'")) == '{}'
-        assert _tray_evidence(c, 129) == ([], True)
+        assert _tray_evidence(c, 129, None) == ([], True)
         assert c.scalar(text("SELECT COUNT(*) FROM print_attempt_evidence WHERE kind='incomplete'")) == 1
     for sql in ("UPDATE print_attempt_evidence SET slot=2 WHERE kind='tray'", "DELETE FROM print_attempt_evidence"):
         with pytest.raises(DBAPIError), inventory.begin() as c:

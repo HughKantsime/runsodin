@@ -506,6 +506,7 @@ def test_running_link_evidence_rolls_back_with_binding(printer_print, monkeypatc
     ('moonraker_auto_match', 'prior_monitor'), ('manual_run', 'manual_usage'), ('manual_run', 'organization'),
     ('jobs_lifecycle', 'reserved'), ('manual_run', 'education_upload'), ('manual_run', 'changed_file'), ('manual_run', 'changed_binding'),
     ('manual_run', 'no_file_owner'), ('manual_run', 'no_measurement'), ('manual_run', 'two_trays'),
+    ('manual_run', 'legacy_job_tray'),
     ('manual_run', 'pending'), ('manual_run', 'pending_manual_after'), ('manual_run', 'relinked'),
     ('manual_run', 'second_slot_before'), ('manual_run', 'second_slot_after'), ('manual_run', 'pending_second_slot'),
     ('manual_run', 'h3c'), ('manual_run', 'h3c_after'),
@@ -520,6 +521,13 @@ def test_running_link_accounting(printer_print, monkeypatch, site, case):
     archive, engine = printer_print
     actor = dict(id=3, username='admin', role='admin', group_id=None)
     family, name = seed_running_link(engine, site, case)
+    if case == 'legacy_job_tray':
+        from tests.test_contracts.test_post027_migration_089 import migration, restore_088_schema
+        from core.schema.migrator import apply_python_migration
+        with engine.begin() as c:
+            restore_088_schema(c)
+            c.execute(text("INSERT INTO system_config(key,value) VALUES('quota_attempt:filament:job:82:print:7001:observed_trays','[0]')"))
+            assert apply_python_migration(c, migration.__name__)
     pid = link_at_site(engine, monkeypatch, site, case, family, name, actor)
     finish_linked_print(engine, site, case, family, pid)
     archive_id = archive.create_print_archive(pid, 9, True)
@@ -549,6 +557,7 @@ def test_running_link_accounting(printer_print, monkeypatch, site, case):
                     'link_without_birth': 'attempt_linkage_changed',
                     'dispatch_name': 'attempt_linkage_changed', 'generic': 'attempt_linkage_changed',
                     'no_measurement': 'unknown_material_quantity', 'two_trays': 'multiple_trays_observed',
+                    'legacy_job_tray': 'tray_evidence_incomplete',
                     'kobra': 'attempt_linkage_changed', 'klipper_multi': 'attempt_linkage_changed',
                     'pending_manual_after': 'manual_usage_during_print'}.get(case)
         assert reason() == expected
@@ -561,7 +570,7 @@ def test_running_link_accounting(printer_print, monkeypatch, site, case):
         assert db.scalar(text("SELECT remaining_weight_g FROM spools WHERE id=7001")) == (
             88 if accounted else 93 if expected == 'manual_usage_during_print' else 100)
         assert db.scalar(text("SELECT remaining_weight_g FROM spools WHERE id=7002")) == 100
-        if case in ('second_slot_before', 'second_slot_after', 'pending_second_slot', 'h3c', 'h3c_after', 'recreated_job', 'receipt'):
+        if case in ('second_slot_before', 'second_slot_after', 'pending_second_slot', 'h3c', 'h3c_after', 'recreated_job', 'receipt', 'legacy_job_tray'):
             from modules.archives.settlement_data import accounting_status
             archive_row = db.execute(text('SELECT * FROM print_archives WHERE id=:id'), {'id': archive_id}).mappings().one()
             status = accounting_status(db, archive_row)

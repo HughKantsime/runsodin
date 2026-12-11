@@ -103,12 +103,12 @@ def test_clear_then_set_across_queued_reports(inventory):
     assert slot(inventory)['assigned_spool_id'] is None
 
 
-def print_case(engine, target=0, observed_tray=None, after_capture=None, materials_json='[{"used_grams":165.89}]'):
+def print_case(engine, target=0, observed_tray=None, after_capture=None, materials_json='[{"used_grams":165.89}]', job_id=87):
     from modules.archives.attempt_accounting import capture_attempt_spools, account_archive, record_attempt_tray
     with engine.begin() as c:
         c.execute(text("INSERT INTO print_files(id,filename,org_id,filament_weight_grams,filaments_json) VALUES(8,'fixture.3mf',1,165.89,:materials)"), dict(materials=materials_json))
-        c.execute(text("INSERT INTO jobs(id,item_name,status,printer_id,charged_to_org_id,print_file_id,ams_mapping) VALUES(87,'fixture','completed',1,1,8,:mapping)"),dict(mapping=json.dumps([target]) if target is not None else None))
-        c.execute(text("INSERT INTO print_jobs(id,printer_id,scheduled_job_id,status,started_at) VALUES(129,1,87,'running',CURRENT_TIMESTAMP)"))
+        c.execute(text("INSERT INTO jobs(id,item_name,status,printer_id,charged_to_org_id,print_file_id,ams_mapping) VALUES(:job,'fixture','completed',1,1,8,:mapping)"),dict(job=job_id, mapping=json.dumps([target]) if target is not None else None))
+        c.execute(text("INSERT INTO print_jobs(id,printer_id,scheduled_job_id,status,started_at) VALUES(129,1,:job,'running',CURRENT_TIMESTAMP)"), dict(job=job_id))
         assert capture_attempt_spools(c,129,1,source='fixture')
         snapshot = c.execute(text('SELECT spool_snapshot FROM print_jobs WHERE id=129')).scalar_one()
         if observed_tray is not None:
@@ -116,8 +116,8 @@ def print_case(engine, target=0, observed_tray=None, after_capture=None, materia
     if after_capture:
         after_capture()
     with engine.begin() as c:
-        c.execute(text("INSERT INTO print_archives(id,print_job_id,printer_id,job_id,print_name,status,ownership_state,org_id) VALUES(129,129,1,87,'fixture','completed','known',1)"))
-        outcome, reason, entries = account_archive(c,archive_id=129,print_job_id=129,printer_id=1,snapshot_json=snapshot,scheduled_job_id=87,measured_grams=None,success=True)
+        c.execute(text("INSERT INTO print_archives(id,print_job_id,printer_id,job_id,print_name,status,ownership_state,org_id) VALUES(129,129,1,:job,'fixture','completed','known',1)"), dict(job=job_id))
+        outcome, reason, entries = account_archive(c,archive_id=129,print_job_id=129,printer_id=1,snapshot_json=snapshot,scheduled_job_id=job_id,measured_grams=None,success=True)
         c.execute(text('UPDATE print_archives SET accounting_state=:state,accounting_reason=:reason WHERE id=129'),dict(state=outcome,reason=reason))
     return outcome, reason, entries
 

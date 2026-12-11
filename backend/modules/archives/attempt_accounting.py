@@ -6,6 +6,7 @@ how much; accounting must resolve an explicit complete mapping separately.
 from __future__ import annotations
 
 import json
+import re
 from decimal import Decimal, InvalidOperation
 from core.db_utils import _postgres_placeholders
 
@@ -60,10 +61,10 @@ def mark_attempt_tray_evidence_incomplete(connection, print_job_id, printer_id):
                 "VALUES(?,?,'incomplete','{}') ON CONFLICT DO NOTHING", (print_job_id, row[0]))
 
 
-def _tray_evidence(connection, print_job_id):
+def _tray_evidence(connection, print_job_id, scheduled_job_id):
     rows = execute(connection,
         "SELECT e.kind,e.slot FROM print_attempt_evidence e JOIN print_jobs p ON p.id=e.print_job_id "
-        "AND COALESCE(p.economic_birth_nonce,'')=e.print_birth_nonce WHERE p.id=? AND e.kind IN ('tray','incomplete')",
+        "AND COALESCE(p.economic_birth_nonce,'')=e.print_birth_nonce WHERE p.id=?",
         (print_job_id,)).fetchall()
     trays = {slot for kind, slot in rows if kind == 'tray'}
     incomplete = any(kind == 'incomplete' for kind, _ in rows)
@@ -71,20 +72,27 @@ def _tray_evidence(connection, print_job_id):
                (print_job_id,)).fetchone() is None:
         return sorted(trays), incomplete
     prefix = 'quota_attempt:filament:'
-    suffix = f'print:{int(print_job_id)}:'
-    legacy = execute(connection,
-        'SELECT key,value FROM system_config WHERE key IN (?,?) OR key LIKE ?',
-        (prefix + suffix + 'observed_trays', prefix + suffix + 'tray_evidence_incomplete',
-         prefix + 'job:%:' + suffix + '%')).fetchall()
-    for key, value in legacy:
-        head, _, kind = key.rpartition(':' + suffix)
-        if head != prefix[:-1]:
-            job_prefix = prefix + 'job:'
-            if not head.startswith(job_prefix) or not head[len(job_prefix):].isascii() or not head[len(job_prefix):].isdigit():
-                continue
-        if kind == 'tray_evidence_incomplete':
+    print_prefix = f'print:{int(print_job_id)}:'
+    job_prefix = '' if scheduled_job_id is None else f'job:{int(scheduled_job_id)}:'
+    own_prefix = prefix + job_prefix + print_prefix
+    observed_key = own_prefix + 'observed_trays'
+    incomplete_key = own_prefix + 'tray_evidence_incomplete'
+    if any(kind == 'link' for kind, _ in rows):
+        # A running link can span two legacy keys. Neither the job nor the
+        # print ID alone proves that the other key belongs to this birth.
+        keys = execute(connection, 'SELECT key FROM system_config WHERE key IN (?,?) OR key LIKE ?',
+                       (prefix + print_prefix + 'observed_trays', prefix + print_prefix + 'tray_evidence_incomplete',
+                        prefix + 'job:%:' + print_prefix + '%'))
+        pattern = re.compile(prefix + r'(?:job:(?:0|-?[1-9][0-9]*):)?' + print_prefix
+                             + r'(?:observed_trays|tray_evidence_incomplete)')
+        if any(key not in (observed_key, incomplete_key) and pattern.fullmatch(key) for (key,) in keys.fetchall()):
             incomplete = True
-        elif kind == 'observed_trays':
+    legacy = execute(connection,
+        'SELECT key,value FROM system_config WHERE key IN (?,?)', (observed_key, incomplete_key)).fetchall()
+    for key, value in legacy:
+        if key == incomplete_key:
+            incomplete = True
+        else:
             try:
                 values = _json_value(value)
             except ValueError:
@@ -107,7 +115,7 @@ def resolve_attempt_material_plan(connection, snapshot, print_job_id):
             or plan.get('reason') != 'missing_material_mapping'
             or not isinstance(plan.get('observed_tray_fallback'), dict)):
         return plan
-    trays, incomplete = _tray_evidence(connection, print_job_id)
+    trays, incomplete = _tray_evidence(connection, print_job_id, plan.get('scheduled_job_id'))
     if incomplete:
         return dict(plan, reason='tray_evidence_incomplete')
     if not trays:
