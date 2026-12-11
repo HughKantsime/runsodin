@@ -25,6 +25,10 @@ class SpoolmanURLRefused(ValueError):
     """The configured Spoolman URL is not an allowed destination."""
 
 
+class SpoolmanResolutionError(SpoolmanURLRefused):
+    """DNS failed before a request could be sent."""
+
+
 class SpoolmanRowLimitError(ValueError):
     """Spoolman returned more records than ODIN's import limit."""
 
@@ -79,7 +83,9 @@ def spoolman_destination_ips(hostname: str, port: int) -> list:
     try:
         name = webhook_utils.normalize_hostname(hostname)
         infos = webhook_utils._real_getaddrinfo(name, port, type=socket.SOCK_STREAM)
-    except (socket.gaierror, UnicodeError, OSError):
+    except OSError:
+        raise SpoolmanResolutionError("Spoolman host could not be resolved") from None
+    except UnicodeError:
         raise SpoolmanURLRefused(f"Spoolman destination refused: host {hostname!r} could not be resolved") from None
     addresses = []
     for *_ignored, sockaddr in infos:

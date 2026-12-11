@@ -298,9 +298,9 @@ def test_printer_observed_completion_refused_by_spoolman_is_recorded_failed_not_
     assert _wait_outbox_state(engine, "failed")
     with engine.connect() as conn:
         row = conn.execute(text("SELECT spoolman_spool_id,grams_used,state,outcome_reason FROM filament_delivery_outbox")).one()
-        assert tuple(row) == (999, 40, "failed", "HTTP 404")
+        assert tuple(row) == (999, 40, "failed", "spool missing in Spoolman")
         assert conn.execute(text("SELECT remaining_weight_g FROM spools WHERE id=7099")).scalar_one() == 960
-    assert any("Spoolman usage failed" in r.getMessage() and "reason=HTTP 404" in r.getMessage() for r in caplog.records)
+    assert any("Spoolman usage failed" in r.getMessage() and "reason=spool missing in Spoolman" in r.getMessage() for r in caplog.records)
 
 
 def test_unreachable_spoolman_keeps_outbox_row_queued_for_retry(archive_case, monkeypatch):  # noqa: F811
@@ -323,6 +323,9 @@ def test_unreachable_spoolman_keeps_outbox_row_queued_for_retry(archive_case, mo
     peer = SpoolmanPeer()
     try:
         monkeypatch.setattr(settings, "spoolman_url", peer.url)
+        assert archive.deliver_filament_outbox()["sent"] == 0
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE filament_delivery_outbox SET next_attempt_at=CURRENT_TIMESTAMP"))
         assert archive.deliver_filament_outbox()["sent"] == 1
         assert peer.spools[42]["remaining_weight"] == pytest.approx(760.0)
     finally:

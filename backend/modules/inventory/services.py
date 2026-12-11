@@ -136,6 +136,13 @@ def visible_spoolman_link_conflicts(db, current_user: dict) -> list:
     return visible
 
 
+def cancel_unlinked_deliveries(db, spool_id, linked_id):
+    """Caller holds the spool write lock and owns the transaction."""
+    db.execute(text("""UPDATE filament_delivery_outbox SET state='failed', outcome_reason='unlinked',
+        next_attempt_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE spool_id=:id AND state='pending'
+        AND spoolman_spool_id IS DISTINCT FROM :linked"""), {"id": spool_id, "linked": linked_id})
+
+
 def deliver_spoolman_usage(spoolman_spool_id: int, grams: float):
     """Deliver one usage record; return (state, reason) for a durable outbox row.
 
@@ -147,21 +154,35 @@ def deliver_spoolman_usage(spoolman_spool_id: int, grams: float):
     """
     import httpx
     import requests
+    from core.spoolman_client import SpoolmanResolutionError
+    from urllib3.exceptions import MaxRetryError, NewConnectionError
     base = get_spoolman_url().rstrip("/")
     if not base:
         return "pending", "spoolman_not_configured"
     try:
         resp = _post_spoolman_usage(base, spoolman_spool_id, grams)
+    except SpoolmanResolutionError:
+        return "pending", "Spoolman host could not be resolved"
     except (ValueError, WebhookSSRFError) as exc:  # SpoolmanURLRefused is a ValueError
         return "failed", f"refused: {redact_urls(exc)}"[:500]
-    except (httpx.ConnectError, httpx.ConnectTimeout, requests.exceptions.ConnectionError,
+    except (httpx.ConnectError, httpx.ConnectTimeout,
             requests.exceptions.ConnectTimeout) as exc:
         return "pending", f"connect_failed: {type(exc).__name__}"
+    except requests.exceptions.ConnectionError as exc:
+        # requests also wraps a reset after the server accepted the request.
+        cause = exc.args[0] if exc.args else None
+        if isinstance(cause, MaxRetryError) and isinstance(cause.reason, NewConnectionError):
+            return "pending", "connect_failed: ConnectionError"
+        return "outcome_unknown", "Spoolman closed the connection before confirming delivery"
     except Exception as exc:
         return "outcome_unknown", f"transport: {type(exc).__name__}"
     status = getattr(resp, "status_code", None)
     if isinstance(status, int) and 200 <= status < 300:
         return "sent", None
+    if status == 404:
+        return "failed", "spool missing in Spoolman"
+    if not isinstance(status, int) or status >= 500:
+        return "outcome_unknown", f"HTTP {status}"
     return "failed", f"HTTP {status}"
 
 

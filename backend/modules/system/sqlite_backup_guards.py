@@ -289,3 +289,20 @@ def _required_sqlite_guards(columns, allowed, present=()):
     return required
 
 
+
+
+def validate_delivery_queue(connection, columns):
+    """Recognize the 090 backup without requiring its shape from older releases."""
+    from modules.system.backup_service import BackupValidationError
+    migration = importlib.import_module("core.schema.migrations.090_spoolman_delivery")
+    has_ledger = "migration_id" in columns.get("odin_schema_migrations", ())
+    recorded = has_ledger and connection.execute(
+        "SELECT 1 FROM odin_schema_migrations WHERE migration_id=?", (migration.MIGRATION_ID,)
+    ).fetchone()
+    if not recorded and not {"attempts", "next_attempt_at", "usage_id"}.intersection(columns.get(migration.TABLE, ())):
+        return
+    objects = dict(connection.execute("SELECT name,sql FROM sqlite_master WHERE tbl_name=? AND sql IS NOT NULL",
+                                      (migration.TABLE,)))
+    for name, ddl in {migration.TABLE: migration.SQLITE_TABLE, **migration.INDEXES}.items():
+        if _normalized_schema_sql(objects.get(name)) != _normalized_schema_sql(ddl):
+            raise BackupValidationError("Backup has an incomplete Spoolman delivery queue")

@@ -1,6 +1,5 @@
 """Atomic operator settlement. Only core.filament_ledger writes consumption."""
 import json
-import uuid
 from datetime import datetime, timezone
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictFloat, model_validator
@@ -11,6 +10,7 @@ from core.audit import log_audit
 from core.interfaces.filament_ownership import ensure_local_filament_management
 from core.order_production import prepare_print_job_write
 from core.print_attempts import sqlalchemy_runner
+from .attempt_accounting import queue_spoolman_deduction
 from .access import assert_archive_access
 from .settlement_data import physical_print, not_settleable, readable_spool, later_balances, HIDDEN_USAGE
 
@@ -165,10 +165,7 @@ def settle(db, identifier, body, user):
                dict(state=state, reason=reason, consumption=json.dumps(consumption, allow_nan=False), id=identifier))
     for deduction in outcome.deductions:
         if deduction['spoolman_spool_id'] is not None:
-            db.execute(text("INSERT INTO filament_delivery_outbox(id,print_job_id,spool_id,spoolman_spool_id,grams_used,state) "
-                            "VALUES(:id,:print,:spool,:remote,:grams,'pending')"),
-                       dict(id=uuid.uuid4().hex, print=archive['print_job_id'], spool=deduction['spool_id'],
-                            remote=deduction['spoolman_spool_id'], grams=deduction['grams']))
+            queue_spoolman_deduction(run, archive['print_job_id'], deduction)
     log_audit(db, 'archive.filament_settled', 'print_archive', identifier,
               dict(request=body.model_dump(), deductions=outcome.deductions, counted_usage_ids=body.counted_usage_ids,
                    separate_usage_ids=body.separate_usage_ids, previous_reason=archive['accounting_reason'], actor_token_id=user.get('_token_id'), actor_auth_kind=user.get('_auth_kind', 'jwt')))

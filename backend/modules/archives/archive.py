@@ -228,7 +228,7 @@ _PROCESS_CLAIM = "claim:" + _uuid.uuid4().hex
 STALE_CLAIM_MINUTES = 15
 
 
-def deliver_filament_outbox(limit: int = 100) -> dict:
+def deliver_filament_outbox(limit: int = 100, *, stop_event=None) -> dict:
     """Deliver queued printer-observed consumption (filament_delivery_outbox) to Spoolman.
 
     Runs after the archive transaction committed, never inside it. Each row is
@@ -248,21 +248,30 @@ def deliver_filament_outbox(limit: int = 100) -> dict:
             cur.execute("SELECT COUNT(*) FROM filament_delivery_outbox WHERE state='pending'")
             counts["skipped"] = cur.fetchone()[0]
         return counts
-    with get_db() as conn:
-        cur = conn.cursor()
-        cur.execute("SELECT id, spoolman_spool_id, grams_used, print_job_id FROM filament_delivery_outbox "
-                    "WHERE state='pending' ORDER BY created_at, id LIMIT ?", (limit,))
-        rows = cur.fetchall()
-    for outbox_id, spoolman_id, grams, print_job_id in rows:
+    for _ in range(limit):
+        if stop_event is not None and stop_event.is_set():
+            break
         with get_db() as conn:
             cur = conn.cursor()
-            cur.execute("UPDATE filament_delivery_outbox SET state='in_flight', attempt_started_at=CURRENT_TIMESTAMP, "
-                        "outcome_reason=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND state='pending'",
-                        (_PROCESS_CLAIM, outbox_id))
-            claimed = cur.rowcount == 1
+            # A retry that is still cooling down also holds back its successors.
+            # Compare frozen remote IDs so even legacy duplicate links stay ordered.
+            cur.execute("""UPDATE filament_delivery_outbox SET state='in_flight', attempts=attempts+1,
+                    attempt_started_at=CURRENT_TIMESTAMP, next_attempt_at=NULL, outcome_reason=?, updated_at=CURRENT_TIMESTAMP
+                WHERE state='pending' AND (next_attempt_at IS NULL OR next_attempt_at<=CURRENT_TIMESTAMP)
+                  AND id=(SELECT d.id FROM filament_delivery_outbox d
+                    WHERE d.state='pending' AND (d.next_attempt_at IS NULL OR d.next_attempt_at<=CURRENT_TIMESTAMP)
+                      AND NOT EXISTS (SELECT 1 FROM filament_delivery_outbox earlier
+                          WHERE (earlier.spoolman_spool_id=d.spoolman_spool_id OR earlier.spool_id=d.spool_id)
+                            AND earlier.state IN ('pending','in_flight')
+                            AND (COALESCE(earlier.created_at,'1970-01-01'),earlier.id)
+                              < (COALESCE(d.created_at,'1970-01-01'),d.id))
+                    ORDER BY COALESCE(d.created_at,'1970-01-01'),d.id LIMIT 1)
+                RETURNING id, spoolman_spool_id, grams_used, print_job_id, attempts, spool_id""", (_PROCESS_CLAIM,))
+            row = cur.fetchone()
             conn.commit()
-        if not claimed:
-            continue
+        if row is None:
+            break
+        outbox_id, spoolman_id, grams, print_job_id, attempts, spool_id = row
         try:
             outcome = _sync_spoolman_consumption(spoolman_id, grams)
         except Exception as exc:
@@ -271,9 +280,25 @@ def deliver_filament_outbox(limit: int = 100) -> dict:
                                     and outcome[0] in _OUTBOX_STATES) else ("outcome_unknown", "no_delivery_result")
         with get_db() as conn:
             cur = conn.cursor()
-            cur.execute("UPDATE filament_delivery_outbox SET state=?, outcome_reason=?, updated_at=CURRENT_TIMESTAMP "
-                        "WHERE id=? AND state='in_flight' AND outcome_reason=?", (state, reason, outbox_id, _PROCESS_CLAIM))
+            next_attempt = None
+            if state == "pending":
+                # Serialize a retry with link edits. An unlink during HTTP must
+                # not put the old destination back on the queue.
+                cur.execute("UPDATE spools SET id=id WHERE id=? RETURNING spoolman_spool_id", (spool_id,))
+                link = cur.fetchone()
+                if not link or link[0] != spoolman_id:
+                    state, reason = "failed", "unlinked"
+                else:
+                    minutes = min(60, 2 ** min(attempts - 1, 6))
+                    cur.execute("SELECT " + sql.now_offset(f"+{minutes} minutes"))
+                    next_attempt = cur.fetchone()[0]
+            cur.execute("UPDATE filament_delivery_outbox SET state=?, outcome_reason=?, next_attempt_at=?, updated_at=CURRENT_TIMESTAMP "
+                        "WHERE id=? AND state='in_flight' AND outcome_reason=? AND attempts=?",
+                        (state, reason, next_attempt, outbox_id, _PROCESS_CLAIM, attempts))
+            recorded = cur.rowcount == 1
             conn.commit()
+        if not recorded:
+            continue
         counts[state] += 1
         if state == "sent":
             log.info("Spoolman usage delivered: print_job=%s spoolman_spool=%s grams=%s", print_job_id, spoolman_id, grams)
@@ -298,17 +323,15 @@ def recover_stale_outbox_claims(max_age_minutes: int = STALE_CLAIM_MINUTES) -> i
     """A row left 'in_flight' by a stopped process may or may not have reached
     Spoolman: record it as 'outcome_unknown' (visible, never resent).
 
-    Only claims older than ``max_age_minutes`` (or without a start time) and not
-    held by this process are touched, so a starting worker never steals the live
-    claim of a sibling process that is delivering right now.
+    Only claims older than ``max_age_minutes`` (or without a start time) are touched. This also retires claims left by
+    a thread whose result transaction failed in a still-running process.
     """
     with get_db() as conn:
         cur = conn.cursor()
         cur.execute("UPDATE filament_delivery_outbox SET state='outcome_unknown', "
                     "outcome_reason='interrupted_in_flight', updated_at=CURRENT_TIMESTAMP "
-                    "WHERE state='in_flight' AND (outcome_reason IS NULL OR outcome_reason<>?) "
-                    f"AND (attempt_started_at IS NULL OR attempt_started_at < {sql.now_offset(f'-{int(max_age_minutes)} minutes')})",
-                    (_PROCESS_CLAIM,))
+                    "WHERE state='in_flight' "
+                    f"AND (attempt_started_at IS NULL OR attempt_started_at < {sql.now_offset(f'-{int(max_age_minutes)} minutes')})")
         count = cur.rowcount or 0
         conn.commit()
     if count:

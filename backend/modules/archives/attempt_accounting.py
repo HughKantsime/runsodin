@@ -482,7 +482,6 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
     cannot attribute the quantity. Caller owns the attempt lock and commit.
     """
     import math
-    import uuid
     def unresolved(reason):
         return 'unresolved', reason, []
     from core.interfaces.filament_ownership import uses_external_filament_accounting
@@ -660,9 +659,7 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
         spool_id = entry['spool_id']
         grams = consumption[spool_id]['grams_used']  # as attributed (ledger stores it as float)
         if entry['spoolman_spool_id'] is not None and grams > 0:
-            execute(connection,
-                "INSERT INTO filament_delivery_outbox(id,print_job_id,spool_id,spoolman_spool_id,grams_used,state) VALUES(?,?,?,?,?,'pending')",
-                (uuid.uuid4().hex, print_job_id, spool_id, entry['spoolman_spool_id'], grams))
+            queue_spoolman_deduction(ledger_run, print_job_id, entry)
         has_shortfall = has_shortfall or entry['shortfall_g'] > 0
         result.append({'spool_id': spool_id, 'grams_used': grams,
                        'quantity_provenance': consumption[spool_id]['quantity_provenance'],
@@ -671,3 +668,16 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
     execute(connection, 'UPDATE print_archives SET consumption_json=? WHERE id=?',
             (json.dumps(result, allow_nan=False), archive_id))
     return ('reconciliation_required', 'inventory_shortfall', result) if has_shortfall else ('accounted', None, result)
+
+
+def queue_spoolman_deduction(run, print_job_id, deduction):
+    """Use the locked ledger row's identity and microsecond timestamp for delivery order."""
+    import uuid
+    result = run("""INSERT INTO filament_delivery_outbox
+            (id, print_job_id, spool_id, spoolman_spool_id, grams_used, state, usage_id, created_at)
+        SELECT :id, print_job_id, spool_id, :remote, :grams, 'pending', id, used_at
+        FROM spool_usage WHERE print_job_id=:print AND spool_id=:spool RETURNING id""",
+        {"id": uuid.uuid4().hex, "print": print_job_id, "spool": deduction["spool_id"],
+         "remote": deduction["spoolman_spool_id"], "grams": deduction["grams"]})
+    if result.fetchone() is None:
+        raise RuntimeError("Missing usage record for Spoolman delivery")

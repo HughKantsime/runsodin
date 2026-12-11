@@ -44,7 +44,7 @@ from modules.inventory.models import Spool
 from modules.inventory.spool_tags import tags_for_spool
 from modules.inventory.spool_insert import _insert_spool_record  # noqa: F401
 from modules.inventory.services import (  # noqa: F401
-    OTHER_ORG_SPOOL, spoolman_link_conflicts, visible_spoolman_link_conflicts,
+    OTHER_ORG_SPOOL, cancel_unlinked_deliveries, spoolman_link_conflicts, visible_spoolman_link_conflicts,
 )
 from modules.printers.models import FilamentSlot, Printer
 from core.interfaces.filament_ownership import ensure_local_filament_management
@@ -361,6 +361,10 @@ def update_spool(spool_id: int, updates: SpoolUpdate, current_user: dict = Depen
 
     for field, value in update_data.items():
         setattr(spool, field, value)
+
+    if "spoolman_spool_id" in update_data:
+        db.flush()  # finish the link edit under the spool row lock before cancelling old work
+        cancel_unlinked_deliveries(db, spool_id, spool.spoolman_spool_id)
 
     if spool.status == SpoolStatus.ARCHIVED:
         db.flush()

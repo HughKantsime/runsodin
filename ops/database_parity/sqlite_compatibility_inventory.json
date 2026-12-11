@@ -1338,7 +1338,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 301,
+      "line": 302,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1346,7 +1346,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 652,
+      "line": 659,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1354,7 +1354,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 678,
+      "line": 685,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1362,7 +1362,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 680,
+      "line": 687,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1370,7 +1370,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 690,
+      "line": 697,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1378,7 +1378,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 705,
+      "line": 712,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1386,7 +1386,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 707,
+      "line": 714,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1554,39 +1554,31 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 253,
+      "line": 258,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
-      "source": "cur.execute(\"SELECT id, spoolman_spool_id, grams_used, print_job_id FROM filament_delivery_outbox \""
+      "source": "cur.execute(\"\"\"UPDATE filament_delivery_outbox SET state='in_flight', attempts=attempts+1,"
     },
     {
       "classification": "dialect-neutral",
-      "line": 259,
+      "line": 287,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
-      "source": "cur.execute(\"UPDATE filament_delivery_outbox SET state='in_flight', attempt_started_at=CURRENT_TIMESTAMP, \""
+      "source": "cur.execute(\"UPDATE spools SET id=id WHERE id=? RETURNING spoolman_spool_id\", (spool_id,))"
     },
     {
       "classification": "dialect-neutral",
-      "line": 274,
+      "line": 295,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
-      "source": "cur.execute(\"UPDATE filament_delivery_outbox SET state=?, outcome_reason=?, updated_at=CURRENT_TIMESTAMP \""
+      "source": "cur.execute(\"UPDATE filament_delivery_outbox SET state=?, outcome_reason=?, next_attempt_at=?, updated_at=CURRENT_TIMESTAMP \""
     },
     {
       "classification": "dialect-neutral",
-      "line": 307,
-      "path": "backend/modules/archives/archive.py",
-      "pattern": "qmark-parameter",
-      "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
-      "source": "cur.execute(\"UPDATE filament_delivery_outbox SET state='outcome_unknown', \""
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 392,
+      "line": 415,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -1770,7 +1762,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 492,
+      "line": 491,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1778,7 +1770,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 513,
+      "line": 512,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1786,7 +1778,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 535,
+      "line": 534,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1794,7 +1786,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 543,
+      "line": 542,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1802,7 +1794,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 552,
+      "line": 551,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1810,7 +1802,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 567,
+      "line": 566,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1818,7 +1810,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 628,
+      "line": 627,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1826,7 +1818,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 632,
+      "line": 631,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1834,15 +1826,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 664,
-      "path": "backend/modules/archives/attempt_accounting.py",
-      "pattern": "qmark-parameter",
-      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "\"INSERT INTO filament_delivery_outbox(id,print_job_id,spool_id,spoolman_spool_id,grams_used,state) VALUES(?,?,?,?,?,'pending')\","
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 671,
+      "line": 668,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -3162,7 +3146,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 213,
+      "line": 214,
       "path": "backend/modules/system/backup_service.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite backup, validation, and offline restore provider",
@@ -3170,19 +3154,11 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 213,
+      "line": 214,
       "path": "backend/modules/system/backup_service.py",
       "pattern": "qmark-parameter",
       "reason": "Dedicated SQLite backup, validation, and offline restore provider",
       "source": "\"SELECT name FROM pragma_table_info(?)\", (table,)"
-    },
-    {
-      "classification": "sqlite-provider-only",
-      "line": 280,
-      "path": "backend/modules/system/backup_service.py",
-      "pattern": "PRAGMA",
-      "reason": "Dedicated SQLite backup, validation, and offline restore provider",
-      "source": "pages = source.execute(\"PRAGMA page_count\").fetchone()[0]"
     },
     {
       "classification": "sqlite-provider-only",
@@ -3190,7 +3166,7 @@
       "path": "backend/modules/system/backup_service.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite backup, validation, and offline restore provider",
-      "source": "free_pages = source.execute(\"PRAGMA freelist_count\").fetchone()[0]"
+      "source": "pages = source.execute(\"PRAGMA page_count\").fetchone()[0]"
     },
     {
       "classification": "sqlite-provider-only",
@@ -3198,11 +3174,19 @@
       "path": "backend/modules/system/backup_service.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite backup, validation, and offline restore provider",
+      "source": "free_pages = source.execute(\"PRAGMA freelist_count\").fetchone()[0]"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 283,
+      "path": "backend/modules/system/backup_service.py",
+      "pattern": "PRAGMA",
+      "reason": "Dedicated SQLite backup, validation, and offline restore provider",
       "source": "page_size = source.execute(\"PRAGMA page_size\").fetchone()[0]"
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 290,
+      "line": 291,
       "path": "backend/modules/system/backup_service.py",
       "pattern": "qmark-parameter",
       "reason": "Dedicated SQLite backup, validation, and offline restore provider",
@@ -3210,7 +3194,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 536,
+      "line": 537,
       "path": "backend/modules/system/backup_service.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite backup, validation, and offline restore provider",
@@ -3263,6 +3247,22 @@
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
       "source": "after_header = re.match(r'CREATE\\s+TRIGGER\\s+([a-z_][a-z0-9_]*)\\s+AFTER\\s+(?:INSERT|UPDATE|DELETE)\\s+ON\\s+([a-z_][a-z0-9_]*)\\b', definition, re.I)"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 300,
+      "path": "backend/modules/system/sqlite_backup_guards.py",
+      "pattern": "qmark-parameter",
+      "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
+      "source": "\"SELECT 1 FROM odin_schema_migrations WHERE migration_id=?\", (migration.MIGRATION_ID,)"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 304,
+      "path": "backend/modules/system/sqlite_backup_guards.py",
+      "pattern": "qmark-parameter",
+      "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
+      "source": "objects = dict(connection.execute(\"SELECT name,sql FROM sqlite_master WHERE tbl_name=? AND sql IS NOT NULL\","
     },
     {
       "classification": "sqlite-provider-only",
