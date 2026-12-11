@@ -41,6 +41,9 @@ All notable changes to O.D.I.N. are documented here.
 - Bambu Lab H3C: a spool linked to a rack position fed from outside the AMS stays linked while the printer reads the same material there, so its filament use is deducted from that spool (Experimental). If the printer's reading changes material or goes away, the spool is unlinked as before.
 - After restoring a backup or moving the data folder to a new disk, recordings can be watched and downloaded again. Deleting or editing them is not yet possible after such a move.
 - Orders: the list shows each order's date.
+- Buttons in the audit integrity settings are styled like the rest of ODIN.
+- Email, push and webhook copies of an alert are no longer lost when the server restarts at the moment the alert is raised.
+- The carbon footprint estimate is shown for prints with a known energy use from the time you enter your grid's carbon intensity, in the job cost, the jobs export and the Analytics energy summary.
 
 ## [2.10.0] - 2026-12-08
 
@@ -71,7 +74,7 @@ All notable changes to O.D.I.N. are documented here.
 - You can be alerted when a print finishes its first layer. It is off until you turn it on in Settings, which also lists the printers that report layers.
 - When a printer reports a fault during a print, its card now shows the reason with Pause or Resume and Stop beside it.
 - Administrators can enter electricity prices by time of day for weekdays and weekends. Job costs use the price at the time each print actually ran; your flat price still applies to any other time.
-- Enter your grid's carbon intensity to see an estimated carbon footprint for prints with a known energy use from then on, in the job cost, the jobs export and the Analytics energy summary.
+- Enter your grid's carbon intensity to see an estimated carbon footprint for each print, in the jobs export and in the Analytics energy summary. Nothing is shown until you enter a value.
 - Set an earliest start time for a job, or choose a finish time and let ODIN calculate when to start.
 - Set a bed-clear time for each printer or use the farm default.
 - You can preview and import matching custom field values when adding new spools and filaments from Spoolman.
@@ -106,9 +109,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
-- Buttons in the audit integrity settings are styled like the rest of ODIN.
 - Recordings made before the server's storage was remounted or the host restarted can be downloaded, played, edited and deleted again.
-- Email, push and webhook copies of an alert are no longer lost when the server restarts at the moment the alert is raised.
 - A planned job is moved to a new time when a job started by hand on the same printer would run into it.
 - A job moved by hand on the Timeline, or an Education job being scheduled, can no longer be booked over by a planning run at the same moment.
 - README corrected: it said O.D.I.N. has no update checker. An optional update check has shipped since 2.6.0. It is off unless an administrator turns it on, asks GitHub for the release list at most once a day, and stays off in ITAR mode or when `ODIN_UPDATE_CHECK=off`.
