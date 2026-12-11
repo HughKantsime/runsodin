@@ -25,18 +25,28 @@ export default function ReservationLane({ data, printer, start, end, list }: Pro
   const rows = (data.reservations || []).filter(r => r.printer_id === printer.id)
   const canReserve = actor?.id && ['operator', 'admin'].includes(actor.role)
   const name = printer.nickname || printer.name
+  // Keep the raised label inside the free space before the first visible booking.
+  const firstBooking = rows.reduce((first, r) => Date.parse(r.ends_at) > start
+    ? Math.min(first, Math.max(start, Date.parse(r.starts_at))) : first, end)
   const reserve = canReserve ? <button type="button" aria-label={`Reserve ${name}`}
-    className={list ? 'underline' : 'absolute inset-0 w-full text-left px-1 hover:bg-[var(--brand-input-bg)]'}
+    className={list ? 'underline' : 'absolute inset-0 w-full text-left hover:bg-[var(--brand-input-bg)]'}
     onClick={event => {
       event.stopPropagation()
       const box = event.currentTarget.getBoundingClientRect()
       const at = list || !event.detail || !box.width ? Math.max(start, Date.now())
         : start + Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) * (end - start)
       setSelection({ at: Math.floor(Math.min(at, end - 900000) / 900000) * 900000 })
-    }}>Reserve</button> : null
+    }}>
+    {list ? 'Reserve' : (
+      <span className="relative z-30 inline-block overflow-hidden align-middle bg-[var(--brand-card-bg)]"
+        style={{ maxWidth: `${100 * (firstBooking - start) / (end - start)}%` }}>
+        <span className="px-1">Reserve</span>
+      </span>
+    )}
+  </button> : null
 
   return <>
-    <div className={list ? 'space-y-1 p-2' : 'absolute inset-x-0 bottom-0 z-10 h-5 overflow-hidden text-xs'}
+    <div className={list ? 'space-y-1 p-2' : 'absolute inset-x-0 bottom-0 h-5 overflow-hidden text-xs'}
       aria-label={`${name} reservations`}>
       {list && (canReserve || rows.length > 0) && <strong className="mr-2">{name}</strong>}
       {reserve}
@@ -46,7 +56,7 @@ export default function ReservationLane({ data, printer, start, end, list }: Pro
         const times = reservationTimes(r, zone)
         const label = `${r.holder}${r.note ? ' · ' + r.note : ''}`
         return <button type="button" key={r.id} title={`${label} · ${times}`} aria-label={`${label} · ${times}`}
-          className={list ? 'block underline' : 'absolute inset-y-0 truncate border-x px-1 text-left bg-[var(--brand-card-bg)]'}
+          className={list ? 'block underline' : 'absolute inset-y-0 z-10 truncate border-x px-1 text-left bg-[var(--brand-card-bg)]'}
           style={list ? undefined : { left: `${100 * (left - start) / (end - start)}%`, width: `${100 * (right - left) / (end - start)}%`,
             backgroundImage: 'repeating-linear-gradient(135deg, transparent 0 4px, var(--brand-card-border) 4px 6px)' }}
           onClick={e => { e.stopPropagation(); setSelection({ booking: r }) }}>{label}{list && ` · ${times}`}</button>

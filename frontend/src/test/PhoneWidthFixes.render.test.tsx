@@ -3,6 +3,7 @@ import SerialNumberSettings from '../components/jobs/SerialNumberSettings'
 import PackByScan from '../components/orders/PackByScan'
 import type { OrderItem } from '../types/order'
 import SerialLookup from '../pages/jobs/SerialLookup'
+import Timeline from '../pages/jobs/Timeline'
 import { Routes, Route } from 'react-router-dom'
 import PieceSerials from '../components/jobs/PieceSerials'
 import { serialSequences } from '../api/serialSequences'
@@ -80,6 +81,61 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(['dark', 'light'])('keeps Reserve readable in the %s Timeline on desktop and phone', async mode => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 844 } })
+    try {
+      const midnight = new Date(2026, 9, 12)
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(+midnight + 15 * 60000) // At default zoom the line crosses the label 20 px into the lane.
+      vi.spyOn(permissions, 'getCurrentUser').mockReturnValue({ id: 2, role: 'operator', username: 'Operator' })
+      const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+      client.setQueryData(['printers'], [{ id: 1, name: 'West' }, { id: 2, name: 'East' }])
+      const start = midnight.toISOString(), end = new Date(+midnight + 3600000).toISOString()
+      client.setQueryData(['timeline', start, 7], { reservations_enabled: true, farm_timezone: 'UTC',
+        slots: [{ printer_id: 1, job_id: 1, item_name: 'Bracket', status: 'printing', start, end }],
+        reservations: [{ id: 1, printer_id: 2, holder: 'Workshop', starts_at: start, ends_at: end }] })
+      const view = mount(<Timeline />, client)
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><html class="${mode}"><head><meta name="viewport" content="width=device-width"><style>${css}</style></head><body>${view.container.innerHTML}</body></html>`)
+      const reserve = page.getByRole('button', { name: 'Reserve West' })
+      const label = reserve.locator(':scope > span')
+      const line = page.getByTestId('timeline-now-line')
+      const marker = (await line.boundingBox())!
+      const box = (await label.boundingBox())!
+      const x = marker.x + marker.width / 2
+      expect(x).toBeGreaterThan(box.x)
+      expect(x).toBeLessThan(box.x + box.width)
+      const column = (await page.locator('.sticky').filter({ hasText: /^West$/ }).boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(column.x + column.width)
+      // Include the pointer-transparent marker in hit testing to check actual paint order.
+      await line.evaluate(el => { el.style.pointerEvents = 'auto' })
+      expect(await label.evaluate((el, marker) => {
+        const rect = el.getBoundingClientRect()
+        for (let y = rect.top + 0.5; y < rect.bottom; y++) {
+          for (let x = marker.x + 0.5; x < marker.x + marker.width; x++) {
+            if (!el.contains(document.elementFromPoint(x, y))) return false
+          }
+        }
+        return true
+      }, marker)).toBe(true)
+      expect(await label.evaluate(el => getComputedStyle(el).backgroundColor)).toMatch(/^rgb\(/)
+      for (const block of [page.locator('[data-timeline-job="1"]:visible'), page.getByRole('button', { name: /Workshop/ })]) {
+        const rect = (await block.boundingBox())!
+        expect(x).toBeGreaterThan(rect.x)
+        expect(x).toBeLessThan(rect.x + rect.width)
+        expect(await line.evaluate((el, { x, y }) => document.elementFromPoint(x, y) === el,
+          { x, y: rect.y + rect.height / 2 })).toBe(true)
+      }
+      await page.setViewportSize({ width: 390, height: 844 })
+      expect(await line.boundingBox()).toBeNull()
+      const phoneLabel = (await reserve.boundingBox())!
+      const printer = (await page.locator('strong:visible').filter({ hasText: /^West$/ }).boundingBox())!
+      expect(phoneLabel.x).toBeGreaterThanOrEqual(printer.x + printer.width)
+      expect(phoneLabel.x + phoneLabel.width).toBeLessThanOrEqual(390)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    } finally { vi.useRealTimers(); await page.close() }
+  })
 
   it('shows hook history and hides hook setup at 390 px', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })

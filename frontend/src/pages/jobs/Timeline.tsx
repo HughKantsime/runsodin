@@ -148,6 +148,7 @@ function NowIndicator({ startDate, slotWidth }) {
 
   return (
     <div
+      data-testid="timeline-now-line"
       className="absolute top-0 bottom-0 w-0.5 bg-red-500 z-20 pointer-events-none"
       style={{ left }}
     >
@@ -544,7 +545,7 @@ function ClassicTimeline() {
                     className={clsx("flex border-b border-[var(--brand-card-border)] relative", dragUI.active && "bg-[var(--brand-primary)]/5")}
                     style={{ height: ROW_HEIGHT + (timelineData?.reservations_enabled ? 20 : 0) }}
                   >
-                    <div className="shrink-0 sticky left-0 z-20 bg-[var(--brand-content-bg)] border-r border-[var(--brand-card-border)] px-3 py-2 flex items-center" style={{ width: PRINTER_COL_WIDTH }}>
+                    <div className="shrink-0 sticky left-0 z-40 bg-[var(--brand-content-bg)] border-r border-[var(--brand-card-border)] px-3 py-2 flex items-center" style={{ width: PRINTER_COL_WIDTH }}>
                       <div className="font-medium text-sm truncate">{printer.nickname || printer.name}</div>
                     </div>
 
