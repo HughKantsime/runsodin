@@ -43,7 +43,6 @@ All notable changes to O.D.I.N. are documented here.
 - Orders: the list shows each order's date.
 - Buttons in the audit integrity settings are styled like the rest of ODIN.
 - Email, push and webhook copies of an alert are no longer lost when the server restarts at the moment the alert is raised.
-- The carbon footprint estimate is shown for prints with a known energy use from the time you enter your grid's carbon intensity, in the job cost, the jobs export and the Analytics energy summary.
 
 ## [2.10.0] - 2026-12-08
 
@@ -74,7 +73,7 @@ All notable changes to O.D.I.N. are documented here.
 - You can be alerted when a print finishes its first layer. It is off until you turn it on in Settings, which also lists the printers that report layers.
 - When a printer reports a fault during a print, its card now shows the reason with Pause or Resume and Stop beside it.
 - Administrators can enter electricity prices by time of day for weekdays and weekends. Job costs use the price at the time each print actually ran; your flat price still applies to any other time.
-- Enter your grid's carbon intensity to see an estimated carbon footprint for each print, in the jobs export and in the Analytics energy summary. Nothing is shown until you enter a value.
+- Enter your grid's carbon intensity to see an estimated carbon footprint for prints with a known energy use from then on, in the job cost, the jobs export and the Analytics energy summary.
 - Set an earliest start time for a job, or choose a finish time and let ODIN calculate when to start.
 - Set a bed-clear time for each printer or use the farm default.
 - You can preview and import matching custom field values when adding new spools and filaments from Spoolman.

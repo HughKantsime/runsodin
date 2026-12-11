@@ -257,6 +257,10 @@ def test_h2c_ams_matches_actual_head(single, shape):
             return str(error)
     fn = 'inspect_single_source_ams' if single else 'inspect_ams_sources'
     actual = result(inspect_single_source_ams if single else inspect_ams_sources)
+    if single and isinstance(actual, dict):
+        # B231: the single-source result also carries the file's nozzle, the same verified value
+        # the multi-source inspection reports. The recorded results predate that field.
+        assert actual.pop('extruder') == inspect_ams_sources(payload, single_source=True).sources[0].extruder
     # Recorded via JSON, so tuples are lists there.
     assert json.loads(json.dumps(actual)) == HEAD_RESULTS[f'{shape}|{single}']
     if shape == 'single' and single:
