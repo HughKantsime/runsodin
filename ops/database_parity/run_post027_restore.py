@@ -3,13 +3,14 @@
 Run from the repository root with python -m ops.database_parity.run_post027_restore.
 Only labelled resources with this proof's prefix may be removed.
 """
-from concurrent.futures import ThreadPoolExecutor
+import codecs
 import hashlib
 import io
 import json
 import os
 import re
 from pathlib import Path
+import selectors
 import shutil
 import subprocess
 import sys
@@ -22,7 +23,7 @@ if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from ops.database_parity.restore_baselines import ROOT, load_baselines, select_baseline
 from ops.release_gate.policy import redact_text
-from ops.database_parity.restore_proof_support import DEFAULT_PREFIX, LABEL, owned_run, run, validate_facts
+from ops.database_parity.restore_proof_support import DEFAULT_PREFIX, LABEL, PROOF_TIMEOUT, owned_run, run, validate_facts
 
 IMAGE = 'postgres@sha256:1d5b02d3a9941fbd52437db4107f8c52d6297dac553ca1e5c299ebb3756b4857'  # PostgreSQL 16.16 (Alpine); read from the image by Dev on 2026-11-20.
 RELEASED_IMAGE = 'ghcr.io/hughkantsime/odin@' + next(
@@ -52,25 +53,77 @@ print(json.dumps({'archive':str(archive), 'schema_era':int(POST027_MIGRATIONS[-1
 '''
 
 
-def run_proof_steps(command, kind, started, log):
-    # Timestamp flushed facts on arrival. Validation still reads the original stdout.
-    def read_steps(stream):
-        raw, timed = [], []
-        for line in stream:
-            raw.append(line)
+def run_proof_steps(command, kind, started, log, *, timeout=PROOF_TIMEOUT):
+    stdout, stderr, partial = [], [], []
+    timer_message = ''
+    with log.open('w', encoding='utf-8') as evidence, selectors.DefaultSelector() as pipes:
+        def write_line(line):
             if line.startswith(f'post027-{kind}-'):
                 line = f'[{time.monotonic() - started:.3f}s] {line}'
-            timed.append(line)
-        return ''.join(raw), ''.join(timed)
+            evidence.write(redact_text(line, ()))
+            evidence.flush()
 
-    read_fd, write_fd = os.pipe()
-    with os.fdopen(read_fd) as reader, ThreadPoolExecutor(max_workers=1) as pool:
-        with os.fdopen(write_fd, 'w') as writer:
-            output = pool.submit(read_steps, reader)
-            result = subprocess.run(command, stdout=writer, stderr=subprocess.PIPE, text=True, timeout=5400)
-        stdout, timed = output.result()
-    log.write_text(redact_text(timed + '\n--- stderr ---\n' + result.stderr[-20000:], ()))
-    return result.returncode, stdout
+        def read_stdout(text):
+            stdout.append(text)
+            lines = text.split('\n')
+            partial.append(lines[0])
+            for fragment in lines[1:]:
+                write_line(''.join(partial) + '\n')
+                partial[:] = [fragment]
+
+        child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        deadline = time.monotonic() + timeout
+        active_timeout = timeout
+        try:
+            for stream, consume in ((child.stdout, read_stdout), (child.stderr, stderr.append)):
+                decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder('utf-8')('replace'), True)
+                pipes.register(stream, selectors.EVENT_READ, (decoder, consume))
+            while pipes.get_map():
+                # A descendant can keep either pipe open after the proof exits.
+                now = time.monotonic()
+                if child.poll() is not None and now + 2 < deadline:
+                    deadline, active_timeout = now + 2, 2
+                remaining = deadline - now
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, active_timeout)
+                for key, _ in pipes.select(min(remaining, 0.25)):
+                    data = os.read(key.fd, 65536)
+                    decoder, consume = key.data
+                    consume(decoder.decode(data, final=not data))
+                    if not data:
+                        pipes.unregister(key.fd)
+            return child.wait(timeout=max(0, deadline - time.monotonic())), ''.join(stdout)
+        except subprocess.TimeoutExpired:
+            timer_message = f'The proof was stopped by the {active_timeout:g}-second timer.'
+            raise
+        except RuntimeError as error:
+            # owned_run enforces the overall deadline with SIGALRM.
+            timer_message = redact_text(str(error), ())
+            raise
+        finally:
+            if child.poll() is None:
+                child.kill()
+            child.stdout.close()
+            child.stderr.close()
+            if child.returncode is None:
+                try:
+                    child.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    # The original failure must reach the receipt writer.
+                    pass
+            for key in pipes.get_map().values():
+                decoder, consume = key.data
+                consume(decoder.decode(b'', final=True))
+            if any(partial):
+                write_line(''.join(partial))
+            diagnostics = ''.join(stderr)
+            tail = redact_text(diagnostics[-20000:], ())
+            if len(diagnostics) > 20000:
+                # If the cutoff split a credential, redact it before truncation.
+                safe = redact_text(diagnostics, ())
+                if not safe.endswith(tail):
+                    tail = safe[-20000:]
+            evidence.write('\n--- stderr ---\n' + (tail or timer_message))
 
 
 def prove(root, staging, source, name, prefix, baseline, receipt, started):
