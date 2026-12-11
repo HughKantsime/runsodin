@@ -213,7 +213,7 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
     expected_columns["spool_usage"] = ["charged_printer_id"]
     expected_columns["print_archives"] = sorted([*expected_columns["print_archives"], "deleted_printer_name"])
     expected_columns["print_jobs"] = sorted([*expected_columns["print_jobs"], "completed_counted_at", "printer_name",
-                                              "deleted_printer_org_id", "deleted_printer_public"])
+                                              "deleted_printer_org_id", "deleted_printer_public", "legacy_tray_id_cutoff"])
     expected_columns["api_tokens"] = sorted([*expected_columns["api_tokens"], "arrival", "printer_id", "cost_center_id"])
     assert live_columns == expected_columns
     # Registered migrations add exactly their source-owned functions and triggers.

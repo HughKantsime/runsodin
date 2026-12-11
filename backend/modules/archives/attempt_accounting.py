@@ -67,24 +67,16 @@ def _tray_evidence(connection, print_job_id):
         (print_job_id,)).fetchall()
     trays = {slot for kind, slot in rows if kind == 'tray'}
     incomplete = any(kind == 'incomplete' for kind, _ in rows)
-    # Legacy keys survive job detachment and print ID reuse. Their insert timestamp
-    # must fall within this physical print before either trays or markers can count.
-    from core.db_compat import as_utc_datetime
+    if execute(connection, "SELECT 1 FROM print_jobs WHERE id=? AND id<=legacy_tray_id_cutoff",
+               (print_job_id,)).fetchone() is None:
+        return sorted(trays), incomplete
     prefix = 'quota_attempt:filament:'
     suffix = f'print:{int(print_job_id)}:'
     legacy = execute(connection,
-        'SELECT c.key,c.value,c.updated_at,p.started_at,p.ended_at FROM system_config c '
-        'JOIN print_jobs p ON p.id=? WHERE c.key IN (?,?) OR c.key LIKE ?',
-        (print_job_id, prefix + suffix + 'observed_trays', prefix + suffix + 'tray_evidence_incomplete',
+        'SELECT key,value FROM system_config WHERE key IN (?,?) OR key LIKE ?',
+        (prefix + suffix + 'observed_trays', prefix + suffix + 'tray_evidence_incomplete',
          prefix + 'job:%:' + suffix + '%')).fetchall()
-    for key, value, updated, started, ended in legacy:
-        try:
-            observed = as_utc_datetime(updated)
-            if observed < as_utc_datetime(started) or (ended is not None and observed > as_utc_datetime(ended)):
-                continue
-        except (ValueError, TypeError, OverflowError):
-            incomplete = True
-            continue
+    for key, value in legacy:
         head, _, kind = key.rpartition(':' + suffix)
         if head != prefix[:-1]:
             job_prefix = prefix + 'job:'

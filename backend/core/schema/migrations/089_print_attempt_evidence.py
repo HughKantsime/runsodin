@@ -1,7 +1,7 @@
 """Append-only observations about a physical print, independent of its scheduled job."""
 from sqlalchemy import CheckConstraint, Column, DateTime, Index, Integer, JSON, MetaData, String, Table, inspect, text
 
-from core.schema.migrator import MigrationError
+from core.schema.migrator import MigrationError, validate_column_shape
 
 MIGRATION_ID = "python:089-print-attempt-evidence"
 TABLE = "print_attempt_evidence"
@@ -46,6 +46,11 @@ def pg_triggers():
 
 
 def apply(connection):
+    if "legacy_tray_id_cutoff" not in {c["name"] for c in inspect(connection).get_columns("print_jobs")}:
+        # Creation and ledger timestamps can tie. Keep the cutoff on the rows
+        # present now so a later insert reusing even the same ID gets NULL.
+        connection.exec_driver_sql("ALTER TABLE print_jobs ADD COLUMN legacy_tray_id_cutoff BIGINT")
+        connection.exec_driver_sql("UPDATE print_jobs SET legacy_tray_id_cutoff = (SELECT MAX(id) FROM print_jobs)")
     if not inspect(connection).has_table(TABLE):
         history.create(connection)
         definitions = sqlite_triggers() if connection.dialect.name == "sqlite" else pg_triggers()
@@ -55,6 +60,7 @@ def apply(connection):
 
 
 def validate(connection):
+    validate_column_shape(connection, "print_jobs", "legacy_tray_id_cutoff", "BIGINT")
     schema = inspect(connection)
     dialect = connection.dialect
     columns = schema.get_columns(TABLE) if schema.has_table(TABLE) else []

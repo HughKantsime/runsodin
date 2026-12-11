@@ -271,17 +271,73 @@ def test_cached_tray_and_previous_attempt_are_not_new_evidence(inventory):
 
 
 @pytest.mark.parametrize('key', [KEY, KEY.replace('job:87:', '')])
-def test_reused_print_id_cannot_charge_a_previous_prints_legacy_tray(inventory, key):
+def test_reused_print_id_cannot_charge_a_previous_prints_legacy_tray(inventory, upgrade_tray_evidence, key):
     setup_slots(inventory)
     with inventory.begin() as c:
-        c.execute(text("INSERT INTO print_jobs(id,printer_id,status,started_at) "
-                       "VALUES(129,1,'running','2025-01-01 12:00:00')"))
-        c.execute(text("INSERT INTO system_config(key,value,updated_at) VALUES(:key,'[3]','2025-01-01 12:01:00')"),
+        c.execute(text("INSERT INTO print_jobs(id,printer_id,status,started_at,created_at) "
+                       "VALUES(129,1,'running','2025-01-01 12:00:00','2025-01-01 12:00:00')"))
+        c.execute(text("INSERT INTO system_config(key,value,updated_at) VALUES(:key,'[3]','2025-01-01 12:00:00')"),
                   {'key': key})
+        upgrade_tray_evidence(c)
         c.execute(text('DELETE FROM print_jobs WHERE id=129'))
-    assert print_case(inventory, target=None)[:2] == ('unresolved', 'missing_material_mapping')
+
+    def same_second():
+        with inventory.begin() as c:
+            c.execute(text("UPDATE print_jobs SET started_at='2025-01-01 12:00:00',created_at='2025-01-01 12:00:00' "
+                           "WHERE id=129"))
+    assert print_case(inventory, target=None, after_capture=same_second)[:2] == ('unresolved', 'missing_material_mapping')
     assert rows(inventory, 'SELECT COUNT(*) FROM spool_usage') == [(0,)]
     assert rows(inventory, 'SELECT remaining_weight_g FROM spools WHERE id=56') == [(1000,)]
+
+
+@pytest.fixture
+def upgrade_tray_evidence(inventory):
+    from core.schema.migrator import apply_python_migration
+    from tests.test_contracts.test_post027_migration_089 import migration, restore_088_schema
+    with inventory.begin() as c:
+        restore_088_schema(c)
+
+    def upgrade(c):
+        assert apply_python_migration(c, migration.__name__)
+    return upgrade
+
+
+@pytest.mark.parametrize('case,expected', [
+    ('second_tray_after_end', ('unresolved', 'multiple_trays_observed')),
+    ('incomplete_after_end', ('unresolved', 'tray_evidence_incomplete')),
+    ('one_tray', ('accounted', None)),
+    ('running_during_upgrade', ('unresolved', 'multiple_trays_observed')),
+])
+def test_legacy_tray_accounting_across_upgrade(inventory, upgrade_tray_evidence, case, expected):
+    from modules.archives.attempt_accounting import record_attempt_tray
+    setup_slots(inventory)
+    with inventory.begin() as c:
+        c.execute(text("INSERT INTO groups(id,name,is_org) VALUES(1,'Print team',TRUE)"))
+
+    def during():
+        with inventory.begin() as c:
+            c.execute(text("UPDATE print_jobs SET started_at='2025-01-01 12:00:00' WHERE id=129"))
+            c.execute(text("INSERT INTO system_config(key,value,updated_at) VALUES(:key,'[3]',:stamp)"),
+                      {'key': KEY, 'stamp': None if case == 'one_tray' else '2025-01-01 12:00:10'})
+            if case != 'running_during_upgrade':
+                c.execute(text("UPDATE print_jobs SET status='completed',ended_at='2025-01-01 12:01:00' WHERE id=129"))
+            if case in ('second_tray_after_end', 'incomplete_after_end'):
+                key = KEY.replace('job:87:', '')
+                value = '[2]'
+                if case == 'incomplete_after_end':
+                    key, value = key.replace('observed_trays', 'tray_evidence_incomplete'), 'true'
+                c.execute(text("INSERT INTO system_config(key,value,updated_at) VALUES(:key,:value,'2025-01-01 12:01:01')"),
+                          {'key': key, 'value': value})
+            upgrade_tray_evidence(c)
+            if case == 'running_during_upgrade':
+                assert record_attempt_tray(c, 129, 1, 2)
+
+    assert print_case(inventory, target=None, after_capture=during)[:2] == expected
+    charged = case == 'one_tray'
+    assert rows(inventory, 'SELECT spool_id,weight_used_g FROM spool_usage') == ([(56, 165.89)] if charged else [])
+    balances = rows(inventory, 'SELECT remaining_weight_g FROM spools WHERE id IN (38,56) ORDER BY id')
+    assert balances[0] == (1000,)
+    assert balances[1][0] == pytest.approx(834.11 if charged else 1000)
 
 
 def test_concurrent_new_trays_union_without_lost_update(inventory):
@@ -302,7 +358,7 @@ def test_concurrent_new_trays_union_without_lost_update(inventory):
 
 
 @pytest.mark.parametrize('native_json', [False, True])
-def test_driver_json_representation_preserves_tray_union_and_accounting(inventory, monkeypatch, native_json):
+def test_driver_json_representation_preserves_tray_union_and_accounting(inventory, upgrade_tray_evidence, monkeypatch, native_json):
     """Exercise PG's decoded JSON return type even on an owned SQLite run."""
     from modules.archives import attempt_accounting
     setup_slots(inventory)
@@ -310,9 +366,9 @@ def test_driver_json_representation_preserves_tray_union_and_accounting(inventor
 
     def execute(connection, statement, parameters=()):
         result = original(connection, statement, parameters)
-        if native_json and statement.startswith('SELECT c.key,c.value,c.updated_at'):
-            values = [(key, json.loads(value) if isinstance(value, str) else value, *window)
-                      for key, value, *window in result.fetchall()]
+        if native_json and statement.startswith('SELECT key,value FROM system_config'):
+            values = [(key, json.loads(value) if isinstance(value, str) else value)
+                      for key, value in result.fetchall()]
             return SimpleNamespace(fetchall=lambda: values)
         return result
 
@@ -320,6 +376,8 @@ def test_driver_json_representation_preserves_tray_union_and_accounting(inventor
     def during():
         with inventory.begin() as connection:
             connection.execute(text("INSERT INTO system_config(key,value) VALUES(:key,'[3]')"), {'key': KEY})
+            upgrade_tray_evidence(connection)
+            assert attempt_accounting._tray_evidence(connection, 129) == ([3], False)
             assert attempt_accounting.record_attempt_tray(connection, 129, 1, 3)
             assert not attempt_accounting.record_attempt_tray(connection, 129, 1, 3)
         observe(inventory, [3, 255])
@@ -669,7 +727,7 @@ def test_printer_without_a_rack_still_reads_tray_now_and_never_the_source(invent
 
 
 @pytest.mark.parametrize('marker', ['none', 'before', 'after', 'legacy_job', 'legacy_jobless', 'malformed'])
-def test_print_evidence_spans_a_job_link_and_deletion(inventory, marker):
+def test_print_evidence_spans_a_job_link_and_deletion(inventory, upgrade_tray_evidence, marker):
     from core.print_attempts import clear_job_attempts, sqlalchemy_runner
     from modules.archives.attempt_accounting import (mark_attempt_tray_evidence_incomplete, record_attempt_tray,
                                                      resolve_attempt_material_plan)
@@ -680,6 +738,7 @@ def test_print_evidence_spans_a_job_link_and_deletion(inventory, marker):
         c.execute(text("INSERT INTO jobs(id,item_name,printer_id) VALUES(87,'fixture',1)"))
         first_key = 'quota_attempt:filament:print:129:observed_trays'
         c.execute(text("INSERT INTO system_config(key,value) VALUES (:k,'[1]')"), {'k': first_key})
+        upgrade_tray_evidence(c)
         assert record_attempt_tray(c, 129, 1, 2)
         if marker == 'before':
             mark_attempt_tray_evidence_incomplete(c, 129, 1)
