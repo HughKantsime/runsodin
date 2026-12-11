@@ -7,7 +7,7 @@ from modules.printers.nozzle_capability import installed_nozzles, compare_nozzle
 from modules.printers.dispatch_capability_payload import inspect_payload, geometry_refusal
 
 
-def create_capability_gate(*, job, creds, staged_path, plate_number, target_handle, previous=None, rack_selection=None, capability_facts=None):
+def create_capability_gate(*, job, creds, staged_path, plate_number, target_handle, previous=None, rack_selection=None, capability_facts=None, read_tray_bindings=False):
     from modules.printers.printer_models import identified_h3c
     h3c = identified_h3c(creds)
     facts = (
@@ -75,6 +75,13 @@ def create_capability_gate(*, job, creds, staged_path, plate_number, target_hand
                 if packet is None:
                     return refuse('nozzle_read_failed', 'Fresh printer report could not be verified')
                 installed = installed_nozzles(packet, dual=dual, include_rack=h3c)
+                if read_tray_bindings:
+                    from modules.printers.telemetry.bambu.ams_evidence import parse_raw_ams_facts
+                    try:
+                        checked.ams_trays = parse_raw_ams_facts(packet)
+                    except ValueError:
+                        # Partial or ambiguous AMS telemetry cannot establish a binding.
+                        checked.ams_trays = ()
             if not 0 <= time.monotonic() - acquired_at < 10:
                 return refuse('snapshot_stale', 'Nozzle observation expired before START')
             if h3c:

@@ -148,7 +148,8 @@ def retire_ams_read(db,*,operation):
     return _fail_owned_read(db,started=operation._started,runtime=operation._runtime)
 
 
-def inspect_ams_payload(path,*,expected_sha256,expected_bytes,plate_index,multi_source=False,already_staged=False):
+def inspect_ams_payload(path,*,expected_sha256,expected_bytes,plate_index,multi_source=False,already_staged=False,
+                        include_extruder=False):
     """Verify an owned immutable snapshot outside approval authority locks.
 
     Caller first authorizes the exact committed file graph; this service does
@@ -156,6 +157,8 @@ def inspect_ams_payload(path,*,expected_sha256,expected_bytes,plate_index,multi_
     When ``already_staged=True`` the caller already owns a private staged copy
     (from ``stage_payload``); verify its hash and size in place instead of
     copying the file a second time.
+    Dispatch requests the single source's extruder. Education approval uses
+    the original, exact payload evidence fields.
     """
     import hmac
     import os
@@ -196,7 +199,8 @@ def inspect_ams_payload(path,*,expected_sha256,expected_bytes,plate_index,multi_
             facts.update(source_index=verified.sources[0].source_index, material=verified.sources[0].material)
         return facts
     return {'payload_sha256':expected_sha256,'storage_bytes':expected_bytes,'plate_index':verified.plate_index,
-            'source_index':verified.source_index,'material':verified.material}
+            'source_index':verified.source_index,'material':verified.material,
+            **({'extruder': verified.extruder} if include_extruder else {})}
 
 
 def validate_current_ams_selection(db,*,printer_id,expected_org_id,generation_id,mapping,verified_payload):

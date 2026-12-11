@@ -17,6 +17,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- On two-nozzle Bambu printers, ODIN checks that a one-filament file’s AMS slot feeds the nozzle it needs. When ODIN chooses the tray, it prefers a matching spool on the correct nozzle.
 - Filament demand sets aside stock for printing and paused jobs first, then names the first job that will run short by scheduled start and shows its time in the farm’s time zone. Shortage alerts include that time when available and say when the shortage is for orders owed. Scanning on a device without a camera opens manual entry with a message explaining why. Order Profit & Loss identifies costs ODIN does not measure.
 - The camera address hint in the printer form now names every address type ODIN accepts for that printer.
 - On the Jobs page, a printing job now links to its printer, where you can confirm Stop. Cancel is still available for queued jobs.
