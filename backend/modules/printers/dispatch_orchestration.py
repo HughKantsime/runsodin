@@ -192,7 +192,7 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
                     cached = _inspect_capability(staged.path, plate_number, model)
                     capability_cache[key] = cached
                 return cached
-            options,error=dispatch._validated_print_options(job,creds,staged.path,staged.sha256)
+            options,error=dispatch._validated_print_options(job,creds,staged.path,staged.sha256,plan_live_mapping=True)
             if error:
                 from core.h3c_plate import RackMessage
                 if isinstance(error, RackMessage):
@@ -204,11 +204,15 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
                 if derived:
                     from modules.printers.dispatch_background import progress
                     progress('preparing', message='AMS mapping derived from verified file source', ams_mapping_derived=True)
-                # Filament check: a short slot in hold mode refuses here, before any
-                # Education reservation exists; a warning is announced after admission.
+                # Check the spool that will actually feed the print. Derived selections
+                # on a verified nozzle get their final tray from the pre-upload report.
                 from modules.printers.filament_check import dispatch_gate
-                filament = dispatch_gate(engine, job, options.get('ams_mapping'))
-                if filament.refusal:
+                initial_mapping = options.get('ams_mapping')
+                pending_tray = derived and options.binding_source is not None
+                # Education keeps the selection checked before reserving hardware.
+                filament = (None if pending_tray and education_decision is None
+                            else dispatch_gate(engine, job, initial_mapping))
+                if filament and filament.refusal:
                     result=(False,filament.refusal)
                     error=filament.refusal
                 if education_decision is not None and not error:
@@ -241,13 +245,24 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
                             plate_num = options.get('plate_num', 1)
                             preflight = create_capability_gate(job=job, creds=creds,
                                 staged_path=staged.path, plate_number=plate_num, target_handle=target_handle,
-                                capability_facts=_staged_capability_facts(plate_num), **rack_options)
+                                capability_facts=_staged_capability_facts(plate_num),
+                                read_tray_bindings=options.binding_source is not None, **rack_options)
                             if not preflight.prepare():
                                 result = (False, dispatch._gate_refusal_message(preflight))
                                 from modules.printers.dispatch_ams_gate import GateRefusal
                                 refusal = getattr(preflight, 'refusal', None) or GateRefusal('gate_rejected', result[1])
                                 dispatch._notify_start_outcome(job, 'gate_refused', gate_refusal=refusal, message=refusal.detail)
                                 raise CapabilityRefused(result[1])
+                            if options.binding_source is not None:
+                                from modules.printers.dispatch_options import resolve_live_binding
+                                error = resolve_live_binding(job, options, preflight.ams_trays,
+                                                             education_decision=education_decision)
+                                if error:
+                                    raise CapabilityRefused(error)
+                            if filament is None or options.get('ams_mapping') != initial_mapping:
+                                filament = dispatch_gate(engine, job, options['ams_mapping'])
+                                if filament.refusal:
+                                    raise CapabilityRefused(filament.refusal)
                         # Generic observations need an exact attempt identity,
                         # independent of display names and reused source names.
                         # Education keeps its authoritative reservation token.

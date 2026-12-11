@@ -98,6 +98,7 @@ class VerifiedSingleSource:
     plate_index: int
     source_index: int
     material: str
+    extruder: int | None = None
 
 
 @dataclass(frozen=True)
@@ -407,7 +408,7 @@ class _P2STemplate:
 def inspect_single_source_ams(payload: bytes, plate_index: int = 0) -> VerifiedSingleSource:
     verified = inspect_ams_sources(payload, plate_index, single_source=True)
     source = verified.sources[0]
-    return VerifiedSingleSource(verified.plate_index, source.source_index, source.material)
+    return VerifiedSingleSource(verified.plate_index, source.source_index, source.material, source.extruder)
 
 
 def inspect_ams_sources(payload: bytes, plate_index: int = 0, *, single_source=False) -> VerifiedSources:

@@ -6,6 +6,7 @@ import time
 import zipfile
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import text
@@ -56,10 +57,10 @@ def payload(*, ids=(0, 1), materials=('PETG', 'PLA'), extruders=None, plate_ids=
 
 
 def setup_multi(review_db, tmp_path, monkeypatch, *, model='A1', mapping=(2, 1), ids=(0, 1),
-                materials=('PETG', 'PLA'), extruders=None):
+                materials=('PETG', 'PLA'), extruders=None, change_commands=True):
     from modules.printers import dispatch, dispatch_acquisition
     engine, path = configure_dispatch(review_db, tmp_path, monkeypatch, protocol='bambu', slot_count=8)
-    path.write_bytes(payload(ids=ids, materials=materials, extruders=extruders, model=model))
+    path.write_bytes(payload(ids=ids, materials=materials, extruders=extruders, model=model if change_commands else None))
     filaments = [{'slot': index + 1, 'type': material, 'used_grams': 10 + i * 20}
                  for i, (index, material) in enumerate(zip(ids, materials))]
     with engine.begin() as conn:
@@ -126,9 +127,9 @@ def owned_read(monkeypatch, engine, report, events, *, slots=(2, 3), change=None
         assert events[0] == 'upload'
         assert engine.pool.checkedout() == 0
         assert options['selected_slots'] == slots
-        packet = {**report, 'ams': {'ams': [
+        packet = {'ams': {'ams': [
             {'id': '0', 'info': '10001003', 'tray': [{'id': '1', 'tray_type': 'PLA'}, {'id': '2', 'tray_type': 'PETG'}]},
-            {'id': '1', 'info': '10001103', 'tray': [{'id': '0', 'tray_type': 'PLA'}]}]}}
+            {'id': '1', 'info': '10001103', 'tray': [{'id': '0', 'tray_type': 'PLA'}]}]}, **report}
         collector = RawAMSAcquisitionCollector(topic=config.topic_report, configuration_key=options['configuration_key'],
             owner_org_id=1, selected_slots=slots, subscribe_mid=1, incarnation=options['operation_id'],
             allow_unreported=True, nozzle_dual=options['nozzle_dual'])
@@ -139,6 +140,180 @@ def owned_read(monkeypatch, engine, report, events, *, slots=(2, 3), change=None
             snapshot = change(snapshot)
         return RuntimeBoundAMSResult(True, snapshot, RUNTIME.incarnation, RUNTIME.clock_domain, True, None)
     monkeypatch.setattr(gate, 'read_current_selected_ams', acquired)
+
+
+@pytest.mark.parametrize('protocol', ['legacy', 'v2'])
+@pytest.mark.parametrize('model,file_nozzle,tray_nozzle,derived,alternate,expected_slot', [
+    ('H2D', 0, 1, False, True, None),  # An explicit mapping is never rerouted.
+    ('H2D', 0, 0, False, False, 2),
+    ('H2D', 0, None, False, False, 2),
+    ('H2C', None, 1, False, False, 2),  # Two nozzles, no fixed assignment in the file.
+    ('X1C', 0, 1, False, False, 2),
+    ('H2D', 0, 1, True, True, 5),
+    ('H2D', 0, 1, True, False, None),
+    ('H2D', 0, 0, True, True, 2),
+    ('H2D', 0, None, True, True, 2),
+])
+def test_single_source_standard_tray_binding(review_db, tmp_path, monkeypatch, protocol, model,
+        file_nozzle, tray_nozzle, derived, alternate, expected_slot):
+    from modules.printers import dispatch
+    mapping = None if derived else [-1, 1]
+    engine, path, report = setup_multi(review_db, tmp_path, monkeypatch, model=model, mapping=mapping,
+        ids=(1,), materials=('PLA',), extruders=[1, file_nozzle] if file_nozzle is not None else None,
+        change_commands=False)
+    assert inspect_single_source_ams(path.read_bytes()).extruder == file_nozzle
+    unit = {'id': '0', 'tray': [{'id': '1', 'tray_type': 'PLA'}]}
+    if tray_nozzle is not None:
+        unit['info'] = '10001103' if tray_nozzle == 1 else '10001003'
+    report['ams'] = {'ams': [unit]}
+    if alternate:
+        report['ams']['ams'].append({'id': '1', 'info': '10001003', 'tray': [{'id': '0', 'tray_type': 'PLA'}]})
+    events = []
+    sent = transport(monkeypatch, path, protocol, events)
+    owned_read(monkeypatch, engine, report, events, slots=(expected_slot or 2,))
+    ok, reason = dispatch.dispatch_job(59, 53)
+    if expected_slot is None:
+        assert not ok and 'ams_binding_mismatch' in reason, reason
+        assert 'AMS slot 2 feeds extruder 1; file source 2 requires extruder 0' in reason
+        assert events == [] and sent == []
+    else:
+        assert ok, reason
+        assert events == ['upload', 'fresh_read', 'start']
+        assert [command['ams_mapping'] for command in sent] == [[-1, expected_slot - 1]]
+    if derived:
+        with engine.connect() as conn:
+            assert conn.execute(text('SELECT ams_mapping FROM jobs WHERE id=53')).scalar_one() is None
+
+
+def test_single_source_binding_changes_during_upload(review_db, tmp_path, monkeypatch):
+    from modules.printers import dispatch
+    engine, path, report = setup_multi(review_db, tmp_path, monkeypatch, model='H2D', mapping=[1],
+                                       ids=(0,), materials=('PLA',), extruders=[0], change_commands=False)
+    unit = {'id': '0', 'info': '10001003', 'tray': [{'id': '1', 'tray_type': 'PLA'}]}
+    report['ams'] = {'ams': [unit]}
+    events = []
+    sent = transport(monkeypatch, path, 'legacy', events, after_upload=lambda: unit.update(info='10001103'))
+    owned_read(monkeypatch, engine, report, events, slots=(2,))
+    ok, reason = dispatch.dispatch_job(59, 53)
+    assert not ok and 'ams_binding_mismatch' in reason, reason
+    assert 'AMS slot 2 feeds extruder 1; file source 1 requires extruder 0' in reason
+    assert events == ['upload', 'fresh_read'] and not sent
+
+
+def test_derived_binding_skips_a_tray_marked_do_not_feed(review_db, tmp_path, monkeypatch):
+    from modules.printers import dispatch
+    engine, path, report = setup_multi(review_db, tmp_path, monkeypatch, model='H2D', mapping=None,
+                                       ids=(1,), materials=('PLA',), extruders=[1, 0], change_commands=False)
+    with engine.begin() as conn:
+        conn.execute(text('UPDATE filament_slots SET do_not_feed=TRUE WHERE printer_id=59 AND slot_number=5'))
+        conn.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type) VALUES(59,6,'PLA')"))
+    report['ams'] = {'ams': [
+        {'id': '0', 'info': '10001103', 'tray': [{'id': '1', 'tray_type': 'PLA'}]},
+        {'id': '1', 'info': '10001003', 'tray': [{'id': '0', 'tray_type': 'PLA'}, {'id': '1', 'tray_type': 'PLA'}]},
+    ]}
+    events = []
+    sent = transport(monkeypatch, path, 'legacy', events)
+    owned_read(monkeypatch, engine, report, events, slots=(6,))
+    ok, reason = dispatch.dispatch_job(59, 53)
+    assert ok, reason
+    assert [command['ams_mapping'] for command in sent] == [[-1, 5]]
+
+
+@pytest.fixture
+def derived_h2d(review_db, tmp_path, monkeypatch):
+    engine, path, report = setup_multi(review_db, tmp_path, monkeypatch, model='H2D', mapping=None,
+        ids=(1,), materials=('PLA',), extruders=[1, 0], change_commands=False)
+    report['ams'] = {'ams': [
+        {'id': '0', 'info': '10001103', 'tray': [{'id': '1', 'tray_type': 'PLA'}]},
+        {'id': '1', 'info': '10001003', 'tray': [{'id': '0', 'tray_type': ' pLa '}]},
+    ]}
+    return engine, path, report
+
+
+@pytest.fixture
+def derived_binding_inputs(derived_h2d):
+    from modules.printers import dispatch
+    from modules.printers.dispatch_options import ValidatedPrintOptions
+    from modules.printers.telemetry.bambu.ams_evidence import parse_raw_ams_facts
+    _, _, report = derived_h2d
+    options = ValidatedPrintOptions(ams_mapping=[-1, 1])
+    options.binding_source = dict(source_index=1, extruder=0, material='PLA')
+    return dispatch._load_job(53), options, parse_raw_ams_facts(report)
+
+
+def test_derived_binding_compares_canonical_materials(derived_binding_inputs):
+    from modules.printers.dispatch_options import resolve_live_binding
+    job, options, (selected, alternate) = derived_binding_inputs
+    # The packet parser already normalizes labels. Exercise the resolver's own comparison.
+    options.binding_source['material'] = 'pla'
+    assert resolve_live_binding(job, options, (selected, replace(alternate, material=' pLa '))) is None
+    assert options['ams_mapping'] == [-1, 4]
+
+
+@pytest.mark.parametrize('submission,decision', [(7, None), (None, (True, 'approved'))])
+@pytest.mark.parametrize('tray_nozzle', [0, 1])
+def test_education_keeps_derived_tray(derived_binding_inputs, submission, decision, tray_nozzle):
+    from modules.printers.dispatch_options import resolve_live_binding
+    job, options, (selected, alternate) = derived_binding_inputs
+    job['education_submission_id'] = submission
+    reason = resolve_live_binding(job, options, (replace(selected, extruder=tray_nozzle), alternate),
+                                  education_decision=decision)
+    if tray_nozzle == 1:
+        assert reason == 'ams_binding_mismatch: AMS slot 2 feeds extruder 1; file source 2 requires extruder 0'
+    else:
+        assert reason is None
+    assert options['ams_mapping'] == [-1, 1]
+
+
+def test_shared_capability_gate_starts_with_empty_trays():
+    from modules.printers.dispatch_capability_gate import create_capability_gate
+    nozzle = dict(extruder=0, side='right', diameter=.4, flow='standard', present=True)
+    checked = create_capability_gate(job={}, creds={'model': 'H2D'}, staged_path=None, plate_number=1,
+        target_handle=SimpleNamespace(held=lambda: True), capability_facts={'requirements': [nozzle]},
+        previous=SimpleNamespace(prepare_report=lambda **kw: (nozzle,)), read_tray_bindings=True)
+    assert checked.ams_trays == ()
+    assert checked.prepare()
+    assert checked.ams_trays == ()
+
+
+@pytest.mark.parametrize('reroute', [False, True])
+def test_deferred_filament_check_precedes_upload(derived_h2d, monkeypatch, reroute):
+    from modules.printers import dispatch, dispatch_acquisition, filament_check
+    engine, path, report = derived_h2d
+    if not reroute:
+        report['ams']['ams'][0]['info'] = '10001003'
+    slot = 5 if reroute else 2
+    events, checks = [], []
+    original_gate = filament_check.dispatch_gate
+
+    def read_report(*args):
+        checks.append('tray report')
+        return report
+
+    def checked(engine, job, mapping):
+        checks.append(('dispatch_gate', list(mapping)))
+        return original_gate(engine, job, mapping)
+
+    monkeypatch.setattr(dispatch_acquisition, 'bounded_bambu_report', read_report)
+    monkeypatch.setattr(filament_check, 'dispatch_gate', checked)
+    sent = transport(monkeypatch, path, 'legacy', events, after_upload=lambda: checks.append('upload'))
+    owned_read(monkeypatch, engine, report, events, slots=(slot,))
+    ok, reason = dispatch.dispatch_job(59, 53)
+    assert ok, reason
+    assert checks == ['tray report', ('dispatch_gate', [-1, slot - 1]), 'upload']
+    assert [command['ams_mapping'] for command in sent] == [[-1, slot - 1]]
+
+
+def test_unidentified_file_layout_still_hits_h2d_capability_check(review_db, tmp_path, monkeypatch):
+    from modules.printers import dispatch
+    engine, path, report = setup_multi(review_db, tmp_path, monkeypatch, model='H2D', mapping=[1],
+                                       ids=(0,), materials=('PLA',), change_commands=False)
+    assert inspect_single_source_ams(path.read_bytes()).extruder is None
+    events = []
+    sent = transport(monkeypatch, path, 'legacy', events)
+    ok, reason = dispatch.dispatch_job(59, 53)
+    assert not ok and 'source_mapping_unverified' in reason, reason
+    assert events == [] and sent == []
 
 
 @pytest.mark.parametrize('model', ['X1C', 'H2D'])

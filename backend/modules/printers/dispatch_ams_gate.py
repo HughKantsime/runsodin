@@ -19,6 +19,13 @@ class GateRefusal:
     detail: str
 
 
+def binding_mismatch(source, tray):
+    extruder = source.get('extruder')
+    if (type(extruder) is int and extruder in (0, 1) and type(tray.extruder) is int
+            and tray.extruder in (0, 1) and extruder != tray.extruder):
+        return GateRefusal('ams_binding_mismatch', f"AMS slot {tray.slot_number} feeds extruder {tray.extruder}; file source {source['source_index'] + 1} requires extruder {extruder}")
+
+
 def record_refusal(gate, code, detail):
     """Best-effort diagnostics must never change a clean refusal outcome."""
     try:
@@ -63,7 +70,8 @@ def preflight_ams_source(job, *, mapping, staged_path, payload_sha256, derived=F
     facts = inspected_facts if inspected_facts is not None else inspect_ams_payload(staged_path, expected_sha256=payload_sha256,
                                expected_bytes=os.stat(staged_path).st_size, plate_index=plate_index,
                                already_staged=True,
-                               **({'multi_source': True} if h3c or (not derived and job.get('education_submission_id') is None) else {}))
+                               **({'multi_source': True} if h3c or (not derived and job.get('education_submission_id') is None)
+                                  else {'include_extruder': True}))
     sources = facts.get('sources', (dict(source_index=facts.get('source_index'), material=facts.get('material')),))
     if h3c:
         rack_sources(job, facts)
@@ -116,11 +124,11 @@ def create_ams_start_gate(engine, *, admission_inputs, staged_path, mapping, tar
         job, mapping=mapping, staged_path=staged_path,
         payload_sha256=captured['payload_sha256'], derived=derived, h3c=h3c)
     expected_mapping = tuple(mapping)
-    sources = facts.get('sources', (dict(source_index=facts.get('source_index'), material=facts.get('material')),))
+    sources = facts.get('sources', (facts,))
     slots = tuple(sorted({mapping[source['source_index']] + 1 for source in sources}))
     from modules.printers.printer_models import bambu_nozzle_count
     dual = bambu_nozzle_count(captured['creds'].get('machine_type') or captured['creds'].get('model')) == 2
-    check_bindings = dual and (len(sources) > 1 or any(slot >= 17 for slot in slots))
+    require_bindings = dual and (len(sources) > 1 or any(slot >= 17 for slot in slots))
     runtime = read_runtime_identity()
     with engine.connect() as conn:
         configuration = load_ams_configuration(conn, job['printer_id'])
@@ -267,14 +275,16 @@ def create_ams_start_gate(engine, *, admission_inputs, staged_path, mapping, tar
                 return refuse("material_mismatch", f"Reported material={canonical_reported_material(tray.material)}; required material={canonical_reported_material(source['material'])} (AMS slot {tray.slot_number})")
             if tray.mechanically_ready is not None:
                 return refuse("tray_not_mechanically_ready", f"AMS slot {tray.slot_number}: mechanical readiness is unsupported")
-            if check_bindings:
+            if require_bindings:
                 extruder = source.get('extruder')
                 if type(extruder) is not int or extruder not in (0, 1):
                     return refuse("source_extruder_unverified", f"File source {source['source_index'] + 1}: the slicer's nozzle map can't be verified")
                 if type(tray.extruder) is not int or tray.extruder not in (0, 1):
                     return refuse("ams_binding_unverified", f"AMS slot {tray.slot_number}: H2D nozzle binding is missing or unsupported")
-                if tray.extruder != extruder:
-                    return refuse("ams_binding_mismatch", f"AMS slot {tray.slot_number} feeds extruder {tray.extruder}; file source {source['source_index'] + 1} requires extruder {extruder}")
+            if require_bindings or (dual and not h3c):
+                mismatch = binding_mismatch(source, tray)
+                if mismatch:
+                    return refuse(mismatch.code, mismatch.detail)
         if warnings and warnings != getattr(checked, 'color_warnings', None):
             from core.audit_dispatch import add_acceptance_details
             from modules.printers.dispatch_background import progress
