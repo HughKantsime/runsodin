@@ -279,8 +279,8 @@ def test_h2d_ht_dispatch_requires_fresh_tray_exact_material_nozzle(
     if reason:
         assert reason in message and not sent
         if reason == 'ams_binding_mismatch':
-            assert ('ams_binding_mismatch: AMS slot 17 feeds extruder 0; '
-                    f'file source {ids[-1] + 1} requires extruder 1; ams_read_ms=') in message
+            assert ('ams_binding_mismatch: AMS slot 17 feeds the right nozzle, '
+                    f'but filament {ids[-1] + 1} in this file prints on the left nozzle.; ams_read_ms=') in message
         assert events == ([] if case in ('inventory_only', 'single_trailing_padding') else ['upload'] if case == 'unplugged_after_upload' else ['upload', 'fresh_read'])
     else:
         assert events == ['upload', 'fresh_read', 'start']

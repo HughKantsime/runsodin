@@ -135,19 +135,20 @@ test.each(['classic', 'foundry'])('shows the dispatch warning only for a known n
   }
   try {
     const view = render(<Harness preview={file} submit={submit} />)
-    const warning = 'AMS slot 4 feeds extruder 0; file source 4 requires extruder 1'
-    expect(screen.getByText(warning)).toBeVisible()
+    const warning = 'AMS slot 4 feeds the right nozzle, but filament 4 in this file prints on the left nozzle.'
+    expect(screen.getByRole('status').textContent).toBe(warning)
+    expect(screen.getByRole('status')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(submit).toHaveBeenCalledWith([{ source_slot: 4, target_slot: 4 }])
     const option = (name: RegExp) => screen.getByRole(theme === 'foundry' ? 'button' : 'option', { name })
     expect(option(/Right nozzle/)).toBeInTheDocument()
     if (theme === 'foundry') fireEvent.click(option(/Left nozzle/))
     else fireEvent.change(screen.getByRole('combobox'), { target: { value: '1' } })
-    expect(screen.queryByText(/feeds extruder/)).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
     if (theme === 'foundry') fireEvent.click(option(/AMS 2 · 1/))
     else fireEvent.change(screen.getByRole('combobox'), { target: { value: '5' } })
-    expect(screen.queryByText(/feeds extruder/)).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
     view.rerender(<Harness preview={{ ...file, required: preview.required }} context="unknown source" />)
-    expect(screen.queryByText(/feeds extruder/)).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
   } finally { document.documentElement.dataset.themeFamily = 'classic' }
 })

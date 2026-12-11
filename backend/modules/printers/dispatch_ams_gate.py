@@ -1,5 +1,6 @@
 """Fresh post-upload check for one already-admitted, mapped attempt."""
 from core.material_identity import canonical_reported_material
+from core.printer_display_facts import nozzle_side
 import copy
 import math
 import json
@@ -19,11 +20,21 @@ class GateRefusal:
     detail: str
 
 
+def binding_mismatch_detail(slot, tray_extruder, filament, file_extruder):
+    tray_side = nozzle_side(tray_extruder)
+    file_side = nozzle_side(file_extruder)
+    if tray_side and file_side:
+        return (f"AMS slot {slot} feeds the {tray_side} nozzle, "
+                f"but filament {filament} in this file prints on the {file_side} nozzle.")
+    return f"AMS slot {slot} feeds extruder {tray_extruder}; file source {filament} requires extruder {file_extruder}"
+
+
 def binding_mismatch(source, tray):
     extruder = source.get('extruder')
     if (type(extruder) is int and extruder in (0, 1) and type(tray.extruder) is int
             and tray.extruder in (0, 1) and extruder != tray.extruder):
-        return GateRefusal('ams_binding_mismatch', f"AMS slot {tray.slot_number} feeds extruder {tray.extruder}; file source {source['source_index'] + 1} requires extruder {extruder}")
+        detail = binding_mismatch_detail(tray.slot_number, tray.extruder, source['source_index'] + 1, extruder)
+        return GateRefusal('ams_binding_mismatch', detail)
 
 
 def record_refusal(gate, code, detail):

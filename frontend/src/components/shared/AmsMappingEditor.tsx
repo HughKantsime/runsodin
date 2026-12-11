@@ -125,7 +125,9 @@ export default function AmsMappingEditor({ preview, loading, error, mapping, ena
               {preview.available.map(slot => <option key={slot.slot} value={slot.slot} disabled={slot.do_not_feed}>{htLabel(slot.slot) || `Slot ${slot.slot}`}{slot.nozzle && ` · ${nozzleLabel(slot.nozzle)}`} ({slotLabel(slot)}){slot.do_not_feed ? ' — Do not feed' : ''}</option>)}
             </select>)}
             {target && extruder != null && req.extruder != null && extruder !== req.extruder &&
-              <p role="status" className="w-full text-amber-500">AMS slot {target.slot} feeds extruder {extruder}; file source {req.slot} requires extruder {req.extruder}</p>}
+              <p role="status" className="w-full text-amber-500">{req.extruder === 0 || req.extruder === 1
+                ? `AMS slot ${target.slot} feeds the ${target.nozzle} nozzle, but filament ${req.slot} in this file prints on the ${req.extruder === 0 ? 'right' : 'left'} nozzle.`
+                : `AMS slot ${target.slot} feeds extruder ${extruder}; file source ${req.slot} requires extruder ${req.extruder}`}</p>}
           </li>
         })}</ul>
         <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={enabled} onChange={e => onEnabledChange(e.target.checked)} />Use this mapping</label>

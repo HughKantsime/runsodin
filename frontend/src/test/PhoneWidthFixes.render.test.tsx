@@ -658,7 +658,7 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     try {
       await page.route('**/*', route => route.abort())
       await page.setContent(`<!doctype html><html data-theme-family="${family}"><head><meta name="viewport" content="width=device-width"><style>${css}</style></head><body>${document.body.innerHTML}</body></html>`)
-      const warning = page.getByText('AMS slot 5 feeds extruder 0; file source 2 requires extruder 1')
+      const warning = page.getByText('AMS slot 5 feeds the right nozzle, but filament 2 in this file prints on the left nozzle.')
       expect(await warning.isVisible()).toBe(true)
       expect(await page.getByText('Right nozzle', { exact: true }).first().isVisible()).toBe(true)
       const picker = page.getByLabel('Filament 2 AMS slot')
