@@ -3,12 +3,14 @@
 Run from the repository root with python -m ops.database_parity.run_post027_restore.
 Only labelled resources with this proof's prefix may be removed.
 """
+import codecs
 import hashlib
 import io
 import json
 import os
 import re
 from pathlib import Path
+import selectors
 import shutil
 import subprocess
 import sys
@@ -21,7 +23,7 @@ if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from ops.database_parity.restore_baselines import ROOT, load_baselines, select_baseline
 from ops.release_gate.policy import redact_text
-from ops.database_parity.restore_proof_support import DEFAULT_PREFIX, LABEL, owned_run, run, validate_facts
+from ops.database_parity.restore_proof_support import DEFAULT_PREFIX, LABEL, PROOF_TIMEOUT, owned_run, run, validate_facts
 
 IMAGE = 'postgres@sha256:1d5b02d3a9941fbd52437db4107f8c52d6297dac553ca1e5c299ebb3756b4857'  # PostgreSQL 16.16 (Alpine); read from the image by Dev on 2026-11-20.
 RELEASED_IMAGE = 'ghcr.io/hughkantsime/odin@' + next(
@@ -51,7 +53,80 @@ print(json.dumps({'archive':str(archive), 'schema_era':int(POST027_MIGRATIONS[-1
 '''
 
 
-def prove(root, staging, source, name, prefix, baseline, receipt):
+def run_proof_steps(command, kind, started, log, *, timeout=PROOF_TIMEOUT):
+    stdout, stderr, partial = [], [], []
+    timer_message = ''
+    with log.open('w', encoding='utf-8') as evidence, selectors.DefaultSelector() as pipes:
+        def write_line(line):
+            if line.startswith(f'post027-{kind}-'):
+                line = f'[{time.monotonic() - started:.3f}s] {line}'
+            evidence.write(redact_text(line, ()))
+            evidence.flush()
+
+        def read_stdout(text):
+            stdout.append(text)
+            lines = text.split('\n')
+            partial.append(lines[0])
+            for fragment in lines[1:]:
+                write_line(''.join(partial) + '\n')
+                partial[:] = [fragment]
+
+        child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        deadline = time.monotonic() + timeout
+        active_timeout = timeout
+        try:
+            for stream, consume in ((child.stdout, read_stdout), (child.stderr, stderr.append)):
+                decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder('utf-8')('replace'), True)
+                pipes.register(stream, selectors.EVENT_READ, (decoder, consume))
+            while pipes.get_map():
+                # A descendant can keep either pipe open after the proof exits.
+                now = time.monotonic()
+                if child.poll() is not None and now + 2 < deadline:
+                    deadline, active_timeout = now + 2, 2
+                remaining = deadline - now
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, active_timeout)
+                for key, _ in pipes.select(min(remaining, 0.25)):
+                    data = os.read(key.fd, 65536)
+                    decoder, consume = key.data
+                    consume(decoder.decode(data, final=not data))
+                    if not data:
+                        pipes.unregister(key.fd)
+            return child.wait(timeout=max(0, deadline - time.monotonic())), ''.join(stdout)
+        except subprocess.TimeoutExpired:
+            timer_message = f'The proof was stopped by the {active_timeout:g}-second timer.'
+            raise
+        except RuntimeError as error:
+            # owned_run enforces the overall deadline with SIGALRM.
+            timer_message = redact_text(str(error), ())
+            raise
+        finally:
+            if child.poll() is None:
+                child.kill()
+            child.stdout.close()
+            child.stderr.close()
+            if child.returncode is None:
+                try:
+                    child.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    # The original failure must reach the receipt writer.
+                    pass
+            for key in pipes.get_map().values():
+                decoder, consume = key.data
+                consume(decoder.decode(b'', final=True))
+            if any(partial):
+                write_line(''.join(partial))
+            diagnostics = ''.join(stderr)
+            tail = redact_text(diagnostics[-20000:], ())
+            if len(diagnostics) > 20000:
+                # If the cutoff split a credential, redact it before truncation.
+                safe = redact_text(diagnostics, ())
+                if not safe.endswith(tail):
+                    tail = safe[-20000:]
+            evidence.write('\n--- stderr ---\n' + (tail or timer_message))
+
+
+def prove(root, staging, source, name, prefix, baseline, receipt, started):
     database, runtime = name + '_db', name + '_runtime'
     label = LABEL + '=' + prefix
     runtime_ref = 'ghcr.io/hughkantsime/odin@' + baseline['image_digest']
@@ -130,7 +205,7 @@ def prove(root, staging, source, name, prefix, baseline, receipt):
     receipt['baseline_archive_sha256'] = hashlib.sha256((source / 'baseline.dump').read_bytes()).hexdigest()
     receipt['durations']['baseline_backup_seconds'] = round(time.monotonic() - phase_started, 3)
     phase_started = time.monotonic()
-    result = subprocess.run(['docker', 'run', '--rm', '--tmpfs', '/data:rw,mode=1777', '--label', label, '--name', runtime, '--platform', runtime_platform, '--network', name,
+    returncode, stdout = run_proof_steps(['docker', 'run', '--rm', '--tmpfs', '/data:rw,mode=1777', '--label', label, '--name', runtime, '--platform', runtime_platform, '--network', name,
         '--user', '0', '--entrypoint', '/bin/sh', '-v', str(source) + ':/source:ro', '-e', 'PYTHONPATH=/source/backend:/source',  # /source: the proof imports ops.database_parity.audit_integrity_native
         '-e', 'PYTHONPYCACHEPREFIX=/tmp/odin-post027-bytecode', '-e', 'BASE_URL=http://127.0.0.1:9', '-e', 'ODIN_CONTAINER_EXEC=/usr/bin/false',
         '-e', 'DEBUG=false', '-e', 'COOKIE_SECURE=false', '-e', 'POST027_NATIVE_URL=postgresql+psycopg://postgres@pg/postgres',
@@ -143,26 +218,23 @@ def prove(root, staging, source, name, prefix, baseline, receipt):
         '-e', 'POST027_RELEASED066_SOURCE=/source/released066/backend',
         '-e', 'POST027_RELEASED086_SOURCE=/source/released086/backend', receipt['candidate_image'],
         '-c', 'exec runuser -u odin -- python /source/ops/database_parity/post027_restore_native.py'],
-        text=True, capture_output=True, timeout=5400)
-    log = staging / 'post027-restore-native-stdout.log'
-    log.write_text(redact_text(result.stdout + '\n--- stderr ---\n' + result.stderr[-20000:], ()))
-    receipt['native_returncode'] = result.returncode
-    if result.returncode:
+        'native', started, staging / 'post027-restore-native-stdout.log')
+    receipt['native_returncode'] = returncode
+    if returncode:
         raise RuntimeError('The native restore proof failed; see its local log')
-    receipt['native_facts'] = validate_facts(result.stdout, 'native')
+    receipt['native_facts'] = validate_facts(stdout, 'native')
     receipt['durations']['native_seconds'] = round(time.monotonic() - phase_started, 3)
     # Enterprise-compose ownership: root shell like the entrypoint, secrets owned by odin (10001), 0400.
     phase_started = time.monotonic()
-    coordinator = subprocess.run(['docker', 'run', '--rm', '--tmpfs', '/data:rw,mode=1777', '--label', label, '--name', runtime + '_coord', '--platform', runtime_platform, '--network', name,
+    returncode, stdout = run_proof_steps(['docker', 'run', '--rm', '--tmpfs', '/data:rw,mode=1777', '--label', label, '--name', runtime + '_coord', '--platform', runtime_platform, '--network', name,
         '--user', '0', '--entrypoint', '/bin/sh', '-v', str(source) + ':/source:ro', '-e', 'PYTHONPATH=/source/backend',
         '-e', 'PYTHONPYCACHEPREFIX=/tmp/odin-post027-bytecode', '-e', 'BASE_URL=http://127.0.0.1:9', '-e', 'ODIN_CONTAINER_EXEC=/usr/bin/false',
         '-e', 'DEBUG=false', '-e', 'COOKIE_SECURE=false', '-e', 'POST027_NATIVE_URL=postgresql+psycopg://postgres@pg/postgres', '-w', '/source/backend',
         receipt['candidate_image'], '-c', 'exec python /source/ops/database_parity/post027_coordinator_native.py'],
-        text=True, capture_output=True, timeout=5400)
-    (staging / 'post027-coordinator-native-stdout.log').write_text(redact_text(coordinator.stdout + '\n--- stderr ---\n' + coordinator.stderr[-20000:], ()))
-    if coordinator.returncode:
+        'coordinator', started, staging / 'post027-coordinator-native-stdout.log')
+    if returncode:
         raise RuntimeError('The restore coordinator proof failed; see its local log')
-    receipt['coordinator_facts'] = validate_facts(coordinator.stdout, 'coordinator')
+    receipt['coordinator_facts'] = validate_facts(stdout, 'coordinator')
     receipt['durations']['coordinator_seconds'] = round(time.monotonic() - phase_started, 3)
 
 
@@ -271,7 +343,7 @@ def main():
         if os.environ.get('POST027_CURRENT_ONLY') not in (None, '', '0') or os.environ.get('POST027_RUNTIME_REF'):
             raise ValueError('The required restore proof cannot skip checks or override its released image')
         with owned_run(prefix) as source:
-            prove(ROOT, staging, source, name, prefix, baseline, receipt)
+            prove(ROOT, staging, source, name, prefix, baseline, receipt, started)
         receipt.update(passed=True, status='pass')
     except subprocess.TimeoutExpired:
         receipt['error'] = 'The restore proof timed out'

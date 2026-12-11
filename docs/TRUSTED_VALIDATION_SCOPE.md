@@ -90,10 +90,9 @@ Docker and public registry pulls are required on the validation runner: the
 recorded prior ODIN digest, the recorded v1.9.24 digest in `ops/database_parity/restore_baselines.json`, and the pinned
 PostgreSQL image. The job hook checks dispatch identity, not registry access;
 the documented egress rule blocks production's address, not public registries.
-No runner permissions or network policy are changed here. Runtime has not been
-measured on odin-ci for this addition. CV05 has a 7,200-second total budget:
-3,600 seconds for parity, a separate 3,000-second proof limit, and 600 seconds
-for cleanup. Individual commands also time out. A failure receipt is written
+The longest completed proof on odin-ci on December 10, 2026 took 2,964 seconds.
+CV05 allows 9,600 seconds in total, with 3,600 seconds for parity, 5,400 seconds
+for the proof, and 600 seconds for cleanup. Individual commands also time out. A failure receipt is written
 before parity and before proof work, so SIGKILL leaves failure evidence. These are limits, not duration forecasts. A slow run
 fails; measure the required standalone odin-ci run before merge.
 
@@ -317,19 +316,18 @@ build context and all four components build from the checkout.
 |---|---|---|---|
 | 1 | [CV02] alongside [CV08, CV09] | max(d02, d08 + d09) = **4,166 s / 69.4 min** | CV02 measured on odin-ci; CV08/CV09 each use their 1,800 s inventory timeout as an unmeasured upper estimate (sum 3,600 s). |
 | 2 | [CV03] | d03 = **2,700 s / 45 min** | Inventory timeout; no separate measured duration in the source docs. |
-| 3 | [CV01, CV04, CV05, CV07] | d01 + d04 + d05 + d07 = **16,200 s / 270 min** | Inventory timeouts: 2,700 + 2,700 + 7,200 + 3,600 s. |
+| 3 | [CV01, CV04, CV05, CV07] | d01 + d04 + d05 + d07 = **18,600 s / 310 min** | Inventory timeouts: 2,700 + 2,700 + 9,600 + 3,600 s. |
 | 4 | [CV10] | d10 = **1,200 s / 20 min** | Inventory timeout; fixed port/database and absolute /tmp paths need exclusivity. |
 | 5 | [CV06] | d06 = **5,400 s / 90 min** | Inventory timeout; api_load needs the host idle. |
 
 These are a critical-path model with conservative placeholders, **not measured
 expected runtime** for phases 2–5. The model holds component durations constant;
 CPU/I/O contention with CV08/CV09 may increase CV02 beyond its prior 4,166 s
-measurement and must be measured on the VM. At those inputs total wall time is 29,666 s
-(494.4 min), versus a serial sum of 33,266 s: CV08/CV09 fit entirely behind CV02,
-saving their combined duration (up to 3,600 s at the placeholders). Using CV02's
-5,700 s timeout instead gives a 31,200 s / 520 min aggregate timeout envelope;
-that exceeds the unchanged 360-minute workflow cap. The old schedule's worst-case
-envelope also exceeded that cap. CV05 includes the additional restore-proof budget above. Replace the
+measurement and must be measured on the VM. At those inputs the phases total 32,066 s
+(534.4 min). Running them serially would take 35,666 s. CV08 and CV09 overlap
+entirely with CV02, saving 3,600 s. Using the inventory timeout of 15,000 s for
+CV02 gives a scheduled total of 42,900 s (715 min) and a serial sum of 46,500 s.
+The 720-minute workflow limit leaves five minutes beyond the scheduled gates. Replace the
 placeholders with the next complete run's durations before forecasting a release.
 The spec's approximately 85 minutes for CV01–CV05 implies roughly 934 seconds for
 CV01+CV03+CV04+CV05 after subtracting CV02, but does not provide per-component

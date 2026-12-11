@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import tarfile
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -196,7 +197,13 @@ def fake_docker(tmp_path, monkeypatch):
         if args[1] == 'run' and args[-1].endswith(('post027_restore_native.py', 'post027_coordinator_native.py')):
             value += mode.get('extra_output', '')
         return SimpleNamespace(returncode=0, stdout=value, stderr=mode.get('stderr', ''))
+    popen = subprocess.Popen
+    def proof_child(args, **kwargs):
+        result = fake(args)
+        return popen([sys.executable, '-c', 'import sys; sys.stdout.write(sys.argv[1]); sys.stderr.write(sys.argv[2])',
+                      result.stdout, result.stderr], **kwargs)
     monkeypatch.setattr(subprocess, 'run', fake)
+    monkeypatch.setattr(subprocess, 'Popen', proof_child)
     return calls, mode, tmp_path / 'evidence/post027-restore-native.json'
 
 
@@ -467,6 +474,91 @@ r.main()
     assert result.returncode == -signal.SIGKILL
     receipt = json.loads((tmp_path / 'post027-restore-native.json').read_text())
     assert receipt['status'] == 'fail' and receipt['passed'] is False
+
+
+def test_proof_log_timestamps_each_step_from_proof_start(tmp_path):
+    lines = ['ordinary output', 'post027-native-first-pass', 'post027-native-pass']
+    command = [sys.executable, '-c', 'import sys; sys.stdout.buffer.write(sys.argv[1].encode())',
+               lines[0] + '\r' + lines[1] + '\r\n' + lines[2] + '\n']
+    log = tmp_path / 'proof.log'
+    started = time.monotonic() - 10
+    code, stdout = runner.run_proof_steps(command, 'native', started, log)
+    assert code == 0 and stdout == '\n'.join(lines) + '\n'
+    ordinary, first, last = log.read_text().splitlines()[:3]
+    assert ordinary == lines[0]
+    for entry, step in zip((first, last), lines[1:]):
+        stamp, fact = entry.split(' ', 1)
+        assert fact == step and stamp.startswith('[') and stamp.endswith('s]')
+        assert 10 <= float(stamp[1:-2]) <= time.monotonic() - started + 0.001
+
+
+@pytest.mark.parametrize('diagnostic', ['', 'proof diagnostic'])
+def test_timeout_keeps_flushed_redacted_steps(tmp_path, diagnostic):
+    log = tmp_path / 'proof.log'
+    # Only emit the second step once the first is readable on disk.
+    script = """
+import os, pathlib, sys, time
+log = pathlib.Path(sys.argv[1])
+print('post027-native-first-pass JWT_SECRET_KEY=synthetic-regression-value', flush=True)
+while 'post027-native-first-pass [REDACTED]' not in log.read_text():
+    time.sleep(.01)
+print('post027-native-second-pass', os.getpid(), flush=True)
+sys.stderr.write(sys.argv[2])
+sys.stderr.flush()
+time.sleep(10)
+"""
+    command = [sys.executable, '-c', script, str(log), diagnostic]
+    with pytest.raises(subprocess.TimeoutExpired) as error:
+        runner.run_proof_steps(command, 'native', time.monotonic(), log, timeout=1)
+    assert error.value.cmd == command and error.value.timeout == 1
+    first, second, blank, header, footer = log.read_text().splitlines()
+    assert first.startswith('[') and first.endswith('s] post027-native-first-pass [REDACTED]')
+    second, child_pid = second.rsplit(' ', 1)
+    assert second.startswith('[') and second.endswith('s] post027-native-second-pass')
+    with pytest.raises(ChildProcessError):
+        os.waitpid(int(child_pid), os.WNOHANG)
+    assert blank == '' and header == '--- stderr ---'
+    assert footer == (diagnostic or 'The proof was stopped by the 1-second timer.')
+
+
+def test_invalid_utf8_keeps_draining_stdout(tmp_path):
+    log = tmp_path / 'proof.log'
+    command = [sys.executable, '-c', r"import sys; sys.stdout.buffer.write(b'\xff\n' + b'x' * 131072)"]
+    code, stdout = runner.run_proof_steps(command, 'native', time.monotonic(), log, timeout=2)
+    assert code == 0 and stdout == '\ufffd\n' + 'x' * 131072
+    assert log.read_text() == stdout + '\n--- stderr ---\n'
+
+
+@pytest.mark.parametrize('diagnostic,expected_tail', [
+    ('x' * 20000 + '\nJWT_SECRET_KEY=synthetic-regression-value',
+     'x' * (20000 - len('\nJWT_SECRET_KEY=synthetic-regression-value')) + '\n[REDACTED]'),
+    ('JWT_SECRET_KEY=' + 'x' * 20001, '[REDACTED]'),
+], ids=['last-20000-characters', 'cutoff-inside-credential'])
+def test_failed_child_keeps_final_step_and_redacted_stderr_tail(tmp_path, diagnostic, expected_tail):
+    log = tmp_path / 'proof.log'
+    command = [sys.executable, '-c', 'import sys; print("post027-native-last", end=""); '
+               'sys.stderr.write(sys.argv[1]); sys.exit(7)', diagnostic]
+    code, stdout = runner.run_proof_steps(command, 'native', time.monotonic(), log, timeout=2)
+    assert code == 7 and stdout == 'post027-native-last'
+    step, tail = log.read_text().split('\n--- stderr ---\n')
+    assert step.startswith('[') and step.endswith('s] post027-native-last')
+    assert tail == expected_tail
+
+
+def test_grandchild_holding_pipes_cannot_delay_cleanup(tmp_path):
+    command = [sys.executable, '-c',
+               "import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(6)']); "
+               "print('post027-native-pass')"]
+    started = time.monotonic()
+    log = tmp_path / 'proof.log'
+    with pytest.raises(subprocess.TimeoutExpired):
+        runner.run_proof_steps(command, 'native', started, log)
+    assert time.monotonic() - started < 4
+    assert 's] post027-native-pass\n' in log.read_text()
+
+
+def test_proof_budget_covers_measured_duration_with_margin():
+    assert support.PROOF_TIMEOUT >= 1.5 * support.LAST_MEASURED_SECONDS
 
 
 def test_cv05_budget_covers_parity_proof_and_cleanup():

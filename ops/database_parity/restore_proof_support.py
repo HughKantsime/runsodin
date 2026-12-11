@@ -14,7 +14,8 @@ import subprocess
 
 LABEL = 'app.odin.restore-proof'
 DEFAULT_PREFIX = 'odin-restore-proof-'
-PROOF_TIMEOUT = 3000
+LAST_MEASURED_SECONDS = 2964  # Longest completed run on odin-ci on 2026-12-10.
+PROOF_TIMEOUT = 5400
 CLEANUP_ALLOWANCE = 600
 
 
