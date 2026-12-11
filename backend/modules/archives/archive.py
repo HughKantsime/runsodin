@@ -126,7 +126,7 @@ def create_print_archive(print_job_id: int, printer_id: int | None, success: boo
                            or snapshot_source == 'bambu-operator-first-seen-mid-print' else None)
                 unconfirmed = bool(restart and restart.get("outcome") == "ended_unconfirmed")
                 midprint = bool(restart and restart.get("first_seen_mid_print"))
-                from .ownership import capture_content_owner, printer_only_attempt, printer_only_context
+                from .ownership import capture_content_owner, printer_only_attempt_reason, printer_only_context
                 current_owner = capture_content_owner(conn, scheduled)
                 captured_owner = captured.get('content_owner') if isinstance(captured, dict) else None
                 owner = dict(current_owner)
@@ -168,10 +168,9 @@ def create_print_archive(print_job_id: int, printer_id: int | None, success: boo
                             prior = prior_accounting_status(conn, scheduled, print_job_id)
                             if prior is not None:
                                 accounting_state, reason, _ = prior
-                            elif printer_only_attempt(conn, context):
-                                history_link = True
                             else:
-                                reason = 'attempt_linkage_changed'
+                                reason = printer_only_attempt_reason(conn, context)
+                                history_link = reason is None
                     if owner_state == 'known' or history_link:
                         accounting_state, reason, _ = account_archive(conn, archive_id=archive_id,
                             print_job_id=print_job_id, printer_id=printer_id, snapshot_json=accounting_snapshot,

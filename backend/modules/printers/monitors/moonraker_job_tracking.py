@@ -562,6 +562,9 @@ class MoonrakerJobTracking:
             raise RuntimeError('Print linkage changed; transaction must roll back')
         from core.print_attempts import bind_print_attempt, sqlalchemy_runner
         bind_print_attempt(sqlalchemy_runner(conn), self._current_job_db_id, scheduled_job_id)
+        from modules.archives.services import freeze_running_link
+        if current[1] is None:
+            freeze_running_link(conn, self._current_job_db_id, scheduled_job_id, 'moonraker_auto_match')
         remember_heuristic_link(sqlalchemy_runner(conn),self._current_job_db_id,scheduled_job_id,previous_state)
         reconcile_job_write(conn, parents)
         return True

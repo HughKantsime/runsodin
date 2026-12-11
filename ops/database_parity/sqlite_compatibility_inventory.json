@@ -1338,7 +1338,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 300,
+      "line": 301,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1346,7 +1346,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 651,
+      "line": 652,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1354,7 +1354,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 677,
+      "line": 678,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1362,7 +1362,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 679,
+      "line": 680,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1370,7 +1370,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 689,
+      "line": 690,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1378,7 +1378,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 704,
+      "line": 705,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1386,7 +1386,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 706,
+      "line": 707,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1546,7 +1546,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 180,
+      "line": 179,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -1554,7 +1554,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 254,
+      "line": 253,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -1562,7 +1562,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 260,
+      "line": 259,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -1570,7 +1570,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 275,
+      "line": 274,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -1578,7 +1578,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 308,
+      "line": 307,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -1586,7 +1586,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 393,
+      "line": 392,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -1594,91 +1594,67 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 46,
+      "line": 33,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "row = execute(connection, \"SELECT scheduled_job_id FROM print_jobs \""
+      "source": "\"SELECT COALESCE(p.economic_birth_nonce,'') FROM print_jobs p WHERE p.id=? AND p.printer_id=? \""
     },
     {
       "classification": "dialect-neutral",
-      "line": 52,
+      "line": 47,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "stored = execute(connection, 'SELECT value FROM system_config WHERE key=?', (key,)).fetchone()"
+      "source": "return execute(connection, \"INSERT INTO print_attempt_evidence(print_job_id,print_birth_nonce,kind,slot,payload) \""
     },
     {
       "classification": "dialect-neutral",
-      "line": 63,
+      "line": 54,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "execute(connection, 'INSERT INTO system_config(key,value) VALUES(?,?) '"
+      "source": "row = execute(connection, \"SELECT COALESCE(p.economic_birth_nonce,'') FROM print_jobs p \""
     },
     {
       "classification": "dialect-neutral",
-      "line": 75,
+      "line": 60,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "row = execute(connection, 'SELECT scheduled_job_id FROM print_jobs WHERE id=? AND printer_id=?',"
+      "source": "execute(connection, \"INSERT INTO print_attempt_evidence(print_job_id,print_birth_nonce,kind,payload) \""
     },
     {
       "classification": "dialect-neutral",
-      "line": 79,
+      "line": 66,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "execute(connection, 'INSERT INTO system_config(key,value) VALUES(?,?) '"
+      "source": "\"SELECT e.kind,e.slot FROM print_attempt_evidence e JOIN print_jobs p ON p.id=e.print_job_id \""
     },
     {
       "classification": "dialect-neutral",
-      "line": 94,
+      "line": 71,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "incomplete = execute(connection, 'SELECT value FROM system_config WHERE key=?',"
+      "source": "if execute(connection, \"SELECT 1 FROM print_jobs WHERE id=? AND id<=legacy_tray_id_cutoff\","
     },
     {
       "classification": "dialect-neutral",
-      "line": 98,
+      "line": 83,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "stored = execute(connection, 'SELECT value FROM system_config WHERE key=?',"
+      "source": "keys = execute(connection, 'SELECT key FROM system_config WHERE key IN (?,?) OR key LIKE ?',"
     },
     {
       "classification": "dialect-neutral",
-      "line": 202,
+      "line": 91,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "\"UPDATE print_jobs SET id=id WHERE id=? AND printer_id=? \""
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 209,
-      "path": "backend/modules/archives/attempt_accounting.py",
-      "pattern": "qmark-parameter",
-      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "printer = execute(connection, 'SELECT org_id FROM printers WHERE id=?', (printer_id,)).fetchone()"
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 215,
-      "path": "backend/modules/archives/attempt_accounting.py",
-      "pattern": "qmark-parameter",
-      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "'SELECT fs.slot_number,fs.assigned_spool_id,s.org_id,s.id,fs.tray_observation '"
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 219,
-      "path": "backend/modules/archives/attempt_accounting.py",
-      "pattern": "qmark-parameter",
-      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "\"SELECT id,org_id FROM spools WHERE location_printer_id=? AND status='active' ORDER BY id\" + (' LIMIT 25' if prospective else ''),"
+      "source": "'SELECT key,value FROM system_config WHERE key IN (?,?)', (observed_key, incomplete_key)).fetchall()"
     },
     {
       "classification": "dialect-neutral",
@@ -1686,7 +1662,15 @@
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
-      "source": "scheduled = execute(connection, 'SELECT scheduled_job_id FROM print_jobs WHERE id=?', (print_job_id,)).fetchone()[0]"
+      "source": "\"UPDATE print_jobs SET id=id WHERE id=? AND printer_id=? \""
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 229,
+      "path": "backend/modules/archives/attempt_accounting.py",
+      "pattern": "qmark-parameter",
+      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
+      "source": "printer = execute(connection, 'SELECT org_id FROM printers WHERE id=?', (printer_id,)).fetchone()"
     },
     {
       "classification": "dialect-neutral",
@@ -1694,11 +1678,35 @@
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
+      "source": "'SELECT fs.slot_number,fs.assigned_spool_id,s.org_id,s.id,fs.tray_observation '"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 239,
+      "path": "backend/modules/archives/attempt_accounting.py",
+      "pattern": "qmark-parameter",
+      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
+      "source": "\"SELECT id,org_id FROM spools WHERE location_printer_id=? AND status='active' ORDER BY id\" + (' LIMIT 25' if prospective else ''),"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 242,
+      "path": "backend/modules/archives/attempt_accounting.py",
+      "pattern": "qmark-parameter",
+      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
+      "source": "scheduled = execute(connection, 'SELECT scheduled_job_id FROM print_jobs WHERE id=?', (print_job_id,)).fetchone()[0]"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 255,
+      "path": "backend/modules/archives/attempt_accounting.py",
+      "pattern": "qmark-parameter",
+      "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
       "source": "'UPDATE print_jobs SET spool_snapshot=? WHERE id=? AND printer_id=? AND spool_snapshot IS NULL',"
     },
     {
       "classification": "dialect-neutral",
-      "line": 256,
+      "line": 276,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1706,7 +1714,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 264,
+      "line": 284,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1714,7 +1722,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 280,
+      "line": 300,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1722,7 +1730,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 297,
+      "line": 317,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1730,7 +1738,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 346,
+      "line": 366,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1738,7 +1746,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 389,
+      "line": 410,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1746,7 +1754,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 420,
+      "line": 441,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1754,7 +1762,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 450,
+      "line": 471,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1762,7 +1770,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 471,
+      "line": 492,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1770,7 +1778,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 492,
+      "line": 513,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1778,7 +1786,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 514,
+      "line": 535,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1786,7 +1794,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 522,
+      "line": 543,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1794,7 +1802,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 531,
+      "line": 552,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1802,7 +1810,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 546,
+      "line": 567,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1810,7 +1818,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 607,
+      "line": 628,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1818,7 +1826,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 611,
+      "line": 632,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1826,7 +1834,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 643,
+      "line": 664,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1834,7 +1842,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 650,
+      "line": 671,
       "path": "backend/modules/archives/attempt_accounting.py",
       "pattern": "qmark-parameter",
       "reason": "Caller-owned SQLAlchemy or shared DBAPI transaction translates qmark SQL; actual PostgreSQL accounting, duplicate-attempt and inventory contention tests cover the boundary",
@@ -1898,7 +1906,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 77,
+      "line": 79,
       "path": "backend/modules/archives/ownership.py",
       "pattern": "qmark-parameter",
       "reason": "Authoritative job/file/Education graph reads use the shared attempt SQL adapter on SQLite and PostgreSQL; no device-sharing ownership inference",
@@ -1906,7 +1914,31 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 145,
+      "line": 208,
+      "path": "backend/modules/archives/ownership.py",
+      "pattern": "qmark-parameter",
+      "reason": "Authoritative job/file/Education graph reads use the shared attempt SQL adapter on SQLite and PostgreSQL; no device-sharing ownership inference",
+      "source": "execute(connection, \"INSERT INTO print_attempt_evidence(print_job_id,print_birth_nonce,kind,payload) \""
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 213,
+      "path": "backend/modules/archives/ownership.py",
+      "pattern": "qmark-parameter",
+      "reason": "Authoritative job/file/Education graph reads use the shared attempt SQL adapter on SQLite and PostgreSQL; no device-sharing ownership inference",
+      "source": "rows = execute(connection, \"SELECT e.payload FROM print_attempt_evidence e JOIN print_jobs p ON p.id=e.print_job_id \""
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 235,
+      "path": "backend/modules/archives/ownership.py",
+      "pattern": "qmark-parameter",
+      "reason": "Authoritative job/file/Education graph reads use the shared attempt SQL adapter on SQLite and PostgreSQL; no device-sharing ownership inference",
+      "source": "\"SELECT 1 FROM print_jobs p JOIN print_attempt_evidence e ON e.print_job_id=p.id \""
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 279,
       "path": "backend/modules/archives/ownership.py",
       "pattern": "qmark-parameter",
       "reason": "Authoritative job/file/Education graph reads use the shared attempt SQL adapter on SQLite and PostgreSQL; no device-sharing ownership inference",
@@ -2026,7 +2058,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 164,
+      "line": 170,
       "path": "backend/modules/jobs/completion_materials.py",
       "pattern": "audited-text-sql",
       "reason": "Completion reads file quantities and the tied job start with bound SQLAlchemy parameters in the caller transaction.",
@@ -2034,7 +2066,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 220,
+      "line": 229,
       "path": "backend/modules/jobs/completion_materials.py",
       "pattern": "audited-text-sql",
       "reason": "Completion reads file quantities and the tied job start with bound SQLAlchemy parameters in the caller transaction.",
@@ -2090,7 +2122,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 167,
+      "line": 169,
       "path": "backend/modules/jobs/manual_run.py",
       "pattern": "audited-text-sql",
       "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
@@ -2098,7 +2130,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 186,
+      "line": 188,
       "path": "backend/modules/jobs/manual_run.py",
       "pattern": "audited-text-sql",
       "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
@@ -2106,7 +2138,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 188,
+      "line": 190,
       "path": "backend/modules/jobs/manual_run.py",
       "pattern": "audited-text-sql",
       "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
@@ -2114,7 +2146,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 194,
+      "line": 196,
       "path": "backend/modules/jobs/manual_run.py",
       "pattern": "audited-text-sql",
       "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
@@ -2122,7 +2154,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 213,
+      "line": 215,
       "path": "backend/modules/jobs/manual_run.py",
       "pattern": "audited-text-sql",
       "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
@@ -2130,7 +2162,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 221,
+      "line": 223,
       "path": "backend/modules/jobs/manual_run.py",
       "pattern": "audited-text-sql",
       "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
@@ -2138,7 +2170,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 230,
+      "line": 232,
       "path": "backend/modules/jobs/manual_run.py",
       "pattern": "audited-text-sql",
       "reason": "Bound text runs in the caller transaction. Row locking and null-safe equality select the native SQLite or PostgreSQL spelling.",
@@ -2778,7 +2810,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 282,
+      "line": 284,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2786,7 +2818,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 383,
+      "line": 385,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2794,7 +2826,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 393,
+      "line": 395,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2802,7 +2834,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 457,
+      "line": 459,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2810,7 +2842,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 484,
+      "line": 486,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2818,7 +2850,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 566,
+      "line": 568,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",

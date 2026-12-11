@@ -196,9 +196,11 @@ def clear_job_attempts(run, job_id) -> None:
             run("DELETE FROM system_config WHERE key=:key", {"key":key})
     for (print_job,) in run("SELECT id FROM print_jobs WHERE scheduled_job_id = :jid", {"jid": jid}).fetchall():
         run("DELETE FROM system_config WHERE key = :k", {"k": _print_seq_key(print_job)})
-    run("DELETE FROM system_config WHERE key = :seq OR key LIKE :job OR key LIKE :filament OR key LIKE :started",
+    run("DELETE FROM system_config WHERE key = :seq OR key LIKE :job OR key LIKE :started "
+        "OR (key LIKE :filament AND key NOT LIKE :tray AND key NOT LIKE :incomplete)",
         {"seq": _seq_key(jid), "job": f"{PREFIX}job:{jid}:%", "filament": f"{PREFIX}filament:job:{jid}:%",
-         "started": f"{PREFIX}started:{jid}:%"})
+         "started": f"{PREFIX}started:{jid}:%", "tray": f"{PREFIX}filament:job:{jid}:print:%:observed_trays",
+         "incomplete": f"{PREFIX}filament:job:{jid}:print:%:tray_evidence_incomplete"})
 
 
 def detach_print_attempt(run, print_job_id, job_id):
