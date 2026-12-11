@@ -103,6 +103,12 @@ def deduct_completion_materials(db, job):
     accounting_policy = job_accounting_decision(accounting_run, job.id)
     accounting_skip = accounting_policy.skip_reason
     if slot_grams and job.printer_id and not accounting_skip:
+        # /complete may win before telemetry ends the print. Keep the stock claim
+        # available for its measured quantity, including when confirmation is pending.
+        from modules.archives.services import job_waits_for_print_measurement
+        if job_waits_for_print_measurement(db.connection(), job.id):
+            return slot_grams, [], 'physical_print_accounting', []
+
         from core.tray_identity import decode
         printer = db.get(Printer, job.printer_id)
         from modules.jobs.material_slots import locked_printer_slots
@@ -215,6 +221,9 @@ def deduct_manual_print_end(executor, job_id, printer_id, print_id, adopted_job_
 
     if job_id is None:
         return None
+    from modules.archives.services import linked_print_measurement
+    if not (archive_measurement and observed_grams is not None) and linked_print_measurement(executor, print_id, job_id):
+        return []  # Suppress both a missing-measurement estimate and the Moonraker fallback.
     view = TransactionView(executor)
     if adopted_job_id != job_id:
         started = view.execute(text("SELECT actual_start FROM jobs WHERE id=:id AND printer_id=:printer"),

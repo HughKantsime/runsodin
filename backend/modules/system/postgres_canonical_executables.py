@@ -151,7 +151,8 @@ def canonical_triggers(*, _contract=None):
             if key in triggers:raise BackupValidationError('Canonical trigger registry collision')
             triggers[key]=(definition,'odin_global_recovery_immutable','public','O')
         evidence=importlib.import_module('core.schema.migrations.061_print_filament_evidence')
-        for key,definition in evidence.pg_triggers().items():
+        attempt_evidence=importlib.import_module('core.schema.migrations.089_print_attempt_evidence')
+        for key,definition in (evidence.pg_triggers() | attempt_evidence.pg_triggers()).items():
             if key in triggers:raise BackupValidationError('Canonical trigger registry collision')
             triggers[key]=(definition,'odin_print_filament_evidence_immutable','public','O')
         packing=importlib.import_module('core.schema.migrations.084_serial_packing')

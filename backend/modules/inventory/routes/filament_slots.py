@@ -240,7 +240,7 @@ def confirm_tray_identity(printer_id: int, slot_number: int, body: ConfirmTrayId
         job_id, snapshot, measured = archive[2], archive[5], archive[6]
         history_link = current[2] == 'unresolved'
         if history_link:
-            from modules.archives.services import printer_only_attempt, printer_only_context
+            from modules.archives.services import printer_only_attempt_reason, printer_only_context
             from sqlalchemy.exc import OperationalError
             try:
                 context = printer_only_context(db.connection(), archive[0], lock_print=True)
@@ -250,7 +250,12 @@ def confirm_tray_identity(printer_id: int, slot_number: int, body: ConfirmTrayId
                     db.rollback()
                     raise HTTPException(409, 'The print is being updated. Try confirming the spool again.') from None
                 raise
-            if not printer_only_attempt(db.connection(), context):
+            if context is None:
+                continue
+            refusal = printer_only_attempt_reason(db.connection(), context)
+            if refusal:
+                db.execute(text('UPDATE print_archives SET accounting_reason=:reason WHERE id=:id'),
+                           dict(reason=refusal, id=archive[0]))
                 continue
             job_id, snapshot, measured = context['scheduled_job_id'], context['spool_snapshot'], context['filament_used_g']
         outcome, reason, _ = attempt_accounting().account_archive(db.connection(), archive_id=archive[0], print_job_id=archive[1],
