@@ -7,13 +7,26 @@ import Table from '../ui/Table'
 
 const grams = (value: number) => `${value.toLocaleString(undefined, { maximumFractionDigits: 3 })} g`
 
-function shortage(row: DemandRow) {
+function scheduledTime(start: string, timeZone: string) {
+  const date = parseServerDate(start)
+  const options: Intl.DateTimeFormatOptions = {
+    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+  }
+  try {
+    return date.toLocaleString(undefined, { ...options, timeZone })
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    return date.toLocaleString(undefined, options)
+  }
+}
+
+function shortage(row: DemandRow, timeZone: string) {
   const job = row.first_short_job
   let message = `Short by ${grams(row.shortfall_g)}.`
   if (job) {
     message += ` First job affected: ${job.name}`
     if (job.scheduled_start) {
-      message += `, scheduled ${parseServerDate(job.scheduled_start).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
+      message += `, scheduled ${scheduledTime(job.scheduled_start, timeZone)}`
     }
     message += '.'
   }
@@ -24,21 +37,21 @@ function needsAttention(row: DemandRow) {
   return row.short || row.below_threshold_after || (row.days_left != null && row.days_left <= 14)
 }
 
-function DemandAdvice({ row }: { row: DemandRow }) {
+function DemandAdvice({ row, timeZone }: { row: DemandRow; timeZone: string }) {
   const days = row.days_left
   // The server has already selected the farm's calendar date.
   const date = row.run_out_on && new Date(row.run_out_on).toLocaleDateString(undefined, {
     month: 'short', day: 'numeric', timeZone: 'UTC',
   })
   return <>
-    {row.short ? <p>{shortage(row)}</p> : row.below_threshold_after && <p>Below the reorder threshold of {grams(row.threshold_g)}.</p>}
+    {row.short ? <p>{shortage(row, timeZone)}</p> : row.below_threshold_after && <p>Below the reorder threshold of {grams(row.threshold_g)}.</p>}
     {days === 0 && !row.short && <p>{row.after_g > 0 ? 'Runs out today at the recent rate.' : 'Nothing is left after the queued work.'}</p>}
     {days != null && days > 0 && date && <p>Lasts about {days} {days === 1 ? 'day' : 'days'} at the recent rate (runs out around {date}).</p>}
     {row.buy_rolls > 0 && <p>Buy {row.buy_rolls} x {row.roll_g === 1000 ? '1 kg' : grams(row.roll_g)} {row.buy_rolls === 1 ? 'roll' : 'rolls'} to stay above the reorder level.</p>}
   </>
 }
 
-function DemandTable({ rows, orders, label }: { rows: DemandRow[]; orders: boolean; label: string }) {
+function DemandTable({ rows, orders, label, timeZone }: { rows: DemandRow[]; orders: boolean; label: string; timeZone: string }) {
   const amounts = [
     ['Stock', 'stock_g'], ['Queued', 'queued_g'], ...(orders ? [['Owed for orders', 'owed_g']] : []),
     ['Left after', 'after_g'],
@@ -58,7 +71,7 @@ function DemandTable({ rows, orders, label }: { rows: DemandRow[]; orders: boole
           </td>)}
         </tr>
         {needsAttention(row) && <tr className="block md:table-row"><td className="block [overflow-wrap:anywhere] p-2 md:table-cell" colSpan={1 + amounts.length}>
-          <DemandAdvice row={row} />
+          <DemandAdvice row={row} timeZone={timeZone} />
         </td></tr>}
       </Fragment>)}</tbody>
   </Table>
@@ -76,8 +89,8 @@ export default function FilamentDemand({ orgId, audience }: { orgId?: number | n
     {query.isError && <p role="alert">Could not load filament demand. <button className="underline" onClick={() => query.refetch()}>Retry</button></p>}
     {plan && <>
       {!plan.rows.some(row => row.queued_jobs) && !plan.unknown.some(item => item.kind === 'job') && <p>Nothing queued</p>}
-      {low.length > 0 && <DemandTable label="Stock needing attention" rows={low} orders={plan.includes_orders} />}
-      {enough.length > 0 && <details><summary>Enough ({enough.length})</summary><DemandTable label="Enough stock" rows={enough} orders={plan.includes_orders} /></details>}
+      {low.length > 0 && <DemandTable label="Stock needing attention" rows={low} orders={plan.includes_orders} timeZone={plan.farm_timezone} />}
+      {enough.length > 0 && <details><summary>Enough ({enough.length})</summary><DemandTable label="Enough stock" rows={enough} orders={plan.includes_orders} timeZone={plan.farm_timezone} /></details>}
       {plan.rows.length > 0 && !plan.rows.some(row => row.daily_use_g != null) && <p>Run-out dates appear after a week of recorded filament use.</p>}
       {plan.unknown.length > 0 && <div><h2 className="font-semibold">Unknown demand</h2>
         <ul>{plan.unknown.map(item => <li key={JSON.stringify([item.kind, item.id, item.name])} className="[overflow-wrap:anywhere]">{item.name} — {item.reason}</li>)}</ul></div>}

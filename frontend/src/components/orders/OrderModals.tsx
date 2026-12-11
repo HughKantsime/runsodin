@@ -368,16 +368,17 @@ export function OrderDetailModal({ isOpen, order, onClose, onSchedule, onShip, o
             </div>
             <div className="flex justify-between text-[var(--brand-muted)]">
               <span>Actual Cost</span>
-              <span>{typeof order.actual_cost === 'number' && Number.isFinite(order.actual_cost) ? money(order.actual_cost) : 'Unknown'}</span>
+              <span>{typeof order.actual_cost === 'number' && Number.isFinite(order.actual_cost) ? money(order.actual_cost) : 'Not measured'}</span>
             </div>
             <div className="flex justify-between font-medium pt-1 mt-1 border-t border-[var(--brand-card-border)]">
               <span className="text-[var(--brand-text)]">Profit</span>
-              <span>{typeof order.profit === 'number' && Number.isFinite(order.profit) ? money(order.profit) : 'Unknown'}</span>
+              <span>{typeof order.profit === 'number' && Number.isFinite(order.profit) ? money(order.profit) : 'Not measured'}</span>
             </div>
             <div className="flex justify-between text-[var(--brand-muted)]">
               <span>Margin</span>
-              <span>{typeof order.margin_percent === 'number' && Number.isFinite(order.margin_percent) ? `${order.margin_percent}%` : 'Unknown'}</span>
+              <span>{typeof order.margin_percent === 'number' && Number.isFinite(order.margin_percent) ? `${order.margin_percent}%` : 'Not measured'}</span>
             </div>
+            <p className="text-sm text-[var(--brand-text-secondary)]">Measured filament cost uses printer-reported filament use. ODIN does not measure labour, power or machine costs.</p>
             {/* BOM estimates: filament + consumables per component, labeled as estimates. */}
             <div className="flex justify-between text-[var(--brand-muted)] pt-1 mt-1 border-t border-[var(--brand-card-border)]">
               <span>Estimated COGS (BOM)</span>

@@ -24,6 +24,7 @@ export default function CodeScanner({ onCode, label, placeholder, submitLabel = 
   const paused = useRef(disabled)
   paused.current = disabled
   const [manual, setManual] = useState(false)
+  const [noCamera, setNoCamera] = useState(false)
   const [value, setValue] = useState('')
   const [error, setError] = useState('')
   const [scanning, setScanning] = useState(false)
@@ -39,6 +40,7 @@ export default function CodeScanner({ onCode, label, placeholder, submitLabel = 
   useEffect(() => {
     if (!active) {
       setManual(false)
+      setNoCamera(false)
       setValue('')
       setError('')
       return
@@ -70,10 +72,14 @@ export default function CodeScanner({ onCode, label, placeholder, submitLabel = 
           if (code && code !== lastCode) void submit(code)
           lastCode = code
         }, 200)
-      } catch {
+      } catch (err) {
         if (!closed) {
+          const unavailable = !navigator.mediaDevices?.getUserMedia ||
+            (typeof err === 'object' && err !== null && 'name' in err && err.name === 'NotFoundError')
+          setNoCamera(unavailable)
           const report = onCameraError ?? setError
-          report('Could not access camera. Use manual entry instead.')
+          report(unavailable ? 'No camera available on this device. Type the code instead.'
+            : 'Could not access camera. Use manual entry instead.')
           setManual(true)
         }
       }
@@ -106,8 +112,8 @@ export default function CodeScanner({ onCode, label, placeholder, submitLabel = 
       </div>
       {scanning && <span className="absolute bottom-2 left-1/2 -translate-x-1/2 bg-black/70 px-3 rounded-full">Scanning...</span>}
     </div>}
-    <button type="button" className="w-full text-sm underline" onClick={() => { setError(''); onCameraError?.(''); setManual(!manual) }}>
+    {!noCamera && <button type="button" className="w-full text-sm underline" onClick={() => { setError(''); onCameraError?.(''); setManual(!manual) }}>
       {manual ? '← Use camera instead' : 'Enter code manually →'}
-    </button>
+    </button>}
   </div>
 }

@@ -4,9 +4,11 @@ import logging
 import tempfile
 from math import ceil
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import bindparam, text
 
+from core.db_compat import as_utc_datetime
 from core.recipient_policy import DEMAND_SHORT_TITLE
 from core.system_config_values import read_config_mapping, write_config_text
 from modules.inventory.demand import demand_includes_orders, demand_plan
@@ -42,9 +44,17 @@ def _check_scope(db, org, prefix, previous):
             continue
         grams = ceil(row['shortfall_g'])
         first = row['first_short_job']
-        message = (f"Short by {grams} g. First job affected: {first['name']}." if first
-                   else f"Short by {grams} g for orders owed.")
-        title = f"{DEMAND_SHORT_TITLE}{row['material']} {row['color_name']} for queued prints"
+        if first:
+            reason = 'queued prints'
+            message = f"Short by {grams} g. First job affected: {first['name']}"
+            if first['scheduled_start'] is not None:
+                start = as_utc_datetime(first['scheduled_start']).astimezone(ZoneInfo(plan['farm_timezone']))
+                message += f", scheduled {start:%b %d, %Y at %H:%M %Z}"
+            message += '.'
+        else:
+            reason = 'orders owed'
+            message = f"Short by {grams} g for orders owed."
+        title = f"{DEMAND_SHORT_TITLE}{row['material']} {row['color_name']} for {reason}"
         metadata = dict(kind='demand_short', material=row['material'], color=row['color'], shortfall_g=grams)
         deliveries.append(stage_demand_shortage(db, org, title[:200], message, metadata))
     return current, deliveries

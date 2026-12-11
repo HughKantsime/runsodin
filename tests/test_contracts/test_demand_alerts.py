@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from core.farm_time import set_farm_timezone
 from core.recipient_policy import resolve_deferred_scope, resolve_plan_scope
 from core.system_config_values import read_config_mapping
 from modules.inventory import demand_alerts
@@ -18,6 +19,7 @@ from tests.test_contracts.test_education_review_workflow import review_db as sql
 from tests.test_contracts.test_filament_demand import (
     bom_client, file_sources, graph, job, order, production_order, schedule, stock,
 )
+from tests.test_contracts.test_order_owed import queue_shown
 from tests.test_contracts.test_post027_migration_039 import pg_engine
 
 
@@ -61,16 +63,17 @@ def state(db):
 
 @pytest.mark.parametrize('review_db', ['sqlite', 'postgres'], indirect=True)
 def test_transitions_persist_across_restart(stock, checker, monkeypatch):
+    set_farm_timezone(stock, 'America/New_York')
     job(stock, 20, quantity=5)
     assert checker() == 0
-    stock.execute(text('UPDATE jobs SET quantity=6 WHERE id=20'))
+    stock.execute(text("UPDATE jobs SET quantity=6, scheduled_start='2026-12-06 02:30:00' WHERE id=20"))
     assert checker() == 1
     rows = alerts(stock)
     assert {r.user_id for r in rows} == {2, 3}
     for row in rows:
         assert row.alert_type.value == 'spool_low' and row.severity.value == 'warning'
         assert row.spool_id is None and row.title == 'Not enough PLA Black for queued prints'
-        assert row.message == 'Short by 200 g. First job affected: Print 20.'
+        assert row.message == 'Short by 200 g. First job affected: Print 20, scheduled Dec 05, 2026 at 21:30 EST.'
         assert row.metadata_json == dict(kind='demand_short', material='PLA', color='BLACK', shortfall_g=200)
     assert state(stock) == {'1:PLA:BLACK': 'short'}
     lock = demand_alerts.LOCK_PATH
@@ -128,7 +131,12 @@ def test_order_only_wording_and_license(order, review_db, checker, monkeypatch):
         patch.setattr('license_manager.get_license', lambda **_: SimpleNamespace(has_feature=lambda _: False))
         assert checker() == 0
     assert checker() == 1
-    assert {a.message for a in alerts(review_db)} == {'Short by 240 g for orders owed.'}
+    rows = alerts(review_db)
+    assert {a.title for a in rows} == {'Not enough PLA BLUE for orders owed'}
+    assert {a.message for a in rows} == {'Short by 240 g for orders owed.'}
+    client, _, oid = order
+    assert queue_shown(client, oid)['jobs_created'] == 3
+    assert checker() == 0 and len(alerts(review_db)) == len(rows)
 
 
 def shared_model(db, material='PLA', color='#000000', grams=200):
@@ -169,14 +177,16 @@ def test_failed_scope_rolls_back_and_retries_while_other_org_proceeds(stock, che
 
 
 def test_global_pass_only_counts_shared_resources(stock, checker):
+    set_farm_timezone(stock, 'America/Los_Angeles')
     stock.execute(text("UPDATE users SET role='operator',group_id=NULL WHERE id=4"))
     shared_model(stock)
     shared_job(stock, 20, org=None)
+    stock.execute(text("UPDATE jobs SET scheduled_start='2026-07-06T06:15:00+02:00' WHERE id=20"))
     job(stock, 21, quantity=5, org=1)
     assert checker() == 2
     by_user = {r.user_id: r for r in alerts(stock)}
     assert set(by_user) == {2, 3, 4}
-    assert by_user[4].message == 'Short by 200 g. First job affected: Print 20.'
+    assert by_user[4].message == 'Short by 200 g. First job affected: Print 20, scheduled Jul 05, 2026 at 21:15 PDT.'
     assert by_user[2].message == 'Short by 200 g. First job affected: Print 21.'
     assert state(stock) == {'global:PLA:000000': 'short', '1:PLA:BLACK': 'short'}
 

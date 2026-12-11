@@ -143,6 +143,7 @@ def test_forecast_wire_numbers_fractional_days_and_legacy_timestamp(stock_client
     review_db.commit()
     response = client.get('/spools/demand', headers=issue(['read:spools']))
     assert response.status_code == 200
+    assert response.json()['farm_timezone'] == 'America/New_York'
     row, = response.json()['rows']
     assert (row['used_30d_g'], row['daily_use_g'], row['days_left'], row['run_out_on']) == (300, 10, 2, '2026-12-06')
     assert (row['roll_g'], row['buy_rolls']) == (1000, 1)
@@ -160,15 +161,48 @@ def test_shared_stock_repeats_held_printing_and_terminal_states(stock):
     assert result['notes'] == ['Prints already in progress count in full.']
 
 
-def test_first_crossing_uses_priority_and_position_and_strict_stock_boundary(stock):
-    job(stock, 20, 'scheduled', priority=4)
+@pytest.mark.parametrize('tail_start', [None, '2026-12-07 12:00:00'])
+def test_equal_or_unscheduled_starts_keep_queue_order_after_earlier_job(stock, tail_start):
+    job(stock, 20, 'scheduled', priority=5)
     job(stock, 21, quantity=4, priority=1)
-    job(stock, 22, 'paused', priority=4)
-    stock.execute(text("UPDATE jobs SET queue_position=1 WHERE id=22"))
+    job(stock, 22, priority=4)
+    job(stock, 23, priority=4)
+    stock.execute(text("UPDATE jobs SET queue_position=1 WHERE id=23"))
+    stock.execute(text("UPDATE jobs SET scheduled_start=:start WHERE id IN (21,22,23)"), {'start': tail_start})
     stock.execute(text("UPDATE jobs SET scheduled_start='2026-12-06 12:00:00' WHERE id=20"))
     row, = plan(stock)['rows']
-    assert row['first_short_job'] == dict(job_id=20, name='Print 20', scheduled_start='2026-12-06 12:00:00')
-    assert row['short'] and row['shortfall_g'] == 200 and row['after_g'] == -200
+    # Print 20 and high-priority Print 21 exactly fit. The positioned job is next.
+    assert row['first_short_job'] == dict(job_id=23, name='Print 23', scheduled_start=tail_start)
+    assert row['queued_g'] == 1400 and row['shortfall_g'] == 400 and row['after_g'] == -400
+
+
+def test_running_job_reserves_stock_before_a_scheduled_job(stock):
+    job(stock, 20, 'printing', quantity=3, priority=4)
+    job(stock, 21, 'scheduled', quantity=3, priority=1)
+    start = '2027-01-06 12:00:00'
+    stock.execute(text('UPDATE jobs SET scheduled_start=:start WHERE id=21'), {'start': start})
+    row, = plan(stock)['rows']
+    assert row['first_short_job'] == dict(job_id=21, name='Print 21', scheduled_start=start)
+    assert (row['stock_g'], row['queued_g'], row['after_g'], row['shortfall_g']) == (1000, 1200, -200, 200)
+
+
+def test_running_jobs_keep_queue_order_and_omit_their_planned_start(stock):
+    job(stock, 20, 'paused', quantity=3, priority=4)
+    job(stock, 21, 'printing', quantity=3, priority=1)
+    stock.execute(text("UPDATE jobs SET scheduled_start='2026-12-05 12:00:00' WHERE id=20"))
+    row, = plan(stock)['rows']
+    assert row['first_short_job'] == dict(job_id=20, name='Print 20', scheduled_start=None)
+    assert (row['stock_g'], row['queued_g'], row['after_g'], row['shortfall_g']) == (1000, 1200, -200, 200)
+
+
+def test_sooner_low_priority_job_crosses_first(stock):
+    job(stock, 20, 'scheduled', quantity=6, priority=1)
+    job(stock, 21, 'scheduled', quantity=6, priority=4)
+    stock.execute(text("UPDATE jobs SET scheduled_start='2026-12-06 12:00:00' WHERE id=20"))
+    stock.execute(text("UPDATE jobs SET scheduled_start='2026-12-06T13:00:00+02:00' WHERE id=21"))
+    row, = plan(stock)['rows']
+    assert row['first_short_job']['job_id'] == 21
+    assert row['queued_g'] == 2400 and row['shortfall_g'] == 1400
 
 
 def test_source_colors_share_exact_reorder_identity_or_get_zero_stock(stock):
