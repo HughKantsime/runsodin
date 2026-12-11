@@ -123,6 +123,8 @@ def _bind(view, job_id, printer_id, row, *, completing=False):
          'name': row['job_name'], 'completing': completing})
     if changed.rowcount == 1:
         bind_print_attempt(sqlalchemy_runner(view), row['id'], job_id)
+        from modules.archives.services import freeze_running_link
+        freeze_running_link(view.executor, row['id'], job_id, 'manual_run')
         return row['id']
 
 

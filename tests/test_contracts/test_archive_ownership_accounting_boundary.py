@@ -283,3 +283,232 @@ def test_busy_print_rolls_back_tray_confirmation(printer_print, monkeypatch, att
         assert busy.value.status_code == 409
         assert db.execute(text('SELECT COUNT(*) FROM tray_confirmations')).scalar_one() == 0
         assert db.execute(text('SELECT accounting_reason FROM print_archives WHERE id=:id'), dict(id=identifier)).scalar_one() == 'spool_change_pending'
+
+
+def seed_running_link(engine, site, case):
+    from modules.archives import attempt_accounting
+    family = 'moonraker' if site == 'moonraker_auto_match' else 'bambu'
+    if case in ('kobra', 'klipper_multi'):
+        family = 'moonraker'
+    elif case == 'generic':
+        family = 'prusalink'
+    name = 'odin-' + 'c'*32 + '.gcode' if case == 'reserved' else 'part.gcode'
+    if site == 'controlled_reprint':
+        name = 'odin-dispatch-' + 'a'*32 + '.3mf'
+    with engine.begin() as c:
+        c.execute(text("UPDATE printers SET api_type=:family,slot_count=1,is_active=TRUE WHERE id=9"), {'family': family})
+        if case == 'organization':
+            c.execute(text("UPDATE groups SET is_org=TRUE WHERE id=1"))
+        if case == 'klipper_multi':
+            c.execute(text('UPDATE printers SET slot_count=4 WHERE id=9'))
+        if case == 'kobra':
+            c.execute(text("UPDATE printers SET model='Kobra S1' WHERE id=9"))
+        if case.startswith('pending'):
+            c.execute(text("UPDATE filament_slots SET tray_observation=:state WHERE printer_id=9"),
+                      {'state': json.dumps(dict(id='b'*32, pending=True, observed={'type': 'PLA'}))})
+        c.execute(text("INSERT INTO models(id,name,color_requirements) VALUES(83,'part',:colors)"),
+                  {'colors': json.dumps({'1': {'grams': 41}})})
+        c.execute(text("INSERT INTO print_files(id,filename,model_id,filament_weight_grams) VALUES(84,'part.gcode',83,41)"))
+        c.execute(text("UPDATE models SET print_file_id=84 WHERE id=83"))
+        c.execute(text("INSERT INTO jobs(id,item_name,model_id,print_file_id,status,printer_id,ams_mapping) "
+                       "VALUES (82,'part',83,84,:status,9,'[0]')"),
+                  {'status': 'printing' if site == 'manual_run' else 'pending'})
+        if case == 'education_upload':
+            c.execute(text("UPDATE users SET group_id=1 WHERE id=3"))
+            c.execute(text("UPDATE print_files SET stored_path='/fixture/part' WHERE id=84"))
+            c.execute(text("INSERT INTO education_upload_operations(operation_id,org_id,user_id,state,final_path) "
+                           "VALUES('fixture-upload',1,3,'committed','/fixture/part')"))
+        if case == 'no_file_owner':
+            c.execute(text('UPDATE jobs SET print_file_id=NULL WHERE id=82'))
+        if site != 'bambu_auto_match':
+            c.execute(text("INSERT INTO print_jobs(id,printer_id,filename,job_name,status,started_at) "
+                           "VALUES(7001,9,:name,'part','running','2026-01-01 11:00:00')"), {'name': name})
+            assert attempt_accounting.capture_attempt_spools(c, 7001, 9, source='fixture-first-start')
+    return family, name
+
+
+def link_at_site(engine, monkeypatch, site, case, family, name, actor):
+    from core import dispatch_observations
+    from core.dispatch_observation_executor import TransactionView
+    from core.registry import registry
+    from modules.jobs.manual_run import bind_running_print
+    from modules.organizations.services import EducationPolicyService
+    from modules.printers.monitors import moonraker_monitor, mqtt_job_lifecycle
+    monkeypatch.setitem(registry._providers, 'EducationPolicyProvider', EducationPolicyService())
+    monkeypatch.setattr(dispatch_observations, 'publish_observed_start', lambda *args: None)
+    pid = 7001
+    if site == 'bambu_auto_match':
+        @contextmanager
+        def start_database():
+            from core.db_utils import _ConnectionAdapter
+            raw = engine.raw_connection()
+            try:
+                yield _ConnectionAdapter(raw, engine.dialect.name == 'postgresql')
+            finally:
+                raw.close()
+        monkeypatch.setattr(mqtt_job_lifecycle, 'get_db', start_database)
+        pid, job, _ = mqtt_job_lifecycle.record_job_started(9, 'Printer', {'subtask_name': 'part', 'gcode_file': name},
+                                                            lambda **kw: None, lambda: None)
+        assert pid and job == 82
+    elif site == 'moonraker_auto_match':
+        monkeypatch.setattr(moonraker_monitor, 'engine', engine)
+        monitor = moonraker_monitor.MoonrakerMonitor.__new__(moonraker_monitor.MoonrakerMonitor)
+        monitor.printer_id, monitor._current_job_db_id, monitor.name = 9, pid, 'Printer'
+        monitor._try_auto_link(name, 0)
+    elif site == 'controlled_reprint':
+        from core.controlled_reprint import bind_reprint
+        from core.dispatch_receipts import filename_fingerprint
+        token, key = 'a'*32, b'x'*32
+        with engine.begin() as c:
+            c.execute(text("INSERT INTO controlled_audiences(id,name) VALUES(1,'Restricted')"))
+            c.execute(text("INSERT INTO controlled_jobs(job_id,label,audience_id,printer_tag,retention_days,reason,marked_at) "
+                           "VALUES(82,'CUI',1,'Secure',7,'fixture',CURRENT_TIMESTAMP)"))
+            c.execute(text("UPDATE jobs SET status='completed' WHERE id=82"))
+            c.execute(text("INSERT INTO dispatch_attempt_receipts(claim_token,printer_id,job_id,configuration_key,"
+                           "prepared_power_key,observed_filename_key) VALUES(:token,9,82,:key,:key,:name)"),
+                      {'token': token, 'key': 'b'*64, 'name': filename_fingerprint(key, token, name)})
+            assert bind_reprint(TransactionView(c), pid, 9, family, [name], key) == 82
+    elif site == 'manual_run':
+        with Session(engine) as db:
+            assert bind_running_print(db, 82, 9, actor, expected_id=pid) == pid
+            db.commit()
+    else:
+        from modules.jobs.routes.jobs_lifecycle import link_job_to_print
+        with Session(engine) as db:
+            if case == 'after_end':
+                db.execute(text("UPDATE print_jobs SET status='completed',ended_at=CURRENT_TIMESTAMP WHERE id=:id"), {'id': pid})
+            assert link_job_to_print(82, pid, actor, db)['job_id'] == 82
+    return pid
+
+
+def finish_linked_print(engine, site, case, family, pid):
+    from core import filament_ledger
+    from core.print_attempts import sqlalchemy_runner
+    from modules.archives import attempt_accounting
+    from modules.archives.ownership import freeze_running_link, manual_estimate_without_file_owner
+    from modules.jobs.completion_materials import deduct_completion_materials, deduct_manual_print_end
+    from modules.jobs.models import Job
+    eligible = case not in ('reserved', 'organization', 'after_end', 'education_upload')
+    with Session(engine) as db:
+        c = db.connection()
+        if family == 'bambu' and case != 'after_end':
+            assert attempt_accounting.record_attempt_tray(c, pid, 9, 0)
+        if case == 'two_trays':
+            assert attempt_accounting.record_attempt_tray(c, pid, 9, 1)
+        if eligible:
+            freeze_running_link(c, pid, 82, 'jobs_lifecycle')  # A second site cannot replace the first.
+        links = c.execute(text("SELECT payload,recorded_at FROM print_attempt_evidence WHERE kind='link'")).all()
+        assert len(links) == int(eligible)
+        if eligible:
+            payload, recorded = links[0]
+            link = json.loads(payload) if isinstance(payload, str) else payload
+            assert recorded and (link['job_id'], link['seq'], link['source']) == (82, 0, site)
+            assert link['content_owner']['print_file_id'] == (None if case == 'no_file_owner' else 84)
+        if eligible and case not in ('kobra', 'klipper_multi', 'generic', 'receipt'):
+            assert not manual_estimate_without_file_owner(c, 82, pid)
+            measured_end = deduct_manual_print_end(c, 82, 9, pid, 82, observed_grams=12, archive_measurement=family == 'bambu')
+            assert measured_end == (None if family == 'bambu' else [])
+            assert deduct_manual_print_end(c, 82, 9, pid, 82, observed_grams=None, archive_measurement=family == 'bambu') == []
+            grams, deductions, _, _ = deduct_completion_materials(db, db.get(Job, 82))
+            assert grams == {1: 41} and deductions == []
+            assert c.scalar(text("SELECT COUNT(*) FROM spool_usage")) == 0
+        run = sqlalchemy_runner(c)
+        if case == 'prior_monitor':
+            # Simulate the pre-upgrade monitor winning the physical ledger claim.
+            from modules.printers.monitors.moonraker_job_tracking import MoonrakerJobTracking
+            monitor = MoonrakerJobTracking()
+            monitor.printer_id, monitor._current_job_db_id = 9, pid
+            c.execute(text("UPDATE spools SET location_printer_id=9,location_slot=1 WHERE id=7001"))
+            assert monitor._auto_deduct_filament(c, 82, observed_grams=12).deducted
+        if case == 'manual_usage':
+            assert filament_ledger.record_manual_usage(run, 7001, 7)
+        if case == 'changed_file':
+            c.execute(text("INSERT INTO print_files(id,filename,model_id) VALUES(85,'other.gcode',83)"))
+            c.execute(text("UPDATE jobs SET print_file_id=85 WHERE id=82"))
+        if case == 'relinked':
+            from core.print_attempts import detach_print_attempt, bind_print_attempt
+            detach_print_attempt(run, pid, 82)
+            c.execute(text("INSERT INTO jobs(id,item_name,status,printer_id) VALUES(83,'second','printing',9)"))
+            c.execute(text("UPDATE print_jobs SET scheduled_job_id=83 WHERE id=:id"), {'id': pid})
+            bind_print_attempt(run, pid, 83)
+            freeze_running_link(c, pid, 83, 'jobs_lifecycle')
+            original = c.scalar(text("SELECT payload FROM print_attempt_evidence WHERE kind='link'"))
+            assert (json.loads(original) if isinstance(original, str) else original) == link
+        if case == 'changed_binding':
+            c.execute(text("UPDATE system_config SET value=:v WHERE key=:k"),
+                      {'v': json.dumps(dict(job_id=82, seq=1)), 'k': f'quota_attempt:print_seq:{pid}'})
+        c.execute(text("UPDATE print_jobs SET status='completed',ended_at=CURRENT_TIMESTAMP,filament_used_g=:grams WHERE id=:id"),
+                  {'id': pid, 'grams': None if case == 'no_measurement' else 12})
+        db.commit()
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+def test_running_link_evidence_rolls_back_with_binding(printer_print, monkeypatch):
+    from core.print_attempts import bound_print_attempt, sqlalchemy_runner
+    from core.registry import registry
+    from modules.jobs.manual_run import bind_running_print
+    from modules.organizations.services import EducationPolicyService
+    _, engine = printer_print
+    monkeypatch.setitem(registry._providers, 'EducationPolicyProvider', EducationPolicyService())
+    seed_running_link(engine, 'manual_run', 'measured')
+    actor = dict(id=3, username='admin', role='admin', group_id=None)
+    with Session(engine) as db:
+        assert bind_running_print(db, 82, 9, actor, expected_id=7001) == 7001
+        count = text("SELECT COUNT(*) FROM print_attempt_evidence WHERE print_job_id=7001 AND kind='link'")
+        assert db.scalar(count) == 1 and bound_print_attempt(sqlalchemy_runner(db), 7001, 82) == 0
+        db.rollback()
+        assert db.scalar(count) == 0 and bound_print_attempt(sqlalchemy_runner(db), 7001, 82) is None
+        assert db.scalar(text("SELECT scheduled_job_id FROM print_jobs WHERE id=7001")) is None
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+@pytest.mark.parametrize('site,case', [
+    ('bambu_auto_match', 'measured'), ('moonraker_auto_match', 'measured'), ('manual_run', 'measured'),
+    ('moonraker_auto_match', 'prior_monitor'), ('manual_run', 'manual_usage'), ('manual_run', 'organization'),
+    ('jobs_lifecycle', 'reserved'), ('manual_run', 'education_upload'), ('manual_run', 'changed_file'), ('manual_run', 'changed_binding'),
+    ('manual_run', 'no_file_owner'), ('manual_run', 'no_measurement'), ('manual_run', 'two_trays'),
+    ('manual_run', 'pending'), ('manual_run', 'pending_manual_after'), ('manual_run', 'relinked'),
+    ('manual_run', 'kobra'), ('manual_run', 'klipper_multi'), ('manual_run', 'generic'),
+    ('controlled_reprint', 'receipt'), ('jobs_lifecycle', 'measured'), ('jobs_lifecycle', 'after_end'),
+])
+def test_running_link_accounting(printer_print, monkeypatch, site, case):
+    from core import filament_ledger
+    from core.print_attempts import sqlalchemy_runner
+    from modules.archives.filament_settlement import Settlement, settle
+    archive, engine = printer_print
+    actor = dict(id=3, username='admin', role='admin', group_id=None)
+    family, name = seed_running_link(engine, site, case)
+    pid = link_at_site(engine, monkeypatch, site, case, family, name, actor)
+    finish_linked_print(engine, site, case, family, pid)
+    archive_id = archive.create_print_archive(pid, 9, True)
+    assert archive_id and archive.create_print_archive(pid, 9, True) == archive_id
+    with Session(engine) as db:
+        def reason():
+            return db.execute(text("SELECT accounting_reason FROM print_archives WHERE id=:id"), {'id': archive_id}).scalar_one()
+        if case.startswith('pending'):
+            from modules.inventory.routes.filament_slots import ConfirmTrayIdentity, confirm_tray_identity
+            assert reason() == 'spool_change_pending'
+            if case == 'pending_manual_after':
+                assert filament_ledger.record_manual_usage(sqlalchemy_runner(db), 7001, 7)
+                db.commit()
+            body = ConfirmTrayIdentity(observed_state='b'*32, decision='same')
+            assert confirm_tray_identity(9, 1, body, current_user=actor, db=db)['success']
+            assert confirm_tray_identity(9, 1, body, current_user=actor, db=db)['replayed']
+        expected = {'organization': 'archive_ownership_unresolved', 'reserved': 'archive_ownership_unresolved',
+                    'education_upload': 'archive_ownership_unresolved',
+                    'manual_usage': 'manual_usage_during_print', 'prior_monitor': 'attempt_already_accounted',
+                    'after_end': 'attempt_linkage_changed', 'changed_file': 'attempt_linkage_changed',
+                    'changed_binding': 'attempt_linkage_changed', 'relinked': 'attempt_linkage_changed',
+                    'receipt': 'attempt_linkage_changed', 'generic': 'attempt_linkage_changed',
+                    'no_measurement': 'unknown_material_quantity', 'two_trays': 'multiple_trays_observed',
+                    'kobra': 'attempt_linkage_changed', 'klipper_multi': 'attempt_linkage_changed',
+                    'pending_manual_after': 'manual_usage_during_print'}.get(case)
+        assert reason() == expected
+        accounted = expected in (None, 'attempt_already_accounted')
+        if accounted:
+            with pytest.raises(HTTPException) as exc:
+                settle(db, archive_id, Settlement(entries=[dict(spool_id=7001, grams=12)]), actor)
+            assert exc.value.detail['code'] == 'not_unresolved'
+        assert db.scalar(text("SELECT COUNT(*) FROM spool_usage WHERE print_job_id=:id"), {'id': pid}) == int(accounted)
+        assert db.scalar(text("SELECT remaining_weight_g FROM spools WHERE id=7001")) == (
+            88 if accounted else 93 if expected == 'manual_usage_during_print' else 100)

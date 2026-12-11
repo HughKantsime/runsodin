@@ -28,5 +28,7 @@ def bind_reprint(view, print_job_id, printer_id, protocol, names, key):
             if changed.rowcount:
                 from core.print_attempts import bind_print_attempt, sqlalchemy_runner
                 bind_print_attempt(sqlalchemy_runner(view), print_job_id, receipt[0])
+                from modules.archives.services import freeze_running_link
+                freeze_running_link(view.executor, print_job_id, receipt[0], 'controlled_reprint')
                 return receipt[0]
     return None

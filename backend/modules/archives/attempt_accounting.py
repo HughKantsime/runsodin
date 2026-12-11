@@ -22,62 +22,75 @@ def valid_ams_tray(value):
     return value if type(value) is int and 0 <= value < 16 else None
 
 
-def _tray_evidence_key(job_id, print_job_id, suffix):
-    """Keep existing telemetry keys; these are not filament deduction claims."""
-    prefix = f'quota_attempt:filament:job:{int(job_id)}:' if job_id is not None else 'quota_attempt:filament:'
-    return f'{prefix}print:{int(print_job_id)}:{suffix}'
-
-
-def _observed_trays_key(job_id, print_job_id):
-    return _tray_evidence_key(job_id, print_job_id, 'observed_trays')
-
-
 def record_attempt_tray(connection, print_job_id, printer_id, tray_now):
-    """Union fresh telemetry into this running attempt; caller owns commit.
-
-    Repeated/invalid values do no writes. Lock parents before the print row,
-    just like terminal accounting, then reread to prevent lost PG updates.
-    """
+    """Record a newly seen tray under the same print lock as terminal accounting."""
     tray = valid_ams_tray(tray_now)
     if tray is None:
         return False
+    def missing():
+        return execute(connection,
+            "SELECT COALESCE(p.economic_birth_nonce,'') FROM print_jobs p WHERE p.id=? AND p.printer_id=? "
+            "AND p.status='running' AND p.spool_snapshot IS NOT NULL AND NOT EXISTS "
+            "(SELECT 1 FROM print_attempt_evidence e WHERE e.print_job_id=p.id AND "
+            "e.print_birth_nonce=COALESCE(p.economic_birth_nonce,'') AND e.kind='tray' AND e.slot=?)",
+            (print_job_id, printer_id, tray)).fetchone()
 
-    def read():
-        row = execute(connection, "SELECT scheduled_job_id FROM print_jobs "
-                      "WHERE id=? AND printer_id=? AND status='running' AND spool_snapshot IS NOT NULL",
-                      (print_job_id, printer_id)).fetchone()
-        if row is None:
-            return None, []
-        key = _observed_trays_key(row[0], print_job_id)
-        stored = execute(connection, 'SELECT value FROM system_config WHERE key=?', (key,)).fetchone()
-        return key, _json_value(stored[0]) if stored else []
-
-    key, trays = read()
-    if key is None or tray in trays:
+    first = missing()
+    if first is None:
         return False
     from core.order_production import prepare_print_job_write
     prepare_print_job_write(connection, print_job_id)
-    key, trays = read()
-    if key is None or tray in trays:
+    locked = missing()
+    if locked is None or locked[0] != first[0]:
         return False
-    execute(connection, 'INSERT INTO system_config(key,value) VALUES(?,?) '
-            'ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-            (key, json.dumps(sorted([*trays, tray]))))
-    return True
+    return execute(connection, "INSERT INTO print_attempt_evidence(print_job_id,print_birth_nonce,kind,slot,payload) "
+                   "VALUES(?,?,'tray',?,'{}') ON CONFLICT DO NOTHING",
+                   (print_job_id, locked[0], tray)).rowcount == 1
 
 
 def mark_attempt_tray_evidence_incomplete(connection, print_job_id, printer_id):
-    """Freeze missing evidence in the caller's locked terminal transaction.
-
-    This marker survives monitor restarts and archive reconciliation. Never
-    clear it after completion: later packets cannot repair an ended attempt.
-    """
-    row = execute(connection, 'SELECT scheduled_job_id FROM print_jobs WHERE id=? AND printer_id=?',
+    """The caller owns the terminal lock. A later link cannot hide missing evidence."""
+    row = execute(connection, "SELECT COALESCE(p.economic_birth_nonce,'') FROM print_jobs p "
+                  "WHERE p.id=? AND p.printer_id=? AND NOT EXISTS "
+                  "(SELECT 1 FROM print_attempt_evidence e WHERE e.print_job_id=p.id "
+                  "AND e.print_birth_nonce=COALESCE(p.economic_birth_nonce,'') AND e.kind='incomplete')",
                   (print_job_id, printer_id)).fetchone()
     if row is not None:
-        key = _tray_evidence_key(row[0], print_job_id, 'tray_evidence_incomplete')
-        execute(connection, 'INSERT INTO system_config(key,value) VALUES(?,?) '
-                'ON CONFLICT(key) DO NOTHING', (key, json.dumps(True)))
+        execute(connection, "INSERT INTO print_attempt_evidence(print_job_id,print_birth_nonce,kind,payload) "
+                "VALUES(?,?,'incomplete','{}') ON CONFLICT DO NOTHING", (print_job_id, row[0]))
+
+
+def _tray_evidence(connection, print_job_id):
+    rows = execute(connection,
+        "SELECT e.kind,e.slot FROM print_attempt_evidence e JOIN print_jobs p ON p.id=e.print_job_id "
+        "AND COALESCE(p.economic_birth_nonce,'')=e.print_birth_nonce WHERE p.id=? AND e.kind IN ('tray','incomplete')",
+        (print_job_id,)).fetchall()
+    trays = {slot for kind, slot in rows if kind == 'tray'}
+    incomplete = any(kind == 'incomplete' for kind, _ in rows)
+    # Old keys have no birth nonce. Include a previous job's key even after detachment or deletion.
+    prefix = 'quota_attempt:filament:'
+    suffix = f'print:{int(print_job_id)}:'
+    legacy = execute(connection, 'SELECT key,value FROM system_config WHERE key IN (?,?) OR key LIKE ?',
+                     (prefix + suffix + 'observed_trays', prefix + suffix + 'tray_evidence_incomplete',
+                      prefix + 'job:%:' + suffix + '%')).fetchall()
+    for key, value in legacy:
+        head, _, kind = key.rpartition(':' + suffix)
+        if head != prefix[:-1]:
+            job_prefix = prefix + 'job:'
+            if not head.startswith(job_prefix) or not head[len(job_prefix):].isascii() or not head[len(job_prefix):].isdigit():
+                continue
+        if kind == 'tray_evidence_incomplete':
+            incomplete = True
+        elif kind == 'observed_trays':
+            try:
+                values = _json_value(value)
+            except ValueError:
+                values = None
+            if not isinstance(values, list) or any(valid_ams_tray(item) is None for item in values):
+                incomplete = True
+            else:
+                trays.update(valid_ams_tray(item) for item in values)
+    return sorted(trays), incomplete
 
 
 def resolve_attempt_material_plan(connection, snapshot, print_job_id):
@@ -91,13 +104,9 @@ def resolve_attempt_material_plan(connection, snapshot, print_job_id):
             or plan.get('reason') != 'missing_material_mapping'
             or not isinstance(plan.get('observed_tray_fallback'), dict)):
         return plan
-    incomplete = execute(connection, 'SELECT value FROM system_config WHERE key=?',
-                         (_tray_evidence_key(plan.get('scheduled_job_id'), print_job_id, 'tray_evidence_incomplete'),)).fetchone()
+    trays, incomplete = _tray_evidence(connection, print_job_id)
     if incomplete:
         return dict(plan, reason='tray_evidence_incomplete')
-    stored = execute(connection, 'SELECT value FROM system_config WHERE key=?',
-                     (_observed_trays_key(plan.get('scheduled_job_id'), print_job_id),)).fetchone()
-    trays = _json_value(stored[0]) if stored else []
     if not trays:
         return plan
     if len(trays) != 1:

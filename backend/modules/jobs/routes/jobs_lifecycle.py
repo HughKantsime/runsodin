@@ -529,14 +529,20 @@ def link_job_to_print(job_id: int, print_job_id: int, current_user: dict = Depen
         raise HTTPException(409, "This print started before the job was last reset; it belongs to an earlier "
                                  "attempt and cannot be linked to the current one")
 
-    # Link them
-    linked = db.execute(text("UPDATE print_jobs SET scheduled_job_id = :job_id WHERE id = :id AND (scheduled_job_id IS NULL OR scheduled_job_id=:job_id) RETURNING status"),
-               {"job_id": job_id, "id": print_job_id})
-
-    locked_print = linked.fetchone()
+    # Only the transaction changing NULL to this job can freeze a new link.
+    params = {"job_id": job_id, "id": print_job_id}
+    locked_print = db.execute(text("UPDATE print_jobs SET scheduled_job_id=:job_id "
+                                   "WHERE id=:id AND scheduled_job_id IS NULL RETURNING status"), params).first()
+    fresh_link = locked_print is not None
+    if not fresh_link:
+        locked_print = db.execute(text("UPDATE print_jobs SET scheduled_job_id=:job_id "
+                                       "WHERE id=:id AND scheduled_job_id=:job_id RETURNING status"), params).first()
     if locked_print is None:
         raise HTTPException(409, "Print linkage changed before this request")
     bind_print_attempt(attempt_run, print_job_id, job_id, seq=own_attempt.seq)
+    if fresh_link:
+        from modules.archives.services import freeze_running_link
+        freeze_running_link(db.connection(), print_job_id, job_id, 'jobs_lifecycle', seq=own_attempt.seq)
 
     # Update job status based on print status
     new_status = None

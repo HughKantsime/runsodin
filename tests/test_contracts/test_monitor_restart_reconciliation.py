@@ -804,13 +804,13 @@ def owned_bambu(creators, review_db, tmp_path, monkeypatch):
 
 def tray_markers(engine):
     with engine.connect() as conn:
-        return conn.execute(text("SELECT key FROM system_config WHERE key LIKE '%tray_evidence_incomplete'")).scalars().all()
+        return conn.execute(text("SELECT print_job_id FROM print_attempt_evidence WHERE kind='incomplete'")).scalars().all()
 
 
 def test_reconciled_unreserved_end_marks_its_tray_evidence_incomplete(manual_bambu):
     case = manual_bambu
     packet(case.monitor(), gcode_state='FINISH', subtask_name=case.name, print_error=0)
-    assert tray_markers(case.engine) == [f'quota_attempt:filament:job:53:print:{case.identifier}:tray_evidence_incomplete']
+    assert tray_markers(case.engine) == [case.identifier]
 
 
 @pytest.mark.parametrize('state,error,expected', OUTCOMES)
@@ -822,7 +822,7 @@ def test_reconciled_end_cannot_charge_a_single_tray_it_did_not_watch(owned_bambu
     with case.engine.begin() as conn:
         assert attempt_accounting.record_attempt_tray(conn, case.identifier, 59, 2)
     packet(case.monitor(), gcode_state=state, subtask_name=case.name, print_error=error)
-    assert tray_markers(case.engine)
+    assert tray_markers(case.engine) == [case.identifier]
     with case.engine.connect() as conn:
         snapshot = json.loads(conn.execute(text('SELECT spool_snapshot FROM print_jobs WHERE id=:id'), {'id': case.identifier}).scalar_one())
         assert attempt_accounting.resolve_attempt_material_plan(conn, snapshot, case.identifier)['reason'] == 'tray_evidence_incomplete'

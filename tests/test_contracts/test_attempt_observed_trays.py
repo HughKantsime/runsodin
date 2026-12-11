@@ -30,9 +30,8 @@ def monitor_database(inventory, monkeypatch):
 
 
 def stored_trays(engine):
-    """The persisted tray list; PostgreSQL returns system_config JSON already decoded."""
-    found = rows(engine, "SELECT value FROM system_config WHERE key='" + KEY + "'")
-    return [value if isinstance(value, list) else json.loads(value) for (value,) in found]
+    found = rows(engine, "SELECT slot FROM print_attempt_evidence WHERE print_job_id=129 AND kind='tray' ORDER BY slot")
+    return [[slot for (slot,) in found]] if found else []
 
 
 def setup_slots(engine, bound=True, pending=False):
@@ -142,7 +141,7 @@ def test_observed_pending_slot_held_until_same_confirmation(inventory, confirm_b
     assert confirm()['replayed']
 
 
-def test_observations_are_distinct_durable_transactional_and_cleaned(inventory):
+def test_observations_are_distinct_durable_transactional_and_survive_job_cleanup(inventory):
     from core.print_attempts import clear_job_attempts, sqlalchemy_runner
     from modules.archives.attempt_accounting import record_attempt_tray
     setup_slots(inventory)
@@ -151,7 +150,7 @@ def test_observations_are_distinct_durable_transactional_and_cleaned(inventory):
             with inventory.begin() as c:
                 assert record_attempt_tray(c, 129, 1, 2)
                 raise RuntimeError('rollback')
-        assert rows(inventory, "SELECT value FROM system_config WHERE key='" + KEY + "'") == []
+        assert stored_trays(inventory) == []
         observe(inventory, [0, 3, 15, 3])
         # A recreated monitor rereads the durable set; duplicates do no writes.
         writes = []
@@ -168,12 +167,25 @@ def test_observations_are_distinct_durable_transactional_and_cleaned(inventory):
             event.remove(inventory, 'before_cursor_execute', statement)
         assert writes == []
         assert stored_trays(inventory) == [[0, 3, 15]]
+        event.listen(inventory, 'before_cursor_execute', statement)
+        try:
+            with inventory.begin() as c:
+                assert record_attempt_tray(c, 129, 1, 5)
+                from modules.archives.attempt_accounting import mark_attempt_tray_evidence_incomplete
+                mark_attempt_tray_evidence_incomplete(c, 129, 1)
+                assert len(writes) == 3
+                assert writes[0].startswith('UPDATE print_jobs')
+                assert all(sql.startswith('INSERT INTO print_attempt_evidence') for sql in writes[1:])
+                mark_attempt_tray_evidence_incomplete(c, 129, 1)
+                assert len(writes) == 3
+        finally:
+            event.remove(inventory, 'before_cursor_execute', statement)
     print_case(inventory, target=None, after_capture=during)
     with inventory.begin() as c:
         c.execute(text("UPDATE print_jobs SET status='completed' WHERE id=129"))
         assert not record_attempt_tray(c, 129, 1, 4)
         clear_job_attempts(sqlalchemy_runner(c), 87)
-    assert rows(inventory, "SELECT key FROM system_config WHERE key LIKE '%observed_trays'") == []
+    assert stored_trays(inventory) == [[0, 3, 5, 15]]
 
 
 def test_transient_write_failure_retries_before_terminal(inventory, monkeypatch):
@@ -254,7 +266,7 @@ def test_cached_tray_and_previous_attempt_are_not_new_evidence(inventory):
         with inventory.connect() as c:
             snapshot = json.loads(c.execute(text('SELECT spool_snapshot FROM print_jobs WHERE id=130')).scalar_one())
             assert resolve_attempt_material_plan(c, snapshot, 130)['reason'] == 'missing_material_mapping'
-        assert rows(inventory, "SELECT key FROM system_config WHERE key LIKE '%observed_trays'") == [(KEY,)]
+        assert rows(inventory, "SELECT DISTINCT print_job_id FROM print_attempt_evidence") == [(129,)]
     assert print_case(inventory, target=None, after_capture=during)[:2] == ('accounted', None)
 
 
@@ -284,16 +296,15 @@ def test_driver_json_representation_preserves_tray_union_and_accounting(inventor
 
     def execute(connection, statement, parameters=()):
         result = original(connection, statement, parameters)
-        if native_json and statement.startswith('SELECT value FROM system_config WHERE key='):
-            row = result.fetchone()
-            if row and isinstance(row[0], str):
-                row = (json.loads(row[0]),)
-            return SimpleNamespace(fetchone=lambda: row)
+        if native_json and statement.startswith('SELECT key,value FROM system_config WHERE key IN'):
+            values = [(key, json.loads(value) if isinstance(value, str) else value) for key, value in result.fetchall()]
+            return SimpleNamespace(fetchall=lambda: values)
         return result
 
     monkeypatch.setattr(attempt_accounting, 'execute', execute)
     def during():
         with inventory.begin() as connection:
+            connection.execute(text("INSERT INTO system_config(key,value) VALUES(:key,'[3]')"), {'key': KEY})
             assert attempt_accounting.record_attempt_tray(connection, 129, 1, 3)
             assert not attempt_accounting.record_attempt_tray(connection, 129, 1, 3)
         observe(inventory, [3, 255])
@@ -382,7 +393,7 @@ def test_persistent_tray_failure_does_not_stall_terminal_or_heartbeat(inventory,
         snapshot = json.loads(c.execute(text('SELECT spool_snapshot FROM print_jobs WHERE id=130')).scalar_one())
         assert attempt_accounting.resolve_attempt_material_plan(c, snapshot, 130)['reason'] == 'missing_material_mapping'
         clear_job_attempts(sqlalchemy_runner(c), 87)
-    assert rows(inventory, "SELECT key FROM system_config WHERE key LIKE '%tray_evidence_incomplete'") == []
+    assert rows(inventory, "SELECT print_job_id FROM print_attempt_evidence WHERE kind='incomplete'") == [(129,)]
 
 
 
@@ -421,7 +432,7 @@ def test_previous_print_cached_start_tray_is_not_evidence(inventory, monkeypatch
     send.monitor._current_job_id = identifier
     send.monitor._state = {'ams': {'tray_now': 2}, 'subtask_name': 'fixture'}
     send()  # Fresh RUNNING without fresh AMS must not reuse cached tray 2.
-    assert rows(inventory, "SELECT key FROM system_config WHERE key LIKE '%observed_trays'") == []
+    assert rows(inventory, "SELECT print_job_id FROM print_attempt_evidence WHERE kind='tray'") == []
 
 
 def test_h3c_running_report_charges_position_seven(inventory, monkeypatch):
@@ -640,3 +651,61 @@ def test_printer_without_a_rack_still_reads_tray_now_and_never_the_source(invent
     assert print_case(inventory, target=None, after_capture=during)[:2] == ('accounted', None)
     assert stored_trays(inventory) == [[3]]
     assert rows(inventory, 'SELECT spool_id,weight_used_g FROM spool_usage') == [(56, 165.89)]
+
+
+@pytest.mark.parametrize('marker', ['none', 'before', 'after', 'legacy_job', 'legacy_jobless', 'malformed'])
+def test_print_evidence_spans_a_job_link_and_deletion(inventory, marker):
+    from core.print_attempts import clear_job_attempts, sqlalchemy_runner
+    from modules.archives.attempt_accounting import (mark_attempt_tray_evidence_incomplete, record_attempt_tray,
+                                                     resolve_attempt_material_plan)
+    plan = {'state': 'unresolved', 'reason': 'missing_material_mapping', 'scheduled_job_id': None,
+            'observed_tray_fallback': {}}
+    with inventory.begin() as c:
+        c.execute(text("INSERT INTO print_jobs(id,printer_id,status,spool_snapshot,started_at) VALUES(129,1,'running','{}',CURRENT_TIMESTAMP)"))
+        c.execute(text("INSERT INTO jobs(id,item_name,printer_id) VALUES(87,'fixture',1)"))
+        first_key = 'quota_attempt:filament:print:129:observed_trays'
+        c.execute(text("INSERT INTO system_config(key,value) VALUES (:k,'[1]')"), {'k': first_key})
+        assert record_attempt_tray(c, 129, 1, 2)
+        if marker == 'before':
+            mark_attempt_tray_evidence_incomplete(c, 129, 1)
+        c.execute(text('UPDATE print_jobs SET scheduled_job_id=87 WHERE id=129'))
+        assert not record_attempt_tray(c, 129, 1, 2)
+        assert record_attempt_tray(c, 129, 1, 3)
+        c.execute(text("INSERT INTO system_config(key,value) VALUES (:k,'[4]')"), {'k': KEY})
+        if marker == 'malformed':
+            damaged = json.dumps('[5') if c.dialect.name == 'postgresql' else '[5'
+            c.execute(text("INSERT INTO system_config(key,value) VALUES (:k,:value)"),
+                      {'k': KEY.replace('job:87:', 'job:88:'), 'value': damaged})
+        if marker == 'after':
+            mark_attempt_tray_evidence_incomplete(c, 129, 1)
+        elif marker.startswith('legacy_'):
+            key = KEY if marker == 'legacy_job' else first_key
+            c.execute(text("INSERT INTO system_config(key,value) VALUES (:k,'true')"),
+                      {'k': key.replace('observed_trays', 'tray_evidence_incomplete')})
+        clear_job_attempts(sqlalchemy_runner(c), 87)
+        c.execute(text('UPDATE print_jobs SET scheduled_job_id=NULL WHERE id=129'))
+        c.execute(text('DELETE FROM jobs WHERE id=87'))
+        from modules.archives.attempt_accounting import _tray_evidence
+        assert _tray_evidence(c, 129) == ([1, 2, 3, 4], marker != 'none')
+        assert resolve_attempt_material_plan(c, {'material_plan': plan}, 129)['reason'] == (
+            'multiple_trays_observed' if marker == 'none' else 'tray_evidence_incomplete')
+
+
+def test_evidence_is_append_only_and_scoped_to_the_print_birth(inventory):
+    from sqlalchemy.exc import DBAPIError
+    from modules.archives.attempt_accounting import _tray_evidence, mark_attempt_tray_evidence_incomplete
+    with inventory.begin() as c:
+        c.execute(text("INSERT INTO print_jobs(id,printer_id,status,started_at) VALUES(129,1,'running',CURRENT_TIMESTAMP)"))
+        c.execute(text("INSERT INTO print_attempt_evidence(print_job_id,print_birth_nonce,kind,slot,payload) "
+                       "VALUES (129,'different','tray',1,'{}')"))
+        mark_attempt_tray_evidence_incomplete(c, 129, 1)
+        mark_attempt_tray_evidence_incomplete(c, 129, 1)
+        if inventory.dialect.name == 'sqlite':
+            c.execute(text("INSERT OR REPLACE INTO print_attempt_evidence(print_job_id,print_birth_nonce,kind,payload) "
+                           "VALUES(129,'','incomplete','true')"))
+            assert c.scalar(text("SELECT payload FROM print_attempt_evidence WHERE kind='incomplete'")) == '{}'
+        assert _tray_evidence(c, 129) == ([], True)
+        assert c.scalar(text("SELECT COUNT(*) FROM print_attempt_evidence WHERE kind='incomplete'")) == 1
+    for sql in ("UPDATE print_attempt_evidence SET slot=2 WHERE kind='tray'", "DELETE FROM print_attempt_evidence"):
+        with pytest.raises(DBAPIError), inventory.begin() as c:
+            c.execute(text(sql))

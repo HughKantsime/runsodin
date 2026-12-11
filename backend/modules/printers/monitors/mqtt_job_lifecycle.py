@@ -273,6 +273,8 @@ def record_job_started(
                         if cur.rowcount == 1:
                             from core.print_attempts import bind_print_attempt, qmark_runner
                             bind_print_attempt(qmark_runner(cur), new_job_id, linked_job_id)
+                            from modules.archives.services import freeze_running_link
+                            freeze_running_link(conn, new_job_id, linked_job_id, 'bambu_auto_match')
                             remember_heuristic_link(qmark_runner(cur),new_job_id,linked_job_id,previous_state)
 
                 # ---- Ad-hoc print: bump displaced scheduled jobs ----
@@ -307,7 +309,7 @@ def record_job_started(
                     log.info(f"[{printer_name}] No auto-match for '{job_base}' ({total_layers} layers) - no candidates to bump")
 
                 # Fresh attempt/snapshot already prepared in the same outer
-                # transaction; fuzzy queue matching remains operational only.
+                # transaction. Matching never rewrites that start-time snapshot.
                 start_weights=capture_mqtt_start_weights(conn,new_job_id,printer_id,state)
 
                 reconcile_job_write(conn, production_orders)

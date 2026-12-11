@@ -71,6 +71,8 @@ def capture_content_owner(connection, scheduled_job_id):
 
 def manual_estimate_without_file_owner(connection, job_id, print_id):
     """Allow the hand-run estimate when the archive cannot own the measured quantity."""
+    if linked_print_measurement(connection, print_id, job_id):
+        return False
     current = capture_content_owner(connection, job_id)
     if current.get('education_submission_id') is not None or current['source'] not in ('missing_job_file', 'job_file'):
         return False
@@ -114,13 +116,7 @@ def printer_only_context(connection, archive_id, *, lock_print=False):
     return None
 
 
-def printer_only_attempt(connection, context):
-    """Only a frozen fileless start and its own end-created history link may charge."""
-    from core.print_attempts import bound_print_attempt
-    from .attempt_accounting import _ledger_runner
-    if context is None or context['started_at'] is None:
-        return False
-    snapshot = context['spool_snapshot']
+def _fileless_start(snapshot):
     if isinstance(snapshot, str):
         try:
             snapshot = json.loads(snapshot)
@@ -134,9 +130,111 @@ def printer_only_attempt(connection, context):
             or any(key not in owner or owner[key] is not None for key in ('scheduled_job_id', 'print_file_id', 'org_id', 'education_submission_id'))
             or not isinstance(plan, dict) or any(key not in plan or plan[key] is not None for key in ('scheduled_job_id', 'print_file_id', 'org_id'))):
         return False
+    return True
+
+
+def _link_context(connection, print_id, job_id):
+    from core.interfaces.education_policy import is_education_reserved_filename
+    from core.tenancy_mode import NO_ORGANIZATIONS_SQL
+    from core.dispatch_observation_executor import TransactionView
+    from sqlalchemy import text
+    row = TransactionView(connection).execute(text(
+        'SELECT p.spool_snapshot,p.filename,p.job_name,j.item_name,p.status,p.ended_at,'
+        "COALESCE(p.economic_birth_nonce,'') AS nonce,d.id AS physical_printer,j.printer_id AS job_printer,d.api_type,d.slot_count,d.model,d.machine_type "
+        'FROM print_jobs p JOIN printers d ON d.id=p.printer_id JOIN jobs j ON j.id=p.scheduled_job_id '
+        'LEFT JOIN models m ON m.id=j.model_id '
+        'WHERE p.id=:pid AND j.id=:job AND d.org_id IS NULL AND j.charged_to_org_id IS NULL '
+        'AND m.org_id IS NULL AND NOT EXISTS (SELECT 1 FROM education_submissions s WHERE s.job_id=j.id '
+        'OR s.model_id=j.model_id OR s.print_file_id=j.print_file_id OR s.print_file_id=m.print_file_id) '
+        'AND NOT EXISTS (SELECT 1 FROM print_files f JOIN education_upload_operations o ON o.final_path=f.stored_path '
+        'WHERE f.id=j.print_file_id OR f.id=m.print_file_id OR f.job_id=j.id) '
+        'AND ' + NO_ORGANIZATIONS_SQL), {'pid': print_id, 'job': job_id}).mappings().first()
+    if (row and not any(is_education_reserved_filename(row[k]) for k in ('filename', 'job_name', 'item_name'))
+            and _fileless_start(row['spool_snapshot'])):
+        return row
+
+
+def freeze_running_link(connection, print_id, job_id, source, *, seq=None):
+    """The link writer holds the print lock. Store the first binding and its owner together."""
+    from core.print_attempts import attempt_seq
+    from .attempt_accounting import _ledger_runner
+    from sqlalchemy.orm import Session
+    if isinstance(connection, Session):
+        connection = connection.connection()
+    row = _link_context(connection, print_id, job_id)
+    if not row or row['status'] not in ('running', 'printing', 'paused') or row['ended_at'] is not None:
+        return
+    owner = capture_content_owner(connection, job_id)
+    if owner['education_submission_id'] is not None:
+        return
+    from modules.printers.services import is_kobra_s1, normalize_api_type
+    protocol = normalize_api_type(row['api_type'])
+    supported = protocol == 'bambu' or (protocol == 'moonraker' and row['slot_count'] == 1 and not is_kobra_s1(dict(row)))
+    # A replayed dispatch receipt identifies controlled content for visibility only.
+    dispatch_name = any('odin-dispatch-' in (row[field] or '').lower() for field in ('filename', 'job_name'))
+    if seq is None:
+        seq = attempt_seq(_ledger_runner(connection), job_id)
+    payload = dict(job_id=job_id, seq=seq, source=source, content_owner=owner,
+                   measured_accounting=(supported and row['physical_printer'] == row['job_printer']
+                                        and not dispatch_name and source != 'controlled_reprint'))
+    execute(connection, "INSERT INTO print_attempt_evidence(print_job_id,print_birth_nonce,kind,payload) "
+            "VALUES(?,?,'link',?) ON CONFLICT DO NOTHING", (print_id, row['nonce'], json.dumps(payload)))
+
+
+def _running_link(connection, print_id):
+    rows = execute(connection, "SELECT e.payload FROM print_attempt_evidence e JOIN print_jobs p ON p.id=e.print_job_id "
+                   "AND COALESCE(p.economic_birth_nonce,'')=e.print_birth_nonce WHERE p.id=? AND e.kind='link'",
+                   (print_id,)).fetchall()
+    if not rows:
+        return None
+    from .attempt_accounting import _json_value
+    return _json_value(rows[0][0]) if len(rows) == 1 else {}
+
+
+def linked_print_measurement(connection, print_id, job_id):
+    """Defer competing estimates even if the link changed and the archive must refuse."""
+    link = _running_link(connection, print_id)
+    if not isinstance(link, dict) or link.get('measured_accounting') is not True:
+        return False
+    return (_link_context(connection, print_id, job_id) is not None
+            and capture_content_owner(connection, job_id)['education_submission_id'] is None)
+
+
+def job_waits_for_print_measurement(connection, job_id):
+    from core.filament_ledger import _current_prints
+    from .attempt_accounting import _ledger_runner
+    candidate = execute(connection,
+        "SELECT 1 FROM print_jobs p JOIN print_attempt_evidence e ON e.print_job_id=p.id "
+        "AND e.print_birth_nonce=COALESCE(p.economic_birth_nonce,'') WHERE p.scheduled_job_id=? AND e.kind='link' LIMIT 1",
+        (job_id,)).fetchone()
+    if candidate is None:
+        return False
+    # Operator completion attributes to the highest physical ID in its current attempt.
+    prints = _current_prints(_ledger_runner(connection), job_id)
+    return bool(prints) and linked_print_measurement(connection, max(prints), job_id)
+
+
+def printer_only_attempt(connection, context):
+    """Accept a fileless start and its own verified running or end-created link."""
+    from core.print_attempts import bound_print_attempt
+    from .attempt_accounting import _ledger_runner
+    if context is None or context['started_at'] is None or not _fileless_start(context['spool_snapshot']):
+        return False
     job_id = context['scheduled_job_id']
     if job_id != context['archived_job']:
         return False
+    link = _running_link(connection, context['id'])
+    if link is not None:
+        if (not isinstance(link, dict) or link.get('measured_accounting') is not True
+                or link.get('job_id') != job_id or job_id is None or type(link.get('seq')) is not int):
+            return False
+        row = _link_context(connection, context['id'], job_id)
+        if row is None or row['physical_printer'] != row['job_printer']:
+            return False
+        owner = capture_content_owner(connection, job_id)
+        return (owner == link.get('content_owner') and owner['source'] in ('job_file', 'missing_job_file')
+                and owner['org_id'] is None and owner['education_submission_id'] is None
+                and bound_print_attempt(_ledger_runner(connection), context['id'], job_id) == link['seq'])
     if job_id is None:
         return True
     if bound_print_attempt(_ledger_runner(connection), context['id'], job_id, history_only=True) is None:

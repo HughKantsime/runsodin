@@ -38,7 +38,7 @@ def test_live_current_trigger_union_uses_table_name_keys_and_native_power_shape(
 def test_live_executable_counts():
     # Update together with the migration that adds a PostgreSQL function or trigger.
     functions, triggers = canonical_functions(), canonical_triggers()
-    assert (len(functions), len(triggers)) == (41, 62)
+    assert (len(functions), len(triggers)) == (41, 64)
     assert "power_target_operation_guard" in functions and "spool_purchase_evidence_guard" in functions
     assert all(value[6] == "" for value in functions.values())
 
@@ -144,6 +144,9 @@ POST027_RAW_TABLES = {
     "python:086-plate-clear-gate": {},  # ORM-managed printer column.
     "python:087-alert-external-handoffs": {},  # ORM-managed table.
     "python:088-printer-api-type-backfill": {},  # Data-only printer type backfill.
+    "python:089-print-attempt-evidence": {
+        "print_attempt_evidence": frozenset("id print_job_id print_birth_nonce kind slot payload recorded_at".split()),
+    },
     "python:084-serial-packing": {},  # Columns on an ORM-managed table.
     "python:080-first-layer-done-alert": {},  # Enum label only.
     "python:070-printer-delete-history": {},  # Columns on existing raw tables.
@@ -240,8 +243,10 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
     added_triggers.update(classes.pg_triggers())
     evidence = importlib.import_module('core.schema.migrations.061_print_filament_evidence')
     added_functions.update(evidence.pg_functions())
-    added_triggers.update(evidence.pg_triggers())
-    for key, ddl in evidence.pg_triggers().items():
+    attempt_evidence = importlib.import_module('core.schema.migrations.089_print_attempt_evidence')
+    evidence_triggers = evidence.pg_triggers() | attempt_evidence.pg_triggers()
+    added_triggers.update(evidence_triggers)
+    for key, ddl in evidence_triggers.items():
         assert triggers[key] == (ddl, 'odin_print_filament_evidence_immutable', 'public', 'O')
     intervals = importlib.import_module('core.schema.migrations.068_maintenance_intervals')
     history = importlib.import_module('core.schema.migrations.070_printer_delete_history')
