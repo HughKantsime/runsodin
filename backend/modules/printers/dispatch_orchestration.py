@@ -209,7 +209,7 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
                 from modules.printers.filament_check import dispatch_gate
                 initial_mapping = options.get('ams_mapping')
                 pending_tray = derived and options.binding_source is not None
-                # Education also checks the initial selection before reserving hardware.
+                # Education keeps the selection checked before reserving hardware.
                 filament = (None if pending_tray and education_decision is None
                             else dispatch_gate(engine, job, initial_mapping))
                 if filament and filament.refusal:
@@ -255,7 +255,8 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
                                 raise CapabilityRefused(result[1])
                             if options.binding_source is not None:
                                 from modules.printers.dispatch_options import resolve_live_binding
-                                error = resolve_live_binding(job, options, preflight.ams_trays)
+                                error = resolve_live_binding(job, options, preflight.ams_trays,
+                                                             education_decision=education_decision)
                                 if error:
                                     raise CapabilityRefused(error)
                             if filament is None or options.get('ams_mapping') != initial_mapping:

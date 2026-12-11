@@ -23,8 +23,9 @@ def _single_standard_source(creds, facts, mapping):
     return None
 
 
-def resolve_live_binding(job, options, trays):
-    """Use the pre-upload report. Only an unsaved selection may change trays."""
+def resolve_live_binding(job, options, trays, *, education_decision=None):
+    """Use the pre-upload report. Only derived, non-Education selections may move."""
+    from core.material_identity import canonical_reported_material
     from modules.printers.dispatch_ams_gate import binding_mismatch
     source = options.binding_source
     mapping = options['ams_mapping']
@@ -33,11 +34,13 @@ def resolve_live_binding(job, options, trays):
     selected = next((tray for tray in trays if tray.slot_number == slot), None)
     mismatch = binding_mismatch(source, selected) if selected else None
     derived = job.get('ams_mapping') is None
-    if derived and mismatch:
+    if derived and mismatch and job.get('education_submission_id') is None and education_decision is None:
+        material = canonical_reported_material(source['material'])
         # The parser returns trays in physical slot order.
         for tray in trays:
             if (tray.slot_number <= 16 and tray.extruder == source['extruder']
-                    and tray.material_state == 'reported' and tray.material == source['material']):
+                    and tray.material_state == 'reported' and material is not None
+                    and canonical_reported_material(tray.material) == material):
                 candidate = [-1] * index + [tray.slot_number - 1]
                 if _mapping_error(job, candidate) is None:
                     options['ams_mapping'] = candidate

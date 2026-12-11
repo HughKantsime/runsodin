@@ -123,6 +123,7 @@ def create_capability_gate(*, job, creds, staged_path, plate_number, target_hand
                 return refuse('snapshot_stale', 'Nozzle observation expired before START')
             return True
 
+    checked.ams_trays = ()
     checked.refusal = None
     checked.prepare = prepare
     return checked
