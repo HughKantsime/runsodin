@@ -31,7 +31,7 @@ def test_trusted_validation_timeout_covers_scheduled_gates():
         max(sum(limits[gate] for gate in group) for group in phase)
         for phase in inventory['execution_phases']
     )
-    assert scheduled_seconds == 675 * 60
+    assert scheduled_seconds == 715 * 60
     job = yaml.safe_load(workflow_text())['jobs']['validate']
     assert job['timeout-minutes'] == 720
     assert job['timeout-minutes'] * 60 > scheduled_seconds

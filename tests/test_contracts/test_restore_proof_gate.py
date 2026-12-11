@@ -195,6 +195,8 @@ def fake_docker(tmp_path, monkeypatch):
         else: value = ''
         if args[1] == 'run' and args[-1].endswith(('post027_restore_native.py', 'post027_coordinator_native.py')):
             value += mode.get('extra_output', '')
+            kwargs['stdout'].write(value)
+            value = None
         return SimpleNamespace(returncode=0, stdout=value, stderr=mode.get('stderr', ''))
     monkeypatch.setattr(subprocess, 'run', fake)
     return calls, mode, tmp_path / 'evidence/post027-restore-native.json'
@@ -467,6 +469,23 @@ r.main()
     assert result.returncode == -signal.SIGKILL
     receipt = json.loads((tmp_path / 'post027-restore-native.json').read_text())
     assert receipt['status'] == 'fail' and receipt['passed'] is False
+
+
+def test_proof_log_timestamps_each_step_from_proof_start(tmp_path, monkeypatch):
+    ticks = iter((101.25, 119.5))
+    monkeypatch.setattr(runner, 'time', SimpleNamespace(monotonic=lambda: next(ticks)))
+    lines = ['ordinary output', 'post027-native-first-pass', 'post027-native-pass']
+    command = [sys.executable, '-c', 'import sys; print(*sys.argv[1:], sep="\\n")', *lines]
+    log = tmp_path / 'proof.log'
+    code, stdout = runner.run_proof_steps(command, 'native', 100, log)
+    assert code == 0 and stdout.splitlines() == lines
+    assert log.read_text().splitlines()[:3] == [
+        lines[0], '[1.250s] ' + lines[1], '[19.500s] ' + lines[2],
+    ]
+
+
+def test_proof_budget_covers_measured_duration_with_margin():
+    assert support.PROOF_TIMEOUT >= 1.5 * support.LAST_MEASURED_SECONDS
 
 
 def test_cv05_budget_covers_parity_proof_and_cleanup():
