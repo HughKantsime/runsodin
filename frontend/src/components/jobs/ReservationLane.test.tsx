@@ -20,7 +20,9 @@ function show(rows: PrinterReservation[] = [], enabled = true) {
   const data: TimelineResponse = { start_date: '', end_date: '', slots: [], printers: [], slot_duration_minutes: 15,
     reservations: rows, reservations_enabled: enabled, farm_timezone: 'Asia/Tokyo' }
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <ReservationLane data={data} printer={{ id: 4, name: 'West' }} start={start} end={start + 4 * 3600000} />
+    <div className="overflow-auto">
+      <ReservationLane data={data} printer={{ id: 4, name: 'West' }} start={start} end={start + 4 * 3600000} />
+    </div>
   </QueryClientProvider>)
 }
 
@@ -55,6 +57,42 @@ it('keeps the full lane clickable beyond the raised text and the first booking',
   vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(120, 0, 400, 20))
   fireEvent.click(button, { clientX: 420, detail: 1 })
   expect(screen.getByLabelText('Start')).toHaveValue('2099-07-02T22:00')
+})
+
+function labelGeometry(clientWidth: number) {
+  show([booking])
+  const button = screen.getByRole('button', { name: 'Reserve West' })
+  const label = screen.getByText('Reserve')
+  const scroller = button.closest('.overflow-auto')!
+  const band = screen.getByRole('button', { name: /School · Workshop/ })
+  Object.defineProperties(scroller, { clientWidth: { value: clientWidth }, clientLeft: { value: 2 } })
+  vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 200, 20))
+  vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(102, 0, 400, 20))
+  vi.spyOn(label, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 40, 20))
+  const bandRect = vi.spyOn(band, 'getBoundingClientRect')
+  return { label, scroller, bandRect }
+}
+
+it('excludes the scrollbar when measuring the last visible gap', () => {
+  const { label, scroller, bandRect } = labelGeometry(180)
+  bandRect.mockReturnValue(new DOMRect(102, 0, 141, 20))
+  fireEvent.scroll(scroller)
+  expect(label).not.toBeVisible() // 39px before the scrollbar
+  bandRect.mockReturnValue(new DOMRect(102, 0, 140, 20))
+  fireEvent.scroll(scroller)
+  expect(label).toBeVisible() // exactly 40px inside the client area
+  expect(label).toHaveStyle({ left: '140px' })
+})
+
+it('gives up all horizontal padding to fit the word before a booking', () => {
+  const { label, scroller, bandRect } = labelGeometry(180)
+  // Start with the word painted with 4px of padding on each side.
+  label.style.paddingLeft = label.style.paddingRight = '4px'
+  vi.mocked(label.getBoundingClientRect).mockReturnValue(new DOMRect(0, 0, 48, 20))
+  bandRect.mockReturnValue(new DOMRect(142, 0, 50, 20))
+  fireEvent.scroll(scroller)
+  expect(label).toBeVisible()
+  expect(label).toHaveStyle({ left: '0px', paddingInline: 'min(0.25rem, 0px)' })
 })
 
 it('shows a read-only reservation to another viewer', () => {

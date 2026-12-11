@@ -71,6 +71,13 @@ def test_ambiguous_metadata_refuses(xml):
     with pytest.raises(ValueError):inspect_single_source_ams(archive(xml=xml))
 
 
+def test_dispatch_refuses_a_nested_only_plate_with_the_generic_reason():
+    xml = ('<config><wrapper><plate><metadata key="index" value="1"/>'
+           '<filament id="1" type="PETG"/></plate></wrapper></config>')
+    with pytest.raises(ValueError, match='^Unverifiable source mapping$'):
+        inspect_ams_sources(archive(xml=xml))
+
+
 def test_duplicate_member_refuses():
     with pytest.raises(ValueError):inspect_single_source_ams(archive(duplicate=True))
 

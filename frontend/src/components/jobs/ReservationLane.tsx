@@ -21,7 +21,7 @@ type Selection = { at: number } | { booking: PrinterReservation }
 // all participate in the same fit check as the reservation buttons.
 function ReserveLabel({ rows, start, end }: { rows: PrinterReservation[]; start: number; end: number }) {
   const ref = useRef<HTMLSpanElement>(null)
-  const [left, setLeft] = useState<number | null>(null)
+  const [fit, setFit] = useState<{ left: number; spare: number } | null>(null)
   useLayoutEffect(() => {
     const label = ref.current!
     const button = label.parentElement!
@@ -31,15 +31,24 @@ function ReserveLabel({ rows, start, end }: { rows: PrinterReservation[]; start:
     const bookings = [...lane.querySelectorAll('button')].filter(el => el !== button)
     function measure() {
       const bounds = button.getBoundingClientRect()
-      const width = label.getBoundingClientRect().width
-      const limit = Math.min(bounds.right, scroller?.getBoundingClientRect().right ?? bounds.right)
+      const style = getComputedStyle(label)
+      const wordWidth = label.getBoundingClientRect().width
+        - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
+      const limit = scroller
+        ? Math.min(bounds.right, scroller.getBoundingClientRect().left + scroller.clientLeft + scroller.clientWidth)
+        : bounds.right
       let x = Math.max(bounds.left, printerCell?.getBoundingClientRect().right ?? bounds.left)
+      let gapEnd = limit
       const occupied = bookings.map(el => el.getBoundingClientRect()).sort((a, b) => a.left - b.left)
       for (const box of occupied) {
-        if (x + width <= box.left) break
+        if (x + wordWidth <= box.left) {
+          gapEnd = Math.min(box.left, limit)
+          break
+        }
         x = Math.max(x, box.right)
       }
-      setLeft(width > 0 && x + width <= limit ? x - bounds.left : null)
+      const spare = gapEnd - x - wordWidth
+      setFit(wordWidth > 0 && spare >= 0 ? { left: x - bounds.left, spare } : null)
     }
     measure()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
@@ -48,8 +57,9 @@ function ReserveLabel({ rows, start, end }: { rows: PrinterReservation[]; start:
     return () => { observer?.disconnect(); scroller?.removeEventListener('scroll', measure) }
   }, [rows, start, end])
   return <span ref={ref} aria-hidden="true"
-    className="absolute top-1/2 -translate-y-1/2 z-30 w-max whitespace-nowrap px-1 bg-[var(--brand-card-bg)]"
-    style={{ left: left ?? 0, visibility: left == null ? 'hidden' : 'visible' }}>Reserve</span>
+    className="absolute top-1/2 -translate-y-1/2 z-30 w-max whitespace-nowrap bg-[var(--brand-card-bg)]"
+    style={{ left: fit?.left ?? 0, visibility: fit ? 'visible' : 'hidden',
+      paddingInline: fit ? `min(0.25rem, ${Math.floor(fit.spare / 2)}px)` : 0 }}>Reserve</span>
 }
 
 export default function ReservationLane({ data, printer, start, end, list }: Props) {

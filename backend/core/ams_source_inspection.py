@@ -459,10 +459,10 @@ def inspect_ams_sources(payload: bytes, plate_index: int = 0, *, single_source=F
             check_expansion(package)
             xml = ElementTree.fromstring(read('Metadata/slice_info.config', MAX_XML_BYTES))
             plates = xml.findall('plate')
-            if xml.findall('.//plate') != plates:
-                raise _SourceRefusal('slice_plate_structure_unsupported')
             if not allow_multiple_plates and len(plates) != 1:
                 raise ValueError(refusal)
+            if xml.findall('.//plate') != plates:
+                raise _SourceRefusal('slice_plate_structure_unsupported')
             matches = [plate for plate in plates
                        if plate.find(f"metadata[@key='index'][@value='{plate_number}']") is not None]
             if len(matches) != 1 or len(matches[0].findall("metadata[@key='index']")) != 1:
