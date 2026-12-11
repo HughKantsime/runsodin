@@ -419,6 +419,8 @@ def test_reconnect_bit_removal_matches_base(inventory, v2_offline_monitor, offli
                 for s in slots]
         for slot in slots:
             assert slot.pop('externally_fed') is False
+            # Added after the base capture (B232); this telemetry names no nozzle.
+            assert slot.pop('nozzle') is None
         normalized = [dict(s, loaded_at=bool(s['loaded_at']), observed_state=bool(s['observed_state'])) for s in slots]
         return rows, sha256(json.dumps(normalized, sort_keys=True).encode()).hexdigest()
 
