@@ -439,14 +439,14 @@ def test_h3c_rack_sources_runs_on_3mf_executor_thread(tmp_path, monkeypatch):
 
     fixture = Path(__file__).parents[1] / "fixtures/telemetry/h3c-cli-single.3mf"
     observed_threads = []
-    ams_mapping._rack_sources.cache_clear()
-    original = ams_mapping._rack_sources.__wrapped__
+    ams_mapping._file_sources.cache_clear()
+    original = ams_mapping._file_sources.__wrapped__
 
-    def spy(path, identity, plate_index):
+    def spy(path, identity, plate_index, allow_multiple_plates):
         observed_threads.append(threading.current_thread().name)
-        return original(path, identity, plate_index)
+        return original(path, identity, plate_index, allow_multiple_plates)
 
-    monkeypatch.setattr(ams_mapping, "_rack_sources", spy)
+    monkeypatch.setattr(ams_mapping, "_file_sources", spy)
     caller_thread = threading.current_thread().name
     sources = ams_mapping.read_rack_sources(str(fixture), 0)
     assert sources, "Expected H3C rack sources from fixture"
@@ -677,7 +677,7 @@ def test_rack_preview_refuses_busy_or_late_scan(tmp_path, monkeypatch, caplog, c
             return ()
         finally:
             finished.set()
-    monkeypatch.setattr(ams_mapping, "_rack_sources", scan)
+    monkeypatch.setattr(ams_mapping, "_file_sources", scan)
     monkeypatch.setattr(pool, "TIMEOUT_SECONDS", 0.1)
     if case == "queue_full":
         def refuse(*args):
@@ -685,7 +685,7 @@ def test_rack_preview_refuses_busy_or_late_scan(tmp_path, monkeypatch, caplog, c
         monkeypatch.setattr(pool, "reserve", refuse)
     try:
         assert ams_mapping.read_rack_sources(path, 0) == []
-        assert "Could not read rack tools" in caplog.text
+        assert "Could not read file filament assignments" in caplog.text
         assert ("Busy" if case == "queue_full" else "TimeoutError") in caplog.text
     finally:
         release.set()

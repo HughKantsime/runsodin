@@ -14,7 +14,7 @@ import io
 import json
 import logging
 import os
-from typing import List, Optional, Literal
+from typing import Annotated, List, Optional, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, StreamingResponse
@@ -474,6 +474,7 @@ def ams_preview(
     printer_id: Optional[int] = Query(None),
     user=Depends(require_role("viewer", scope="read:jobs")),
     db: Session = Depends(get_db),
+    plate_index: Annotated[Optional[int], Query(ge=0)] = None,
 ):
     """Return filament requirements from an archive's file alongside a printer's AMS state."""
     archive = db.execute(
@@ -498,7 +499,7 @@ def ams_preview(
             target = db.execute(text("SELECT api_type,model,machine_type FROM printers WHERE id=:id"), {"id": printer_id}).mappings().first()
             if target and (is_kobra_s1(target) or is_h3c_printer(target)):
                 from core.ams_mapping import preview
-                return preview(db, filaments_json, printer_id, user, stored_path=pf.stored_path)
+                return preview(db, filaments_json, printer_id, user, stored_path=pf.stored_path, plate_index=plate_index)
         if filaments_json:
             try:
                 from core.print_payload import source_filaments
@@ -537,8 +538,9 @@ def ams_preview(
                     "spool_id": s.assigned_spool_id,
                 })
 
-        from core.ams_mapping import selectable_slots
+        from core.ams_mapping import add_preview_nozzles, selectable_slots
         available = selectable_slots(db, printer_id, printer.api_type, available)
+        add_preview_nozzles(db, printer, user, required, available, pf.stored_path if file_id else None, plate_index)
 
     from modules.archives.ams_mapping import suggest_mapping
     suggested = suggest_mapping(required, available)

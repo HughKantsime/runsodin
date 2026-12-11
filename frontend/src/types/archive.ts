@@ -1,5 +1,6 @@
 // Archive domain types
 
+import type { NozzleSide } from './printer';
 import type { PaginatedResponse } from './common';
 
 export interface Archive {
@@ -83,10 +84,11 @@ export interface ArchiveCompareResult {
 export type AmsMapping = { source_slot: number; target_slot: number }[];
 
 export interface ArchiveAmsRequirement {
+  extruder?: 0 | 1;
   slot: number; color: string; material: string;
   diameter?: number; tool?: string; eligible?: number[]; different_colors?: number[]; selection_note?: string;
 }
-export interface ArchiveAmsSlot { catalogue_name?: string | null; do_not_feed?: boolean; externally_fed?: boolean; slot: number; color: string; color_hex: string; material: string; spool_id: number | null }
+export interface ArchiveAmsSlot { nozzle?: NozzleSide | null; filament_type?: string; catalogue_name?: string | null; do_not_feed?: boolean; externally_fed?: boolean; slot: number; color: string; color_hex: string; material: string; spool_id: number | null }
 export interface ArchiveAmsSuggestion { source_slot: number; target_slot: number; confidence: 'exact' | 'material_only' }
 
 export interface ArchiveAmsPreview {

@@ -166,6 +166,9 @@ html[data-theme-family="foundry"]:not(.light):not(.high-contrast) {
   .f-page .f-lane .f-lane-name { display: block; position: sticky; left: 0; z-index: 3; background: #1b1a18; box-shadow: 0 -8px 0 #1b1a18; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 8px; font-size: 13px; line-height: 48px; min-width: 44px; min-height: 48px; }
   .f-page .f-now-track + .f-lane .f-lane-name { box-shadow: 0 -24px 0 #1b1a18; }
   .f-lane-track { position: relative; min-width: 0; height: 52px; background: #24231f; border-radius: 6px; }
+  .f-page .reservation-lane button { min-height: 0; height: 100%; min-width: 0; padding: 0; border-radius: 0; font-size: inherit; }
+  .f-page .reservation-lane .reserve-space { border: 0; }
+  .f-page .reservation-lane .reservation-booking { z-index: 1; }
   .f-lane-timed { position: relative; height: 100%; margin-left: var(--unknown-width, 0px); }
   /* Later than the now track at the same z-index, below the pinned printer names. */
   .f-lane-status { position: absolute; left: 4px; top: 2px; font-size: 13px; color: #bfbaae; z-index: 2; background: #24231f; }

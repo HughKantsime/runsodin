@@ -6,6 +6,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, expect, test, vi, describe } from 'vitest'
 import wire from '../../test-fixtures/cert-B-wire.json'
 import s1Preview from '../../test-fixtures/s1-gcode-preview-wire.json'
+import { archives } from '../../api'
 import ArchivesPage from './Archives'
 
 const state = vi.hoisted(() => ({ items: [] as any[], previewArgs: [] as any[], reprint: vi.fn() }))
@@ -65,7 +66,7 @@ test('reprint panel shows the AMS mapping preview for the chosen printer', () =>
   fireEvent.click(dialog.getByRole('button', { name: /Reprint/ }))
   expect(dialog.queryByTestId('reprint-ams-preview')).toBeNull()  // nothing until a printer is chosen
   fireEvent.change(dialog.getByRole('combobox'), { target: { value: '9' } })
-  expect(state.previewArgs).toContainEqual([101, '9'])
+  expect(state.previewArgs).toContainEqual([101, '9', 0])
   const preview = within(dialog.getByTestId('reprint-ams-preview'))
   expect(preview.getByLabelText('Filament 1 AMS slot').closest('li')).toHaveTextContent('Slot 2 (Black PLA)')
   expect(preview.getByLabelText('Filament 2 AMS slot').closest('li')).toHaveTextContent('Slot 1 (White PLA)')
@@ -75,6 +76,18 @@ test('reprint panel shows the AMS mapping preview for the chosen printer', () =>
   expect(preview.getByLabelText('Filament 1 AMS slot')).toHaveValue('2')
   expect(preview.getByLabelText('Filament 2 AMS slot')).toHaveValue('1')
   expect(preview.getByLabelText('Filament 3 AMS slot')).toHaveValue('')
+})
+
+test('switching reprint plates requests a separately cached preview for the selected plate', () => {
+  state.items = [archive({ plate_count: 2 })]
+  mount()
+  fireEvent.click(screen.getByText('Bracket'))
+  const dialog = within(screen.getByRole('dialog'))
+  fireEvent.click(dialog.getByRole('button', { name: /Reprint/ }))
+  fireEvent.change(dialog.getByRole('combobox'), { target: { value: '9' } })
+  fireEvent.click(dialog.getByRole('button', { name: 'Plate 2' }))
+  expect(state.previewArgs[state.previewArgs.length - 1]).toEqual([101, '9', 1])
+  expect(archives.amsPreview).toHaveBeenLastCalledWith(101, 9, 1)
 })
 
 test('a complete suggested mapping is sent with the reprint for a Bambu printer', async () => {

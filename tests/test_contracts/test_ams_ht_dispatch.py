@@ -1,6 +1,7 @@
 """AMS HT selection through scheduling, acquisition and both command builders."""
 import hashlib
 import json
+import re
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -279,8 +280,8 @@ def test_h2d_ht_dispatch_requires_fresh_tray_exact_material_nozzle(
     if reason:
         assert reason in message and not sent
         if reason == 'ams_binding_mismatch':
-            assert ('ams_binding_mismatch: AMS slot 17 feeds extruder 0; '
-                    f'file source {ids[-1] + 1} requires extruder 1; ams_read_ms=') in message
+            assert re.search(r'ams_binding_mismatch: AMS slot 17 feeds the right nozzle, '
+                    rf'but filament {ids[-1] + 1} in this file prints on the left nozzle\. \(ams_read_ms=\d+\)', message)
         assert events == ([] if case in ('inventory_only', 'single_trailing_padding') else ['upload'] if case == 'unplugged_after_upload' else ['upload', 'fresh_read'])
     else:
         assert events == ['upload', 'fresh_read', 'start']

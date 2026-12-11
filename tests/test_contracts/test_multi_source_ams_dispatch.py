@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
 from core.ams_source_inspection import inspect_ams_sources, inspect_single_source_ams
-from modules.printers.dispatch_ams_gate import preflight_ams_source
+from modules.printers.dispatch_ams_gate import binding_mismatch_detail, preflight_ams_source
 from modules.printers.telemetry.bambu.ams_acquisition_collector import RawAMSAcquisitionCollector
 from modules.printers.telemetry.bambu.trusted_ams_acquisition import RuntimeBoundAMSResult
 from tests.test_contracts.dispatch_test_support import configure_dispatch
@@ -174,7 +174,7 @@ def test_single_source_standard_tray_binding(review_db, tmp_path, monkeypatch, p
     ok, reason = dispatch.dispatch_job(59, 53)
     if expected_slot is None:
         assert not ok and 'ams_binding_mismatch' in reason, reason
-        assert 'AMS slot 2 feeds extruder 1; file source 2 requires extruder 0' in reason
+        assert 'AMS slot 2 feeds the left nozzle, but filament 2 in this file prints on the right nozzle.' in reason
         assert events == [] and sent == []
     else:
         assert ok, reason
@@ -196,8 +196,14 @@ def test_single_source_binding_changes_during_upload(review_db, tmp_path, monkey
     owned_read(monkeypatch, engine, report, events, slots=(2,))
     ok, reason = dispatch.dispatch_job(59, 53)
     assert not ok and 'ams_binding_mismatch' in reason, reason
-    assert 'AMS slot 2 feeds extruder 1; file source 1 requires extruder 0' in reason
+    assert 'AMS slot 2 feeds the left nozzle, but filament 1 in this file prints on the right nozzle.' in reason
     assert events == ['upload', 'fresh_read'] and not sent
+
+
+@pytest.mark.parametrize('tray_extruder,file_extruder', [(2, 0), (1, 2)])
+def test_binding_mismatch_detail_falls_back_to_extruder_numbers(tray_extruder, file_extruder):
+    assert binding_mismatch_detail(4, tray_extruder, 3, file_extruder) == (
+        f'AMS slot 4 feeds extruder {tray_extruder}; file source 3 requires extruder {file_extruder}')
 
 
 def test_derived_binding_skips_a_tray_marked_do_not_feed(review_db, tmp_path, monkeypatch):
@@ -259,7 +265,7 @@ def test_education_keeps_derived_tray(derived_binding_inputs, submission, decisi
     reason = resolve_live_binding(job, options, (replace(selected, extruder=tray_nozzle), alternate),
                                   education_decision=decision)
     if tray_nozzle == 1:
-        assert reason == 'ams_binding_mismatch: AMS slot 2 feeds extruder 1; file source 2 requires extruder 0'
+        assert reason == 'ams_binding_mismatch: AMS slot 2 feeds the left nozzle, but filament 2 in this file prints on the right nozzle.'
     else:
         assert reason is None
     assert options['ams_mapping'] == [-1, 1]

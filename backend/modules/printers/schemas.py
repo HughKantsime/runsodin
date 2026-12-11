@@ -159,6 +159,12 @@ class FilamentSlotResponse(FilamentSlotBase):
         return values
 
 
+class PrinterFilamentSlotResponse(FilamentSlotResponse):
+    nozzle: Literal['left', 'right'] | None = Field(default=None, description=(
+        "On a two-nozzle Bambu printer this is the nozzle the AMS slot feeds (left or right), "
+        "or null for other printers and slots without a fresh reading."))
+
+
 # ============== Printer Schemas ==============
 
 class PrinterBase(BaseModel):
@@ -352,7 +358,7 @@ class PrinterResponse(PrinterBase):
     id: int
     created_at: Optional[datetime]
     updated_at: datetime
-    filament_slots: List[FilamentSlotResponse] = []
+    filament_slots: List[PrinterFilamentSlotResponse] = []
     filament_source: Optional[str] = None
     filament_source_status: Optional[str] = None
     loaded_colors: List[str] = []

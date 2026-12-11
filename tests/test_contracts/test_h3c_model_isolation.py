@@ -527,7 +527,7 @@ def test_only_unidentified_printer_uses_complete_rack_evidence(model, expected_r
     ('H2D', 'bambu-h2d-recovery', '9baadd9617ea17e1263f7eac9e62c722406d86f79f6e0755af2e62021b40822f'),
 ])
 def test_fixed_inventory_route_matches_base(model, fixture, expected, offline_store, v2_offline_monitor, token_client):
-    """Check the additive flag and preserve the full legacy slot response at 75e4e109."""
+    """Check additive readings separately and preserve the legacy slot response at 75e4e109."""
     from hashlib import sha256
     from modules.printers import routes_crud
     path = Path(__file__).parents[1] / 'fixtures/telemetry' / (fixture + '.jsonl')
@@ -542,8 +542,11 @@ def test_fixed_inventory_route_matches_base(model, fixture, expected, offline_st
     client, issue = token_client
     client.app.include_router(routes_crud.router)
     slots = client.get('/printers/199', headers=issue(['read:printers'])).json()['filament_slots']
+    sides = {1: 'left', 2: 'left', 3: 'left', 4: 'left', 5: 'right',
+             6: 'right', 7: 'right', 8: 'right', 17: 'left'} if model == 'H2D' else {}
     for slot in slots:
         assert slot.pop('externally_fed') is False
+        assert slot.pop('nozzle') == sides.get(slot['slot_number'])
         for key in ('loaded_at', 'observed_state'):
             slot[key] = bool(slot[key])
     assert sha256(json.dumps(slots, sort_keys=True).encode()).hexdigest() == expected

@@ -14,7 +14,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
-import { chromium, type Browser } from '@playwright/test'
+import { chromium, type Browser, type Page } from '@playwright/test'
 import postcss from 'postcss'
 import tailwind from '@tailwindcss/postcss'
 import { CreateJobModal, EditJobModal } from '../components/jobs/JobModals'
@@ -40,6 +40,8 @@ import * as permissions from '../permissions'
 import { SpoolCustomFieldFilters, useSpoolCustomFilters } from '../components/inventory/CustomFieldsInputs'
 import { UseSpoolModal } from '../components/inventory/SpoolModals'
 import SpoolCard from '../components/inventory/SpoolCard'
+import AmsMappingEditor from '../components/shared/AmsMappingEditor'
+import { FilamentSlotsPanel } from '../components/printers/PrinterPanels'
 import SlotTile from '../components/foundry/SlotTile'
 import PrinterCard from '../components/foundry/PrinterCard'
 import ManualRun from '../components/jobs/ManualRun'
@@ -68,16 +70,159 @@ function mount(children: React.ReactNode, client = new QueryClient({ defaultOpti
   return render(<QueryClientProvider client={client}><MemoryRouter>{children}</MemoryRouter></QueryClientProvider>)
 }
 
+// Keep React mounted in Chromium for lane measurement, focus and real booking clicks.
+let timelineScript: string
+async function openTimeline(page: Page, family = 'classic', mode = 'dark') {
+  await page.clock.setFixedTime(new Date('2026-10-12T00:15:00Z'))
+  await page.route('**/*', route => {
+    switch (new URL(route.request().url()).pathname) {
+      case '/': return route.fulfill({ contentType: 'text/html', body:
+        `<!doctype html><html class="${mode}" data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><div id="root" style="height:480px"></div></html>` })
+      case '/api/auth/me': return route.fulfill({ json: { id: 2, role: 'operator', username: 'Operator' } })
+      case '/api/permissions': return route.fulfill({ json: { page_access: {}, action_access: {} } })
+      default: return route.abort()
+    }
+  })
+  await page.goto('http://timeline.test/')
+  await page.addScriptTag({ content: timelineScript })
+}
+
 // Same opt-in as RestartQuestion.render.test.tsx: uses installed Chromium only,
 // setContent rather than a server, and refuses all browser network requests.
 describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered layout', () => {
   beforeAll(async () => {
     const from = join(process.cwd(), 'src/index.css')
     css = (await postcss([tailwind()]).process(await readFile(from, 'utf8'), { from })).css
+    const { build } = await import('vite')
+    // Under Vitest the build would use the development JSX runtime, which production React lacks.
+    const bundle = await build({ configFile: false, publicDir: false, logLevel: 'silent', mode: 'production', oxc: { jsx: { development: false } },
+      define: { 'process.env.NODE_ENV': '"production"' },
+      build: { write: false, lib: { entry: 'src/test/reservationTimelineFixture.tsx', name: 'TimelineFixture', formats: ['iife'] } } })
+    const output = Array.isArray(bundle) ? bundle[0] : bundle
+    if (!('output' in output)) throw new Error('Expected a browser bundle')
+    timelineScript = output.output.find(chunk => chunk.type === 'chunk')!.code
     browser = await chromium.launch({ headless: true })
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(['dark', 'light'])('keeps Reserve readable in the %s Timeline on desktop and phone', async mode => {
+    const page = await browser.newPage({ timezoneId: 'UTC', viewport: { width: 1280, height: 844 } })
+    try {
+      await openTimeline(page, 'classic', mode)
+      const reserve = page.getByRole('button', { name: 'Reserve West' })
+      const label = reserve.locator(':scope > span')
+      const line = page.getByTestId('timeline-now-line')
+      const marker = (await line.boundingBox())!
+      const box = (await label.boundingBox())!
+      const x = marker.x + marker.width / 2
+      expect(x).toBeGreaterThan(box.x)
+      expect(x).toBeLessThan(box.x + box.width)
+      const column = (await page.locator('.sticky').filter({ hasText: /^West$/ }).boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(column.x + column.width)
+      // Include the pointer-transparent marker in hit testing to check actual paint order.
+      await line.evaluate(el => { el.style.pointerEvents = 'auto' })
+      expect(await label.evaluate((el, marker) => {
+        const rect = el.getBoundingClientRect()
+        for (let y = rect.top + 0.5; y < rect.bottom; y++) {
+          for (let x = marker.x + 0.5; x < marker.x + marker.width; x++) {
+            if (!el.contains(document.elementFromPoint(x, y))) return false
+          }
+        }
+        return true
+      }, marker)).toBe(true)
+      expect(await label.evaluate(el => getComputedStyle(el).backgroundColor)).toMatch(/^rgb\(/)
+      for (const block of [page.locator('[data-timeline-job="1"]:visible'), page.getByRole('button', { name: /Workshop/ })]) {
+        const rect = (await block.boundingBox())!
+        expect(x).toBeGreaterThan(rect.x)
+        expect(x).toBeLessThan(rect.x + rect.width)
+        expect(await line.evaluate((el, { x, y }) => document.elementFromPoint(x, y) === el,
+          { x, y: rect.y + rect.height / 2 })).toBe(true)
+      }
+      await page.setViewportSize({ width: 390, height: 844 })
+      expect(await line.boundingBox()).toBeNull()
+      const phoneLabel = (await reserve.boundingBox())!
+      const printer = (await page.locator('strong:visible').filter({ hasText: /^West$/ }).boundingBox())!
+      expect(phoneLabel.x).toBeGreaterThanOrEqual(printer.x + printer.width)
+      expect(phoneLabel.x + phoneLabel.width).toBeLessThanOrEqual(390)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    } finally { await page.close() }
+  })
+
+  it.each(['classic', 'foundry'])('keeps the time header above scrolled printer cells and Reserve labels in %s', async family => {
+    const page = await browser.newPage({ timezoneId: 'UTC', viewport: { width: 1280, height: 844 } })
+    try {
+      await openTimeline(page, family)
+      if (family === 'foundry') await page.getByText('Open the job planner').click()
+      const grid = page.locator('.timeline-grid[data-printer-id="1"]')
+      await grid.waitFor({ state: 'visible' })
+      const covered = await grid.evaluate(el => {
+        const scroller = el.closest<HTMLElement>('.overflow-auto')!
+        scroller.style.flex = 'none'
+        scroller.style.height = '230px'
+        scroller.scrollIntoView({ block: 'center' })
+        const header = scroller.querySelector<HTMLElement>('.sticky.top-0')!
+        const corner = header.firstElementChild!
+        const label = el.querySelector<HTMLElement>('button[aria-label="Reserve West"] > span')!
+        scroller.scrollTop += label.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 6
+        const y = label.getBoundingClientRect().top + 4
+        const name = el.previousElementSibling!
+        const stack = (x: number) => document.elementsFromPoint(x, y)
+        const atLabel = stack(label.getBoundingClientRect().left + 5)
+        const atName = stack(name.getBoundingClientRect().left + 5)
+        return { scrolled: scroller.scrollTop > 0, label: atLabel.includes(label) && header.contains(atLabel[0]),
+          printer: atName.includes(name) && corner.contains(atName[0]) }
+      })
+      expect(covered).toEqual({ scrolled: true, label: true, printer: true })
+    } finally { await page.close() }
+  })
+
+  it.each(['classic', 'foundry'])('places Reserve in the first fitting gap and opens the adjacent booking in %s', async family => {
+    const page = await browser.newPage({ timezoneId: 'UTC', viewport: { width: 1280, height: 844 } })
+    try {
+      await openTimeline(page, family)
+      const reserve = page.getByRole('button', { name: 'Reserve East' })
+      const label = reserve.locator('span')
+      await label.waitFor({ state: 'visible' })
+      const box = (await label.boundingBox())!
+      expect(await label.evaluate(el => {
+        const word = document.createRange()
+        word.selectNodeContents(el)
+        const text = word.getBoundingClientRect(), painted = el.getBoundingClientRect()
+        return text.width > 0 && text.left >= painted.left && text.right <= painted.right
+      })).toBe(true)
+      for (const holder of ['Workshop', 'Class']) {
+        const booking = (await page.getByRole('button', { name: new RegExp('^' + holder) }).boundingBox())!
+        expect(box.x).toBeGreaterThanOrEqual(booking.x + booking.width - 0.02)
+      }
+      const booking = page.getByRole('button', { name: /^Class/ })
+      const edge = (await booking.boundingBox())!
+      expect(box.x).toBeCloseTo(edge.x + edge.width, 1)
+      const fullLane = page.getByRole('button', { name: 'Reserve South' })
+      expect(await fullLane.isVisible()).toBe(true)
+      expect(await fullLane.locator('span').isVisible()).toBe(false)
+
+      for (let step = 0; step < 60 && !await reserve.evaluate(el => el === document.activeElement); step++) {
+        await page.keyboard.press('Tab')
+      }
+      expect(await reserve.evaluate(el => {
+        if (!el.matches(':focus-visible')) return false
+        const style = getComputedStyle(el)
+        const extent = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset)
+        const button = el.getBoundingClientRect(), lane = el.parentElement!.getBoundingClientRect()
+        return style.outlineStyle === 'solid' && parseFloat(style.outlineWidth) > 0 &&
+          button.top - extent >= lane.top && button.bottom + extent <= lane.bottom &&
+          button.left - extent >= lane.left && button.right + extent <= lane.right
+      })).toBe(true)
+      // Use the physical right edge so a raised label stealing pointer events fails the test.
+      await booking.scrollIntoViewIfNeeded()
+      const rect = (await booking.boundingBox())!
+      await page.mouse.click(rect.x + rect.width - 2, rect.y + rect.height / 2)
+      const drawer = page.getByRole('dialog', { name: 'Reservation on East' })
+      await drawer.waitFor()
+      expect(await drawer.getByText('Class', { exact: true }).isVisible()).toBe(true)
+    } finally { await page.close() }
+  })
 
   it('shows hook history and hides hook setup at 390 px', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
@@ -642,6 +787,34 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       expect(await dialog.evaluate(el => el.closest('td') === null)).toBe(true)
     } finally { await page.close() }
   })
+  it.each(['classic', 'foundry'])('%s fits the nozzle labels and mapping warning at 390 px', async family => {
+    document.documentElement.dataset.themeFamily = family
+    const slot = { slot_number: 5, material_type: 'PLA', filament_type: 'PLA', catalogue_name: name, nozzle: 'right' }
+    mount(<div className="p-4">
+      <FilamentSlotsPanel printer={{ api_type: 'bambu', filament_slots: [slot] } as any} />
+      <AmsMappingEditor enabled valid onChange={noop} onEnabledChange={noop} mapping={[{ source_slot: 2, target_slot: 5 }]}
+        preview={{ required: [{ slot: 2, material: 'PLA', color: '#FFFFFF', extruder: 1 }],
+          available: [{ slot: 5, material: 'PLA', color: '', color_hex: '', spool_id: null, catalogue_name: name, nozzle: 'right' }],
+          suggested_mapping: [] }} />
+    </div>)
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><html data-theme-family="${family}"><head><meta name="viewport" content="width=device-width"><style>${css}</style></head><body>${document.body.innerHTML}</body></html>`)
+      const warning = page.getByText('AMS slot 5 feeds the right nozzle, but filament 2 in this file prints on the left nozzle.')
+      expect(await warning.isVisible()).toBe(true)
+      expect(await page.getByText('Right nozzle', { exact: true }).first().isVisible()).toBe(true)
+      const picker = page.getByLabel('Filament 2 AMS slot')
+      expect(await picker.textContent()).toContain('Right nozzle')
+      for (const el of [warning, picker]) {
+        const box = await el.boundingBox()
+        expect(box!.x).toBeGreaterThanOrEqual(0)
+        expect(box!.x + box!.width).toBeLessThanOrEqual(390)
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    } finally { await page.close() }
+  })
+
   it.each([4, 16])('%i compact slots keep fixed tile and equal card heights at phone and desktop widths', async count => {
     document.documentElement.dataset.themeFamily = 'foundry'
     const slots = Array.from({ length: count }, (_, i) => ({ slot_number: i + 1, filament_type: 'ASA-CF', catalogue_name: `${name} ${i}` }))

@@ -39,7 +39,10 @@ export type FilamentType =
 
 // ---- Filament Slots ----
 
+export type NozzleSide = 'left' | 'right';
+
 export interface FilamentSlot {
+  nozzle?: NozzleSide | null;
   printer_reading?: import('./inventory').PrinterTrayReading
   externally_fed?: boolean
   mapping_status?: string | null;

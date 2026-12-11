@@ -43,7 +43,12 @@ export const archives = {
   delete: (id: number): Promise<void> => fetchAPI(`/archives/${id}`, { method: 'DELETE' }),
   updateTags: (id: number, tags: string[]): Promise<Archive> => fetchAPI(`/archives/${id}/tags`, { method: 'PATCH', body: JSON.stringify({ tags }) }),
   compare: (a: number, b: number): Promise<ArchiveCompareResult> => fetchAPI(`/archives/compare?a=${a}&b=${b}`),
-  amsPreview: (id: number, printerId?: number): Promise<ArchiveAmsPreview> => fetchAPI(`/archives/${id}/ams-preview${printerId ? `?printer_id=${printerId}` : ''}`),
+  amsPreview: (id: number, printerId?: number, plateIndex?: number): Promise<ArchiveAmsPreview> => {
+    const q = new URLSearchParams()
+    if (printerId) q.set('printer_id', String(printerId))
+    if (plateIndex != null) q.set('plate_index', String(plateIndex))
+    return fetchAPI(`/archives/${id}/ams-preview${q.size ? `?${q}` : ''}`)
+  },
   reprint: (id: number, data: ArchiveReprintRequest): Promise<{ message: string }> => fetchAPI(`/archives/${id}/reprint`, { method: 'POST', body: JSON.stringify(data) }),
   log: (params: ArchiveLogParams = {}): Promise<PaginatedResponse<Archive>> => {
     const q = new URLSearchParams()

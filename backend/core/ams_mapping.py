@@ -121,36 +121,56 @@ def selectable_slots(db, printer_id, api_type, available):
 
 
 @lru_cache(maxsize=64)
-def _rack_sources(path, identity, plate_index):
+def _file_sources(path, identity, plate_index, allow_multiple_plates):
     """Cache only file assignments. Current tray contents are read on every preview."""
-    from core.ams_source_inspection import inspect_ams_sources, VerifiedRackSource
+    from core.ams_source_inspection import inspect_ams_sources
     from core.print_payload_snapshot import _regular_source
     with _regular_source(path) as (stream, info):
         if (info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns) != identity:
-            raise PayloadUnavailable('File changed before rack inspection')
-        facts = inspect_ams_sources(stream, plate_index)
-    if not facts.sources or not all(isinstance(source, VerifiedRackSource) for source in facts.sources):
-        return ()
+            raise PayloadUnavailable('File changed before filament inspection')
+        facts = inspect_ams_sources(stream, plate_index, allow_multiple_plates=allow_multiple_plates)
     return facts.sources
 
 
-def read_rack_sources(path, plate_index):
+def read_file_sources(path, plate_index, *, allow_multiple_plates=False):
     if path:
         try:
             from modules.models_library.mesh_isolation import inspect_on_executor
             info = os.stat(path, follow_symlinks=False)
             identity = info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns
             if threading.current_thread().name.startswith("odin-3mf"):
-                sources = _rack_sources(path, identity, plate_index)
-            else:
-                sources = inspect_on_executor(_rack_sources, path, identity, plate_index)
-            return [asdict(source) for source in sources]
+                return _file_sources(path, identity, plate_index, allow_multiple_plates)
+            return inspect_on_executor(_file_sources, path, identity, plate_index, allow_multiple_plates)
         except Exception as exc:
-            log.warning('Could not read rack tools (%s)', type(exc).__name__)
+            log.warning('Could not read file filament assignments (%s)', type(exc).__name__)
     return []
 
 
-def preview(db, filaments_json, printer_id, actor, *, stored_path=None, plate_index=0, stored_mapping=None):
+def read_rack_sources(path, plate_index):
+    from core.ams_source_inspection import VerifiedRackSource
+    sources = read_file_sources(path, plate_index)
+    return [asdict(s) for s in sources] if all(isinstance(s, VerifiedRackSource) for s in sources) else []
+
+
+def add_preview_nozzles(db, printer, actor, required, available, path, plate_index=None):
+    from core.printer_display_facts import has_slot_nozzles, may_read, read_facts, slot_nozzles
+    if not has_slot_nozzles(printer) or not may_read(actor, 'printers'):
+        return
+    nozzles = slot_nozzles(read_facts(db, [printer]).get(printer.id, {}))
+    for slot in available:
+        if slot['slot'] in nozzles:
+            slot['nozzle'] = nozzles[slot['slot']]
+    if required and any('nozzle' in slot for slot in available):
+        # An omitted index can identify plate 1 only when the file itself proves it is the sole plate.
+        sources = read_file_sources(path, plate_index or 0, allow_multiple_plates=plate_index is not None)
+        assignments = {s.source_index + 1: s.extruder for s in sources}
+        for source in required:
+            extruder = assignments.get(source['slot'])
+            if extruder in (0, 1):
+                source['extruder'] = extruder
+
+
+def preview(db, filaments_json, printer_id, actor, *, stored_path=None, plate_index=None, stored_mapping=None):
     printer = accessible_printer(db, printer_id, actor)
     from modules.printers.dispatch_support import is_kobra_s1
     if printer.api_type != 'bambu' and not is_kobra_s1(printer._mapping):
@@ -181,12 +201,14 @@ def preview(db, filaments_json, printer_id, actor, *, stored_path=None, plate_in
         from modules.printers.services import rack_preview
         from modules.printers.services import with_external_readings
         available = with_external_readings(db, printer_id, [tray for tray in available if 1 <= tray['slot'] <= 9])
-        sources = read_rack_sources(stored_path, plate_index)
+        sources = read_rack_sources(stored_path, plate_index or 0)
         if sources:
             return rack_preview(sources, available, db.get(Printer, printer_id).installed_nozzles, stored_mapping)
         return {**preview_for_slots(filaments_json, available), 'rack_mapping': [], 'suggested_mapping': [],
                 'file_note': 'The rack tools could not be read from this file.'}
-    return preview_for_slots(filaments_json, selectable_slots(db, printer_id, printer.api_type, available))
+    result = preview_for_slots(filaments_json, selectable_slots(db, printer_id, printer.api_type, available))
+    add_preview_nozzles(db, labelled, actor, result['required'], result['available'], stored_path, plate_index)
+    return result
 
 
 def preview_for_slots(filaments_json, available):

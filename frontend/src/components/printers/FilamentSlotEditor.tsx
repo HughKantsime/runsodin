@@ -1,5 +1,5 @@
 import PrinterGramReading from '../inventory/PrinterGramReading'
-import { classicSlotAppearance, materialLabel } from '../../utils/shared'
+import { classicSlotAppearance, materialLabel, nozzleLabel } from '../../utils/shared'
 import PageState from '../ui/PageState'
 import { useFoundry } from '../../hooks/themePreferences'
 import SlotTile from '../foundry/SlotTile'
@@ -179,6 +179,7 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
         />
         {label && <SlotLabel text={label} />}
         <SlotLabel text={material} />
+        {slot.nozzle && <SlotLabel text={nozzleLabel(slot.nozzle)} />}
         {slot.externally_fed && <SlotLabel text="External feed" />}
         {showType && <SlotLabel text={type} />}
         {!!slot.catalogue_choices?.length && <SlotLabel text="Choose catalogue name" />}

@@ -284,6 +284,26 @@ def plate_clear_times(db, printer_ids, actor, job_clauses=(), job_params=None):
     return result
 
 
+def nozzle_side(extruder):
+    if type(extruder) is int and extruder in (0, 1):
+        return ('right', 'left')[extruder]
+    return None
+
+
+def has_slot_nozzles(printer):
+    from modules.printers.printer_models import bambu_nozzle_count, is_h3c_printer
+    return (printer.api_type == 'bambu' and bambu_nozzle_count(printer.machine_type or printer.model) == 2
+            and not is_h3c_printer(printer))
+
+
+def slot_nozzles(observed):
+    bindings = observed.get('slot_extruders')
+    if not isinstance(bindings, dict):
+        return {}
+    return {number: side for number in range(1, 25)
+            if (side := nozzle_side(bindings.get(str(number)))) is not None}
+
+
 def enrich_printer_facts(db, printers, actor):
     from core.rbac import check_org_write
     facts = read_facts(db, printers)
@@ -297,6 +317,7 @@ def enrich_printer_facts(db, printers, actor):
         printer.last_print_outcome = outcomes.get(printer.id)
         printer.plate_clear = plate_states[printer.id]
         observed = facts.get(printer.id, {})
+        printer.slot_nozzles = slot_nozzles(observed) if has_slot_nozzles(printer) else {}
         printer.feeding_slot = observed.get('feeding_slot')
         printer.chamber_temp = observed.get('chamber_temp')
         printer.plate_clear_confirmed_at = cleared.get(printer.id)
