@@ -58,6 +58,21 @@ it('operator (granted timeline.move by default) can drag a scheduled job', async
   expect(block.querySelector('div, p, button')).toBeNull()
 })
 
+it('stacks the Reserve text above the current-time line and keeps bookings below it', async () => {
+  await signIn(wire.me_operator, wire.permissions)
+  api.timeline.mockResolvedValue({ ...wire.timeline, reservations_enabled: true, farm_timezone: 'UTC',
+    reservations: [{ id: 1, printer_id: 10, holder: 'Workshop',
+      starts_at: '2026-10-12T12:00:00Z', ends_at: '2026-10-12T13:00:00Z' }] })
+  const view = mount()
+  await scheduledBlock(view)
+  const grid = within(view.container.querySelector<HTMLElement>('[data-printer-id="10"]')!)
+  const button = grid.getByRole('button', { name: /^Reserve / })
+  expect(button.firstElementChild).toHaveClass('z-30', 'bg-[var(--brand-card-bg)]')
+  expect(button.parentElement).not.toHaveClass('z-10')
+  expect(screen.getByTestId('timeline-now-line')).toHaveClass('z-20', 'pointer-events-none')
+  expect(grid.getByRole('button', { name: /Workshop/ })).toHaveClass('z-10')
+})
+
 it('viewer (not granted timeline.move) cannot drag; clicking the block opens its details instead', async () => {
   await signIn(wire.me_viewer, wire.permissions)
   const block = await scheduledBlock(mount())

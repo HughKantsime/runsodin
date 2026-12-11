@@ -49,6 +49,15 @@ it('positions the band and cancels from its drawer', async () => {
   await waitFor(() => expect(fetchAPI).toHaveBeenCalledWith('/printers/reservations/21', { method: 'DELETE' }))
 })
 
+it('keeps the full lane clickable beyond the raised text and the first booking', () => {
+  show([booking])
+  const button = screen.getByRole('button', { name: 'Reserve West' })
+  expect(button.firstElementChild).toHaveStyle({ maxWidth: '25%' })
+  vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(120, 0, 400, 20))
+  fireEvent.click(button, { clientX: 420, detail: 1 })
+  expect(screen.getByLabelText('Start')).toHaveValue('2099-07-02T22:00')
+})
+
 it('shows a read-only reservation to another viewer', () => {
   actor.role = 'viewer'
   show([{ ...booking, can_cancel: false }])
