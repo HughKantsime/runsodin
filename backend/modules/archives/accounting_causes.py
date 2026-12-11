@@ -3,6 +3,7 @@ DEFAULT = ('ODIN could not tell which spool fed this print', 'Settle this print'
 # Explicit even for fallback text: the source-census test rejects uncatalogued reasons.
 REASONS = frozenset('''ambiguous_legacy_file ambiguous_start_spool archive_graph_changed
 archive_ownership_unresolved attempt_already_accounted attempt_linkage_changed attempt_usage_without_archive
+controlled_reprint_not_measured rack_feed_unverified single_filament_slot_unverified
 conflicting_material_quantities contradictory_start_identity ended_while_unconfirmed external_accounting
 first_seen_mid_print foreign_file foreign_job_printer foreign_spool incomplete_mapping invalid_captured_spool
 invalid_mapping invalid_material_metadata invalid_material_quantity invalid_measured_quantity invalid_start_snapshot
@@ -24,6 +25,9 @@ for reasons, title, next_step in [
     ('attempt_usage_without_archive job_usage_unattributed legacy_usage_unattributed',
      'Filament was already deducted another way', 'Settle: keep the existing deduction'),
     ('manual_usage_during_print', 'Someone logged filament use by hand on this spool after the print started', 'Settle this print'),
+    ('controlled_reprint_not_measured', 'Filament use for a controlled reprint needs to be settled by hand', 'Settle this print'),
+    ('rack_feed_unverified', 'The printer can feed filament from outside the observed tray', 'Settle this print'),
+    ('single_filament_slot_unverified', 'ODIN could not confirm that this printer had just one filament slot', 'Settle this print'),
     ('inventory_shortfall', 'The spool had less filament than the print used', 'Weigh the spool'),
 ]:
     for reason in reasons.split():

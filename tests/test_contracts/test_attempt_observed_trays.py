@@ -270,6 +270,20 @@ def test_cached_tray_and_previous_attempt_are_not_new_evidence(inventory):
     assert print_case(inventory, target=None, after_capture=during)[:2] == ('accounted', None)
 
 
+@pytest.mark.parametrize('key', [KEY, KEY.replace('job:87:', '')])
+def test_reused_print_id_cannot_charge_a_previous_prints_legacy_tray(inventory, key):
+    setup_slots(inventory)
+    with inventory.begin() as c:
+        c.execute(text("INSERT INTO print_jobs(id,printer_id,status,started_at) "
+                       "VALUES(129,1,'running','2025-01-01 12:00:00')"))
+        c.execute(text("INSERT INTO system_config(key,value,updated_at) VALUES(:key,'[3]','2025-01-01 12:01:00')"),
+                  {'key': key})
+        c.execute(text('DELETE FROM print_jobs WHERE id=129'))
+    assert print_case(inventory, target=None)[:2] == ('unresolved', 'missing_material_mapping')
+    assert rows(inventory, 'SELECT COUNT(*) FROM spool_usage') == [(0,)]
+    assert rows(inventory, 'SELECT remaining_weight_g FROM spools WHERE id=56') == [(1000,)]
+
+
 def test_concurrent_new_trays_union_without_lost_update(inventory):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
@@ -296,8 +310,9 @@ def test_driver_json_representation_preserves_tray_union_and_accounting(inventor
 
     def execute(connection, statement, parameters=()):
         result = original(connection, statement, parameters)
-        if native_json and statement.startswith('SELECT key,value FROM system_config WHERE key IN'):
-            values = [(key, json.loads(value) if isinstance(value, str) else value) for key, value in result.fetchall()]
+        if native_json and statement.startswith('SELECT c.key,c.value,c.updated_at'):
+            values = [(key, json.loads(value) if isinstance(value, str) else value, *window)
+                      for key, value, *window in result.fetchall()]
             return SimpleNamespace(fetchall=lambda: values)
         return result
 

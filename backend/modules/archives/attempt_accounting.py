@@ -67,13 +67,24 @@ def _tray_evidence(connection, print_job_id):
         (print_job_id,)).fetchall()
     trays = {slot for kind, slot in rows if kind == 'tray'}
     incomplete = any(kind == 'incomplete' for kind, _ in rows)
-    # Old keys have no birth nonce. Include a previous job's key even after detachment or deletion.
+    # Legacy keys survive job detachment and print ID reuse. Their insert timestamp
+    # must fall within this physical print before either trays or markers can count.
+    from core.db_compat import as_utc_datetime
     prefix = 'quota_attempt:filament:'
     suffix = f'print:{int(print_job_id)}:'
-    legacy = execute(connection, 'SELECT key,value FROM system_config WHERE key IN (?,?) OR key LIKE ?',
-                     (prefix + suffix + 'observed_trays', prefix + suffix + 'tray_evidence_incomplete',
-                      prefix + 'job:%:' + suffix + '%')).fetchall()
-    for key, value in legacy:
+    legacy = execute(connection,
+        'SELECT c.key,c.value,c.updated_at,p.started_at,p.ended_at FROM system_config c '
+        'JOIN print_jobs p ON p.id=? WHERE c.key IN (?,?) OR c.key LIKE ?',
+        (print_job_id, prefix + suffix + 'observed_trays', prefix + suffix + 'tray_evidence_incomplete',
+         prefix + 'job:%:' + suffix + '%')).fetchall()
+    for key, value, updated, started, ended in legacy:
+        try:
+            observed = as_utc_datetime(updated)
+            if observed < as_utc_datetime(started) or (ended is not None and observed > as_utc_datetime(ended)):
+                continue
+        except (ValueError, TypeError, OverflowError):
+            incomplete = True
+            continue
         head, _, kind = key.rpartition(':' + suffix)
         if head != prefix[:-1]:
             job_prefix = prefix + 'job:'
@@ -366,7 +377,8 @@ def _material_plan(connection, print_job_id, printer_id, printer_org_id, slots, 
         if hand_started:
             protocol = normalize_api_type(protocol)
         single_slot = protocol == 'moonraker' if hand_started else protocol != 'bambu'
-        if printer and single_slot and printer[1] == 1 and not is_kobra_s1(dict(api_type=printer[0], model=printer[2], machine_type=printer[3])):
+        if (printer and single_slot and printer[1] == 1 and (not hand_started or len(slots) == 1)
+                and not is_kobra_s1(dict(api_type=printer[0], model=printer[2], machine_type=printer[3]))):
             target = 1
         if target is None:
             if protocol == 'bambu' and (plan['print_file_id'] is not None or hand_started):

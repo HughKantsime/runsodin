@@ -13,7 +13,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
-- On installations without organisations, ODIN can now deduct measured filament when a print started at the printer is linked to a queued job while it runs. This works for a single-slot Klipper printer or a Bambu print that used one identified tray.
+- On installations without organisations, ODIN can now deduct measured filament when a print started at the printer is linked to a queued job while it runs. This works for a Klipper printer with one confirmed filament slot or a Bambu print that used one identified tray. Rack-fed Bambu H3C prints and controlled reprints can be settled by hand.
 - On an installation without organisations, a print started at the printer now deducts its measured filament when ODIN can identify the spool on a single-slot Klipper printer or the one tray used on a Bambu printer. If filament use was already logged by hand on that spool since the print started, ODIN skips the automatic deduction and asks you to settle the print.
 - PostgreSQL backups made with ODIN 2.10.0 can be restored after a later update changes the database schema.
 

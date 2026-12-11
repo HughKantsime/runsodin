@@ -82,6 +82,7 @@ def test_every_catalogued_reason_has_a_customer_explanation(reason):
     ('non_successful_attempt_quantity_unconfirmed', 'The print did not finish and the printer reported no amount'),
     ('first_seen_mid_print', 'ODIN did not see the whole print'),
     ('job_usage_unattributed', 'Filament was already deducted another way'),
+    ('controlled_reprint_not_measured', 'Filament use for a controlled reprint needs to be settled by hand'),
     ('inventory_shortfall', 'The spool had less filament than the print used'),
     ('missing_file', DEFAULT[0]),
 ])
