@@ -435,11 +435,12 @@ def test_retention_500_deletions_with_50k_evidence_rows(evidence_engine):
             event.remove(evidence_engine, 'before_cursor_execute', capture)
         assert not statements
         return duration
-    empty = run_deletions()
+    # Best of three: one sub-second wall-clock sample flaked on a loaded runner (register D212).
+    empty = min(run_deletions() for _ in range(3))
     with evidence_engine.begin() as c:
         c.execute(text("INSERT INTO print_filament_evidence(print_job_id,kind,source) VALUES(:id,'closed','backfill')"),
                   [{'id': i} for i in range(50000)])
-    populated = run_deletions()
+    populated = min(run_deletions() for _ in range(3))
     print(f'Retention 500 jobs: empty={empty:.3f}s; 50k evidence={populated:.3f}s')
     assert populated <= empty * 1.5
 
