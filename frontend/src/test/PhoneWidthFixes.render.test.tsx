@@ -40,6 +40,8 @@ import * as permissions from '../permissions'
 import { SpoolCustomFieldFilters, useSpoolCustomFilters } from '../components/inventory/CustomFieldsInputs'
 import { UseSpoolModal } from '../components/inventory/SpoolModals'
 import SpoolCard from '../components/inventory/SpoolCard'
+import AmsMappingEditor from '../components/shared/AmsMappingEditor'
+import { FilamentSlotsPanel } from '../components/printers/PrinterPanels'
 import SlotTile from '../components/foundry/SlotTile'
 import PrinterCard from '../components/foundry/PrinterCard'
 import ManualRun from '../components/jobs/ManualRun'
@@ -642,6 +644,34 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       expect(await dialog.evaluate(el => el.closest('td') === null)).toBe(true)
     } finally { await page.close() }
   })
+  it.each(['classic', 'foundry'])('%s fits the nozzle labels and mapping warning at 390 px', async family => {
+    document.documentElement.dataset.themeFamily = family
+    const slot = { slot_number: 5, material_type: 'PLA', filament_type: 'PLA', catalogue_name: name, nozzle: 'right' }
+    mount(<div className="p-4">
+      <FilamentSlotsPanel printer={{ api_type: 'bambu', filament_slots: [slot] } as any} />
+      <AmsMappingEditor enabled valid onChange={noop} onEnabledChange={noop} mapping={[{ source_slot: 2, target_slot: 5 }]}
+        preview={{ required: [{ slot: 2, material: 'PLA', color: '#FFFFFF', extruder: 1 }],
+          available: [{ slot: 5, material: 'PLA', color: '', color_hex: '', spool_id: null, catalogue_name: name, nozzle: 'right' }],
+          suggested_mapping: [] }} />
+    </div>)
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><html data-theme-family="${family}"><head><meta name="viewport" content="width=device-width"><style>${css}</style></head><body>${document.body.innerHTML}</body></html>`)
+      const warning = page.getByText('AMS slot 5 feeds extruder 0; file source 2 requires extruder 1')
+      expect(await warning.isVisible()).toBe(true)
+      expect(await page.getByText('Right nozzle', { exact: true }).first().isVisible()).toBe(true)
+      const picker = page.getByLabel('Filament 2 AMS slot')
+      expect(await picker.textContent()).toContain('Right nozzle')
+      for (const el of [warning, picker]) {
+        const box = await el.boundingBox()
+        expect(box!.x).toBeGreaterThanOrEqual(0)
+        expect(box!.x + box!.width).toBeLessThanOrEqual(390)
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    } finally { await page.close() }
+  })
+
   it.each([4, 16])('%i compact slots keep fixed tile and equal card heights at phone and desktop widths', async count => {
     document.documentElement.dataset.themeFamily = 'foundry'
     const slots = Array.from({ length: count }, (_, i) => ({ slot_number: i + 1, filament_type: 'ASA-CF', catalogue_name: `${name} ${i}` }))

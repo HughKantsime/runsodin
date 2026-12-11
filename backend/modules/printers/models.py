@@ -190,6 +190,10 @@ class FilamentSlot(Base):
     assigned_spool = relationship("Spool", foreign_keys=[assigned_spool_id])
 
     @property
+    def nozzle(self) -> Optional[str]:
+        return getattr(self.printer, 'slot_nozzles', {}).get(self.slot_number)
+
+    @property
     def remaining(self) -> Optional[float]:
         """Current Bambu measurement, or the assigned balance for other printers."""
         from core.display_json import display_tray_state

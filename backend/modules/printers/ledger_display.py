@@ -382,6 +382,7 @@ def _to_printer_dto(row: Any, ledger_printer: dict[str, Any] | None, available: 
 
     for slot in slots.values():
         slot["printer_id"] = printer_id
+        slot["nozzle"] = getattr(row, "slot_nozzles", {}).get(slot["slot_number"])
     status = "fresh" if tools else "unavailable"
     if tools and any(slot["mapping_status"] != "mapped" for slot in slots.values()):
         status = "partial"

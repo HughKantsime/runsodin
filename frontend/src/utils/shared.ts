@@ -262,6 +262,10 @@ export function isOnline(printer: ReportedState & { last_seen?: string | null })
   return Number.isFinite(lastSeen) && age >= 0 && age < ONLINE_THRESHOLD_MS
 }
 
+export function nozzleLabel(side: FilamentSlot['nozzle']): string {
+  return side === 'right' ? 'Right nozzle' : side === 'left' ? 'Left nozzle' : ''
+}
+
 // ---- AMS slot grouping ----
 // Backend slot numbers: 1-16 are four-tray AMS units 0-3 (unit = (n-1)/4),
 // 17-24 are single-tray AMS HT units 128-135.

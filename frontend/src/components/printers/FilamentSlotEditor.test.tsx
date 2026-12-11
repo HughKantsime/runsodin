@@ -173,3 +173,16 @@ it('displays the refreshed slot balance after a sealed pick with no weight field
     expect(screen.getByTestId('filament-slot')).toHaveTextContent('Remaining 1000 g')
   } finally { document.documentElement.dataset.themeFamily = 'classic' }
 })
+
+it.each(['classic', 'foundry'])('labels the printer slot only while its nozzle is known in %s', theme => {
+  document.documentElement.dataset.themeFamily = theme
+  try {
+    const props = { allFilaments: [], spools: [], printerId: 1, apiType: 'bambu', onSave: vi.fn() }
+    const view = render(<FilamentSlotEditor {...props} slot={{ ...slot, nozzle: 'left' }} />)
+    expect(screen.getByText('Left nozzle')).toBeVisible()
+    view.rerender(<FilamentSlotEditor {...props} slot={{ ...slot, nozzle: 'right' }} />)
+    expect(screen.getByText('Right nozzle')).toBeVisible()
+    view.rerender(<FilamentSlotEditor {...props} slot={{ ...slot, nozzle: null }} />)
+    expect(screen.queryByText(/nozzle/i)).toBeNull()
+  } finally { document.documentElement.dataset.themeFamily = 'classic' }
+})

@@ -1,4 +1,4 @@
-import { amsSlotGroup, AMS_HT_FIRST_SLOT, materialLabel } from '../../utils/shared'
+import { amsSlotGroup, AMS_HT_FIRST_SLOT, materialLabel, nozzleLabel } from '../../utils/shared'
 import { useFoundry } from '../../hooks/themePreferences'
 import SlotTile, { slotLabel as deviceSlotLabel } from '../foundry/SlotTile'
 import { useState } from 'react'
@@ -103,25 +103,29 @@ export default function AmsMappingEditor({ preview, loading, error, mapping, ena
       : <>
         <ul className="space-y-2">{preview.required.map(req => {
           const match = mapping.find(m => m.source_slot === req.slot)
-          return <li key={req.slot} className="flex items-center gap-2 text-xs">
+          const target = preview.available.find(slot => slot.slot === match?.target_slot)
+          const extruder = target?.nozzle === 'right' ? 0 : target?.nozzle === 'left' ? 1 : undefined
+          return <li key={req.slot} className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
             <span className="inline-block w-3 h-3 rounded-full border border-[var(--brand-card-border)]" style={{ background: req.color || 'transparent' }} />
             <label htmlFor={`ams-source-${req.slot}`}>Filament {req.slot}: {req.material ? materialLabel(req.material) : 'Unknown'} {req.color}</label>
             <span aria-hidden="true">→</span>
-            {foundry ? <div className="f-slots" role="group" aria-label={`Filament ${req.slot} AMS slot`}>
+            {foundry ? <div className="f-slots w-full min-w-0" role="group" aria-label={`Filament ${req.slot} AMS slot`}>
               <button type="button" aria-pressed={!match} onClick={() => onChange(mapping.filter(m => m.source_slot !== req.slot))}>No matching slot</button>
-              {preview.available.map(slot => <button type="button" className="f-slot-button" key={slot.slot} disabled={slot.do_not_feed} aria-label={`${htLabel(slot.slot) || deviceSlotLabel(preview.confirm_suggestions ? "anycubic_lan" : "bambu", slot.slot)} (${slotLabel(slot)})${slot.do_not_feed ? " — Do not feed" : ""}`} aria-pressed={match?.target_slot === slot.slot}
+              {preview.available.map(slot => <button type="button" className="f-slot-button" key={slot.slot} disabled={slot.do_not_feed} aria-label={`${htLabel(slot.slot) || deviceSlotLabel(preview.confirm_suggestions ? "anycubic_lan" : "bambu", slot.slot)} (${slotLabel(slot)})${slot.nozzle ? ` · ${nozzleLabel(slot.nozzle)}` : ''}${slot.do_not_feed ? " — Do not feed" : ""}`} aria-pressed={match?.target_slot === slot.slot}
                 onClick={() => onChange([...mapping.filter(m => m.source_slot !== req.slot), { source_slot: req.slot, target_slot: slot.slot }].sort((a, b) => a.source_slot - b.source_slot))}>
-                <SlotTile label={htLabel(slot.slot)} expandable={false} apiType={preview.confirm_suggestions ? "anycubic_lan" : "bambu"} slot={{ slot_number: slot.slot, filament_type: slot.filament_type || slot.material, material_type: slot.material, color: slotLabel(slot), color_hex: slot.color_hex, do_not_feed: slot.do_not_feed }} />
+                <SlotTile label={htLabel(slot.slot)} expandable={false} apiType={preview.confirm_suggestions ? "anycubic_lan" : "bambu"} slot={{ slot_number: slot.slot, nozzle: slot.nozzle, filament_type: slot.filament_type || slot.material, material_type: slot.material, color: slotLabel(slot), color_hex: slot.color_hex, do_not_feed: slot.do_not_feed }} />
               </button>)}
             </div> : (            <select id={`ams-source-${req.slot}`} aria-label={`Filament ${req.slot} AMS slot`}
-              className="bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded p-1"
+              className="max-w-full bg-[var(--brand-input-bg)] border border-[var(--brand-card-border)] rounded p-1"
               value={match?.target_slot ?? ''} onChange={e => onChange([
                 ...mapping.filter(m => m.source_slot !== req.slot),
                 ...(e.target.value ? [{ source_slot: req.slot, target_slot: Number(e.target.value) }] : []),
               ].sort((a, b) => a.source_slot - b.source_slot))}>
               <option value="">No matching slot</option>
-              {preview.available.map(slot => <option key={slot.slot} value={slot.slot} disabled={slot.do_not_feed}>{htLabel(slot.slot) || `Slot ${slot.slot}`} ({slotLabel(slot)}){slot.do_not_feed ? ' — Do not feed' : ''}</option>)}
+              {preview.available.map(slot => <option key={slot.slot} value={slot.slot} disabled={slot.do_not_feed}>{htLabel(slot.slot) || `Slot ${slot.slot}`}{slot.nozzle && ` · ${nozzleLabel(slot.nozzle)}`} ({slotLabel(slot)}){slot.do_not_feed ? ' — Do not feed' : ''}</option>)}
             </select>)}
+            {target && extruder != null && req.extruder != null && extruder !== req.extruder &&
+              <p role="status" className="w-full text-amber-500">AMS slot {target.slot} feeds extruder {extruder}; file source {req.slot} requires extruder {req.extruder}</p>}
           </li>
         })}</ul>
         <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={enabled} onChange={e => onEnabledChange(e.target.checked)} />Use this mapping</label>

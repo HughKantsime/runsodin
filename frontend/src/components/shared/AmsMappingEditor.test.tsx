@@ -124,3 +124,30 @@ test.each(['classic', 'foundry'])('%s offers only reported HT options from the p
     expect(onChange).toHaveBeenCalledWith([{ source_slot: 4, target_slot: 17 }])
   } finally { document.documentElement.removeAttribute('data-theme-family') }
 })
+
+test.each(['classic', 'foundry'])('shows the dispatch warning only for a known nozzle mismatch and allows saving in %s', theme => {
+  document.documentElement.dataset.themeFamily = theme
+  const submit = vi.fn()
+  const file: ArchiveAmsPreview = {
+    ...preview, required: [{ ...preview.required[0], extruder: 1 }],
+    available: [{ ...preview.available[0], nozzle: 'left' }, { ...preview.available[1], nozzle: 'right' },
+      { ...preview.available[0], slot: 5 }],
+  }
+  try {
+    const view = render(<Harness preview={file} submit={submit} />)
+    const warning = 'AMS slot 4 feeds extruder 0; file source 4 requires extruder 1'
+    expect(screen.getByText(warning)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(submit).toHaveBeenCalledWith([{ source_slot: 4, target_slot: 4 }])
+    const option = (name: RegExp) => screen.getByRole(theme === 'foundry' ? 'button' : 'option', { name })
+    expect(option(/Right nozzle/)).toBeInTheDocument()
+    if (theme === 'foundry') fireEvent.click(option(/Left nozzle/))
+    else fireEvent.change(screen.getByRole('combobox'), { target: { value: '1' } })
+    expect(screen.queryByText(/feeds extruder/)).toBeNull()
+    if (theme === 'foundry') fireEvent.click(option(/AMS 2 · 1/))
+    else fireEvent.change(screen.getByRole('combobox'), { target: { value: '5' } })
+    expect(screen.queryByText(/feeds extruder/)).toBeNull()
+    view.rerender(<Harness preview={{ ...file, required: preview.required }} context="unknown source" />)
+    expect(screen.queryByText(/feeds extruder/)).toBeNull()
+  } finally { document.documentElement.dataset.themeFamily = 'classic' }
+})

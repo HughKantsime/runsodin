@@ -3,7 +3,7 @@ import json
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 from core.rbac import check_org_access
-from core.printer_display_facts import read_facts, may_read
+from core.printer_display_facts import read_facts, may_read, nozzle_side
 
 
 def _recovery_printers(db, printers, actor):
@@ -103,7 +103,7 @@ def enrich_job_facts(db, jobs, actor):
             if type(tray) is int and 0 <= tray < 24:
                 extruder = bindings.get(str(tray + 1))
                 job.ams_slot_nozzles.append({'source_index': source, 'slot_number': tray + 1,
-                    'nozzle': ('right' if extruder == 0 else 'left') if type(extruder) is int and extruder in (0, 1) else None})
+                    'nozzle': nozzle_side(extruder)})
     from core.attended_hours import completed_deadline, compute_finish_facts, get_attended_hours
     from core.farm_time import farm_zone_source
     from modules.printers.services import running_job_ends

@@ -538,3 +538,77 @@ def test_ht_job_displays_its_physical_slot_and_reported_nozzle(board, offline_st
     assert get_printer(client, headers)['feeding_slot'] == 17
     assert client.get('/jobs/701', headers=headers).json()['ams_slot_nozzles'] == [
         {'source_index': 1, 'slot_number': 17, 'nozzle': 'left'}]
+
+
+@pytest.mark.parametrize('protocol,model,known', [
+    ('bambu', 'H2D', True), ('bambu', 'H2D Pro', True), ('bambu', 'H2C', True),
+    ('bambu', 'P1S', False), ('bambu', 'H3C', False), ('moonraker', 'H2D', False),
+])
+def test_printer_slot_nozzles_on_list_and_detail(board, offline_store, protocol, model, known):
+    from core.printer_display_facts import cache_key, MAX_AGE_SECONDS
+    monitor, client, issue = board
+    report(monitor, ams={'ams': [
+        {'id': '0', 'info': '100', 'tray': [{'id': '0', 'tray_type': 'PLA'}]},
+        {'id': '1', 'info': '0', 'tray': [{'id': '0', 'tray_type': 'PLA'}]},
+    ]})
+    for number in (1, 5, 9):
+        offline_store.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type) "
+                                  "SELECT 199,:n,'PLA' WHERE NOT EXISTS (SELECT 1 FROM filament_slots "
+                                  "WHERE printer_id=199 AND slot_number=:n)"), {'n': number})
+    offline_store.execute(text('UPDATE printers SET api_type=:protocol,model=:model,machine_type=:model WHERE id=199'),
+                          {'protocol': protocol, 'model': model})
+    offline_store.commit()
+    headers = issue(['read:printers'])
+
+    def check(expected):
+        listing = client.get('/printers', headers=headers)
+        assert listing.status_code == 200
+        for printer in (get_printer(client, headers), next(row for row in listing.json() if row['id'] == 199)):
+            slots = {s['slot_number']: s['nozzle'] for s in printer['filament_slots']}
+            assert [slots[n] for n in (1, 5, 9)] == expected
+
+    check(['left', 'right', None] if known else [None] * 3)
+    if known:
+        key = {'key': cache_key(199)}
+        entry = json.loads(offline_store.execute(text('SELECT value FROM system_config WHERE key=:key'), key).scalar_one())
+        entry['facts']['slot_extruders']['at'] -= MAX_AGE_SECONDS + 1
+        offline_store.execute(text('UPDATE system_config SET value=:value WHERE key=:key'), {**key, 'value': json.dumps(entry)})
+        offline_store.commit()
+        check([None] * 3)
+
+
+def test_mapping_preview_uses_verified_file_source_ids_and_reported_slot_numbers(board, offline_store, tmp_path):
+    from modules.archives.routes import archives_crud
+    from modules.models_library.routes import print_files
+    from tests.test_contracts.test_h2d_source_mapping import fixture
+    monitor, client, issue = board
+    client.app.include_router(print_files.router)
+    client.app.include_router(archives_crud.router)
+    path = tmp_path / 'sparse.3mf'
+    path.write_bytes(fixture(used=(1,), tower=True))
+    report(monitor, ams={'ams': [{'id': '1', 'info': '0', 'tray': [{'id': '0', 'tray_type': 'PLA'}]}]})
+    offline_store.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type) "
+                               "SELECT 199,5,'PLA' WHERE NOT EXISTS (SELECT 1 FROM filament_slots "
+                               "WHERE printer_id=199 AND slot_number=5)"))
+    offline_store.execute(text("INSERT INTO print_files(id,org_id,stored_path,filename,filaments_json) "
+                               "VALUES(701,1,:path,'sparse.3mf',:filaments)"),
+                          {'path': str(path), 'filaments': json.dumps([{'slot': 2, 'type': 'PLA'}])})
+    offline_store.execute(text("INSERT INTO print_archives(id,job_id,printer_id,print_file_id,org_id,ownership_state) "
+                               "VALUES(701,701,199,701,1,'known')"))
+    offline_store.commit()
+
+    def picker(route, headers):
+        response = client.get(route + '?printer_id=199', headers=headers)
+        assert response.status_code == 200, response.text
+        result = response.json()
+        return result.get('ams_preview', result)
+
+    headers = issue(['read:printers', 'read:models', 'read:jobs'])
+    for route in ('/print-files/701', '/archives/701/ams-preview'):
+        result = picker(route, headers)
+        assert [(s['slot'], s['extruder']) for s in result['required']] == [(2, 1)]
+        assert next(s for s in result['available'] if s['slot'] == 5)['nozzle'] == 'right'
+    restricted = picker('/archives/701/ams-preview', issue(['read:jobs']))
+    assert all('nozzle' not in slot for slot in restricted['available'])
+    path.unlink()
+    assert 'extruder' not in picker('/print-files/701', headers)['required'][0]
