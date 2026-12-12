@@ -278,6 +278,8 @@ def test_reused_print_id_cannot_charge_a_previous_prints_legacy_tray(inventory, 
                        "VALUES(129,1,'running','2025-01-01 12:00:00','2025-01-01 12:00:00')"))
         c.execute(text("INSERT INTO system_config(key,value,updated_at) VALUES(:key,'[3]','2025-01-01 12:00:00')"),
                   {'key': key})
+    # PostgreSQL refuses ALTER TABLE on a table with rows written in the same transaction.
+    with inventory.begin() as c:
         upgrade_tray_evidence(c)
         c.execute(text('DELETE FROM print_jobs WHERE id=129'))
 
@@ -769,6 +771,8 @@ def test_print_evidence_spans_a_job_link_and_deletion(inventory, upgrade_tray_ev
         c.execute(text("INSERT INTO jobs(id,item_name,printer_id) VALUES(87,'fixture',1)"))
         first_key = 'quota_attempt:filament:print:129:observed_trays'
         c.execute(text("INSERT INTO system_config(key,value) VALUES (:k,'[1]')"), {'k': first_key})
+    # PostgreSQL refuses ALTER TABLE on a table with rows written in the same transaction.
+    with inventory.begin() as c:
         upgrade_tray_evidence(c)
         assert record_attempt_tray(c, 129, 1, 2)
         if marker == 'before':
