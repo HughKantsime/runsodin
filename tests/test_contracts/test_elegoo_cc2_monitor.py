@@ -662,7 +662,7 @@ def test_start_mailbox_only_the_original_monitor_can_publish_once(farm):
     assert broker.methods().count(1020) == 1
 
 
-@pytest.mark.parametrize('change', ['revoked', 'busy', 'tray'])
+@pytest.mark.parametrize('change', ['revoked', 'busy', 'tray', 'fault'])
 def test_start_rechecks_authority_and_live_state_at_publish(farm, change):
     db, broker, worker = farm
     broker.full['machine_status'].update(status=1, sub_status=0)
@@ -680,6 +680,8 @@ def test_start_rechecks_authority_and_live_state_at_publish(farm, change):
             db.commit()
         elif change == 'busy':
             thread.session.raw['machine_status']['status'] = 5
+        elif change == 'fault':
+            thread.session.raw['machine_status']['exception_status'] = [109]
         else:
             thread.session.raw['canvas_info'] = dict(active_canvas_id=0, active_tray_id=1)
     broker.queue(during_spacing)

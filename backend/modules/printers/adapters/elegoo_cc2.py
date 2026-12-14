@@ -246,7 +246,7 @@ class Session:
 
     def _exchange(self, method, action, authorize, *, timeout=3, params=None):
         self._wait(lambda: self.clock() - self.last_send >= SPACING, SPACING + 1)
-        if authorize:
+        if authorize and method != 1020:
             authorize()
         self._check_slot()
         if method == 1020:
@@ -263,9 +263,13 @@ class Session:
         self.sequence += 1
         key = method, self.sequence
         self.pending[key] = None
-        self.last_send = self.clock()
+
+        def publish():
+            self.last_send = self.clock()
+            return self._publish(self.request_topic, {'method': method, 'id': self.sequence, 'params': params or {}})
+
         try:
-            written = self._publish(self.request_topic, {'method': method, 'id': self.sequence, 'params': params or {}})
+            written = authorize(publish) if method == 1020 else publish()
             if action == 'resume':
                 job_id = obj(self.raw.get('print_status')).get('uuid')
                 deadline = self.last_send + RESUME_WAIT

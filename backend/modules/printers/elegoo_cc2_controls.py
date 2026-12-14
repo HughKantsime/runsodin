@@ -13,10 +13,15 @@ from core.license_monitor import connection_fingerprint
 from modules.printers.adapters.elegoo_cc2 import (RESUME_WAIT, STATUS_MAX_AGE, START_TIMEOUT,
                                                    START_UNKNOWN, Refusal, UNCONFIRMED)
 from modules.printers.elegoo_cc2_store import get, put
-from modules.printers.support_levels import EXPERIMENTAL_MESSAGE, experimental_enabled, dispatch_refusal
+from modules.printers.support_levels import (EXPERIMENTAL_MESSAGE, EXPERIMENTAL_NOT_ENABLED,
+                                            experimental_enabled, dispatch_refusal)
 
 START_WATCH = 60
 OFFLINE = 'The printer has no active monitoring connection. Check its LAN Only setting.'
+
+
+class StartRefused(Refusal):
+    """The monitor confirmed it never attempted to publish the start."""
 
 
 def locked_printer(conn, pid):
@@ -95,6 +100,8 @@ def _wait_for_start(pid, identifier, fingerprint, filename, reply_deadline):
             live = get(conn, f'cc2_live:{pid}')
         same = result.get('id') == identifier
         done = result.get('phase') == 'done'
+        if same and done and result.get('not_sent') is True and result.get('error'):
+            raise StartRefused(result['error'])
         if same and done and not result.get('error'):
             return True
         if live.get('fingerprint') == fingerprint and live.get('printing') == expected:
@@ -119,8 +126,10 @@ def deliver(pid, session, fingerprint):
         put(conn, key, pending)
 
     starting = pending['action'] == 'start'
+    attempted = False
 
-    def check():
+    def check(publish=None):
+        nonlocal attempted
         if pending['claim_by'] < time.time():
             raise Refusal('The request expired before it could be sent.')
         with engine.begin() as conn:
@@ -129,6 +138,10 @@ def deliver(pid, session, fingerprint):
                              or get(conn, f'cc2_live:{pid}').get('session') != session.client_id
                              or time.time() > pending['claim_by']):
                 raise Refusal(OFFLINE)
+            if publish is not None:
+                # Serialize the handoff to MQTT with opt-out, never the reply wait.
+                attempted = True
+                return publish()
 
     error = None
     try:
@@ -139,10 +152,11 @@ def deliver(pid, session, fingerprint):
             session.control(pending['action'], check)
     except Refusal as exc:
         error = str(exc)
+        if starting:
+            pending['not_sent'] = not attempted
+            error = START_UNKNOWN if attempted else error.removeprefix(EXPERIMENTAL_NOT_ENABLED + ': ')
     except Exception:
-        error = UNCONFIRMED
-    if starting and error:
-        error = START_UNKNOWN
+        error = START_UNKNOWN if starting else UNCONFIRMED
     with engine.begin() as conn:
         locked_printer(conn, pid)
         if get(conn, key).get('id') == pending['id']:

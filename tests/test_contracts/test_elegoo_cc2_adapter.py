@@ -551,6 +551,66 @@ def test_lost_chunk_reply_fences_the_printer(sending, broker):
     assert len(broker.connections) == 1 and len(broker.puts) == 2 and 1020 not in broker.methods()
 
 
+@pytest.mark.parametrize('status_code', [502, 504, 302, 204])
+def test_unrecognized_final_put_response_fences_without_retry(sending, broker, status_code):
+    broker.responses.append((status_code, 0))
+    assert sending.send() == (False, adapter.START_UNKNOWN)
+    assert sending.claim() == 'uncertain'
+    assert not sending.send()[0]
+    assert len(broker.connections) == len(broker.puts) == 1 and 1020 not in broker.methods()
+
+
+def disable_sending(db):
+    from modules.printers import support_levels
+    from modules.printers.models import Printer
+    support_levels.set_experimental_enabled(db, db.get(Printer, 59), None, 3, send_jobs=False)
+    db.commit()
+
+
+def test_disable_while_waiting_for_first_put_stops_upload(sending, broker, monkeypatch):
+    from tests.support.elegoo_cc2 import UploadConnection
+    response = UploadConnection.getresponse
+
+    def revoke(connection):
+        disable_sending(sending.db)
+        return response(connection)
+
+    monkeypatch.setattr(UploadConnection, 'getresponse', revoke)
+    sending.path.write_bytes(b'G90\n' * 300000)
+    ok, reason = sending.send()
+    assert len(broker.puts) == 1 and broker.connections[0].closed
+    assert not ok and 'is off' in reason and 1020 not in broker.methods()
+    assert sending.claim() is None
+
+
+def test_disable_at_final_tray_check_prevents_publish(sending, broker, monkeypatch):
+    original = adapter.slot_map
+
+    def revoke(canvas):
+        disable_sending(sending.db)
+        return original(canvas)
+
+    monkeypatch.setattr(adapter, 'slot_map', revoke)
+    ok, reason = sending.send()
+    assert len(broker.puts) == 1 and 1020 not in broker.methods()
+    assert not ok and 'is off' in reason and sending.claim() is None
+
+
+def test_unloaded_tray_in_spacing_returns_known_refusal(sending, broker):
+    from modules.printers import elegoo_cc2_controls as controls
+    from modules.printers.dispatch import NoStartMessage
+    canvas = dict(active_canvas_id=0, active_tray_id=1, canvas_list=[{'canvas_id': 0}])
+    broker.full['canvas_info'] = canvas
+    sending.monitor.session.read(1002)
+    broker.queue(lambda: sending.monitor.session.raw['canvas_info'].update(active_tray_id=-1))
+    before = broker.now
+    ok, reason = sending.send()
+    assert len(broker.puts) == 1 and 1020 not in broker.methods()
+    assert controls.get(sending.db, 'cc2_command:59')['error'] == adapter.NO_TRAY
+    assert not ok and isinstance(reason, NoStartMessage) and reason == adapter.NO_TRAY
+    assert broker.now - before < 5 and sending.claim() is None
+
+
 @pytest.mark.parametrize('reply,observation', [(None, 'ours'), (1009, 'ours'), (None, 'idle'), (1021, 'other')])
 def test_unconfirmed_start_watches_only_the_exact_job_and_never_replays(sending, broker, reply, observation):
     if reply is None:
@@ -582,7 +642,7 @@ def test_unconfirmed_start_watches_only_the_exact_job_and_never_replays(sending,
 @pytest.mark.parametrize('case,message', [
     ('off', 'Experimental on this printer and is off'), ('auto', 'only accepts jobs you send yourself'),
     ('file', '.gcode'), ('multi', 'single-tool'), ('stale', adapter.NO_LIVE), ('offline', adapter.NO_LIVE),
-    ('busy', adapter.BUSY), ('fault', adapter.BUSY), ('tray', adapter.NO_TRAY),
+    ('bom', 'single-tool'), ('busy', adapter.BUSY), ('fault', adapter.BUSY), ('tray', adapter.NO_TRAY),
 ])
 def test_refusals_send_no_bytes(sending, broker, monkeypatch, case, message):
     from contextvars import ContextVar
@@ -599,6 +659,8 @@ def test_refusals_send_no_bytes(sending, broker, monkeypatch, case, message):
         db.execute(text('UPDATE print_files SET stored_path=:path WHERE id=52'), {'path': str(renamed)})
     elif case == 'multi':
         sending.path.write_bytes(b'; T1\nT0\nN20 t1*42\n')
+    elif case == 'bom':
+        sending.path.write_bytes(b'\xef\xbb\xbf  \tT1\nT0\n')
     elif case in ('stale', 'offline'):
         live = controls.get(db, 'cc2_live:59')
         live.update({'at': 0} if case == 'stale' else {'session': None})
@@ -633,7 +695,7 @@ def test_cc2_upload_rejects_public_destination_before_connections(monkeypatch):
     monkeypatch.setattr(webhook_utils, 'is_own_service_endpoint', lambda *a: False)
     monkeypatch.setattr(transfer, 'HTTPConnection', lambda *a, **k: pytest.fail('opened forbidden connection'))
     with pytest.raises(adapter.Refusal, match='no live connection'):
-        transfer.upload(None, 1, '', 'test.gcode', {'ip': '8.8.8.8'}, {})
+        transfer.upload(None, 1, '', 'test.gcode', {'ip': '8.8.8.8'}, {}, authorize=lambda: None)
 
 
 def test_cc2_default_upload_code_and_address_binding(broker):
@@ -644,9 +706,9 @@ def test_cc2_default_upload_code_and_address_binding(broker):
     stream = BytesIO(b'T0\nG90\n')
     args = (stream, *inspect_gcode(stream), 'test.gcode', creds)
     with pytest.raises(adapter.Refusal):
-        upload(*args, {'address': connection_fingerprint('192.0.2.18')})
+        upload(*args, {'address': connection_fingerprint('192.0.2.18')}, authorize=lambda: None)
     assert not broker.connections
-    upload(*args, {'address': connection_fingerprint('192.0.2.17')})
+    upload(*args, {'address': connection_fingerprint('192.0.2.17')}, authorize=lambda: None)
     assert broker.puts[0][0]['X-Token'] == '123456'
 
 

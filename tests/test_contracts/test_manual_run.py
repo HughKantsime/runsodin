@@ -1041,6 +1041,8 @@ def test_monitor_owns_filament_without_a_hand_run(manual, job_id):
 
 def test_assigned_pending_cc2_job_offers_manual_dispatch(manual):
     from modules.jobs.routes import jobs_crud
+    from modules.printers import support_levels
+    from modules.printers.models import Printer
     client, db = manual
     client.app.include_router(jobs_crud.router)
     db.execute(text("UPDATE jobs SET printer_id=9,target_filter='9' WHERE id=111"))
@@ -1048,6 +1050,11 @@ def test_assigned_pending_cc2_job_offers_manual_dispatch(manual):
     job = client.get('/jobs/111').json()
     assert job['status'] == 'pending' and job['experimental_manual_dispatch'] is True
     assert not job.get('dispatch_unavailable')
+    assert job['experimental_dispatch_disabled_reason'] == support_levels.CC2_DISPATCH_REFUSAL.partition(': ')[2]
+    support_levels.set_experimental_enabled(db, db.get(Printer, 9), False, 3, send_jobs=True)
+    db.commit()
+    enabled = client.get('/jobs/111').json()
+    assert enabled['experimental_manual_dispatch'] and 'experimental_dispatch_disabled_reason' not in enabled
     db.execute(text("UPDATE printers SET api_type='moonraker' WHERE id=9"))
     db.commit()
     assert 'experimental_manual_dispatch' not in client.get('/jobs/111').json()

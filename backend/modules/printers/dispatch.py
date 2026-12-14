@@ -443,10 +443,18 @@ def _dispatch_elegoo(job_id: int, stored_path: str, remote_filename: str, creds:
 
 
 def _dispatch_elegoo_cc2(job_id, stored_path, remote_filename, creds, *, before_start=None):
+    from core.db import engine
     from modules.printers.adapters.elegoo_cc2 import Refusal
     from modules.printers.adapters.elegoo_cc2_upload import inspect_gcode, upload, UploadUncertain
     from modules.printers.dispatch_readiness import cc2_ready
-    from modules.printers.elegoo_cc2_controls import start
+    from modules.printers.elegoo_cc2_controls import StartRefused, start
+    from modules.printers.support_levels import dispatch_refusal
+
+    def authorize_chunk():
+        with engine.connect() as conn:
+            reason = dispatch_refusal(conn, creds['printer_id'], 'elegoo_cc2')
+        if reason:
+            raise Refusal(reason.partition(': ')[2])
 
     if not remote_filename.lower().endswith('.gcode'):
         return False, NoStartMessage('Send a .gcode file for this printer.')
@@ -455,7 +463,7 @@ def _dispatch_elegoo_cc2(job_id, stored_path, remote_filename, creds, *, before_
             size, digest = inspect_gcode(stream)
             live = cc2_ready(creds)
             _ws(job_id, 'uploading', 'Uploading the file to the printer...')
-            upload(stream, size, digest, remote_filename, creds, live)
+            upload(stream, size, digest, remote_filename, creds, live, authorize=authorize_chunk)
     except Refusal as exc:
         return False, NoStartMessage(str(exc))
     except UploadUncertain:
@@ -464,7 +472,12 @@ def _dispatch_elegoo_cc2(job_id, stored_path, remote_filename, creds, *, before_
     if not _prepare_post_upload_gate(before_start) or not _post_upload_gate(before_start):
         return False, _gate_refusal_message(before_start)
     _ws(job_id, 'starting', 'File uploaded, sending print command...')
-    _submit_print_command(start, creds, live, remote_filename)
+    try:
+        _submit_print_command(start, creds, live, remote_filename)
+    except DispatchOutcomeUncertain as exc:
+        if isinstance(exc.__cause__, StartRefused):
+            return False, NoStartMessage(str(exc.__cause__))
+        raise
     return True, 'Print started'
 
 

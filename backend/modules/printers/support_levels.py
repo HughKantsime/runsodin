@@ -315,7 +315,8 @@ def enabled_for_printer(printer) -> bool:
 def set_experimental_enabled(db, printer, enabled: Optional[bool], user_id, *, send_jobs=None) -> dict:
     """Stage the opt-in on ``db`` (a Session); the caller audits and commits.
 
-    Returns {'changed': bool, 'enabled': bool}. Enabling an already-enabled printer
+    On change, 'enabling' says whether any feature went from off to on for the audit.
+    Enabling an already-enabled printer
     of the same type changes nothing, so the original actor and time are kept.
     """
     from core.models import SystemConfig
@@ -344,7 +345,7 @@ def set_experimental_enabled(db, printer, enabled: Optional[bool], user_id, *, s
         db.add(SystemConfig(key=CONFIG_KEY, value=store))
     else:
         row.value = store
-    return dict(result, changed=True)
+    return dict(result, changed=True, enabling=(enabled and not was_enabled) or (sending and not was_sending))
 
 
 def forget_printer(connection, printer_id) -> None:

@@ -559,6 +559,23 @@ def test_cc2_sending_and_controls_are_independent(experimental_app, review_db):
         assert (support_levels.control_refusal(review_db, 9, 'elegoo_cc2', 'stop') is None) is controls
 
 
+@pytest.mark.parametrize('active', [True, False])
+def test_cc2_audits_only_the_setting_that_changed(experimental_app, review_db, active):
+    client, headers, _ = experimental_app
+    path = '/printers/9/experimental-actions'
+    make_superadmin(review_db)
+    review_db.execute(text("UPDATE printers SET api_type='elegoo_cc2' WHERE id=9"))
+    review_db.commit()
+    assert client.put(path, headers=headers, json={'enabled': True, 'send_jobs': True}).status_code == 200
+    review_db.execute(text("UPDATE printers SET is_active=:active WHERE id=9"), {'active': active})
+    review_db.commit()
+    result = client.put(path, headers=headers, json={'enabled': True, 'send_jobs': False})
+    assert result.status_code == 200
+    assert result.json()['experimental_actions_enabled'] and not result.json()['experimental_send_jobs']
+    actions = review_db.execute(text("SELECT action FROM audit_logs WHERE action LIKE 'printer.experimental_actions_%' ORDER BY id")).scalars().all()
+    assert actions == ['printer.experimental_actions_enabled', 'printer.experimental_actions_disabled']
+
+
 def test_legacy_cc2_controls_entry_and_non_boolean_flags_never_enable_sending(graph):
     from core.models import SystemConfig
     printer = graph.get(Printer, 9)

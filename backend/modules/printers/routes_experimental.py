@@ -67,7 +67,7 @@ def set_experimental_actions(
         result = support_levels.set_experimental_enabled(
             db, printer, changes.get('enabled'), current_user.get('id'), send_jobs=changes.get('send_jobs'))
         if result['changed']:
-            log_audit(db, 'printer.experimental_actions_enabled' if enabling else 'printer.experimental_actions_disabled',
+            log_audit(db, 'printer.experimental_actions_enabled' if result['enabling'] else 'printer.experimental_actions_disabled',
                       'printer', printer_id,
                       {'api_type': support_levels.normalize(printer.api_type), 'support_level': level,
                        'actor_token_id': current_user.get('_token_id'), **changes})

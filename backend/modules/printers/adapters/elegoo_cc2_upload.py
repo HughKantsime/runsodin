@@ -26,7 +26,7 @@ def inspect_gcode(stream):
             raise Refusal('Send a plain .gcode file for this printer.')
         digest.update(line)
         for raw in line.split(b'\r'):
-            command = raw.split(b';', 1)[0].strip().removeprefix(b'\xef\xbb\xbf')
+            command = raw.split(b';', 1)[0].lstrip().removeprefix(b'\xef\xbb\xbf').strip()
             if b'(' in command:
                 command = COMMENT.sub(b'', command).strip()
             tool = TOOL.match(command)
@@ -39,7 +39,7 @@ def inspect_gcode(stream):
     return size, digest.hexdigest()
 
 
-def upload(stream, size, digest, filename, creds, live):
+def upload(stream, size, digest, filename, creds, live, *, authorize):
     try:
         ip = device_connect_ip(creds['ip'], 80)
         if connection_fingerprint(ip) != live['address']:
@@ -58,12 +58,17 @@ def upload(stream, size, digest, filename, creds, live):
             if len(chunk) != min(CHUNK, size - offset):
                 raise OSError
             headers['Content-Range'] = f'bytes {offset}-{offset + len(chunk) - 1}/{size}'
+            authorize()
             sent = True
             client.request('PUT', '/upload', body=chunk, headers=headers)
             with client.getresponse() as response:
                 code = response.status
                 if code == 401:
                     raise Refusal('The printer rejected the access code.')
+                # A gateway error can hide a completed upload. Only documented
+                # refusals or an explicit printer response settle the last PUT.
+                if offset + len(chunk) == size and code not in (200, 403, 429):
+                    raise UploadUncertain()
                 if code == 200:
                     body = response.read(MAX_REPLY + 1)
                     if len(body) > MAX_REPLY or response.length:

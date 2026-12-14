@@ -114,6 +114,9 @@ function JobItemDetails({ job, onAction, nameClassName = 'font-medium text-sm' }
         <p className="text-xs text-[var(--brand-text-secondary)]">This printer has an unresolved start. An administrator can release it from the printer’s <a className="underline" href={`/printers/${job.printer_id}#dispatch-recovery`}>Dispatch recovery panel</a>.</p>
       )}
       <JobNoStart key={job.id} job={job} />
+      {job.experimental_dispatch_disabled_reason && canDo('jobs.start') && (
+        <p className="text-xs text-[var(--brand-text-secondary)]">{job.experimental_dispatch_disabled_reason}</p>
+      )}
       <JobWaitingReason job={job} onAction={onAction} />
       {(job.quantity == null || job.hold == null || job.is_locked == null) && (
         <div className="text-xs text-[var(--brand-text-muted)]">
@@ -209,7 +212,8 @@ function JobPrinterInfo({ job, pinnedPrinterName, filament }: { job: any; pinned
 function JobActions({ job, onAction, isDispatching, dispatchFenced, correctionPrincipal, className = 'flex items-center gap-1' }: { job: any; onAction: (...args: any[]) => void; isDispatching?: boolean; dispatchFenced?: boolean; correctionPrincipal?: any; className?: string }) {
   const manualSend = job.experimental_manual_dispatch === true
   const dispatchLabel = manualSend ? 'Dispatch (Experimental)' : 'Dispatch'
-  const dispatchTitle = manualSend ? CAPABILITY_COPY.cc2_sending.note
+  const disabledReason = job.experimental_dispatch_disabled_reason
+  const dispatchTitle = manualSend ? disabledReason || CAPABILITY_COPY.cc2_sending.note
     : `Dispatch to ${job.printer?.name || 'printer'} — uploads file via FTP and starts print`
   return (
     <div className={className}>
@@ -234,7 +238,7 @@ function JobActions({ job, onAction, isDispatching, dispatchFenced, correctionPr
           className="job-dispatch text-[var(--status-completed)] [.light_&]:text-[color-mix(in_srgb,var(--status-completed),black_45%)] hover:bg-[var(--brand-surface)]"
           title={dispatchFenced ? 'Dispatch requires verification. Check the printer before any further dispatch.' : isDispatching ? 'Dispatching...' : dispatchTitle}
           aria-label={dispatchFenced ? 'Dispatch requires verification' : isDispatching ? 'Dispatching...' : manualSend ? dispatchLabel : 'Dispatch to printer'}
-          disabled={isDispatching || dispatchFenced}
+          disabled={isDispatching || dispatchFenced || !!disabledReason}
         >{dispatchLabel}</Button>
       )}
       {job.status === 'printing' && canDo('jobs.complete') && (
