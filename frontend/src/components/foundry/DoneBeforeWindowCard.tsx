@@ -60,6 +60,7 @@ export default function DoneBeforeWindowCard({
         <span className="f-secondary f-mono">{open ? 'Hide list' : 'Show list'}</span>
       </button>
 
+      <Link to="/visit" className="inline-flex items-center min-h-11 px-4 underline">Next visit list</Link>
       {open && (
         <div className="f-done-window-list" data-testid="done-before-window-list">
           {finishing.length === 0 ? (

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CalendarClock, Plus, Trash2, Save, CheckCircle, Copy } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -25,6 +25,11 @@ function formatOneOffRange(start: string, end: string, zone: string) {
 
 /** Settings > General card: "When someone is at the printers" (B135 Part A). */
 export default function AttendedHoursSetting({ config }: { config?: AppConfig }) {
+  useEffect(() => {
+    if (window.location.hash === '#settings-attended-hours') {
+      document.getElementById('settings-attended-hours')?.scrollIntoView()
+    }
+  }, [])
   const queryClient = useQueryClient()
   const principal = getCurrentUser()
   const canEdit = principal?.role === 'admin' && principal?.group_id == null

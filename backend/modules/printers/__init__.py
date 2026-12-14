@@ -4,6 +4,7 @@ MODULE_DESCRIPTION = "Printer communication, adapters, monitors, and fleet manag
 
 ROUTES = [
     "printers.routes_start_next",
+    "printers.routes_visit",
     "printers.routes_reservations",
     "printers.routes",           # aggregator
     "printers.camera_routes",

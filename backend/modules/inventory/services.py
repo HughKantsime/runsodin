@@ -252,3 +252,19 @@ def render_order_tag(order_id, number, fmt):
         return draw_label(layout, {"order.number": value}, lambda _: payload)
     raw, _ = render_pages(layout, [number or str(order_id)], paint, fmt, None)
     return raw
+
+
+def visit_stock(db, actor, items):
+    """Match loads to the same visible stock groups and color aliases as Demand."""
+    from core.rbac import get_org_scope, is_scoped_token, token_scope_granted
+    from modules.inventory.demand import demand_plan
+    from modules.inventory.stock import source_stock_key
+
+    if not items or (is_scoped_token(actor) and not token_scope_granted(actor.get('_token_scopes') or [], 'read:spools')):
+        return
+    aliases = {}
+    plan = demand_plan(db, actor, get_org_scope(actor), includes_orders=False, aliases=aliases)
+    stock = {(row['material'], row['color']): row['stock_g'] for row in plan['rows']}
+    for item in items:
+        key = source_stock_key(item['material'], item['color'], aliases)
+        item['stock_g'] = stock.get(key, 0) if key else None

@@ -5,6 +5,11 @@
     "finalPath": "/"
   },
   {
+    "route": "/visit",
+    "url": "/visit",
+    "finalPath": "/visit"
+  },
+  {
     "route": "/printers",
     "url": "/printers",
     "finalPath": "/printers"

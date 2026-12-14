@@ -176,8 +176,9 @@ def demand_includes_orders(db, current_user):
             and (_is_platform_superadmin(current_user) or current_user['role'] in page_roles(db, 'orders')))
 
 
-def demand_plan(db, actor, org, includes_orders):
-    aliases = {}
+def demand_plan(db, actor, org, includes_orders, *, aliases=None):
+    if aliases is None:
+        aliases = {}
     rows = {}
     for stock in stock_rollup(db, actor, org, aliases=aliases):
         key = stock['material'], stock['color']

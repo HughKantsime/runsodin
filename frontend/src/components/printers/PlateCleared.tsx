@@ -9,7 +9,7 @@ import Button from '../ui/Button'
 import Modal from '../ui/Modal'
 import PrintOutcomePrompt from '../jobs/PrintOutcomePrompt'
 
-type Props = { printer: Pick<Printer, 'id' | 'name' | 'nickname' | 'plate_clear' | 'plate_clear_confirmed_at' | 'last_print_outcome'> }
+type Props = { printer: Pick<Printer, 'id' | 'name' | 'nickname' | 'wait_for_plate_clear' | 'plate_clear' | 'plate_clear_confirmed_at' | 'last_print_outcome'> }
 
 export default function PlateCleared({ printer }: Props) {
   const outcome = printer.last_print_outcome
@@ -48,6 +48,7 @@ function PlateControl({ printer }: Props) {
         queryClient.invalidateQueries({ queryKey: ['printers'] }),
         queryClient.invalidateQueries({ queryKey: ['printer'] }),
         queryClient.invalidateQueries({ queryKey: ['jobs'] }),
+        queryClient.invalidateQueries({ queryKey: ['next-visit'] }),
       ])
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Plate clear was not confirmed.')

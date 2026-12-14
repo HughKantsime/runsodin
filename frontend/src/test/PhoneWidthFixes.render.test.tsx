@@ -50,6 +50,7 @@ import ClassicPrinterCard from '../components/printers/PrinterCard'
 import { PrintControlsProvider } from '../components/printers/PrintControls'
 import PrintFailureControl from '../components/jobs/PrintFailureControl'
 import PrintLog from '../pages/analytics/PrintLog'
+import Visit from '../pages/printers/Visit'
 import NotificationsTab from '../components/admin/NotificationsTab'
 import OrgManager from '../components/admin/OrgManager'
 import SearchInput from '../components/ui/SearchInput'
@@ -105,6 +106,35 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(['classic', 'foundry', 'fjord'])('fits the %s visit list at 390px without start or setup controls', async family => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      const phone = await page.evaluate(() => matchMedia('(max-width: 639px)').matches)
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: phone && query === '(max-width: 639px)' }))
+      document.documentElement.dataset.themeFamily = family
+      const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+      const load = { slot: 1, material: 'ASA_CF', color: name }
+      client.setQueryData(['next-suggestion', 7], { job_id: 3, fingerprint: 'f'.repeat(64), filament: 'change_needed' })
+      client.setQueryData(['next-visit'], {
+        visit: { start: '2026-12-14T12:00:00Z', end: '2026-12-14T14:00:00Z', active: true },
+        bring: [{ ...load, slots: 1, printers: [name] }], unknown: [],
+        printers: [{ printer: { id: 7, name }, state: 'ready_now', clear_plate: { needed: true },
+          next_job: { id: 3, name: 'LongJobName'.repeat(8) }, load: [load], filament: 'change_needed' }],
+      })
+      const view = mount(<Visit />, client)
+      await page.setContent(`<!doctype html><html data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body>${view.container.innerHTML}</body></html>`)
+      expect(await page.getByRole('button').allTextContents()).toEqual(['Refresh', 'Plate cleared'])
+      expect(await page.getByRole('link').count()).toBe(0)
+      expect(await page.getByRole('checkbox').count()).toBe(4)
+      expect(await page.getByText(/Start and manage prints on an iPad/).isVisible()).toBe(true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    } finally {
+      vi.unstubAllGlobals()
+      await page.close()
+    }
+  })
 
   it('keeps Spoolman read only on rotated phones and resolves both spool and Settings deliveries on desktop', async () => {
     const { build } = await import('vite')
