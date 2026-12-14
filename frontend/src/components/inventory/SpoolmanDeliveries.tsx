@@ -11,7 +11,7 @@ const key = ['spoolman-deliveries']
 const states = { pending: 'Pending', failed: 'Failed', outcome_unknown: 'Result unknown', in_flight: 'Sending', sent: 'Sent', set_aside: 'Set aside' }
 const closed = (row: SpoolmanDelivery) => row.state === 'sent' || row.state === 'set_aside'
 // InventoryExport's phone breakpoint also applies to the short side of a touch device in landscape.
-const phoneQuery = '(max-width: 639px), (pointer: coarse) and (max-height: 639px)'
+export const spoolmanPhoneQuery = '(max-width: 639px), (pointer: coarse) and (max-height: 639px)'
 const reasons: Record<string, string> = {
   'not_sent: destination': 'Could not reach the configured address.',
   'not_sent: no connection': 'Could not connect to Spoolman.',
@@ -42,7 +42,7 @@ export function useDeliverySummary(audience: string) {
 
 export function DeliveryCount({ audience }: { audience: string }) {
   const { data, isError } = useDeliverySummary(audience)
-  const phone = useMediaQuery(phoneQuery)
+  const phone = useMediaQuery(spoolmanPhoneQuery)
   if (isError) return <p role="alert">Could not load the Spoolman delivery count.</p>
   if (data?.count == null) return null
   return <div className="mt-3 text-sm">
@@ -56,7 +56,7 @@ export function DeliveryCount({ audience }: { audience: string }) {
 export function SpoolDeliveries({ spoolId, count, settings = false }: {
   spoolId: DeliverySpool; count?: number; settings?: boolean
 }) {
-  const phone = useMediaQuery(phoneQuery)
+  const phone = useMediaQuery(spoolmanPhoneQuery)
   const [open, setOpen] = useState(false)
   const label = settings ? `Spool #${spoolId}` : 'Spoolman'
   const badge = count ? <span className="rounded-md bg-amber-500/15 px-2 py-1 text-xs font-medium">

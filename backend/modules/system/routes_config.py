@@ -20,7 +20,7 @@ from core.db import get_db
 from core.dependencies import log_audit
 from core.rbac import require_role, require_superadmin, get_org_scope, should_filter_org
 import core.crypto as crypto
-from core.spoolman_settings import get_spoolman_url, set_spoolman_url, managed_by_environment
+from core.spoolman_settings import get_spoolman_url, set_spoolman_url, managed_by_environment, get_usage_reporting, set_usage_reporting
 from modules.system.routes_attendance import router as attendance_router, save_attendance
 from modules.system.schemas import ConfigUpdate
 
@@ -616,6 +616,8 @@ def get_config(current_user: dict = Depends(require_role("viewer")), db: Session
         "currency": currency, "currency_basis": basis,
         "spoolman_url": get_spoolman_url(db) or None,
         "spoolman_url_from_env": managed_by_environment(),
+        **({"spoolman_usage_reporting": get_usage_reporting(db)}
+           if current_user.get("role") == "admin" and not current_user.get("group_id") else {}),
         "blackout_start": blackout_start,
         "blackout_end": blackout_end,
         # null: the window was never saved with a time zone, so its clock times are UTC
@@ -635,8 +637,7 @@ def get_config(current_user: dict = Depends(require_role("viewer")), db: Session
 
 @router.put("/config", tags=["Config"])
 def update_config(config: ConfigUpdate, current_user: dict = Depends(require_superadmin()), db: Session = Depends(get_db)):
-    """Update configuration. Saved in the database and applied at once
-    (Spoolman URL: core.spoolman_settings; blackout hours: core.scheduler_settings)."""
+    """Save configuration and apply it immediately."""
     if config.spoolman_url is not None:
         if managed_by_environment():
             raise HTTPException(status_code=409, detail="The Spoolman URL is set by the SPOOLMAN_URL environment variable; change it there.")
@@ -647,6 +648,8 @@ def update_config(config: ConfigUpdate, current_user: dict = Depends(require_sup
             except SpoolmanURLRefused as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from None
         set_spoolman_url(db, config.spoolman_url)
+    if "spoolman_usage_reporting" in config.model_fields_set:
+        set_usage_reporting(db, config.spoolman_usage_reporting)
     if config.blackout_start is not None or config.blackout_end is not None or config.blackout_timezone is not None:
         from core.scheduler_settings import set_blackout
         set_blackout(db, config.blackout_start, config.blackout_end, config.blackout_timezone)
@@ -681,10 +684,7 @@ async def test_spoolman_connection(current_user: dict = Depends(require_superadm
     spoolman_url = get_spoolman_url(db)
     if not spoolman_url:
         return {"success": False, "message": "Spoolman URL not configured"}
-    # v1.8.9 (codex pass 15): ITAR guard on the admin test-button.
-    # Without this, superadmins could trigger outbound to a public
-    # Spoolman host from within an ODIN_ITAR_MODE=1 deployment —
-    # trivially bypassing the air-gap contract via an ad-hoc button.
+    # Use the same ITAR guard for connection tests as for deliveries.
     from fastapi.concurrency import run_in_threadpool
     from core.spoolman_client import SpoolmanURLRefused, spoolman_request
     try:

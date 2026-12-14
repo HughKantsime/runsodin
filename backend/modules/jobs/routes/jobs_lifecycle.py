@@ -1,6 +1,7 @@
 """Job lifecycle, approval workflow, dispatch, and print-job tracking."""
 
 from core.spool_weight_changes import notify_after_spool_session_commit
+from core.spoolman_settings import get_usage_reporting
 from anyio import from_thread
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
@@ -248,6 +249,7 @@ def complete_job(job_id: int, current_user: dict = Depends(require_action("jobs.
     from core.traceability_evidence import capture_completion
     capture_completion(db, job.id)
     reconcile_job_write(db, production_orders)
+    report_print = deductions and get_usage_reporting(db) in ("legacy", "all")
     db.commit()
     db.refresh(job)
 
@@ -270,7 +272,7 @@ def complete_job(job_id: int, current_user: dict = Depends(require_action("jobs.
     #      job.notes, which is returned in JobResponse and visible to
     #      every viewer with job access. The note now says only that
     #      a push failed and points at server logs.
-    if deductions:
+    if report_print:
         from modules.inventory.services import push_consumption_to_spoolman
         import threading
 

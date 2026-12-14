@@ -9,7 +9,7 @@ import json
 import re
 from decimal import Decimal, InvalidOperation
 from core.db_utils import _postgres_placeholders
-from core.spoolman_settings import get_spoolman_url, spoolman_server_id
+from core.spoolman_settings import get_spoolman_url, get_usage_reporting, spoolman_server_id
 
 
 def _json_value(value):
@@ -674,6 +674,8 @@ def account_archive(connection, *, archive_id, print_job_id, printer_id, snapsho
 def queue_spoolman_deduction(run, print_job_id, deduction):
     """Use the locked ledger row's identity and microsecond timestamp for delivery order."""
     import uuid
+    if get_usage_reporting(run=run) not in ("legacy", "all"):
+        return
     result = run("""INSERT INTO filament_delivery_outbox
             (id, print_job_id, spool_id, spoolman_spool_id, grams_used, state, usage_id, created_at, server_id, spool_birth_nonce)
         SELECT :id, print_job_id, spool_id, :remote, :grams, 'pending', id, used_at, :server,
