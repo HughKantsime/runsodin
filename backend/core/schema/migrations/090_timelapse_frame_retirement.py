@@ -29,7 +29,14 @@ def apply(db):
         old = current.original.namespaces
         db.execute(replacement.insert().from_select(old.c.keys(), select(old)))
         old.drop(db)
-        db.exec_driver_sql('ALTER TABLE odin_frame_namespaces_090 RENAME TO timelapse_frame_namespaces')
+        # 039's purchase trigger can still refer to the unadopted 025 table.
+        # Existing references already use the final namespace name.
+        legacy = db.exec_driver_sql('PRAGMA legacy_alter_table').scalar_one()
+        db.exec_driver_sql('PRAGMA legacy_alter_table=ON')
+        try:
+            db.exec_driver_sql('ALTER TABLE odin_frame_namespaces_090 RENAME TO timelapse_frame_namespaces')
+        finally:
+            db.exec_driver_sql(f'PRAGMA legacy_alter_table={int(legacy)}')
         for ddl in current.sqlite_triggers().values():
             db.exec_driver_sql(ddl)
     else:

@@ -546,6 +546,15 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
     )
     if prior and prior != (checksum, dialect) and not superseded_055:
         raise MigrationError(f"Migration history mismatch: {migration_id}")
+    publication_successor = False
+    if migration_id in ('python:019-timelapse-publications', 'python:023-timelapse-retirement-membership'):
+        # A missing journal is created by 019. An existing journal may already
+        # have 090's DDL even when the ledger is being rebuilt.
+        from core import timelapse_frame_retirement as retirement
+        if inspect(connection).has_table(retirement.namespaces.name):
+            publication_successor = retirement.expanded(connection)
+            if not publication_successor and _recorded(connection, 'python:090-timelapse-frame-retirement'):
+                raise MigrationError('Publication columns differ')
     table_successor = None
     if migration_id == "python:077-label-designs":
         schema = inspect(connection)
@@ -634,6 +643,8 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
             validate()
         elif migration_id == 'python:012-dispatch-receipts' and inspect(connection).has_table('dispatch_attempt_receipts'):
             validate()
+        elif publication_successor:
+            pass  # Both frozen apply paths use the pre-090 table check. Validate the exact successor below.
         else:
             module.apply(connection)
         validate()

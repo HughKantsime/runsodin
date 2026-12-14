@@ -1346,6 +1346,30 @@
     },
     {
       "classification": "sqlite-provider-only",
+      "line": 34,
+      "path": "backend/core/schema/migrations/090_timelapse_frame_retirement.py",
+      "pattern": "PRAGMA",
+      "reason": "SQLite rebuilds the frame namespace table in a dedicated transaction. PostgreSQL replaces its check constraint.",
+      "source": "legacy = db.exec_driver_sql('PRAGMA legacy_alter_table').scalar_one()"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 35,
+      "path": "backend/core/schema/migrations/090_timelapse_frame_retirement.py",
+      "pattern": "PRAGMA",
+      "reason": "SQLite rebuilds the frame namespace table in a dedicated transaction. PostgreSQL replaces its check constraint.",
+      "source": "db.exec_driver_sql('PRAGMA legacy_alter_table=ON')"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 39,
+      "path": "backend/core/schema/migrations/090_timelapse_frame_retirement.py",
+      "pattern": "PRAGMA",
+      "reason": "SQLite rebuilds the frame namespace table in a dedicated transaction. PostgreSQL replaces its check constraint.",
+      "source": "db.exec_driver_sql(f'PRAGMA legacy_alter_table={int(legacy)}')"
+    },
+    {
+      "classification": "sqlite-provider-only",
       "line": 302,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
@@ -1354,7 +1378,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 653,
+      "line": 664,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1362,7 +1386,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 679,
+      "line": 690,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1370,7 +1394,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 681,
+      "line": 692,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1378,7 +1402,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 691,
+      "line": 702,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1386,7 +1410,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 706,
+      "line": 717,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1394,7 +1418,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 708,
+      "line": 719,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
