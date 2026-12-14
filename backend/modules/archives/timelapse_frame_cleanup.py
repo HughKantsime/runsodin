@@ -86,7 +86,7 @@ def _authorize(journal, db, row, saved, space, *, recovery=False):
     if current != row or sorted(actual, key=key) != sorted(saved, key=key):
         raise EncodeUnavailable('publication_mismatch')
     operation(db, current)
-    frames = db.execute(select(publications).where(publications.c.kind == 'frame',
+    frames = db.execute(select(publications).where(publications.c.kind == 'frame', publications.c.state != 'abandoned',
         (publications.c.source_lifetime == journal.nonce) |
         (publications.c.frame_namespace_id == space['namespace_id'])).limit(MAX_OBJECTS + 1)).mappings().all()
     if any(f['phase'] != 'complete' or f['state'] != 'complete' or

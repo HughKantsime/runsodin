@@ -17,7 +17,7 @@ from core.timelapse_recovery_schema import parents,moves,quarantine
 from core.timelapse_unlink_schema import unlinks
 from core.timelapse_retirement_membership_schema import bindings,members,receipts as containers
 from core.timelapse_retirement_membership_validation import static_binding_proof
-from core.timelapse_frame_retirement import seal_proof
+from core.timelapse_publication_recovery import seal_proof,leftovers
 from core.timelapse_publication_schema import lifetimes,versions,namespaces,publications,facts,retained,bindings as frame_bindings
 from modules.archives.timelapse_retirement import _owned,_snapshot,_refuse,RetirementUnavailable
 from modules.archives.timelapse_stage_transactions import directory_identity
@@ -68,7 +68,10 @@ def _load(db,tid,principal,nonce,root,*,lock=False,graph_scope=None,budget=None)
     result['owned_publications']=owned;result['outgoing_speed']=outgoing
     referenced={m['publication_id'] for m in result['members'] if m['publication_id'] is not None}
     if any(m['publication_id'] is not None and m['publication_id'] not in {p['operation_id'] for p in owned} for m in result['members']):_refuse('shared_workspace')
-    if any(p['operation_id'] not in referenced and not (p['phase']=='admitted' and p['state']=='blocked') for p in owned):_refuse('writer_active')
+    missing=[p for p in owned if p['operation_id'] not in referenced and not (p['phase']=='admitted' and p['state']=='blocked')]
+    if missing:
+        released=set(db.execute(select(leftovers.c.relative_path).where(leftovers.c.version_nonce==nonce,leftovers.c.state=='released')).scalars())
+        if any(p['state']!='complete' or p['private_directory'] not in released for p in missing):_refuse('writer_active')
     _sharing(db,result,partition=(owned,outgoing),graph_scope=graph_scope,budget=budget)
     return result
 
@@ -142,7 +145,7 @@ def _sharing(db,plan,*,partition=None,graph_scope=None,budget=None):
     # is not reinterpreted as ownership of a new lifetime's bytes.
     identities={(row.get('device'),row.get('inode')) for row in plan['objects']
                 if row.get('state') not in ('retired','originally_absent') and row.get('inode') is not None}
-    foreign=_rows(db,publications,publications.c.result_lifetime!=lifetime)
+    foreign=_rows(db,publications,(publications.c.result_lifetime!=lifetime)&(publications.c.state!='abandoned'))
     foreign_ids=[row['operation_id'] for row in foreign]
     if foreign_ids:
         foreign_facts=_rows(db,facts,facts.c.operation_id.in_(foreign_ids)&facts.c.role.in_(('output','private_creation','private_root')))
@@ -373,16 +376,32 @@ def _complete(db,principal,plan):
             db.execute(namespaces.update().where(namespaces.c.namespace_id==member['namespace_id'],namespaces.c.phase=='bound').values(phase='retiring'))
         if member['role']=='retained_video':
             db.execute(retained.update().where(retained.c.version_nonce==member['retained_version_nonce'],retained.c.state=='retained').values(state='retired',retire_operation_id=nonce))
+    # Released paths close the recording without claiming an unlink receipt.
+    released_paths=select(leftovers.c.relative_path).where(leftovers.c.version_nonce==nonce,
+        leftovers.c.state=='released',leftovers.c.actor_id.is_not(None))
+    lifetime=plan['binding']['lifetime_nonce']
+    db.execute(retained.update().where(retained.c.lifetime_nonce==lifetime,retained.c.state=='retained',
+        retained.c.filename.in_(released_paths)).values(state='retired',retire_operation_id=nonce))
+    db.execute(namespaces.update().where(namespaces.c.lifetime_nonce==lifetime,namespaces.c.phase=='bound',
+        namespaces.c.relative_path.in_(released_paths)).values(phase='retiring'))
     # A removal interrupted after rmdir has no physical directory member.
     from core.timelapse_frame_retirement import namespaces as spaces
     db.execute(spaces.update().where(spaces.c.lifetime_nonce==plan['binding']['lifetime_nonce'],
         spaces.c.phase=='retiring').values(phase='retired',retiring_reason=None))
+    db.execute(leftovers.update().where(leftovers.c.timelapse_id==plan['intent']['timelapse_id'],
+        leftovers.c.version_nonce.in_([v['version_nonce'] for v in plan['versions']])).values(timelapse_id=None))
     changed=db.execute(text("DELETE FROM timelapses WHERE id=:id AND status='deleting' AND ownership_operation_id=:op AND retirement_operation_id=:op"),{'id':plan['intent']['timelapse_id'],'op':nonce})
     if changed.rowcount!=1:_refuse('ownership_changed')
     db.execute(intent.update().where(intent.c.operation_id==nonce,intent.c.revision==plan['intent']['revision']).values(state='complete',completed_at=stamp,revision=plan['intent']['revision']+1,reason_code=None))
     from core.audit import log_audit
     log_audit(db,'retirement_complete','timelapse',plan['intent']['timelapse_id'],{'operation_id':nonce,'actor_id':principal['id']})
     from core.controlled_retention import RetentionPrincipal
+    released=db.execute(select(leftovers.c.relative_path,leftovers.c.byte_count,leftovers.c.reason,leftovers.c.actor_id)
+        .where(leftovers.c.version_nonce==nonce,leftovers.c.state=='released').order_by(leftovers.c.relative_path)).mappings().all()
+    if released:
+        log_audit(db,'timelapse_released','timelapse',plan['intent']['timelapse_id'],{
+            'operation_id':nonce,'actor_id':released[0]['actor_id'],
+            'leftovers':[{k:v for k,v in item.items() if k!='actor_id'} for item in released]})
     if type(principal) is RetentionPrincipal:
         log_audit(db,'controlled_part.timelapse_purged','timelapse',principal.identifier,{'operation_id':nonce})
 

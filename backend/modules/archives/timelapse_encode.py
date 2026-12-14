@@ -165,7 +165,10 @@ class EncodeJournal(FrameJournal):
             lifetime=dict(db.execute(select(lifetimes).where(lifetimes.c.lifetime_nonce==space['lifetime_nonce'])).mappings().one())
             expected[space['relative_path']]=(space,{key:lifetime['root_'+key] for key in STABLE})
             saved.append((space,binding,lifetime))
-        return records,all_bindings,saved,expected
+        from core.timelapse_publication_recovery import leftovers
+        orphans=set(db.execute(select(leftovers.c.relative_path).where(
+            leftovers.c.state.in_(('orphan','released')),leftovers.c.relative_path.startswith('frames_'))).scalars())
+        return records,all_bindings,saved,expected,orphans
 
     def verify_zero_inventory(self,snapshot):
         """No contents/adoption: any unrecorded random namespace blocks zero."""
@@ -178,6 +181,7 @@ class EncodeJournal(FrameJournal):
                 count+=1
                 if count>MAX_OBJECTS:_refuse('inventory_limit')
                 if not entry.name.startswith('frames_'):continue
+                if entry.name not in expected and entry.name in snapshot[4]:continue
                 if entry.name not in expected:_refuse('frame_mismatch')
                 space,saved_root=expected[entry.name]
                 _same(root,self.live(saved_root,saved_root['device']),STABLE)
@@ -229,6 +233,8 @@ class EncodeJournal(FrameJournal):
                 result_nonce=result_nonce,result_lifetime=self.nonce,result_tid=self.tid,phase='admitted',state='active',revision=1,
                 reason_code=None,published_ctime_ns=None,completed_at=None,**make_recipe('encode').columns())
             db.execute(publications.insert().values(**values))
+            from . import timelapse_recovery
+            timelapse_recovery.started.add(identifier)
             additions=[dict(self.stored(_directory(os.fstat(self.root_fd)),space['device']),role=role,relative_path='')
                 for role in ('root','output_parent')]
             additions.extend(self.stored(value,space['device']) for value in source_facts)
@@ -286,6 +292,9 @@ class EncodeJournal(FrameJournal):
                 _refuse('publication_mismatch')
             if target=='complete':
                 with self.sessions() as db:self._authority(db,op=current,completed=True)
+        if target=='complete':
+            from . import timelapse_recovery
+            timelapse_recovery.started.discard(identifier)
         return self.load(identifier)
 
     def work(self,identifier):
@@ -402,7 +411,7 @@ def encode_owned_timelapse(*,sessions,root,timelapse_id,printer_id,nonce,job_id)
             journal=EncodeJournal(sessions=sessions,root_fd=root_fd,root_identity=identity,guard=guard,
                 nonce=nonce,timelapse_id=timelapse_id,printer_id=printer_id,job_id=job_id)
             with sessions() as db:
-                pending=db.execute(select(publications.c.operation_id).where(publications.c.kind=='encode',publications.c.source_nonce==nonce).limit(2)).scalars().all()
+                pending=db.execute(select(publications.c.operation_id).where(publications.c.kind=='encode',publications.c.source_nonce==nonce,publications.c.state!='abandoned').limit(2)).scalars().all()
             if len(pending)>1:_refuse('publication_mismatch')
             if pending:return journal.resume(pending[0])
             def authority(db,*,allow_ended):return _capture_authority(db,nonce=nonce,timelapse_id=timelapse_id,printer_id=printer_id,job_id=job_id,allow_ended=allow_ended)
@@ -416,9 +425,15 @@ def encode_owned_timelapse(*,sessions,root,timelapse_id,printer_id,nonce,job_id)
             if zero_snapshot is not None:
                 journal.verify_zero_inventory(zero_snapshot)
                 return journal.insufficient(0,zero_snapshot=zero_snapshot)
-            directory,space=reopen_namespace(sessions,root_fd,identity,guard,nonce)
-            try:manifest,saved=journal.sources(directory,space)
-            finally:os.close(directory)
+            try:
+                directory,space=reopen_namespace(sessions,root_fd,identity,guard,nonce)
+                try:manifest,saved=journal.sources(directory,space)
+                finally:os.close(directory)
+            except (FramePublicationUnavailable,FileNotFoundError,EncodeUnavailable) as error:
+                if isinstance(error,EncodeUnavailable) and error.reason!='frame_mismatch':raise
+                from .timelapse_recovery import fail_damaged_capture
+                fail_damaged_capture(journal,root)
+                _refuse('frame_mismatch')
             if len(manifest)<2:return journal.insufficient(len(manifest))
             return journal.work(journal.admit(manifest,saved,space))
     except OwnedGroupStartupError as error:

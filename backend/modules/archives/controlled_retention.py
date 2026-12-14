@@ -14,7 +14,9 @@ def purge_due(engine, root, *, limit=25):
     from core.timelapse_request_budget import VerificationBudget
     with Session(engine) as db:
         rows = db.execute(text("SELECT id,ownership_operation_id FROM timelapses "
-                               "WHERE status IN ('ready','failed','deleting') ORDER BY created_at,id")).all()
+                               "WHERE status IN ('ready','failed','deleting') AND NOT EXISTS ("
+                               "SELECT 1 FROM timelapse_leftovers l WHERE l.version_nonce=timelapses.ownership_operation_id "
+                               "AND l.state='attention') ORDER BY created_at,id")).all()
         due = [(r.id, r.ownership_operation_id) for r in rows if expired(db, r.id) and preview_acknowledged(db, r.id)][:limit]
     complete = 0
     for identifier, nonce in due:

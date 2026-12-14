@@ -476,7 +476,7 @@ def test_reuse_stops_at_bootstrap_and_first_apply(native_engine, monkeypatch):
     monkeypatch.setattr(fast, 'validate_retained', counted)
     initial = bootstrap_database(native_engine)['applied']
     assert P.MIGRATION_ID in initial and M.MIGRATION_ID in initial
-    assert len(walks) == 3  # 091 also checks the old journal before rebuilding it.
+    assert len(walks) == 4  # 091 and 092 each check the old journal before rebuilding it.
     walks.clear()
     assert bootstrap_database(native_engine)['applied'] == []
     per_run = 1 if native_engine.dialect.name == 'sqlite' else 2

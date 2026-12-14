@@ -34,3 +34,14 @@ test('re-check propagates refusal without retry', async () => {
   await expect(timelapses.recheckFacts({ all_ready: true })).rejects.toMatchObject({ status: 403, message: 'Superadmin access required' })
   expect(fetch).toHaveBeenCalledTimes(1)
 })
+
+test('release requires an exact recording version and returns the untouched files', async () => {
+  const leftovers = [{ relative_path: 'video.mp4', byte_count: 123, reason: 'object_changed' }]
+  const fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ leftovers })))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+  vi.stubGlobal('fetch', fetch)
+  await expect(timelapses.release(17, 'invalid')).rejects.toThrow(/Refresh/)
+  expect(await timelapses.release(17, '"version"')).toEqual(leftovers)
+  expect(fetch.mock.calls[0]).toEqual(['/api/timelapses/17?release=true', { method: 'DELETE', credentials: 'include', headers: { 'If-Match': '"version"' }, signal: undefined }])
+  expect(await timelapses.release(17, '"version"')).toEqual([])
+})

@@ -24,9 +24,9 @@ class TimelapseMediaService:
         assert_timelapse_access(admission_session,media,principal,mutation=True)
         if media.ownership_operation_id!=nonce:raise HTTPException(412,'Lifetime precondition changed')
 
-    def prepare_request_lifetime_retirement(self,engine,root,tid,evidence,*,expected_nonce,budget):
+    def prepare_request_lifetime_retirement(self,engine,root,tid,evidence,*,expected_nonce,budget,release=False):
         from modules.archives.timelapse_lifetime_prepare import prepare_request_lifetime_retirement
-        return prepare_request_lifetime_retirement(engine,root,tid,evidence,expected_nonce=expected_nonce,budget=budget)
+        return prepare_request_lifetime_retirement(engine,root,tid,evidence,expected_nonce=expected_nonce,budget=budget,release=release)
 
     def retire_sealed_lifetime(self,engine,root,tid,evidence,*,expected_nonce,budget):
         from modules.archives.timelapse_lifetime_action import retire_sealed_lifetime

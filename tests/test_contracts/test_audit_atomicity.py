@@ -223,19 +223,22 @@ def _retirement_audit_transaction_is_atomic(source: str) -> bool:
     if any(transaction_end(n) for n in ast.walk(helper)):
         return False
     audit = [n for n in ast.walk(helper) if named(n, 'log_audit')]
-    if len(audit) != 2 or any(not n.args or not isinstance(n.args[0], ast.Name)
+    if len(audit) != 3 or any(not n.args or not isinstance(n.args[0], ast.Name)
                               or n.args[0].id != 'db' for n in audit):
         return False
-    if not any(isinstance(n, ast.Expr) and n.value is audit[0] for n in helper.body):
+    events = {n.args[1].value: n for n in audit if len(n.args) > 1 and isinstance(n.args[1], ast.Constant)}
+    if set(events) != {'retirement_complete', 'timelapse_released', 'controlled_part.timelapse_purged'}:
         return False
-    # The extra controlled-retention event shares the same transaction. Accept
-    # only this exact conditional, not an arbitrary nested exception boundary.
-    guards = [n for n in helper.body if isinstance(n, ast.If)
-              and ast.unparse(n.test) == 'type(principal) is RetentionPrincipal']
-    if (len(guards) != 1 or guards[0].orelse or len(guards[0].body) != 1
-            or not isinstance(guards[0].body[0], ast.Expr)
-            or guards[0].body[0].value is not audit[1]):
+    if not any(isinstance(n, ast.Expr) and n.value is events['retirement_complete'] for n in helper.body):
         return False
+    # Both conditional events share the same transaction and must propagate failures.
+    for condition, event in [('released', 'timelapse_released'),
+                             ('type(principal) is RetentionPrincipal', 'controlled_part.timelapse_purged')]:
+        guards = [n for n in helper.body if isinstance(n, ast.If) and ast.unparse(n.test) == condition]
+        if (len(guards) != 1 or guards[0].orelse or len(guards[0].body) != 1
+                or not isinstance(guards[0].body[0], ast.Expr)
+                or guards[0].body[0].value is not events[event]):
+            return False
     if not any(isinstance(n, ast.Name) and n.id == 'contextmanager' for n in manager.decorator_list):
         return False
     if any(isinstance(n, (ast.Return, ast.Break, ast.Continue)) for n in ast.walk(manager)):
@@ -855,9 +858,10 @@ def test_telemetry_audit_protocol_rejects_broken_boundaries(mutation):
     assert not _telemetry_audit_transaction_is_atomic(sources)
 
 
-def test_controlled_retirement_audit_cannot_use_another_session():
+@pytest.mark.parametrize('event', ['controlled_part.timelapse_purged', 'timelapse_released'])
+def test_controlled_retirement_audit_cannot_use_another_session(event):
     source=(BACKEND_DIR/'modules/archives/timelapse_lifetime_action.py').read_text()
-    changed=source.replace("log_audit(db,'controlled_part.timelapse_purged'", "log_audit(other_db,'controlled_part.timelapse_purged'")
+    changed=source.replace(f"log_audit(db,'{event}'", f"log_audit(other_db,'{event}'")
     assert changed != source
     assert not _retirement_audit_transaction_is_atomic(changed)
 

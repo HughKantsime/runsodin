@@ -152,6 +152,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.089_print_attempt_evidence",
         "core.schema.migrations.090_spoolman_delivery",
         "core.schema.migrations.091_timelapse_frame_retirement",
+        "core.schema.migrations.092_timelapse_publication_recovery",
         "core.schema.migrations.036_ctec_pilot",
     }
 )
@@ -556,6 +557,12 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
             publication_successor = retirement.expanded(connection)
             if not publication_successor and _recorded(connection, 'python:091-timelapse-frame-retirement'):
                 raise MigrationError('Publication columns differ')
+        from core import timelapse_publication_recovery as recovery
+        if not recovery.expanded(connection) and _recorded(connection, 'python:092-timelapse-publication-recovery'):
+            raise MigrationError('Publication columns differ')
+    if migration_id == 'python:091-timelapse-frame-retirement':
+        from core import timelapse_publication_recovery as recovery
+        publication_successor = recovery.expanded(connection)
     table_successor = None
     if migration_id == "python:007-attempt-accounting":
         schema = inspect(connection)
@@ -621,6 +628,8 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
         elif migration_id == 'python:023-timelapse-retirement-membership':
             from core.schema.timelapse_publication_bootstrap_validation import validate_membership
             validate_membership(module, connection, _publication_transaction if prior else None)
+        elif migration_id == 'python:091-timelapse-frame-retirement' and publication_successor:
+            importlib.import_module('core.schema.migrations.092_timelapse_publication_recovery').validate(connection)
         elif migration_id == 'python:002-education-tenant-integrity':
             from core.schema.education_archive_validation import validate_education_with_archive
             validate_education_with_archive(module, connection)

@@ -314,23 +314,26 @@ def test_upgrade_sealed_plan_unchanged(monkeypatch, native_engine, complete):
     sqlite = engine.dialect.name == 'sqlite'
     with monkeypatch.context() as patch:
         def through_089(target, module):
-            return False if module == migration.__name__ else apply_dedicated_python_migration(target, module)
+            return False if module == migration.__name__ or '092_' in module else apply_dedicated_python_migration(target, module)
         patch.setattr(bootstrap, 'apply_dedicated_python_migration', through_089)
+        patch.setattr(bootstrap, 'RAW_REQUIRED_TABLES', bootstrap.RAW_REQUIRED_TABLES - {'timelapse_leftovers'})
+        patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, 'timelapse_leftovers')
+        patch.setitem(bootstrap.RAW_REQUIRED_COLUMNS, 'timelapse_publications', frozenset(publications.c.keys()))
         patch.setitem(bootstrap.RAW_REQUIRED_COLUMNS, namespaces.name,
                       bootstrap.RAW_REQUIRED_COLUMNS[namespaces.name] - {'retiring_reason'})
         bootstrap.bootstrap_database(engine)
     seed(engine)
     phase_fixture(engine, 'complete')
     def snapshot(db):
-        return [db.exec_driver_sql('SELECT * FROM ' + table).all() for table in (
+        return [db.execute(select(publications)).all()] + [db.exec_driver_sql('SELECT * FROM ' + table).all() for table in (
             'timelapse_retirement_lifetime_bindings', 'timelapse_retirement_objects',
-            'timelapse_retirement_members', 'timelapse_frame_bindings', 'timelapse_publications')]
+            'timelapse_retirement_members', 'timelapse_frame_bindings')]
     with engine.begin() as db:
         seed_sealed_retirement(db, complete=complete)
         old = snapshot(db)
     if sqlite:
         validate_database(Path(engine.url.database))
-    assert bootstrap.bootstrap_database(engine)['applied'] == [migration.MIGRATION_ID]
+    assert bootstrap.bootstrap_database(engine)['applied'] == [migration.MIGRATION_ID, 'python:092-timelapse-publication-recovery']
     assert bootstrap.bootstrap_database(engine)['applied'] == []
     with engine.begin() as db:
         assert snapshot(db) == old

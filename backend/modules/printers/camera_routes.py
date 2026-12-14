@@ -1,5 +1,5 @@
 from core.interfaces.timelapse_media import require_timelapse_media_provider
-from core.timelapse_media_errors import RetirementUnavailable,EditUnavailable,NoCompletedReceiptYet
+from core.timelapse_media_errors import RecordingConflict,RetirementUnavailable,EditUnavailable,NoCompletedReceiptYet
 """O.D.I.N. — Camera & Timelapse Routes
 
 Timelapse list/video/delete, camera list/toggle/stream/WebRTC.
@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Annotated, Optional
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 import logging
-import math
 import os
 import subprocess
 
@@ -41,8 +40,11 @@ from modules.printers.bambu_chamber_camera import SOURCE as CHAMBER_CAMERA_SOURC
 from modules.printers.go2rtc_access import go2rtc_target
 from modules.printers.controlled_camera import frame_guard as _controlled_frame_guard
 
+from . import timelapse_leftovers
+
 log = logging.getLogger("odin.api")
 router = APIRouter()
+router.include_router(timelapse_leftovers.router)
 TIMELAPSE_ROOT="/data/timelapses"
 
 
@@ -57,19 +59,6 @@ def _authorize_media(current_user: dict) -> None:
         if not token_scope_granted(scopes, "read:printers"):
             raise HTTPException(status_code=403, detail="Insufficient token scope")
 
-
-def _finite_edit_number(value) -> bool:
-    if not isinstance(value, (int, float)) or isinstance(value, bool):
-        return False
-    try:
-        return math.isfinite(value)
-    except OverflowError:
-        return False
-
-
-# ====================================================================
-# Timelapses
-# ====================================================================
 
 def _timelapse_print_names(db, items, current_user):
     ids = dict.fromkeys(t.print_job_id for t in items if t.print_job_id is not None)
@@ -96,6 +85,7 @@ def list_timelapses(
     total = q.count()
     items = q.offset(offset).limit(limit).all()
     names = _timelapse_print_names(db, items, current_user)
+    attention = timelapse_leftovers.attention(db, items, current_user)
     return {
         "total": total,
         "offset": offset,
@@ -112,6 +102,7 @@ def list_timelapses(
                 "duration_seconds": t.duration_seconds,
                 "file_size_mb": t.file_size_mb,
                 "status": t.status,
+                **attention.get(t.ownership_operation_id, {}),
                 "created_at": t.created_at.isoformat() if t.created_at else None,
                 "completed_at": t.completed_at.isoformat() if t.completed_at else None,
             }
@@ -180,6 +171,7 @@ def get_timelapse(
         "duration_seconds": t.duration_seconds,
         "file_size_mb": t.file_size_mb,
         "status": t.status,
+        **timelapse_leftovers.attention(db, [t], current_user, detail=True).get(t.ownership_operation_id, {}),
         "created_at": t.created_at.isoformat() if t.created_at else None,
         "completed_at": t.completed_at.isoformat() if t.completed_at else None,
     }
@@ -217,8 +209,8 @@ def _read_lifetime(request,db,principal,tid,*,query_allowed=False,attachment=Fal
 def get_timelapse_video(timelapse_id:int,request:Request,token:Optional[str]=None,db:Session=Depends(get_db),current_user:dict=Depends(get_current_user)):
     return _read_lifetime(request,db,current_user,timelapse_id,query_allowed=True,attachment=True)
 
-@router.delete("/timelapses/{timelapse_id}",status_code=204,tags=['Timelapses'])
-def delete_timelapse(timelapse_id:int,request:Request,db:Session=Depends(get_db),current_user:dict=Depends(require_role('admin',scope='write:printers'))):
+@router.delete("/timelapses/{timelapse_id}",status_code=204,responses={200:{'description':'Files left on disk'},409:{'description':'Recording needs attention'}},tags=['Timelapses'])
+def delete_timelapse(timelapse_id:int,request:Request,release:bool=False,db:Session=Depends(get_db),current_user:dict=Depends(require_role('admin',scope='write:printers'))):
     import re
     from modules.printers.timelapse_request_authority import selected_evidence
     from core.timelapse_request_budget import VerificationBudget
@@ -233,14 +225,18 @@ def delete_timelapse(timelapse_id:int,request:Request,db:Session=Depends(get_db)
         engine=db.get_bind();db.rollback();db.close();budget=VerificationBudget()
         try:
             provider.sealed_lifetime_receipt(engine,evidence,operation_id=nonce,original_id=timelapse_id)
-            return Response(status_code=204)
+            return timelapse_leftovers.deletion_response(engine,nonce,release)
         except NoCompletedReceiptYet:pass
         with Session(engine) as admission:
             provider.authorize_retirement(admission,evidence,timelapse_id,nonce)
-        provider.prepare_request_lifetime_retirement(engine,TIMELAPSE_ROOT,timelapse_id,evidence,expected_nonce=nonce,budget=budget)
+        provider.prepare_request_lifetime_retirement(engine,TIMELAPSE_ROOT,timelapse_id,evidence,expected_nonce=nonce,budget=budget,release=release)
         provider.retire_sealed_lifetime(engine,TIMELAPSE_ROOT,timelapse_id,evidence,expected_nonce=nonce,budget=budget)
         provider.sealed_lifetime_receipt(engine,evidence,operation_id=nonce,original_id=timelapse_id)
-        return Response(status_code=204)
+        return timelapse_leftovers.deletion_response(engine,nonce,release)
+    except RecordingConflict as error:
+        paths=', '.join(item['relative_path'] for item in error.files)
+        raise HTTPException(409,detail={'reason':error.reason,'leftovers':error.files,
+            'message':f'ODIN cannot verify these files and will leave them alone: {paths}. You can release the recording.'}) from None
     except RetirementUnavailable as error:raise HTTPException(503,detail='Timelapse retirement refused: '+error.reason) from None
 
 

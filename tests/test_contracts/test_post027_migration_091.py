@@ -17,13 +17,24 @@ delivery = import_module('core.schema.migrations.090_spoolman_delivery')
 migration = import_module('core.schema.migrations.091_timelapse_frame_retirement')
 
 
+@pytest.fixture(autouse=True)
+def through_091(monkeypatch):
+    monkeypatch.setattr(bootstrap, 'apply_dedicated_python_migration',
+                        lambda target, name: name != 'core.schema.migrations.092_timelapse_publication_recovery' and apply_dedicated_python_migration(target, name))
+    monkeypatch.setattr(bootstrap, 'RAW_REQUIRED_TABLES', bootstrap.RAW_REQUIRED_TABLES - {'timelapse_leftovers'})
+    monkeypatch.setattr(bootstrap, 'RAW_REQUIRED_COLUMNS', dict(bootstrap.RAW_REQUIRED_COLUMNS))
+    monkeypatch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, 'timelapse_leftovers')
+    monkeypatch.setitem(bootstrap.RAW_REQUIRED_COLUMNS, 'timelapse_publications',
+                        bootstrap.RAW_REQUIRED_COLUMNS['timelapse_publications'] - {'abandoned_at', 'abandoned_reason'})
+
+
 def bootstrap_089(engine, monkeypatch):
     with monkeypatch.context() as patch:
         regular = bootstrap.apply_python_migration
         patch.setattr(bootstrap, 'apply_python_migration',
                       lambda db, name: name != delivery.__name__ and regular(db, name))
         patch.setattr(bootstrap, 'apply_dedicated_python_migration',
-                      lambda target, name: name != migration.__name__ and apply_dedicated_python_migration(target, name))
+                      lambda target, name: name != migration.__name__ and '092_' not in name and apply_dedicated_python_migration(target, name))
         patch.setitem(bootstrap.RAW_REQUIRED_COLUMNS, delivery.TABLE, frozenset(delivery.LEGACY.outbox.c.keys()))
         patch.setitem(bootstrap.RAW_REQUIRED_COLUMNS, SPACE, bootstrap.RAW_REQUIRED_COLUMNS[SPACE] - {'retiring_reason'})
         applied = bootstrap.bootstrap_database(engine)['applied']
@@ -113,7 +124,7 @@ def rebuild(monkeypatch, adopted):
                 test_spool_purchase_evidence.prior024_standalone_fixture.__wrapped__(patch)
 
             def through_090(target, module):
-                return False if module == migration.__name__ else apply_dedicated_python_migration(target, module)
+                return False if module == migration.__name__ or '092_' in module else apply_dedicated_python_migration(target, module)
 
             patch.setattr(bootstrap, 'apply_dedicated_python_migration', through_090)
             patch.setitem(bootstrap.RAW_REQUIRED_COLUMNS, SPACE, bootstrap.RAW_REQUIRED_COLUMNS[SPACE] - {'retiring_reason'})

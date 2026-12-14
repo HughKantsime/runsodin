@@ -32,8 +32,8 @@ def test_current_bootstrap_registers_power_storage_and_survives_restart(tmp_path
 
 def test_current_canonical_power_guards_are_exact_source_owned_union():
     functions, triggers = canonical_functions(), canonical_triggers()
-    # Migration 091 adds the frame namespace transition guard.
-    assert (len(functions), len(triggers)) == (42, 65)
+    # Migration 092 adds the publication transition guard.
+    assert (len(functions), len(triggers)) == (43, 66)
     intervals = importlib.import_module('core.schema.migrations.068_maintenance_intervals')
     filament = intervals.triggers('postgresql')
     for name in ('maintenance_filament_insert', 'maintenance_filament_update', 'maintenance_filament_delete'):

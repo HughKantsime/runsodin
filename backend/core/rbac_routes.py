@@ -508,6 +508,7 @@ WRITE_EXEMPTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/printers/bulk-update"): "admin role (stricter than printers.edit, which operators hold by default)",
     ("DELETE", "/api/archives/{archive_id}"): "admin role; archives have no matrix key",
     ("DELETE", "/api/projects/{project_id}"): "admin role; projects have no matrix key",
+    ("GET", "/api/timelapses/leftovers"): "admin role; timelapses have no matrix key",
     ("DELETE", "/api/timelapses/{timelapse_id}"): "admin role; timelapses have no matrix key",
     ("POST", "/api/tags/rename"): "admin role; tags have no matrix key",
     ("DELETE", "/api/tags/{tag}"): "admin role; tags have no matrix key",

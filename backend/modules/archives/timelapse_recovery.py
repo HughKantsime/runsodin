@@ -1,0 +1,202 @@
+"""Recover interrupted publications only while the entire media root is idle."""
+from datetime import datetime, timezone
+import logging
+import os
+import re
+import stat
+import time
+import uuid
+
+from sqlalchemy import select, text
+
+from core.audit import log_audit
+from core.timelapse_frame_retirement import operation
+from core.timelapse_manifest import _root, _names, MAX_OBJECTS, ManifestUnavailable, root_relative_facts
+from core.timelapse_media_lock import acquire_media_guard, MediaGuardUnavailable
+from core.timelapse_media_worker import file_facts
+from core.timelapse_publication_recovery import leftovers, publications
+from core.timelapse_publication_schema import facts, namespaces
+from core.timelapse_publication_validation import STABLE, FILE
+from .timelapse_frame_publication import _directory, _file, _same
+
+log = logging.getLogger('odin.timelapse')
+# Registered under the same exclusive lock as recovery. Completed IDs need
+# no protection. A worker in another process holds its own copy of the lock.
+started = set()
+
+
+def leftover(path, size, reason):
+    return dict(relative_path=path, byte_count=size, reason=reason)
+
+
+def record(db, state, items, tid=None, nonce=None, actor=None):
+    for item in items:
+        db.execute(leftovers.insert().values(id=uuid.uuid4().hex, state=state, timelapse_id=tid,
+                    version_nonce=nonce, actor_id=actor, **item))
+
+
+def _orphans(db, fd):
+    known = set(db.execute(select(namespaces.c.relative_path)).scalars())
+    known.update(db.execute(select(leftovers.c.relative_path).where(leftovers.c.state == 'orphan')).scalars())
+    with os.scandir(fd) as entries:
+        for entry in entries:
+            name = entry.name
+            if name in known or not re.fullmatch('frames_[0-9a-f]{32}', name):
+                continue
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if stat.S_ISDIR(info.st_mode):
+                # A rolled-back mkdir has no owner. Never adopt it or infer one
+                # from a nearby recording, even if the folder is empty.
+                record(db, 'orphan', [leftover(name, info.st_size, 'unbound_folder')])
+
+
+def _private(fd, identity, guard, row, saved):
+    folder, name = row['private_directory'], row['private_name']
+    try:
+        info = os.stat(folder, dir_fd=fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return []
+    unknown = [leftover(folder, info.st_size, 'unverified_folder')]
+    if 'private_root' not in saved:
+        return unknown
+    device = saved['root']['device']
+
+    def live(fact):
+        return root_relative_facts(fact, device, identity.device)
+
+    child = None
+    try:
+        _same(_directory(os.fstat(fd)), live(saved['root']), STABLE)
+        directory = live(saved['private_root'])
+        _same(_directory(info), directory, STABLE)
+        child = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+
+        def check():
+            guard.assert_root_identity(identity)
+            _same(_directory(os.fstat(child)), directory, STABLE)
+            _same(_directory(os.stat(folder, dir_fd=fd, follow_symlinks=False)), directory, STABLE)
+
+        check()
+        entries = _names(child, MAX_OBJECTS)
+        if name in entries:
+            output = os.stat(name, dir_fd=child, follow_symlinks=False)
+            unknown = [leftover(folder + '/' + name, output.st_size, 'object_changed')]
+            expected = live(saved.get('output', saved['private_creation']))
+            _same(_file(output, expected['digest_sha256']), expected, FILE)
+            source = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=child)
+            try:
+                actual = file_facts(source, time.monotonic() + 60)
+                _same(actual, expected, FILE + ('digest_sha256',))
+                check()
+                _same(_file(os.fstat(source), actual['digest_sha256']), expected, FILE)
+                _same(_file(os.stat(name, dir_fd=child, follow_symlinks=False), actual['digest_sha256']), expected, FILE)
+                os.unlink(name, dir_fd=child)
+                os.fsync(child)
+            finally:
+                os.close(source)
+        check()
+        unknown = [leftover(folder, info.st_size, 'unverified_folder')]
+        os.rmdir(folder, dir_fd=fd)
+        os.fsync(fd)
+        return []
+    except (OSError, ValueError, ManifestUnavailable):
+        return unknown
+    finally:
+        if child is not None:
+            os.close(child)
+
+
+def _abandon(db, guard, fd, identity, identifier):
+    row = db.execute(select(publications).where(publications.c.operation_id == identifier)
+                     .with_for_update()).mappings().one()
+    if row['state'] not in ('active', 'blocked') or identifier in started:
+        return
+    if row['kind'] in ('frame', 'encode') and db.execute(select(namespaces.c.namespace_id).where(
+            namespaces.c.lifetime_nonce == row['source_lifetime'], namespaces.c.phase == 'retiring')).first():
+        return
+    operation(db, row)
+    saved = {f['role']: f for f in db.execute(select(facts).where(
+        facts.c.operation_id == identifier).with_for_update()).mappings()}
+    stamp = datetime.now(timezone.utc)
+    changed = db.execute(publications.update().where(publications.c.operation_id == identifier,
+        publications.c.state == row['state'], publications.c.revision == row['revision']).values(
+        state='abandoned', abandoned_at=stamp, abandoned_reason=row['reason_code'] or 'interrupted',
+        revision=row['revision'] + 1))
+    if changed.rowcount != 1:
+        return
+    kind = row['kind']
+    tid = row['result_tid']
+    nonce = row['result_nonce'] if kind == 'speed' else row['source_nonce']
+    remaining = _private(fd, identity, guard, row, saved)
+    if (kind != 'frame' and row['phase'] in ('publish_pending', 'published')
+            and row['destination_path'] == kind + '_' + identifier + '.mp4'):
+        try:
+            size = os.stat(row['destination_path'], dir_fd=fd, follow_symlinks=False).st_size
+        except FileNotFoundError:
+            pass
+        else:
+            remaining.append(leftover(row['destination_path'], size, 'unconfirmed_output'))
+    record(db, 'abandoned', remaining, tid, nonce)
+    if kind != 'trim':
+        db.execute(text("UPDATE timelapses SET status='failed',completed_at=:stamp, "
+                        "duration_seconds=NULL,file_size_mb=NULL WHERE id=:id AND ownership_operation_id=:nonce "
+                        "AND status=:status AND retirement_operation_id IS NULL"),
+                   dict(stamp=stamp, id=tid, nonce=nonce, status='capturing' if kind == 'frame' else 'encoding'))
+    log_audit(db, 'timelapse_publication_abandoned', 'timelapse', tid,
+              {'operation_id': identifier, 'kind': kind, 'leftovers': remaining})
+    guard.assert_root_identity(identity)
+    db.commit()
+
+
+def recover_publications(sessions, root):
+    try:
+        # The ID argument is validated by the guard but the lock is root-wide.
+        with acquire_media_guard(root, 1) as guard, _root(root) as (fd, identity):
+            guard.assert_root_identity(identity)
+            with sessions() as db:
+                pending = db.execute(select(publications.c.operation_id).where(
+                    publications.c.state.in_(('active', 'blocked')))).scalars().all()
+                _orphans(db, fd)
+                guard.assert_owned()
+                db.commit()
+            for identifier in pending:
+                try:
+                    with sessions() as db:
+                        _abandon(db, guard, fd, identity, identifier)
+                except MediaGuardUnavailable:
+                    raise
+                except Exception:
+                    log.warning('Could not recover interrupted timelapse operation %s', identifier)
+    except MediaGuardUnavailable:
+        return False
+    except Exception:
+        log.warning('Could not check for interrupted timelapse recordings')
+        return False
+    return True
+
+
+def fail_damaged_capture(journal, root):
+    """Only a terminal, reauthorized capture can fail for damaged published frames."""
+    from .models import Timelapse
+    from .timelapse_lifetime_prepare import _inventory, _links, _capture
+    from .timelapse_snapshot_graph import fence_graph_scope
+    with journal.sessions() as db:
+        scope = fence_graph_scope(db, journal.guard, journal.root_identity, preparation=True)
+        _, owner = journal._authority(db)
+        media = db.get(Timelapse, journal.tid)
+        inv = _inventory(db, media, dict(owner), graph_scope=scope)
+    links, expected = _links(inv)
+    issues = {}
+    _capture(root, journal.root_identity, inv, links, expected, journal.deadline, issues)
+    if not issues:
+        return
+    with journal.sessions() as db:
+        row, _ = journal._authority(db)
+        media = db.get(Timelapse, journal.tid)
+        media.status = 'failed'
+        media.completed_at = datetime.now(timezone.utc)
+        record(db, 'attention', issues.values(), journal.tid, journal.nonce)
+        log_audit(db, 'timelapse_encode_failed', 'timelapse', journal.tid,
+                  {'reason': 'frame_mismatch', 'ownership_nonce': journal.nonce, 'frame_count': row['frame_count']})
+        journal.guard.assert_root_identity(journal.root_identity)
+        db.commit()

@@ -63,6 +63,8 @@ CLASSIFICATIONS: dict[str, tuple[str, str]] = {
         "sqlite-provider-only", "SQLite validates packed piece foreign-key delete actions via PRAGMA; PostgreSQL uses native reflection."),
     "backend/core/schema/migrations/091_timelapse_frame_retirement.py": (
         "sqlite-provider-only", "SQLite rebuilds the frame namespace table in a dedicated transaction. PostgreSQL replaces its check constraint."),
+    "backend/core/schema/migrations/092_timelapse_publication_recovery.py": (
+        "sqlite-provider-only", "SQLite rebuilds the publication table with legacy_alter_table. PostgreSQL alters its columns and check constraint in place."),
     "backend/core/schema/migrations/071_spool_weight_readings.py": (
         "sqlite-provider-only", "Verify SQLite AUTOINCREMENT in sqlite_master and PostgreSQL identity and validated constraints on the native provider."),
     "backend/core/schema/migrations/070_printer_delete_history.py": (

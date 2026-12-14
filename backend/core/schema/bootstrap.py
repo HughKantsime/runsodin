@@ -94,6 +94,7 @@ RAW_REQUIRED_TABLES = frozenset(
         "timelapse_frame_namespaces",
         "timelapse_frame_bindings",
         "timelapse_publications",
+        "timelapse_leftovers",
         "timelapse_publication_facts",
         "timelapse_retained_versions",
         "timelapse_retirement_lifetime_bindings",
@@ -178,7 +179,8 @@ RAW_REQUIRED_COLUMNS = {
     "timelapse_media_versions": frozenset("version_nonce lifetime_nonce".split()),
     "timelapse_frame_namespaces": frozenset("namespace_id lifetime_nonce relative_path phase device inode uid gid mode created_at retiring_reason".split()),
     "timelapse_frame_bindings": frozenset("lifetime_nonce namespace_id next_number".split()),
-    "timelapse_publications": frozenset("operation_id source_nonce source_lifetime recipe_version encode_fps speed_numerator speed_denominator trim_start trim_end kind source_timelapse_id source_printer_id source_filename source_status source_preclaim_status actor_id frame_namespace_id frame_number payload_byte_count payload_digest_sha256 private_directory private_name destination_path result_nonce result_lifetime result_tid phase state revision reason_code published_ctime_ns created_at completed_at".split()),
+    "timelapse_leftovers": frozenset("id timelapse_id version_nonce relative_path byte_count reason state actor_id created_at".split()),
+    "timelapse_publications": frozenset("operation_id source_nonce source_lifetime recipe_version encode_fps speed_numerator speed_denominator trim_start trim_end kind source_timelapse_id source_printer_id source_filename source_status source_preclaim_status actor_id frame_namespace_id frame_number payload_byte_count payload_digest_sha256 private_directory private_name destination_path result_nonce result_lifetime result_tid phase state revision reason_code published_ctime_ns created_at completed_at abandoned_reason abandoned_at".split()),
     "timelapse_publication_facts": frozenset("operation_id role relative_path kind device inode uid gid mode link_count byte_count mtime_ns ctime_ns digest_sha256".split()),
     "timelapse_retained_versions": frozenset("version_nonce lifetime_nonce retained_by_operation filename state retire_operation_id".split()),
     "timelapse_retirement_lifetime_bindings": frozenset("operation_id version_nonce lifetime_nonce phase object_count created_at sealed_at".split()),
@@ -425,6 +427,7 @@ POST027_MIGRATIONS = (
     ("python:089-print-attempt-evidence", "core.schema.migrations.089_print_attempt_evidence"),
     ("python:090-spoolman-delivery", "core.schema.migrations.090_spoolman_delivery"),
     ("python:091-timelapse-frame-retirement", "core.schema.migrations.091_timelapse_frame_retirement"),
+    ("python:092-timelapse-publication-recovery", "core.schema.migrations.092_timelapse_publication_recovery"),
 )
 
 
@@ -691,7 +694,7 @@ def _bootstrap_database_contract(
             applied.append("python:027-power-target-operations")
         if contract is None:
             for migration_id, module_name in POST027_MIGRATIONS:
-                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert", "python:068-maintenance-intervals", "python:069-alert-send-claims", "python:070-printer-delete-history", "python:071-spool-weight-readings", "python:072-filament-record", "python:073-spoolman-filament-id", "python:074-open-catalogue", "python:075-custom-fields", "python:076-spool-tags", "python:077-label-designs", "python:078-job-not-before-printer-bed-clear", "python:079-slicer-arrival", "python:080-first-layer-done-alert", "python:081-serial-sequences", "python:082-automation-hooks", "python:083-label-subject", "python:084-serial-packing", "python:085-printer-reservations", "python:086-plate-clear-gate", "python:087-alert-external-handoffs", "python:088-printer-api-type-backfill", "python:089-print-attempt-evidence", "python:090-spoolman-delivery", "python:091-timelapse-frame-retirement"}:
+                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert", "python:068-maintenance-intervals", "python:069-alert-send-claims", "python:070-printer-delete-history", "python:071-spool-weight-readings", "python:072-filament-record", "python:073-spoolman-filament-id", "python:074-open-catalogue", "python:075-custom-fields", "python:076-spool-tags", "python:077-label-designs", "python:078-job-not-before-printer-bed-clear", "python:079-slicer-arrival", "python:080-first-layer-done-alert", "python:081-serial-sequences", "python:082-automation-hooks", "python:083-label-subject", "python:084-serial-packing", "python:085-printer-reservations", "python:086-plate-clear-gate", "python:087-alert-external-handoffs", "python:088-printer-api-type-backfill", "python:089-print-attempt-evidence", "python:090-spoolman-delivery", "python:091-timelapse-frame-retirement", "python:092-timelapse-publication-recovery"}:
                     continue
                 if apply_python_migration(connection, module_name):
                     applied.append(migration_id)
@@ -782,6 +785,8 @@ def _bootstrap_database_contract(
             applied.append("python:090-spoolman-delivery")
     if contract is None and apply_dedicated_python_migration(engine, "core.schema.migrations.091_timelapse_frame_retirement"):
         applied.append("python:091-timelapse-frame-retirement")
+    if contract is None and apply_dedicated_python_migration(engine, "core.schema.migrations.092_timelapse_publication_recovery"):
+        applied.append("python:092-timelapse-publication-recovery")
 
     with engine.begin() as connection:
         if connection.dialect.name == "postgresql":

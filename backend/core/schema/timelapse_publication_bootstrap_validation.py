@@ -14,6 +14,12 @@ def validate_publications(module, db):
     module._source()
     module._boundary(db)
     from core import timelapse_frame_retirement as current
+    from core import timelapse_publication_recovery as recovery
+    expanded = recovery.expanded(db)
+    if expanded != inspect(db).has_table(recovery.leftovers.name) or (expanded and not current.expanded(db)):
+        raise MigrationError('Publication columns differ')
+    if expanded:
+        module._table(db, recovery.leftovers)
     module._previous.validate(db)
     module._owner.validate(db)
     for table in module.TABLES:
@@ -21,6 +27,8 @@ def validate_publications(module, db):
             raise MigrationError('Publication table missing')
         if table.name == current.namespaces.name and current.expanded(db):
             table = current.namespaces
+        if table.name == recovery.publications.name and expanded:
+            table = recovery.publications
         module._table(db, table)
     validate_retained(db)
 
@@ -38,11 +46,20 @@ def validate_membership(module, db, publication_transaction=None):
         module._previous._table(db, table)
     from core import timelapse_frame_retirement as current
     contract = current if current.expanded(db) else module
+    from core import timelapse_publication_recovery as recovery
+    if recovery.expanded(db):
+        contract = recovery
     validate_guards(module, db, contract)
     contract.validate_retained(db)
 
 
 def validate_guards(module, db, contract):
+    # The registry can also call the frozen 091 validator directly on
+    # a fully upgraded database. Its membership triggers were replaced.
+    from core import timelapse_frame_retirement as prior
+    from core import timelapse_publication_recovery as recovery
+    if contract is prior and recovery.expanded(db):
+        contract = recovery
     if db.dialect.name == 'sqlite':
         expected = contract.sqlite_triggers()
         actual = {name: db.execute(text("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=:name"),

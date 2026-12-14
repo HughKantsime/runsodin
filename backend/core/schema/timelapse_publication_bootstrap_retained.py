@@ -348,6 +348,8 @@ def _encode_sources(db):
 
 
 def _retirements(db):
+    from core.timelapse_publication_recovery import leftovers
+    recovery = inspect(db).has_table(leftovers.name)
     current = anchors.alias('retiring_owner')
     retirement_version = versions.alias('retiring_version')
     ref = retained.c
@@ -370,6 +372,14 @@ def _retirements(db):
                        publications.c.source_lifetime, versions.c.lifetime_nonce, anchors.c.filename, intent,
                        retirement_version.c.lifetime_nonce, current, lifetimes.c.root_device, lifetimes.c.root_inode,
                        objects, facts, moves, unlinks).select_from(graph)
+    if recovery:
+        # A released original was explicitly excluded from the sealed plan.
+        # Keep verifying its exact retirement and owner, with no physical receipt.
+        released = select(leftovers.c.id).where(
+            leftovers.c.version_nonce == ref.retire_operation_id, leftovers.c.relative_path == ref.filename,
+            leftovers.c.state == 'released', leftovers.c.actor_id.is_not(None), leftovers.c.timelapse_id.is_(None),
+        ).exists()
+        statement = statement.add_columns(released.label('released_original'))
     with db.execute(statement.execution_options(yield_per=512)) as result:
         for row in result.mappings():
             op = publications.c
@@ -387,7 +397,8 @@ def _retirements(db):
             if (row[intent.c.state] != 'complete' or row[retirement_version.c.lifetime_nonce] != row[ref.lifetime_nonce]
                     or any(row[intent.c[k]] != row[current.c[k]] for k in ('timelapse_id', 'printer_id', 'filename', 'owner_state', 'owner_org_id'))
                     or any(row[intent.c[k]] != row[lifetimes.c[k]] for k in ('root_device', 'root_inode'))
-                    or row[objects.c.kind] != 'file' or row[objects.c.state] not in ('retired', 'originally_absent')):
+                    or not (recovery and row['released_original'] and row[objects.c.object_index] is None
+                            or row[objects.c.kind] == 'file' and row[objects.c.state] in ('retired', 'originally_absent'))):
                 refuse()
 
 

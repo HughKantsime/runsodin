@@ -116,6 +116,9 @@ class FrameJournal:
                 _refuse()
             expected_facts=original_facts+[dict(value,operation_id=identifier) for value in added]
             if sorted(current_facts,key=lambda value:(value['role'],value['relative_path']))!=sorted(expected_facts,key=lambda value:(value['role'],value['relative_path'])):_refuse()
+        if target=='complete':
+            from . import timelapse_recovery
+            timelapse_recovery.started.discard(identifier)
         return self.load(identifier)
 
     def _block(self,row,reason):
@@ -216,6 +219,8 @@ class FrameJournal:
                 result_nonce=self.nonce,result_lifetime=self.nonce,result_tid=self.tid,phase='admitted',state='active',revision=1,
                 reason_code=None,published_ctime_ns=None,completed_at=None,**make_recipe('frame').columns())
             db.execute(publications.insert().values(**values))
+            from . import timelapse_recovery
+            timelapse_recovery.started.add(identifier)
             root=self.stored(_directory(os.fstat(self.root_fd)),device)
             for role,path,value in (('root','',root),('source_parent',space['relative_path'],dict(space)),('output_parent',space['relative_path'],dict(space))):
                 clean={key:value.get(key) for key in _directory(os.fstat(self.root_fd))};clean['kind']='directory'
@@ -260,6 +265,7 @@ class FrameJournal:
 
     def resume(self,identifier):
         row,saved=self.load(identifier)
+        if row['state']=='abandoned':return False
         if row['phase']=='complete':return True
         if row['phase'] in ('admitted','private_created'):
             self._block(row,'phase_uncertain');return False
@@ -300,7 +306,7 @@ class FrameJournal:
     def recover(self):
         with self.sessions() as db:
             pending=[dict(row) for row in db.execute(select(publications).where(publications.c.kind=='frame',
-                publications.c.source_nonce==self.nonce,publications.c.phase!='complete').order_by(publications.c.frame_number).limit(MAX_OBJECTS+1)).mappings()]
+                publications.c.source_nonce==self.nonce,publications.c.state.in_(('active','blocked'))).order_by(publications.c.frame_number).limit(MAX_OBJECTS+1)).mappings()]
         if len(pending)>MAX_OBJECTS:_refuse()
         recovered=False
         for row in pending:

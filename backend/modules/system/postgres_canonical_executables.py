@@ -28,7 +28,7 @@ def canonical_functions(*, _contract=None):
     membership=importlib.import_module('core.timelapse_retirement_membership_validation')
     actor=importlib.import_module('core.audit_actor_schema')
     if _contract is None:
-        membership=importlib.import_module('core.timelapse_frame_retirement')
+        membership=importlib.import_module('core.timelapse_publication_recovery')
     additions=[(name,body,['search_path=pg_catalog, public']) for name,body in membership.pg_functions().items()]
     additions.append((actor.FUNCTION,actor.PG_BODY,['search_path=pg_catalog']))
     for name,source,config in additions:
@@ -107,7 +107,7 @@ def canonical_triggers(*, _contract=None):
         triggers[(table,name)]=(definition,name,'public','O')
     membership=importlib.import_module('core.timelapse_retirement_membership_validation')
     if _contract is None:
-        membership=importlib.import_module('core.timelapse_frame_retirement')
+        membership=importlib.import_module('core.timelapse_publication_recovery')
     for name,definition in membership.pg_triggers().items():
         table=name.removesuffix('_membership_guard')
         key=(table,name)

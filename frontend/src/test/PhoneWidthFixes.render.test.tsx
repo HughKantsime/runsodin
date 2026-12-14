@@ -106,6 +106,42 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
 
+  it('shows the timelapse reason on phones and offers release on tablets', async () => {
+    const { build } = await import('vite')
+    const bundle = await build({ configFile: false, publicDir: false, logLevel: 'silent', mode: 'production',
+      oxc: { jsx: { development: false } }, define: { 'process.env.NODE_ENV': '"production"' },
+      build: { write: false, lib: { entry: 'src/test/timelapseReleaseFixture.tsx', name: 'TimelapseFixture', formats: ['iife'] } } })
+    const output = Array.isArray(bundle) ? bundle[0] : bundle
+    if (!('output' in output)) throw new Error('Expected a browser bundle')
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
+    const errors: string[] = []
+    page.on('pageerror', error => errors.push(error.message))
+    page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()) })
+    try {
+      await page.route('**/*', route => {
+        switch (new URL(route.request().url()).pathname) {
+          case '/': return route.fulfill({ contentType: 'text/html', body:
+            `<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style><div id="root"></div>` })
+          case '/api/auth/me': return route.fulfill({ json: { id: 2, role: 'admin', group_id: 1, username: 'Admin' } })
+          case '/api/permissions': return route.fulfill({ json: { action_access: { 'printers.edit': ['admin'] } } })
+          case '/api/timelapses': return route.fulfill({ json: { total: 1, timelapses: [{ id: 7, printer_id: 1,
+            status: 'failed', frame_count: 2, needs_attention: true, attention_reason: 'A frame is missing.' }] } })
+          case '/api/printers': return route.fulfill({ json: [] })
+          default: return route.abort()
+        }
+      })
+      await page.goto('http://timelapse.test/')
+      await page.addScriptTag({ content: output.output.find(chunk => chunk.type === 'chunk')!.code })
+      await page.getByText(/A frame is missing/).waitFor()
+      const release = page.getByRole('button', { name: 'Release recording 7' })
+      expect(await release.count()).toBe(0)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      await page.setViewportSize({ width: 768, height: 1024 })
+      await release.waitFor()
+      expect(errors).toEqual([])
+    } finally { await page.close() }
+  })
+
   it('keeps Spoolman read only on rotated phones and resolves both spool and Settings deliveries on desktop', async () => {
     const { build } = await import('vite')
     const bundle = await build({ configFile: false, publicDir: false, logLevel: 'silent', mode: 'production',

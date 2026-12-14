@@ -3,8 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, afterEach, expect, test, vi } from 'vitest'
 import Timelapses from './Timelapses'
-const api = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), remove: vi.fn(), check: vi.fn(), edit: vi.fn(), receipt: vi.fn(), recheck: vi.fn(), allowed: true }))
-vi.mock('../../api', () => ({ auth: { me: vi.fn() }, printers: { list: vi.fn().mockResolvedValue([{ id: 9, name: 'Owned printer' }]) }, timelapses: { list: api.list, recheckFacts: api.recheck, detail: api.detail, delete: api.remove, checkMedia: api.check, edit: api.edit, editReceipt: api.receipt, streamUrl: (id: number) => `/api/timelapses/${id}/stream`, downloadUrl: (id: number) => `/api/timelapses/${id}/download` } }))
+const api = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), remove: vi.fn(), release: vi.fn(), check: vi.fn(), edit: vi.fn(), receipt: vi.fn(), recheck: vi.fn(), allowed: true }))
+vi.mock('../../api', () => ({ auth: { me: vi.fn() }, printers: { list: vi.fn().mockResolvedValue([{ id: 9, name: 'Owned printer' }]) }, timelapses: { list: api.list, recheckFacts: api.recheck, detail: api.detail, delete: api.remove, release: api.release, checkMedia: api.check, edit: api.edit, editReceipt: api.receipt, streamUrl: (id: number) => `/api/timelapses/${id}/stream`, downloadUrl: (id: number) => `/api/timelapses/${id}/download` } }))
 vi.mock('../../permissions', () => ({ canDo: (action: string) => api.allowed && action === 'printers.edit' }))
 const row = { id: 17, printer_id: 9, printer_name: 'Owned printer', print_job_id: 212, print_name: null, status: 'ready', frame_count: 3 }
 const user = { id: 3, username: 'Owned admin', role: 'admin', group_id: 1 }
@@ -185,4 +185,32 @@ test('restart re-check reports an empty ready page', async () => {
   api.recheck.mockResolvedValueOnce({ results: [], next_after_id: null })
   mount({ ...user, group_id: null }); fireEvent.click(await screen.findByRole('button', { name: 'Re-check videos after a restart' }))
   await screen.findByText('No ready recordings to re-check.')
+})
+
+
+test('failed recordings offer deletion and a conflict requires a new confirmation for release', async () => {
+  const failed = { ...row, status: 'failed' }
+  const attention = { ...failed, needs_attention: true, attention_reason: 'Some files are missing or have changed.' }
+  api.list.mockResolvedValueOnce({ timelapses: [failed], total: 1 }).mockResolvedValue({ timelapses: [attention], total: 1 })
+  api.detail.mockResolvedValueOnce({ row: failed, etag: '"first"' }).mockResolvedValue({
+    row: { ...attention, leftovers: [{ relative_path: 'frames_test/frame_000001.jpg', reason: 'missing' }] }, etag: '"second"',
+  })
+  api.remove.mockRejectedValueOnce(Object.assign(new Error('changed'), { status: 409 }))
+  mount()
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete recording 17' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm deletion' }))
+  expect(await screen.findByText('Needs attention.')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Retry deletion' })).toBeNull()
+  fireEvent.click(await screen.findByRole('button', { name: 'Release recording 17' }))
+  expect(await screen.findByText('frames_test/frame_000001.jpg (missing)')).toBeVisible()
+  expect(api.release).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm release' }))
+  await waitFor(() => expect(api.release).toHaveBeenCalledWith(17, '"second"', expect.any(AbortSignal)))
+})
+
+test('operators see why a recording needs attention without a release action', async () => {
+  api.list.mockResolvedValue({ timelapses: [{ ...row, needs_attention: true, attention_reason: 'A frame is missing.' }], total: 1 })
+  mount({ ...user, role: 'operator' })
+  expect(await screen.findByText(/A frame is missing/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Release recording/ })).toBeNull()
 })

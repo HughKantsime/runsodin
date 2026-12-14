@@ -166,6 +166,9 @@ export interface TimelapseList {
 }
 
 export interface Timelapse {
+  needs_attention?: boolean;
+  attention_reason?: string;
+  leftovers?: { relative_path: string; reason: string; byte_count: number | null }[];
   id: number;
   printer_id: number;
   printer_name?: string;

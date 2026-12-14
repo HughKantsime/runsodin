@@ -6,10 +6,13 @@ from sqlalchemy import select,text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from core.timelapse_media_lock import acquire_media_guard
+from core.timelapse_media_errors import RecordingConflict
+from core.timelapse_manifest import ManifestUnavailable
+from .timelapse_recovery import record, leftover
 from core.timelapse_manifest import root_relative_facts,_root,_parent,_parts,_facts,_owned as owned_object,_names,MediaManifest,ObjectIdentity,MAX_OBJECTS,MAX_DEPTH
 from core.timelapse_publication_schema import lifetimes,versions,namespaces,bindings as frame_bindings,publications,facts as publication_facts,retained
 from core.timelapse_retirement_membership_schema import bindings,members
-from core.timelapse_frame_retirement import validate_retained
+from core.timelapse_publication_recovery import validate_retained,leftovers
 from core.timelapse_retirement_schema import intent,objects,facts as object_facts
 from core.timelapse_recovery_schema import parents,moves
 from modules.archives.timelapse_retirement import _floor,_actor,_owned,_snapshot,_write_boundary,_quarantine,_refuse,PreparedRetirement,RetirementUnavailable
@@ -48,6 +51,8 @@ def _inventory(db,media,owner,*,graph_scope=None):
   if sum((json.loads(x) if type(x) is str else x)==expected for x in audited)!=1:_refuse('phase_uncertain')
  return dict(lifetime_versions=_bounded(db,versions,versions.c.lifetime_nonce==lifetime),snapshot=_snapshot(media),owner=owner,version=dict(version) if version else None,life=life,lifetime=lifetime,zero=zero,ops=ops,owned_ops=owned_ops,outgoing_speed=outgoing_speed,facts=selected_facts,
   spaces=_bounded(db,namespaces,namespaces.c.lifetime_nonce==lifetime),binding=_bounded(db,frame_bindings,frame_bindings.c.lifetime_nonce==lifetime),retained=_bounded(db,retained,retained.c.lifetime_nonce==lifetime),other_live=other_live,
+  orphans=set(db.execute(select(leftovers.c.relative_path).where(leftovers.c.state.in_(('orphan','released')),
+      leftovers.c.relative_path.startswith('frames_'))).scalars()) if zero else set(),
   all_spaces=_bounded(db,namespaces) if zero else [],all_lifetimes=_bounded(db,lifetimes) if zero else [],all_bindings=_bounded(db,frame_bindings) if zero else [],other_retained=_bounded(db,retained,retained.c.lifetime_nonce!=lifetime))
 
 def _links(inv):
@@ -63,7 +68,7 @@ def _links(inv):
   values=grouped.get(op['operation_id'],{}).get(role,[])
   if len(values)!=1:_refuse('phase_uncertain')
   return values[0]
- current=[p for p in inv['ops'] if p['result_nonce']==inv['snapshot'][6] and p['kind']!='frame']
+ current=[p for p in inv['ops'] if p['state']!='abandoned' and p['result_nonce']==inv['snapshot'][6] and p['kind']!='frame']
  if inv['snapshot'][4]=='ready':
   if len(current)!=1 or current[0]['phase']!='complete' or current[0]['state']!='complete':_refuse('writer_active')
   p=current[0]
@@ -104,7 +109,7 @@ def _links(inv):
   add(p['private_directory']+'/'+p['private_name'],'private_output',op=p,fact=one(p,'output'),absent=True,kind='file')
  return links,expected
 
-def _capture(root,identity,inv,links,expected,deadline):
+def _capture(root,identity,inv,links,expected,deadline,issues=None):
  results={};parent_facts={}
  with _root(root) as (fd,again):
   if tuple(getattr(again,k) for k in STABLE)!=tuple(getattr(identity,k) for k in STABLE):_refuse('object_changed')
@@ -118,6 +123,7 @@ def _capture(root,identity,inv,links,expected,deadline):
    for name in _names(fd,MAX_OBJECTS):
     if name.startswith('frames_'):
      s=recorded.get(name)
+     if (s is None or s['phase']=='retired') and name in inv['orphans']:continue
      if s is None or s['inode'] is None or s['phase'] not in ('bound','retiring'):_refuse('phase_uncertain')
      life=next((l for l in inv['all_lifetimes'] if l['lifetime_nonce']==s['lifetime_nonce']),None)
      binding=next((b for b in inv['all_bindings'] if b['namespace_id']==s['namespace_id']),None)
@@ -129,7 +135,9 @@ def _capture(root,identity,inv,links,expected,deadline):
   try:os.stat(str(inv['snapshot'][0]),dir_fd=fd,follow_symlinks=False)
   except FileNotFoundError:pass
   else:_refuse('phase_uncertain')
-  if inv['snapshot'][4]=='failed' and inv['snapshot'][3] not in links:
+  abandoned_copy=any(p['state']=='abandoned' and p['kind']=='speed' and p['result_nonce']==inv['snapshot'][6]
+                     and p['destination_path']==inv['snapshot'][3] for p in inv['ops'])
+  if inv['snapshot'][4]=='failed' and inv['snapshot'][3] not in links and not abandoned_copy:
    opened=[];current=fd
    try:
     parts=_parts(inv['snapshot'][3])
@@ -143,30 +151,46 @@ def _capture(root,identity,inv,links,expected,deadline):
      current=child
    finally:
     for child in reversed(opened):os.close(child)
+  def exclude(path,size,reason):
+   if issues is None:_refuse('object_changed')
+   issues[path]=leftover(path,size,reason)
+   links.pop(path,None)
+   results.pop(path,None)
+
   def visit(path):
    check_deadline(deadline)
-   if path in results:return
+   if path in results or path in (issues or {}):return
+   parent_path=path.rpartition('/')[0]
+   if parent_path in (issues or {}):
+    links.pop(path,None)
+    return
    e=expected.get(path)
-   if e is None:_refuse('phase_uncertain')
    with _parent(fd,_parts(path),identity,parent_facts) as (parent,name):
-    try:before=_facts(path,os.stat(name,dir_fd=parent,follow_symlinks=False))
+    try:info=os.stat(name,dir_fd=parent,follow_symlinks=False)
     except FileNotFoundError:
+     if e is None:_refuse('object_changed')
      if e.get('space',{}).get('phase')=='retiring':
       del links[path]
       return
-     if not e.get('absent') and not e.get('check_only_absent'):_refuse('object_changed')
+     if not e.get('absent') and not e.get('check_only_absent'):
+      return exclude(path,None,'missing')
      if not e.get('check_only_absent'):results[path]=ObjectIdentity(path,'absent')
      return
-    if e.get('absent') or e.get('check_only_absent'):_refuse('phase_uncertain')
-    owned_object(before,identity)
-    if before.kind!=e['kind']:_refuse('object_changed')
+    if e is None or e.get('absent') or e.get('check_only_absent'):
+     return exclude(path,info.st_size,'unverified')
+    try:
+     before=_facts(path,info)
+     owned_object(before,identity)
+    except ManifestUnavailable:
+     return exclude(path,info.st_size,'object_changed')
     saved=e.get('space') or e.get('fact')
     fields=STABLE if before.kind=='directory' else FILE
     if saved is not None:saved=root_relative_facts(saved,inv['life']['root_device'],identity.device)
-    if saved is None or any(getattr(before,k)!=saved[k] for k in fields):_refuse('object_changed')
+    if before.kind!=e['kind'] or saved is None or any(getattr(before,k)!=saved[k] for k in fields):
+     return exclude(path,info.st_size,'object_changed')
     if before.kind=='file':
      stamp=e['fact']['ctime_ns'] if links[path]['role']=='retained_video' else e['op']['published_ctime_ns']
-     if before.ctime_ns!=stamp:_refuse('object_changed')
+     if before.ctime_ns!=stamp:return exclude(path,info.st_size,'object_changed')
     child=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|(os.O_DIRECTORY if before.kind=='directory' else 0),dir_fd=parent)
     try:
      if _facts(path,os.fstat(child))!=before:_refuse('object_changed')
@@ -182,9 +206,18 @@ def _capture(root,identity,inv,links,expected,deadline):
    # The parent walk has already checked every present entry and
    # re-listed the directory. Missing JPEGs are outside this plan.
    if expected[path].get('optional') and path not in results:
-    del links[path]
+    links.pop(path,None)
    else:visit(path)
-  for path,v in results.items():
+  # A directory containing an unverified file must stay. Its verified
+  # siblings still have their exact parent evidence for staging.
+  for path,item in list((issues or {}).items()):
+   parent=path.rpartition('/')[0]
+   if parent in results and item['reason']!='missing':
+    exclude(parent,results[parent].byte_count,'contains_unverified')
+  for path,v in list(results.items()):
+   if v.kind=='absent' and path.rpartition('/')[0] in (issues or {}):
+    del results[path],links[path]
+    continue
    with _parent(fd,_parts(path),identity,parent_facts) as (parent,name):
     try:now=_facts(path,os.stat(name,dir_fd=parent,follow_symlinks=False))
     except FileNotFoundError:
@@ -193,13 +226,16 @@ def _capture(root,identity,inv,links,expected,deadline):
      if now!=v:_refuse('object_changed')
   if set(results)!=set(links):_refuse('phase_uncertain')
   if any(r['filename'] in links for r in inv['other_live']+inv['other_retained']):_refuse('object_changed')
-  manifest=MediaManifest(identity,tuple(parent_facts[k] for k in sorted(parent_facts)),tuple(results[k] for k in sorted(results)))
+  from .timelapse_recovery_evidence import _required
+  required=_required(results)
+  manifest=MediaManifest(identity,tuple(parent_facts[k] for k in sorted(parent_facts) if k in required),tuple(results[k] for k in sorted(results)))
  return manifest
 
-def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evidence=None,_budget=None):
+def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evidence=None,_budget=None,release=False):
  """Own one preparation transaction/guard; no filesystem mutation beyond existing guard."""
  if not isinstance(engine,Engine) or type(tid) is not int or tid<=0 or type(expected_nonce) is not str:_refuse('unknown_authority')
  _floor(principal)
+ if release and (_evidence is None or principal['id']<=0):_refuse('unknown_authority')
  try:
   with acquire_media_guard(root,tid) as guard,_root(root) as (_,identity):
    with Session(engine) as db:
@@ -222,13 +258,18 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
     if _evidence is not None and not any(s['phase']=='retiring' for s in inv['spaces']):
      _preparation_sharing(db,inv,tid,graph_scope=graph_scope,budget=_budget)
    deadline=_budget.deadline if _budget else begin_capture_deadline();links,expected=_links(inv)
-   manifest=_capture(root,identity,inv,links,expected,deadline)
+   issues={}
+   manifest=_capture(root,identity,inv,links,expected,deadline,issues if _evidence is not None else None)
    if _budget:_budget.consume(sum(v.byte_count for v in manifest.objects if v.kind=='file'))
    directory_rows,movement=capture_evidence(root,manifest,expected_nonce,deadline)
    for row in movement:
     path=manifest.objects[row['object_index']].relative_path
     f=expected[path].get('fact')
-    if f and row['kind']=='file' and row['digest_sha256']!=f['digest_sha256']:_refuse('object_changed')
+    if f and row['kind']=='file' and row['digest_sha256']!=f['digest_sha256']:
+     if _evidence is None:_refuse('object_changed')
+     issues[path]=leftover(path,f['byte_count'],'object_changed')
+   if any(path in links for path in issues):
+    manifest,directory_rows,movement=_exclude_digests(manifest,links,issues,directory_rows,movement)
    with Session(engine) as db:
     from modules.archives.timelapse_snapshot_graph import fence_graph_scope
     graph_scope=fence_graph_scope(db,guard,identity,preparation=True,retirement_proofs=True)
@@ -240,6 +281,19 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
      lock_media_sources(db,((lifetimes,[inv['life']] if inv['life'] else []),(versions,inv['lifetime_versions']),(publications,inv['ops']),(publication_facts,inv['facts'])))
      _preparation_sharing(db,inv,tid,graph_scope=graph_scope,budget=_budget,links=links,expected=expected)
     guard.assert_root_identity(manifest.root)
+    pending=(leftovers.c.version_nonce==expected_nonce)&(leftovers.c.state=='attention')
+    files=[issues[k] for k in sorted(issues)]
+    if files and not release:
+     saved=db.execute(select(leftovers.c.relative_path,leftovers.c.byte_count,leftovers.c.reason)
+         .where(pending).order_by(leftovers.c.relative_path)).mappings().all()
+     if saved!=files:
+      db.execute(leftovers.delete().where(pending))
+      record(db,'attention',files,tid,expected_nonce)
+      db.commit()
+     raise RecordingConflict(files)
+    db.execute(leftovers.delete().where(pending))
+    if files:
+     record(db,'released',files,tid,expected_nonce,principal['id'])
     if inv['life'] is None:
      db.execute(lifetimes.insert(),dict(lifetime_nonce=expected_nonce,original_timelapse_id=tid,original_printer_id=media.printer_id,**{'root_'+k:getattr(identity,k) for k in STABLE}))
      db.execute(versions.insert(),dict(version_nonce=expected_nonce,lifetime_nonce=expected_nonce))
@@ -268,12 +322,12 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
  except Exception as error:_refuse(getattr(error,'reason','phase_uncertain'))
 
 
-def prepare_request_lifetime_retirement(engine,root,tid,evidence,*,expected_nonce,budget):
+def prepare_request_lifetime_retirement(engine,root,tid,evidence,*,expected_nonce,budget,release=False):
  from modules.archives.timelapse_action_authority import ActionCredential
  if type(evidence) is not ActionCredential or evidence.purpose!='retire':_refuse('unknown_authority')
  with Session(engine) as db:
   fence_authorization(db,preparation=True);principal=fresh_action_principal(db,evidence)
- return prepare_lifetime_retirement(engine,root,tid,principal,expected_nonce=expected_nonce,_evidence=evidence,_budget=budget)
+ return prepare_lifetime_retirement(engine,root,tid,principal,expected_nonce=expected_nonce,_evidence=evidence,_budget=budget,release=release)
 
 
 def _preparation_sharing(db,inv,tid,*,graph_scope=None,budget=None,links=None,expected=None):
@@ -286,3 +340,22 @@ def _preparation_sharing(db,inv,tid,*,graph_scope=None,budget=None,links=None,ex
   selected.append(dict(physical,relative_path=path,state='originally_absent' if value.get('absent') else 'planned'))
  _sharing(db,{'binding':{'lifetime_nonce':inv['lifetime']},'objects':selected,
  'publications':inv['ops'],'namespaces':inv['spaces'],'intent':{'timelapse_id':tid}},partition=(inv['owned_ops'],inv['outgoing_speed']),graph_scope=graph_scope,budget=budget)
+
+
+def _exclude_digests(manifest,links,issues,parents,moves):
+ from .timelapse_recovery_evidence import _required
+ values={v.relative_path:v for v in manifest.objects}
+ for path in list(issues):
+  parent=path.rpartition('/')[0]
+  if parent in values:
+   issues[parent]=leftover(parent,values[parent].byte_count,'contains_unverified')
+ for path in issues:links.pop(path,None)
+ kept=tuple(v for v in manifest.objects if v.relative_path in links)
+ indices={v.relative_path:i for i,v in enumerate(kept)}
+ required=_required(indices)
+ selected=[]
+ for move in moves:
+  path=manifest.objects[move['object_index']].relative_path
+  if path in indices:selected.append(dict(move,object_index=indices[path]))
+ return (MediaManifest(manifest.root,tuple(p for p in manifest.parents if p.relative_path in required),kept),
+         [p for p in parents if p['relative_path'] in required],selected)
