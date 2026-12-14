@@ -70,8 +70,9 @@ def _conditions(sqlite=False):
         "AND state NOT IN ('planned','originally_absent')) "
         "AND NOT EXISTS(SELECT 1 FROM timelapse_retirement_quarantine WHERE operation_id=OLD.operation_id) "
         "AND NOT EXISTS(SELECT 1 FROM timelapse_retirement_unlinks WHERE operation_id=OLD.operation_id) "
-        "AND EXISTS(SELECT 1 FROM timelapse_leftovers l JOIN timelapse_retirement_objects o "
-        "ON o.operation_id=l.version_nonce AND o.relative_path=l.relative_path WHERE l.version_nonce=OLD.version_nonce "
+        "AND OLD.object_count-NEW.object_count=(SELECT count(*) FROM timelapse_retirement_objects o "
+        "JOIN timelapse_leftovers l ON l.relative_path=o.relative_path AND l.version_nonce=OLD.operation_id "
+        "WHERE o.operation_id=OLD.operation_id "
         "AND l.state='released' AND l.actor_id>0)"
     )
     guard['UPDATE'] = f"({guard['UPDATE']}) AND NOT ({reopen})"

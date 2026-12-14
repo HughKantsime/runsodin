@@ -26,6 +26,17 @@ def attention(db, items, user, *, detail=False):
             'needs_attention': True, 'attention_reason': 'Some recording files are missing or have changed.'})
         if detail and user['role'] == 'admin':
             entry.setdefault('leftovers', []).append({c.name: row[c.name] for c in FILES})
+    # Show the folder that must stay with a changed file in the release
+    # confirmation, without counting the folder as another damaged object.
+    for entry in result.values():
+        if 'leftovers' not in entry:
+            continue
+        files = {item['relative_path']: item for item in entry['leftovers']}
+        for item in entry['leftovers']:
+            parent = item['relative_path'].rpartition('/')[0]
+            if parent.startswith(('frames_', 'publish_')) and item['reason'] != 'missing':
+                files.setdefault(parent, dict(relative_path=parent, byte_count=None, reason='contains_unverified'))
+        entry['leftovers'] = [files[path] for path in sorted(files)]
     return result
 
 

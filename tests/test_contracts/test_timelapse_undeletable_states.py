@@ -1,9 +1,15 @@
 """B233 recovery on disposable databases and real files, with synthetic camera and codecs."""
+import asyncio
 from collections import OrderedDict
 from datetime import datetime, timedelta
+import os
+from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 from sqlalchemy import event, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core import controlled_retention
@@ -68,7 +74,6 @@ def publication(engine, kind):
 
 def restart(frame_writer, engine):
     bootstrap_database(engine)
-    timelapse_recovery.started.clear()  # A new daemon process has no local publications.
     # The capture daemon runs this on tick zero, then every ten ticks.
     frame_writer[0].finalize_stale_timelapses()
 
@@ -193,9 +198,6 @@ class TestInterruptedCapture:
         output = root / row['private_directory'] / 'output.jpg'
         assert output.read_bytes() == b''
         self.finish_job(review_db)
-        assert timelapse_recovery.recover_publications(writer.SessionLocal, root)
-        assert publication(engine, 'frame') == row
-        timelapse_recovery.started.clear()
         with acquire_media_guard(root, tid):
             writer.finalize_stale_timelapses()
             assert publication(engine, 'frame') == row
@@ -208,6 +210,90 @@ class TestInterruptedCapture:
             assert output.read_bytes() == b''
             with engine.connect() as db:
                 assert db.execute(select(leftovers.c.relative_path)).scalar_one() == row['private_directory']
+
+    @pytest.mark.parametrize('exit_mode', ['false', 'cancel'])
+    def test_writer_exit_releases_admission(self, frame_writer, review_db, monkeypatch, exit_mode):
+        writer, tid, root, nonce = frame_writer
+        engine = review_db.get_bind()
+        attempts = []
+
+        class SweepAtCommit(Session):
+            def commit(self):
+                admitted = self.scalar(select(publications.c.operation_id).where(publications.c.phase == 'admitted'))
+                super().commit()
+                if admitted:
+                    attempts.append(timelapse_recovery.recover_publications(writer.SessionLocal, root))
+
+        def stop(self, identifier, payload):
+            if exit_mode == 'cancel':
+                raise asyncio.CancelledError()
+            return False
+
+        with monkeypatch.context() as patch:
+            patch.setattr(writer, 'SessionLocal', lambda: SweepAtCommit(engine))
+            patch.setattr(FrameJournal, 'write', stop)
+            if exit_mode == 'cancel':
+                with pytest.raises(asyncio.CancelledError):
+                    writer.capture_frame(77, tid, nonce=nonce, job_id=444)
+            else:
+                assert writer.capture_frame(77, tid, nonce=nonce, job_id=444) is False
+        assert attempts == [False]
+        assert publication(engine, 'frame')['state'] == 'active'
+        assert recording(engine, tid) == ('capturing', 0, None)
+        writer.finalize_stale_timelapses()
+        assert publication(engine, 'frame')['state'] == 'abandoned'
+        assert recording(engine, tid) == ('failed', 0, None)
+
+    def test_blocked_writer_keeps_lock_until_cleanup(self, frame_writer, review_db, monkeypatch):
+        writer, tid, root, nonce = frame_writer
+        engine = review_db.get_bind()
+        advance = FrameJournal._advance
+
+        def block(self, *args, **kwargs):
+            row, _ = advance(self, *args, **kwargs)
+            self._block(row, 'file_io')  # write() still owns output.jpg and both directories.
+            assert not timelapse_recovery.recover_publications(writer.SessionLocal, root)
+            assert publication(engine, 'frame')['state'] == 'blocked'
+            assert (root / row['private_directory'] / 'output.jpg').exists()
+            raise Interrupted()
+
+        monkeypatch.setattr(FrameJournal, '_advance', block)
+        with pytest.raises(Interrupted):
+            writer.capture_frame(77, tid, nonce=nonce, job_id=444)
+        assert timelapse_recovery.recover_publications(writer.SessionLocal, root)
+        assert publication(engine, 'frame')['state'] == 'abandoned'
+        assert not list(root.glob('publish_*'))
+
+    def test_other_process_cannot_abandon_live_frame(self, frame_writer, review_db, monkeypatch):
+        writer, tid, root, nonce = frame_writer
+        engine = review_db.get_bind()
+        if engine.dialect.name != 'sqlite':
+            pytest.skip('The child shares only a disposable SQLite file')
+        child = """
+import sys
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from modules.archives.timelapse_recovery import recover_publications
+sessions = sessionmaker(create_engine('sqlite:///' + sys.argv[1]))
+print(recover_publications(sessions, sys.argv[2]))
+"""
+
+        def sweep():
+            return subprocess.check_output(
+                [sys.executable, '-c', child, engine.url.database, str(root)],
+                cwd=Path(__file__).resolve().parents[2] / 'backend', timeout=30, text=True,
+            ).strip().splitlines()[-1]
+
+        def interrupt(self, identifier, payload):
+            assert sweep() == 'False'
+            assert publication(engine, 'frame')['state'] == 'active'
+            raise Interrupted()
+
+        monkeypatch.setattr(FrameJournal, 'write', interrupt)
+        with pytest.raises(Interrupted):
+            writer.capture_frame(77, tid, nonce=nonce, job_id=444)
+        assert sweep() == 'True'
+        assert publication(engine, 'frame')['state'] == 'abandoned'
 
     def test_changed_private_output_survives_recovery_and_delete(self, frame_writer, activated, monkeypatch):
         client, engine, root, tid, nonce, token = activated
@@ -253,6 +339,24 @@ class TestInterruptedCapture:
         assert publication(engine, 'encode')['state'] == 'abandoned'
         check_retirement('failed', 3)
 
+    def test_changed_encode_cannot_resume_or_be_unlinked(self, encoder, review_db, monkeypatch, check_retirement):
+        writer, tid, root, nonce, module, orders = encoder
+        with monkeypatch.context() as patch:
+            def interrupt(self, identifier):
+                raise Interrupted()
+            patch.setattr(module.EncodeJournal, 'resume', interrupt)
+            with pytest.raises(Interrupted):
+                writer.encode_timelapse(tid, printer_id=77, nonce=nonce, job_id=444)
+        row = publication(review_db.get_bind(), 'encode')
+        assert row['phase'] == 'output_ready'
+        path = root / row['private_directory'] / row['private_name']
+        before = replace_same_bytes(path)
+        writer.finalize_stale_timelapses()
+        assert len(orders) == 1
+        assert publication(review_db.get_bind(), 'encode')['state'] == 'abandoned'
+        check_retirement('failed', 3)
+        assert (path.stat().st_ino, path.read_bytes()) == before
+
     @pytest.mark.parametrize('damage', ['lost', 'altered'])
     def test_frame_damage_before_encode(self, frame_writer, review_db, check_retirement, caplog, damage):
         writer, tid, root, nonce = frame_writer
@@ -284,7 +388,6 @@ class TestInterruptedCapture:
 
     def test_disk_full_sweep_without_restart(self, frame_writer, activated, review_db, monkeypatch):
         import errno
-        import os
         writer, tid, root, nonce = frame_writer
         client, engine, _, _, _, token = activated
         advance = FrameJournal._advance
@@ -363,6 +466,46 @@ class TestInterruptedCapture:
         assert path.stat().st_ino == before.st_ino
         with engine.connect() as db:
             assert db.execute(select(leftovers.c.relative_path)).scalar_one() == str(path.relative_to(root))
+
+    @pytest.mark.parametrize('change', ['mtime', 'digest'])
+    def test_pending_rename_requires_pre_rename_facts(self, frame_writer, review_db, monkeypatch, change):
+        row = self.interrupt_frame(frame_writer, review_db, monkeypatch, 'publish_pending')
+        writer, _, root, _ = frame_writer
+        path = root / row['destination_path']
+        before = path.stat()
+        if change == 'digest':
+            path.write_bytes(b'x' * before.st_size)
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + (1_000_000_000 if change == 'mtime' else 0)))
+        contents = path.read_bytes()
+        writer.finalize_stale_timelapses()
+        assert (path.stat().st_ino, path.read_bytes()) == (before.st_ino, contents)
+        assert review_db.execute(select(leftovers.c.relative_path, leftovers.c.reason)).one() == (
+            row['destination_path'], 'object_changed')
+
+    @pytest.mark.parametrize('phase', ['publish_pending', 'published'])
+    def test_no_destination_stamp_after_chmod(self, frame_writer, review_db, monkeypatch, phase):
+        from core.timelapse_manifest import _root
+        from core.timelapse_publication_schema import facts
+        row = self.interrupt_frame(frame_writer, review_db, monkeypatch, phase)
+        _, tid, root, _ = frame_writer
+        path = root / row['destination_path']
+        before = path.stat()
+        path.chmod(0o400)
+        path.chmod(before.st_mode)
+        assert path.stat().st_ctime_ns != before.st_ctime_ns
+        assert path.stat().st_mtime_ns == before.st_mtime_ns
+        saved = {r['role']: r for r in review_db.execute(select(facts)).mappings()}
+        # tp_published prevents persisting a missing published stamp. Exercise
+        # the defensive read using the same facts as a real interrupted rename.
+        with acquire_media_guard(root, tid) as guard, _root(root) as (fd, identity):
+            result = timelapse_recovery._frame_destination(
+                fd, identity, guard, dict(row, published_ctime_ns=None), saved)
+        if phase == 'published':
+            assert result == [timelapse_recovery.leftover(row['destination_path'], before.st_size, 'unconfirmed_output')]
+            assert path.stat().st_ino == before.st_ino
+        else:
+            # Rename itself can change ctime. All stored pre-rename facts still match.
+            assert result == [] and not path.exists()
 
     @pytest.mark.parametrize('phase,missing', [
         ('private_created', 'private_creation'), ('output_ready', 'private_creation'), ('output_ready', 'output'),
@@ -577,6 +720,98 @@ def interrupt_delete(activated, monkeypatch):
     return headers
 
 
+def test_abandoned_frame_uses_its_source_version(activated, frame_writer):
+    from core.timelapse_publication_schema import facts
+    client, engine, root, tid, version, token = activated
+    encode = publication(engine, 'encode')
+    assert version != encode['source_lifetime']
+    # New captures always use the initial version. Model a valid retained
+    # journal with two encode sources and a third, interrupted frame on the
+    # derived version. Both bootstrap and operation() must accept the graph.
+    path = sorted(root.glob('frames_*/*.jpg'))[-1]
+    relative = str(path.relative_to(root))
+    with engine.begin() as db:
+        db.execute(facts.delete().where(facts.c.operation_id == encode['operation_id'],
+                   facts.c.role == 'source', facts.c.relative_path == relative))
+        db.execute(publications.update().where(publications.c.destination_path == relative).values(
+            source_nonce=version, result_nonce=version, source_filename=encode['destination_path'],
+            state='active', phase='published', completed_at=None))
+    before = replace_same_bytes(path)
+    restart(frame_writer, engine)
+    with engine.connect() as db:
+        assert db.execute(select(leftovers.c.version_nonce, leftovers.c.relative_path)).one() == (version, relative)
+    headers = {'Authorization': 'Bearer ' + token, 'If-Match': f'"{version}"'}
+    response = client.delete(f'/timelapses/{tid}', headers=headers)
+    assert response.status_code == 204, response.text
+    assert (path.stat().st_ino, path.read_bytes()) == before
+    assert bootstrap_database(engine)['applied'] == []
+
+
+def test_reopen_cannot_drop_unreleased_objects(activated, monkeypatch):
+    from core.timelapse_retirement_membership_schema import bindings
+    _, engine, root, tid, nonce, _ = activated
+    interrupt_delete(activated, monkeypatch)
+    video = next(root.glob('encode_*.mp4'))
+    item = timelapse_recovery.leftover(video.name, video.stat().st_size, 'object_changed')
+    frame = next(root.glob('frames_*/*.jpg'))
+    other = timelapse_recovery.leftover(str(frame.relative_to(root)), frame.stat().st_size, 'object_changed')
+    old_version = publication(engine, 'encode')['source_nonce']
+    with engine.connect() as db:
+        count = db.scalar(select(bindings.c.object_count))
+        assert count > 2
+        timelapse_recovery.record(db, 'released', [item], tid, nonce, 3)
+        timelapse_recovery.record(db, 'released', [other], tid, old_version, 3)
+        with pytest.raises(IntegrityError, match='retirement membership differs'):
+            db.execute(bindings.update().where(bindings.c.operation_id == nonce).values(
+                phase='building', sealed_at=None, object_count=count - 2))
+        db.rollback()
+
+
+@pytest.fixture
+def due_recording(activated, monkeypatch, tier_license):
+    _, engine, _, _, _, _ = activated
+    tier_license('enterprise')
+    admin = dict(id=3, role='admin', group_id=None, _auth_kind='session_jwt')
+
+    class Clock:
+        @staticmethod
+        def now(tz):
+            return datetime.now(tz) + timedelta(days=2)
+
+    with Session(engine) as db:
+        audience = save(db, AudienceRequest(name='Print team', user_ids=[3]), admin)
+        change_mark(db, 'jobs', 444, mark(audience_id=audience['id'], retention_days=1), admin)
+        monkeypatch.setattr(controlled_retention, 'datetime', Clock)
+        acknowledge(PurgeAcknowledgement(jobs=preview(admin, db)['jobs']), admin, db)
+    return activated
+
+
+def count_captures(monkeypatch):
+    from unittest.mock import Mock
+    from modules.archives import timelapse_lifetime_prepare as prep
+    capture = Mock(wraps=prep._capture)
+    monkeypatch.setattr(prep, '_capture', capture)
+    return capture
+
+
+@pytest.mark.parametrize('replaced', [False, True], ids=['missing', 'replaced'])
+def test_reopen_accounts_for_children_of_changed_directory(due_recording, monkeypatch, tmp_path, replaced):
+    client, engine, root, tid, _, _ = due_recording
+    headers = interrupt_delete(due_recording, monkeypatch)
+    folder = next(root.glob('frames_*'))
+    paths = {str(p.relative_to(root)) for p in folder.iterdir()} | {folder.name}
+    folder.rename(tmp_path / folder.name)
+    if replaced:
+        folder.mkdir(mode=0o700)
+    capture = count_captures(monkeypatch)
+    for _ in range(2):
+        assert purge_due(engine, root) == 0
+    assert capture.call_count == 1
+    response = client.delete(f'/timelapses/{tid}?release=true', headers=headers)
+    assert response.status_code == 200, response.text
+    assert {r['relative_path'] for r in response.json()['leftovers']} == paths
+
+
 def test_release_after_sealed_video_replacement(activated, monkeypatch):
     client, engine, root, tid, nonce, _ = activated
     headers = interrupt_delete(activated, monkeypatch)
@@ -632,23 +867,10 @@ def test_revised_plan_rolls_back_with_audit(activated, monkeypatch):
 
 
 @pytest.mark.parametrize('sealed', [False, True])
-def test_retention_replaced_video_once(activated, monkeypatch, tier_license, sealed):
-    client, engine, root, tid, nonce, token = activated
-    tier_license('enterprise')
-    admin = dict(id=3, role='admin', group_id=None, _auth_kind='session_jwt')
-
-    class Clock:
-        @staticmethod
-        def now(tz):
-            return datetime.now(tz) + timedelta(days=2)
-
-    with Session(engine) as db:
-        audience = save(db, AudienceRequest(name='Print team', user_ids=[3]), admin)
-        change_mark(db, 'jobs', 444, mark(audience_id=audience['id'], retention_days=1), admin)
-        monkeypatch.setattr(controlled_retention, 'datetime', Clock)
-        acknowledge(PurgeAcknowledgement(jobs=preview(admin, db)['jobs']), admin, db)
+def test_retention_replaced_video_once(due_recording, monkeypatch, sealed):
+    client, engine, root, tid, nonce, token = due_recording
     if sealed:
-        interrupt_delete(activated, monkeypatch)
+        interrupt_delete(due_recording, monkeypatch)
     video = next(root.glob('encode_*.mp4'))
     before = replace_same_bytes(video)
     for _ in range(2):
@@ -661,6 +883,60 @@ def test_retention_replaced_video_once(activated, monkeypatch, tier_license, sea
     assert client.delete(f'/timelapses/{tid}', headers=headers).status_code == 409
     assert client.delete(f'/timelapses/{tid}?release=true', headers=headers).status_code == 200
     assert (video.stat().st_ino, video.read_bytes()) == before
+
+
+@pytest.mark.parametrize('damage', ['digest', 'replaced_frame', 'sealed'])
+def test_retention_without_request_records_once(due_recording, monkeypatch, damage):
+    from core.timelapse_media_errors import RecordingConflict
+    from core.timelapse_publication_schema import facts
+    from modules.archives import timelapse_lifetime_prepare as prep
+
+    _, engine, root, tid, nonce, _ = due_recording
+    if damage == 'sealed':
+        interrupt_delete(due_recording, monkeypatch)
+    path = next(root.glob('frames_*/*.jpg' if damage == 'replaced_frame' else 'encode_*.mp4'))
+    if damage == 'digest':
+        op = publication(engine, 'encode')
+        with engine.begin() as db:
+            db.execute(facts.update().where(facts.c.operation_id == op['operation_id'],
+                       facts.c.role == 'output').values(digest_sha256='0'*64))
+    else:
+        replace_same_bytes(path)
+    capture = count_captures(monkeypatch)
+    with Session(engine) as db:
+        principal = controlled_retention.retention_principal(db, tid, nonce)
+    with pytest.raises(RecordingConflict):
+        prep.prepare_lifetime_retirement(engine, root, tid, principal, expected_nonce=nonce)
+    with engine.connect() as db:
+        first = db.execute(select(leftovers)).mappings().one()
+        assert (first['state'], first['version_nonce'], first['timelapse_id'], first['actor_id']) == (
+            'attention', nonce, tid, None)
+        assert (first['relative_path'], first['byte_count'], first['reason']) == (
+            str(path.relative_to(root)), path.stat().st_size, 'object_changed')
+    assert purge_due(engine, root) == 0
+    with pytest.raises(RecordingConflict):
+        prep.prepare_lifetime_retirement(engine, root, tid, principal, expected_nonce=nonce)
+    assert capture.call_count == 1
+    with engine.connect() as db:
+        assert db.execute(select(leftovers)).mappings().one() == first
+
+
+@pytest.mark.parametrize('pattern', ['encode_*.mp4', 'frames_*/*.jpg'], ids=['video', 'frame'])
+def test_scheduled_retention_rechecks_only_changed_files(due_recording, monkeypatch, pattern):
+    _, engine, root, _, nonce, _ = due_recording
+    path = next(root.glob(pattern))
+    replace_same_bytes(path)
+    capture = count_captures(monkeypatch)
+    for attempt in (1, 2):
+        for _ in range(2):
+            assert purge_due(engine, root) == 0
+            assert capture.call_count == attempt
+            with engine.connect() as db:
+                row = db.execute(select(leftovers).where(leftovers.c.version_nonce == nonce)).mappings().one()
+                assert (row['relative_path'], row['reason'], row['state']) == (
+                    str(path.relative_to(root)), 'object_changed', 'attention')
+        if attempt == 1:
+            replace_same_bytes(path)
 
 
 def test_missing_frame_and_video_digest_release(activated):

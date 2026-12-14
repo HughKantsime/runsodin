@@ -105,8 +105,6 @@ class EditJournal(FrameJournal):
                 private_directory='publish_'+identifier,private_name='output.mp4',destination_path=destination,result_nonce=nonce,result_lifetime=result_lifetime,
                 result_tid=result_tid,phase='admitted',state='active',revision=1,reason_code=None,published_ctime_ns=None,completed_at=None,**recipe.columns())
             db.execute(publications.insert().values(**row))
-            from . import timelapse_recovery
-            timelapse_recovery.started.add(identifier)
             additions=[dict(_directory(os.fstat(self.root_fd)),role=role,relative_path='') for role in ('root','output_parent')]
             additions.append(dict(source_fact,kind='file',role='source',relative_path=row['source_filename']))
             additions=[self.stored(value,snapshot['life']['root_device']) for value in additions]
@@ -157,9 +155,6 @@ class EditJournal(FrameJournal):
                 if any((_as_utc_datetime(current[key])!=_as_utc_datetime(value) if key=='completed_at' else current[key]!=value)
                        for key,value in candidate.items()) or ordered(current_facts)!=ordered(saved+[dict(v,operation_id=row['operation_id']) for v in added]):raise
                 with self.sessions() as check:self.authority(check,current,completed=target=='complete')
-        if target=='complete':
-            from . import timelapse_recovery
-            timelapse_recovery.started.discard(row['operation_id'])
         return self.load(row['operation_id'])
     def open_file(self,row,saved,*,output=False,published=False):
         with self.sessions() as db:

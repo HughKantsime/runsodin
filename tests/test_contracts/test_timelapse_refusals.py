@@ -221,20 +221,25 @@ def test_worker_error_and_uncertain_resume(encoder, monkeypatch, caplog, reason)
     assert caplog.messages.count(f'Timelapse {tid} encode refused: phase_uncertain') == 1
 
 
-def test_blocked_encode_keeps_its_recorded_reason(encoder, review_db, monkeypatch, caplog):
+@pytest.mark.parametrize('reason', [
+    'unknown_authority', 'ownership_changed', 'unsafe_path', 'unsupported_platform',
+    'object_changed', 'file_io', 'phase_uncertain', 'manifest_limit', 'writer_active',
+])
+def test_blocked_encode_keeps_its_recorded_reason(encoder, review_db, monkeypatch, caplog, reason):
     writer, tid, root, nonce, module, _ = encoder
     def stop(self, identifier):
         raise RuntimeError('Stop after admission')
     monkeypatch.setattr(module.EncodeJournal, 'work', stop)
     assert not encode(encoder)
-    for reason in ('unknown_authority', 'ownership_changed', 'unsafe_path', 'unsupported_platform',
-                   'object_changed', 'file_io', 'phase_uncertain', 'manifest_limit', 'writer_active'):
-        review_db.execute(text("UPDATE timelapse_publications SET state='blocked',reason_code=:reason WHERE kind='encode'"),
-                          {'reason': reason})
-        review_db.commit()
-        writer.finalize_stale_timelapses()
-        writer.finalize_stale_timelapses()
-        assert caplog.messages.count(f'Timelapse {tid} encode refused: {reason}') == 1
+    # Each sweep now ends the blocked operation. Never rewrite a terminal row.
+    review_db.execute(text("UPDATE timelapse_publications SET state='blocked',reason_code=:reason WHERE kind='encode'"),
+                      {'reason': reason})
+    review_db.commit()
+    writer.finalize_stale_timelapses()
+    writer.finalize_stale_timelapses()
+    assert caplog.messages.count(f'Timelapse {tid} encode refused: {reason}') == 1
+    assert review_db.execute(text("SELECT state,abandoned_reason FROM timelapse_publications "
+                                  "WHERE kind='encode'")).one() == ('abandoned', reason)
 
 
 def test_completion_without_its_audit_receipt(encoder, review_db, caplog):

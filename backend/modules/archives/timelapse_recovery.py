@@ -11,18 +11,16 @@ from sqlalchemy import select, text
 
 from core.audit import log_audit
 from core.timelapse_frame_retirement import operation
-from core.timelapse_manifest import _root, _names, MAX_OBJECTS, ManifestUnavailable, root_relative_facts
+from core.timelapse_manifest import _root, _names, _parent, _parts, MAX_OBJECTS, ManifestUnavailable, root_relative_facts
 from core.timelapse_media_lock import acquire_media_guard, MediaGuardUnavailable
 from core.timelapse_media_worker import file_facts
+from core.timelapse_ownership_schema import anchors
 from core.timelapse_publication_recovery import leftovers, publications
 from core.timelapse_publication_schema import facts, namespaces
 from core.timelapse_publication_validation import STABLE, FILE
 from .timelapse_frame_publication import _directory, _file, _same
 
 log = logging.getLogger('odin.timelapse')
-# Registered under the same exclusive lock as recovery. Completed IDs need
-# no protection. A worker in another process holds its own copy of the lock.
-started = set()
 
 
 def leftover(path, size, reason):
@@ -30,9 +28,39 @@ def leftover(path, size, reason):
 
 
 def record(db, state, items, tid=None, nonce=None, actor=None):
+    # SQLite's CURRENT_TIMESTAMP rounds to seconds. Retention must distinguish
+    # a subsequent change from the one that prompted this attention record.
+    stamp = datetime.now(timezone.utc)
     for item in items:
         db.execute(leftovers.insert().values(id=uuid.uuid4().hex, state=state, timelapse_id=tid,
-                    version_nonce=nonce, actor_id=actor, **item))
+                    version_nonce=nonce, actor_id=actor, created_at=stamp, **item))
+
+
+def attention_changed(root, rows):
+    """A scheduling hint only. Retirement always rechecks the full proofs."""
+    try:
+        with _root(root) as (fd, identity):
+            for row in rows:
+                # A sealed child excluded with an unverified folder has no
+                # independent observation. Only check the folder itself.
+                if row['reason'] == 'unverified' and row['byte_count'] is None:
+                    continue
+                try:
+                    with _parent(fd, _parts(row['relative_path']), identity, {}) as (parent, name):
+                        info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                except FileNotFoundError:
+                    if row['reason'] != 'missing':
+                        return True
+                    continue
+                stamp = row['created_at']
+                if stamp.tzinfo is None:
+                    stamp = stamp.replace(tzinfo=timezone.utc)
+                if (row['reason'] == 'missing' or info.st_size != row['byte_count']
+                        or info.st_ctime_ns > int(stamp.timestamp() * 1_000_000_000)):
+                    return True
+    except (OSError, ManifestUnavailable):
+        return False
+    return False
 
 
 def _orphans(db, fd):
@@ -50,18 +78,22 @@ def _orphans(db, fd):
                 record(db, 'orphan', [leftover(name, info.st_size, 'unbound_folder')])
 
 
-def _unlink_verified(directory, name, expected, check):
-    # FILE includes ctime. Recheck both the open descriptor and the directory
-    # entry against the same timestamp after hashing, just before unlink.
+def _unlink_verified(directory, name, expected, check, *, pending_rename=False):
+    # Rename may change ctime before its publication receipt is committed.
+    # In that gap only, prove ownership from the other stored fields and
+    # digest. Always check for changes during verification, including ctime.
+    fields = tuple(k for k in FILE if k != 'ctime_ns') if pending_rename else FILE
     info = os.stat(name, dir_fd=directory, follow_symlinks=False)
-    _same(_file(info, expected['digest_sha256']), expected, FILE)
+    before = _file(info, expected['digest_sha256'])
+    _same(before, expected, fields)
     source = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     try:
         actual = file_facts(source, time.monotonic() + 60)
-        _same(actual, expected, FILE + ('digest_sha256',))
+        _same(actual, expected, fields + ('digest_sha256',))
+        _same(actual, before, FILE)
         check()
-        _same(_file(os.fstat(source), actual['digest_sha256']), expected, FILE)
-        _same(_file(os.stat(name, dir_fd=directory, follow_symlinks=False), actual['digest_sha256']), expected, FILE)
+        _same(_file(os.fstat(source), actual['digest_sha256']), before, FILE)
+        _same(_file(os.stat(name, dir_fd=directory, follow_symlinks=False), actual['digest_sha256']), before, FILE)
         os.unlink(name, dir_fd=directory)
         os.fsync(directory)
     finally:
@@ -90,11 +122,13 @@ def _frame_destination(fd, identity, guard, row, saved):
         if 'private_creation' not in saved or 'output' not in saved:
             return [leftover(path, size, 'unconfirmed_output')]
         expected = root_relative_facts(saved['output'], device, identity.device)
-        # A rename changes ctime. As in FrameJournal.resume, publish_pending
-        # has no destination stamp yet. Pin it for the entire verification.
         stamp = row['published_ctime_ns']
-        expected['ctime_ns'] = info.st_ctime_ns if stamp is None else stamp
-        _unlink_verified(child, name, expected, check)
+        if stamp is None:
+            if row['phase'] != 'publish_pending':
+                return [leftover(path, size, 'unconfirmed_output')]
+        else:
+            expected['ctime_ns'] = stamp
+        _unlink_verified(child, name, expected, check, pending_rename=stamp is None)
         return []
     except FileNotFoundError:
         return []
@@ -155,7 +189,7 @@ def _private(fd, identity, guard, row, saved):
 def _abandon(db, guard, fd, identity, identifier):
     row = db.execute(select(publications).where(publications.c.operation_id == identifier)
                      .with_for_update()).mappings().one()
-    if row['state'] not in ('active', 'blocked') or identifier in started:
+    if row['state'] not in ('active', 'blocked'):
         return
     if row['kind'] in ('frame', 'encode') and db.execute(select(namespaces.c.namespace_id).where(
             namespaces.c.lifetime_nonce == row['source_lifetime'], namespaces.c.phase == 'retiring')).first():
@@ -207,27 +241,55 @@ def _abandon(db, guard, fd, identity, identifier):
               {'operation_id': identifier, 'kind': kind, 'leftovers': remaining})
     guard.assert_root_identity(identity)
     db.commit()
+    if kind == 'encode':
+        from .timelapse_refusals import warn_refusal
+        warn_refusal(tid, row['reason_code'] or 'phase_uncertain')
+
+
+def _resume_encode(sessions, guard, fd, identity, row):
+    """A finished codec output can still be published without restarting the worker."""
+    from .timelapse_encode import EncodeJournal
+    journal = EncodeJournal(sessions=sessions, root_fd=fd, root_identity=identity, guard=guard,
+                            nonce=row.source_nonce, timelapse_id=row.source_timelapse_id,
+                            printer_id=row.source_printer_id, job_id=row.scheduled_job_id)
+    try:
+        return journal.resume(row.operation_id)
+    except MediaGuardUnavailable:
+        raise
+    except Exception:
+        # Abandonment reloads the current phase and checks ownership afresh.
+        guard.assert_root_identity(identity)
+        return False
 
 
 def recover_publications(sessions, root):
     try:
-        # The ID argument is validated by the guard but the lock is root-wide.
+        # Capture, encode and edit hold this root-wide exclusive flock from
+        # before admission until their descriptors close. A surviving worker
+        # retains its copy. A busy root skips the whole sweep before any SQL.
         with acquire_media_guard(root, 1) as guard, _root(root) as (fd, identity):
             guard.assert_root_identity(identity)
             with sessions() as db:
-                pending = db.execute(select(publications.c.operation_id).where(
-                    publications.c.state.in_(('active', 'blocked')))).scalars().all()
+                p = publications.c
+                pending = db.execute(select(p.operation_id, p.kind, p.state, p.phase, p.source_nonce,
+                    p.source_timelapse_id, p.source_printer_id, anchors.c.scheduled_job_id)
+                    .outerjoin(anchors, anchors.c.operation_id == p.source_nonce)
+                    .where(p.state.in_(('active', 'blocked')))).all()
                 _orphans(db, fd)
                 guard.assert_owned()
                 db.commit()
-            for identifier in pending:
+            for row in pending:
                 try:
+                    if (row.kind == 'encode' and row.state == 'active'
+                            and row.phase in ('output_ready', 'publish_pending', 'published')
+                            and _resume_encode(sessions, guard, fd, identity, row)):
+                        continue
                     with sessions() as db:
-                        _abandon(db, guard, fd, identity, identifier)
+                        _abandon(db, guard, fd, identity, row.operation_id)
                 except MediaGuardUnavailable:
                     raise
                 except Exception:
-                    log.warning('Could not recover interrupted timelapse operation %s', identifier)
+                    log.warning('Could not recover interrupted timelapse operation %s', row.operation_id)
     except MediaGuardUnavailable:
         return False
     except Exception:
@@ -256,7 +318,8 @@ def fail_damaged_capture(journal, root):
         media = db.get(Timelapse, journal.tid)
         media.status = 'failed'
         media.completed_at = datetime.now(timezone.utc)
-        record(db, 'attention', issues.values(), journal.tid, journal.nonce)
+        record(db, 'attention', (item for item in issues.values() if item['reason'] != 'contains_unverified'),
+               journal.tid, journal.nonce)
         log_audit(db, 'timelapse_encode_failed', 'timelapse', journal.tid,
                   {'reason': 'frame_mismatch', 'ownership_nonce': journal.nonce, 'frame_count': row['frame_count']})
         journal.guard.assert_root_identity(journal.root_identity)

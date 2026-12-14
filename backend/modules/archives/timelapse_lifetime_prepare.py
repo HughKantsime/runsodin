@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from core.timelapse_media_lock import acquire_media_guard
 from core.timelapse_media_errors import RecordingConflict
 from core.timelapse_manifest import ManifestUnavailable
-from .timelapse_recovery import record, leftover
+from .timelapse_recovery import record, leftover, attention_changed
 from core.timelapse_manifest import root_relative_facts,_root,_parent,_parts,_facts,_owned as owned_object,_names,MediaManifest,ObjectIdentity,MAX_OBJECTS,MAX_DEPTH
 from core.timelapse_publication_schema import lifetimes,versions,namespaces,bindings as frame_bindings,publications,facts as publication_facts,retained
 from core.timelapse_retirement_membership_schema import bindings,members
@@ -34,11 +34,11 @@ def _inventory(db,media,owner,*,graph_scope=None):
  lifetime=life['lifetime_nonce'] if life else nonce
  ops=_bounded(db,publications,(publications.c.source_lifetime==lifetime)|(publications.c.result_lifetime==lifetime))
  opids=[r['operation_id'] for r in ops]
- abandoned={r['destination_path'] for r in ops if r['kind']=='frame' and r['state']=='abandoned'
-            and r['phase'] in ('publish_pending','published')}
- if abandoned:
-  abandoned.intersection_update(db.execute(select(leftovers.c.relative_path).where(
-      leftovers.c.version_nonce==lifetime,leftovers.c.state=='abandoned')).scalars())
+ abandoned=set(db.scalars(select(publications.c.destination_path).join(leftovers,
+     (leftovers.c.version_nonce==publications.c.source_nonce)&
+     (leftovers.c.relative_path==publications.c.destination_path)).where(
+     publications.c.source_lifetime==lifetime,publications.c.kind=='frame',publications.c.state=='abandoned',
+     publications.c.phase.in_(('publish_pending','published')),leftovers.c.state=='abandoned')))
  selected_facts=_bounded(db,publication_facts,publication_facts.c.operation_id.in_(opids))
  from modules.archives.timelapse_speed_dependencies import physical_partition
  owned_ops,outgoing_speed=physical_partition(db,lifetime,ops,scope=graph_scope)
@@ -225,7 +225,7 @@ def _capture(root,identity,inv,links,expected,deadline,issues=None):
   for path,item in list((issues or {}).items()):
    parent=path.rpartition('/')[0]
    if parent in results and item['reason']!='missing':
-    exclude(parent,results[parent].byte_count,'contains_unverified')
+    exclude(parent,None,'contains_unverified')
   for path,v in list(results.items()):
    if v.kind=='absent' and path.rpartition('/')[0] in (issues or {}):
     del results[path],links[path]
@@ -276,11 +276,17 @@ def _reopen(db,plan,count):
  _progress(db,plan)
 
 
+def _attention(db,pending):
+ rows=db.execute(select(leftovers).where(pending).order_by(leftovers.c.relative_path)).mappings().all()
+ return rows,[leftover(r['relative_path'],r['byte_count'],r['reason']) for r in rows]
+
+
 def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evidence=None,_budget=None,release=False):
  """Own one preparation transaction/guard; no filesystem mutation beyond existing guard."""
  if not isinstance(engine,Engine) or type(tid) is not int or tid<=0 or type(expected_nonce) is not str:_refuse('unknown_authority')
  _floor(principal)
  if release and (_evidence is None or principal['id']<=0):_refuse('unknown_authority')
+ pending=(leftovers.c.version_nonce==expected_nonce)&(leftovers.c.state=='attention')
  sealed=None
  try:
   with acquire_media_guard(root,tid) as guard,_root(root) as (_,identity):
@@ -291,6 +297,9 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
      principal=fresh_action_principal(db,_evidence)
     _actor(db,principal);media,owner=_owned(db,tid,principal)
     if media.ownership_operation_id!=expected_nonce:_refuse('ownership_changed')
+    if _evidence is None:
+     saved,previous=_attention(db,pending)
+     if saved and not attention_changed(root,saved):raise RecordingConflict(previous)
     if media.retirement_operation_id is not None:
      b=db.execute(select(bindings).where(bindings.c.operation_id==expected_nonce)).mappings().first()
      if b is None:_refuse('phase_uncertain') # explicit legacy dispatch; never reinterpret old plans
@@ -299,7 +308,6 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
      saved_device=db.execute(select(intent.c.root_device).where(intent.c.operation_id==expected_nonce)).scalar_one_or_none()
      if saved_device is None:_refuse('phase_uncertain')
      validate_evidence(db,expected_nonce,rows,identity,stored_device=saved_device)
-     if _evidence is None:return PreparedRetirement(expected_nonce,'pending',False)
      from .timelapse_lifetime_action import _load
      sealed=_load(db,tid,principal,expected_nonce,identity,graph_scope=graph_scope,budget=_budget)
      if (sealed['intent']['state']!='pending' or sealed['quarantine'] or sealed['unlinks']
@@ -312,17 +320,22 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
    deadline=_budget.deadline if _budget else begin_capture_deadline()
    links,expected=_sealed_links(sealed) if sealed else _links(inv)
    issues={}
-   manifest=_capture(root,identity,inv,links,expected,deadline,issues if _evidence is not None else None)
+   manifest=_capture(root,identity,inv,links,expected,deadline,issues)
    if _budget:_budget.consume(sum(v.byte_count for v in manifest.objects if v.kind=='file'))
    directory_rows,movement=capture_evidence(root,manifest,expected_nonce,deadline)
    for row in movement:
     path=manifest.objects[row['object_index']].relative_path
     f=expected[path].get('fact')
     if f and row['kind']=='file' and row['digest_sha256']!=f['digest_sha256']:
-     if _evidence is None:_refuse('object_changed')
      issues[path]=leftover(path,f['byte_count'],'object_changed')
    if any(path in links for path in issues):
     manifest,directory_rows,movement=_exclude_digests(manifest,links,issues,directory_rows,movement)
+   if sealed:
+    # An inaccessible parent also excludes its children. Account for every
+    # omitted sealed member without walking through an unverified directory.
+    for path in expected.keys()-links.keys()-issues.keys():
+     parent=issues[path.rpartition('/')[0]]
+     issues[path]=leftover(path,None,'missing' if parent['reason']=='missing' else 'unverified')
    with Session(engine) as db:
     from modules.archives.timelapse_snapshot_graph import fence_graph_scope
     graph_scope=fence_graph_scope(db,guard,identity,preparation=True,retirement_proofs=True)
@@ -336,14 +349,15 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
      lock_media_sources(db,((lifetimes,[inv['life']] if inv['life'] else []),(versions,inv['lifetime_versions']),(publications,inv['ops']),(publication_facts,inv['facts'])))
      _preparation_sharing(db,inv,tid,graph_scope=graph_scope,budget=_budget,links=links,expected=expected)
     guard.assert_root_identity(manifest.root)
-    pending=(leftovers.c.version_nonce==expected_nonce)&(leftovers.c.state=='attention')
     files=[issues[k] for k in sorted(issues)]
     if files and not release:
-     saved=db.execute(select(leftovers.c.relative_path,leftovers.c.byte_count,leftovers.c.reason)
-         .where(pending).order_by(leftovers.c.relative_path)).mappings().all()
-     if saved!=files:
+     # The enclosing folder stays in the release plan, but isn't a second
+     # identity failure. Keep one attention row per affected object.
+     attention=[f for f in files if f['reason']!='contains_unverified']
+     saved,previous=_attention(db,pending)
+     if previous!=attention or attention_changed(root,saved):
       db.execute(leftovers.delete().where(pending))
-      record(db,'attention',files,tid,expected_nonce)
+      record(db,'attention',attention,tid,expected_nonce)
       db.commit()
      raise RecordingConflict(files)
     db.execute(leftovers.delete().where(pending))
@@ -412,7 +426,7 @@ def _exclude_digests(manifest,links,issues,parents,moves):
  for path in list(issues):
   parent=path.rpartition('/')[0]
   if parent in values and issues[path]['reason']!='missing':
-   issues[parent]=leftover(parent,values[parent].byte_count,'contains_unverified')
+   issues[parent]=leftover(parent,None,'contains_unverified')
  for path in issues:links.pop(path,None)
  kept=tuple(v for v in manifest.objects if v.relative_path in links)
  indices={v.relative_path:i for i,v in enumerate(kept)}

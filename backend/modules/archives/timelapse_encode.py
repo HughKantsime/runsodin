@@ -233,8 +233,6 @@ class EncodeJournal(FrameJournal):
                 result_nonce=result_nonce,result_lifetime=self.nonce,result_tid=self.tid,phase='admitted',state='active',revision=1,
                 reason_code=None,published_ctime_ns=None,completed_at=None,**make_recipe('encode').columns())
             db.execute(publications.insert().values(**values))
-            from . import timelapse_recovery
-            timelapse_recovery.started.add(identifier)
             additions=[dict(self.stored(_directory(os.fstat(self.root_fd)),space['device']),role=role,relative_path='')
                 for role in ('root','output_parent')]
             additions.extend(self.stored(value,space['device']) for value in source_facts)
@@ -292,9 +290,6 @@ class EncodeJournal(FrameJournal):
                 _refuse('publication_mismatch')
             if target=='complete':
                 with self.sessions() as db:self._authority(db,op=current,completed=True)
-        if target=='complete':
-            from . import timelapse_recovery
-            timelapse_recovery.started.discard(identifier)
         return self.load(identifier)
 
     def work(self,identifier):
@@ -369,8 +364,9 @@ class EncodeJournal(FrameJournal):
             warn_refusal(self.tid, 'phase_uncertain')
             return False
         expected=self.live(next(value for value in saved if value['role']=='output'),device)
-        private=self._private(row,saved);namespace=self._namespace(row)
+        private=self._private(row,saved);namespace=None
         try:
+            namespace=self._namespace(row)
             self.inventory(namespace)
             for value in saved:
                 if value['role']=='source':self._verify(namespace,value['relative_path'].split('/')[-1],self.live(value,device))
@@ -399,7 +395,10 @@ class EncodeJournal(FrameJournal):
                 remove_frames(self,identifier,namespace)
                 return True
             _refuse('publication_mismatch')
-        finally:os.close(namespace);os.close(private)
+        finally:
+            try:
+                if namespace is not None:os.close(namespace)
+            finally:os.close(private)
 
 
 def encode_owned_timelapse(*,sessions,root,timelapse_id,printer_id,nonce,job_id):

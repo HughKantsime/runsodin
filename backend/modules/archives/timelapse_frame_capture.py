@@ -176,12 +176,7 @@ def capture_owned_frame(*,sessions,root,http,base,printer_id,timelapse_id,nonce,
                 payload=bytes(data)
                 if time.monotonic()>=deadline or not valid_jpeg(payload) or time.monotonic()>=deadline:return False
                 identifier=journal.admit(payload)
-                try:
-                    return journal.write(identifier,payload)
-                except Exception:
-                    from . import timelapse_recovery
-                    timelapse_recovery.started.discard(identifier)
-                    raise
+                return journal.write(identifier,payload)
             finally:
                 if directory is not None:
                     # Retire ownership before close: an exception leaves the FD

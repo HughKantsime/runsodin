@@ -116,9 +116,6 @@ class FrameJournal:
                 _refuse()
             expected_facts=original_facts+[dict(value,operation_id=identifier) for value in added]
             if sorted(current_facts,key=lambda value:(value['role'],value['relative_path']))!=sorted(expected_facts,key=lambda value:(value['role'],value['relative_path'])):_refuse()
-        if target=='complete':
-            from . import timelapse_recovery
-            timelapse_recovery.started.discard(identifier)
         return self.load(identifier)
 
     def _block(self,row,reason):
@@ -128,8 +125,6 @@ class FrameJournal:
                     state='blocked',reason_code=reason,revision=row['revision']+1))
             if changed.rowcount!=1:_refuse()
             db.commit()
-            from . import timelapse_recovery
-            timelapse_recovery.started.discard(row['operation_id'])
 
     def _namespace(self,row):
         with self.sessions() as db:
@@ -221,7 +216,6 @@ class FrameJournal:
                 result_nonce=self.nonce,result_lifetime=self.nonce,result_tid=self.tid,phase='admitted',state='active',revision=1,
                 reason_code=None,published_ctime_ns=None,completed_at=None,**make_recipe('frame').columns())
             db.execute(publications.insert().values(**values))
-            from . import timelapse_recovery
             root=self.stored(_directory(os.fstat(self.root_fd)),device)
             for role,path,value in (('root','',root),('source_parent',space['relative_path'],dict(space)),('output_parent',space['relative_path'],dict(space))):
                 clean={key:value.get(key) for key in _directory(os.fstat(self.root_fd))};clean['kind']='directory'
@@ -232,7 +226,6 @@ class FrameJournal:
             except Exception:
                 db.rollback()
                 self.load(identifier)  # Refuse absent/unknown admission; never allocate another ID.
-            timelapse_recovery.started.add(identifier)
         return identifier
 
     def write(self,identifier,payload):
@@ -261,8 +254,9 @@ class FrameJournal:
             self._verify(private,'output.jpg',final)
             self._advance(identifier,'private_created','output_ready',snapshot=(row,saved),added=[dict(final,role='output',relative_path='output.jpg')])
         finally:
-            if output is not None:os.close(output)
-            os.close(private)
+            try:
+                if output is not None:os.close(output)
+            finally:os.close(private)
         return self.resume(identifier)
 
     def resume(self,identifier):
@@ -274,8 +268,9 @@ class FrameJournal:
         if row['state']=='blocked' and row['reason_code'] not in ('writer_active','file_io'):return False
         expected=next(value for value in saved if value['role']=='output')
         expected=self.live(expected,next(r['device'] for r in saved if r['role']=='root'))
-        private=self._private(row,saved);namespace=self._namespace(row)
+        private=self._private(row,saved);namespace=None
         try:
+            namespace=self._namespace(row)
             name=row['destination_path'].split('/')[-1]
             if row['phase']=='output_ready':
                 self._verify(private,'output.jpg',expected)
@@ -303,7 +298,10 @@ class FrameJournal:
                 self._advance(identifier,'published','complete',snapshot=(row,saved))
                 return True
             _refuse()
-        finally:os.close(namespace);os.close(private)
+        finally:
+            try:
+                if namespace is not None:os.close(namespace)
+            finally:os.close(private)
 
     def recover(self):
         with self.sessions() as db:
