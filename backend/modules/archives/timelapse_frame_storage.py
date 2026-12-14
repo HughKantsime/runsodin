@@ -1,5 +1,6 @@
 """Installation-wide frame totals from bound directories, on demand only."""
 import os
+from contextlib import ExitStack
 
 from sqlalchemy import func, or_, select
 
@@ -25,14 +26,8 @@ REASONS = {
 }
 
 
-def _spaces(db):
-    # A trim changes the video's frame count without changing the original JPEGs.
-    expected = select(func.count()).select_from(publications).where(
-        publications.c.frame_namespace_id == namespaces.c.namespace_id,
-        publications.c.kind == 'frame', publications.c.phase == 'complete',
-        publications.c.state == 'complete').scalar_subquery()
-    return db.execute(select(namespaces, Timelapse.status, expected.label('frame_count'),
-        lifetimes.c.original_timelapse_id, *(lifetimes.c['root_' + k] for k in STABLE))
+def _spaces(*columns):
+    return (select(*columns).select_from(namespaces)
         .join(bindings, (bindings.c.namespace_id == namespaces.c.namespace_id) &
               (bindings.c.lifetime_nonce == namespaces.c.lifetime_nonce))
         .join(lifetimes, lifetimes.c.lifetime_nonce == bindings.c.lifetime_nonce)
@@ -41,8 +36,18 @@ def _spaces(db):
                        versions.c.version_nonce == Timelapse.ownership_operation_id,
                        versions.c.lifetime_nonce == lifetimes.c.lifetime_nonce).exists())
         .where(namespaces.c.phase.in_(('bound', 'retiring')),
-               or_(Timelapse.status != 'deleting', Timelapse.id.is_(None)))
-        .order_by(namespaces.c.namespace_id).limit(MAX_OBJECTS + 1)).mappings().all()
+               or_(Timelapse.status != 'deleting', Timelapse.id.is_(None))))
+
+
+def _space(db, namespace_id):
+    # A trim changes the video's frame count without changing the original JPEGs.
+    expected = select(func.count()).select_from(publications).where(
+        publications.c.frame_namespace_id == namespaces.c.namespace_id,
+        publications.c.kind == 'frame', publications.c.phase == 'complete',
+        publications.c.state == 'complete').scalar_subquery()
+    return db.execute(_spaces(namespaces, Timelapse.status, expected.label('frame_count'),
+        *(lifetimes.c['root_' + k] for k in STABLE))
+        .where(namespaces.c.namespace_id == namespace_id)).mappings().one_or_none()
 
 
 def _matches(value, expected, device, root):
@@ -54,33 +59,39 @@ def _matches(value, expected, device, root):
 def frame_storage(db, root):
     totals = {key: {'count': 0, 'bytes': 0} for key in ('ready', 'capturing', 'failed', 'attention')}
     report = dict(totals, partial=False, issues=[])
-    spaces = _spaces(db)
+    spaces = db.execute(_spaces(namespaces.c.namespace_id, lifetimes.c.original_timelapse_id)
+        .order_by(namespaces.c.namespace_id).limit(MAX_OBJECTS + 1)).all()
     if not spaces:
         return report
     remaining = MAX_OBJECTS
     seen = set()
     with _root(root) as (fd, identity):
-        for space in spaces:
+        for namespace_id, timelapse_id in spaces:
             if not remaining:
                 report['partial'] = True
                 break
             remaining -= 1
-            reason = space['retiring_reason'] or ('interrupted' if space['phase'] == 'retiring' else None)
-            name = space['relative_path']
-            device = space['root_device']
+            reason = group = None
             count = size = 0
             try:
-                stored = {k: space['root_' + k] for k in STABLE}
-                if (name != 'frames_' + space['namespace_id'] or len(_parts(name)) != 1 or
-                        not _matches(identity, stored, device, identity)):
-                    raise ManifestUnavailable()
-                with _parent(fd, [name, 'frame'], identity, {}) as (folder, _):
-                    if not _matches(_facts(name, os.fstat(folder)), space, device, identity):
-                        raise ManifestUnavailable()
-                    # Snapshot one recording, then release the root-wide lock before
-                    # inspecting files through the retained directory descriptor.
-                    with acquire_media_guard(root, space['original_timelapse_id'], create=False) as guard:
+                # Keep the folder open for file inspection after releasing the root-wide guard.
+                with ExitStack() as folders:
+                    with acquire_media_guard(root, timelapse_id, create=False) as guard:
                         guard.assert_root_identity(identity)
+                        space = _space(db, namespace_id)
+                        if space is None:
+                            continue
+                        group = 'capturing' if space['status'] == 'encoding' else space['status']
+                        reason = space['retiring_reason'] or ('interrupted' if space['phase'] == 'retiring' else None)
+                        name = space['relative_path']
+                        device = space['root_device']
+                        stored = {k: space['root_' + k] for k in STABLE}
+                        if (name != 'frames_' + namespace_id or len(_parts(name)) != 1 or
+                                not _matches(identity, stored, device, identity)):
+                            raise ManifestUnavailable()
+                        folder, _ = folders.enter_context(_parent(fd, [name, 'frame'], identity, {}))
+                        if not _matches(_facts(name, os.fstat(folder)), space, device, identity):
+                            raise ManifestUnavailable()
                         names, cut = bounded_names(folder, remaining)
                         rows = db.execute(published_outputs().where(
                             publications.c.frame_namespace_id == space['namespace_id'],
@@ -117,10 +128,9 @@ def frame_storage(db, root):
                         reason = reason or 'frame_mismatch'
             except (ManifestUnavailable, OSError):
                 reason = reason or 'frame_mismatch'
-            group = 'capturing' if space['status'] == 'encoding' else space['status']
             if reason or group not in totals:
                 group = 'attention'
-                report['issues'].append({'id': space['original_timelapse_id'],
+                report['issues'].append({'id': timelapse_id,
                     'reason': REASONS.get(reason, 'The recording or its owner could not be verified.')})
             totals[group]['count'] += count
             totals[group]['bytes'] += size

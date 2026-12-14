@@ -649,23 +649,47 @@ def test_report_counts_uncommitted_jpeg(encoder, review_db):
     assert report['issues'][0]['id'] == encoder[1]
 
 
-def test_capture_can_publish_while_inspecting_another_folder(encoder, review_db, monkeypatch):
+@pytest.fixture
+def ordered_namespaces(monkeypatch):
+    from types import SimpleNamespace
+    from uuid import UUID
+    from modules.archives import timelapse_frame_namespace
+
+    # The report visits namespaces in ID order, independent of job order.
+    ids = iter([UUID(int=1), UUID(int=2)])
+    monkeypatch.setattr(timelapse_frame_namespace, 'uuid', SimpleNamespace(uuid4=ids.__next__))
+
+
+@pytest.mark.parametrize('change', ['first_frame', 'next_frame', 'retire'])
+def test_report_while_inspecting_another_folder(ordered_namespaces, encoder, review_db, monkeypatch, change):
     writer, _, root, _, _, _ = encoder
     review_db.execute(text("INSERT INTO jobs(id,item_name,printer_id,print_file_id,charged_to_org_id,status) "
                            "VALUES(445,'Next print',77,111,1,'printing')"))
     review_db.commit()
     ticket = writer.get_or_create_timelapse(review_db, 77, 445, return_ticket=True)
+    if change != 'first_frame':
+        for _ in range(2):
+            assert writer.capture_frame(77, ticket.timelapse_id, nonce=ticket.nonce, job_id=445)
+    if change == 'retire':
+        review_db.execute(text("UPDATE jobs SET status='completed' WHERE id=445"))
+        setting(review_db)
     stat = os.stat
-    published = []
+    changed = []
 
     def inspect(name, **kwargs):
-        if name == 'frame_000001.jpg' and not published:
-            published.append(False)
-            published[0] = writer.capture_frame(77, ticket.timelapse_id, nonce=ticket.nonce, job_id=445)
+        if name == 'frame_000001.jpg' and not changed:
+            changed.append(False)
+            if change == 'retire':
+                changed[0] = writer.encode_timelapse(ticket.timelapse_id, printer_id=77, nonce=ticket.nonce, job_id=445)
+            else:
+                changed[0] = writer.capture_frame(77, ticket.timelapse_id, nonce=ticket.nonce, job_id=445)
         return stat(name, **kwargs)
 
     monkeypatch.setattr(os, 'stat', inspect)
     report = frame_storage(review_db, root)
-    assert published == [True]
-    assert report['capturing']['count'] == 3 and not report['issues']
-    assert len(list(root.glob('frames_*/*.jpg'))) == 4
+    assert changed == [True]
+    assert len(list(root.glob('frames_*/*.jpg'))) == {'first_frame': 4, 'next_frame': 6, 'retire': 3}[change]
+    assert report['capturing']['count'] == (6 if change == 'next_frame' else 3)
+    assert report['ready'] == dict(count=0, bytes=0)
+    assert report['attention'] == dict(count=0, bytes=0)
+    assert not report['issues'] and not report['partial']
