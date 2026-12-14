@@ -2,17 +2,19 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from decimal import Decimal
 from threading import Event
 from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from core import filament_ledger as ledger
 from core.print_attempts import sqlalchemy_runner
 from core.spool_weight_changes import notify_after_spool_commit
 from tests.test_contracts.test_spool_rfid_identity import (
-    identity_engine, inventory, postgres_server, report, rows, seed, sync,
+    checklist, identity_engine, inventory, postgres_server, report, rows, seed, sync,
 )
 
 
@@ -81,7 +83,7 @@ def test_edit_and_weigh_override_clears_both_marks_and_returns_to_machine(invent
     with inventory.begin() as c:
         ledger.record_weighed_spool(sqlalchemy_runner(c), 56, 244.9)
     assert len(marks(inventory)) == 2
-    usage = rows(inventory, 'SELECT id FROM spool_usage ORDER BY id')
+    usage = rows(inventory, 'SELECT id FROM spool_usage WHERE weight_used_g > 0 ORDER BY id')
     sync(report(remain=50))  # Same reading, now just outside the 5 g band.
     assert balance(inventory)[:3] == (250, 250, 1)
     assert not marks(inventory)
@@ -93,8 +95,27 @@ def test_edit_and_weigh_override_clears_both_marks_and_returns_to_machine(invent
     sync(report(remain=51))
     assert balance(inventory)[:3] == (255, 255, 1)
     assert len(overrides(inventory)) == 1
-    assert rows(inventory, 'SELECT id FROM spool_usage ORDER BY id') == usage
+    assert rows(inventory, 'SELECT id FROM spool_usage WHERE weight_used_g > 0 ORDER BY id') == usage
+    from modules.inventory.routes.spools import get_spool
+    with Session(inventory) as db:
+        history = get_spool(56, dict(id=1, role='admin', group_id=1, org_id=1), db)['usage_history']
+    assert [(u['job_id'], u['notes']) for u in history if u['weight_used_g'] == 0] == [(None, details['reason'])]
     assert rows(inventory, 'SELECT grams FROM spool_weight_readings ORDER BY id') == [(250,), (255,)]
+
+
+def test_override_without_consumption_still_allows_undoing_tag_assignment(inventory, sync):
+    from modules.inventory.routes.rfid_onboarding import UndoBinding, undo_binding
+    seed(inventory)
+    sync(report(remain=95))
+    event_id = checklist(inventory)[0]['bound_event_id']
+    with inventory.begin() as c:
+        ledger.record_weighed_spool(sqlalchemy_runner(c), 56, 975)
+    sync(report(remain=95))
+    assert rows(inventory, 'SELECT weight_used_g FROM spool_usage') == [(0,)]
+    assert checklist(inventory)[0]['bound_event_id'] == event_id
+    with Session(inventory) as db:
+        result = undo_binding(56, UndoBinding(bound_event_id=event_id), dict(id=1, role='operator', group_id=1), db)
+    assert result['restored_spool_id'] == 56
 
 
 def test_unmarked_and_unknown_balances_follow_the_printer(inventory, sync):
@@ -126,6 +147,51 @@ def test_override_rolls_back_with_reading_and_marker(inventory):
     assert marks(inventory) == [('filament_balance_weighed:56',)]
     assert not overrides(inventory)
     assert not rows(inventory, 'SELECT id FROM spool_weight_readings')
+    assert not rows(inventory, 'SELECT id FROM spool_usage WHERE weight_used_g=0')
+
+
+@pytest.mark.parametrize('initial', [None, 0, -1, 'unknown', float('inf')])
+def test_invalid_initial_keeps_operator_balance(inventory, initial):
+    from modules.inventory.rfid_identity import measured_weight
+    assert measured_weight('X1C', None, 50, initial) is None
+    if initial == 'unknown' and inventory.dialect.name != 'sqlite':
+        pytest.skip('Only SQLite permits legacy text in a numeric column')
+    seed(inventory, sealed=False)
+    with inventory.begin() as c:
+        run = sqlalchemy_runner(c)
+        ledger.record_weighed_spool(run, 56, 500)
+        c.execute(text('UPDATE spools SET initial_weight_g=:initial WHERE id=56'), dict(initial=initial))
+        for step in (None, 1):
+            assert not ledger.record_ams_measurement(run, 56, 750, 1, step_g=step)
+    assert balance(inventory)[:3] == (500, 750, 1)
+    assert marks(inventory) == [('filament_balance_weighed:56',)]
+    assert rows(inventory, 'SELECT grams FROM spool_weight_readings') == [(750,)]
+    assert not overrides(inventory)
+
+
+@pytest.mark.parametrize('step,limit', [(Decimal('5.5'), 5.5), ('2', 2), (0, 0), (-1, 100),
+                                        ('unknown', 100), (float('inf'), 100), (float('nan'), 100)])
+def test_step_is_finite_or_uses_nominal_fallback(inventory, step, limit):
+    seed(inventory, sealed=False)
+    with inventory.begin() as c:
+        run = sqlalchemy_runner(c)
+        ledger.record_balance_edit(run, 56, 500)
+        assert not ledger.record_ams_measurement(run, 56, 500 + limit, 1, step_g=step)
+        assert ledger.record_ams_measurement(run, 56, 501 + limit, 1, step_g=step)
+    assert len(overrides(inventory)) == 1
+
+
+def test_both_paths_apply_reporting_step_for_the_slot(inventory, sync, monkeypatch):
+    from modules.inventory import rfid_identity
+    assert rfid_identity.ams_step_percent(1) == rfid_identity.ams_step_percent(17) == 1
+    step = Mock(return_value=2)
+    monkeypatch.setattr(rfid_identity, 'ams_step_percent', step)
+    seed(inventory, sealed=False, tag=report()['tag_uid'])
+    with inventory.begin() as c:
+        ledger.record_weighed_spool(sqlalchemy_runner(c), 56, 485)
+    sync(report(id='2', remain=50))
+    step.assert_called_once_with(3)
+    assert balance(inventory)[:3] == (485, 500, 1)
 
 
 def test_gram_unit_and_unknown_precision(inventory):

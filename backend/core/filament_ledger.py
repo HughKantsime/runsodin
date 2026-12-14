@@ -740,6 +740,21 @@ def create_rfid_spool(run, *, filament_id, qr_code, tag, tray_uuid, color_hex, c
              hex=color_hex, color=color_name, org=org_id)).fetchone()[0]
 
 
+def _ams_band(nominal, step_g):
+    """Without a usable roll weight, a reading cannot displace an operator balance."""
+    try:
+        nominal = float(nominal)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(nominal) or nominal <= 0:
+        return None
+    try:
+        step = float(step_g)
+    except (TypeError, ValueError, OverflowError):
+        return nominal / 10
+    return step if math.isfinite(step) and step >= 0 else nominal / 10
+
+
 def record_ams_measurement(run, spool_id, weight, printer_id, *, step_g=None) -> bool:
     """Record the reading and return whether the inventory balance changed.
 
@@ -762,10 +777,9 @@ def record_ams_measurement(run, spool_id, weight, printer_id, *, step_g=None) ->
     created = moment(created_at)
     timestamps = (moment(config_text(raw)) for raw in (weighed, edited) if raw is not None)
     marked = any(at and (not created or at >= created) for at in timestamps)
-    if marked and step_g is None:
-        step_g = (nominal or 0) / 10
+    band = _ams_band(nominal, step_g) if marked else None
     # Scaling a whole percentage can land a few floating-point digits past the boundary.
-    keep = marked and before is not None and abs(value - before) <= step_g + 1e-9
+    keep = marked and before is not None and (band is None or abs(value - before) <= band + 1e-9)
     at = _now()
     params = dict(weight=value, at=at, printer=printer_id, id=spool_id)
     if keep:
@@ -783,8 +797,11 @@ def record_ams_measurement(run, spool_id, weight, printer_id, *, step_g=None) ->
         run("DELETE FROM system_config WHERE key IN (:weighed,:edited)", keys)
         if before is not None:
             details = dict(before_g=before, after_g=value, printer_id=printer_id,
-                           reason=f"The AMS reading differed by more than {step_g:g} g "
+                           reason=f"The AMS reading differed by more than {band:g} g "
                                   "and replaced the weight set by the operator.")
+            # Spool history is separate from deduplicated readings. A correction uses no filament.
+            run("""INSERT INTO spool_usage(spool_id,weight_used_g,used_at,notes)
+                VALUES(:id,0,:at,:reason)""", dict(id=spool_id, at=at, reason=details['reason']))
             run("""INSERT INTO audit_logs(action,entity_type,entity_id,details)
                 VALUES('spool.ams_override','spool',:id,:details)""",
                 dict(id=spool_id, details=json.dumps(details)))

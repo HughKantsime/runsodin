@@ -531,7 +531,7 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
                 rfid_match.location_printer_id = printer_id
                 rfid_match.location_slot = ams_slot.slot_number
                 rfid_match.storage_location = None
-                rfid.accept_measurement(db, rfid_match, printer, ams_slot.remaining_percent)
+                rfid.accept_measurement(db, rfid_match, printer, ams_slot.remaining_percent, ams_slot.slot_number)
                 updated_slots.append({
                     "slot": ams_slot.slot_number, "type": ftype.value, "color": color_name,
                     "color_hex": slot_color_hex, "spool_id": rfid_match.id,
@@ -581,7 +581,7 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
                         raise HTTPException(409, "Spool association changed; retry synchronization") from None
                     raise
                 new_spool = db.get(Spool, new_id)
-                rfid.accept_measurement(db, new_spool, printer, ams_slot.remaining_percent)
+                rfid.accept_measurement(db, new_spool, printer, ams_slot.remaining_percent, ams_slot.slot_number)
                 log_audit(db, "inventory.rfid_created", "spool", new_spool.id,
                           rfid.audit_details(new_spool.id, tray, printer_id, ams_slot.slot_number) | review)
                 color_name = f"{library_entry.brand} {library_entry.name}".strip()

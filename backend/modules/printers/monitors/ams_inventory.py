@@ -271,10 +271,10 @@ def sync_ams_inventory(conn, printer_id, units, *, h3c=False):
             row = spools[spool_id]
             initial = row[3]
             percent = remaining_percent(tray.get('remain'))
-            weight = rfid.measured_weight(printer_model[0], printer_model[1], percent, initial)
+            weight, step = rfid.ams_measurement(*printer_model, percent, initial, number)
             conn.execute('UPDATE spools SET location_printer_id=?,location_slot=? WHERE id=?', (printer_id, number, spool_id))
             if weight is not None:
-                record_ams_measurement(qmark_runner(conn), spool_id, weight, printer_id, step_g=initial / 100)
+                record_ams_measurement(qmark_runner(conn), spool_id, weight, printer_id, step_g=step)
     # Persist observations only after all departures and destination writes.
     for number, tray in identified:
         identifier, assigned = conn.execute('SELECT id,assigned_spool_id FROM filament_slots WHERE printer_id=? AND slot_number=?', (printer_id, number)).fetchone()
