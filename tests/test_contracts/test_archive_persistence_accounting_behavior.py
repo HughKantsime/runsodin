@@ -149,6 +149,7 @@ def test_provider_delivery_is_queued_once_without_request_in_local_transaction(a
  assert archive.create_print_archive(7099,9,True) is not None
  with engine.connect() as conn:
   assert tuple(conn.execute(text('SELECT print_job_id,spool_id,spoolman_spool_id,grams_used,state FROM filament_delivery_outbox')).one())==(7099,7099,123,40,'pending')
+  assert conn.exec_driver_sql('SELECT count(*) FROM filament_delivery_outbox d JOIN spool_usage u ON u.id=d.usage_id AND u.print_job_id=d.print_job_id AND u.spool_id=d.spool_id').scalar_one()==1
   consumed=json.loads(conn.execute(text('SELECT consumption_json FROM print_archives WHERE print_job_id=7099')).scalar_one())
   assert all(x['quantity_provenance']=='sliced_estimate' for x in consumed)
 

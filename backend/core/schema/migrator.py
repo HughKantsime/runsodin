@@ -150,6 +150,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.087_alert_external_handoffs",
         "core.schema.migrations.088_printer_api_type_backfill",
         "core.schema.migrations.089_print_attempt_evidence",
+        "core.schema.migrations.090_spoolman_delivery",
         "core.schema.migrations.036_ctec_pilot",
     }
 )
@@ -546,6 +547,10 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
     if prior and prior != (checksum, dialect) and not superseded_055:
         raise MigrationError(f"Migration history mismatch: {migration_id}")
     table_successor = None
+    if migration_id == "python:007-attempt-accounting":
+        schema = inspect(connection)
+        if schema.has_table("filament_delivery_outbox") and any(c["name"] == "usage_id" for c in schema.get_columns("filament_delivery_outbox")):
+            table_successor = importlib.import_module("core.schema.migrations.090_spoolman_delivery")
     if migration_id == "python:077-label-designs":
         schema = inspect(connection)
         if schema.has_table("label_designs") and any(c["name"] == "subject" for c in schema.get_columns("label_designs")):
@@ -564,7 +569,9 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
     context_token = _ACTIVE_PYTHON_MIGRATION.set(migration_id)
 
     def validate():
-        if table_successor:
+        if table_successor and migration_id == "python:007-attempt-accounting":
+            table_successor.validate_attempt_accounting(connection)
+        elif table_successor:
             table_successor.validate(connection)
         elif offline_successor:
             # 080 only appends a label. Reflect once to validate either exact state,

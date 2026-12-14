@@ -159,7 +159,7 @@ from modules.system.sqlite_backup_guards import (
     _PURCHASE_COLUMNS,
     _ORIGIN_COLUMNS,
     _POWER_COLUMNS,
-    _required_sqlite_guards
+    _required_sqlite_guards, validate_delivery_queue
 )
 
 
@@ -206,6 +206,7 @@ def validate_database(path: Path) -> dict[str, object]:
             all_columns = {table: {row[0] for row in connection.execute(
                 "SELECT name FROM pragma_table_info(?)", (table,)).fetchall()}
                 for table in tables}
+            validate_delivery_queue(connection, all_columns)
             for table, required_columns in REQUIRED_COLUMNS.items():
                 columns = {
                     row[0]

@@ -37,7 +37,7 @@ SPOOLMAN_SPOOLS = [
 
 
 class SpoolmanPeer:
-    def __init__(self):
+    def __init__(self, port=0):
         self.requests = []
         self.spools = {s["id"]: json.loads(json.dumps(s)) for s in SPOOLMAN_SPOOLS}
         self.event = threading.Event()
@@ -65,6 +65,9 @@ class SpoolmanPeer:
                     if self.path.partition("?")[0] == "/api/v1/filament" and method == "GET":
                         return self._send(200, [s["filament"] for s in peer.spools.values()])
                     parts = self.path.strip("/").split("/")
+                    if len(parts) == 4 and parts[:3] == ["api", "v1", "spool"] and method == "GET":
+                        spool = peer.spools.get(int(parts[3]))
+                        return self._send(200, spool) if spool else self._send(404, {})
                     if len(parts) == 5 and parts[:3] == ["api", "v1", "spool"] and parts[4] == "use":
                         if method != "PUT":
                             return self._send(405, {"detail": "Method Not Allowed"})
@@ -83,7 +86,7 @@ class SpoolmanPeer:
             def do_POST(self): self._route("POST")
             def log_message(self, *a): pass
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -298,9 +301,9 @@ def test_printer_observed_completion_refused_by_spoolman_is_recorded_failed_not_
     assert _wait_outbox_state(engine, "failed")
     with engine.connect() as conn:
         row = conn.execute(text("SELECT spoolman_spool_id,grams_used,state,outcome_reason FROM filament_delivery_outbox")).one()
-        assert tuple(row) == (999, 40, "failed", "HTTP 404")
+        assert tuple(row) == (999, 40, "failed", "spool missing in Spoolman")
         assert conn.execute(text("SELECT remaining_weight_g FROM spools WHERE id=7099")).scalar_one() == 960
-    assert any("Spoolman usage failed" in r.getMessage() and "reason=HTTP 404" in r.getMessage() for r in caplog.records)
+    assert any("Spoolman usage failed" in r.getMessage() and "reason=spool missing in Spoolman" in r.getMessage() for r in caplog.records)
 
 
 def test_unreachable_spoolman_keeps_outbox_row_queued_for_retry(archive_case, monkeypatch):  # noqa: F811
@@ -313,16 +316,19 @@ def test_unreachable_spoolman_keeps_outbox_row_queued_for_retry(archive_case, mo
     monkeypatch.delenv("ODIN_ITAR_MODE", raising=False)
     with engine.begin() as conn:
         conn.execute(text("UPDATE spools SET spoolman_spool_id=42 WHERE id=7099"))
-    assert archive.create_print_archive(7099, 9, True) is not None
     closed = socket.socket(); closed.bind(("127.0.0.1", 0)); port = closed.getsockname()[1]; closed.close()
     monkeypatch.setattr(settings, "spoolman_url", f"http://127.0.0.1:{port}")
+    assert archive.create_print_archive(7099, 9, True) is not None
     assert archive.deliver_filament_outbox()["pending"] == 1
     with engine.connect() as conn:
         assert tuple(conn.execute(text("SELECT state,outcome_reason FROM filament_delivery_outbox")).one()) == (
-            "pending", "connect_failed: ConnectionError")  # requests (core.spoolman_client)
-    peer = SpoolmanPeer()
+            "pending", "not_sent: no connection")  # requests (core.spoolman_client)
+    peer = SpoolmanPeer(port)
     try:
-        monkeypatch.setattr(settings, "spoolman_url", peer.url)
+        assert settings.spoolman_url == peer.url
+        assert archive.deliver_filament_outbox()["sent"] == 0
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE filament_delivery_outbox SET next_attempt_at=CURRENT_TIMESTAMP"))
         assert archive.deliver_filament_outbox()["sent"] == 1
         assert peer.spools[42]["remaining_weight"] == pytest.approx(760.0)
     finally:
@@ -335,7 +341,7 @@ def test_interrupted_in_flight_delivery_is_recorded_unknown_not_resent(archive_c
         conn.execute(text("UPDATE spools SET spoolman_spool_id=42 WHERE id=7099"))
     assert archive.create_print_archive(7099, 9, True) is not None
     with engine.begin() as conn:  # claimed 20 minutes ago by a process that stopped
-        conn.execute(text("UPDATE filament_delivery_outbox SET state='in_flight', outcome_reason='claim:dead', "
+        conn.execute(text("UPDATE filament_delivery_outbox SET state='in_flight', outcome_reason='claim:dead', upstream_used_before=0, "
                           "attempt_started_at=datetime('now','-20 minutes')"))
     assert archive.recover_stale_outbox_claims() == 1
     monkeypatch.setattr(archive, "_sync_spoolman_consumption", REAL_ARCHIVE_SYNC)

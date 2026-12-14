@@ -30,6 +30,7 @@ from modules.inventory.filament_record import FILAMENT_RECORD_FIELDS, filament_r
 from modules.inventory.list_exports import SPOOL_EXPORT_PARAMS, csv_download, csv_value, export_filter_presence
 from modules.inventory.list_records import spool_records
 from modules.inventory.listing import LibraryFilters, SpoolFields, select_rows
+from modules.inventory.services import cancel_unlinked_deliveries
 from modules.inventory.stock import break_seal
 from modules.inventory.models import Spool
 from modules.printers.models import FilamentSlot, Printer
@@ -305,6 +306,7 @@ async def bulk_update_spools(body: dict, current_user: dict = Depends(require_ac
             result = db.execute(text("DELETE FROM spools WHERE id = :id AND status IN ('archived', 'empty')"),
                        {"id": sid})
             if result.rowcount:
+                cancel_unlinked_deliveries(db, sid, None)
                 break_seal(db, sid)
                 clear_spool_crossings(db, sid)
                 stage(db, "spool", sid, owners[sid], "deleted", [])

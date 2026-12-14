@@ -8,6 +8,7 @@ import type { Spool, Printer, CustomFieldDefinition } from '../../types'
 // 328px reserves a 300px card plus the 28px selection gutter; narrow phones
 // may use the full available width. Columns follow the container, not the viewport.
 interface SpoolGridProps {
+  deliveryCounts?: Record<number, number>
   spools: Spool[]
   printers?: Printer[]
   sortBy: string
@@ -29,7 +30,7 @@ interface SpoolGridProps {
   onDry: (spool: Spool) => void
   customFieldDefs?: CustomFieldDefinition[]
 }
-export default function SpoolGrid({ spools, printers, sortBy, groupByPrinter, group, board, summary, locations = [], onMove, searchQuery, selectedSpools, onToggleSelect, onLoad, onUnload, onUse, onArchive, onEdit, onSetSealed, onDry, customFieldDefs }: SpoolGridProps) {
+export default function SpoolGrid({ deliveryCounts, spools, printers, sortBy, groupByPrinter, group, board, summary, locations = [], onMove, searchQuery, selectedSpools, onToggleSelect, onLoad, onUnload, onUse, onArchive, onEdit, onSetSealed, onDry, customFieldDefs }: SpoolGridProps) {
   if (!spools || spools.length === 0) return null
 
   let sorted = [...spools]
@@ -67,7 +68,7 @@ export default function SpoolGrid({ spools, printers, sortBy, groupByPrinter, gr
           <CheckTarget className="absolute top-3 left-3 z-10"><input type="checkbox" aria-label={`Select ${spool.filament_name || spool.qr_code || `spool ${spool.id}`}`} checked={selectedSpools.has(spool.id)} onChange={() => onToggleSelect(spool.id)} className="absolute top-3 left-3 z-10 rounded border-[var(--brand-card-border)]" /></CheckTarget>
         )}
         <div className={canDo('spools.edit') ? 'pl-7' : ''}>
-          <SpoolCard spool={spool} onLoad={onLoad} onUnload={onUnload} onUse={onUse} onArchive={onArchive} onEdit={onEdit} onDry={onDry} onSetSealed={onSetSealed} printers={printers} customFieldDefs={customFieldDefs} />
+          <SpoolCard deliveryCount={deliveryCounts?.[spool.id]} spool={spool} onLoad={onLoad} onUnload={onUnload} onUse={onUse} onArchive={onArchive} onEdit={onEdit} onDry={onDry} onSetSealed={onSetSealed} printers={printers} customFieldDefs={customFieldDefs} />
           {movable(spool) && <label className="block text-sm mt-1">Move to…
             <select aria-label={`Move ${spool.qr_code || spool.id} to`} className="block max-w-full" value={spool.storage_location || ''}
               onChange={e => onMove?.(spool.id, e.target.value || null)}>

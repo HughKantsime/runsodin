@@ -845,6 +845,7 @@ def test_import_does_not_write_to_seal_storage(import_api):
     finally:
         event.remove(engine, "before_cursor_execute", record_write)
     assert writes == []
+    assert db.execute(text("SELECT COUNT(*) FROM filament_delivery_outbox")).scalar_one() == 0
 
 
 def test_core_spoolman_transport_has_no_inventory_imports():
