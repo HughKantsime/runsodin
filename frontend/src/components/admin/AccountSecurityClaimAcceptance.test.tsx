@@ -12,6 +12,7 @@ vi.mock('../../components/auth/SSOButton',()=>({default:()=>null}))
 vi.mock('./BackupRestore',()=>({default:()=>null}))
 vi.mock('./TroubleshootingPanel',()=>({default:()=>null}))
 vi.mock('./DataRetentionSettings',()=>({default:()=>null}))
+vi.mock('./TimelapseFrames',()=>({default:()=>null}))
 vi.mock('./ReportScheduleManager',()=>({default:()=>null}))
 vi.mock('./ChargebackReport',()=>({default:()=>null}))
 beforeEach(()=>{
