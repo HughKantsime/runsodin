@@ -40,7 +40,7 @@ def visible_printers(db, current_user):
     from core import license_lock
     from core.rbac import get_org_scope, should_filter_org
     from modules.printers.services import dispatch_unsupported_reason
-    from modules.printers.services import experimental_refusal
+    from modules.printers.services import dispatch_refusal, experimental_refusal
     statement = "SELECT " + _PRINTER_COLUMNS + " FROM printers"
     params = {}
     org = get_org_scope(current_user)
@@ -60,7 +60,8 @@ def visible_printers(db, current_user):
         printer.unavailable = (
             (None if printer.is_active else "inactive")
             or dispatch_unsupported_reason(printer)
-            or experimental_refusal(db, printer.id, printer.api_type)
+            or (dispatch_refusal if printer.api_type == 'elegoo_cc2' else experimental_refusal)(
+                db, printer.id, printer.api_type)
             or (None if licensed is None or license_lock.printer_allowed(licensed, printer.id, "N")
                 else "license_printer_locked"))
         printers.append(printer)

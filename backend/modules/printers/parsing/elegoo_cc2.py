@@ -148,3 +148,14 @@ def diagnostics(raw):
         # Tray names and brands are user-editable text. Only export the positions and states.
         safe['canvas_info']['trays'] = [{'slot': index, 'status': tray['status']} for index, tray in trays(raw)]
     return safe
+
+
+def slot_map(canvas):
+    """Accept only the active Canvas position, never guess a tray."""
+    canvas = obj(canvas)
+    if not canvas or canvas.get('canvas_list') == []:
+        return []
+    unit, tray = canvas.get('active_canvas_id'), canvas.get('active_tray_id')
+    if type(unit) != int or unit not in range(16) or type(tray) != int or tray not in range(4):
+        return None
+    return [{'t': 0, 'canvas_id': unit, 'tray_id': tray}]

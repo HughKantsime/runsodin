@@ -499,12 +499,11 @@ async def submit_studio_print(
     _validate_studio_print_file_name(filename)
     parsed_profile_metadata = _parse_studio_profile_metadata(profile_metadata)
     printer = _get_accessible_printer(db, target_printer_id, current_user)
-    from modules.models_library.queue_payload import TARGET_FIELDS, capture
+    from modules.models_library.queue_payload import PRINTER_PAYLOAD_SUFFIXES, TARGET_FIELDS, capture
     initial_target = capture(printer, TARGET_FIELDS)
     from modules.jobs.services import require_active_pin_printer
     require_active_pin_printer(printer)
-    compatible_suffixes = {'bambu': ('.3mf',), 'moonraker': ('.gcode',), 'prusalink': ('.gcode', '.bgcode'), 'octoprint': ('.gcode',), 'elegoo': ('.gcode',)}
-    if printer.api_type not in compatible_suffixes or Path(filename).suffix.lower() not in compatible_suffixes[printer.api_type]:
+    if Path(filename).suffix.lower() not in PRINTER_PAYLOAD_SUFFIXES.get(printer.api_type, ()):
         raise HTTPException(400, 'Uploaded file is incompatible with the selected printer API')
 
     if is_dry_run(request):

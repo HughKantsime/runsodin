@@ -110,6 +110,19 @@ def _get_printer_info(printer_id: int, *, connection=None) -> Optional[dict]:
             log.error("[dispatch] Printer credentials could not be decoded")
             return None
 
+    elif api_type == "elegoo_cc2":
+        from core.license_monitor import connection_fingerprint
+        from core.webhook_utils import split_device_host
+        from modules.printers.adapters.elegoo_cc2 import credentials
+        try:
+            serial, code = crypto.decrypt(api_key_raw).split('|', 1)
+            info['serial'], info['access_code'] = credentials(serial, code)
+            info['ip'], _ = split_device_host(api_host)
+            info['port'] = 80
+            info['fingerprint'] = connection_fingerprint(api_host, api_key_raw)
+        except Exception:
+            return None
+
     elif api_type == "moonraker":
         # api_key is an optional plain or Fernet-encrypted API key
         info["api_key"] = ""

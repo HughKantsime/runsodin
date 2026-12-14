@@ -107,3 +107,29 @@ describe.each([['table row', row], ['phone card', card]] as const)('Dispatch con
     expect(dispatch.className).not.toContain('text-emerald')
   })
 })
+
+describe.each([['table row', row], ['phone card', card]] as const)('manual CC2 send on the %s', (_name, mount) => {
+  it.each(['pending', 'scheduled'])('explains why Dispatch is off for a %s job', status => {
+    const reason = 'Sending jobs is Experimental on this printer and is off.'
+    const onAction = mount(job({ status, experimental_manual_dispatch: true, experimental_dispatch_disabled_reason: reason }))
+    const send = screen.getByRole('button', { name: 'Dispatch (Experimental)' })
+    expect(send).toBeDisabled()
+    expect(send.title).toBe(reason)
+    expect(screen.getByText(reason)).toBeVisible()
+    fireEvent.click(send)
+    expect(onAction).not.toHaveBeenCalled()
+  })
+
+  it('opens the usual dispatch confirmation for an assigned pending job', () => {
+    const onAction = mount(job({ status: 'pending', experimental_manual_dispatch: true, printer: { name: 'CC2' } }))
+    const send = screen.getByRole('button', { name: 'Dispatch (Experimental)' })
+    expect(send.title).toContain('not yet verified on a real printer')
+    fireEvent.click(send)
+    expect(onAction).toHaveBeenCalledWith('dispatch', 4, 'Bracket', 'CC2')
+  })
+
+  it.each([{ hold: true }, { printer_id: null }, { experimental_manual_dispatch: false }])('keeps dispatch hidden for %j', extra => {
+    mount(job({ status: 'pending', experimental_manual_dispatch: true, ...extra }))
+    expect(screen.queryByRole('button', { name: /^Dispatch/ })).toBeNull()
+  })
+})

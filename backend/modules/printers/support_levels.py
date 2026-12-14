@@ -7,6 +7,7 @@ Spec: .claude/specs/octoprint-adapter.md, Part 1.
   control stay refused until a platform superadmin turns them on for that printer.
 * The opt-in lives in ``system_config`` under ``CONFIG_KEY``:
   ``{printer_id: {"enabled": true, "by": user_id, "at": iso, "api_type": type}}``.
+  CC2 job sending uses a separate optional boolean, ``send_jobs``, on the same entry.
   ``api_type`` is stored so an opt-in never carries over to a different type.
 * Command checks fail closed on an unreadable opt-in store.
 """
@@ -54,7 +55,10 @@ UNSUPPORTED_NOT_ENABLED = 'printer_type_unsupported'
 UNSUPPORTED_REFUSAL = (f"{UNSUPPORTED_NOT_ENABLED}: ODIN has no support for this printer type, so job sending "
                        "and printer controls are off. Pause and stop still work, and so does monitoring.")
 
-CC2_DISPATCH_REFUSAL = 'printer_dispatch_unsupported: Sending jobs is not available for this printer type yet.'
+CC2_DISPATCH_REFUSAL = (
+    f"{EXPERIMENTAL_NOT_ENABLED}: Sending jobs is Experimental on this printer and is off. "
+    "A platform administrator can turn it on in this printer's Experimental features."
+)
 CC2_CONTROL_REFUSAL = 'printer_control_unsupported: This control is not available for this printer type yet.'
 
 # Experimental types that only monitor: job sending and every control are not built for them yet, so
@@ -167,9 +171,9 @@ def _read_store(db) -> dict:
     return {} if raw is None else _coerce(raw)
 
 
-def _entry_enabled(store, printer_id, api_type, name):
+def _entry_enabled(store, printer_id, api_type, name, flag='enabled'):
     entry = store.get(str(printer_id))
-    return (isinstance(entry, dict) and entry.get('enabled') is True and entry.get('api_type') == normalize(api_type)
+    return (isinstance(entry, dict) and entry.get(flag) is True and entry.get('api_type') == normalize(api_type)
             and name is not None and entry.get('name') == name)
 
 
@@ -181,9 +185,11 @@ def enrich_response_opt_ins(db, printers):
         store = {}  # Fail closed on an unreadable store.
     for p in printers:
         p.experimental_actions_enabled = opt_in_applies(p.api_type) and _entry_enabled(store, p.id, p.api_type, p.name)
+        p.experimental_send_jobs = (normalize(p.api_type) == 'elegoo_cc2'
+                                    and _entry_enabled(store, p.id, p.api_type, p.name, 'send_jobs'))
 
 
-def experimental_enabled(db, printer_id, api_type) -> bool:
+def experimental_enabled(db, printer_id, api_type, *, flag='enabled') -> bool:
     """True only for a well-formed entry, enabled, recorded for this printer's current type AND
     name. The name binds the entry to this printer: a recycled id (bulk delete, raw SQL, cascade)
     for a different printer never inherits an opt-in."""
@@ -196,7 +202,7 @@ def experimental_enabled(db, printer_id, api_type) -> bool:
         name = db.execute(text('SELECT name FROM printers WHERE id=:id'), {'id': printer_id}).scalar_one_or_none()
     except Exception:
         return False
-    return _entry_enabled(store, printer_id, api_type, name)
+    return _entry_enabled(store, printer_id, api_type, name, flag)
 
 
 def experimental_refusal(db, printer_id, api_type) -> Optional[str]:
@@ -233,7 +239,7 @@ def dispatch_refusal(db, printer_id, api_type) -> Optional[str]:
     """experimental_refusal, plus: a Supported type whose 'dispatch' capability is gated also needs
     the opt-in before any job is sent. Used at every job-sending boundary."""
     if normalize(api_type) == 'elegoo_cc2':
-        return CC2_DISPATCH_REFUSAL
+        return None if experimental_enabled(db, printer_id, api_type, flag="send_jobs") else CC2_DISPATCH_REFUSAL
     refusal = experimental_refusal(db, printer_id, api_type)
     if refusal is not None or DISPATCH not in gated_capabilities(api_type):
         return refusal
@@ -306,10 +312,11 @@ def enabled_for_printer(printer) -> bool:
     return opt_in_applies(printer.api_type) and command_refusal(printer) is None
 
 
-def set_experimental_enabled(db, printer, enabled: bool, user_id) -> dict:
+def set_experimental_enabled(db, printer, enabled: Optional[bool], user_id, *, send_jobs=None) -> dict:
     """Stage the opt-in on ``db`` (a Session); the caller audits and commits.
 
-    Returns {'changed': bool, 'enabled': bool}. Enabling an already-enabled printer
+    On change, 'enabling' says whether any feature went from off to on for the audit.
+    Enabling an already-enabled printer
     of the same type changes nothing, so the original actor and time are kept.
     """
     from core.models import SystemConfig
@@ -321,20 +328,24 @@ def set_experimental_enabled(db, printer, enabled: bool, user_id) -> dict:
     key = str(printer.id)
     api_type = normalize(printer.api_type)
     was_enabled = _entry_enabled(store, printer.id, api_type, printer.name)
-    if enabled:
-        if was_enabled:
-            return {'changed': False, 'enabled': True}
-        store[key] = {'enabled': True, 'by': user_id, 'at': datetime.now(timezone.utc).isoformat(), 'api_type': api_type,
-                      'name': printer.name}
+    cc2 = api_type == 'elegoo_cc2'
+    was_sending = cc2 and _entry_enabled(store, printer.id, api_type, printer.name, 'send_jobs')
+    if enabled is None:
+        enabled = was_enabled
+    sending = was_sending if send_jobs is None else cc2 and send_jobs is True
+    result = {'enabled': enabled, **({'send_jobs': sending} if cc2 else {})}
+    if (enabled, sending) == (was_enabled, was_sending) and (enabled or sending or key not in store):
+        return dict(result, changed=False)
+    if enabled or sending:
+        store[key] = dict(result, by=user_id, at=datetime.now(timezone.utc).isoformat(),
+                          api_type=api_type, name=printer.name)
     else:
-        if key not in store:
-            return {'changed': False, 'enabled': False}
         store.pop(key)
     if row is None:
         db.add(SystemConfig(key=CONFIG_KEY, value=store))
     else:
         row.value = store
-    return {'changed': True, 'enabled': enabled}
+    return dict(result, changed=True, enabling=(enabled and not was_enabled) or (sending and not was_sending))
 
 
 def forget_printer(connection, printer_id) -> None:

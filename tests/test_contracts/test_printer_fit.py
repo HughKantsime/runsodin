@@ -329,3 +329,25 @@ def test_upload_color_facts_preserve_missing_versus_explicit_grey(library, slice
     assert body['file_facts']['filament_colors'] == expected
     variants = client.get(f"/models/{body['model_id']}/variants", headers=headers).json()
     assert variants['variants'][0]['file_facts']['filament_colors'] == expected
+
+
+def test_manual_cc2_queue_accepts_gcode_and_fit_uses_sending_not_controls(farm, tmp_path):
+    from modules.printers import support_levels
+    from modules.printers.models import Printer
+    db, file_id = farm.db, farm.files['x1c']
+    printer = db.get(Printer, 24)
+    printer.api_type = 'elegoo_cc2'
+    support_levels.set_experimental_enabled(db, printer, True, 3)
+    db.commit()
+    assert 24 not in queue_accepts(db, file_id)
+    path = tmp_path / 'part.gcode'
+    path.write_bytes(b'T0\nG90\n')
+    db.execute(text("UPDATE print_files SET stored_path=:path,printer_model=NULL,compatible_api_types='elegoo_cc2' "
+                    "WHERE id=:id"), {'id': file_id, 'path': str(path)})
+    db.commit()
+    assert 24 in queue_accepts(db, file_id)
+    assert fit(db, file_id)['count'] == 0
+    support_levels.set_experimental_enabled(db, printer, False, 3, send_jobs=True)
+    db.commit()
+    assert fit(db, file_id)['printers'] == [{'id': 24, 'name': printer.name}]
+    assert 24 not in scheduler_takes(db, file_id)

@@ -14,6 +14,7 @@ from modules.printers.h3c_mapping import rack_preview, material_refusal as rack_
 from modules.printers.nozzle_capability import rack_tool_refusal
 from modules.printers.education_compatibility import evaluate_education_compatibility
 from modules.printers.support_levels import (
+    CC2_DISPATCH_REFUSAL, enrich_response_opt_ins,
     dispatch_refusal, matches_protocol_target, normalize as normalize_api_type, printer_type_for_write,
 )
 from modules.printers.dispatch_support import (

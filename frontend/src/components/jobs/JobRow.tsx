@@ -6,6 +6,7 @@ import JobCost from './JobCost'
 import JobNoStart from './JobNoStart'
 import FilamentCheckPanel from './FilamentCheckPanel'
 import CheckTarget from '../ui/CheckTarget'
+import { CAPABILITY_COPY } from '../../utils/supportLevels'
 import { displayName } from '../../utils/displayName'
 import PageState from '../ui/PageState'
 import { CheckCircle, XCircle, Trash2, AlertTriangle, Calendar, Pencil, GripVertical, ShoppingCart, MessageSquare, RefreshCw, Send, Loader2, ChevronUp, ChevronDown } from 'lucide-react'
@@ -113,6 +114,9 @@ function JobItemDetails({ job, onAction, nameClassName = 'font-medium text-sm' }
         <p className="text-xs text-[var(--brand-text-secondary)]">This printer has an unresolved start. An administrator can release it from the printer’s <a className="underline" href={`/printers/${job.printer_id}#dispatch-recovery`}>Dispatch recovery panel</a>.</p>
       )}
       <JobNoStart key={job.id} job={job} />
+      {job.experimental_dispatch_disabled_reason && canDo('jobs.start') && (
+        <p className="text-xs text-[var(--brand-text-secondary)]">{job.experimental_dispatch_disabled_reason}</p>
+      )}
       <JobWaitingReason job={job} onAction={onAction} />
       {(job.quantity == null || job.hold == null || job.is_locked == null) && (
         <div className="text-xs text-[var(--brand-text-muted)]">
@@ -206,6 +210,11 @@ function JobPrinterInfo({ job, pinnedPrinterName, filament }: { job: any; pinned
 }
 
 function JobActions({ job, onAction, isDispatching, dispatchFenced, correctionPrincipal, className = 'flex items-center gap-1' }: { job: any; onAction: (...args: any[]) => void; isDispatching?: boolean; dispatchFenced?: boolean; correctionPrincipal?: any; className?: string }) {
+  const manualSend = job.experimental_manual_dispatch === true
+  const dispatchLabel = manualSend ? 'Dispatch (Experimental)' : 'Dispatch'
+  const disabledReason = job.experimental_dispatch_disabled_reason
+  const dispatchTitle = manualSend ? disabledReason || CAPABILITY_COPY.cc2_sending.note
+    : `Dispatch to ${job.printer?.name || 'printer'} — uploads file via FTP and starts print`
   return (
     <div className={className}>
       {job.status === 'submitted' && canDo('jobs.approve') && (
@@ -218,7 +227,7 @@ function JobActions({ job, onAction, isDispatching, dispatchFenced, correctionPr
         <Button variant="ghost" size="icon" icon={RefreshCw} onClick={() => onAction('resubmit', job.id)} className="text-amber-400 hover:bg-amber-900/50" aria-label="Resubmit job" />
       )}
       <ManualRun job={job} />
-      {job.status === 'scheduled' && job.printer_id && !job.dispatch_unavailable && canDo('jobs.start') && (
+      {(job.status === 'scheduled' || (manualSend && job.status === 'pending' && !job.hold)) && job.printer_id && !job.dispatch_unavailable && canDo('jobs.start') && (
         <Button
           variant="ghost"
           size="sm"
@@ -227,10 +236,10 @@ function JobActions({ job, onAction, isDispatching, dispatchFenced, correctionPr
           onClick={() => !isDispatching && onAction('dispatch', job.id, displayName(job), job.printer?.name)}
           data-dispatching={isDispatching ? "true" : undefined}
           className="job-dispatch text-[var(--status-completed)] [.light_&]:text-[color-mix(in_srgb,var(--status-completed),black_45%)] hover:bg-[var(--brand-surface)]"
-          title={dispatchFenced ? 'Dispatch requires verification. Check the printer before any further dispatch.' : isDispatching ? 'Dispatching...' : `Dispatch to ${job.printer?.name || 'printer'} — uploads file via FTP and starts print`}
-          aria-label={dispatchFenced ? 'Dispatch requires verification' : isDispatching ? 'Dispatching...' : 'Dispatch to printer'}
-          disabled={isDispatching || dispatchFenced}
-        >Dispatch</Button>
+          title={dispatchFenced ? 'Dispatch requires verification. Check the printer before any further dispatch.' : isDispatching ? 'Dispatching...' : dispatchTitle}
+          aria-label={dispatchFenced ? 'Dispatch requires verification' : isDispatching ? 'Dispatching...' : manualSend ? dispatchLabel : 'Dispatch to printer'}
+          disabled={isDispatching || dispatchFenced || !!disabledReason}
+        >{dispatchLabel}</Button>
       )}
       {job.status === 'printing' && canDo('jobs.complete') && (
         <Button variant="ghost" size="icon" icon={AlertTriangle} onClick={() => onAction('markFailed', job.id, displayName(job))} className="text-red-400 hover:bg-red-900/50" aria-label="Mark job failed" />

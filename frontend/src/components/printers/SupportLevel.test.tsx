@@ -103,3 +103,21 @@ it.each([false, true])('hides the Bambu capability panel even with an HT tray (s
   expect(screen.queryByTestId('experimental-opt-in')).not.toBeInTheDocument()
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
 })
+
+it('keeps CC2 job sending off for a controls-only opt-in and changes only sending', async () => {
+  mount({ ...octo, api_type: 'elegoo_cc2', experimental_actions_enabled: true })
+  expect(screen.getByRole('checkbox', { name: /Allow pause/ })).toBeChecked()
+  const sending = screen.getByRole('checkbox', { name: 'Allow job sending (Experimental)' })
+  expect(sending).not.toBeChecked()
+  expect(screen.getByText(/Stay with the printer for the first jobs/)).toBeVisible()
+  fireEvent.click(sending)
+  await waitFor(() => expect(printerSupport.setExperimentalActions).toHaveBeenCalledWith(7, true, 'send_jobs'))
+})
+
+it('shows sending independently of CC2 controls and keeps both read-only for org admins', () => {
+  state.user.group_id = 3
+  mount({ ...octo, api_type: 'elegoo_cc2', experimental_send_jobs: true })
+  expect(screen.getByText(/Manual job sending is on/)).toBeVisible()
+  expect(screen.getByText(/Pause, resume and stop are off/)).toBeVisible()
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+})

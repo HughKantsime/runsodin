@@ -23,7 +23,7 @@ TARGET_FIELDS = ('id', 'name', 'org_id', 'shared', 'api_type', 'is_active', 'mac
 # File types each printer type can print: the one map for queue-time and schedule-time checks.
 PRINTER_PAYLOAD_SUFFIXES = {'bambu': ('.3mf',), 'moonraker': ('.gcode',),
                             'prusalink': ('.gcode', '.bgcode'), 'octoprint': ('.gcode',),
-                            'elegoo': ('.gcode',)}
+                            'elegoo': ('.gcode',), 'elegoo_cc2': ('.gcode',)}
 
 
 def printer_payload_refusal(row, target, *, allow_inactive=False):

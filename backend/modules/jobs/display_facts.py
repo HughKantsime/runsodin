@@ -71,7 +71,9 @@ def enrich_job_facts(db, jobs, actor):
     from modules.jobs.print_failure import jobs_with_completed_reject
     blocked = jobs_with_completed_reject(db, [j.id for j in jobs if j.status == 'failed'])
     no_starts = no_start_states(db, jobs)
-    from modules.printers.services import dispatch_unsupported_reason, is_kobra_s1
+    from modules.printers.services import (CC2_DISPATCH_REFUSAL, dispatch_unsupported_reason,
+                                           enrich_response_opt_ins, is_kobra_s1)
+    enrich_response_opt_ins(db, [p for p in printers if p.api_type == 'elegoo_cc2'])
     scheduled = {job.printer_id for job in jobs if job.status == 'scheduled'}
     # Offer Dispatch for send-capable models even when a runtime gate currently refuses it.
     unavailable = {p.id for p in printers if p.id in scheduled and (
@@ -83,6 +85,13 @@ def enrich_job_facts(db, jobs, actor):
     for job in jobs:
         job.outcome_correction_blocked = job.id in blocked
         job.dispatch_unavailable = job.printer_id in unavailable
+        # The scheduler never books the stock CC2. Offer its manual send on assigned pending jobs.
+        assigned = visible.get(job.printer_id)
+        job.experimental_manual_dispatch = bool(assigned and assigned.api_type == 'elegoo_cc2'
+                                                and job.status in ('pending', 'scheduled'))
+        job.experimental_dispatch_disabled_reason = (
+            CC2_DISPATCH_REFUSAL.partition(': ')[2]
+            if job.experimental_manual_dispatch and not assigned.experimental_send_jobs else None)
         job.no_start_state = no_starts.get(job.id)
         job.printer_has_dispatch_claim = job.printer_id in recovery
         job.ams_slot_nozzles = []

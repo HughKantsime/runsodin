@@ -60,7 +60,7 @@ def build_identity(creds,key,*,_recipe=False):
         if not isinstance(creds,dict) or not isinstance(key,bytes) or len(key)<32:
             return None
         protocol=creds.get('api_type')
-        if protocol not in ('bambu','moonraker','prusalink','octoprint','elegoo'):
+        if protocol not in ('bambu','moonraker','prusalink','octoprint','elegoo','elegoo_cc2'):
             return None
         host=_host(creds.get('ip'))
         port=creds.get('port',80)
@@ -71,12 +71,12 @@ def build_identity(creds,key,*,_recipe=False):
         if scheme not in ('http','https'):
             return None
         config={'api_type':protocol,'host':host,'port':port,'scheme':scheme}
-        if protocol=='bambu':
+        if protocol in ('bambu','elegoo_cc2'):
             serial=creds.get('serial')
             if not isinstance(serial,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',serial):
                 return None
             config['serial']=serial
-            target=['bambu-serial',serial.upper()]
+            target=[protocol+'-serial',serial.upper()]
         else:target=['http-origin',scheme,host,port]
         for name in ('access_code','api_key','username','password'):
             value=creds.get(name,'maker' if name=='username' and protocol=='prusalink' else '')

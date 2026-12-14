@@ -234,6 +234,9 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
                         raise TargetOwnershipLost()
                     elif not _readiness_confirmed(creds,deadline,readiness_reasons:=[]):
                         reason = readiness_reasons[0] if readiness_reasons else 'unknown'
+                        if creds['api_type'] == 'elegoo_cc2':
+                            from modules.printers.adapters.elegoo_cc2 import BUSY, NO_LIVE, NO_TRAY
+                            raise CapabilityRefused({'cc2_busy': BUSY, 'cc2_no_tray': NO_TRAY}.get(reason, NO_LIVE))
                         result=(False,f'Fresh printer readiness was not confirmed ({reason}); no print command was sent')
                     elif time.monotonic()>=deadline:
                         result=(False,'Dispatch preparation deadline elapsed; no print command was sent')
@@ -369,7 +372,9 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
                             if not recorded:
                                 result=(False,'Printer command outcome needs database reconciliation before retrying')
                             elif not accepted and not clean_refusal:
-                                result=(False,result[1]+'; Dispatch claim requires explicit reconciliation before retrying')
+                                from modules.printers.adapters.elegoo_cc2 import START_UNKNOWN
+                                if result[1] != START_UNKNOWN:
+                                    result=(False,result[1]+'; Dispatch claim requires explicit reconciliation before retrying')
     except CapabilityRefused as exc:
         result = (False, str(exc))
     except TargetOwnershipLost:

@@ -442,6 +442,45 @@ def _dispatch_elegoo(job_id: int, stored_path: str, remote_filename: str, creds:
     return True, "Print started"
 
 
+def _dispatch_elegoo_cc2(job_id, stored_path, remote_filename, creds, *, before_start=None):
+    from core.db import engine
+    from modules.printers.adapters.elegoo_cc2 import Refusal
+    from modules.printers.adapters.elegoo_cc2_upload import inspect_gcode, upload, UploadUncertain
+    from modules.printers.dispatch_readiness import cc2_ready
+    from modules.printers.elegoo_cc2_controls import StartRefused, start
+    from modules.printers.support_levels import dispatch_refusal
+
+    def authorize_chunk():
+        with engine.connect() as conn:
+            reason = dispatch_refusal(conn, creds['printer_id'], 'elegoo_cc2')
+        if reason:
+            raise Refusal(reason.partition(': ')[2])
+
+    if not remote_filename.lower().endswith('.gcode'):
+        return False, NoStartMessage('Send a .gcode file for this printer.')
+    try:
+        with open(stored_path, 'rb') as stream:
+            size, digest = inspect_gcode(stream)
+            live = cc2_ready(creds)
+            _ws(job_id, 'uploading', 'Uploading the file to the printer...')
+            upload(stream, size, digest, remote_filename, creds, live, authorize=authorize_chunk)
+    except Refusal as exc:
+        return False, NoStartMessage(str(exc))
+    except UploadUncertain:
+        raise DispatchOutcomeUncertain('The file upload could not be confirmed.') from None
+
+    if not _prepare_post_upload_gate(before_start) or not _post_upload_gate(before_start):
+        return False, _gate_refusal_message(before_start)
+    _ws(job_id, 'starting', 'File uploaded, sending print command...')
+    try:
+        _submit_print_command(start, creds, live, remote_filename)
+    except DispatchOutcomeUncertain as exc:
+        if isinstance(exc.__cause__, StartRefused):
+            return False, NoStartMessage(str(exc.__cause__))
+        raise
+    return True, 'Print started'
+
+
 def _dispatch_octoprint(job_id: int, stored_path: str, remote_filename: str, creds: dict, *, before_start=None) -> tuple[bool, str]:
     """Dispatch to an OctoPrint server: one multipart upload that selects and starts the file."""
     from modules.printers.adapters.octoprint import OctoPrintPrinter
@@ -553,6 +592,9 @@ def dispatch_job(printer_id: int, job_id: int) -> tuple[bool, str]:
         return False, f"Cannot retrieve credentials for printer {printer_id}"
 
     from modules.printers.dispatch_support import DISPATCH_API_TYPES, dispatch_unsupported_reason
+    if creds['api_type'] == 'elegoo_cc2' and _automatic.get():
+        from modules.printers.dispatch_support import automatic_dispatch_unsupported_reason
+        return False, automatic_dispatch_unsupported_reason(creds)
     unsupported = dispatch_unsupported_reason(creds)
     if unsupported:
         return False, unsupported
@@ -581,6 +623,8 @@ def dispatch_job(printer_id: int, job_id: int) -> tuple[bool, str]:
     # Validate options once, against the owned staged snapshot in dispatch_prepared.
 
     # File format validation: non-Bambu printers need .gcode
+    if api_type == 'elegoo_cc2' and not stored_path.lower().endswith('.gcode'):
+        return False, 'Send a .gcode file for this printer.'
     if api_type != "bambu" and stored_path.lower().endswith(".3mf"):
         return False, (
             f"{api_type.title()} printers cannot print .3mf files — they need pre-sliced .gcode. "
@@ -666,6 +710,8 @@ def _run_admitted_dispatch(job,creds,stored_path,remote_filename,print_options,e
         elif api_type == "octoprint":
             success, message = _dispatch_octoprint(job_id, stored_path, remote_filename, creds,
                                                    **({"before_start": before_start} if before_start is not None else {}))
+        elif api_type == "elegoo_cc2":
+            success, message = _dispatch_elegoo_cc2(job_id, stored_path, remote_filename, creds, before_start=before_start)
         elif api_type == "elegoo":
             success, message = _dispatch_elegoo(job_id, stored_path, remote_filename, creds,
                                                 **({"before_start": before_start} if before_start is not None else {}))
@@ -685,7 +731,10 @@ def _run_admitted_dispatch(job,creds,stored_path,remote_filename,print_options,e
         log.warning("[dispatch] Adapter outcome requires reconciliation for job %s", job_id)
         uncertain = True
         success, message = False, "Printer command outcome is unknown; explicit reconciliation is required before retrying"
-        if getattr(before_start, "refusal", None) is not None:
+        if api_type == 'elegoo_cc2':
+            from modules.printers.adapters.elegoo_cc2 import START_UNKNOWN
+            message = START_UNKNOWN
+        elif getattr(before_start, "refusal", None) is not None:
             message = _gate_refusal_message(before_start) + "; explicit reconciliation is required before retrying"
 
     if not success:

@@ -1,9 +1,9 @@
 """The scheduler only books connected printer types that can receive jobs."""
 import json
 import pytest
-from modules.printers.dispatch_support import DISPATCH_API_TYPES, dispatch_type_refusal, dispatch_unsupported_reason
+from modules.printers.dispatch_support import DISPATCH_API_TYPES, automatic_dispatch_unsupported_reason, dispatch_type_refusal, dispatch_unsupported_reason
 from modules.printers import support_levels
-from modules.printers.support_levels import CC2_DISPATCH_REFUSAL, MONITOR_ONLY_DETAIL, SUPPORTED, SUPPORT_TABLE, support_level
+from modules.printers.support_levels import MONITOR_ONLY_DETAIL, SUPPORTED, SUPPORT_TABLE, support_level
 from tests.test_contracts.test_cert_D_jobsB_scheduler import fleet, add_job, only_active, rows, run
 from tests.test_contracts.test_job_waiting_reason import reasons, JOBS_ONLY
 from sqlalchemy import text
@@ -42,9 +42,9 @@ def test_no_dispatch_printer_gets_no_scheduled_work_even_with_opt_in(production_
     _run(review_db)
     assert 10 not in _assigned(review_db, order_id)
 
-    # Write an opt-in straight into the store (the route refuses to: the type has nothing to opt in to).
+    # Even the separate sending opt-in must never grant automatic dispatch.
     with Session(review_db.get_bind()) as session:
-        support_levels.set_experimental_enabled(session, session.get(Printer, 10), True, 3)
+        support_levels.set_experimental_enabled(session, session.get(Printer, 10), True, 3, send_jobs=api_type == 'elegoo_cc2')
         session.commit()
     review_db.execute(text("UPDATE jobs SET printer_id=NULL, status='pending', scheduled_start=NULL, scheduled_end=NULL, match_score=NULL "
                            "WHERE order_item_id IN (SELECT id FROM order_items WHERE order_id=:o)"), {'o': order_id})
@@ -58,9 +58,10 @@ def test_anycubic_lan_is_supported_but_cannot_receive_jobs():
     assert dispatch_unsupported_reason({'api_type': 'anycubic_lan'}) == 'printer_dispatch_unsupported: ' + MONITOR_ONLY_DETAIL
 
 
-def test_cc2_dispatch_refusal_preserves_its_control_support():
-    assert dispatch_type_refusal('elegoo_cc2') == CC2_DISPATCH_REFUSAL
-    assert dispatch_unsupported_reason({'api_type': 'elegoo_cc2'}) == CC2_DISPATCH_REFUSAL
+def test_cc2_supports_manual_dispatch_only():
+    assert dispatch_type_refusal('elegoo_cc2') is None
+    assert dispatch_unsupported_reason({'api_type': 'elegoo_cc2'}) is None
+    assert 'only accepts jobs you send yourself' in automatic_dispatch_unsupported_reason({'api_type': 'elegoo_cc2'})
 
 
 @pytest.mark.parametrize('api_type', sorted(SUPPORT_TABLE.keys() - DISPATCH_API_TYPES))

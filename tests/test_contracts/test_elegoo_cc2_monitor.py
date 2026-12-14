@@ -630,3 +630,61 @@ def test_running_row_with_real_name_is_never_overwritten(farm):
         text('SELECT job_name,filename,status FROM print_jobs WHERE printer_id=9')
     ).one() == ('ODIN Dispatched Part', 'ODIN Dispatched Part', 'running')
 
+
+
+@both_databases
+def test_start_mailbox_only_the_original_monitor_can_publish_once(farm):
+    from modules.printers.dispatch_loading import _get_printer_info
+    db, broker, worker = farm
+    broker.full['machine_status'].update(status=1, sub_status=0)
+    broker.full['print_status']['state'] = 'standby'
+    thread = worker()
+    thread.session.open()
+    support_levels.set_experimental_enabled(db, db.get(Printer, 9), False, 3, send_jobs=True)
+    db.commit()
+    creds = _get_printer_info(9)
+    live = controls.get(db, 'cc2_live:9')
+    db.commit()
+    with ThreadPoolExecutor() as executor:
+        result = executor.submit(controls.start, creds, live, 'odin-dispatch-' + 'a' * 32 + '.gcode')
+        until = time.monotonic() + 4
+        while not result.done() and time.monotonic() < until:
+            controls.deliver(9, thread.session, thread.fingerprint)
+            time.sleep(.02)
+        assert result.result(timeout=1) is True
+    controls.deliver(9, thread.session, thread.fingerprint)
+    assert broker.methods().count(1020) == 1 and len(broker.sessions) == 1
+    old = controls.get(db, 'cc2_command:9')
+    controls.put(db, 'cc2_command:9', dict(old, phase='pending', claim_by=time.time() + 4))
+    db.commit()
+    thread.session.open()
+    controls.deliver(9, thread.session, thread.fingerprint)
+    assert broker.methods().count(1020) == 1
+
+
+@pytest.mark.parametrize('change', ['revoked', 'busy', 'tray', 'fault'])
+def test_start_rechecks_authority_and_live_state_at_publish(farm, change):
+    db, broker, worker = farm
+    broker.full['machine_status'].update(status=1, sub_status=0)
+    broker.full['print_status']['state'] = 'standby'
+    thread = worker()
+    thread.session.open()
+    support_levels.set_experimental_enabled(db, db.get(Printer, 9), True, 3, send_jobs=True)
+    controls.put(db, 'cc2_command:9', dict(id='test', phase='pending', session=thread.session.client_id,
+        action='start', filename='test.gcode', slots=[], claim_by=time.time() + 4, expires=time.time() + 15))
+    db.commit()
+
+    def during_spacing():
+        if change == 'revoked':
+            support_levels.set_experimental_enabled(db, db.get(Printer, 9), True, 3, send_jobs=False)
+            db.commit()
+        elif change == 'busy':
+            thread.session.raw['machine_status']['status'] = 5
+        elif change == 'fault':
+            thread.session.raw['machine_status']['exception_status'] = [109]
+        else:
+            thread.session.raw['canvas_info'] = dict(active_canvas_id=0, active_tray_id=1)
+    broker.queue(during_spacing)
+    controls.deliver(9, thread.session, thread.fingerprint)
+    assert controls.get(db, 'cc2_command:9')['error']
+    assert 1020 not in broker.methods()

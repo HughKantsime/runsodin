@@ -3,7 +3,7 @@ import re
 from collections.abc import Mapping
 
 
-DISPATCH_API_TYPES = frozenset({'bambu', 'moonraker', 'prusalink', 'octoprint', 'elegoo'})
+DISPATCH_API_TYPES = frozenset({'bambu', 'moonraker', 'prusalink', 'octoprint', 'elegoo', 'elegoo_cc2'})
 
 S1_BED_CLEAR_REQUIRED = 's1_bed_clear_required: Start Kobra S1 prints with Start next and confirm the bed is clear'
 KOBRA_DISPATCH_DETAIL = "This Kobra printer cannot dispatch through ODIN yet; start it attended and link the print to this job."
@@ -11,12 +11,10 @@ KOBRA_DISPATCH_DETAIL = "This Kobra printer cannot dispatch through ODIN yet; st
 
 def dispatch_type_refusal(api_type):
     """Why a configured printer type cannot receive jobs. Manual printers have no type."""
-    from modules.printers.support_levels import CC2_DISPATCH_REFUSAL, MONITOR_ONLY_DETAIL, SUPPORT_TABLE, UNSUPPORTED_REFUSAL
+    from modules.printers.support_levels import MONITOR_ONLY_DETAIL, SUPPORT_TABLE, UNSUPPORTED_REFUSAL
     kind = str(api_type or '').strip().casefold()
     if not kind or kind in DISPATCH_API_TYPES:
         return None
-    if kind == 'elegoo_cc2':
-        return CC2_DISPATCH_REFUSAL
     if kind in SUPPORT_TABLE:
         return 'printer_dispatch_unsupported: ' + MONITOR_ONLY_DETAIL
     return UNSUPPORTED_REFUSAL
@@ -68,6 +66,9 @@ def is_kobra_s1(printer):
 
 
 def automatic_dispatch_unsupported_reason(printer):
+    kind = printer.get('api_type') if isinstance(printer, Mapping) else getattr(printer, 'api_type', None)
+    if str(kind).strip().casefold() == 'elegoo_cc2':
+        return 'cc2_explicit_dispatch_required: This Experimental printer only accepts jobs you send yourself.'
     if is_kobra_s1(printer) and s1_sending_enabled():
         return 's1_explicit_dispatch_required: Kobra S1 requires attended explicit dispatch'
     return dispatch_unsupported_reason(printer)

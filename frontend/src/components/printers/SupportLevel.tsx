@@ -4,7 +4,7 @@ import { getCurrentUser } from '../../permissions'
 import { printerSupport } from '../../api/printerSupport'
 import { experimentalWarning, isMonitorOnlyType, optInApplies, CAPABILITY_COPY, GATED_CAPABILITIES, supportLevelOfPrinter } from '../../utils/supportLevels'
 
-type PrinterSupportFields = { id: number; api_type?: string | null; support_level?: unknown; support_source?: string | null; experimental_actions_enabled?: boolean }
+type PrinterSupportFields = { id: number; api_type?: string | null; support_level?: unknown; support_source?: string | null; experimental_actions_enabled?: boolean; experimental_send_jobs?: boolean }
 
 /** "Experimental" badge; nothing for a Supported printer. */
 export function SupportLevelBadge({ printer }: { printer: PrinterSupportFields }) {
@@ -19,12 +19,15 @@ function OptInPanel({ printer, capability }: { printer: PrinterSupportFields; ca
   const client = useQueryClient()
   const principal = getCurrentUser()
   const isSuperadmin = principal?.role === 'admin' && !principal?.group_id
-  const enabled = printer.experimental_actions_enabled === true
+  const sending = capability === 'cc2_sending'
+  const enabled = (sending ? printer.experimental_send_jobs : printer.experimental_actions_enabled) === true
   const copy = capability ? CAPABILITY_COPY[capability] : null
   const note = copy?.note ?? experimentalWarning(printer.api_type)
   const checkboxId = `experimental-${printer.id}-${capability || 'type'}`
   const save = useMutation({
-    mutationFn: (next: boolean) => printerSupport.setExperimentalActions(printer.id, next),
+    mutationFn: (next: boolean) => sending
+      ? printerSupport.setExperimentalActions(printer.id, next, 'send_jobs')
+      : printerSupport.setExperimentalActions(printer.id, next),
     retry: false,
     onSuccess: () => {
       client.invalidateQueries({ queryKey: ['printers'] })
@@ -68,5 +71,14 @@ export function ExperimentalOptIn({ printer, capabilities = false }: { printer: 
       </div>
     )
   }
-  return <OptInPanel printer={printer} capability={printer.api_type === 'elegoo_cc2' ? 'cc2_controls' : undefined} />
+  if (printer.api_type === 'elegoo_cc2') {
+    return (
+      <fieldset className="min-w-0">
+        <legend className="px-3 md:px-4 text-sm font-medium">Experimental features</legend>
+        <OptInPanel printer={printer} capability="cc2_controls" />
+        <OptInPanel printer={printer} capability="cc2_sending" />
+      </fieldset>
+    )
+  }
+  return <OptInPanel printer={printer} />
 }
