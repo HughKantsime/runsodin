@@ -20,6 +20,7 @@ from tests.test_contracts.test_api_token_delegation_behavior import token_client
     ('revision', 'relock: EducationAMSAuthorityUnavailable (Education read context unavailable; rollback required)'),
     ('configuration', 'persist: AMSTransitionUnavailable (AMS report persistence unavailable; rollback required)'),
     ('missing_report', 'persist: AMSTransitionUnavailable (AMS report freeze unavailable)'),
+    ('persist_db_error', 'persist: OperationalError'),
     ('commit_unconfirmed', 'commit: RuntimeError'), ('begin_unconfirmed', 'commit: RuntimeError'),
 ])
 def test_normal_teacher_read_endpoint_checks_after_network(token_client,review_db,monkeypatch,caplog,change,diagnostic):
@@ -88,6 +89,16 @@ def test_normal_teacher_read_endpoint_checks_after_network(token_client,review_d
     elif change == 'initial_begin':
         review_db.execute(text("UPDATE printers SET api_key='' WHERE id=9"))
         review_db.commit()
+    elif change == 'persist_db_error':
+        persist = service.persist_ams_report
+
+        def fail_after_writes(db, **kwargs):
+            # The inner writer wraps SQL errors. Fail outside it, still before commit.
+            persist(db, **kwargs)
+            assert db.execute(text('SELECT count(*) FROM ams_report_trays')).scalar_one() == 1
+            db.execute(text('SELECT * FROM synthetic_missing_table'))
+
+        monkeypatch.setattr(service, 'persist_ams_report', fail_after_writes)
     response=client.post('/education/submissions/14/ams-read',headers=headers,
         json={'revision':1,'printer_id':9,'selected_slots':[1]})
     assert not active
@@ -109,9 +120,12 @@ def test_normal_teacher_read_endpoint_checks_after_network(token_client,review_d
             'retriable': False, 'reason': 'ams_read_unconfirmed' if unconfirmed else 'ams_read_unavailable'}}
     with Session(review_db.get_bind()) as fresh:
         rows = fresh.execute(text('SELECT state FROM ams_read_generations')).scalars().all()
-        assert rows == ([] if early_failure else ['ready' if change in ('none','manager','commit_unconfirmed') else 'failed'])
-        assert fresh.execute(text('SELECT count(*) FROM ams_report_packets')).scalar_one()==(1 if change in ('none','manager','commit_unconfirmed') else 0)
-        assert fresh.execute(text('SELECT count(*) FROM ams_current_reads')).scalar_one()==(1 if change in ('none','manager','commit_unconfirmed') else 0)
+        ready = change in ('none', 'manager', 'commit_unconfirmed')
+        assert rows == ([] if early_failure else ['ready' if ready else 'failed'])
+        expected = 1 if ready else 0
+        assert fresh.execute(text('SELECT count(*) FROM ams_report_packets')).scalar_one() == expected
+        assert fresh.execute(text('SELECT count(*) FROM ams_report_trays')).scalar_one() == expected
+        assert fresh.execute(text('SELECT count(*) FROM ams_current_reads')).scalar_one() == expected
 
 
 def cancellation_fixture_worker(channel,config,key,owner,slots,incarnation,deadline):
