@@ -7,9 +7,10 @@ from core.timelapse_frame_retirement import namespaces
 from core.timelapse_manifest import (MAX_OBJECTS, ManifestUnavailable, _facts, _owned, _parent,
                                      _parts, _root, bounded_names, root_relative_facts)
 from core.timelapse_media_lock import acquire_media_guard
-from core.timelapse_publication_schema import bindings, facts, lifetimes, publications, versions
+from core.timelapse_publication_schema import bindings, lifetimes, publications, versions
 from core.timelapse_publication_validation import STABLE
 from .models import Timelapse
+from .timelapse_frame_publication import published_outputs
 
 REASONS = {
     'writer_active': 'Some frames were never saved completely.',
@@ -28,7 +29,8 @@ def _spaces(db):
     # A trim changes the video's frame count without changing the original JPEGs.
     expected = select(func.count()).select_from(publications).where(
         publications.c.frame_namespace_id == namespaces.c.namespace_id,
-        publications.c.kind == 'frame', publications.c.phase == 'complete').scalar_subquery()
+        publications.c.kind == 'frame', publications.c.phase == 'complete',
+        publications.c.state == 'complete').scalar_subquery()
     return db.execute(select(namespaces, Timelapse.status, expected.label('frame_count'),
         lifetimes.c.original_timelapse_id, *(lifetimes.c['root_' + k] for k in STABLE))
         .join(bindings, (bindings.c.namespace_id == namespaces.c.namespace_id) &
@@ -52,20 +54,17 @@ def _matches(value, expected, device, root):
 def frame_storage(db, root):
     totals = {key: {'count': 0, 'bytes': 0} for key in ('ready', 'capturing', 'failed', 'attention')}
     report = dict(totals, partial=False, issues=[])
-    first = db.scalar(select(lifetimes.c.original_timelapse_id).join(namespaces,
-        namespaces.c.lifetime_nonce == lifetimes.c.lifetime_nonce)
-        .where(namespaces.c.phase.in_(('bound', 'retiring'))).limit(1))
-    if first is None:
+    spaces = _spaces(db)
+    if not spaces:
         return report
     remaining = MAX_OBJECTS
     seen = set()
-    with acquire_media_guard(root, first, create=False) as guard, _root(root) as (fd, identity):
-        for space in _spaces(db):
+    with _root(root) as (fd, identity):
+        for space in spaces:
             if not remaining:
                 report['partial'] = True
                 break
             remaining -= 1
-            guard.assert_root_identity(identity)
             reason = space['retiring_reason'] or ('interrupted' if space['phase'] == 'retiring' else None)
             name = space['relative_path']
             device = space['root_device']
@@ -78,25 +77,35 @@ def frame_storage(db, root):
                 with _parent(fd, [name, 'frame'], identity, {}) as (folder, _):
                     if not _matches(_facts(name, os.fstat(folder)), space, device, identity):
                         raise ManifestUnavailable()
-                    names, cut = bounded_names(folder, remaining)
+                    # Snapshot one recording, then release the root-wide lock before
+                    # inspecting files through the retained directory descriptor.
+                    with acquire_media_guard(root, space['original_timelapse_id'], create=False) as guard:
+                        guard.assert_root_identity(identity)
+                        names, cut = bounded_names(folder, remaining)
+                        rows = db.execute(published_outputs().where(
+                            publications.c.frame_namespace_id == space['namespace_id'],
+                            publications.c.source_lifetime == space['lifetime_nonce'],
+                            publications.c.destination_path.in_([name + '/' + n for n in names])
+                        ).limit(len(names) + 1)).mappings()
+                        expected = {row['destination_path']: row for row in rows}
+                        guard.assert_root_identity(identity)
                     report['partial'] |= cut
                     remaining -= len(names)
-                    rows = db.execute(select(facts, publications.c.destination_path, publications.c.published_ctime_ns)
-                        .join(publications, publications.c.operation_id == facts.c.operation_id)
-                        .where(publications.c.frame_namespace_id == space['namespace_id'],
-                               publications.c.source_lifetime == space['lifetime_nonce'],
-                               publications.c.kind == 'frame', publications.c.phase == 'complete',
-                               publications.c.destination_path.in_([name + '/' + n for n in names]),
-                               facts.c.role == 'output').limit(len(names) + 1)).mappings()
-                    expected = {row['destination_path']: row for row in rows}
                     for entry in names:
                         path = name + '/' + entry
                         saved = expected.get(path)
                         try:
                             value = _facts(path, os.stat(entry, dir_fd=folder, follow_symlinks=False))
-                            if (not saved or value.kind != 'file' or not _matches(value, saved, device, identity)
-                                    or value.byte_count != saved['byte_count'] or value.mtime_ns != saved['mtime_ns']
-                                    or value.ctime_ns != saved['published_ctime_ns'] or (value.device, value.inode) in seen):
+                            if value.kind != 'file' or (value.device, value.inode) in seen:
+                                raise ManifestUnavailable()
+                            if not saved:
+                                _owned(value, identity)
+                                if not entry.lower().endswith(('.jpg', '.jpeg')):
+                                    raise ManifestUnavailable()
+                                reason = reason or 'writer_active'
+                            elif (not _matches(value, saved, saved['publication_device'], identity)
+                                  or value.byte_count != saved['byte_count'] or value.mtime_ns != saved['mtime_ns']
+                                  or value.ctime_ns != saved['published_ctime_ns']):
                                 raise ManifestUnavailable()
                         except (ManifestUnavailable, OSError):
                             reason = reason or 'frame_mismatch'
@@ -115,5 +124,4 @@ def frame_storage(db, root):
                     'reason': REASONS.get(reason, 'The recording or its owner could not be verified.')})
             totals[group]['count'] += count
             totals[group]['bytes'] += size
-        guard.assert_root_identity(identity)
     return report

@@ -12,7 +12,7 @@ from core.timelapse_publication_schema import publications,facts,bindings,versio
 from core.timelapse_ownership_schema import anchors
 from core.timelapse_publication_validation import STABLE,FILE,EMPTY
 from core.timelapse_frame_retirement import operation,bind,enabled
-from .timelapse_frame_cleanup import remove_frames,verify_remaining
+from .timelapse_frame_cleanup import prepare_removal,remove_frames,verify_remaining
 from core.timelapse_media_lock import MediaGuardUnavailable, acquire_media_guard
 from core.timelapse_manifest import _root,MAX_OBJECTS,root_relative_facts
 from core.timelapse_recipes import make_recipe,recipe_from_row
@@ -24,7 +24,7 @@ from core.audit import log_audit
 from core.base import JobStatus
 from core.db_compat import sql
 
-from modules.archives.timelapse_frame_publication import FrameJournal,FramePublicationUnavailable,_directory,_file,_same
+from modules.archives.timelapse_frame_publication import FrameJournal,FramePublicationUnavailable,_directory,_file,_same,published_outputs
 from modules.archives.timelapse_frame_capture import _capture_authority,_camera_authority
 from modules.archives.timelapse_refusals import EncodeUnavailable, MISSING_ROW, NORMAL_REFUSAL_CUTOFF, warn_refusal
 
@@ -57,7 +57,6 @@ def reopen_namespace(sessions,root_fd,root_identity,guard,nonce):
 class EncodeJournal(FrameJournal):
     def __init__(self,*,job_id,**kwargs):
         super().__init__(authority=self._authority,**kwargs)
-        self.remove_after_completion=False
         self.job_id=job_id;self.deadline=time.monotonic()+300
 
     def _authority(self,db,*,allow_ended=True,op=None,completed=False):
@@ -106,7 +105,7 @@ class EncodeJournal(FrameJournal):
         descriptor,_=reopen_namespace(self.sessions,self.root_fd,self.root_identity,self.guard,self.nonce)
         return descriptor
 
-    def _verify(self,directory,name,expected,*,published_ctime=None,rename_ctime=False):
+    def _verify(self,directory,name,expected,*,published_ctime=None,rename_ctime=False,unlink=False):
         descriptor=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory)
         try:
             before=os.fstat(descriptor);actual=dict(file_facts(descriptor,self.deadline),kind='file')
@@ -115,6 +114,12 @@ class EncodeJournal(FrameJournal):
             if not rename_ctime and actual['ctime_ns']!=(expected['ctime_ns'] if published_ctime is None else published_ctime):
                 _refuse('frame_mismatch' if name.endswith('.jpg') else 'output_conflict')
             _same(actual,_file(os.stat(name,dir_fd=directory,follow_symlinks=False),actual['digest_sha256']),FILE)
+            if unlink:
+                opened=os.fstat(descriptor)
+                named=os.stat(name,dir_fd=directory,follow_symlinks=False)
+                if (named.st_dev,named.st_ino)!=(opened.st_dev,opened.st_ino):_refuse('frame_mismatch')
+                # POSIX still permits a name swap between the final lstat and unlinkat.
+                os.unlink(name,dir_fd=directory)
             return actual
         except FramePublicationUnavailable:
             _refuse('frame_mismatch' if name.endswith('.jpg') else 'output_conflict')
@@ -130,13 +135,13 @@ class EncodeJournal(FrameJournal):
             saved=[]
             for row in rows:
                 operation(db,row)
-                value=dict(db.execute(select(facts).where(facts.c.operation_id==row['operation_id'],facts.c.role=='output')).mappings().one())
+                value=dict(db.execute(published_outputs().where(facts.c.operation_id==row['operation_id'])).mappings().one())
                 value['ctime_ns']=row['published_ctime_ns'];saved.append((row,value))
         if len(saved)>MAX_OBJECTS:_refuse('inventory_limit')
         total=0;manifest=[];source_facts=[]
         for row,expected in saved:
             name='frame_'+str(row['frame_number']).zfill(6)+'.jpg'
-            actual=self._verify(directory,name,self.live(expected,space['device']));total+=actual['byte_count']
+            actual=self._verify(directory,name,self.live(expected,expected['publication_device']));total+=actual['byte_count']
             if total>32*1024**3:_refuse('inventory_limit')
             manifest.append({'number':row['frame_number'],'name':name,'facts':{key:actual[key] for key in FILE_KEYS}})
             source_facts.append(dict(actual,role='source',relative_path=space['relative_path']+'/'+name))
@@ -240,7 +245,7 @@ class EncodeJournal(FrameJournal):
                 db.rollback();self.load(identifier)
         return identifier
 
-    def _advance(self,identifier,expected,target,*,snapshot,added=(),ctime=None):
+    def _advance(self,identifier,expected,target,*,snapshot,added=(),ctime=None,namespace=None):
         original,original_facts=snapshot
         added=self.stored_additions(added,original_facts)
         ordered=lambda values:sorted(values,key=lambda value:(value['role'],value['relative_path']))
@@ -263,12 +268,14 @@ class EncodeJournal(FrameJournal):
                         {'destination':row['destination_path'],'result_nonce':row['result_nonce'],'count':count,'duration':count/recipe_from_row(row).encode_fps,
                         'size':output['byte_count']/(1024*1024),'now':changes['completed_at'],'id':self.tid,'source_nonce':self.nonce,'source_filename':row['source_filename']})
                     if updated.rowcount!=1:_refuse('timelapse_changed')
-                    self.remove_after_completion=enabled(db)
                     log_audit(db,'timelapse_encode_complete','timelapse',self.tid,{'operation_id':identifier,'frame_count':count})
                 changed=db.execute(update(publications).where(publications.c.operation_id==identifier,publications.c.phase==expected,
                     publications.c.state=='active',publications.c.revision==row['revision']).values(**changes))
                 if changed.rowcount!=1:_refuse('publication_mismatch')
-                operation(db,dict(db.execute(select(publications).where(publications.c.operation_id==identifier)).mappings().one()))
+                current=dict(db.execute(select(publications).where(publications.c.operation_id==identifier)).mappings().one())
+                operation(db,current)
+                if target=='complete' and enabled(db,lock=True):
+                    prepare_removal(self,db,current,present,namespace)
                 self.guard.assert_owned();db.commit()
         except Exception as error:
             current,current_facts=self.load(identifier)
@@ -379,9 +386,8 @@ class EncodeJournal(FrameJournal):
             if row['phase']=='published':
                 self._verify(self.root_fd,row['destination_path'],expected,published_ctime=row['published_ctime_ns'])
                 if not self._absent(private,'output.mp4'):_refuse('output_conflict')
-                self._advance(identifier,'published','complete',snapshot=(row,saved))
-                if self.remove_after_completion:
-                    remove_frames(self,identifier,namespace)
+                self._advance(identifier,'published','complete',snapshot=(row,saved),namespace=namespace)
+                remove_frames(self,identifier,namespace)
                 return True
             _refuse('publication_mismatch')
         finally:os.close(namespace);os.close(private)

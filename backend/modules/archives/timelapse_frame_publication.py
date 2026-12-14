@@ -38,6 +38,18 @@ def _same(actual,expected,keys):
     if any(actual[key]!=expected[key] for key in keys):_refuse()
 
 
+def published_outputs():
+    """Pair each output with its own publication's mount number."""
+    root = facts.alias('publication_root')
+    return (select(facts, root.c.device.label('publication_device'),
+                   publications.c.destination_path, publications.c.published_ctime_ns)
+            .join(publications, publications.c.operation_id == facts.c.operation_id)
+            .join(root, (root.c.operation_id == facts.c.operation_id) &
+                  (root.c.role == 'root') & (root.c.relative_path == ''))
+            .where(facts.c.role == 'output', publications.c.kind == 'frame',
+                   publications.c.phase == 'complete', publications.c.state == 'complete'))
+
+
 class FrameJournal:
     def __init__(self,*,sessions,root_fd,root_identity,guard,authority,nonce,timelapse_id,printer_id):
         self.sessions=sessions;self.root_fd=root_fd;self.root_identity=root_identity;self.guard=guard
@@ -166,15 +178,15 @@ class FrameJournal:
     def inventory(self,directory):
         """Refuse unknown namespace entries; never mint receipts from disk."""
         with self.sessions() as db:
-            _,_,device=self.bound_space(db)
+            self.bound_space(db)
             rows=[dict(row) for row in db.execute(select(publications).where(publications.c.kind=='frame',
                 publications.c.source_nonce==self.nonce,publications.c.phase=='complete').limit(MAX_OBJECTS+1)).mappings()]
             if len(rows)>MAX_OBJECTS:_refuse()
             expected={}
             for row in rows:
                 operation(db,row)
-                saved=dict(db.execute(select(facts).where(facts.c.operation_id==row['operation_id'],facts.c.role=='output')).mappings().one())
-                expected[row['destination_path'].split('/')[-1]]=(self.live(saved,device),row['published_ctime_ns'])
+                saved=db.execute(published_outputs().where(facts.c.operation_id==row['operation_id'])).mappings().one()
+                expected[row['destination_path'].split('/')[-1]]=(self.live(saved,saved['publication_device']),row['published_ctime_ns'])
         count=0
         with os.scandir(directory) as entries:
             for entry in entries:

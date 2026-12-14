@@ -9,9 +9,11 @@ from sqlalchemy.orm import Session
 
 from core.system_config_values import write_config_text
 from core.timelapse_frame_retirement import SETTING, namespaces
-from core.timelapse_publication_schema import publications, facts
+from core.timelapse_ownership_schema import anchors
+from core.timelapse_publication_schema import publications, facts, versions
 from core.timelapse_recipes import make_recipe
 from modules.archives import timelapse_frame_cleanup as cleanup
+from modules.archives.timelapse_frame_storage import frame_storage
 from modules.archives.timelapse_lifetime_action import retire_sealed_lifetime
 from tests.test_contracts import test_timelapse_encoder_publication as codecs
 from tests.test_contracts.test_timelapse_encoder_publication import encode, frame_writer, owned_runtime
@@ -133,7 +135,8 @@ def test_fresh_checks_fail_closed_after_publication(encoder, review_db, monkeypa
     monkeypatch.setattr(encoder[4].EncodeJournal, '_advance', damage)
     assert encode(encoder)
     phase, reason = state(review_db)
-    assert phase == 'bound' and reason
+    # The ready commit already journaled intent before the injected change.
+    assert phase == 'retiring' and reason
     assert expected and all(p.read_bytes() == data for p, data in expected.items())
 
 
@@ -144,8 +147,8 @@ def test_change_during_intent_commit_preserves_all_frames(encoder, review_db, mo
     frames = sorted(root.glob('frames_*/*.jpg'))
     transition = cleanup._transition
 
-    def change(journal, space, target, **kwargs):
-        transition(journal, space, target, **kwargs)
+    def change(journal, db, space, target):
+        transition(journal, db, space, target)
         if target == 'retiring':
             path = {'last_frame': frames[-1], 'extra': frames[0].parent / 'extra',
                     'video': next(root.glob('encode_*'))}[fault]
@@ -167,13 +170,15 @@ def interrupt(encoder, review_db, monkeypatch, boundary):
     count = 0
     with monkeypatch.context() as patch:
         if boundary in ('intent', 'commit'):
-            transition = cleanup._transition
+            commit = Session.commit
 
-            def cut(journal, space, target, **kwargs):
-                transition(journal, space, target, **kwargs)
-                if target == ('retiring' if boundary == 'intent' else 'retired'):
+            def cut(db):
+                phase = db.scalar(select(namespaces.c.phase))
+                complete = db.scalar(select(publications.c.phase).where(publications.c.kind == 'encode'))
+                commit(db)
+                if (boundary == 'intent' and complete == 'complete') or (boundary == 'commit' and phase == 'retired'):
                     raise Crash()
-            patch.setattr(cleanup, '_transition', cut)
+            patch.setattr(Session, 'commit', cut)
         else:
             name, index = boundary.split('-')
             original = getattr(os, name)
@@ -194,6 +199,10 @@ def interrupt(encoder, review_db, monkeypatch, boundary):
 @pytest.mark.parametrize('boundary', ['intent', 'unlink-1', 'unlink-2', 'unlink-3', 'fsync-1', 'rmdir-1', 'fsync-2', 'commit'])
 def test_restart_at_each_durable_boundary(encoder, review_db, monkeypatch, boundary):
     interrupt(encoder, review_db, monkeypatch, boundary)
+    if boundary == 'intent':
+        assert state(review_db) == ('retiring', None)
+        assert review_db.scalar(text('SELECT status FROM timelapses')) == 'ready'
+        assert len(list(encoder[2].glob('frames_*/*.jpg'))) == 3
     setting(review_db, False)
     assert encode(encoder)
     from core.schema import bootstrap_database
@@ -350,7 +359,6 @@ def test_report_actual_storage_and_limit(encoder, review_db, monkeypatch):
 
 
 def test_report_counts_original_frames_after_trim(encoder, review_db, monkeypatch):
-    from modules.archives.timelapse_frame_storage import frame_storage
     assert encode(encoder)
     editor = edit.__wrapped__(ready(encoder, review_db), monkeypatch)
     receipt = run(editor, recipe=make_recipe('trim', start_seconds=0, end_seconds=.04))
@@ -361,7 +369,6 @@ def test_report_counts_original_frames_after_trim(encoder, review_db, monkeypatc
 
 
 def test_report_failed_and_unknown_entries(frame_writer, review_db):
-    from modules.archives.timelapse_frame_storage import frame_storage
     writer, tid, root, nonce = frame_writer
     assert writer.capture_frame(77, tid, nonce=nonce, job_id=444)
     review_db.execute(text("UPDATE jobs SET status='completed' WHERE id=444"))
@@ -376,7 +383,6 @@ def test_report_failed_and_unknown_entries(frame_writer, review_db):
 
 
 def test_report_retiring_reason(encoder, review_db, monkeypatch):
-    from modules.archives.timelapse_frame_storage import frame_storage
     interrupt(encoder, review_db, monkeypatch, 'unlink-1')
     (next(encoder[2].glob('frames_*')) / 'unexpected').touch()
     cleanup.recover_removals(encoder[0].SessionLocal, encoder[2])
@@ -453,3 +459,213 @@ def test_commit_ack_lost(encoder, review_db, monkeypatch, boundary):
     cleanup.recover_removals(encoder[0].SessionLocal, encoder[2])
     assert state(review_db) == ('retired', None)
     assert encode(encoder) and len(encoder[-1]) == 1
+
+
+@pytest.mark.parametrize('final', [False, True])
+def test_policy_read_in_ready_transaction(encoder, review_db, monkeypatch, final):
+    setting(review_db, not final)
+    module = encoder[4]
+    audit = module.log_audit
+
+    def change(db, *args):
+        audit(db, *args)
+        assert db.scalar(text('SELECT status FROM timelapses')) == 'ready'
+        write_config_text(db, SETTING, 'true' if final else 'false')
+
+    monkeypatch.setattr(module, 'log_audit', change)
+    assert encode(encoder)
+    assert state(review_db) == ('retired' if final else 'bound', None)
+    assert len(list(encoder[2].glob('frames_*/*.jpg'))) == (0 if final else 3)
+
+
+@pytest.mark.parametrize('failure', ['intent_write', 'commit'])
+def test_rollback_of_completion_also_rolls_back_intent(encoder, review_db, monkeypatch, failure):
+    setting(review_db)
+    commit = Session.commit
+
+    def cut(db):
+        if db.scalar(select(namespaces.c.phase)) == 'retiring':
+            raise Crash()
+        commit(db)
+
+    def fail_write(*args):
+        raise RuntimeError('intent write failed')
+
+    with monkeypatch.context() as patch:
+        if failure == 'intent_write':
+            patch.setattr(cleanup, '_transition', fail_write)
+            assert not encode(encoder)
+        else:
+            patch.setattr(Session, 'commit', cut)
+            with pytest.raises(Crash):
+                encode(encoder)
+    assert state(review_db) == ('bound', None)
+    assert review_db.scalar(text('SELECT status FROM timelapses')) == 'encoding'
+    review_db.rollback()
+    assert len(list(encoder[2].glob('frames_*/*.jpg'))) == 3
+    assert encode(encoder)
+    assert state(review_db) == ('retired', None)
+
+
+def test_frame_changed_before_ready_commit_refuses_intent(encoder, review_db, monkeypatch):
+    setting(review_db)
+    frames = sorted(encoder[2].glob('frames_*/*.jpg'))
+    advance = encoder[4].EncodeJournal._advance
+
+    def damage(journal, identifier, before, target, **kwargs):
+        if target == 'complete':
+            frames[-1].write_bytes(b'changed')
+        return advance(journal, identifier, before, target, **kwargs)
+
+    monkeypatch.setattr(encoder[4].EncodeJournal, '_advance', damage)
+    assert encode(encoder)
+    assert state(review_db) == ('bound', 'frame_mismatch')
+    assert all(p.exists() for p in frames)
+
+
+@pytest.mark.parametrize('swap', [False, True])
+def test_unlink_holds_verified_descriptor_and_rechecks_name(encoder, review_db, monkeypatch, swap):
+    setting(review_db)
+    frame = sorted(encoder[2].glob('frames_*/*.jpg'))[0]
+    inode = frame.stat().st_ino
+    original_stat, original_unlink = os.stat, os.unlink
+    finish = cleanup._finish
+    observed = []
+
+    def watch(*args):
+        def check(name, **kwargs):
+            result = original_stat(name, **kwargs)
+            if name == frame.name and not observed:
+                observed.append('checked')
+                if swap:
+                    frame.rename(encoder[2] / 'original')
+                    frame.write_bytes(b'replacement')
+            return result
+
+        def unlink(name, **kwargs):
+            if name == frame.name:
+                assert os.fstat(opened[0]).st_ino == inode
+                observed.append('open')
+            original_unlink(name, **kwargs)
+
+        opened = []
+        original_open = os.open
+
+        def track(name, *args, **kwargs):
+            fd = original_open(name, *args, **kwargs)
+            if name == frame.name:
+                opened.append(fd)
+            return fd
+
+        with monkeypatch.context() as patch:
+            patch.setattr(os, 'open', track)
+            patch.setattr(os, 'stat', check)
+            patch.setattr(os, 'unlink', unlink)
+            finish(*args)
+
+    monkeypatch.setattr(cleanup, '_finish', watch)
+    assert encode(encoder)
+    if swap:
+        assert observed == ['checked']
+        assert state(review_db) == ('retiring', 'frame_mismatch')
+        assert frame.read_bytes() == b'replacement'
+        assert len(list(frame.parent.glob('*.jpg'))) == 3
+    else:
+        assert observed == ['checked', 'open']
+        assert state(review_db) == ('retired', None)
+
+
+@pytest.mark.parametrize('during_capture', [False, True])
+def test_remount_before_encode_reports_and_removes_frames(frame_writer, review_db, monkeypatch, during_capture):
+    writer, tid, root, nonce = frame_writer
+
+    def capture(*args):
+        assert writer.capture_frame(77, tid, nonce=nonce, job_id=444)
+        if during_capture:
+            renumber(monkeypatch, root)
+        assert writer.capture_frame(77, tid, nonce=nonce, job_id=444)
+        if not during_capture:
+            renumber(monkeypatch, root)
+
+    monkeypatch.setattr(codecs, 'seed_frames', capture)
+    value = codecs.encoder.__wrapped__(frame_writer, review_db, monkeypatch)
+    size = sum(p.stat().st_size for p in root.glob('frames_*/*.jpg'))
+    report = frame_storage(review_db, root)
+    assert report['capturing'] == dict(count=2, bytes=size) and not report['issues']
+    setting(review_db)
+    assert encode(value)
+    assert state(review_db) == ('retired', None)
+    assert not list(root.glob('frames_*'))
+
+
+@pytest.mark.parametrize('kind', ['speed', 'trim'])
+def test_recovery_after_edit(encoder, review_db, monkeypatch, kind):
+    interrupt(encoder, review_db, monkeypatch, 'unlink-1')
+    editor = edit.__wrapped__(ready(encoder, review_db), monkeypatch)
+    recipe = make_recipe('speed', multiplier=.5) if kind == 'speed' else make_recipe('trim', start_seconds=0, end_seconds=.04)
+    receipt = run(editor, recipe=recipe)
+    assert receipt['playback_available']
+    videos = {p: p.read_bytes() for p in encoder[2].glob('*.mp4')}
+    cleanup.recover_removals(encoder[0].SessionLocal, encoder[2])
+    assert state(review_db) == ('retired', None)
+    assert not list(encoder[2].glob('frames_*'))
+    assert all(path.read_bytes() == data for path, data in videos.items())
+
+
+def test_recovery_only_selects_complete_encode(encoder, review_db, monkeypatch):
+    interrupt(encoder, review_db, monkeypatch, 'unlink-1')
+    completed = review_db.execute(select(publications).where(publications.c.kind == 'encode')).mappings().one()
+    owner = review_db.execute(select(anchors).where(anchors.c.operation_id == completed['result_nonce'])).mappings().one()
+    failed, result = '0' * 32, '1' * 32
+    path = 'encode_' + failed + '.mp4'
+    review_db.execute(anchors.insert().values(**dict(owner, operation_id=result, filename=path)))
+    review_db.execute(versions.insert().values(version_nonce=result, lifetime_nonce=encoder[3]))
+    review_db.execute(publications.insert().values(**dict(completed, operation_id=failed, result_nonce=result,
+        private_directory='publish_' + failed, destination_path=path, phase='admitted', state='blocked',
+        reason_code='phase_uncertain', published_ctime_ns=None, completed_at=None)))
+    review_db.commit()
+    next(encoder[2].glob('frames_*/*.jpg')).write_bytes(b'changed')
+    attempted = []
+    remove = cleanup.remove_frames
+
+    def record(journal, identifier):
+        attempted.append(identifier)
+        remove(journal, identifier)
+
+    monkeypatch.setattr(cleanup, 'remove_frames', record)
+    cleanup.recover_removals(encoder[0].SessionLocal, encoder[2])
+    assert attempted == [completed['operation_id']]
+    assert state(review_db) == ('retiring', 'frame_mismatch')
+
+
+def test_report_counts_uncommitted_jpeg(encoder, review_db):
+    root = encoder[2]
+    frames = list(root.glob('frames_*/*.jpg'))
+    review_db.execute(publications.update().where(publications.c.frame_number == 2)
+                      .values(phase='publish_pending', state='active', published_ctime_ns=None, completed_at=None))
+    review_db.commit()
+    report = frame_storage(review_db, root)
+    assert report['attention'] == dict(count=3, bytes=sum(p.stat().st_size for p in frames))
+    assert report['issues'][0]['id'] == encoder[1]
+
+
+def test_capture_can_publish_while_inspecting_another_folder(encoder, review_db, monkeypatch):
+    writer, _, root, _, _, _ = encoder
+    review_db.execute(text("INSERT INTO jobs(id,item_name,printer_id,print_file_id,charged_to_org_id,status) "
+                           "VALUES(445,'Next print',77,111,1,'printing')"))
+    review_db.commit()
+    ticket = writer.get_or_create_timelapse(review_db, 77, 445, return_ticket=True)
+    stat = os.stat
+    published = []
+
+    def inspect(name, **kwargs):
+        if name == 'frame_000001.jpg' and not published:
+            published.append(False)
+            published[0] = writer.capture_frame(77, ticket.timelapse_id, nonce=ticket.nonce, job_id=445)
+        return stat(name, **kwargs)
+
+    monkeypatch.setattr(os, 'stat', inspect)
+    report = frame_storage(review_db, root)
+    assert published == [True]
+    assert report['capturing']['count'] == 3 and not report['issues']
+    assert len(list(root.glob('frames_*/*.jpg'))) == 4

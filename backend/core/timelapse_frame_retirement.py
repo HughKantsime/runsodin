@@ -14,10 +14,17 @@ from core import timelapse_retirement_membership_validation as membership
 SETTING = 'timelapse_remove_frames'
 
 
-def enabled(db):
+def enabled(db, *, lock=False):
     from core.system_config_values import config_text
-    value = db.execute(text('SELECT value FROM system_config WHERE key=:key'), {'key': SETTING}).scalar_one_or_none()
-    return config_text(value) == 'true'
+    # SQLite already holds the writer lock when marking a recording ready.
+    locked = lock and db.get_bind().dialect.name == 'postgresql'
+    query = text('SELECT value FROM system_config WHERE key=:key' + (' FOR SHARE' if locked else ''))
+    row = db.execute(query, {'key': SETTING}).first()
+    if locked and row is None:
+        # Before the first save there is no row to lock. Fence an insert and reread.
+        db.execute(text('LOCK TABLE system_config IN SHARE MODE'))
+        row = db.execute(query, {'key': SETTING}).first()
+    return row is not None and config_text(row[0]) == 'true'
 
 
 metadata = MetaData()

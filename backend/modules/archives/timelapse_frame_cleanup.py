@@ -11,7 +11,7 @@ from core.timelapse_ownership_schema import anchors
 from core.timelapse_publication_schema import bindings, facts, publications, versions
 from core.timelapse_publication_validation import FILE, STABLE
 from core.timelapse_retirement_schema import intent
-from .timelapse_frame_publication import _directory, _file, _same
+from .timelapse_frame_publication import _directory, _file, _same, published_outputs
 from .timelapse_refusals import EncodeUnavailable
 
 log = logging.getLogger('odin.timelapse')
@@ -25,9 +25,15 @@ def _check_directory(journal, fd, space):
     _same(_directory(named), expected, STABLE)
 
 
-def verify_remaining(journal, space, saved, fd=None):
+def _sources(journal, saved):
+    device = next(f['device'] for f in saved if f['role'] == 'root')
+    return {f['relative_path'].split('/')[-1]: journal.live(f, device)
+            for f in saved if f['role'] == 'source'}
+
+
+def verify_remaining(journal, space, saved, fd=None, *, sources=None, fresh=False):
     """A missing entry is legal only once the removal intent has committed."""
-    partial = space['phase'] == 'retiring'
+    partial = not fresh and space['phase'] == 'retiring'
     journal.guard.assert_root_identity(journal.root_identity)
     if fd is None:
         try:
@@ -38,12 +44,12 @@ def verify_remaining(journal, space, saved, fd=None):
                 return {}
             raise
         try:
-            return verify_remaining(journal, space, saved, fd)
+            return verify_remaining(journal, space, saved, fd, sources=sources, fresh=fresh)
         finally:
             os.close(fd)
     _check_directory(journal, fd, space)
-    sources = {f['relative_path'].split('/')[-1]: journal.live(f, space['device'])
-               for f in saved if f['role'] == 'source'}
+    if sources is None:
+        sources = _sources(journal, saved)
     names = _names(fd, MAX_OBJECTS)
     if not sources or (not partial and len(names) != len(sources)) or not set(names) <= sources.keys():
         raise EncodeUnavailable('frame_mismatch')
@@ -60,10 +66,11 @@ def _retirement_exists(db, nonce):
                       .where(versions.c.lifetime_nonce == nonce)).first() is not None
 
 
-def _authorize(journal, db, row, saved, space):
+def _authorize(journal, db, row, saved, space, *, recovery=False):
     if row['phase'] != 'complete' or row['state'] != 'complete' or row['kind'] != 'encode':
         raise EncodeUnavailable('publication_mismatch')
-    journal._authority(db, op=row, completed=True)
+    if not recovery:
+        journal._authority(db, op=row, completed=True)
     if db.get_bind().dialect.name == 'postgresql':
         db.execute(text(
             'LOCK TABLE timelapse_publications, timelapse_publication_facts, timelapse_frame_bindings, '
@@ -89,26 +96,81 @@ def _authorize(journal, db, row, saved, space):
         raise EncodeUnavailable('frame_mismatch')
 
 
-def _transition(journal, space, target, *, verified=None):
-    with journal.sessions() as db:
-        if verified:
-            _authorize(journal, db, *verified, space)
-        changed = db.execute(namespaces.update().where(
-            namespaces.c.namespace_id == space['namespace_id'], namespaces.c.lifetime_nonce == journal.nonce,
-            namespaces.c.phase == space['phase']).values(phase=target, retiring_reason=None))
-        if changed.rowcount != 1:
-            raise EncodeUnavailable('frame_mismatch')
-        journal.guard.assert_owned()
-        db.commit()
-    space['phase'] = target
+def _transition(journal, db, space, target):
+    changed = db.execute(namespaces.update().where(
+        namespaces.c.namespace_id == space['namespace_id'], namespaces.c.lifetime_nonce == journal.nonce,
+        namespaces.c.phase == space['phase']).values(phase=target, retiring_reason=None))
+    if changed.rowcount != 1:
+        raise EncodeUnavailable('frame_mismatch')
+    journal.guard.assert_owned()
+
+
+def _record_reason(db, journal, reason):
+    log.warning('Timelapse %s frame removal stopped (%s)', journal.tid, reason)
+    db.execute(namespaces.update().where(namespaces.c.lifetime_nonce == journal.nonce,
+        namespaces.c.namespace_id.in_(select(bindings.c.namespace_id).where(
+            bindings.c.lifetime_nonce == journal.nonce)),
+        namespaces.c.phase.in_(('bound', 'retiring'))).values(retiring_reason=reason))
+
+
+def _check_snapshot(journal, row, video, space, fd, remaining):
+    try:
+        _same(_file(os.stat(row['destination_path'], dir_fd=journal.root_fd, follow_symlinks=False), None),
+              video, FILE)
+    except (OSError, ValueError):
+        raise EncodeUnavailable('output_conflict') from None
+    _check_directory(journal, fd, space)
+    if _names(fd, MAX_OBJECTS) != sorted(remaining):
+        raise EncodeUnavailable('frame_mismatch')
+    for name, expected in remaining.items():
+        _same(_file(os.stat(name, dir_fd=fd, follow_symlinks=False), None), expected, FILE)
+
+
+def prepare_removal(journal, db, row, saved, fd):
+    """Record intent or refusal in the transaction that publishes the video."""
+    db.flush()  # The completion audit receipt is part of the authority check.
+    try:
+        with db.begin_nested():
+            _, space, _ = journal.bound_space(db)
+            if space['phase'] != 'bound':
+                raise EncodeUnavailable('frame_mismatch')
+            _authorize(journal, db, row, saved, space)
+            # resume hashed all sources and the published video with these handles.
+            # Recheck their identities and timestamps without hashing under a writer lock.
+            device = next(f['device'] for f in saved if f['role'] == 'root')
+            video = journal.live(next(f for f in saved if f['role'] == 'output'), device)
+            video['ctime_ns'] = row['published_ctime_ns']
+            _check_snapshot(journal, row, video, space, fd, _sources(journal, saved))
+    except Exception as error:
+        _record_reason(db, journal, error.reason if isinstance(error, EncodeUnavailable) else 'frame_mismatch')
+        return
+    # An intent write failure must roll back the ready commit too.
+    _transition(journal, db, space, 'retiring')
+
+
+def _recovery_sources(journal, db, space, saved):
+    # Edits may supersede the recording. Only the bound frame publications own these JPEGs.
+    rows = db.execute(published_outputs().where(
+        publications.c.frame_namespace_id == space['namespace_id'],
+        publications.c.source_lifetime == journal.nonce).limit(MAX_OBJECTS + 1)).mappings()
+    sources = {}
+    for row in rows:
+        value = journal.live(row, row['publication_device'])
+        value['ctime_ns'] = row['published_ctime_ns']
+        sources[row['destination_path'].split('/')[-1]] = value
+    encoded = _sources(journal, saved)
+    if sources.keys() != encoded.keys():
+        raise EncodeUnavailable('frame_mismatch')
+    for name, value in sources.items():
+        _same(value, encoded[name], FILE + ('digest_sha256',))
+    return sources
 
 
 def _finish(journal, space, fd, remaining):
     if fd is not None:
         for name, expected in remaining.items():
             _check_directory(journal, fd, space)
-            journal._verify(fd, name, expected)
-            os.unlink(name, dir_fd=fd)
+            journal._verify(fd, name, expected, unlink=True)
         os.fsync(fd)
         _check_directory(journal, fd, space)
         os.rmdir(space['relative_path'], dir_fd=journal.root_fd)
@@ -116,7 +178,9 @@ def _finish(journal, space, fd, remaining):
     os.fsync(journal.root_fd)
     if not journal._absent(journal.root_fd, space['relative_path']):
         raise EncodeUnavailable('frame_mismatch')
-    _transition(journal, space, 'retired')
+    with journal.sessions() as db:
+        _transition(journal, db, space, 'retired')
+        db.commit()
 
 
 def remove_frames(journal, identifier, fd=None):
@@ -124,11 +188,11 @@ def remove_frames(journal, identifier, fd=None):
     recovery = fd is None
     reason = 'publication_mismatch'
     try:
-        row, saved = journal.load(identifier)
         with journal.sessions() as db:
-            _, space, device = journal.bound_space(db)
-        if space['phase'] != ('retiring' if recovery else 'bound'):
+            _, space, _ = journal.bound_space(db)
+        if space['phase'] != 'retiring':
             return
+        row, saved = journal.load(identifier)
         if recovery:
             try:
                 fd = os.open(space['relative_path'], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
@@ -142,39 +206,25 @@ def remove_frames(journal, identifier, fd=None):
                 _finish(journal, space, None, {})
                 return
         reason = 'output_conflict'
+        device = next(f['device'] for f in saved if f['role'] == 'root')
         output = next(f for f in saved if f['role'] == 'output')
         video = journal._verify(journal.root_fd, row['destination_path'], journal.live(output, device),
                                 published_ctime=row['published_ctime_ns'])
         reason = 'frame_mismatch'
-        remaining = verify_remaining(journal, space, saved, fd)
-        if recovery:
-            with journal.sessions() as db:
-                _authorize(journal, db, row, saved, space)
-        else:
-            _transition(journal, space, 'retiring', verified=(row, saved))
-        # Database checks and commit can take time. Recheck the entire verified
-        # snapshot before deleting even the first JPEG, including on restart.
-        reason = 'output_conflict'
-        _same(_file(os.stat(row['destination_path'], dir_fd=journal.root_fd, follow_symlinks=False), None),
-              video, FILE)
-        reason = 'frame_mismatch'
-        if _names(fd, MAX_OBJECTS) != list(remaining):
-            raise EncodeUnavailable(reason)
-        for name, expected in remaining.items():
-            _same(_file(os.stat(name, dir_fd=fd, follow_symlinks=False), None), expected, FILE)
+        with journal.sessions() as db:
+            _authorize(journal, db, row, saved, space, recovery=recovery)
+            sources = _recovery_sources(journal, db, space, saved) if recovery else None
+        remaining = verify_remaining(journal, space, saved, fd, sources=sources, fresh=not recovery)
+        _check_snapshot(journal, row, video, space, fd, remaining)
         _finish(journal, space, fd, remaining)
     except Exception as error:
         if isinstance(error, OSError) and reason == 'frame_mismatch' and not isinstance(error, FileNotFoundError):
             reason = 'file_io'
         if isinstance(error, EncodeUnavailable):
             reason = error.reason
-        log.warning('Timelapse %s frame removal stopped (%s)', journal.tid, reason)
         try:
             with journal.sessions() as db:
-                db.execute(namespaces.update().where(namespaces.c.lifetime_nonce == journal.nonce,
-                    namespaces.c.namespace_id.in_(select(bindings.c.namespace_id).where(
-                        bindings.c.lifetime_nonce == journal.nonce)),
-                    namespaces.c.phase.in_(('bound', 'retiring'))).values(retiring_reason=reason))
+                _record_reason(db, journal, reason)
                 db.commit()
         except Exception:
             log.warning('Could not save the frame removal result for timelapse %s', journal.tid)
@@ -191,7 +241,8 @@ def recover_removals(sessions, root):
             pending = db.execute(select(publications, anchors.c.scheduled_job_id)
                 .join(namespaces, namespaces.c.lifetime_nonce == publications.c.source_lifetime)
                 .join(anchors, anchors.c.operation_id == publications.c.source_nonce)
-                .where(namespaces.c.phase == 'retiring', publications.c.kind == 'encode')
+                .where(namespaces.c.phase == 'retiring', publications.c.kind == 'encode',
+                       publications.c.phase == 'complete', publications.c.state == 'complete')
                 .order_by(namespaces.c.namespace_id)).mappings().all()
     except Exception:
         log.warning('Could not check for interrupted timelapse frame removals')
