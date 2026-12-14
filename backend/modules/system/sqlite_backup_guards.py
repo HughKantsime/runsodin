@@ -33,7 +33,7 @@ _LATE_TRIGGER_MODULES = (
 )
 
 
-def _canonical_sqlite_triggers(*, retained_print_history=True, serial_packing=True):
+def _canonical_sqlite_triggers(*, retained_print_history=True, serial_packing=True, frame_retirement=True, publication_recovery=True):
     from modules.system.backup_service import BackupValidationError
     allowed = {name: ("education_audit_events", definition)
                for name, definition in _ALLOWED_SQLITE_TRIGGERS.items()}
@@ -82,7 +82,9 @@ def _canonical_sqlite_triggers(*, retained_print_history=True, serial_packing=Tr
             else:
                 module._source()
                 if suffix.startswith('023_'):
-                    definitions = module.sqlite_triggers()
+                    from core import timelapse_frame_retirement, timelapse_publication_recovery
+                    contract = timelapse_frame_retirement if frame_retirement else module
+                    definitions = (timelapse_publication_recovery if publication_recovery and frame_retirement else contract).sqlite_triggers()
                 elif suffix.startswith('024_'):
                     definitions = module.schema.trigger_sql(False)
                 else:

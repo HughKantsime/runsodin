@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from core.audit import log_audit
 from core.timelapse_manifest import root_relative_facts, _root, _parent, _parts, _facts
 from core.timelapse_media_lock import acquire_media_guard
+from core.timelapse_publication_recovery import leftovers
 from core.timelapse_publication_schema import publications, facts
 from core.timelapse_request_budget import VerificationBudget
 from modules.archives.timelapse_action_authority import fence_authorization, fresh_action_principal, lock_media_sources
@@ -32,7 +33,7 @@ def _source_references(db, snapshot, *, lock=False):
     """Completed speed copies bind this current video's ctime in their source fact."""
     nonce = snapshot['media'][4]
     ops = [dict(row) for row in db.execute(select(publications).where(
-        publications.c.source_nonce == nonce, publications.c.kind != 'frame',
+        publications.c.source_nonce == nonce, publications.c.kind != 'frame', publications.c.state != 'abandoned',
     ).order_by(publications.c.operation_id).limit(16385)).mappings()]
     if len(ops) > 16384:
         raise RecheckRefused('source_reference_limit')
@@ -151,6 +152,8 @@ def recheck_timelapse(engine, root, tid, evidence, *, budget=None):
                 ).values(revision=dependent['revision'] + 1))
                 if changed.rowcount != 1 or revised.rowcount != 1:
                     raise RecheckRefused('source_reference_changed')
+            db.execute(leftovers.delete().where(leftovers.c.version_nonce == before['media'][4],
+                                                leftovers.c.relative_path == path, leftovers.c.state == 'attention'))
             details = {'timelapse_id': tid, 'old_ctime_ns': old, 'new_ctime_ns': value.ctime_ns}
             log_audit(db, 'timelapse.facts_reverified', 'timelapse', tid, details)
             db.flush()  # Audit failures roll back the ctime update as well.

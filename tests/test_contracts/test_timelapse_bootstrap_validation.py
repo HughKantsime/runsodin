@@ -118,7 +118,7 @@ def test_publication_history_scale(native_engine):
     check_history_scale(native_engine, (300, 3000))
 
 
-def another_capture(db):
+def another_capture(db, *, planned=False):
     """A second valid lifetime and bound namespace in the same history."""
     from core.timelapse_ownership_schema import anchors
     from core.timelapse_publication_schema import lifetimes, versions, namespaces, bindings
@@ -131,16 +131,16 @@ def another_capture(db):
         (bindings, 'lifetime_nonce', 'owned', dict(lifetime_nonce='other', namespace_id='other')),
     ):
         row = db.execute(table.select().where(table.c[key] == original)).mappings().one()
+        if planned and table is namespaces:
+            changes.update(phase='planned', device=None, inode=None, uid=None, gid=None, mode=None)
         db.execute(table.insert(), dict(row, **changes))
 
 
 
-def seed_sealed_retirement(db):
+def seed_sealed_retirement(db, *, complete=True):
     # A closed 023 membership with a real member, admitted by its own triggers.
-    another_capture(db)
+    another_capture(db, planned=True)
     db.exec_driver_sql("DELETE FROM timelapse_frame_bindings WHERE lifetime_nonce='other'")
-    db.exec_driver_sql("UPDATE timelapse_frame_namespaces SET phase='planned',device=NULL,inode=NULL,"
-                       "uid=NULL,gid=NULL,mode=NULL WHERE namespace_id='other'")
     db.exec_driver_sql("INSERT INTO printers(id,name) VALUES(9,'Test printer')")
     db.exec_driver_sql("INSERT INTO timelapses(id,printer_id,print_job_id,filename,status,ownership_operation_id,retirement_operation_id)"
                        " VALUES(399,9,444,'owned-original.mp4','deleting','other','other')")
@@ -153,6 +153,8 @@ def seed_sealed_retirement(db):
     db.exec_driver_sql("INSERT INTO timelapse_retirement_members(operation_id,object_index,role,namespace_id)"
                        " VALUES('other',0,'frame_namespace','other')")
     db.exec_driver_sql("UPDATE timelapse_retirement_lifetime_bindings SET phase='sealed',sealed_at=CURRENT_TIMESTAMP WHERE operation_id='other'")
+    if not complete:
+        return
     db.exec_driver_sql("UPDATE timelapse_retirements SET state='complete',completed_at=CURRENT_TIMESTAMP WHERE operation_id='other'")
     db.exec_driver_sql("DELETE FROM timelapses WHERE id=399")
 
@@ -474,7 +476,7 @@ def test_reuse_stops_at_bootstrap_and_first_apply(native_engine, monkeypatch):
     monkeypatch.setattr(fast, 'validate_retained', counted)
     initial = bootstrap_database(native_engine)['applied']
     assert P.MIGRATION_ID in initial and M.MIGRATION_ID in initial
-    assert len(walks) == 2
+    assert len(walks) == 4  # 091 and 092 each check the old journal before rebuilding it.
     walks.clear()
     assert bootstrap_database(native_engine)['applied'] == []
     per_run = 1 if native_engine.dialect.name == 'sqlite' else 2

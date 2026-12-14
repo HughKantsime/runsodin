@@ -1,8 +1,11 @@
 """Bounded periodic retirement through the existing sealed lifetime engine."""
 import logging
-from sqlalchemy import text
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from core.controlled_retention import expired, preview_acknowledged
+from core.timelapse_publication_recovery import leftovers
+from .models import Timelapse
+from .timelapse_recovery import attention_changed
 
 log = logging.getLogger('odin.controlled_retention')
 
@@ -13,9 +16,21 @@ def purge_due(engine, root, *, limit=25):
     from modules.archives.timelapse_lifetime_action import retire_sealed_lifetime
     from core.timelapse_request_budget import VerificationBudget
     with Session(engine) as db:
-        rows = db.execute(text("SELECT id,ownership_operation_id FROM timelapses "
-                               "WHERE status IN ('ready','failed','deleting') ORDER BY created_at,id")).all()
-        due = [(r.id, r.ownership_operation_id) for r in rows if expired(db, r.id) and preview_acknowledged(db, r.id)][:limit]
+        pending = select(leftovers).where(leftovers.c.state == 'attention')
+        flagged = pending.where(leftovers.c.version_nonce == Timelapse.ownership_operation_id).exists()
+        rows = db.execute(select(Timelapse.id, Timelapse.ownership_operation_id, flagged)
+                          .where(Timelapse.status.in_(('ready', 'failed', 'deleting')))
+                          .order_by(Timelapse.created_at, Timelapse.id)).all()
+        due = []
+        for identifier, nonce, attention in rows:
+            if len(due) >= limit:
+                break
+            if not expired(db, identifier) or not preview_acknowledged(db, identifier):
+                continue
+            if attention and not attention_changed(root, db.execute(
+                    pending.where(leftovers.c.version_nonce == nonce)).mappings()):
+                continue
+            due.append((identifier, nonce))
     complete = 0
     for identifier, nonce in due:
         if nonce is None:

@@ -68,7 +68,8 @@ def owned_frame_publication(legacy_publication_database):
     from core.timelapse_ownership_schema import anchors
     from core.timelapse_publication_schema import lifetimes,versions,namespaces,bindings,publications
     with legacy_publication_database.begin() as db:
-        module.apply(db)
+        if not inspect(db).has_table(namespaces.name):
+            module.apply(db)
         db.execute(anchors.insert(),{'operation_id':'owned','timelapse_id':199,'printer_id':9,'scheduled_job_id':444,'filename':'owned-original.mp4','owner_state':'known','owner_org_id':1,'ownership_source':'first_capture_job_file','print_file_id':111,'capture_printer_org_id':1,'capture_printer_shared':False})
         db.execute(lifetimes.insert(),{'lifetime_nonce':'owned','original_timelapse_id':199,'original_printer_id':9,'root_device':1,'root_inode':100,'root_uid':501,'root_gid':20,'root_mode':16832})
         db.execute(versions.insert(),{'version_nonce':'owned','lifetime_nonce':'owned'})

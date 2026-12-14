@@ -2,6 +2,7 @@
 import importlib,os
 from datetime import datetime,timezone
 import pytest
+from core.schema.timelapse_publication_bootstrap_validation import validate_membership
 from sqlalchemy import text,select,event
 from sqlalchemy.orm import Session
 from tests.test_contracts.test_timelapse_encoder_publication import encoder,encode,frame_writer,review_db,owned_runtime
@@ -9,7 +10,7 @@ from core.timelapse_retirement_membership_schema import bindings,members,receipt
 from modules.archives.timelapse_lifetime_prepare import prepare_lifetime_retirement
 from modules.archives.timelapse_retirement import RetirementUnavailable
 from tests.test_contracts.test_timelapse_retirement_prepare import owned_plan
-M=importlib.import_module('core.schema.migrations.023_timelapse_retirement_membership')
+M=importlib.import_module('core.schema.migrations.091_timelapse_frame_retirement')
 @pytest.fixture
 def prepared_source(encoder,review_db):
  assert encode(encoder)
@@ -29,7 +30,7 @@ def test_prepare_real_receipts_and_gap_membership_preserves_files(prepared_sourc
   roles=db.execute(select(members.c.role)).scalars().all();assert roles.count('completed_frame')==3 and roles.count('current_video')==1
   assert db.execute(select(receipts)).first() is None
   assert db.execute(text('SELECT status FROM timelapses')).scalar_one()=='deleting'
-  M.validate(db.connection())
+  validate_membership(M.previous, db.connection())
  assert not prepare(prepared_source).created
 
 @pytest.mark.parametrize('fault',['intent','binding','member','seal','audit','commit','ack'])
@@ -89,7 +90,7 @@ def test_sealed_storage_refuses_forged_progress(prepared_source,mutation):
   else:sql='DELETE FROM timelapse_retirement_lifetime_bindings'
   with pytest.raises(Exception):c.exec_driver_sql(sql)
   c.rollback()
- with engine.begin() as c:M.validate(c)
+ with engine.begin() as c:validate_membership(M.previous, c)
 
 @pytest.mark.parametrize('drift',['trigger','default','partial'])
 def test_adoption_refuses_drift_without_repair(prepared_source,drift):
@@ -115,7 +116,7 @@ def test_failed_zero_has_no_fabricated_video_or_container_receipt(frame_writer,r
   with Session(value[0]) as db:
    b=db.execute(select(bindings)).mappings().one();assert b['object_count']==0 and b['phase']=='sealed'
    assert db.execute(select(members)).first() is None and db.execute(select(receipts)).first() is None
-   M.validate(db.connection())
+   validate_membership(M.previous, db.connection())
  assert files(root)==before
 
 def test_numeric_id_reuse_cannot_replay_original_version(prepared_source):
@@ -149,7 +150,7 @@ def test_zero_history_remains_valid_after_metadata_id_reuse(frame_writer,review_
  with engine.begin() as c:
   c.execute(text('DELETE FROM timelapses WHERE id=:id'),{'id':tid})
   c.execute(text("INSERT INTO timelapses(id,printer_id,filename,status) VALUES(:id,77,'replacement.mp4','ready')"),{'id':tid})
-  M.validate(c)
+  validate_membership(M.previous, c)
  with pytest.raises(RetirementUnavailable):prepare(value)
 
 @pytest.fixture
@@ -164,12 +165,12 @@ def test_pruned_zero_audit_does_not_revoke_sealed_history_or_replay(zero_source)
  prepare(zero_source)
  with zero_source[0].begin() as c:
   c.execute(text("DELETE FROM audit_logs WHERE action='timelapse_encode_failed'"))
-  M.validate(c)
+  validate_membership(M.previous, c)
  assert not prepare(zero_source).created
  with zero_source[0].begin() as c:
   c.execute(text('DELETE FROM timelapses WHERE id=:id'),{'id':zero_source[2]})
   c.execute(text("INSERT INTO timelapses(id,printer_id,filename,status) VALUES(:id,77,'replacement.mp4','ready')"),{'id':zero_source[2]})
-  M.validate(c)
+  validate_membership(M.previous, c)
  with pytest.raises(RetirementUnavailable):prepare(zero_source)
 
 
@@ -207,7 +208,7 @@ def test_sealed_original_absence_is_not_a_physical_container_receipt(planned_abs
   assert o['state']=='originally_absent' and o['relative_path']=='frames_'+namespace
   assert c.execute(select(receipts)).first() is None
   assert c.execute(text('SELECT 1 FROM timelapse_retirements n WHERE '+completion_proof('n'))).scalar_one()==1
-  M.validate(c)
+  validate_membership(M.previous, c)
  # No completion mutation: future drain must recheck FD-root absence under the guard.
 
 
@@ -222,7 +223,7 @@ def test_sealed_absence_and_identity_are_immutable(planned_absence,mutation):
   else:sql="UPDATE timelapse_retirements SET filename='changed'"
   with pytest.raises(Exception):c.exec_driver_sql(sql)
   c.rollback()
- with value[0].begin() as c:M.validate(c)
+ with value[0].begin() as c:validate_membership(M.previous, c)
  assert not prepare(value).created
 
 

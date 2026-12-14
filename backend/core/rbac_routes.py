@@ -435,6 +435,8 @@ WRITE_EXEMPTIONS: dict[tuple[str, str], str] = {
         ("POST", "/api/config/attended-hours/visits"), ("POST", "/api/config/attended-hours/visits/remove"),
         ("POST", "/api/config/attended-hours/absences"), ("POST", "/api/config/attended-hours/absences/remove"),
         ("PUT", "/api/config"), ("PUT", "/api/config/ip-allowlist"), ("PUT", "/api/config/mqtt-republish"),
+        ("GET", "/api/config/timelapse-frames"), ("PUT", "/api/config/timelapse-frames"),
+        ("GET", "/api/config/timelapse-frames/storage"),
         ("PUT", "/api/config/filament-check"),  # pre-dispatch filament check mode and margin, audited
         ("POST", "/api/config/mqtt-republish/test"), ("PUT", "/api/config/quiet-hours"), ("PUT", "/api/config/retention"),
         ("PUT", "/api/config/temperature-alerts"), ("PUT", "/api/config/printer-offline"),
@@ -506,6 +508,7 @@ WRITE_EXEMPTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/printers/bulk-update"): "admin role (stricter than printers.edit, which operators hold by default)",
     ("DELETE", "/api/archives/{archive_id}"): "admin role; archives have no matrix key",
     ("DELETE", "/api/projects/{project_id}"): "admin role; projects have no matrix key",
+    ("GET", "/api/timelapses/leftovers"): "admin role; timelapses have no matrix key",
     ("DELETE", "/api/timelapses/{timelapse_id}"): "admin role; timelapses have no matrix key",
     ("POST", "/api/tags/rename"): "admin role; tags have no matrix key",
     ("DELETE", "/api/tags/{tag}"): "admin role; tags have no matrix key",

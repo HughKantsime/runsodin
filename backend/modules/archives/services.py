@@ -43,3 +43,8 @@ def start_filament_sweeper(interval=60):
         worker.join(timeout=0.5)
 
     return stop
+
+
+def timelapse_frame_storage(db, root):
+    from .timelapse_frame_storage import frame_storage
+    return frame_storage(db, root)

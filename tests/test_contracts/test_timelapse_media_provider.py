@@ -25,7 +25,7 @@ def test_same_exception_objects_and_exact_original_definitions():
  ('capture_action_credential','timelapse_action_authority',3,{'kind':'kind','carrier':'carrier','purpose':'read','selected':object()}),
  ('admitted_response','timelapse_read_lease',4,{'range_header':'bytes=0-1','head':True,'filename':'owned.mp4','expected_nonce':'nonce'}),
  ('sealed_lifetime_receipt','timelapse_lifetime_action',2,{'operation_id':'nonce','original_id':7}),
- ('prepare_request_lifetime_retirement','timelapse_lifetime_prepare',4,{'expected_nonce':'nonce','budget':object()}),
+ ('prepare_request_lifetime_retirement','timelapse_lifetime_prepare',4,{'expected_nonce':'nonce','budget':object(),'release':True}),
  ('retire_sealed_lifetime','timelapse_lifetime_action',4,{'expected_nonce':'nonce','budget':object()}),
  ('recheck_facts','timelapse_facts_recheck',3,{'timelapse_ids':[7],'after_id':0}),
  ('execute_edit','timelapse_edit',5,{'nonce':'nonce','recipe':object(),'lookup':False}),

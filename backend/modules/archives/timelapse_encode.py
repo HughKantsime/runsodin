@@ -1,18 +1,20 @@
-"""Durable ordered encode: completed frame receipts only; original media retained."""
+"""Durable ordered encode: completed frame receipts only; optional verified frame removal."""
 import os
 import re
 import stat
 import time
 import uuid
 from datetime import datetime,timezone
-from sqlalchemy import select,update,text
+from sqlalchemy import select,update,text,tuple_
 from sqlalchemy.exc import NoResultFound, SQLAlchemyError
 from core.schema.migrator import MigrationError
 from core.timelapse_publication_schema import publications,facts,bindings,versions,lifetimes,namespaces
 from core.timelapse_ownership_schema import anchors
-from core.timelapse_publication_validation import operation,bind,STABLE,FILE,EMPTY
+from core.timelapse_publication_validation import STABLE,FILE,EMPTY
+from core.timelapse_frame_retirement import operation,bind,enabled
+from .timelapse_frame_cleanup import prepare_removal,remove_frames,verify_remaining
 from core.timelapse_media_lock import MediaGuardUnavailable, acquire_media_guard
-from core.timelapse_manifest import _root,MAX_OBJECTS,root_relative_facts
+from core.timelapse_manifest import _names,_root,MAX_OBJECTS,root_relative_facts
 from core.timelapse_recipes import make_recipe,recipe_from_row
 from core.timelapse_rename import rename_noreplace
 from core.media_process_capability import MediaEncodeCapability,worker_command,complete_media_transport
@@ -22,7 +24,7 @@ from core.audit import log_audit
 from core.base import JobStatus
 from core.db_compat import sql
 
-from modules.archives.timelapse_frame_publication import FrameJournal,FramePublicationUnavailable,_directory,_file,_same
+from modules.archives.timelapse_frame_publication import FrameJournal,FramePublicationUnavailable,_directory,_file,_same,published_outputs
 from modules.archives.timelapse_frame_capture import _capture_authority,_camera_authority
 from modules.archives.timelapse_refusals import EncodeUnavailable, MISSING_ROW, NORMAL_REFUSAL_CUTOFF, warn_refusal
 
@@ -103,8 +105,8 @@ class EncodeJournal(FrameJournal):
         descriptor,_=reopen_namespace(self.sessions,self.root_fd,self.root_identity,self.guard,self.nonce)
         return descriptor
 
-    def _verify(self,directory,name,expected,*,published_ctime=None,rename_ctime=False):
-        descriptor=os.open(name,os.O_RDONLY|os.O_NOFOLLOW,dir_fd=directory)
+    def _verify(self,directory,name,expected,*,published_ctime=None,rename_ctime=False,unlink=False):
+        descriptor=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory)
         try:
             before=os.fstat(descriptor);actual=dict(file_facts(descriptor,self.deadline),kind='file')
             _same(actual,_file(before,actual['digest_sha256']),FILE)
@@ -112,6 +114,12 @@ class EncodeJournal(FrameJournal):
             if not rename_ctime and actual['ctime_ns']!=(expected['ctime_ns'] if published_ctime is None else published_ctime):
                 _refuse('frame_mismatch' if name.endswith('.jpg') else 'output_conflict')
             _same(actual,_file(os.stat(name,dir_fd=directory,follow_symlinks=False),actual['digest_sha256']),FILE)
+            if unlink:
+                opened=os.fstat(descriptor)
+                named=os.stat(name,dir_fd=directory,follow_symlinks=False)
+                if (named.st_dev,named.st_ino)!=(opened.st_dev,opened.st_ino):_refuse('frame_mismatch')
+                # POSIX still permits a name swap between the final lstat and unlinkat.
+                os.unlink(name,dir_fd=directory)
             return actual
         except FramePublicationUnavailable:
             _refuse('frame_mismatch' if name.endswith('.jpg') else 'output_conflict')
@@ -127,13 +135,13 @@ class EncodeJournal(FrameJournal):
             saved=[]
             for row in rows:
                 operation(db,row)
-                value=dict(db.execute(select(facts).where(facts.c.operation_id==row['operation_id'],facts.c.role=='output')).mappings().one())
+                value=dict(db.execute(published_outputs().where(facts.c.operation_id==row['operation_id'])).mappings().one())
                 value['ctime_ns']=row['published_ctime_ns'];saved.append((row,value))
         if len(saved)>MAX_OBJECTS:_refuse('inventory_limit')
         total=0;manifest=[];source_facts=[]
         for row,expected in saved:
             name='frame_'+str(row['frame_number']).zfill(6)+'.jpg'
-            actual=self._verify(directory,name,self.live(expected,space['device']));total+=actual['byte_count']
+            actual=self._verify(directory,name,self.live(expected,expected['publication_device']));total+=actual['byte_count']
             if total>32*1024**3:_refuse('inventory_limit')
             manifest.append({'number':row['frame_number'],'name':name,'facts':{key:actual[key] for key in FILE_KEYS}})
             source_facts.append(dict(actual,role='source',relative_path=space['relative_path']+'/'+name))
@@ -150,14 +158,17 @@ class EncodeJournal(FrameJournal):
         mapped={value['namespace_id']:value for value in all_bindings};expected={};saved=[]
         for value in records:
             if type(value['relative_path']) is not str or value['relative_path']!='frames_'+value['namespace_id']:_refuse('frame_mismatch')
-            if value['phase']!='bound':continue
+            if value['phase'] not in ('bound','retiring'):continue
             binding=mapped.get(value['namespace_id'])
             if binding is None:_refuse('frame_mismatch')
             space=dict(bind(db,binding))
             lifetime=dict(db.execute(select(lifetimes).where(lifetimes.c.lifetime_nonce==space['lifetime_nonce'])).mappings().one())
             expected[space['relative_path']]=(space,{key:lifetime['root_'+key] for key in STABLE})
             saved.append((space,binding,lifetime))
-        return records,all_bindings,saved,expected
+        from core.timelapse_publication_recovery import leftovers
+        orphans=set(db.execute(select(leftovers.c.relative_path).where(
+            leftovers.c.state.in_(('orphan','released')),leftovers.c.relative_path.startswith('frames_'))).scalars())
+        return records,all_bindings,saved,expected,orphans
 
     def verify_zero_inventory(self,snapshot):
         """No contents/adoption: any unrecorded random namespace blocks zero."""
@@ -170,6 +181,7 @@ class EncodeJournal(FrameJournal):
                 count+=1
                 if count>MAX_OBJECTS:_refuse('inventory_limit')
                 if not entry.name.startswith('frames_'):continue
+                if entry.name not in expected and entry.name in snapshot[4]:continue
                 if entry.name not in expected:_refuse('frame_mismatch')
                 space,saved_root=expected[entry.name]
                 _same(root,self.live(saved_root,saved_root['device']),STABLE)
@@ -237,7 +249,7 @@ class EncodeJournal(FrameJournal):
                 db.rollback();self.load(identifier)
         return identifier
 
-    def _advance(self,identifier,expected,target,*,snapshot,added=(),ctime=None):
+    def _advance(self,identifier,expected,target,*,snapshot,added=(),ctime=None,namespace=None):
         original,original_facts=snapshot
         added=self.stored_additions(added,original_facts)
         ordered=lambda values:sorted(values,key=lambda value:(value['role'],value['relative_path']))
@@ -264,7 +276,10 @@ class EncodeJournal(FrameJournal):
                 changed=db.execute(update(publications).where(publications.c.operation_id==identifier,publications.c.phase==expected,
                     publications.c.state=='active',publications.c.revision==row['revision']).values(**changes))
                 if changed.rowcount!=1:_refuse('publication_mismatch')
-                operation(db,dict(db.execute(select(publications).where(publications.c.operation_id==identifier)).mappings().one()))
+                current=dict(db.execute(select(publications).where(publications.c.operation_id==identifier)).mappings().one())
+                operation(db,current)
+                if target=='complete' and enabled(db,lock=True):
+                    prepare_removal(self,db,current,present,namespace)
                 self.guard.assert_owned();db.commit()
         except Exception as error:
             current,current_facts=self.load(identifier)
@@ -322,17 +337,70 @@ class EncodeJournal(FrameJournal):
                 if fd is not None:os.close(fd)
         return self.resume(identifier)
 
-    def resume(self,identifier):
+    def _recover_sources(self, row, saved, namespace, private, device, pause):
+        # Only read from the pinned directory while unlocked. No transaction,
+        # write handle or authority to publish survives a pause.
+        sources = [f for f in saved if f['role'] == 'source']
+        shared = [f for f in saved if f['role'] != 'source']
+        index = 0
+        while index < len(sources):
+            start = index
+            with pause():
+                if index == 0:
+                    self.inventory(namespace)
+                until = time.monotonic() + .1
+                for value in sources[index:index + 64]:
+                    self._verify(namespace, value['relative_path'].split('/')[-1], self.live(value, device))
+                    index += 1
+                    if time.monotonic() >= until:
+                        break
+            with self.sessions() as db:
+                current = db.execute(select(publications).where(
+                    publications.c.operation_id == row['operation_id'])).mappings().one_or_none()
+                if current != row:
+                    return False
+                # Check this slice and the shared identities after each pause.
+                # Reserve the full comparison for the final check before publication.
+                final = index == len(sources)
+                expected = saved if final else shared + sources[start:index]
+                by_path = {(f['role'], f['relative_path']): f for f in expected}
+                query = select(facts).where(facts.c.operation_id == row['operation_id'])
+                if not final:
+                    query = query.where(tuple_(facts.c.role, facts.c.relative_path).in_(list(by_path)))
+                present = db.execute(query).mappings()
+                if {(f['role'], f['relative_path']): f for f in present} != by_path:
+                    _refuse('publication_mismatch')
+            for original, reopened in ((namespace, lambda: self._namespace(row)),
+                                       (private, lambda: self._private(row, saved))):
+                fd = reopened()
+                try:
+                    _same(_directory(os.fstat(original)), _directory(os.fstat(fd)), STABLE)
+                finally:
+                    os.close(fd)
+        # A previously hashed JPEG could have been replaced in any later gap.
+        names = {f['relative_path'].split('/')[-1]: f for f in sources}
+        if _names(namespace, MAX_OBJECTS) != sorted(names):
+            _refuse('frame_mismatch')
+        for name, value in names.items():
+            _same(_file(os.stat(name, dir_fd=namespace, follow_symlinks=False), None), self.live(value, device), FILE)
+        return True
+
+    def resume(self,identifier,*,recovery_pause=None):
         row,saved=self.load(identifier)
         device=next(r['device'] for r in saved if r['role']=='root')
         if row['phase']=='complete':
-            with self.sessions() as db:self._authority(db,op=row,completed=True)
-            namespace=self._namespace(row)
-            try:
-                self.inventory(namespace)
-                for value in saved:
-                    if value['role']=='source':self._verify(namespace,value['relative_path'].split('/')[-1],self.live(value,device))
-            finally:os.close(namespace)
+            with self.sessions() as db:
+                self._authority(db,op=row,completed=True)
+                _,space,_=self.bound_space(db)
+            if space['phase']=='bound':
+                namespace=self._namespace(row)
+                try:
+                    self.inventory(namespace)
+                    for value in saved:
+                        if value['role']=='source':self._verify(namespace,value['relative_path'].split('/')[-1],self.live(value,device))
+                finally:os.close(namespace)
+            elif space['phase']=='retiring':
+                verify_remaining(self,space,saved)
             expected=self.live(next(value for value in saved if value['role']=='output'),device)
             self._verify(self.root_fd,row['destination_path'],expected,published_ctime=row['published_ctime_ns'])
             return True
@@ -344,11 +412,16 @@ class EncodeJournal(FrameJournal):
             warn_refusal(self.tid, 'phase_uncertain')
             return False
         expected=self.live(next(value for value in saved if value['role']=='output'),device)
-        private=self._private(row,saved);namespace=self._namespace(row)
+        private=self._private(row,saved);namespace=None
         try:
-            self.inventory(namespace)
-            for value in saved:
-                if value['role']=='source':self._verify(namespace,value['relative_path'].split('/')[-1],self.live(value,device))
+            namespace=self._namespace(row)
+            if recovery_pause is not None:
+                if not self._recover_sources(row,saved,namespace,private,device,recovery_pause):
+                    return False
+            else:
+                self.inventory(namespace)
+                for value in saved:
+                    if value['role']=='source':self._verify(namespace,value['relative_path'].split('/')[-1],self.live(value,device))
             if row['phase']=='output_ready':
                 self._verify(private,'output.mp4',expected)
                 row,saved=self._advance(identifier,'output_ready','publish_pending',snapshot=(row,saved))
@@ -370,9 +443,14 @@ class EncodeJournal(FrameJournal):
             if row['phase']=='published':
                 self._verify(self.root_fd,row['destination_path'],expected,published_ctime=row['published_ctime_ns'])
                 if not self._absent(private,'output.mp4'):_refuse('output_conflict')
-                self._advance(identifier,'published','complete',snapshot=(row,saved));return True
+                self._advance(identifier,'published','complete',snapshot=(row,saved),namespace=namespace)
+                remove_frames(self,identifier,namespace)
+                return True
             _refuse('publication_mismatch')
-        finally:os.close(namespace);os.close(private)
+        finally:
+            try:
+                if namespace is not None:os.close(namespace)
+            finally:os.close(private)
 
 
 def encode_owned_timelapse(*,sessions,root,timelapse_id,printer_id,nonce,job_id):
@@ -384,7 +462,7 @@ def encode_owned_timelapse(*,sessions,root,timelapse_id,printer_id,nonce,job_id)
             journal=EncodeJournal(sessions=sessions,root_fd=root_fd,root_identity=identity,guard=guard,
                 nonce=nonce,timelapse_id=timelapse_id,printer_id=printer_id,job_id=job_id)
             with sessions() as db:
-                pending=db.execute(select(publications.c.operation_id).where(publications.c.kind=='encode',publications.c.source_nonce==nonce).limit(2)).scalars().all()
+                pending=db.execute(select(publications.c.operation_id).where(publications.c.kind=='encode',publications.c.source_nonce==nonce,publications.c.state!='abandoned').limit(2)).scalars().all()
             if len(pending)>1:_refuse('publication_mismatch')
             if pending:return journal.resume(pending[0])
             def authority(db,*,allow_ended):return _capture_authority(db,nonce=nonce,timelapse_id=timelapse_id,printer_id=printer_id,job_id=job_id,allow_ended=allow_ended)
@@ -398,9 +476,15 @@ def encode_owned_timelapse(*,sessions,root,timelapse_id,printer_id,nonce,job_id)
             if zero_snapshot is not None:
                 journal.verify_zero_inventory(zero_snapshot)
                 return journal.insufficient(0,zero_snapshot=zero_snapshot)
-            directory,space=reopen_namespace(sessions,root_fd,identity,guard,nonce)
-            try:manifest,saved=journal.sources(directory,space)
-            finally:os.close(directory)
+            try:
+                directory,space=reopen_namespace(sessions,root_fd,identity,guard,nonce)
+                try:manifest,saved=journal.sources(directory,space)
+                finally:os.close(directory)
+            except (FramePublicationUnavailable,FileNotFoundError,EncodeUnavailable) as error:
+                if isinstance(error,EncodeUnavailable) and error.reason!='frame_mismatch':raise
+                from .timelapse_recovery import fail_damaged_capture
+                fail_damaged_capture(journal,root)
+                _refuse('frame_mismatch')
             if len(manifest)<2:return journal.insufficient(len(manifest))
             return journal.work(journal.admit(manifest,saved,space))
     except OwnedGroupStartupError as error:

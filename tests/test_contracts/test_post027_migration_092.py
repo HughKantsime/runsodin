@@ -1,0 +1,132 @@
+"""B233 upgrades a populated 091 journal without changing retained references."""
+from importlib import import_module
+
+import pytest
+from sqlalchemy import create_engine, event
+from sqlalchemy.exc import IntegrityError
+
+from core.schema import bootstrap
+from core.schema.migrator import MIGRATION_TABLE, MigrationError, apply_dedicated_python_migration, apply_python_migration
+from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
+from tests.test_contracts.test_timelapse_bootstrap_validation import M, P, history, seed
+from tests.test_contracts.test_timelapse_publication_retained import phase_fixture
+
+previous = import_module('core.schema.migrations.091_timelapse_frame_retirement')
+migration = import_module('core.schema.migrations.092_timelapse_publication_recovery')
+
+
+def references(db):
+    return db.exec_driver_sql("""
+        SELECT m.name, f.seq, f."table", f."from", f."to", f.on_update, f.on_delete, f.match FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
+        WHERE m.type='table' AND (m.name='timelapse_publications' OR f."table"='timelapse_publications'
+              OR f."table"='odin_publications_092') ORDER BY m.name, f."table", f."from", f.seq
+    """).all()
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+def test_upgrade_and_adoption(native_engine, monkeypatch):
+    engine = native_engine
+    sqlite = engine.dialect.name == 'sqlite'
+    with monkeypatch.context() as patch:
+        patch.setattr(bootstrap, 'apply_dedicated_python_migration',
+                      lambda target, name: name != migration.__name__ and apply_dedicated_python_migration(target, name))
+        patch.setattr(bootstrap, 'RAW_REQUIRED_TABLES', bootstrap.RAW_REQUIRED_TABLES - {'timelapse_leftovers'})
+        patch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, 'timelapse_leftovers')
+        patch.setitem(bootstrap.RAW_REQUIRED_COLUMNS, 'timelapse_publications',
+                      bootstrap.RAW_REQUIRED_COLUMNS['timelapse_publications'] - {'abandoned_at', 'abandoned_reason'})
+        assert bootstrap.bootstrap_database(engine)['applied'][-2] == previous.MIGRATION_ID
+    seed(engine)
+    phase_fixture(engine, 'private_created')
+    with engine.begin() as db:
+        if sqlite:
+            db.exec_driver_sql('CREATE VIEW publication_view AS SELECT operation_id FROM timelapse_publications')
+            keys = references(db)
+        before = db.exec_driver_sql('SELECT * FROM timelapse_publications').one()
+    upgraded = bootstrap.bootstrap_database(engine)
+    assert upgraded['applied'] == [migration.MIGRATION_ID]
+    with engine.begin() as db:
+        assert db.exec_driver_sql('SELECT * FROM timelapse_publications').one() == (*before, None, None)
+        if sqlite:
+            assert references(db) == keys
+            assert not db.exec_driver_sql("SELECT name FROM sqlite_master WHERE instr(sql,'odin_publications_092')").first()
+            assert db.exec_driver_sql('SELECT operation_id FROM publication_view').scalar_one() == 'frame-op'
+            db.exec_driver_sql('DROP VIEW publication_view')
+        db.exec_driver_sql("UPDATE timelapse_publications SET state='blocked',reason_code='phase_uncertain'")
+        db.exec_driver_sql("UPDATE timelapse_publications SET state='abandoned',abandoned_reason='interrupted',"
+                           "abandoned_at=CURRENT_TIMESTAMP")
+        MIGRATION_TABLE.drop(db)
+    adopted = bootstrap.bootstrap_database(engine)
+    assert adopted['applied'][-3:] == [previous.MIGRATION_ID, migration.MIGRATION_ID, 'orm-baseline:1']
+    assert bootstrap.bootstrap_database(engine)['applied'] == []
+    with pytest.raises(IntegrityError), engine.begin() as db:
+        db.exec_driver_sql("UPDATE timelapse_publications SET state='active',reason_code=NULL,"
+                           "abandoned_reason=NULL,abandoned_at=NULL")
+
+
+@pytest.fixture
+def journal():
+    engine = create_engine('sqlite://')
+    try:
+        history(engine, 'complete')
+        apply_dedicated_python_migration(engine, previous.__name__)
+        yield engine
+    finally:
+        engine.dispose()
+
+
+def test_failed_rename_restores_pragma_and_old_journal(journal):
+    @event.listens_for(journal, 'before_cursor_execute')
+    def interrupt(conn, cursor, sql, params, context, many):
+        if sql.startswith('ALTER TABLE odin_publications_092'):
+            raise RuntimeError('rename interrupted')
+
+    with pytest.raises(RuntimeError, match='rename interrupted'):
+        apply_dedicated_python_migration(journal, migration.__name__)
+    with journal.begin() as db:
+        assert db.exec_driver_sql('PRAGMA legacy_alter_table').scalar_one() == 0
+        previous.validate(db)
+
+
+@pytest.mark.parametrize('damage', ['ledger', 'columns', 'guard', 'missing_table', 'drift'])
+def test_adoption_refuses_partial_shapes(journal, damage):
+    if damage not in ('ledger', 'columns'):
+        apply_dedicated_python_migration(journal, migration.__name__)
+    with journal.begin() as db:
+        if damage == 'ledger':
+            db.execute(MIGRATION_TABLE.insert().values(
+                migration_id=migration.MIGRATION_ID, checksum='fixture', dialect='sqlite'))
+        elif damage == 'columns':
+            db.exec_driver_sql('ALTER TABLE timelapse_publications ADD COLUMN abandoned_at DATETIME')
+        else:
+            with pytest.raises(IntegrityError):
+                db.exec_driver_sql("UPDATE timelapse_publications SET state='abandoned',phase='published',"
+                                   "completed_at=NULL,abandoned_reason='interrupted',abandoned_at=CURRENT_TIMESTAMP")
+            if damage == 'guard':
+                db.exec_driver_sql('DROP TRIGGER timelapse_publications_membership_update')
+            elif damage == 'missing_table':
+                db.exec_driver_sql('DROP TABLE timelapse_leftovers')
+            else:
+                db.exec_driver_sql('ALTER TABLE timelapse_publications ADD COLUMN drift TEXT')
+        with pytest.raises(MigrationError):
+            apply_python_migration(db, P.__name__)
+            apply_python_migration(db, M.__name__)
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+def test_direct_apply_validates_expanded_journal(native_engine, monkeypatch):
+    bootstrap.bootstrap_database(native_engine)
+    calls = []
+    validate = migration.validate
+
+    def checked(db):
+        calls.append(db)
+        validate(db)
+
+    monkeypatch.setattr(migration, 'validate', checked)
+    with native_engine.begin() as db:
+        MIGRATION_TABLE.drop(db)
+        migration.apply(db)
+        assert calls == [db]
+        db.exec_driver_sql('DROP TABLE timelapse_leftovers')
+        with pytest.raises(MigrationError):
+            migration.apply(db)

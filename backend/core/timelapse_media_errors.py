@@ -8,3 +8,9 @@ class RetirementUnavailable(RuntimeError):
 class EditUnavailable(ValueError):pass
 
 class NoCompletedReceiptYet(Exception):pass
+
+
+class RecordingConflict(RetirementUnavailable):
+    def __init__(self, files):
+        super().__init__('object_changed')
+        self.files = files

@@ -69,6 +69,18 @@ export const timelapses = {
     const response = await fetch(`/api/timelapses/${id}/download`, { method: 'HEAD', credentials: 'include', signal })
     if (!response.ok) throw new Error(`Media unavailable (${response.status}). Historical recordings without verified lifetime provenance are refused. Check access or retry.`)
   },
+  leftovers: (offset = 0): Promise<{ leftovers: (NonNullable<Timelapse['leftovers']>[number] & {
+    id: string; timelapse_id: number | null; actor_id: number | null; created_at: string; state: string
+  })[] }> => fetchAPI(`/timelapses/leftovers?offset=${offset}`),
+  release: async (id: number, etag: string, signal?: AbortSignal): Promise<NonNullable<Timelapse['leftovers']>> => {
+    if (!/^"[A-Za-z0-9_-]{1,64}"$/.test(etag)) throw new Error('Refresh the recording before releasing it.')
+    const response = await fetch(`/api/timelapses/${id}?release=true`, { method: 'DELETE', credentials: 'include', headers: { 'If-Match': etag }, signal })
+    if (!response.ok) throw await timelapseError(response)
+    if (response.status === 204) return []
+    const body = await response.json()
+    if (response.status !== 200 || !Array.isArray(body.leftovers)) throw new Error('Release could not be confirmed.')
+    return body.leftovers
+  },
   delete: async (id: number, etag: string, signal?: AbortSignal): Promise<void> => {
     if (!/^"[A-Za-z0-9_-]{1,64}"$/.test(etag)) throw new Error('Exact lifetime precondition required')
     const response = await fetch(`/api/timelapses/${id}`, { method: 'DELETE', credentials: 'include', headers: { 'If-Match': etag }, signal })
@@ -79,5 +91,5 @@ export const timelapses = {
 
 async function timelapseError(response: Response) {
   const body = await response.json().catch(() => ({}))
-  return Object.assign(new Error(body.detail || `Timelapse request refused (${response.status})`), { status: response.status })
+  return Object.assign(new Error(body.detail?.message || body.detail || `Timelapse request refused (${response.status})`), { status: response.status })
 }

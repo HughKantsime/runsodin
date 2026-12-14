@@ -293,6 +293,7 @@ def execute_edit(engine,root,tid,evidence,identifier,*,nonce=None,recipe=None,lo
                 found=dict(found)
                 if found['source_timelapse_id']!=tid or found['actor_id']!=principal['id'] or found['kind'] not in ('trim','speed'):raise HTTPException(404,'Edit operation not found')
                 if not lookup and (found['source_nonce']!=nonce or recipe_from_row(found)!=recipe):raise HTTPException(409,'Edit operation identity differs')
+                if found['state']=='abandoned':raise HTTPException(404,'The edit was interrupted. Start a new edit.')
                 source_nonce=found['source_nonce']
             else:
                 if lookup:raise HTTPException(404,'Edit operation not found')

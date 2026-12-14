@@ -3,6 +3,7 @@ import importlib
 import os
 from pathlib import Path
 import pytest
+from core.schema.timelapse_publication_bootstrap_validation import validate_membership
 from sqlalchemy import text
 from core.timelapse_media_lock import acquire_media_guard
 from core.timelapse_manifest import _root
@@ -17,7 +18,7 @@ def captured(review_db, tmp_path):
     review_db.execute(text("UPDATE timelapses SET status='capturing' WHERE id=:id"), {'id':tid})
     review_db.execute(text("UPDATE jobs SET status='printing' WHERE id=444"))
     review_db.commit()
-    migration = importlib.import_module('core.schema.migrations.019_timelapse_publications')
+    migration = importlib.import_module('core.schema.migrations.091_timelapse_frame_retirement')
     migration.apply(review_db.connection()); review_db.commit()
     nonce = review_db.execute(text('SELECT ownership_operation_id FROM timelapses WHERE id=:id'), {'id':tid}).scalar_one()
     review_db.rollback()
@@ -47,7 +48,7 @@ def opened(db, captured, *, nonce=None, commit=True):
 def test_committed_binding_reopens_recorded_inode_and_validates_retained_schema(review_db, captured):
     inode = opened(review_db, captured); review_db.commit()
     assert opened(review_db, captured) == inode
-    captured[3].validate(review_db.connection())
+    validate_membership(captured[3].previous, review_db.connection())
     review_db.rollback()
     assert len(list(captured[2].glob('frames_*'))) == 1
 

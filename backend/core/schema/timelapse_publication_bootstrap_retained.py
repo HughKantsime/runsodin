@@ -145,7 +145,7 @@ def _authority(db):
     statement = select(bindings, namespaces.c.lifetime_nonce.label('space_life'), namespaces.c.phase).select_from(binding_graph)
     for binding in _rows(db, statement):
         number(binding['next_number'], 1)
-        if binding['space_life'] != binding['lifetime_nonce'] or binding['phase'] not in ('bound', 'retired'):
+        if binding['space_life'] != binding['lifetime_nonce'] or binding['phase'] not in ('bound', 'retiring', 'retired'):
             refuse()
 
 
@@ -182,7 +182,7 @@ def _operations(db):
     ).select_from(graph).order_by(op.operation_id))
 
 
-def _operation(op, rows):
+def _operation(op, rows, *, recovery=False):
     recipe_from_row(op)
     _component(op['operation_id'])
     _parts(op['source_filename'])
@@ -291,19 +291,23 @@ def _operation(op, rows):
             refuse()
     else:
         folder, = private
-        created, = creation
-        if folder['relative_path'] != op['private_directory'] or created['relative_path'] != op['private_name']:
+        if folder['relative_path'] != op['private_directory'] or folder['inode'] == op['root_inode']:
             refuse()
-        if folder['inode'] == op['root_inode'] or created['mode'] != 33152 or created['byte_count'] != 0 or created['digest_sha256'] != EMPTY:
-            refuse()
-        if any(created['inode'] == s['inode'] and created['device'] == s['device'] for s in sources):
-            refuse()
+        # Only 092 can abandon an incomplete publication without claiming
+        # ownership of the working file. A complete receipt still needs both.
+        incomplete = recovery and op['state'] in ('active', 'blocked', 'abandoned') and op['phase'] != 'complete'
+        if creation or not incomplete:
+            created, = creation
+            if created['relative_path'] != op['private_name'] or created['mode'] != 33152 or created['byte_count'] != 0 or created['digest_sha256'] != EMPTY:
+                refuse()
+            if any(created['inode'] == s['inode'] and created['device'] == s['device'] for s in sources):
+                refuse()
         if op['phase'] in ('private_created', 'worker_admitted'):
             if output:
                 refuse()
-        else:
+        elif output or not incomplete:
             produced, = output
-            if produced['relative_path'] != op['private_name'] or any(produced[k] != created[k] for k in STABLE):
+            if produced['relative_path'] != op['private_name'] or (creation and any(produced[k] != created[k] for k in STABLE)):
                 refuse()
             if not 1 <= produced['byte_count'] <= 32 * 1024**3:
                 refuse()
@@ -348,6 +352,8 @@ def _encode_sources(db):
 
 
 def _retirements(db):
+    from core.timelapse_publication_recovery import leftovers
+    recovery = inspect(db).has_table(leftovers.name)
     current = anchors.alias('retiring_owner')
     retirement_version = versions.alias('retiring_version')
     ref = retained.c
@@ -370,6 +376,14 @@ def _retirements(db):
                        publications.c.source_lifetime, versions.c.lifetime_nonce, anchors.c.filename, intent,
                        retirement_version.c.lifetime_nonce, current, lifetimes.c.root_device, lifetimes.c.root_inode,
                        objects, facts, moves, unlinks).select_from(graph)
+    if recovery:
+        # A released original was explicitly excluded from the sealed plan.
+        # Keep verifying its exact retirement and owner, with no physical receipt.
+        released = select(leftovers.c.id).where(
+            leftovers.c.version_nonce == ref.retire_operation_id, leftovers.c.relative_path == ref.filename,
+            leftovers.c.state == 'released', leftovers.c.actor_id.is_not(None), leftovers.c.timelapse_id.is_(None),
+        ).exists()
+        statement = statement.add_columns(released.label('released_original'))
     with db.execute(statement.execution_options(yield_per=512)) as result:
         for row in result.mappings():
             op = publications.c
@@ -387,7 +401,8 @@ def _retirements(db):
             if (row[intent.c.state] != 'complete' or row[retirement_version.c.lifetime_nonce] != row[ref.lifetime_nonce]
                     or any(row[intent.c[k]] != row[current.c[k]] for k in ('timelapse_id', 'printer_id', 'filename', 'owner_state', 'owner_org_id'))
                     or any(row[intent.c[k]] != row[lifetimes.c[k]] for k in ('root_device', 'root_inode'))
-                    or row[objects.c.kind] != 'file' or row[objects.c.state] not in ('retired', 'originally_absent')):
+                    or not (recovery and row['released_original'] and row[objects.c.object_index] is None
+                            or row[objects.c.kind] == 'file' and row[objects.c.state] in ('retired', 'originally_absent'))):
                 refuse()
 
 
@@ -399,6 +414,8 @@ def validate_retained(db):
         from core.timelapse_publication_validation import validate_retained as validate_partial
         return validate_partial(db)
     try:
+        from core.timelapse_publication_recovery import expanded
+        recovery = expanded(db)
         _authority(db)
         # Two ordered index scans bound memory to one operation's manifest.
         # Ignore orphan facts here as 019 does; its _table checks foreign keys.
@@ -416,7 +433,7 @@ def validate_retained(db):
                 manifest = list(islice(rows, MAX_OBJECTS + 1))
                 if len(manifest) > MAX_OBJECTS:
                     refuse()
-                _operation(op, manifest)
+                _operation(op, manifest, recovery=recovery)
         finally:
             operations.close()
             fact_rows.close()

@@ -21,6 +21,7 @@ vi.mock('../../permissions', () => ({ clearSensitiveBrowserState: vi.fn() }))
 vi.mock('./BackupRestore', () => ({ default: () => null }))
 vi.mock('./TroubleshootingPanel', () => ({ default: () => null }))
 vi.mock('./DataRetentionSettings', () => ({ default: () => null }))
+vi.mock('./TimelapseFrames', () => ({ default: () => null }))
 vi.mock('recharts', () => ({ ResponsiveContainer: ({ children }: any) => <div>{children}</div>, BarChart: () => null, Bar: () => null, XAxis: () => null, YAxis: () => null, CartesianGrid: () => null, Tooltip: () => null }))
 beforeEach(() => {
   api.list.mockResolvedValue([QUARANTINED, { filename: 'odin_backup_20261014_000000_000000.dump', size_bytes: 2048, created_at: '2026-10-14T00:00:00+00:00' }])

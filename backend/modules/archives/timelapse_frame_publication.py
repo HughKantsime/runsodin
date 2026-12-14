@@ -6,7 +6,8 @@ import uuid
 from datetime import datetime,timezone
 from sqlalchemy import select,update,text
 from core.timelapse_publication_schema import publications,facts,bindings,lifetimes
-from core.timelapse_publication_validation import operation,bind,STABLE,FILE,EMPTY
+from core.timelapse_publication_validation import STABLE,FILE,EMPTY
+from core.timelapse_frame_retirement import operation,bind
 from core.timelapse_manifest import MAX_OBJECTS,root_relative_facts
 from core.timelapse_recipes import make_recipe
 from core.timelapse_rename import rename_noreplace
@@ -35,6 +36,18 @@ def _file(value,digest):
 
 def _same(actual,expected,keys):
     if any(actual[key]!=expected[key] for key in keys):_refuse()
+
+
+def published_outputs():
+    """Pair each output with its own publication's mount number."""
+    root = facts.alias('publication_root')
+    return (select(facts, root.c.device.label('publication_device'),
+                   publications.c.destination_path, publications.c.published_ctime_ns)
+            .join(publications, publications.c.operation_id == facts.c.operation_id)
+            .join(root, (root.c.operation_id == facts.c.operation_id) &
+                  (root.c.role == 'root') & (root.c.relative_path == ''))
+            .where(facts.c.role == 'output', publications.c.kind == 'frame',
+                   publications.c.phase == 'complete', publications.c.state == 'complete'))
 
 
 class FrameJournal:
@@ -165,15 +178,15 @@ class FrameJournal:
     def inventory(self,directory):
         """Refuse unknown namespace entries; never mint receipts from disk."""
         with self.sessions() as db:
-            _,_,device=self.bound_space(db)
+            self.bound_space(db)
             rows=[dict(row) for row in db.execute(select(publications).where(publications.c.kind=='frame',
                 publications.c.source_nonce==self.nonce,publications.c.phase=='complete').limit(MAX_OBJECTS+1)).mappings()]
             if len(rows)>MAX_OBJECTS:_refuse()
             expected={}
             for row in rows:
                 operation(db,row)
-                saved=dict(db.execute(select(facts).where(facts.c.operation_id==row['operation_id'],facts.c.role=='output')).mappings().one())
-                expected[row['destination_path'].split('/')[-1]]=(self.live(saved,device),row['published_ctime_ns'])
+                saved=db.execute(published_outputs().where(facts.c.operation_id==row['operation_id'])).mappings().one()
+                expected[row['destination_path'].split('/')[-1]]=(self.live(saved,saved['publication_device']),row['published_ctime_ns'])
         count=0
         with os.scandir(directory) as entries:
             for entry in entries:
@@ -241,20 +254,23 @@ class FrameJournal:
             self._verify(private,'output.jpg',final)
             self._advance(identifier,'private_created','output_ready',snapshot=(row,saved),added=[dict(final,role='output',relative_path='output.jpg')])
         finally:
-            if output is not None:os.close(output)
-            os.close(private)
+            try:
+                if output is not None:os.close(output)
+            finally:os.close(private)
         return self.resume(identifier)
 
     def resume(self,identifier):
         row,saved=self.load(identifier)
+        if row['state']=='abandoned':return False
         if row['phase']=='complete':return True
         if row['phase'] in ('admitted','private_created'):
             self._block(row,'phase_uncertain');return False
         if row['state']=='blocked' and row['reason_code'] not in ('writer_active','file_io'):return False
         expected=next(value for value in saved if value['role']=='output')
         expected=self.live(expected,next(r['device'] for r in saved if r['role']=='root'))
-        private=self._private(row,saved);namespace=self._namespace(row)
+        private=self._private(row,saved);namespace=None
         try:
+            namespace=self._namespace(row)
             name=row['destination_path'].split('/')[-1]
             if row['phase']=='output_ready':
                 self._verify(private,'output.jpg',expected)
@@ -282,12 +298,15 @@ class FrameJournal:
                 self._advance(identifier,'published','complete',snapshot=(row,saved))
                 return True
             _refuse()
-        finally:os.close(namespace);os.close(private)
+        finally:
+            try:
+                if namespace is not None:os.close(namespace)
+            finally:os.close(private)
 
     def recover(self):
         with self.sessions() as db:
             pending=[dict(row) for row in db.execute(select(publications).where(publications.c.kind=='frame',
-                publications.c.source_nonce==self.nonce,publications.c.phase!='complete').order_by(publications.c.frame_number).limit(MAX_OBJECTS+1)).mappings()]
+                publications.c.source_nonce==self.nonce,publications.c.state.in_(('active','blocked'))).order_by(publications.c.frame_number).limit(MAX_OBJECTS+1)).mappings()]
         if len(pending)>MAX_OBJECTS:_refuse()
         recovered=False
         for row in pending:

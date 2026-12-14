@@ -2,6 +2,7 @@
 import fcntl
 import os
 import stat
+import time
 from pathlib import Path
 from core.timelapse_manifest import _root,_facts,_stable,ObjectIdentity
 
@@ -9,6 +10,7 @@ MAX_GUARD_COMPONENTS=64
 MAX_GUARD_PATH=4096
 
 class MediaGuardUnavailable(RuntimeError):pass
+class MediaGuardTimeout(MediaGuardUnavailable):pass
 
 def _refuse():raise MediaGuardUnavailable('Media operation ownership could not be confirmed') from None
 
@@ -96,27 +98,46 @@ class MediaGuard:
     def __enter__(self):self.fileno();return self
     def __exit__(self,*args):self.close()
 
-def acquire_media_guard(root,timelapse_id):
+def _lock(descriptor, wait_seconds):
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if not wait_seconds:
+                _refuse()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise MediaGuardTimeout from None
+            time.sleep(min(.005, remaining))
+            if time.monotonic() >= deadline:
+                raise MediaGuardTimeout from None
+
+
+def acquire_media_guard(root,timelapse_id,*,create=True,wait_seconds=0):
     """Private retained directories; only lock FD may be passed to a child."""
     if type(timelapse_id) is not int or not 1<=timelapse_id<=(1<<63)-1:_refuse()
     descriptor=None;directory=None;chain=None
     try:
         root=Path(root).absolute();chain=_open_chain(root);root_identity=chain.check();root_fd=chain.root_fd
-        try:os.mkdir('.locks',0o700,dir_fd=root_fd)
-        except FileExistsError:pass
+        if create:
+            try:os.mkdir('.locks',0o700,dir_fd=root_fd)
+            except FileExistsError:pass
         directory=os.open('.locks',os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|getattr(os,'O_CLOEXEC',0),dir_fd=root_fd);os.set_inheritable(directory,False)
         folder=os.fstat(directory)
         if folder.st_uid!=root_identity.uid or folder.st_gid!=root_identity.gid or stat.S_IMODE(folder.st_mode)!=0o700 or folder.st_dev!=root_identity.device:_refuse()
-        descriptor=os.open('media.lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW|getattr(os,'O_CLOEXEC',0),0o600,dir_fd=directory);os.set_inheritable(descriptor,False)
+        descriptor=os.open('media.lock',(os.O_RDWR|os.O_CREAT if create else os.O_RDONLY)|os.O_NOFOLLOW|getattr(os,'O_CLOEXEC',0),0o600,dir_fd=directory);os.set_inheritable(descriptor,False)
         identity=os.fstat(descriptor)
         if not stat.S_ISREG(identity.st_mode) or identity.st_nlink!=1 or identity.st_size!=0 or identity.st_uid!=root_identity.uid or identity.st_gid!=root_identity.gid or stat.S_IMODE(identity.st_mode)!=0o600 or identity.st_dev!=root_identity.device:_refuse()
-        fcntl.flock(descriptor,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        _lock(descriptor,wait_seconds)
         current=os.stat('media.lock',dir_fd=directory,follow_symlinks=False);current_folder=os.stat('.locks',dir_fd=root_fd,follow_symlinks=False)
         after_folder=os.fstat(directory)
         if _fingerprint(current)!=_fingerprint(identity) or _fingerprint(current_folder)!=_fingerprint(after_folder) or _fingerprint(after_folder)[:5]!=_fingerprint(folder)[:5]:_refuse()
         guard=MediaGuard(descriptor,root,(root_identity.device,root_identity.inode,root_identity.mode,root_identity.uid,root_identity.gid),_fingerprint(current_folder),_fingerprint(identity),chain,directory)
         guard.assert_owned();descriptor=None;directory=None;chain=None
         return guard
+    except MediaGuardTimeout:raise
     except Exception:_refuse()
     finally:
         owned=([descriptor] if descriptor is not None else [])+([directory] if directory is not None else [])+(chain.retire() if chain is not None else [])

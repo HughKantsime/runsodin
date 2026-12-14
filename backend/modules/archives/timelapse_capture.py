@@ -177,6 +177,8 @@ def encode_timelapse(timelapse_id: int, *, printer_id=None, nonce=None, job_id=N
 
 def finalize_stale_timelapses():
     """Copy expected tickets, then end the reader before encode/reconciliation."""
+    from modules.archives.timelapse_recovery import recover_publications
+    recovered = not os.path.isdir(TIMELAPSE_DIR) or recover_publications(SessionLocal, TIMELAPSE_DIR)
     from modules.archives.timelapse_encode import TERMINAL_JOB_STATES
     from modules.archives.timelapse_refusals import NORMAL_REFUSAL_CUTOFF, warn_refusal
     try:
@@ -196,6 +198,8 @@ def finalize_stale_timelapses():
             elif status not in TERMINAL_JOB_STATES:
                 if overdue:
                     warn_refusal(tid, 'job_not_terminal')
+            elif not recovered:
+                warn_refusal(tid, 'media_guard_unavailable')
             elif type(nonce) is not str:
                 warn_refusal(tid, 'owner_unresolved')
             else:
@@ -213,6 +217,10 @@ def main_loop():
     active = {}
     tick = 0
     from modules.archives.controlled_retention import start_worker
+    from modules.archives.timelapse_frame_cleanup import recover_removals
+    from modules.archives.timelapse_recovery import recover_publications
+    recover_removals(SessionLocal, TIMELAPSE_DIR)
+    recover_publications(SessionLocal, TIMELAPSE_DIR)
     start_worker(engine, TIMELAPSE_DIR)
 
     while True:

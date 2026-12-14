@@ -25,6 +25,7 @@ from modules.system import (  # noqa: E402
     routes_health,
     routes_updates,
     routes_config,
+    routes_timelapse_frames,
     routes_setup,
     routes_backup,
     routes_settings,
@@ -43,6 +44,7 @@ router.include_router(routes_license.router)
 from modules.system import routes_license_selection  # noqa: E402
 router.include_router(routes_license_selection.router)
 router.include_router(routes_config.router)
+router.include_router(routes_timelapse_frames.router)
 from modules.system import routes_temperature_alerts  # noqa: E402
 router.include_router(routes_temperature_alerts.router)
 from modules.system import routes_pause_reminders

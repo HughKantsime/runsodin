@@ -1,7 +1,8 @@
 """Exact completed speed read dependencies, distinct from physical ownership."""
 from sqlalchemy import select
 from core.timelapse_publication_schema import publications,facts
-from core.timelapse_publication_validation import operation,STABLE
+from core.timelapse_publication_validation import STABLE
+from core.timelapse_frame_retirement import operation
 from modules.archives.timelapse_retirement import _refuse
 
 SOURCE_KEYS=STABLE+('link_count','byte_count','mtime_ns','digest_sha256')
@@ -46,6 +47,7 @@ def _physical_partition(db,lifetime,ops):
             return
         operation(db,row);validated[identifier]=dict(row)
     for op in ops:
+        if op['state']=='abandoned':continue
         validate(op)
         if op['source_lifetime']==op['result_lifetime']==lifetime:
             owned.append(op)
