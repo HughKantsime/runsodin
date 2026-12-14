@@ -182,8 +182,17 @@ def test_changed_media_refused(activated, monkeypatch, case):
         assert response.status_code == 503 and 'object_changed' in response.text
     if case in ('same_bytes', 'different_root'):
         # Removal still requires the stored identity.
+        before = video.stat().st_ino, video.read_bytes()
         response = client.delete(f'/timelapses/{tid}', headers={**headers, 'If-Match': f'"{nonce}"'})
-        assert response.status_code == 503 and 'object_changed' in response.text
+        if case == 'same_bytes':
+            assert response.status_code == 409
+            detail = response.json()['detail']
+            assert detail['reason'] == 'object_changed'
+            assert [item['relative_path'] for item in detail['leftovers']] == [video.name]
+        else:
+            # A replaced media root cannot be trusted for release.
+            assert response.status_code == 503 and 'object_changed' in response.text
+        assert (video.stat().st_ino, video.read_bytes()) == before
         with engine.connect() as db:
             assert db.execute(text('SELECT status FROM timelapses WHERE id=:id'), {'id': tid}).scalar_one() == 'ready'
 

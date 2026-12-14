@@ -9,8 +9,10 @@ from core.base import Base
 from core.schema.bootstrap import (
     RAW_REQUIRED_COLUMNS, RAW_REQUIRED_TABLES, bootstrap_database, schema_fingerprint,
 )
-from core.schema.migrator import apply_python_migration
+from core.schema.migrator import MIGRATION_TABLE, apply_python_migration
+from core.timelapse_publication_recovery import leftovers
 from core.timelapse_publication_schema import TABLES
+from core.timelapse_retirement_membership_schema import TABLES as MEMBERSHIP_TABLES
 from modules.system.postgres_backup_service import canonical_tables
 
 MODULE = 'core.schema.migrations.019_timelapse_publications'
@@ -33,6 +35,8 @@ def verify_registration(engine):
             expected = {column.name for column in table.columns}
             if table.name == 'timelapse_frame_namespaces':
                 expected.add('retiring_reason')
+            elif table.name == 'timelapse_publications':
+                expected.update({'abandoned_reason', 'abandoned_at'})
             assert RAW_REQUIRED_COLUMNS[table.name] == expected
             assert {column['name'] for column in inspect(db).get_columns(table.name)} == expected
             assert db.execute(text('SELECT count(*) FROM '+table.name)).scalar_one() == 0
@@ -58,9 +62,14 @@ def verify_registration(engine):
         transaction = db.begin()
         if engine.dialect.name == 'sqlite':
             db.exec_driver_sql('BEGIN IMMEDIATE')
-        for table in reversed(TABLES):
+        # Undo the dependent 023 foreign keys and 091/092 journal upgrades
+        # before exercising 019 on an empty journal.
+        for table in reversed((*TABLES, *MEMBERSHIP_TABLES, leftovers)):
             table.drop(db)
-        db.execute(text('DELETE FROM odin_schema_migrations WHERE migration_id=:id'), {'id': module.MIGRATION_ID})
+        db.execute(MIGRATION_TABLE.delete().where(MIGRATION_TABLE.c.migration_id.in_([
+            module.MIGRATION_ID, 'python:023-timelapse-retirement-membership',
+            'python:091-timelapse-frame-retirement', 'python:092-timelapse-publication-recovery',
+        ])))
         assert apply_python_migration(db, MODULE) is True
         assert transaction.is_active and db.in_transaction()
         transaction.rollback()
