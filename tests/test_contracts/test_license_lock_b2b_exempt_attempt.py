@@ -531,10 +531,21 @@ def test_energy_reads_refused_for_a_locked_printer(policy_db, monkeypatch):
     from modules.printers import smart_plug
     monkeypatch.setattr(smart_plug, 'engine', policy_db.get_bind())
     monkeypatch.setattr(smart_plug, '_energy_counter', lambda pid: pytest.fail('plug read'))
+    _plug(policy_db, TEN, False)
+    fingerprint = smart_plug._meter_fingerprint(smart_plug.get_plug_config(TEN))
+    policy_db.execute(text("INSERT INTO plug_energy_open(printer_id,print_job_id,plug_fingerprint,start_kwh) "
+                           "VALUES(:pid,122,:fingerprint,1.0)"), {"pid": TEN, "fingerprint": fingerprint})
+    policy_db.commit()
     smart_plug.record_energy_start(TEN, 123)
-    with smart_plug._energy_lock:
-        smart_plug._energy_starts[456] = (TEN, 1.0)
-    assert smart_plug.record_energy_for_print(TEN, 456) is None
+    assert policy_db.scalar(text("SELECT print_job_id FROM plug_energy_open")) == 122
+    attempt = _attempt(policy_db, TEN)
+    smart_plug.record_energy_start(TEN, attempt['id'])
+    assert not policy_db.scalar(text("SELECT count(*) FROM plug_energy_open"))
+    policy_db.execute(text("INSERT INTO plug_energy_open(printer_id,print_job_id,plug_fingerprint,start_kwh) "
+                           "VALUES(:pid,:pj,:fingerprint,1.0)"), {"pid": TEN, "pj": attempt['id'], "fingerprint": fingerprint})
+    policy_db.commit()
+    assert smart_plug.record_energy_for_print(TEN, attempt['id']) is None
+    assert not policy_db.scalar(text("SELECT count(*) FROM plug_energy_open"))
 
 
 

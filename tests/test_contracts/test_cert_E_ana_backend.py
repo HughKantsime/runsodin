@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
 from tests.test_contracts.test_education_review_workflow import review_db  # noqa: F401
@@ -234,21 +234,25 @@ def test_print_jobs_energy_wire_capture(ana, monkeypatch):
     client, identity, db = ana
     from modules.printers import smart_plug
     monkeypatch.setattr(smart_plug, "engine", db.get_bind())
-    monkeypatch.setattr(smart_plug, "_energy_starts", {})
-    monkeypatch.setattr(smart_plug, "_energy_ended", {})
     reading = {"total": 12.0}
     # Outermost boundary: the plug's HTTP answer (Tasmota Status 8 payload).
     monkeypatch.setattr(smart_plug, "_http_request", lambda url: (200, '{"StatusSNS":{"ENERGY":{"Total":%s}}}' % reading["total"]))
-    monkeypatch.setattr(smart_plug, "get_energy", lambda printer: smart_plug.tasmota_energy("owned.invalid"))
-    db.execute(text("UPDATE printers SET plug_energy_kwh=0 WHERE id=9"))
+    db.execute(text("UPDATE printers SET plug_type='tasmota',plug_host='owned.invalid',plug_energy_kwh=0 WHERE id=9"))
     db.execute(text("INSERT OR REPLACE INTO system_config(key,value) VALUES('energy_cost_per_kwh','0.2')"))
-    for pid, start, end in ((8801, "2026-10-11 10:00:00", "2026-10-11 12:00:00"), (8802, "2026-10-12 10:00:00", "2026-10-12 11:00:00")):
-        db.execute(text("INSERT INTO print_jobs(id,printer_id,job_id,filename,status,started_at,ended_at) "
-                        "VALUES(:id,9,:j,'cert.3mf','completed',:s,:e)"), {"id": pid, "j": f"cert-{pid}", "s": start, "e": end})
-        db.execute(text("INSERT INTO print_archives(print_job_id,printer_id,print_name,status) VALUES(:id,9,'Cert energy','completed')"), {"id": pid})
-    db.commit()
-    for pid, delta in ((8801, 0.5), (8802, 0.25)):
+
+    @event.listens_for(db.get_bind(), "checkout")
+    def freeze_sql_clock(raw, *_):
+        raw.create_function("current_timestamp", 0, lambda: end)
+
+    for pid, start, end, delta in ((8801, "2026-10-11 10:00:00", "2026-10-11 12:00:00", 0.5),
+                                   (8802, "2026-10-12 10:00:00", "2026-10-12 11:00:00", 0.25)):
+        db.execute(text("INSERT INTO print_jobs(id,printer_id,job_id,filename,status,started_at) "
+                        "VALUES(:id,9,:j,'cert.3mf','running',:s)"), {"id": pid, "j": f"cert-{pid}", "s": start})
+        db.commit()
         smart_plug.record_energy_start(9, pid)
+        db.execute(text("UPDATE print_jobs SET status='completed',ended_at=:e WHERE id=:id"), {"id": pid, "e": end})
+        db.execute(text("INSERT INTO print_archives(print_job_id,printer_id,print_name,status) VALUES(:id,9,'Cert energy','completed')"), {"id": pid})
+        db.commit()
         reading["total"] += delta
         assert smart_plug.record_energy_for_print(9, pid) == delta
     rows = [r for r in client.get("/print-jobs", params={"limit": 200}).json() if r["id"] in (8801, 8802)]

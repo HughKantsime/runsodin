@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 
 from core.db_compat import as_utc_datetime
 from core.energy_settings import histories
@@ -187,6 +187,11 @@ def test_visible_archive_wins_and_hidden_uses_nominal(cost_client, cost_db):
 
 def test_meter_writes_once_and_zone_change_preserves_cost(metered, review_db):
     plug, reading = metered
+
+    @event.listens_for(review_db.get_bind(), "checkout")
+    def freeze_sql_clock(raw, *_):
+        raw.create_function("current_timestamp", 0, lambda: END)
+
     setting(review_db, "energy_tariff", {"versions": [VERSION]})
     setting(review_db, "energy_cost_per_kwh", .12)
     setting(review_db, "farm_timezone", "America/New_York")

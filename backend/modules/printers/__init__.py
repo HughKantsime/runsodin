@@ -91,3 +91,4 @@ def register_subscribers(bus) -> None:
     """Register all printers module event subscribers."""
     from modules.printers import smart_plug
     smart_plug.register_subscribers(bus)
+    smart_plug.sweep_open_energy()

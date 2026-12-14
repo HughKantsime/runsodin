@@ -34,12 +34,9 @@ def test_actual_timelapse_loop_filters_printers_and_sleeps_thirty_seconds(review
 def metered(review_db,monkeypatch):
     from modules.printers import smart_plug
     monkeypatch.setattr(smart_plug,'engine',review_db.get_bind())
-    monkeypatch.setattr(smart_plug,'_energy_starts',{})
-    monkeypatch.setattr(smart_plug,'_energy_ended',{})
     reading={'total':12.0}
     monkeypatch.setattr(smart_plug,'_http_request',lambda url:(200,'{"StatusSNS":{"ENERGY":{"Total":%s,"Power":40,"Voltage":230,"Current":0.2}}}'%reading['total']))
-    monkeypatch.setattr(smart_plug,'get_energy',lambda printer:smart_plug.tasmota_energy('owned.invalid'))
-    review_db.execute(text("UPDATE printers SET plug_energy_kwh=0 WHERE id=9"))
+    review_db.execute(text("UPDATE printers SET plug_type='tasmota',plug_host='owned.invalid',plug_energy_kwh=0 WHERE id=9"))
     review_db.execute(text("INSERT OR REPLACE INTO system_config(key,value) VALUES('energy_cost_per_kwh','0.2')"))
     review_db.execute(text("INSERT INTO print_jobs(id,printer_id,job_id,filename,status,started_at) VALUES(993,9,'owned-993','owned.3mf','running','2026-10-14 10:00:00')"))
     review_db.commit()
@@ -91,7 +88,7 @@ def test_unknown_energy_is_never_invented(metered,review_db,monkeypatch,case):
     _archive(review_db)
     if case!='no_start':smart_plug.record_energy_start(9,993)
     if case=='counter_reset':reading['total']=0.5
-    if case=='no_reading':monkeypatch.setattr(smart_plug,'get_energy',lambda printer:None)
+    if case=='no_reading':monkeypatch.setattr(smart_plug,'_http_request',lambda url:(503,''))
     assert smart_plug.record_energy_for_print(9,993) is None
     assert _energy(review_db)==((None,None),0)
 
@@ -179,6 +176,8 @@ def test_failed_print_records_energy_through_the_real_bus(metered,review_db,monk
 
 def test_print_ending_before_the_delayed_start_reading_leaves_no_orphan(metered,review_db):
     smart_plug,reading=metered
+    review_db.execute(text("UPDATE print_jobs SET status='completed',ended_at=CURRENT_TIMESTAMP WHERE id=993"))
+    review_db.commit()
     assert smart_plug.record_energy_for_print(9,993) is None   # end arrives first
     smart_plug.record_energy_start(9,993)                       # late start reading is skipped
-    assert smart_plug._energy_starts=={} and smart_plug._energy_ended=={}
+    assert review_db.scalar(text("SELECT count(*) FROM plug_energy_open")) == 0

@@ -175,9 +175,9 @@ def test_t1_disabled_baseline(review_db, monkeypatch, tier_license):
     tier_license('enterprise', max_printers=1)
     db = review_db
     client, calls, actor = setup_routes(db, monkeypatch)
-    assert POST027_MIGRATIONS[-1][0] == 'python:093-print-started-alert'
+    assert POST027_MIGRATIONS[-1][0] == 'python:094-plug-energy-open'
     fingerprint = schema_fingerprint(db.connection())
-    assert fingerprint == 'f8991c6e36814c56ac9a303d2d6a960be870051b19bcdab8525738c0dbfa3a29'
+    assert fingerprint == 'ceaaa779327c9ac1c1034581c96b012ce5e3065a2d76cad68e20bec75d227d83'
     db.rollback()
     for name in (*READS, 'plate-cleared', *COMMANDS):
         if name == 'camera/rediscover':

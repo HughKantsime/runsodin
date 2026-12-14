@@ -154,6 +154,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.091_timelapse_frame_retirement",
         "core.schema.migrations.092_timelapse_publication_recovery",
         "core.schema.migrations.093_print_started_alert",
+        "core.schema.migrations.094_plug_energy_open",
         "core.schema.migrations.036_ctec_pilot",
     }
 )

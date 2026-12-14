@@ -249,10 +249,11 @@ for _economic_table in ('orders', 'order_items', 'jobs'):
 for _source_table in ('spools', 'print_jobs'):
     RAW_REQUIRED_COLUMNS[_source_table] = RAW_REQUIRED_COLUMNS.get(_source_table, frozenset()) | frozenset({'economic_uid', 'economic_birth_nonce'})
 RAW_REQUIRED_COLUMNS['dispatch_recovery_history'] = frozenset('id created_at audit_id actor_id actor_identity owner_org_id charged_org_id printer_id job_id attempt_handle snapshot_handle decision reason_category facts'.split())
-RAW_REQUIRED_TABLES = RAW_REQUIRED_TABLES | frozenset({'dispatch_recovery_global_history', 'print_filament_evidence', 'print_attempt_evidence'})
+RAW_REQUIRED_TABLES = RAW_REQUIRED_TABLES | frozenset({'dispatch_recovery_global_history', 'print_filament_evidence', 'print_attempt_evidence', 'plug_energy_open'})
 RAW_REQUIRED_COLUMNS['spool_usage'] = RAW_REQUIRED_COLUMNS.get('spool_usage', frozenset()) | {'charged_printer_id'}
 RAW_REQUIRED_COLUMNS['print_archives'] |= {'deleted_printer_name'}
 RAW_REQUIRED_COLUMNS['print_jobs'] |= {'completed_counted_at', 'printer_name', 'deleted_printer_org_id', 'deleted_printer_public', 'legacy_tray_id_cutoff'}
+RAW_REQUIRED_COLUMNS['plug_energy_open'] = frozenset('printer_id print_job_id plug_fingerprint meter_epoch start_kwh started_at end_claimed_at end_kwh'.split())
 RAW_REQUIRED_COLUMNS['print_attempt_evidence'] = frozenset('id print_job_id print_birth_nonce kind slot payload recorded_at'.split())
 RAW_REQUIRED_COLUMNS['print_filament_evidence'] = frozenset('id print_job_id print_birth_nonce kind claim source usage_id spool_id grams used_at reason recorded_at'.split())
 RAW_REQUIRED_COLUMNS['dispatch_recovery_global_history'] = frozenset('id created_at audit_id actor_id actor_identity printer_id job_id attempt_handle snapshot_handle decision reason_category facts'.split())
@@ -429,6 +430,7 @@ POST027_MIGRATIONS = (
     ("python:091-timelapse-frame-retirement", "core.schema.migrations.091_timelapse_frame_retirement"),
     ("python:092-timelapse-publication-recovery", "core.schema.migrations.092_timelapse_publication_recovery"),
     ("python:093-print-started-alert", "core.schema.migrations.093_print_started_alert"),
+    ("python:094-plug-energy-open", "core.schema.migrations.094_plug_energy_open"),
 )
 
 
@@ -695,7 +697,7 @@ def _bootstrap_database_contract(
             applied.append("python:027-power-target-operations")
         if contract is None:
             for migration_id, module_name in POST027_MIGRATIONS:
-                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert", "python:068-maintenance-intervals", "python:069-alert-send-claims", "python:070-printer-delete-history", "python:071-spool-weight-readings", "python:072-filament-record", "python:073-spoolman-filament-id", "python:074-open-catalogue", "python:075-custom-fields", "python:076-spool-tags", "python:077-label-designs", "python:078-job-not-before-printer-bed-clear", "python:079-slicer-arrival", "python:080-first-layer-done-alert", "python:081-serial-sequences", "python:082-automation-hooks", "python:083-label-subject", "python:084-serial-packing", "python:085-printer-reservations", "python:086-plate-clear-gate", "python:087-alert-external-handoffs", "python:088-printer-api-type-backfill", "python:089-print-attempt-evidence", "python:090-spoolman-delivery", "python:091-timelapse-frame-retirement", "python:092-timelapse-publication-recovery", "python:093-print-started-alert"}:
+                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert", "python:068-maintenance-intervals", "python:069-alert-send-claims", "python:070-printer-delete-history", "python:071-spool-weight-readings", "python:072-filament-record", "python:073-spoolman-filament-id", "python:074-open-catalogue", "python:075-custom-fields", "python:076-spool-tags", "python:077-label-designs", "python:078-job-not-before-printer-bed-clear", "python:079-slicer-arrival", "python:080-first-layer-done-alert", "python:081-serial-sequences", "python:082-automation-hooks", "python:083-label-subject", "python:084-serial-packing", "python:085-printer-reservations", "python:086-plate-clear-gate", "python:087-alert-external-handoffs", "python:088-printer-api-type-backfill", "python:089-print-attempt-evidence", "python:090-spoolman-delivery", "python:091-timelapse-frame-retirement", "python:092-timelapse-publication-recovery", "python:093-print-started-alert", "python:094-plug-energy-open"}:
                     continue
                 if apply_python_migration(connection, module_name):
                     applied.append(migration_id)
@@ -796,6 +798,8 @@ def _bootstrap_database_contract(
             connection.exec_driver_sql("BEGIN IMMEDIATE")
         if contract is None and apply_python_migration(connection, "core.schema.migrations.093_print_started_alert"):
             applied.append("python:093-print-started-alert")
+        if contract is None and apply_python_migration(connection, "core.schema.migrations.094_plug_energy_open"):
+            applied.append("python:094-plug-energy-open")
         if _record_orm_baseline(connection):
             applied.append("orm-baseline:1")
         if contract is None:

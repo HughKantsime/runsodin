@@ -8,14 +8,16 @@ Each printer can optionally have a smart plug configured for:
 - Manual on/off control
 """
 
+import hashlib
 import json
 import math
 import logging
 import threading
 import time
 from datetime import datetime, timezone
-from typing import Optional, Dict, Any, Tuple, Union
+from typing import NamedTuple, Optional, Dict, Any, Tuple, Union
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 from sqlalchemy import text
 
@@ -38,10 +40,10 @@ def tasmota_power(host: str, action: str = "TOGGLE") -> Optional[bool]:
     return plug_http_protocol.tasmota_power(host, action, request=_http_request)
 
 
-def tasmota_energy(host: str) -> Optional[Dict]:
+def tasmota_energy(host: str, *, require_total=False) -> Optional[Dict]:
     """
     Get energy data from Tasmota plug with energy monitoring.
-    Returns dict with keys: total_kwh, power_w, voltage, current
+    Include the reset marker only when supplied by the meter.
     """
     url = f"http://{host}/cm?cmnd=Status%208"
     status, body = _http_request(url)
@@ -49,13 +51,19 @@ def tasmota_energy(host: str) -> Optional[Dict]:
         try:
             data = json.loads(body)
             energy = data.get("StatusSNS", {}).get("ENERGY", {})
-            return {
+            # Preserve the live API's zero fallback, never use it as a counter.
+            if require_total and "Total" not in energy:
+                return None
+            reading = {
                 "total_kwh": energy.get("Total", 0),
                 "power_w": energy.get("Power", 0),
                 "voltage": energy.get("Voltage", 0),
                 "current": energy.get("Current", 0),
             }
-        except Exception as e:
+            if isinstance(energy.get("TotalStartTime"), str) and energy["TotalStartTime"]:
+                reading["meter_epoch"] = energy["TotalStartTime"]
+            return reading
+        except (ValueError, KeyError, TypeError, AttributeError):
             log.debug("Failed to parse Tasmota energy response")
     return None
 
@@ -87,6 +95,15 @@ def mqtt_power(topic: str, action: str = "TOGGLE") -> MqttPowerReceipt:
 
 # ---- Unified Interface ----
 
+def _plug_token(value):
+    if value:
+        try:
+            return crypto.decrypt(value)
+        except Exception:
+            pass  # Pre-encryption data.
+    return value
+
+
 def get_plug_config(printer_id: int, *, include_storage_identity=False) -> Optional[Dict]:
     """Get smart plug config for a printer."""
     with engine.connect() as conn:
@@ -100,18 +117,11 @@ def get_plug_config(printer_id: int, *, include_storage_identity=False) -> Optio
     if not row or not row[0]:
         return None
 
-    auth_token = row[3]
-    if auth_token:
-        try:
-            auth_token = crypto.decrypt(auth_token)
-        except Exception:
-            pass  # Fall back to raw value if decryption fails (pre-encryption data)
-
     config = {
         "type": row[0],
         "host": row[1],
         "entity_id": row[2],
-        "auth_token": auth_token,
+        "auth_token": _plug_token(row[3]),
         "auto_on": bool(row[4]),
         "auto_off": bool(row[5]),
         "cooldown_minutes": row[6] if row[6] is not None else 5,
@@ -218,20 +228,30 @@ def power_toggle(printer_id: int, *, authority=None) -> Optional[Union[bool, Mqt
     return result
 
 
-def get_energy(printer_id: int) -> Optional[Dict]:
-    """Get energy consumption data from smart plug."""
-    config = get_plug_config(printer_id)
+def _energy_entity(config):
+    return config["entity_id"].replace("switch.", "sensor.") + "_energy"
+
+
+def get_energy(printer_id: int, *, config=None) -> Optional[Dict]:
+    """The public reading excludes the internal meter reset marker."""
+    reading = _read_energy(config if config is not None else get_plug_config(printer_id))
+    if reading is not None:
+        reading.pop("meter_epoch", None)
+    return reading
+
+
+def _read_energy(config, *, require_total=False):
     if not config:
         return None
     
     if config["type"] == "tasmota":
-        return tasmota_energy(config["host"])
+        return tasmota_energy(config["host"], require_total=require_total)
     
     # HA energy tracking via sensor entity
     if config["type"] == "homeassistant":
         # Try to read energy sensor — entity_id might be switch.printer_plug
         # Energy sensor is usually sensor.printer_plug_energy
-        energy_entity = config["entity_id"].replace("switch.", "sensor.") + "_energy"
+        energy_entity = _energy_entity(config)
         # Need the raw state value (a number), not ha_get_state which returns bool
         url = f"{config['host'].rstrip('/')}/api/states/{energy_entity}"
         headers = {"Authorization": f"Bearer {config['auth_token']}"}
@@ -239,8 +259,10 @@ def get_energy(printer_id: int) -> Optional[Dict]:
         if status_code == 200:
             try:
                 data = json.loads(body)
-                return {"total_kwh": float(data.get("state", 0)), "power_w": 0, "voltage": 0, "current": 0}
-            except (ValueError, TypeError):
+                if isinstance(data["state"], bool):
+                    return None
+                return {"total_kwh": float(data["state"]), "power_w": 0, "voltage": 0, "current": 0}
+            except (KeyError, ValueError, TypeError):
                 pass
     
     return None
@@ -587,25 +609,92 @@ def on_print_complete(printer_id: int, *, print_job_id=None):
         log.warning('Automatic power-off timer could not start')
 
 
-# Per-print energy: cumulative plug counter read at start and end of a print.
-# Start readings are process-local; a restart mid-print leaves that print unknown.
-_ENERGY_START_LIMIT = 512
+# Per-print energy: only the terminal event reads the end counter. Archive
+# retries and duplicate events share the first worker's stored reading.
 _ENERGY_APPLY_ATTEMPTS = 10
 _ENERGY_APPLY_INTERVAL = 1.0
-_energy_starts: Dict[int, tuple] = {}
-_energy_ended: Dict[int, float] = {}  # prints that ended before their delayed start reading
-_energy_lock = threading.Lock()
+_LATEST_PRINT = "SELECT id FROM print_jobs WHERE printer_id=:pid ORDER BY started_at DESC, id DESC LIMIT 1"
 
 
-def _energy_counter(printer_id: int) -> Optional[float]:
+def _meter_fingerprint(config):
     try:
-        energy = get_energy(printer_id)
+        kind, host = config["type"], config["host"]
+        if not host or kind not in ("tasmota", "homeassistant"):
+            return None
+        url = urlsplit("http://" + host if kind == "tasmota" else host)
+        if (not url.hostname or url.scheme not in ("http", "https") or url.username is not None
+                or (kind == "tasmota" and url.path not in ("", "/"))
+                or url.query or url.fragment or url.port == 0):
+            return None
+        port = url.port or (443 if url.scheme == "https" else 80)
+        channel = "Status 8" if kind == "tasmota" else _energy_entity(config)
+        facts = [kind, url.scheme, url.hostname.lower(), port, channel]
+        if kind == "homeassistant" and url.path.rstrip("/"):
+            facts.append(url.path.rstrip("/"))
+        return hashlib.sha256(json.dumps(facts, separators=(",", ":")).encode()).hexdigest()
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+class _EnergyReading(NamedTuple):
+    print_job_id: int
+    plug_fingerprint: str
+    start_kwh: float
+    meter_epoch: Optional[str]
+    end_kwh: Optional[float]
+
+
+def _energy_snapshot(printer_id):
+    # A single config read also detects a pending row if the plug was removed.
+    with engine.connect() as conn:
+        row = conn.execute(text("""
+            SELECT p.plug_type, p.plug_host, p.plug_entity_id, p.plug_auth_token,
+                   e.print_job_id, e.start_kwh, e.plug_fingerprint, e.meter_epoch, e.end_kwh
+            FROM (SELECT :pid AS id) target
+            LEFT JOIN printers p ON p.id=target.id
+            LEFT JOIN plug_energy_open e ON e.printer_id=target.id
+        """), {"pid": printer_id}).one()
+    config = {"type": row.plug_type, "host": row.plug_host, "entity_id": row.plug_entity_id}
+    if row.plug_type == "homeassistant":
+        config["auth_token"] = _plug_token(row.plug_auth_token)
+    start = None
+    if row.print_job_id is not None:
+        start = _EnergyReading(row.print_job_id, row.plug_fingerprint, row.start_kwh, row.meter_epoch, row.end_kwh)
+    return config, start
+
+
+def _energy_counter(config):
+    try:
+        energy = _read_energy(config, require_total=True)
+        value = energy.get("total_kwh") if energy else None
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) or value < 0):
+            return None
+        return float(value), energy.get("meter_epoch")
     except Exception:
         return None
-    value = energy.get("total_kwh") if isinstance(energy, dict) else None
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
-        return None
-    return float(value)
+
+
+def _sweep_energy(conn):
+    # Some abandoned attempts are closed without a known end time.
+    recent = ("datetime(COALESCE(j.ended_at, plug_energy_open.started_at)) >= datetime('now', '-10 minutes')"
+              if conn.dialect.name == "sqlite" else
+              "COALESCE(j.ended_at, plug_energy_open.started_at) >= CURRENT_TIMESTAMP - INTERVAL '10 minutes'")
+    conn.execute(text(f"""
+        DELETE FROM plug_energy_open
+        WHERE NOT EXISTS (SELECT 1 FROM printers WHERE id=plug_energy_open.printer_id)
+           OR NOT EXISTS (SELECT 1 FROM print_jobs j WHERE j.id=plug_energy_open.print_job_id
+                          AND j.printer_id=plug_energy_open.printer_id
+                          AND (j.status='running' OR {recent}))
+    """))
+
+
+def sweep_open_energy():
+    try:
+        with engine.begin() as conn:
+            _sweep_energy(conn)
+    except Exception:
+        log.warning("Could not clear expired plug readings")
 
 
 def _energy_licensed(printer_id, print_job_id):
@@ -614,39 +703,106 @@ def _energy_licensed(printer_id, print_job_id):
 
 
 def record_energy_start(printer_id: int, print_job_id: int) -> None:
-    if not _energy_licensed(printer_id, print_job_id):
+    config, pending = _energy_snapshot(printer_id)
+    if config["type"] not in ("tasmota", "homeassistant") and pending is None:
         return
-    reading = _energy_counter(printer_id)
-    if reading is None:
-        return
-    with _energy_lock:
-        if _energy_ended.pop(print_job_id, None) is not None:
+    fingerprint = _meter_fingerprint(config)
+    reading = _energy_counter(config) if fingerprint and _energy_licensed(printer_id, print_job_id) else None
+    with engine.begin() as conn:
+        # Serialize starts for the printer, then lock the current job against
+        # cancellation. Different jobs can have meter requests in flight at once.
+        if conn.dialect.name == "sqlite":
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+            lock = ""
+        else:
+            conn.execute(text("SELECT pg_advisory_xact_lock(hashtext('plug_energy_open'), :pid)"),
+                         {"pid": printer_id})
+            lock = " FOR UPDATE"
+        current = conn.execute(text("""
+            SELECT id FROM print_jobs WHERE printer_id=:pid AND status='running'
+            ORDER BY started_at DESC, id DESC LIMIT 1
+        """ + lock), {"pid": printer_id}).scalar_one_or_none()
+        if current != print_job_id:
             return
-        if len(_energy_starts) >= _ENERGY_START_LIMIT:
-            _energy_starts.pop(next(iter(_energy_starts)))
-        _energy_starts[print_job_id] = (printer_id, reading)
+        _sweep_energy(conn)
+        # A duplicate start must never replace the first end claim.
+        conn.execute(text("DELETE FROM plug_energy_open WHERE printer_id=:pid "
+                          "AND (print_job_id<>:pj OR end_claimed_at IS NULL)"),
+                     {"pid": printer_id, "pj": print_job_id})
+        if reading is not None:
+            conn.execute(text("""
+                INSERT INTO plug_energy_open(printer_id, print_job_id, plug_fingerprint, meter_epoch, start_kwh)
+                VALUES (:pid, :pj, :fingerprint, :epoch, :kwh) ON CONFLICT DO NOTHING
+            """),
+                {"pid": printer_id, "pj": print_job_id, "fingerprint": fingerprint,
+                 "epoch": reading[1], "kwh": reading[0]})
+
+
+def _discard_energy(printer_id, print_job_id):
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM plug_energy_open WHERE printer_id=:pid AND print_job_id=:pj"),
+                         {"pid": printer_id, "pj": print_job_id})
+    except Exception:
+        log.warning("Could not discard the plug reading")
+
+
+def _capture_energy_end(printer_id, print_job_id, config):
+    # Reserve the only read before contacting the plug. Never hold a database
+    # lock during HTTP or let another worker sample cooldown if this one dies.
+    params = {"pid": printer_id, "pj": print_job_id}
+    with engine.begin() as conn:
+        recent = ("julianday(j.ended_at) BETWEEN julianday(CURRENT_TIMESTAMP, '-60 seconds') "
+                  "AND julianday(CURRENT_TIMESTAMP, '+60 seconds')" if conn.dialect.name == "sqlite" else
+                  "ABS(EXTRACT(EPOCH FROM (clock_timestamp() - j.ended_at))) <= 60")
+        row = conn.execute(text(f"""
+            UPDATE plug_energy_open SET end_claimed_at=CURRENT_TIMESTAMP
+            WHERE printer_id=:pid AND print_job_id=:pj AND end_claimed_at IS NULL
+              AND EXISTS (SELECT 1 FROM print_jobs j WHERE j.id=:pj AND j.printer_id=:pid
+                          AND ({recent} OR (j.ended_at IS NULL AND j.status='running'
+                                            AND j.id=({_LATEST_PRINT}))))
+            RETURNING print_job_id, plug_fingerprint, start_kwh, meter_epoch, end_kwh
+        """), params).one_or_none()
+        if row is None:
+            # A competing worker may already own the only end sample.
+            conn.execute(text("DELETE FROM plug_energy_open WHERE printer_id=:pid AND print_job_id=:pj "
+                              "AND end_claimed_at IS NULL"), params)
+            return None
+    start = _EnergyReading(*row)
+    fingerprint = _meter_fingerprint(config)
+    end = (_energy_counter(config) if fingerprint == start.plug_fingerprint
+           and _energy_licensed(printer_id, print_job_id) else None)
+    if (end is None or end[0] < start.start_kwh
+            or (start.meter_epoch is not None and end[1] is not None and start.meter_epoch != end[1])):
+        _discard_energy(printer_id, print_job_id)
+        return None
+    with engine.begin() as conn:
+        saved = conn.execute(text("""
+            UPDATE plug_energy_open SET end_kwh=:kwh
+            WHERE printer_id=:pid AND print_job_id=:pj AND end_claimed_at IS NOT NULL AND end_kwh IS NULL
+              AND plug_fingerprint=:fingerprint AND start_kwh=:start AND meter_epoch IS NOT DISTINCT FROM :epoch
+        """), {**params, "kwh": end[0], "fingerprint": fingerprint,
+               "start": start.start_kwh, "epoch": start.meter_epoch}).rowcount
+    if saved != 1:
+        _discard_energy(printer_id, print_job_id)
+        return None
+    return start._replace(end_kwh=end[0])
 
 
 def record_energy_for_print(printer_id: int, print_job_id: int) -> Optional[float]:
-    """Measure consumption since the print's start reading and store it on its archive.
-
-    Returns the consumed kWh that will be written, or None when unknown (no start
-    reading, no current reading, or a counter reset).
-    """
-    with _energy_lock:
-        start = _energy_starts.pop(print_job_id, None)
-        if start is None:
-            if len(_energy_ended) >= _ENERGY_START_LIMIT:
-                _energy_ended.pop(next(iter(_energy_ended)))
-            _energy_ended[print_job_id] = time.monotonic()
-    if start is None or start[0] != printer_id:
+    """Read once at the terminal event, even if the archive is not ready yet."""
+    try:
+        config, reading = _energy_snapshot(printer_id)
+        if reading is None or reading.print_job_id != print_job_id:
+            return None
+        if reading.end_kwh is None:
+            reading = _capture_energy_end(printer_id, print_job_id, config)
+            if reading is None:
+                return None
+    except Exception:
+        log.warning("Could not capture the final plug reading")
         return None
-    if not _energy_licensed(printer_id, print_job_id):
-        return None
-    end_kwh = _energy_counter(printer_id)
-    if end_kwh is None or end_kwh < start[1]:
-        return None
-    consumed = round(end_kwh - start[1], 4)
+    consumed = round(reading.end_kwh - reading.start_kwh, 4)
     try:
         with engine.connect() as conn:
             row = conn.execute(text("SELECT value FROM system_config WHERE key = 'energy_cost_per_kwh'")).fetchone()
@@ -655,19 +811,35 @@ def record_energy_for_print(printer_id: int, print_job_id: int) -> Optional[floa
             rate = None
     except Exception:
         rate = None
-    _apply_energy(printer_id, print_job_id, consumed, rate, _ENERGY_APPLY_ATTEMPTS)
-    return consumed
+    return _apply_energy(printer_id, print_job_id, reading, consumed, rate, _ENERGY_APPLY_ATTEMPTS)
 
 
-def _apply_energy(printer_id, print_job_id, consumed, rate, attempts):
+def _apply_energy(printer_id, print_job_id, reading, consumed, rate, attempts):
     """Write once to the print's archive; retry while the archive row does not exist yet."""
     try:
         with engine.begin() as conn:
             exists = conn.execute(text("SELECT 1 FROM print_archives WHERE print_job_id = :pj LIMIT 1"),
                                   {"pj": print_job_id}).first()
-            if exists is None:
+            if exists is None and attempts > 1:
                 applied = None
             else:
+                claimed = conn.execute(text("""
+                    DELETE FROM plug_energy_open WHERE printer_id=:pid AND print_job_id=:pj
+                    RETURNING print_job_id, plug_fingerprint, start_kwh, meter_epoch, end_kwh
+                """), {"pid": printer_id, "pj": print_job_id}).one_or_none()
+                # Revalidate both counters used for the delta and reset check.
+                if claimed != reading:
+                    return None
+                if exists is None:
+                    log.warning("Plug energy measured but no print archive appeared to store it")
+                    return None
+                current = conn.execute(text("""
+                    SELECT plug_type AS type, plug_host AS host, plug_entity_id AS entity_id
+                    FROM printers WHERE id=:pid
+                """ + (" FOR UPDATE" if conn.dialect.name == "postgresql" else "")),
+                    {"pid": printer_id}).mappings().first()
+                if current is None or _meter_fingerprint(current) != reading.plug_fingerprint:
+                    return None
                 from sqlalchemy.orm import Session
                 from core.energy_settings import histories
                 from core.energy_tariff import average_price
@@ -683,21 +855,22 @@ def _apply_energy(printer_id, print_job_id, consumed, rate, attempts):
                 cost = round(consumed * price, 4) if price is not None else None
                 applied = conn.execute(text(
                     "UPDATE print_archives SET energy_kwh = :kwh, energy_cost = :cost "
-                    "WHERE print_job_id = :pj AND energy_kwh IS NULL"),
-                    {"kwh": consumed, "cost": cost, "pj": print_job_id}).rowcount
+                    "WHERE print_job_id = :pj AND energy_kwh IS NULL "
+                    f"AND :pj=({_LATEST_PRINT})"),
+                    {"kwh": consumed, "cost": cost, "pj": print_job_id, "pid": printer_id}).rowcount
                 if applied:
                     conn.execute(text("UPDATE printers SET plug_energy_kwh = COALESCE(plug_energy_kwh, 0) + :kwh WHERE id = :pid"),
                                  {"kwh": consumed, "pid": printer_id})
     except Exception:
         log.warning("Failed to record plug energy")
-        return
-    if applied is None and attempts <= 1:
-        log.warning("Plug energy measured but no print archive appeared to store it")
-    if applied is None and attempts > 1:
+        _discard_energy(printer_id, print_job_id)
+        return None
+    if applied is None:
         timer = threading.Timer(_ENERGY_APPLY_INTERVAL, _apply_energy,
-                                (printer_id, print_job_id, consumed, rate, attempts - 1))
+                                (printer_id, print_job_id, reading, consumed, rate, attempts - 1))
         timer.daemon = True
         timer.start()
+    return consumed if applied != 0 else None
 
 
 def _in_background(function, *args):
@@ -725,12 +898,7 @@ _ENERGY_START_DELAY = 2.0
 
 
 def _on_energy_start_event(event) -> None:
-    """Read the start counter shortly after the publisher's start transaction commits.
-
-    JOB_STARTED is published from inside monitor transactions; an immediate
-    concurrent read of plug configuration could contend with that writer on
-    non-WAL SQLite. The delay costs at most a couple of seconds of metering.
-    """
+    """Keep the delayed start read off the monitor's event thread."""
     printer_id = event.data.get("printer_id")
     print_job_id = event.data.get("print_job_id")
     if type(printer_id) is int and type(print_job_id) is int:

@@ -155,6 +155,9 @@ POST027_RAW_TABLES = {
         "timelapse_leftovers": frozenset("id timelapse_id version_nonce relative_path byte_count reason state actor_id created_at".split()),
     },
     "python:093-print-started-alert": {},  # Enum label only.
+    "python:094-plug-energy-open": {
+        "plug_energy_open": frozenset("printer_id print_job_id plug_fingerprint meter_epoch start_kwh started_at end_claimed_at end_kwh".split()),
+    },
     "python:084-serial-packing": {},  # Columns on an ORM-managed table.
     "python:080-first-layer-done-alert": {},  # Enum label only.
     "python:070-printer-delete-history": {},  # Columns on existing raw tables.

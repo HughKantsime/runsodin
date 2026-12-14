@@ -95,8 +95,6 @@ def plugs(cert_app, review_db, plug_server, monkeypatch):
     bind_engine(monkeypatch, review_db.get_bind())
     monkeypatch.setattr(smart_plug, "engine", review_db.get_bind())
     monkeypatch.setattr(smart_plug, "_cooldown_timers", {})
-    monkeypatch.setattr(smart_plug, "_energy_starts", {})
-    monkeypatch.setattr(smart_plug, "_energy_ended", {})
     return SimpleNamespace(client=cert_app, db=review_db, device=plug_server, module=smart_plug)
 
 
@@ -259,12 +257,14 @@ def test_dispatch_power_preparation_skips_when_auto_on_disabled(plugs):
 def test_per_job_energy_kwh_and_cost_from_plug_counter(plugs):
     configure(plugs, {"type": "tasmota", "host": plugs.device.host})
     plugs.db.execute(text("INSERT INTO system_config(key,value) VALUES('energy_cost_per_kwh','0.25')"))
-    plugs.db.execute(text("INSERT INTO print_jobs(id,printer_id,filename,job_name,status,started_at) VALUES(7301,301,'e.3mf','Energy','completed',CURRENT_TIMESTAMP)"))
+    plugs.db.execute(text("INSERT INTO print_jobs(id,printer_id,filename,job_name,status,started_at) VALUES(7301,301,'e.3mf','Energy','running',CURRENT_TIMESTAMP)"))
     plugs.db.execute(text("INSERT INTO print_archives(print_job_id,printer_id,print_name,status) VALUES(7301,301,'Energy','completed')"))
     plugs.db.execute(text("UPDATE printers SET plug_energy_kwh=0 WHERE id=301"))
     plugs.db.commit()
     plugs.device.total_kwh = 10.0
     plugs.module.record_energy_start(301, 7301)
+    plugs.db.execute(text("UPDATE print_jobs SET status='completed',ended_at=CURRENT_TIMESTAMP WHERE id=7301"))
+    plugs.db.commit()
     plugs.device.total_kwh = 10.8
     assert plugs.module.record_energy_for_print(301, 7301) == pytest.approx(0.8)
     plugs.db.expire_all()
