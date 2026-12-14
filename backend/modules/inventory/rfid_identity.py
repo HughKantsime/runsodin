@@ -284,8 +284,11 @@ def accept_measurement(db, spool, printer, percent):
     weight = measured_weight(printer.model, printer.machine_type, percent, spool.initial_weight_g)
     if weight is not None:
         db.flush()
-        record_ams_measurement(sqlalchemy_runner(db), spool.id, weight, printer.id)
+        changed = record_ams_measurement(sqlalchemy_runner(db), spool.id, weight, printer.id,
+                                         step_g=spool.initial_weight_g / 100)
         from modules.inventory.change_events import stage
-        fields = ['remaining_weight_g', 'remaining_measured_g', 'remaining_measured_at', 'remaining_measured_printer_id']
+        fields = ['remaining_measured_g', 'remaining_measured_at', 'remaining_measured_printer_id']
+        if changed:
+            fields.append('remaining_weight_g')
         stage(db, "spool", spool.id, spool.org_id, "updated", fields)
         db.expire(spool, fields)
