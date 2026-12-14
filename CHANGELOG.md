@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Elegoo Centauri Carbon 2 (Experimental) now accepts manual sends of single-tool `.gcode` files on stock firmware. A platform administrator can turn on **Allow job sending (Experimental)** for each printer. It is off by default. Built from Elegoo's published protocol; not yet verified on a real printer. Stay with the printer for the first jobs. Files ODIN sends stay on the printer's storage.
 - Two-nozzle Bambu printers: each AMS slot shows which nozzle it feeds, in the web app and the API.
 - ODIN alerts administrators when the data disk is nearly full (under 10% or 2 GB free). The alert repeats at most once a day while space stays low, and a new drop counts as a new alert only after free space has recovered to at least 12% and 3 GB.
 - Spools and the filament library have an Export control (CSV or JSON) that downloads exactly the rows your current search and filters show. It is offered on tablet and desktop widths, on plans that include export.

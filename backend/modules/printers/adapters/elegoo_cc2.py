@@ -11,12 +11,18 @@ import paho.mqtt.client as mqtt
 from core.webhook_utils import device_connect_ip
 from modules.printers.elegoo_cc2_store import RequestSlot
 from modules.printers.connection_reasons import failed, reason_for_exception
-from modules.printers.parsing.elegoo_cc2 import classify, merge, normalize, obj
+from modules.printers.parsing.elegoo_cc2 import classify, merge, normalize, obj, slot_map
 
 LIMIT = 65536
 SPACING = 2
 STATUS_REFRESH_INTERVAL = 10
 STATUS_MAX_AGE = 20
+START_TIMEOUT = 10
+START_UNKNOWN = ("ODIN could not confirm whether the printer started this job. "
+                 "Check the printer, then resolve it under Dispatch recovery before sending again.")
+NO_LIVE = "ODIN has no live connection to the printer. Check LAN Only and free a connection slot."
+BUSY = "The printer is busy or reports a fault."
+NO_TRAY = "Load the filament on the printer first."
 RESUME_WAIT = 135
 NO_SLOT = "The printer has no free connection slot. Close the Elegoo slicer or another tool and try again."
 NO_ANSWER = "The printer did not answer. Check its address, serial number and LAN Only setting."
@@ -85,7 +91,7 @@ class Session:
         self.connected = self.subscribed = False
         self.failure = None
         try:
-            ip = device_connect_ip(self.host, 1883)
+            self.ip = ip = device_connect_ip(self.host, 1883)
             self.wire_slot = self.slot_factory(ip) if self.slot_factory else None
             c = self.client = self.factory(mqtt.CallbackAPIVersion.VERSION2, client_id=self.client_id,
                                            clean_session=True, protocol=mqtt.MQTTv311, reconnect_on_failure=False)
@@ -222,7 +228,7 @@ class Session:
                 raise Refusal(timeout)
             self.pump(min(0.25, left))
 
-    def _request(self, method, action=None, authorize=None):
+    def _request(self, method, action=None, authorize=None, params=None):
         if not self.request_lock.acquire(blocking=False):
             raise Refusal('Another printer request is still in progress.')
         try:
@@ -230,7 +236,7 @@ class Session:
                 self._wait(self.wire_slot.acquire, 4, 'Another request is using this printer.')
                 self.slot_held = True
             try:
-                self._exchange(method, action, authorize)
+                self._exchange(method, action, authorize, params=params)
             finally:
                 if self.wire_slot is not None:
                     self.slot_held = False
@@ -238,11 +244,19 @@ class Session:
         finally:
             self.request_lock.release()
 
-    def _exchange(self, method, action, authorize, *, timeout=3):
+    def _exchange(self, method, action, authorize, *, timeout=3, params=None):
         self._wait(lambda: self.clock() - self.last_send >= SPACING, SPACING + 1)
         if authorize:
             authorize()
         self._check_slot()
+        if method == 1020:
+            if self.refresh or not self.seeded or self.clock() - self.last_status > STATUS_MAX_AGE:
+                raise Refusal(NO_LIVE)
+            if classify(self.raw) not in ('IDLE', 'FINISHED', 'CANCELLED'):
+                raise Refusal(BUSY)
+            if slot_map(self.raw.get('canvas_info')) != params['config']['slot_map']:
+                raise Refusal(NO_TRAY)
+            timeout = START_TIMEOUT
         if action and (self.refresh or not self.seeded or self.clock() - self.last_status > STATUS_MAX_AGE
                        or classify(self.raw) not in ACTIONS[action][1]):
             raise Refusal('The current printer state does not allow this control.')
@@ -251,7 +265,7 @@ class Session:
         self.pending[key] = None
         self.last_send = self.clock()
         try:
-            written = self._publish(self.request_topic, {'method': method, 'id': self.sequence, 'params': {}})
+            written = self._publish(self.request_topic, {'method': method, 'id': self.sequence, 'params': params or {}})
             if action == 'resume':
                 job_id = obj(self.raw.get('print_status')).get('uuid')
                 deadline = self.last_send + RESUME_WAIT
@@ -309,6 +323,10 @@ class Session:
         if self.attributes_changed:
             self.attributes_changed = False
             self.read(1001)
+
+    def start(self, filename, slots, authorize):
+        config = dict(delay_video=False, printer_check=True, bedlevel_force=False, print_layout='A', slot_map=slots)
+        self._request(1020, authorize=authorize, params=dict(storage_media='local', filename=filename, config=config))
 
     def control(self, action, authorize=None):
         self._request(ACTIONS[action][0], action, authorize)

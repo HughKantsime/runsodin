@@ -374,6 +374,14 @@ class PrinterResponse(PrinterBase):
     camera_source: Optional[str] = None  # 'configured' | 'auto' | None
     # Job sending and controls on an Experimental printer type are off until a superadmin opts the printer in.
     experimental_actions_enabled: bool = False
+    experimental_send_jobs: bool = False
+
+    @model_serializer(mode='wrap')
+    def _optional_sending_setting(self, serialize):
+        values = serialize(self)
+        if self.api_type != 'elegoo_cc2':
+            values.pop('experimental_send_jobs', None)
+        return values
 
     unidentified_rack: bool = False
     pending_control: Optional[PendingControl] = None

@@ -24,7 +24,8 @@ _SAFE_METHODS = frozenset({'GET', 'HEAD', 'OPTIONS'})
 
 class ExperimentalActions(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    enabled: StrictBool  # "yes" or 1 is refused (422), never read as true
+    enabled: StrictBool = False
+    send_jobs: StrictBool = False
 
 
 def _printer_for_opt_in(db, printer_id, enabling):
@@ -51,21 +52,29 @@ def set_experimental_actions(
     """Turn job sending and controls on or off for one Experimental printer (platform superadmin)."""
     from core.audit import log_audit
     try:
-        _printer_for_opt_in(db, printer_id, body.enabled)
+        changes = body.model_dump(exclude_unset=True)
+        if not changes:
+            raise HTTPException(422, 'Choose an Experimental feature to change.')
+        enabling = any(changes.values())
+        _printer_for_opt_in(db, printer_id, enabling)
         # Same printer row dispatch admission locks: an opt-in change cannot interleave with an admission.
         db.execute(text('UPDATE printers SET is_active=is_active WHERE id=:id'), {'id': printer_id})
         db.expire_all()
-        printer = _printer_for_opt_in(db, printer_id, body.enabled)
+        printer = _printer_for_opt_in(db, printer_id, enabling)
         level = support_levels.support_level(printer.api_type)
-        result = support_levels.set_experimental_enabled(db, printer, body.enabled, current_user.get('id'))
+        if 'send_jobs' in changes and support_levels.normalize(printer.api_type) != 'elegoo_cc2':
+            raise HTTPException(422, 'This printer has no separate job sending setting.')
+        result = support_levels.set_experimental_enabled(
+            db, printer, changes.get('enabled'), current_user.get('id'), send_jobs=changes.get('send_jobs'))
         if result['changed']:
-            log_audit(db, 'printer.experimental_actions_enabled' if body.enabled else 'printer.experimental_actions_disabled',
+            log_audit(db, 'printer.experimental_actions_enabled' if enabling else 'printer.experimental_actions_disabled',
                       'printer', printer_id,
                       {'api_type': support_levels.normalize(printer.api_type), 'support_level': level,
-                       'actor_token_id': current_user.get('_token_id')})
+                       'actor_token_id': current_user.get('_token_id'), **changes})
         db.commit()
         return {'printer_id': printer_id, 'support_level': level,
-                'experimental_actions_enabled': result['enabled'] and support_levels.opt_in_applies(printer.api_type)}
+                'experimental_actions_enabled': result['enabled'] and support_levels.opt_in_applies(printer.api_type),
+                **({'experimental_send_jobs': result['send_jobs']} if 'send_jobs' in result else {})}
     except Exception:
         db.rollback()
         raise

@@ -111,6 +111,7 @@ export interface Printer {
   support_level?: 'supported' | 'experimental' | 'unsupported' | null;
   unidentified_rack?: boolean;
   experimental_actions_enabled?: boolean;
+  experimental_send_jobs?: boolean;
   current_print_display_name?: string | null;
   maintenance?: import('../api/printerMaintenance').MaintenanceState;
   id: number;

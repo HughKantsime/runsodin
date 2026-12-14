@@ -83,6 +83,10 @@ def enrich_job_facts(db, jobs, actor):
     for job in jobs:
         job.outcome_correction_blocked = job.id in blocked
         job.dispatch_unavailable = job.printer_id in unavailable
+        # The scheduler never books the stock CC2. Offer its manual send on assigned pending jobs.
+        assigned = visible.get(job.printer_id)
+        job.experimental_manual_dispatch = bool(assigned and assigned.api_type == 'elegoo_cc2'
+                                                and job.status in ('pending', 'scheduled'))
         job.no_start_state = no_starts.get(job.id)
         job.printer_has_dispatch_claim = job.printer_id in recovery
         job.ams_slot_nozzles = []

@@ -6,6 +6,7 @@ import pytest
 from modules.printers.adapters import elegoo_cc2 as adapter
 from modules.printers.parsing import elegoo_cc2 as parser
 from tests.support.elegoo_cc2 import Replay
+from tests.test_contracts.test_education_review_workflow import review_db
 
 
 def status(main, sub=0, state='printing'):
@@ -456,3 +457,212 @@ def test_resume_confirmed_by_later_full_status(broker, first_read):
     assert len(reads) >= (1 if first_read == 'no_pushes' else 2)
     times = [t for t, _, packet in broker.sent if 'method' in packet]
     assert all(b - a >= adapter.SPACING for a, b in zip(times, times[1:]))
+
+
+@pytest.fixture
+def sending(broker, review_db, monkeypatch, tmp_path):
+    """Run real admission, the database mailbox and the monitor on the replay clock."""
+    import time
+    from types import SimpleNamespace
+    from sqlalchemy import text
+    from core import crypto
+    from modules.printers import dispatch, dispatch_acquisition, elegoo_cc2_controls as controls, support_levels
+    from modules.printers.models import Printer
+    from modules.printers.monitors.elegoo_cc2_monitor import Monitor
+    from tests.test_contracts.dispatch_test_support import configure_dispatch
+    from tests.test_contracts.test_cert_A_harness import bind_engine
+
+    readiness = dispatch_acquisition.bounded_status_is_idle
+    engine, path = configure_dispatch(review_db, tmp_path, monkeypatch, protocol='elegoo_cc2')
+    monkeypatch.setattr(dispatch_acquisition, 'bounded_status_is_idle', readiness)
+    bind_engine(monkeypatch, engine)
+    monkeypatch.setattr('modules.notifications.job_events._active_print_jobs', {})
+    key = crypto.encrypt(broker.serial + '|' + broker.code)
+    review_db.execute(text("UPDATE printers SET api_key=:key,api_host='fixture-host' WHERE id=59"), {'key': key})
+    support_levels.set_experimental_enabled(review_db, review_db.get(Printer, 59), False, 3, send_jobs=True)
+    review_db.commit()
+    monitor = Monitor(59, 'fixture-host', key)
+    monitor.session = broker.session(observe=monitor.observe)
+    monitor.session.open()
+    broker.after_delivery = None
+
+    def tick(seconds):
+        broker.now += seconds
+        controls.deliver(59, monitor.session, monitor.fingerprint)
+        if broker.after_delivery:
+            broker.after_delivery(monitor.session)
+
+    monkeypatch.setattr(controls, 'time', SimpleNamespace(monotonic=lambda: broker.now, time=time.time, sleep=tick))
+    return SimpleNamespace(db=review_db, path=path, monitor=monitor, send=lambda: dispatch.dispatch_job(59, 53),
+        claim=lambda: review_db.execute(text('SELECT state FROM printer_dispatch_claims WHERE printer_id=59')).scalar())
+
+
+@pytest.mark.parametrize('canvas', [True, False])
+def test_manual_send_uses_one_connection_and_one_monitor_start(sending, broker, canvas):
+    import hashlib
+    import re
+    from modules.printers.adapters.elegoo_cc2_upload import CHUNK
+    if not canvas:
+        from sqlalchemy import text
+        sending.db.execute(text("UPDATE jobs SET status='pending' WHERE id=53"))
+        sending.db.commit()
+    if canvas:
+        broker.full['canvas_info'] = dict(active_canvas_id=1, active_tray_id=2, canvas_list=[{'canvas_id': 1}])
+        sending.monitor.session.read(1002)
+    payload = b'T0\n' + b'G90\n' * (CHUNK // 2)
+    sending.path.write_bytes(payload)
+    assert sending.send() == (True, 'Print started')
+    assert sending.claim() == 'accepted'
+    assert len(broker.connections) == len(broker.sessions) == 1 and broker.connections[0].closed
+    assert broker.pins == [('fixture-host', 1883), ('fixture-host', 80)]
+    assert len(broker.puts) == 3
+    name = broker.puts[0][0]['X-File-Name']
+    assert re.fullmatch(r'odin-dispatch-[a-f0-9]{32}\.gcode', name)
+    for index, (headers, chunk) in enumerate(broker.puts):
+        offset = index * CHUNK
+        assert chunk == payload[offset:offset + CHUNK]
+        assert headers == {'Content-Type': 'application/octet-stream', 'Accept': 'application/json',
+                           'Content-Range': f'bytes {offset}-{offset + len(chunk) - 1}/{len(payload)}',
+                           'X-File-Name': name, 'X-Token': broker.code,
+                           'X-File-MD5': hashlib.md5(payload, usedforsecurity=False).hexdigest()}
+    starts = [packet['params'] for _, _, packet in broker.sent if packet.get('method') == 1020]
+    assert starts == [{'filename': name, 'storage_media': 'local',
+                       'config': {'delay_video': False, 'printer_check': True, 'bedlevel_force': False,
+                                  'print_layout': 'A', 'slot_map': [{'t': 0, 'canvas_id': 1, 'tray_id': 2}] if canvas else []}}]
+
+
+@pytest.mark.parametrize('response,message', [((401, 0), 'access code'), ((403, 0), '403'),
+                                              ((429, 0), '429'), ((200, 9004), '9004')])
+def test_upload_refusal_is_retryable_without_a_start(sending, broker, response, message):
+    from modules.printers.dispatch import NoStartMessage
+    broker.responses.append(response)
+    ok, reason = sending.send()
+    assert not ok and isinstance(reason, NoStartMessage) and message in reason
+    assert len(broker.puts) == 1 and 1020 not in broker.methods()
+    assert sending.claim() is None
+
+
+def test_lost_chunk_reply_fences_the_printer(sending, broker):
+    sending.path.write_bytes(b'G90\n' * 300000)
+    broker.responses.extend([(200, 0), TimeoutError()])
+    assert sending.send() == (False, adapter.START_UNKNOWN)
+    assert sending.claim() == 'uncertain'
+    assert not sending.send()[0]
+    assert len(broker.connections) == 1 and len(broker.puts) == 2 and 1020 not in broker.methods()
+
+
+@pytest.mark.parametrize('reply,observation', [(None, 'ours'), (1009, 'ours'), (None, 'idle'), (1021, 'other')])
+def test_unconfirmed_start_watches_only_the_exact_job_and_never_replays(sending, broker, reply, observation):
+    if reply is None:
+        broker.ignored.add(1020)
+    else:
+        broker.codes[1020] = reply
+
+    def observe(session):
+        if observation != 'idle':
+            name = broker.puts[0][0]['X-File-Name']
+            broker.full.update(status(2, 2075))
+            broker.full['print_status']['filename'] = name if observation == 'ours' else 'other.gcode'
+            session.read(1002)
+        broker.after_delivery = None
+
+    broker.after_delivery = observe
+    if observation == 'ours':
+        assert sending.send() == (True, 'Print started')
+        assert sending.claim() == 'accepted'
+    else:
+        assert sending.send() == (False, adapter.START_UNKNOWN)
+        assert sending.claim() == 'uncertain'
+        started = next(t for t, _, d in broker.sent if d.get('method') == 1020)
+        assert broker.now - started >= 60 + (0 if reply else 10)
+        assert not sending.send()[0]
+    assert broker.methods().count(1020) == len(broker.puts) == 1
+
+
+@pytest.mark.parametrize('case,message', [
+    ('off', 'Experimental on this printer and is off'), ('auto', 'only accepts jobs you send yourself'),
+    ('file', '.gcode'), ('multi', 'single-tool'), ('stale', adapter.NO_LIVE), ('offline', adapter.NO_LIVE),
+    ('busy', adapter.BUSY), ('fault', adapter.BUSY), ('tray', adapter.NO_TRAY),
+])
+def test_refusals_send_no_bytes(sending, broker, monkeypatch, case, message):
+    from contextvars import ContextVar
+    from sqlalchemy import text
+    from modules.printers import dispatch, elegoo_cc2_controls as controls, support_levels
+    from modules.printers.models import Printer
+    db = sending.db
+    if case == 'off':
+        support_levels.set_experimental_enabled(db, db.get(Printer, 59), True, 3, send_jobs=False)
+    elif case == 'auto':
+        monkeypatch.setattr(dispatch, '_automatic', ContextVar('auto', default=True))
+    elif case == 'file':
+        renamed = sending.path.rename(sending.path.with_suffix('.bgcode'))
+        db.execute(text('UPDATE print_files SET stored_path=:path WHERE id=52'), {'path': str(renamed)})
+    elif case == 'multi':
+        sending.path.write_bytes(b'; T1\nT0\nN20 t1*42\n')
+    elif case in ('stale', 'offline'):
+        live = controls.get(db, 'cc2_live:59')
+        live.update({'at': 0} if case == 'stale' else {'session': None})
+        controls.put(db, 'cc2_live:59', live)
+    else:
+        if case == 'busy':
+            broker.full['machine_status']['status'] = 5
+        elif case == 'fault':
+            broker.full['machine_status']['exception_status'] = [109]
+        else:
+            broker.full['canvas_info'] = dict(active_canvas_id=0, active_tray_id=-1, canvas_list=[{'canvas_id': 0}])
+        sending.monitor.session.read(1002)
+    db.commit()
+    before = len(broker.sent)
+    ok, reason = sending.send()
+    assert not ok and message in reason
+    assert not broker.connections and not broker.puts and len(broker.sent) == before
+
+
+def test_upload_gate_rejection_prevents_mqtt_start(sending, broker):
+    from modules.printers import dispatch
+    ok, reason = dispatch._dispatch_elegoo_cc2(53, sending.path, 'test.gcode', dispatch._get_printer_info(59),
+                                              before_start=lambda: False)
+    assert not ok and 'Post-upload' in reason
+    assert len(broker.puts) == 1 and 1020 not in broker.methods()
+
+
+def test_cc2_upload_rejects_public_destination_before_connections(monkeypatch):
+    from core import webhook_utils
+    from modules.printers.adapters import elegoo_cc2_upload as transfer
+    monkeypatch.setenv('ODIN_ITAR_MODE', '1')
+    monkeypatch.setattr(webhook_utils, 'is_own_service_endpoint', lambda *a: False)
+    monkeypatch.setattr(transfer, 'HTTPConnection', lambda *a, **k: pytest.fail('opened forbidden connection'))
+    with pytest.raises(adapter.Refusal, match='no live connection'):
+        transfer.upload(None, 1, '', 'test.gcode', {'ip': '8.8.8.8'}, {})
+
+
+def test_cc2_default_upload_code_and_address_binding(broker):
+    from io import BytesIO
+    from core.license_monitor import connection_fingerprint
+    from modules.printers.adapters.elegoo_cc2_upload import upload, inspect_gcode
+    creds = {'ip': 'fixture-host', 'access_code': ''}
+    stream = BytesIO(b'T0\nG90\n')
+    args = (stream, *inspect_gcode(stream), 'test.gcode', creds)
+    with pytest.raises(adapter.Refusal):
+        upload(*args, {'address': connection_fingerprint('192.0.2.18')})
+    assert not broker.connections
+    upload(*args, {'address': connection_fingerprint('192.0.2.17')})
+    assert broker.puts[0][0]['X-Token'] == '123456'
+
+
+@pytest.mark.parametrize('command', [b'T1', b'G90\rT2', b'(next) T1', b'M6 T1', b'N20 t1*42'])
+def test_single_tool_scan_checks_the_whole_file(command):
+    from io import BytesIO
+    from modules.printers.adapters.elegoo_cc2_upload import inspect_gcode
+    with pytest.raises(adapter.Refusal, match='single-tool'):
+        inspect_gcode(BytesIO(b'T0\n; T1\nG90\n' + command + b'\n'))
+
+
+def test_serial_locks_aliases_but_keeps_cc2_separate_from_bambu(sending):
+    from core.dispatch_identity import build_identity
+    from modules.printers.dispatch import _get_printer_info
+    creds = _get_printer_info(59)
+    identity = build_identity(creds, b'k' * 32)
+    alias = build_identity(dict(creds, ip='other-host'), b'k' * 32)
+    assert identity.target_key == alias.target_key and identity != alias
+    assert identity.target_key != build_identity(dict(creds, api_type='bambu'), b'k' * 32).target_key

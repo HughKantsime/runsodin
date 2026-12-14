@@ -14,11 +14,21 @@ When the camera is enabled and its address is blank, ODIN uses the local stream 
 
 ## Control a print
 
-Start the print on the printer or in ElegooSlicer. To use ODIN’s controls, a platform administrator must enable **Allow pause, resume and stop (Experimental)** on that printer. Pause applies to a running print. Stop applies to a running, paused or resuming print. Resume applies to a paused print.
+To use ODIN’s controls, a platform administrator must enable **Allow pause, resume and stop (Experimental)** on that printer. Pause applies to a running print. Stop applies to a running, paused or resuming print. Resume applies to a paused print.
 
 Resume can take about two minutes while the printer heats and homes. ODIN sends the request once and waits up to 135 seconds for the printer to report resuming or printing. A timeout leaves the outcome unknown. Check the touchscreen before requesting another action.
 
-Job sending, speed changes and file management are unavailable in ODIN for this model. The scheduler skips it.
+## Send a job (Experimental)
+
+Built from Elegoo's published protocol; not yet verified on a real printer. Stay with the printer for the first jobs. Files ODIN sends stay on the printer's storage.
+
+Sending is off by default, even if controls are on. A platform administrator can enable **Allow job sending (Experimental)** under **Experimental features** for this printer. This setting is independent of pause, resume and stop.
+
+Assign a single-tool `.gcode` file to this printer. In **Jobs**, choose **Dispatch (Experimental)** and confirm that the bed is clear. Use tool 0. If a Canvas is attached, load the filament on the printer first. ODIN uses the active tray. Check the plate and stay with the printer. ODIN uses plate setting A and requests a printer check before each print.
+
+If ODIN cannot confirm the start, check the printer, then resolve the attempt under **Dispatch recovery** before sending again. ODIN does not resend the start command.
+
+Automatic dispatch, multi-colour mapping, speed changes, timelapse and file deletion are unavailable for this model.
 
 ## Share diagnostics
 

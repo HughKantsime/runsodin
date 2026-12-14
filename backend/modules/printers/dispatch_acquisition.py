@@ -19,7 +19,7 @@ _refusal_reasons = contextvars.ContextVar("dispatch_readiness_reasons", default=
 REASON_CODES = frozenset({
     'not_ready_or_unreachable', 'printer_not_ready', 'no_reply_before_deadline',
     'reply_after_deadline', 'reader_exit_unconfirmed', 'reader_cleanup_unconfirmed',
-    'deadline_elapsed', 'invalid_deadline', 'unsupported_printer'})
+    'deadline_elapsed', 'invalid_deadline', 'unsupported_printer', 'cc2_busy', 'cc2_no_tray'})
 _TYPED_REASON = re.compile(r'(?:read_error|exception):[A-Za-z_][A-Za-z0-9_]{0,40}')
 
 
@@ -153,7 +153,7 @@ def bounded_status_is_idle(creds: dict, deadline: float, *, _report=False):
     receiver = sender = process = None
     accepted = False
     try:
-        if not isinstance(creds, dict) or creds.get('api_type') not in ('bambu','moonraker', 'prusalink', 'octoprint', 'elegoo'):
+        if not isinstance(creds, dict) or creds.get('api_type') not in ('bambu','moonraker', 'prusalink', 'octoprint', 'elegoo', 'elegoo_cc2'):
             return refuse('unsupported_printer')
         if isinstance(deadline, bool) or not isinstance(deadline, (int, float)):
             return refuse('invalid_deadline')
@@ -161,6 +161,14 @@ def bounded_status_is_idle(creds: dict, deadline: float, *, _report=False):
         remaining = deadline - time.monotonic()
         if not math.isfinite(deadline) or not 0 < remaining <= threading.TIMEOUT_MAX:
             return refuse('deadline_elapsed')
+        if creds['api_type'] == 'elegoo_cc2' and not _report:
+            from modules.printers.adapters.elegoo_cc2 import Refusal
+            from modules.printers.dispatch_readiness import cc2_ready
+            try:
+                cc2_ready(creds)
+            except Refusal as exc:
+                return refuse(exc.reason)
+            return time.monotonic() < deadline
         context = _spawn_context()
         receiver, sender = context.Pipe(duplex=False)
         # Whitelist only acquisition inputs, not the complete printer/job record.

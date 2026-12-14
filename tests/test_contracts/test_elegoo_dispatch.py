@@ -270,7 +270,7 @@ def test_an_elegoo_identity_and_sender_status_inputs_are_accepted():
     _status_inputs({'api_type': 'elegoo', 'ip': HOST, 'port': 3030, 'api_key': 'MB-123'})
 
 
-NAMES = ('bambu', 'moonraker', 'prusalink', 'octoprint', 'elegoo')
+NAMES = ('bambu', 'moonraker', 'prusalink', 'octoprint', 'elegoo', 'elegoo_cc2')
 
 
 @pytest.mark.parametrize('api_type', NAMES)

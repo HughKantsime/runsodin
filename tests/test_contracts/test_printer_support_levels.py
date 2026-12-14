@@ -536,3 +536,36 @@ def test_monitor_only_printer_can_clear_its_stored_error(experimental_app, revie
     assert response.json()['stored_error_cleared'] and not response.json()['command_sent']
     assert review_db.execute(text("SELECT last_error_code FROM printers WHERE id=9")).scalar_one() is None
     assert sent == []
+
+
+def test_cc2_sending_and_controls_are_independent(experimental_app, review_db):
+    client, headers, _ = experimental_app
+    path = '/printers/9/experimental-actions'
+    review_db.execute(text("UPDATE printers SET api_type='elegoo_cc2' WHERE id=9"))
+    review_db.commit()
+    assert client.put(path, headers=headers, json={'send_jobs': True}).status_code == 403
+    make_superadmin(review_db)
+    assert client.put(path, headers=headers, json={'send_jobs': 1}).status_code == 422
+    for change, controls, sending in [
+        ({'enabled': True}, True, False), ({'send_jobs': True}, True, True),
+        ({'enabled': False}, False, True), ({'send_jobs': False}, False, False),
+    ]:
+        result = client.put(path, headers=headers, json=change)
+        assert result.status_code == 200
+        for item in (result.json(), client.get('/printers/9', headers=headers).json()):
+            assert item['experimental_actions_enabled'] is controls
+            assert item['experimental_send_jobs'] is sending
+        assert (support_levels.dispatch_refusal(review_db, 9, 'elegoo_cc2') is None) is sending
+        assert (support_levels.control_refusal(review_db, 9, 'elegoo_cc2', 'stop') is None) is controls
+
+
+def test_legacy_cc2_controls_entry_and_non_boolean_flags_never_enable_sending(graph):
+    from core.models import SystemConfig
+    printer = graph.get(Printer, 9)
+    printer.api_type = 'elegoo_cc2'
+    legacy = {'enabled': True, 'api_type': printer.api_type, 'name': printer.name}
+    for extra in ({}, {'send_jobs': 1}, {'send_jobs': 'true'}):
+        graph.merge(SystemConfig(key=support_levels.CONFIG_KEY, value={'9': {**legacy, **extra}}))
+        graph.commit()
+        assert support_levels.control_refusal(graph, 9, printer.api_type, 'pause') is None
+        assert support_levels.dispatch_refusal(graph, 9, printer.api_type) == support_levels.CC2_DISPATCH_REFUSAL

@@ -162,6 +162,7 @@ class JobResponse(JobBase):
     outcome_correction_blocked: bool = False
     no_start_state: Optional[Literal["needs_check", "recorded"]] = None
     dispatch_unavailable: bool = False
+    experimental_manual_dispatch: bool = False
     printer_has_dispatch_claim: bool = False
 
     @model_serializer(mode='wrap')
@@ -174,6 +175,8 @@ class JobResponse(JobBase):
             result.pop('no_start_state', None)
         if not self.dispatch_unavailable:
             result.pop('dispatch_unavailable', None)
+        if not self.experimental_manual_dispatch:
+            result.pop('experimental_manual_dispatch', None)
         if not self.printer_has_dispatch_claim:
             result.pop('printer_has_dispatch_claim', None)
         return result

@@ -17,6 +17,7 @@ class Replay:
     def __init__(self, monkeypatch):
         self.now = 0.
         self.sent, self.sessions, self.pins = [], [], []
+        self.connections, self.puts, self.responses = [], [], []
         self.inbox = []
         self.register = 'ok'
         self.connack = 0
@@ -32,6 +33,9 @@ class Replay:
             self.pins.append((host, port))
             return '192.0.2.17'
         monkeypatch.setattr('modules.printers.adapters.elegoo_cc2.device_connect_ip', pin)
+        monkeypatch.setattr('modules.printers.adapters.elegoo_cc2_upload.device_connect_ip', pin)
+        monkeypatch.setattr('modules.printers.adapters.elegoo_cc2_upload.HTTPConnection',
+                            lambda *a, **kw: UploadConnection(self, *a, **kw))
 
     def session(self, **kwargs):
         return Session('fixture-host', self.serial, self.code, factory=self.client, clock=lambda: self.now, slot_factory=None, **kwargs)
@@ -78,12 +82,13 @@ class Replay:
         else:
             method = data['method']
             assert topic.endswith('/' + self.sessions[-1] + '/api_request')
-            assert method in (1001, 1002, 1021, 1022, 1023) and data['params'] == {}
+            if method != 1020:
+                assert method in (1001, 1002, 1021, 1022, 1023) and data['params'] == {}
             if method not in self.ignored:
                 extra = self.attrs if method == 1001 else self.full if method == 1002 else {}
                 self.message(self.reply, {'method': method, 'id': data['id'] + int(self.wrong_id),
                                           'result': dict(extra, error_code=self.codes.get(method, 0))})
-            if method >= 1021 and self.on_command:
+            if method >= 1020 and self.on_command:
                 self.on_command()
         return SimpleNamespace(rc=0, is_published=lambda: True)
 
@@ -104,3 +109,30 @@ class Replay:
     def establish_push_baseline(self, session, ident=0):
         self.message(session.status_topic, {'id': ident, 'method': 6000, 'result': {}})
         session.poll()
+
+
+class UploadConnection:
+    def __init__(self, broker, ip, port, timeout):
+        assert (ip, port) == ('192.0.2.17', 80) and timeout > 0
+        self.broker = broker
+        self.closed = False
+
+    def connect(self):
+        assert self.auto_open is False
+        self.broker.connections.append(self)
+
+    def request(self, method, path, body, headers):
+        assert (method, path) == ('PUT', '/upload') and not self.closed
+        self.broker.puts.append((dict(headers), body))
+
+    def getresponse(self):
+        from contextlib import nullcontext
+        reply = self.broker.responses.pop(0) if self.broker.responses else (200, 0)
+        if isinstance(reply, Exception):
+            raise reply
+        status, code = reply
+        body = json.dumps({'error_code': code, 'offset': -1}).encode()
+        return nullcontext(SimpleNamespace(status=status, length=0, read=lambda n: body[:n]))
+
+    def close(self):
+        self.closed = True

@@ -19,7 +19,7 @@ from core.ws_hub import push_event
 from modules.notifications.services import monitor_events
 from modules.printers import elegoo_cc2_controls as controls
 from modules.printers.adapters.elegoo_cc2 import NO_ANSWER, NO_SLOT, Refusal, Session
-from modules.printers.parsing.elegoo_cc2 import diagnostics, fault_list, obj, telemetry, trays
+from modules.printers.parsing.elegoo_cc2 import diagnostics, fault_list, obj, telemetry, trays, slot_map
 
 log = logging.getLogger(__name__)
 ACTIVE = ('PRINTING', 'PAUSED', 'RESUMING', 'STOPPING')
@@ -64,7 +64,7 @@ class Monitor(threading.Thread):
         self.previous = self.job = self.filename = self.last_canvas = None
         self.provisional_name = None
         self.observed_session = self.canvas_slots = None
-        self.displayed = None
+        self.displayed = self.printing = None
         self.last_write = self.last_sample = float('-inf')
         self.observations = ObservationPublisher()
         self.fault_codes = set()
@@ -140,7 +140,10 @@ class Monitor(threading.Thread):
         data = telemetry(raw)
         state, faults = data['state'], fault_list(raw)
         changed = self.displayed != state or raw.get('canvas_info') != self.last_canvas
-        self.lifecycle(state, obj(raw.get('print_status')), data, faults)
+        job = obj(raw.get('print_status'))
+        printing = connection_fingerprint(job.get('filename')) if state == 'PRINTING' else None
+        changed |= printing != self.printing
+        self.lifecycle(state, job, data, faults)
         codes = {fault['code'] for fault in faults}
         for fault in faults:
             if fault['code'] not in self.fault_codes:
@@ -151,9 +154,10 @@ class Monitor(threading.Thread):
         now = time.monotonic()
         if not changed and now - self.last_write < 10:
             return
-        self.persist(raw, data, faults, now)
+        self.persist(raw, data, faults, now, printing)
+        self.printing = printing
 
-    def persist(self, raw, data, faults, now):
+    def persist(self, raw, data, faults, now, printing=None):
         state = data['state']
         display = DISPLAY_STATE.get(state, state)
         payload = dict(data, state=display, printer_id=self.pid)
@@ -188,6 +192,8 @@ class Monitor(threading.Thread):
                 'facts': {'chamber_temp': {'value': data['chamber_temp'], 'at': time.time()}}})
             controls.put(conn, f'cc2_live:{self.pid}', {
                 'session': self.session.client_id, 'at': time.time(), 'fingerprint': self.fingerprint,
+                'address': connection_fingerprint(self.session.ip), 'printing': printing,
+                'slot_map': slot_map(canvas),
                 'canvas_slots': positions, 'state': display, 'firmware': self.session.identity()[1], 'status': diagnostics(raw)})
         self.last_canvas, self.canvas_slots = canvas, positions
         if sample:

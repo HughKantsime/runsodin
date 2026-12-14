@@ -47,6 +47,24 @@ class _BoundedDigestAuth(HTTPDigestAuth):
         return super().handle_401(response, **kwargs)
 
 
+def cc2_ready(creds):
+    """Use the monitor's own observation. A second registration can exhaust LAN slots."""
+    from core.db import engine
+    from modules.printers.adapters.elegoo_cc2 import BUSY, NO_LIVE, NO_TRAY, Refusal, STATUS_MAX_AGE
+    from modules.printers.elegoo_cc2_store import get
+    with engine.connect() as conn:
+        live = get(conn, f"cc2_live:{creds['printer_id']}")
+    if (not live.get('session') or live.get('fingerprint') != creds['fingerprint']
+            or not 0 <= time.time() - live.get('at', 0) <= STATUS_MAX_AGE):
+        raise Refusal(NO_LIVE)
+    if (live.get('state') not in ('IDLE', 'FINISH', 'CANCELLED')
+            or live.get('status', {}).get('machine_status', {}).get('exception_status')):
+        raise Refusal(BUSY, 'cc2_busy')
+    if live.get('slot_map') is None:
+        raise Refusal(NO_TRAY, 'cc2_no_tray')
+    return live
+
+
 def fresh_http_status_is_idle(creds: dict, deadline: float) -> bool:
     """One fresh read, with a bounded admission deadline and no fallback.
 

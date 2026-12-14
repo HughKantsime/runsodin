@@ -10,10 +10,12 @@ from sqlalchemy import text
 
 from core.db import live_engine as engine
 from core.license_monitor import connection_fingerprint
-from modules.printers.adapters.elegoo_cc2 import RESUME_WAIT, STATUS_MAX_AGE, Refusal, UNCONFIRMED
+from modules.printers.adapters.elegoo_cc2 import (RESUME_WAIT, STATUS_MAX_AGE, START_TIMEOUT,
+                                                   START_UNKNOWN, Refusal, UNCONFIRMED)
 from modules.printers.elegoo_cc2_store import get, put
-from modules.printers.support_levels import EXPERIMENTAL_MESSAGE, experimental_enabled
+from modules.printers.support_levels import EXPERIMENTAL_MESSAGE, experimental_enabled, dispatch_refusal
 
+START_WATCH = 60
 OFFLINE = 'The printer has no active monitoring connection. Check its LAN Only setting.'
 
 
@@ -24,30 +26,51 @@ def locked_printer(conn, pid):
                              "AND api_type='elegoo_cc2'"), {'id': pid}).first()
 
 
-def authorize(conn, pid, fingerprint):
+def authorize(conn, pid, fingerprint, *, start=False):
     row = locked_printer(conn, pid)
     if not row or connection_fingerprint(*row) != fingerprint:
         raise Refusal(OFFLINE)
-    if not experimental_enabled(conn, pid, 'elegoo_cc2'):
+    if start:
+        from core.printer_maintenance import hold_reason
+        reason = dispatch_refusal(conn, pid, 'elegoo_cc2') or hold_reason(conn, pid)
+        if reason:
+            raise Refusal(reason)
+    elif not experimental_enabled(conn, pid, 'elegoo_cc2'):
         raise Refusal(EXPERIMENTAL_MESSAGE)
 
 
 def send(pid, host, encrypted_key, action):
-    fingerprint = connection_fingerprint(host, encrypted_key)
+    return _send(pid, connection_fingerprint(host, encrypted_key), action)
+
+
+def start(creds, live, filename):
+    return _send(creds['printer_id'], creds['fingerprint'], 'start', expected_session=live['session'],
+                 filename=filename, slots=live['slot_map'])
+
+
+def _send(pid, fingerprint, action, *, expected_session=None, filename=None, slots=None):
+    starting = action == 'start'
     command = f'cc2_command:{pid}'
     identifier = uuid.uuid4().hex
     wait = RESUME_WAIT + 10 if action == 'resume' else 10
+    if starting:
+        wait = START_TIMEOUT + 5
     with engine.begin() as conn:
-        authorize(conn, pid, fingerprint)
+        authorize(conn, pid, fingerprint, start=starting)
         live = get(conn, f'cc2_live:{pid}')
         if not live.get('session') or live.get('fingerprint') != fingerprint or time.time() - live['at'] > STATUS_MAX_AGE:
+            raise Refusal(OFFLINE)
+        if starting and (live['session'] != expected_session or live.get('slot_map') != slots):
             raise Refusal(OFFLINE)
         existing = get(conn, command)
         if existing.get('phase') in ('pending', 'claimed') and existing['expires'] > time.time():
             raise Refusal('Another printer control is still in progress.')
-        put(conn, command, dict(id=identifier, session=live['session'], action=action, phase='pending',
+        extra = dict(filename=filename, slots=slots) if starting else {}
+        put(conn, command, dict(id=identifier, **extra, session=live['session'], action=action, phase='pending',
                                 claim_by=time.time() + 4, expires=time.time() + wait))
     end = time.monotonic() + wait
+    if starting:
+        return _wait_for_start(pid, identifier, fingerprint, filename, end)
     while time.monotonic() < end:
         with engine.connect() as conn:
             result = get(conn, command)
@@ -59,6 +82,27 @@ def send(pid, host, encrypted_key, action):
             return
         time.sleep(.2)
     raise Refusal(UNCONFIRMED)
+
+
+def _wait_for_start(pid, identifier, fingerprint, filename, reply_deadline):
+    # MQTT waits up to ten seconds for 1020. The mailbox deadline also covers
+    # claim and spacing. Keep watching across reconnects, never enqueue again.
+    expected = connection_fingerprint(filename)
+    watch_until = None
+    while watch_until is None or time.monotonic() < watch_until:
+        with engine.connect() as conn:
+            result = get(conn, f'cc2_command:{pid}')
+            live = get(conn, f'cc2_live:{pid}')
+        same = result.get('id') == identifier
+        done = result.get('phase') == 'done'
+        if same and done and not result.get('error'):
+            return True
+        if live.get('fingerprint') == fingerprint and live.get('printing') == expected:
+            return True
+        if watch_until is None and (not same or done or time.monotonic() >= reply_deadline):
+            watch_until = time.monotonic() + START_WATCH
+        time.sleep(.2)
+    raise Refusal(START_UNKNOWN)
 
 
 def deliver(pid, session, fingerprint):
@@ -74,20 +118,31 @@ def deliver(pid, session, fingerprint):
         pending['phase'] = 'claimed'
         put(conn, key, pending)
 
+    starting = pending['action'] == 'start'
+
     def check():
         if pending['claim_by'] < time.time():
             raise Refusal('The request expired before it could be sent.')
         with engine.begin() as conn:
-            authorize(conn, pid, fingerprint)
+            authorize(conn, pid, fingerprint, start=starting)
+            if starting and (get(conn, key) != pending
+                             or get(conn, f'cc2_live:{pid}').get('session') != session.client_id
+                             or time.time() > pending['claim_by']):
+                raise Refusal(OFFLINE)
 
     error = None
     try:
         check()
-        session.control(pending['action'], check)
+        if starting:
+            session.start(pending['filename'], pending['slots'], check)
+        else:
+            session.control(pending['action'], check)
     except Refusal as exc:
         error = str(exc)
     except Exception:
         error = UNCONFIRMED
+    if starting and error:
+        error = START_UNKNOWN
     with engine.begin() as conn:
         locked_printer(conn, pid)
         if get(conn, key).get('id') == pending['id']:

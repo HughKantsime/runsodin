@@ -19,8 +19,13 @@ const GENERIC_WARNING = 'Built from public documentation and not yet verified on
 export const CAPABILITY_COPY: Record<string, { note: string; state: (enabled: boolean) => string; label: string }> = {
   cc2_controls: {
     note: "Built from Elegoo's LAN protocol and community captures. Verification on a real printer is still needed.",
-    state: enabled => `Pause, resume and stop are ${enabled ? 'on' : 'off'} for this printer. Sending jobs is unavailable.`,
+    state: enabled => `Pause, resume and stop are ${enabled ? 'on' : 'off'} for this printer.`,
     label: 'Allow pause, resume and stop (Experimental)',
+  },
+  cc2_sending: {
+    note: "Built from Elegoo's published protocol; not yet verified on a real printer. Stay with the printer for the first jobs. Files ODIN sends stay on the printer's storage.",
+    state: enabled => `Manual job sending is ${enabled ? 'on' : 'off'} for this printer. Only single-tool .gcode files are supported.`,
+    label: 'Allow job sending (Experimental)',
   },
   dispatch: {
     note: "Job sending (Experimental): built from Elegoo's public SDCP documentation and not yet verified on a real printer.",
