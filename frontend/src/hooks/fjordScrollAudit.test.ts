@@ -53,7 +53,9 @@ it('wires scrolling and Settings General into the Fjord browser matrix', () => {
 it('covers every reviewed Fjord page and Settings tab with populated regression fixtures', () => {
   const audit = readFileSync('../tests/accessibility/accessibility_audit.mjs', 'utf8')
   for (const route of ['/alerts', '/products', '/archives', '/analytics', '/spools', '/models', '/maintenance', '/orders']) expect(audit).toContain(`route: '${route}', fixture: 'fjord.json'`)
-  for (const tab of ['Integrations', 'Vigil AI', 'Logs', 'Branding', 'Notifications', 'Filaments', 'License']) expect(audit).toContain(`tab: '${tab}', fixture: 'fjord.json'`)
+  for (const tab of ['Integrations', 'Vigil AI', 'Logs', 'Branding', 'Notifications', 'Filaments']) expect(audit).toContain(`tab: '${tab}', fixture: 'fjord.json'`)
+  // The License tab is audited with the printer picker populated; its fixture includes fjord.json.
+  expect(audit).toContain("tab: 'License', fixture: 'license-selection.json'")
   expect(audit).toContain("row.tab === 'Logs'")
   expect(audit).toContain('I acknowledge logs may contain controlled part names and details.')
   const fixture = JSON.parse(readFileSync('../tests/accessibility/fixtures/fjord.json', 'utf8'))
