@@ -1394,7 +1394,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 22,
+      "line": 23,
       "path": "backend/core/schema/migrations/092_timelapse_publication_recovery.py",
       "pattern": "PRAGMA",
       "reason": "SQLite rebuilds the publication table with legacy_alter_table. PostgreSQL alters its columns and check constraint in place.",
@@ -1402,7 +1402,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 34,
+      "line": 35,
       "path": "backend/core/schema/migrations/092_timelapse_publication_recovery.py",
       "pattern": "PRAGMA",
       "reason": "SQLite rebuilds the publication table with legacy_alter_table. PostgreSQL alters its columns and check constraint in place.",
@@ -1410,7 +1410,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 35,
+      "line": 36,
       "path": "backend/core/schema/migrations/092_timelapse_publication_recovery.py",
       "pattern": "PRAGMA",
       "reason": "SQLite rebuilds the publication table with legacy_alter_table. PostgreSQL alters its columns and check constraint in place.",
@@ -1418,7 +1418,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 39,
+      "line": 40,
       "path": "backend/core/schema/migrations/092_timelapse_publication_recovery.py",
       "pattern": "PRAGMA",
       "reason": "SQLite rebuilds the publication table with legacy_alter_table. PostgreSQL alters its columns and check constraint in place.",

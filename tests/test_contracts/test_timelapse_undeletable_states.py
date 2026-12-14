@@ -282,6 +282,123 @@ class TestInterruptedCapture:
         assert review_db.execute(select(leftovers.c.relative_path)).scalar_one() == orphan.name
         assert list(orphan.iterdir()) == []
 
+    def test_disk_full_sweep_without_restart(self, frame_writer, activated, review_db, monkeypatch):
+        import errno
+        import os
+        writer, tid, root, nonce = frame_writer
+        client, engine, _, _, _, token = activated
+        advance = FrameJournal._advance
+
+        def disk_full(*args):
+            raise OSError(errno.ENOSPC, 'No space left on device')
+
+        def interrupt(self, *args, **kwargs):
+            result = advance(self, *args, **kwargs)
+            patch.setattr(os, 'write', disk_full)
+            return result
+
+        with monkeypatch.context() as patch:
+            patch.setattr(FrameJournal, '_advance', interrupt)
+            assert not writer.capture_frame(77, tid, nonce=nonce, job_id=444)
+        self.finish_job(review_db)
+        assert not writer.capture_frame(77, tid, nonce=nonce, job_id=444)
+        row = publication(engine, 'frame')
+        assert (row['phase'], row['state']) == ('private_created', 'blocked')
+        writer.finalize_stale_timelapses()
+        assert publication(engine, 'frame')['state'] == 'abandoned'
+        headers = {'Authorization': 'Bearer ' + token, 'If-Match': f'"{nonce}"'}
+        assert client.delete(f'/timelapses/{tid}', headers=headers).status_code == 204
+        assert not list(root.glob('publish_*'))
+
+    def interrupt_frame(self, frame_writer, review_db, monkeypatch, phase):
+        writer, tid, root, nonce = frame_writer
+        advance = FrameJournal._advance
+
+        def interrupt(self, identifier, expected, target, **kwargs):
+            if expected == phase:
+                raise Interrupted()
+            return advance(self, identifier, expected, target, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(FrameJournal, '_advance', interrupt)
+            with pytest.raises(Interrupted):
+                writer.capture_frame(77, tid, nonce=nonce, job_id=444)
+        self.finish_job(review_db)
+        row = review_db.execute(select(publications).where(
+            publications.c.kind == 'frame', publications.c.phase == phase)).mappings().one()
+        review_db.rollback()
+        return row
+
+    @pytest.mark.parametrize('phase', ['publish_pending', 'published'])
+    @pytest.mark.parametrize('changed', [False, True])
+    def test_renamed_frame_sweep(self, frame_writer, review_db, monkeypatch, check_retirement, phase, changed):
+        row = self.interrupt_frame(frame_writer, review_db, monkeypatch, phase)
+        frame = frame_writer[2] / row['destination_path']
+        assert frame.is_file()
+        if changed:
+            before = replace_same_bytes(frame)
+        engine = review_db.get_bind()
+        restart(frame_writer, engine)
+        check_retirement('failed', 0)
+        if changed:
+            assert (frame.stat().st_ino, frame.read_bytes()) == before
+            with engine.connect() as db:
+                assert db.execute(select(leftovers.c.relative_path).where(
+                    leftovers.c.state == 'abandoned')).scalar_one() == row['destination_path']
+        else:
+            assert not frame.parent.exists()
+
+    @pytest.mark.parametrize('phase', ['output_ready', 'published'])
+    def test_ctime_only_change_survives_sweep(self, frame_writer, review_db, monkeypatch, phase):
+        row = self.interrupt_frame(frame_writer, review_db, monkeypatch, phase)
+        root = frame_writer[2]
+        path = root / (row['destination_path'] if phase == 'published' else row['private_directory'] + '/output.jpg')
+        before = path.stat()
+        path.chmod(0o400)
+        path.chmod(before.st_mode)
+        assert path.stat().st_ctime_ns != before.st_ctime_ns
+        assert path.stat().st_mtime_ns == before.st_mtime_ns
+        engine = review_db.get_bind()
+        restart(frame_writer, engine)
+        assert path.stat().st_ino == before.st_ino
+        with engine.connect() as db:
+            assert db.execute(select(leftovers.c.relative_path)).scalar_one() == str(path.relative_to(root))
+
+    @pytest.mark.parametrize('phase,missing', [
+        ('private_created', 'private_creation'), ('output_ready', 'private_creation'), ('output_ready', 'output'),
+    ])
+    def test_missing_private_fact_leaves_output(self, frame_writer, review_db, activated, monkeypatch, phase, missing):
+        from core.timelapse_publication_schema import facts
+        client, engine, _, tid, nonce, token = activated
+        row = self.interrupt_frame(frame_writer, review_db, monkeypatch, phase)
+        path = frame_writer[2] / row['private_directory'] / row['private_name']
+        before = path.stat().st_ino, path.read_bytes()
+        review_db.execute(facts.delete().where(facts.c.role == missing))
+        review_db.commit()
+        restart(frame_writer, engine)
+        assert publication(engine, 'frame')['state'] == 'abandoned'
+        headers = {'Authorization': 'Bearer ' + token, 'If-Match': f'"{nonce}"'}
+        assert client.delete(f'/timelapses/{tid}', headers=headers).status_code == 204
+        assert (path.stat().st_ino, path.read_bytes()) == before
+        with engine.connect() as db:
+            assert db.execute(select(leftovers.c.relative_path)).scalar_one() == str(path.relative_to(frame_writer[2]))
+        assert bootstrap_database(engine)['applied'] == []
+
+    def test_delete_after_renamed_frame_preserves_only_replacement(self, frame_writer, review_db, activated, monkeypatch):
+        client, engine, root, tid, nonce, token = activated
+        writer = frame_writer[0]
+        assert writer.capture_frame(77, tid, nonce=nonce, job_id=444)
+        self.interrupt_frame(frame_writer, review_db, monkeypatch, 'published')
+        sibling, changed = sorted(root.glob('frames_*/*.jpg'))
+        before = replace_same_bytes(changed)
+        restart(frame_writer, engine)
+        headers = {'Authorization': 'Bearer ' + token, 'If-Match': f'"{nonce}"'}
+        response = client.delete(f'/timelapses/{tid}', headers=headers)
+        assert response.status_code == 204, response.text
+        assert not sibling.exists()
+        assert (changed.stat().st_ino, changed.read_bytes()) == before
+        assert bootstrap_database(engine)['applied'] == []
+
 
 @pytest.mark.parametrize('damage', ['lost', 'altered'])
 def test_frame_damage_after_encode(prepared_source, frame_writer, check_retirement, damage):
@@ -433,3 +550,131 @@ def test_release_and_leftovers_require_admin(activated):
     assert client.delete(f'/timelapses/{tid}?release=true', headers=headers).status_code == 403
     assert client.get('/timelapses/leftovers', headers=headers).status_code == 403
     assert recording(engine, tid) == ('ready', 3, None)
+
+
+def replace_same_bytes(path):
+    copy = path.with_suffix('.copy')
+    copy.write_bytes(path.read_bytes())
+    copy.chmod(path.stat().st_mode)
+    copy.replace(path)
+    return path.stat().st_ino, path.read_bytes()
+
+
+def interrupt_delete(activated, monkeypatch):
+    from modules.archives import timelapse_lifetime_action as action
+    from core.timelapse_media_errors import RetirementUnavailable
+
+    client, engine, _, tid, nonce, token = activated
+    headers = {'Authorization': 'Bearer ' + token, 'If-Match': f'"{nonce}"'}
+
+    def stop(*args, **kwargs):
+        raise RetirementUnavailable('file_io')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(action, 'retire_sealed_lifetime', stop)
+        assert client.delete(f'/timelapses/{tid}', headers=headers).status_code == 503
+    assert recording(engine, tid) == ('deleting', 3, nonce)
+    return headers
+
+
+def test_release_after_sealed_video_replacement(activated, monkeypatch):
+    client, engine, root, tid, nonce, _ = activated
+    headers = interrupt_delete(activated, monkeypatch)
+    video = next(root.glob('encode_*.mp4'))
+    before = replace_same_bytes(video)
+    path = f'/timelapses/{tid}?release=true'
+    response = client.delete(path, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()['leftovers'] == [timelapse_recovery.leftover(video.name, len(before[1]), 'object_changed')]
+    assert (video.stat().st_ino, video.read_bytes()) == before
+    assert not list(root.glob('frames_*')) and not list(root.glob('publish_*'))
+    assert client.delete(path, headers=headers).json() == response.json()
+    with engine.connect() as db:
+        audit = db.execute(select(AuditLog.details).where(AuditLog.action == 'timelapse_released')).scalar_one()
+        assert audit['actor_id'] == 3 and audit['leftovers'] == response.json()['leftovers']
+        assert db.execute(select(AuditLog.details).where(AuditLog.action == 'retirement_revised')).scalar_one() == audit
+    assert bootstrap_database(engine)['applied'] == []
+
+
+def test_revised_plan_rolls_back_with_audit(activated, monkeypatch):
+    from core import audit
+    from core.timelapse_retirement_membership_schema import bindings
+    from core.timelapse_retirement_schema import objects
+
+    client, engine, root, tid, nonce, _ = activated
+    headers = interrupt_delete(activated, monkeypatch)
+    frame = next(root.glob('frames_*/*.jpg'))
+    before = replace_same_bytes(frame)
+    path = f'/timelapses/{tid}?release=true'
+    original = audit.log_audit
+
+    def fail(db, action, *args, **kwargs):
+        if action == 'retirement_revised':
+            raise RuntimeError('Audit unavailable')
+        return original(db, action, *args, **kwargs)
+
+    def snapshot():
+        with engine.connect() as db:
+            return [db.execute(select(table).order_by(*table.primary_key.columns)).all()
+                    for table in (bindings, objects, leftovers)]
+
+    sealed = snapshot()
+    with monkeypatch.context() as patch:
+        patch.setattr(audit, 'log_audit', fail)
+        assert client.delete(path, headers=headers).status_code == 503
+    assert snapshot() == sealed
+    assert recording(engine, tid) == ('deleting', 3, nonce)
+    assert client.delete(path, headers=headers).status_code == 200
+    assert (frame.stat().st_ino, frame.read_bytes()) == before
+    assert list(frame.parent.iterdir()) == [frame]
+    assert not list(root.glob('encode_*.mp4'))
+    assert bootstrap_database(engine)['applied'] == []
+
+
+@pytest.mark.parametrize('sealed', [False, True])
+def test_retention_replaced_video_once(activated, monkeypatch, tier_license, sealed):
+    client, engine, root, tid, nonce, token = activated
+    tier_license('enterprise')
+    admin = dict(id=3, role='admin', group_id=None, _auth_kind='session_jwt')
+
+    class Clock:
+        @staticmethod
+        def now(tz):
+            return datetime.now(tz) + timedelta(days=2)
+
+    with Session(engine) as db:
+        audience = save(db, AudienceRequest(name='Print team', user_ids=[3]), admin)
+        change_mark(db, 'jobs', 444, mark(audience_id=audience['id'], retention_days=1), admin)
+        monkeypatch.setattr(controlled_retention, 'datetime', Clock)
+        acknowledge(PurgeAcknowledgement(jobs=preview(admin, db)['jobs']), admin, db)
+    if sealed:
+        interrupt_delete(activated, monkeypatch)
+    video = next(root.glob('encode_*.mp4'))
+    before = replace_same_bytes(video)
+    for _ in range(2):
+        assert purge_due(engine, root) == 0
+    with engine.connect() as db:
+        assert db.execute(select(leftovers.c.relative_path).where(leftovers.c.state == 'attention')).all() == [(video.name,)]
+        assert len(db.execute(select(AuditLog.id).where(AuditLog.action == 'controlled_part.purge_refused')).all()) == 1
+    headers = {'Authorization': 'Bearer ' + token, 'If-Match': f'"{nonce}"'}
+    assert client.get(f'/timelapses/{tid}', headers=headers).json()['needs_attention']
+    assert client.delete(f'/timelapses/{tid}', headers=headers).status_code == 409
+    assert client.delete(f'/timelapses/{tid}?release=true', headers=headers).status_code == 200
+    assert (video.stat().st_ino, video.read_bytes()) == before
+
+
+def test_missing_frame_and_video_digest_release(activated):
+    from core.timelapse_publication_schema import facts
+    client, engine, root, tid, nonce, token = activated
+    frame = next(root.glob('frames_*/*.jpg'))
+    frame.unlink()
+    video = next(root.glob('encode_*.mp4'))
+    op = publication(engine, 'encode')
+    with engine.begin() as db:
+        db.execute(facts.update().where(facts.c.operation_id == op['operation_id'],
+                   facts.c.role == 'output').values(digest_sha256='0'*64))
+    headers = {'Authorization': 'Bearer ' + token, 'If-Match': f'"{nonce}"'}
+    response = client.delete(f'/timelapses/{tid}?release=true', headers=headers)
+    assert response.status_code == 200, response.text
+    assert video.exists() and not frame.parent.exists()
+    assert len(response.json()['leftovers']) == 2

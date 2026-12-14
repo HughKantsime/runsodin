@@ -45,7 +45,11 @@ def seal_proof(n='NEW', sqlite=False, admission=True):
         f"EXISTS(SELECT 1 FROM timelapse_publications p WHERE p.result_nonce={n}.version_nonce "
         f"AND p.result_lifetime={n}.lifetime_nonce AND p.kind='speed' AND p.state='abandoned') OR "
         f"EXISTS(SELECT 1 FROM timelapse_leftovers l WHERE l.version_nonce={n}.version_nonce "
-        "AND l.state='released' AND l.actor_id IS NOT NULL)"
+        "AND l.state='released' AND l.actor_id IS NOT NULL) OR "
+        "EXISTS(SELECT 1 FROM timelapse_publications p JOIN timelapse_leftovers l "
+        "ON l.version_nonce=p.source_nonce AND l.relative_path=p.destination_path "
+        f"WHERE p.source_lifetime={n}.lifetime_nonce AND p.kind='frame' AND p.state='abandoned' "
+        "AND p.phase IN ('publish_pending','published') AND l.state='abandoned')"
     )
     return sql.replace(f'{n}.object_count>0 OR', f'{n}.object_count>0 OR {empty} OR')
 
@@ -54,6 +58,26 @@ def _conditions(sqlite=False):
     conditions = prior._conditions(sqlite)
     guard = conditions[membership.B]
     guard['UPDATE'] = guard['UPDATE'].replace(prior.seal_proof(sqlite=sqlite), seal_proof(sqlite=sqlite))
+    # An admin release may shrink an untouched plan. Rebuilding and sealing
+    # still require the original binding authority and every member proof.
+    reopen = (
+        "OLD.phase='sealed' AND NEW.phase='building' AND NEW.object_count<OLD.object_count "
+        "AND NEW.operation_id=OLD.operation_id AND NEW.version_nonce=OLD.version_nonce "
+        "AND NEW.lifetime_nonce=OLD.lifetime_nonce AND NEW.created_at=OLD.created_at "
+        "AND " + membership.binding_proof() +
+        " AND NOT EXISTS(SELECT 1 FROM timelapse_retirement_moves WHERE operation_id=OLD.operation_id AND phase<>'planned') "
+        "AND NOT EXISTS(SELECT 1 FROM timelapse_retirement_objects WHERE operation_id=OLD.operation_id "
+        "AND state NOT IN ('planned','originally_absent')) "
+        "AND NOT EXISTS(SELECT 1 FROM timelapse_retirement_quarantine WHERE operation_id=OLD.operation_id) "
+        "AND NOT EXISTS(SELECT 1 FROM timelapse_retirement_unlinks WHERE operation_id=OLD.operation_id) "
+        "AND EXISTS(SELECT 1 FROM timelapse_leftovers l JOIN timelapse_retirement_objects o "
+        "ON o.operation_id=l.version_nonce AND o.relative_path=l.relative_path WHERE l.version_nonce=OLD.version_nonce "
+        "AND l.state='released' AND l.actor_id>0)"
+    )
+    guard['UPDATE'] = f"({guard['UPDATE']}) AND NOT ({reopen})"
+    conditions[membership.M]['DELETE'] = (
+        f"NOT EXISTS(SELECT 1 FROM {membership.B} b WHERE b.operation_id=OLD.operation_id AND b.phase='building')"
+    )
     conditions[publications.name] = {
         'INSERT': "NEW.state='abandoned'",
         'UPDATE': "OLD.state='abandoned' OR (NEW.state='abandoned' AND OLD.state NOT IN ('active','blocked'))",

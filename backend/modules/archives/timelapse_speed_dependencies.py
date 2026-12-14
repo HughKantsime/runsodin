@@ -47,8 +47,8 @@ def _physical_partition(db,lifetime,ops):
             return
         operation(db,row);validated[identifier]=dict(row)
     for op in ops:
-        validate(op)
         if op['state']=='abandoned':continue
+        validate(op)
         if op['source_lifetime']==op['result_lifetime']==lifetime:
             owned.append(op)
         elif op['kind']=='speed' and op['result_lifetime']==lifetime:

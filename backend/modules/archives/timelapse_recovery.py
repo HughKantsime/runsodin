@@ -50,6 +50,61 @@ def _orphans(db, fd):
                 record(db, 'orphan', [leftover(name, info.st_size, 'unbound_folder')])
 
 
+def _unlink_verified(directory, name, expected, check):
+    # FILE includes ctime. Recheck both the open descriptor and the directory
+    # entry against the same timestamp after hashing, just before unlink.
+    info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+    _same(_file(info, expected['digest_sha256']), expected, FILE)
+    source = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    try:
+        actual = file_facts(source, time.monotonic() + 60)
+        _same(actual, expected, FILE + ('digest_sha256',))
+        check()
+        _same(_file(os.fstat(source), actual['digest_sha256']), expected, FILE)
+        _same(_file(os.stat(name, dir_fd=directory, follow_symlinks=False), actual['digest_sha256']), expected, FILE)
+        os.unlink(name, dir_fd=directory)
+        os.fsync(directory)
+    finally:
+        os.close(source)
+
+
+def _frame_destination(fd, identity, guard, row, saved):
+    path = row['destination_path']
+    folder, name = path.split('/')
+    child = None
+    size = None
+    try:
+        device = saved['root']['device']
+        parent = root_relative_facts(saved['output_parent'], device, identity.device)
+        _same(_directory(os.fstat(fd)), root_relative_facts(saved['root'], device, identity.device), STABLE)
+        child = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+
+        def check():
+            guard.assert_root_identity(identity)
+            _same(_directory(os.fstat(child)), parent, STABLE)
+            _same(_directory(os.stat(folder, dir_fd=fd, follow_symlinks=False)), parent, STABLE)
+
+        check()
+        info = os.stat(name, dir_fd=child, follow_symlinks=False)
+        size = info.st_size
+        if 'private_creation' not in saved or 'output' not in saved:
+            return [leftover(path, size, 'unconfirmed_output')]
+        expected = root_relative_facts(saved['output'], device, identity.device)
+        # A rename changes ctime. As in FrameJournal.resume, publish_pending
+        # has no destination stamp yet. Pin it for the entire verification.
+        stamp = row['published_ctime_ns']
+        expected['ctime_ns'] = info.st_ctime_ns if stamp is None else stamp
+        _unlink_verified(child, name, expected, check)
+        return []
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, ManifestUnavailable):
+        return [leftover(path, size, 'object_changed')]
+    finally:
+        if child is not None:
+            os.close(child)
+
+
 def _private(fd, identity, guard, row, saved):
     folder, name = row['private_directory'], row['private_name']
     try:
@@ -81,19 +136,10 @@ def _private(fd, identity, guard, row, saved):
         if name in entries:
             output = os.stat(name, dir_fd=child, follow_symlinks=False)
             unknown = [leftover(folder + '/' + name, output.st_size, 'object_changed')]
-            expected = live(saved.get('output', saved['private_creation']))
-            _same(_file(output, expected['digest_sha256']), expected, FILE)
-            source = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=child)
-            try:
-                actual = file_facts(source, time.monotonic() + 60)
-                _same(actual, expected, FILE + ('digest_sha256',))
-                check()
-                _same(_file(os.fstat(source), actual['digest_sha256']), expected, FILE)
-                _same(_file(os.stat(name, dir_fd=child, follow_symlinks=False), actual['digest_sha256']), expected, FILE)
-                os.unlink(name, dir_fd=child)
-                os.fsync(child)
-            finally:
-                os.close(source)
+            creation = saved.get('private_creation')
+            if creation is None or ('output' not in saved and row['phase'] not in ('private_created', 'worker_admitted')):
+                return unknown
+            _unlink_verified(child, name, live(saved.get('output', creation)), check)
         check()
         unknown = [leftover(folder, info.st_size, 'unverified_folder')]
         os.rmdir(folder, dir_fd=fd)
@@ -114,9 +160,16 @@ def _abandon(db, guard, fd, identity, identifier):
     if row['kind'] in ('frame', 'encode') and db.execute(select(namespaces.c.namespace_id).where(
             namespaces.c.lifetime_nonce == row['source_lifetime'], namespaces.c.phase == 'retiring')).first():
         return
-    operation(db, row)
     saved = {f['role']: f for f in db.execute(select(facts).where(
         facts.c.operation_id == identifier).with_for_update()).mappings()}
+    if ((row['phase'] != 'admitted' and 'private_creation' not in saved)
+            or (row['phase'] in ('output_ready', 'publish_pending', 'published') and 'output' not in saved)):
+        # The older operation proof requires both file facts. Use the 092
+        # retained proof for this damaged journal, without granting an unlink.
+        from core.schema.timelapse_publication_bootstrap_validation import validate_retained
+        validate_retained(db.connection())
+    else:
+        operation(db, row)
     stamp = datetime.now(timezone.utc)
     changed = db.execute(publications.update().where(publications.c.operation_id == identifier,
         publications.c.state == row['state'], publications.c.revision == row['revision']).values(
@@ -128,6 +181,8 @@ def _abandon(db, guard, fd, identity, identifier):
     tid = row['result_tid']
     nonce = row['result_nonce'] if kind == 'speed' else row['source_nonce']
     remaining = _private(fd, identity, guard, row, saved)
+    if kind == 'frame' and row['phase'] in ('publish_pending', 'published'):
+        remaining.extend(_frame_destination(fd, identity, guard, row, saved))
     if (kind != 'frame' and row['phase'] in ('publish_pending', 'published')
             and row['destination_path'] == kind + '_' + identifier + '.mp4'):
         try:
@@ -137,7 +192,13 @@ def _abandon(db, guard, fd, identity, identifier):
         else:
             remaining.append(leftover(row['destination_path'], size, 'unconfirmed_output'))
     record(db, 'abandoned', remaining, tid, nonce)
-    if kind != 'trim':
+    # A subsequent published frame proves capture already resumed across
+    # this gap. Retire the failed attempt without ending the healthy capture.
+    resumed = kind == 'frame' and db.execute(select(publications.c.operation_id).where(
+        publications.c.source_nonce == nonce, publications.c.kind == 'frame',
+        publications.c.frame_number > row['frame_number'], publications.c.state == 'complete'
+    ).limit(1)).first() is not None
+    if kind != 'trim' and not resumed:
         db.execute(text("UPDATE timelapses SET status='failed',completed_at=:stamp, "
                         "duration_seconds=NULL,file_size_mb=NULL WHERE id=:id AND ownership_operation_id=:nonce "
                         "AND status=:status AND retirement_operation_id IS NULL"),

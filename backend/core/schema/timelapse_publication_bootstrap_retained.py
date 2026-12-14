@@ -182,7 +182,7 @@ def _operations(db):
     ).select_from(graph).order_by(op.operation_id))
 
 
-def _operation(op, rows):
+def _operation(op, rows, *, recovery=False):
     recipe_from_row(op)
     _component(op['operation_id'])
     _parts(op['source_filename'])
@@ -291,19 +291,23 @@ def _operation(op, rows):
             refuse()
     else:
         folder, = private
-        created, = creation
-        if folder['relative_path'] != op['private_directory'] or created['relative_path'] != op['private_name']:
+        if folder['relative_path'] != op['private_directory'] or folder['inode'] == op['root_inode']:
             refuse()
-        if folder['inode'] == op['root_inode'] or created['mode'] != 33152 or created['byte_count'] != 0 or created['digest_sha256'] != EMPTY:
-            refuse()
-        if any(created['inode'] == s['inode'] and created['device'] == s['device'] for s in sources):
-            refuse()
+        # Only 092 can abandon an incomplete publication without claiming
+        # ownership of the working file. A complete receipt still needs both.
+        incomplete = recovery and op['state'] in ('active', 'blocked', 'abandoned') and op['phase'] != 'complete'
+        if creation or not incomplete:
+            created, = creation
+            if created['relative_path'] != op['private_name'] or created['mode'] != 33152 or created['byte_count'] != 0 or created['digest_sha256'] != EMPTY:
+                refuse()
+            if any(created['inode'] == s['inode'] and created['device'] == s['device'] for s in sources):
+                refuse()
         if op['phase'] in ('private_created', 'worker_admitted'):
             if output:
                 refuse()
-        else:
+        elif output or not incomplete:
             produced, = output
-            if produced['relative_path'] != op['private_name'] or any(produced[k] != created[k] for k in STABLE):
+            if produced['relative_path'] != op['private_name'] or (creation and any(produced[k] != created[k] for k in STABLE)):
                 refuse()
             if not 1 <= produced['byte_count'] <= 32 * 1024**3:
                 refuse()
@@ -410,6 +414,8 @@ def validate_retained(db):
         from core.timelapse_publication_validation import validate_retained as validate_partial
         return validate_partial(db)
     try:
+        from core.timelapse_publication_recovery import expanded
+        recovery = expanded(db)
         _authority(db)
         # Two ordered index scans bound memory to one operation's manifest.
         # Ignore orphan facts here as 019 does; its _table checks foreign keys.
@@ -427,7 +433,7 @@ def validate_retained(db):
                 manifest = list(islice(rows, MAX_OBJECTS + 1))
                 if len(manifest) > MAX_OBJECTS:
                     refuse()
-                _operation(op, manifest)
+                _operation(op, manifest, recovery=recovery)
         finally:
             operations.close()
             fact_rows.close()

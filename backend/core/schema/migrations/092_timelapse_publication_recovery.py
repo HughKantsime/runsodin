@@ -16,6 +16,7 @@ def apply(db):
     if not current.prior.expanded(db):
         raise MigrationError('Frame namespace upgrade missing')
     if current.expanded(db):
+        validate(db)
         return
     current.leftovers.create(db)
     if db.dialect.name == 'sqlite':

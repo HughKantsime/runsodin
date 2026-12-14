@@ -34,6 +34,11 @@ def _inventory(db,media,owner,*,graph_scope=None):
  lifetime=life['lifetime_nonce'] if life else nonce
  ops=_bounded(db,publications,(publications.c.source_lifetime==lifetime)|(publications.c.result_lifetime==lifetime))
  opids=[r['operation_id'] for r in ops]
+ abandoned={r['destination_path'] for r in ops if r['kind']=='frame' and r['state']=='abandoned'
+            and r['phase'] in ('publish_pending','published')}
+ if abandoned:
+  abandoned.intersection_update(db.execute(select(leftovers.c.relative_path).where(
+      leftovers.c.version_nonce==lifetime,leftovers.c.state=='abandoned')).scalars())
  selected_facts=_bounded(db,publication_facts,publication_facts.c.operation_id.in_(opids))
  from modules.archives.timelapse_speed_dependencies import physical_partition
  owned_ops,outgoing_speed=physical_partition(db,lifetime,ops,scope=graph_scope)
@@ -50,7 +55,7 @@ def _inventory(db,media,owner,*,graph_scope=None):
   if len(audited)>MAX_OBJECTS:_refuse('manifest_limit')
   if sum((json.loads(x) if type(x) is str else x)==expected for x in audited)!=1:_refuse('phase_uncertain')
  return dict(lifetime_versions=_bounded(db,versions,versions.c.lifetime_nonce==lifetime),snapshot=_snapshot(media),owner=owner,version=dict(version) if version else None,life=life,lifetime=lifetime,zero=zero,ops=ops,owned_ops=owned_ops,outgoing_speed=outgoing_speed,facts=selected_facts,
-  spaces=_bounded(db,namespaces,namespaces.c.lifetime_nonce==lifetime),binding=_bounded(db,frame_bindings,frame_bindings.c.lifetime_nonce==lifetime),retained=_bounded(db,retained,retained.c.lifetime_nonce==lifetime),other_live=other_live,
+  abandoned_frames=abandoned,spaces=_bounded(db,namespaces,namespaces.c.lifetime_nonce==lifetime),binding=_bounded(db,frame_bindings,frame_bindings.c.lifetime_nonce==lifetime),retained=_bounded(db,retained,retained.c.lifetime_nonce==lifetime),other_live=other_live,
   orphans=set(db.execute(select(leftovers.c.relative_path).where(leftovers.c.state.in_(('orphan','released')),
       leftovers.c.relative_path.startswith('frames_'))).scalars()) if zero else set(),
   all_spaces=_bounded(db,namespaces) if zero else [],all_lifetimes=_bounded(db,lifetimes) if zero else [],all_bindings=_bounded(db,frame_bindings) if zero else [],other_retained=_bounded(db,retained,retained.c.lifetime_nonce!=lifetime))
@@ -198,7 +203,14 @@ def _capture(root,identity,inv,links,expected,deadline,issues=None):
      if len(results)>MAX_OBJECTS:_refuse('manifest_limit')
      if before.kind=='directory':
       names=_names(child,MAX_OBJECTS-len(results))
-      for n in names:visit(path+'/'+n)
+      for n in names:
+       entry=path+'/'+n
+       if entry not in expected and entry in inv.get('abandoned_frames',()):
+        # Recovery already recorded this JPEG. Leave its parent in place,
+        # while still checking every sibling and its parent evidence.
+        results.pop(path,None)
+        links.pop(path,None)
+       else:visit(entry)
       if _names(child,MAX_OBJECTS)!=names:_refuse('object_changed')
      if _facts(path,os.fstat(child))!=before or _facts(path,os.stat(name,dir_fd=parent,follow_symlinks=False))!=before:_refuse('object_changed')
     finally:os.close(child)
@@ -231,11 +243,45 @@ def _capture(root,identity,inv,links,expected,deadline,issues=None):
   manifest=MediaManifest(identity,tuple(parent_facts[k] for k in sorted(parent_facts) if k in required),tuple(results[k] for k in sorted(results)))
  return manifest
 
+def _sealed_links(plan):
+ """Recheck only original members. Never adopt a newly discovered file or identity."""
+ links={};expected={}
+ membership={r['object_index']:r for r in plan['members']}
+ movement={r['object_index']:r for r in plan['moves']}
+ facts={(r['operation_id'],r['role'],r['relative_path']):r for r in plan['facts']}
+ for row in plan['objects']:
+  index=row['object_index'];path=row['relative_path']
+  member=membership[index]
+  links[path]={k:v for k,v in member.items() if k not in ('operation_id','object_index')}
+  absent=row['state']=='originally_absent'
+  fact=row
+  if not absent and row['kind']=='file':
+   digest=movement[index]['digest_sha256']
+   key=member['publication_id'],member['fact_role'],member['fact_path']
+   if facts[key]['digest_sha256']!=digest:_refuse('phase_uncertain')
+   fact=dict(row,digest_sha256=digest)
+  expected[path]=dict(kind=row['kind'],absent=absent,fact=fact,op=dict(published_ctime_ns=row['ctime_ns']))
+ return links,expected
+
+
+def _reopen(db,plan,count):
+ nonce=plan['binding']['operation_id']
+ if count>=len(plan['objects']):_refuse('phase_uncertain')
+ changed=db.execute(bindings.update().where(bindings.c.operation_id==nonce,bindings.c.phase=='sealed')
+                    .values(phase='building',sealed_at=None,object_count=count))
+ if changed.rowcount!=1:_refuse('phase_uncertain')
+ for table in (members,moves,objects,parents):
+  db.execute(table.delete().where(table.c.operation_id==nonce))
+ from .timelapse_lifetime_action import _progress
+ _progress(db,plan)
+
+
 def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evidence=None,_budget=None,release=False):
  """Own one preparation transaction/guard; no filesystem mutation beyond existing guard."""
  if not isinstance(engine,Engine) or type(tid) is not int or tid<=0 or type(expected_nonce) is not str:_refuse('unknown_authority')
  _floor(principal)
  if release and (_evidence is None or principal['id']<=0):_refuse('unknown_authority')
+ sealed=None
  try:
   with acquire_media_guard(root,tid) as guard,_root(root) as (_,identity):
    with Session(engine) as db:
@@ -253,11 +299,18 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
      saved_device=db.execute(select(intent.c.root_device).where(intent.c.operation_id==expected_nonce)).scalar_one_or_none()
      if saved_device is None:_refuse('phase_uncertain')
      validate_evidence(db,expected_nonce,rows,identity,stored_device=saved_device)
-     return PreparedRetirement(expected_nonce,'pending',False)
+     if _evidence is None:return PreparedRetirement(expected_nonce,'pending',False)
+     from .timelapse_lifetime_action import _load
+     sealed=_load(db,tid,principal,expected_nonce,identity,graph_scope=graph_scope,budget=_budget)
+     if (sealed['intent']['state']!='pending' or sealed['quarantine'] or sealed['unlinks']
+         or any(m['phase']!='planned' for m in sealed['moves'])
+         or any(r['state'] not in ('planned','originally_absent') for r in rows)):
+      return PreparedRetirement(expected_nonce,'pending',False)
     inv=_inventory(db,media,owner,graph_scope=graph_scope)
-    if _evidence is not None and not any(s['phase']=='retiring' for s in inv['spaces']):
+    if not sealed and _evidence is not None and not any(s['phase']=='retiring' for s in inv['spaces']):
      _preparation_sharing(db,inv,tid,graph_scope=graph_scope,budget=_budget)
-   deadline=_budget.deadline if _budget else begin_capture_deadline();links,expected=_links(inv)
+   deadline=_budget.deadline if _budget else begin_capture_deadline()
+   links,expected=_sealed_links(sealed) if sealed else _links(inv)
    issues={}
    manifest=_capture(root,identity,inv,links,expected,deadline,issues if _evidence is not None else None)
    if _budget:_budget.consume(sum(v.byte_count for v in manifest.objects if v.kind=='file'))
@@ -277,6 +330,8 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
      principal=fresh_action_principal(db,_evidence)
     _actor(db,principal,lock=True);media,owner=_owned(db,tid,principal,lock=True)
     if media.ownership_operation_id!=expected_nonce or _inventory(db,media,owner,graph_scope=graph_scope)!=inv:_refuse('ownership_changed')
+    if sealed and _load(db,tid,principal,expected_nonce,identity,lock=True,graph_scope=graph_scope,budget=_budget)!=sealed:
+     _refuse('phase_uncertain')
     if _evidence is not None:
      lock_media_sources(db,((lifetimes,[inv['life']] if inv['life'] else []),(versions,inv['lifetime_versions']),(publications,inv['ops']),(publication_facts,inv['facts'])))
      _preparation_sharing(db,inv,tid,graph_scope=graph_scope,budget=_budget,links=links,expected=expected)
@@ -292,16 +347,22 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
       db.commit()
      raise RecordingConflict(files)
     db.execute(leftovers.delete().where(pending))
+    if sealed and not files:
+     db.commit()
+     return PreparedRetirement(expected_nonce,'pending',False)
     if files:
      record(db,'released',files,tid,expected_nonce,principal['id'])
     if inv['life'] is None:
      db.execute(lifetimes.insert(),dict(lifetime_nonce=expected_nonce,original_timelapse_id=tid,original_printer_id=media.printer_id,**{'root_'+k:getattr(identity,k) for k in STABLE}))
      db.execute(versions.insert(),dict(version_nonce=expected_nonce,lifetime_nonce=expected_nonce))
-    media.status='deleting';media.retirement_operation_id=expected_nonce;db.flush()
     stored_device=inv['life']['root_device'] if inv['life'] else identity.device
     def stored(row):return root_relative_facts(row,stored_device,identity.device,to_storage=True)
-    db.execute(intent.insert(),dict(operation_id=expected_nonce,timelapse_id=tid,printer_id=media.printer_id,owner_state=owner['owner_state'],owner_org_id=owner['owner_org_id'],filename=media.filename,root_device=stored_device,root_inode=identity.inode,state='pending',revision=1))
-    db.execute(bindings.insert(),dict(operation_id=expected_nonce,version_nonce=expected_nonce,lifetime_nonce=inv['lifetime'],phase='building',object_count=len(manifest.objects),created_at=datetime.now(timezone.utc)))
+    if sealed:
+     _reopen(db,sealed,len(manifest.objects))
+    else:
+     media.status='deleting';media.retirement_operation_id=expected_nonce;db.flush()
+     db.execute(intent.insert(),dict(operation_id=expected_nonce,timelapse_id=tid,printer_id=media.printer_id,owner_state=owner['owner_state'],owner_org_id=owner['owner_org_id'],filename=media.filename,root_device=stored_device,root_inode=identity.inode,state='pending',revision=1))
+     db.execute(bindings.insert(),dict(operation_id=expected_nonce,version_nonce=expected_nonce,lifetime_nonce=inv['lifetime'],phase='building',object_count=len(manifest.objects),created_at=datetime.now(timezone.utc)))
     payload=[];membership=[]
     for index,value in enumerate(manifest.objects):
      absent=value.kind=='absent';path=value.relative_path
@@ -315,7 +376,10 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
     db.execute(bindings.update().where(bindings.c.operation_id==expected_nonce,bindings.c.phase=='building').values(phase='sealed',sealed_at=datetime.now(timezone.utc)))
     validate_retained(db.connection())
     from core.audit import log_audit
-    log_audit(db,'retirement_prepare','timelapse',tid,{'operation_id':expected_nonce,'actor_id':principal['id'],'lifetime_nonce':inv['lifetime']})
+    if sealed:
+     log_audit(db,'retirement_revised','timelapse',tid,{'operation_id':expected_nonce,'actor_id':principal['id'],'leftovers':files})
+    else:
+     log_audit(db,'retirement_prepare','timelapse',tid,{'operation_id':expected_nonce,'actor_id':principal['id'],'lifetime_nonce':inv['lifetime']})
     check_deadline(deadline);db.commit()
     return PreparedRetirement(expected_nonce,'pending',True)
  except RetirementUnavailable:raise
@@ -347,7 +411,7 @@ def _exclude_digests(manifest,links,issues,parents,moves):
  values={v.relative_path:v for v in manifest.objects}
  for path in list(issues):
   parent=path.rpartition('/')[0]
-  if parent in values:
+  if parent in values and issues[path]['reason']!='missing':
    issues[parent]=leftover(parent,values[parent].byte_count,'contains_unverified')
  for path in issues:links.pop(path,None)
  kept=tuple(v for v in manifest.objects if v.relative_path in links)

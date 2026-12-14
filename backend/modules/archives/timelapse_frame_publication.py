@@ -128,6 +128,8 @@ class FrameJournal:
                     state='blocked',reason_code=reason,revision=row['revision']+1))
             if changed.rowcount!=1:_refuse()
             db.commit()
+            from . import timelapse_recovery
+            timelapse_recovery.started.discard(row['operation_id'])
 
     def _namespace(self,row):
         with self.sessions() as db:
@@ -220,7 +222,6 @@ class FrameJournal:
                 reason_code=None,published_ctime_ns=None,completed_at=None,**make_recipe('frame').columns())
             db.execute(publications.insert().values(**values))
             from . import timelapse_recovery
-            timelapse_recovery.started.add(identifier)
             root=self.stored(_directory(os.fstat(self.root_fd)),device)
             for role,path,value in (('root','',root),('source_parent',space['relative_path'],dict(space)),('output_parent',space['relative_path'],dict(space))):
                 clean={key:value.get(key) for key in _directory(os.fstat(self.root_fd))};clean['kind']='directory'
@@ -231,6 +232,7 @@ class FrameJournal:
             except Exception:
                 db.rollback()
                 self.load(identifier)  # Refuse absent/unknown admission; never allocate another ID.
+            timelapse_recovery.started.add(identifier)
         return identifier
 
     def write(self,identifier,payload):

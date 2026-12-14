@@ -110,3 +110,23 @@ def test_adoption_refuses_partial_shapes(journal, damage):
         with pytest.raises(MigrationError):
             apply_python_migration(db, P.__name__)
             apply_python_migration(db, M.__name__)
+
+
+@pytest.mark.parametrize('native_engine', ['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)], indirect=True)
+def test_direct_apply_validates_expanded_journal(native_engine, monkeypatch):
+    bootstrap.bootstrap_database(native_engine)
+    calls = []
+    validate = migration.validate
+
+    def checked(db):
+        calls.append(db)
+        validate(db)
+
+    monkeypatch.setattr(migration, 'validate', checked)
+    with native_engine.begin() as db:
+        MIGRATION_TABLE.drop(db)
+        migration.apply(db)
+        assert calls == [db]
+        db.exec_driver_sql('DROP TABLE timelapse_leftovers')
+        with pytest.raises(MigrationError):
+            migration.apply(db)

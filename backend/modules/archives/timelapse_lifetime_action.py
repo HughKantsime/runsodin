@@ -384,6 +384,13 @@ def _complete(db,principal,plan):
         retained.c.filename.in_(released_paths)).values(state='retired',retire_operation_id=nonce))
     db.execute(namespaces.update().where(namespaces.c.lifetime_nonce==lifetime,namespaces.c.phase=='bound',
         namespaces.c.relative_path.in_(released_paths)).values(phase='retiring'))
+    abandoned_spaces=select(publications.c.frame_namespace_id).join(leftovers,
+        (leftovers.c.version_nonce==publications.c.source_nonce)&
+        (leftovers.c.relative_path==publications.c.destination_path)).where(
+        publications.c.source_lifetime==lifetime,publications.c.kind=='frame',publications.c.state=='abandoned',
+        publications.c.phase.in_(('publish_pending','published')),leftovers.c.state=='abandoned')
+    db.execute(namespaces.update().where(namespaces.c.lifetime_nonce==lifetime,namespaces.c.phase=='bound',
+        namespaces.c.namespace_id.in_(abandoned_spaces)).values(phase='retiring'))
     # A removal interrupted after rmdir has no physical directory member.
     from core.timelapse_frame_retirement import namespaces as spaces
     db.execute(spaces.update().where(spaces.c.lifetime_nonce==plan['binding']['lifetime_nonce'],
