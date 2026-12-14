@@ -1,7 +1,7 @@
 {
   "commit": "3d372ba2",
   "files": {
-    "frontend/src/App.tsx": "c39b3a9b7cd8a648b66588f4936f88007420022b59b6603ed45e1405483274fb",
+    "frontend/src/App.tsx": "fed3c89a00898d09fe5814253c87e6457755f1c27e5a4eca4970e60cb79fe22e",
     "frontend/src/components/admin/BackupRestore.tsx": "ed09fb186c7f131236386008c8b12d47615d50149085fe6028d1731bbbf7365f",
     "frontend/src/components/admin/ChargebackReport.tsx": "aff63089ae19c1ce1d60eaa7cc7d06aad25084fe3a1bd13d0eb517c35efa76d8",
     "frontend/src/components/admin/DataRetentionSettings.tsx": "29e56eedf7e8675140d436608cb631a9b462932b6eaa599a4ac3ee596ae2306a",
@@ -61,7 +61,7 @@
     "frontend/src/pages/analytics/Utilization.tsx": "ef1eef0b39accce6e94431d6d5c8134c84a435dc0bd8bd68adead07d1ab62c57",
     "frontend/src/pages/archives/Archives.tsx": "7033b3dac28eb5c10d90689fc10560648c8937d2372390707087c6c95b0368fd",
     "frontend/src/pages/archives/Timelapses.tsx": "ce62d6f8cddb647d7091d1c8596c950f1cd594a2720b37ba056bbd281cb26ab2",
-    "frontend/src/pages/dashboard/Dashboard.tsx": "64ae0bd332949446bc21159c41cfdd2504a86f34de2e320048040f4eef5efd1d",
+    "frontend/src/pages/dashboard/Dashboard.tsx": "d2e7403670903bcadbb820784d2ad5f8bab0af3cbc33548892d602d4fb20d464",
     "frontend/src/pages/dashboard/Overlay.tsx": "71eb686443427599a0fc936642817735754e9715c0382b0ec8d07c32bf2fb488",
     "frontend/src/pages/dashboard/TVDashboard.tsx": "d5be2912ee6c8570c39cd623e890752ad8e83e1ea83805cc0af0782ec029bc04",
     "frontend/src/pages/education/EducationWorkbench.tsx": "c4aaa1605fb96000b973bed54f2773339825823660418fd6417622ea2e4b0436",

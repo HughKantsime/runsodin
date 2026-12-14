@@ -27,6 +27,7 @@ it('counts current prints, opens the list, and refreshes at the window boundary 
   render(<QueryClientProvider client={client}><MemoryRouter>
     <DoneBeforeWindowCard printers={printers} prints={prints} now={now} />
   </MemoryRouter></QueryClientProvider>)
+  expect(screen.getByRole('link', { name: 'Next visit list' })).toHaveAttribute('href', '/visit')
   fireEvent.click(screen.getByRole('button', { name: /Current window.*0 printers/ }))
   expect(screen.getByTestId('done-before-window-list')).toHaveTextContent('No current prints')
   await act(async () => { await vi.advanceTimersByTimeAsync(1010) })

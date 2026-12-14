@@ -252,3 +252,30 @@ def render_order_tag(order_id, number, fmt):
         return draw_label(layout, {"order.number": value}, lambda _: payload)
     raw, _ = render_pages(layout, [number or str(order_id)], paint, fmt, None)
     return raw
+
+
+def visit_packing_list(db, actor, loads):
+    """Count slots by visible Demand group, showing its stock only once."""
+    from core.rbac import get_org_scope, is_scoped_token, token_scope_granted
+    from modules.inventory.demand import demand_plan
+    from modules.inventory.stock import source_stock_key, stock_identity
+
+    if not loads:
+        return []
+    show_stock = not is_scoped_token(actor) or token_scope_granted(actor.get('_token_scopes') or [], 'read:spools')
+    aliases = {}
+    if show_stock:
+        plan = demand_plan(db, actor, get_org_scope(actor), includes_orders=False, aliases=aliases)
+        stock = {(row['material'], row['color']): row['stock_g'] for row in plan['rows']}
+    groups = {}
+    for printer, load in loads:
+        material, color = load['material'], load['color']
+        key = source_stock_key(material, color, aliases) if show_stock else None
+        group = key or stock_identity(material, color)
+        item = groups.setdefault(group, dict(material=material, color=color, slots=0, printers=[]))
+        item['slots'] += 1
+        if printer not in item['printers']:
+            item['printers'].append(printer)
+        if show_stock:
+            item['stock_g'] = stock.get(key, 0) if key else None
+    return list(groups.values())

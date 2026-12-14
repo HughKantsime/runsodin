@@ -1,14 +1,15 @@
 import { RackSlotPreview } from '../shared/AmsMappingEditor'
 import { materialLabel } from '../../utils/shared'
 import { useRef, useState, type ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { withColorWarnings } from '../../api/jobDispatch'
 import { jobCompletion } from '../../api/jobCompletion'
 import { canDo, getCurrentUser } from '../../permissions'
 import { isKobraS1 } from '../../utils/printerMapping'
 
 /** The next job for a printer, and the bed-clear confirmation that starts it. */
-export default function StartNextPanel({ printerId, active = true, children }: { printerId: number; active?: boolean; children?: ReactNode }) {
+export default function StartNextPanel({ printerId, active = true, children, visitJobId }: { printerId: number; visitJobId?: number; active?: boolean; children?: ReactNode }) {
+  const client = useQueryClient()
   // An admin session is the owner attesting in the app; anyone else relays the owner's word. The actor is recorded separately.
   const ownerInApp=getCurrentUser()?.role==='admin'
   const [confirmed,setConfirmed]=useState<string|null>(null)
@@ -23,15 +24,19 @@ export default function StartNextPanel({ printerId, active = true, children }: {
       const result=await jobCompletion.start(printerId,{suggested_job_id:next.job_id,suggestion_fingerprint:next.fingerprint,request_id:request.current.id,bed_clear_confirmed:true,attestation:ownerInApp?'owner_in_app':'owner_confirmed_to_operator'})
       if(result.success){setNotice(withColorWarnings(result.state==='dispatched'?'Next job dispatched.':'Start admitted; check dispatch status.', result.color_warnings));setConfirmed(null)}
       else {setError(result.message||'Start refused. Review the printer and queue.');if(result.state==='refused')request.current=null}
+      if (visitJobId !== undefined && result.success) void client.invalidateQueries({ queryKey: ['next-visit'] })
       await refetch()
     }catch(e){setError(e instanceof Error?e.message:'Could not start the next job.');setConfirmed(null);await refetch()}
     finally{setBusy(false)}
   }
+  if (visitJobId !== undefined && next && next.job_id !== visitJobId) {
+    return <p role={error ? 'alert' : 'status'}>{error || notice || 'The next job changed. Refresh the visit list before starting.'}</p>
+  }
   const rackPreview = next?.inputs?.rack_preview
   return <>
-      {next&&<p>Next: {next.job_id?`job ${next.job_id} · `:''}{next.reason} · {next.filament.replace(/_/g,' ')}</p>}
+      {visitJobId === undefined && next&&<p>Next: {next.job_id?`job ${next.job_id} · `:''}{next.reason} · {next.filament.replace(/_/g,' ')}</p>}
       {rackPreview && <RackSlotPreview preview={rackPreview} />}
-      {next?.load?.map((v,i)=><p key={i}>Load {materialLabel(v.material)} {v.color} in slot {v.slot}</p>)}
+      {visitJobId === undefined && next?.load?.map((v,i)=><p key={i}>Load {materialLabel(v.material)} {v.color} in slot {v.slot}</p>)}
     {children}
       {canDo('jobs.start')&&next?.job_id&&<div className="space-y-2">
         <label className="flex gap-2"><input type="checkbox" checked={!!confirmed&&confirmed===next.fingerprint} disabled={busy} onChange={e=>setConfirmed(e.target.checked?next.fingerprint:null)}/>{ownerInApp?'I checked the printer and cleared the bed.':'The owner confirmed to me that the printer is checked and the bed is clear.'}</label>

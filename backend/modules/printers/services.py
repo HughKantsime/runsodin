@@ -416,15 +416,13 @@ def experimental_refusal(db, printer_id, api_type):
     return _refusal(db, printer_id, api_type)
 
 
-def printer_wait_states(db, printers, now, actor):
+def printer_wait_states(db, printers, now, actor, *, printing_only=False):
     """Why work assigned to these printers is not starting, in one read however many printers.
 
     {printer id: ('offline' | 'busy', the running print's estimated end or None)}; an idle
     printer is absent. Online and printing follow the Home Assistant status rules.
     Estimates from a linked job are withheld unless the caller may see that job.
     """
-    from datetime import timedelta
-    from sqlalchemy import bindparam
     from modules.printers.routes_integrations import PAUSED_STATES, PRINTING_STATES, is_online
     states, printing = {}, []
     for printer in printers:
@@ -435,29 +433,41 @@ def printer_wait_states(db, printers, now, actor):
             states[printer.id] = ("busy", None)
             if state in PRINTING_STATES:  # a paused print's remaining time says nothing about its end
                 printing.append(printer.id)
-    if printing:
-        from core.rbac import get_org_scope
-        from modules.printers.integration_floor import visible_clauses
-        clauses, params = visible_clauses(actor, get_org_scope(actor), controlled=True)
-        # Keep the latest print even when hidden: an older visible print is not an ETA fallback.
-        sql = ("SELECT p.printer_id, CASE WHEN p.scheduled_job_id IS NULL OR EXISTS "
-               "(SELECT 1 FROM jobs WHERE jobs.id = p.scheduled_job_id AND " + " AND ".join(clauses) + ") THEN p.remaining_minutes END "
-               "FROM print_jobs p WHERE p.status = 'running' AND p.printer_id IN :ids "
-               "ORDER BY p.started_at DESC, p.id DESC")
-        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- source-owned visibility predicates; every value is bound
-        rows = db.execute(text(sql).bindparams(bindparam("ids", expanding=True)), {**params, "ids": printing}).all()
-        seen = set()
-        for printer_id, remaining in rows:
-            if printer_id in seen:
-                continue
-            seen.add(printer_id)
-            try:
-                minutes = float(remaining)
-            except (TypeError, ValueError):
-                continue
-            if 0 <= minutes <= 60 * 24 * 30:
-                states[printer_id] = ("busy", now + timedelta(minutes=minutes))
+    for pid, end in running_print_ends(db, printing, now, actor, printing_only=printing_only).items():
+        states[pid] = ("busy", end)
     return states
+
+
+def running_print_ends(db, printer_ids, now, actor, *, printing_only=False):
+    """Latest live ETA per printer, including prints started without a scheduled job."""
+    from datetime import timedelta
+    from sqlalchemy import bindparam
+    from core.rbac import get_org_scope
+    from modules.printers.integration_floor import visible_clauses
+    if not printer_ids:
+        return {}
+    clauses, params = visible_clauses(actor, get_org_scope(actor), controlled=True)
+    if printing_only:
+        clauses.append("jobs.status='printing' AND jobs.printer_id=p.printer_id")
+    # Keep the latest print even when hidden: an older visible print is not an ETA fallback.
+    sql = ("SELECT p.printer_id, CASE WHEN p.scheduled_job_id IS NULL OR EXISTS "
+           "(SELECT 1 FROM jobs WHERE jobs.id = p.scheduled_job_id AND " + " AND ".join(clauses) + ") THEN p.remaining_minutes END "
+           "FROM print_jobs p WHERE p.status = 'running' AND p.printer_id IN :ids "
+           "ORDER BY p.started_at DESC, p.id DESC")
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- source-owned visibility predicates; every value is bound
+    rows = db.execute(text(sql).bindparams(bindparam("ids", expanding=True)), {**params, "ids": printer_ids}).all()
+    ends, seen = {}, set()
+    for printer_id, remaining in rows:
+        if printer_id in seen:
+            continue
+        seen.add(printer_id)
+        try:
+            minutes = float(remaining)
+        except (TypeError, ValueError):
+            continue
+        if 0 <= minutes <= 60 * 24 * 30:
+            ends[printer_id] = now + timedelta(minutes=minutes)
+    return ends
 
 
 def latest_gate_refusals(db, job_ids, actor):

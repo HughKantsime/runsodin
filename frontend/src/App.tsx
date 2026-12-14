@@ -31,6 +31,7 @@ import ErrorBoundary from './components/shared/ErrorBoundary'
 import Dashboard from './pages/dashboard/Dashboard'
 import Timeline from './pages/jobs/Timeline'
 import Jobs from './pages/jobs/Jobs'
+import Visit from './pages/printers/Visit'
 import Printers from './pages/printers/Printers'
 import PrinterDetail from './pages/printers/PrinterDetail'
 import Models from './pages/models/Models'
@@ -168,6 +169,7 @@ export default function App() {
             <Route path="/timeline" element={<FoundryPage name="/timeline"><RoleGate page="timeline"><Timeline /></RoleGate></FoundryPage>} />
             <Route path="/serials/:serial" element={<FoundryPage name="/serials/:serial"><SerialLookup /></FoundryPage>} />
             <Route path="/jobs" element={<FoundryPage name="/jobs"><RoleGate page="jobs"><Jobs /></RoleGate></FoundryPage>} />
+            <Route path="/visit" element={<FoundryPage name="/visit"><RoleGate page="printers"><ProGate feature="visit_list"><Visit /></ProGate></RoleGate></FoundryPage>} />
             <Route path="/printers" element={<FoundryPage name="/printers"><RoleGate page="printers"><Printers /></RoleGate></FoundryPage>} />
             <Route path="/printers/:id" element={<FoundryPage name="/printers/:id"><RoleGate page="printers"><PrinterDetail /></RoleGate></FoundryPage>} />
             <Route path="/models" element={<FoundryPage name="/models"><RoleGate page="models"><Models /></RoleGate></FoundryPage>} />

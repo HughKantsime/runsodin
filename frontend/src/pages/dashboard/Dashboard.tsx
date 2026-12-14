@@ -503,6 +503,7 @@ function ClassicDashboard() {
     <div className="p-4 md:p-6">
       <SystemNoticesBanner />
       <PageHeader icon={LayoutDashboard} title={t('dashboard.title')} subtitle="Print farm overview">
+        {farmConfig?.attended_hours?.enabled && <Button variant="secondary" onClick={() => navigate('/visit')}>Next visit list</Button>}
         <Button variant="secondary" size="md" icon={Monitor} onClick={() => navigate('/tv')}>
           TV Mode
         </Button>
