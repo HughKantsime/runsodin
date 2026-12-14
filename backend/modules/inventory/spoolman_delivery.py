@@ -1,26 +1,15 @@
 """Outcomes for the non-idempotent Spoolman usage call and its read-only preflight."""
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from hashlib import sha256
 import math
 import ssl
 from typing import NamedTuple
-from urllib.parse import urlsplit
 
 from requests import exceptions as errors
 from urllib3.exceptions import ConnectTimeoutError, NewConnectionError
 
-from core.spoolman_client import SpoolmanURLRefused, check_spoolman_url_shape, spoolman_request
-
-
-def spoolman_server_id(base):
-    """Identify the effective destination without DNS or retaining the URL."""
-    try:
-        url = urlsplit(check_spoolman_url_shape(base))
-    except SpoolmanURLRefused:
-        return None
-    port = url.port if url.port is not None else (443 if url.scheme == "https" else 80)
-    return sha256(f"{url.scheme}://[{url.hostname}]:{port}{url.path}".encode()).hexdigest()
+from core.spoolman_client import SpoolmanURLRefused, spoolman_request
+from core.spoolman_settings import spoolman_server_id
 
 
 class DeliveryStopped(Exception):
@@ -126,7 +115,7 @@ def usage_request(base, remote, *, grams=None, stop_event=None, still_claimed=No
 # Shared by the claim and the operator screen. Duplicate upstream links from
 # older versions also have to wait for one another.
 EARLIER_DELIVERY = """EXISTS (SELECT 1 FROM filament_delivery_outbox earlier
-    WHERE (earlier.spoolman_spool_id=d.spoolman_spool_id OR
+    WHERE ((earlier.server_id=d.server_id AND earlier.spoolman_spool_id=d.spoolman_spool_id) OR
            (earlier.spool_id=d.spool_id AND earlier.spool_birth_nonce=d.spool_birth_nonce))
       AND earlier.grams_used<>0 AND earlier.state IN ('pending','in_flight','failed','outcome_unknown')
       AND (COALESCE(earlier.created_at,'1970-01-01'),earlier.id)

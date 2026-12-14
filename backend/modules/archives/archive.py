@@ -259,7 +259,8 @@ def deliver_filament_outbox(limit: int = 100, *, stop_event=None, include_legacy
         if include_legacy:
             # Released rows get at most one attempt per drain, with no backoff.
             cur.execute("""SELECT id FROM filament_delivery_outbox WHERE legacy AND NOT legacy_hold
-                AND state='pending' AND grams_used<>0 ORDER BY created_at,id LIMIT ?""", (limit,))
+                AND server_id=? AND state='pending' AND grams_used<>0 ORDER BY created_at,id LIMIT ?""",
+                (spoolman_server_id(base), limit))
             legacy_ids = [row[0] for row in cur.fetchall()]
 
     for index in range(limit):
@@ -269,36 +270,33 @@ def deliver_filament_outbox(limit: int = 100, *, stop_event=None, include_legacy
         target = "d.legacy AND NOT d.legacy_hold AND d.id=?" if legacy else "NOT d.legacy"
         token = "claim:" + uuid4().hex
         with get_db() as conn:
-            if index:
-                base = get_spoolman_url(conn=conn)
-                if not base:
-                    break
+            base = get_spoolman_url(conn=conn)
+            if not base:
+                break
             cur = conn.cursor()
             server = spoolman_server_id(base)
             cur.execute(f"""UPDATE filament_delivery_outbox SET state='in_flight', attempts=attempts+1,
                     attempt_started_at=CURRENT_TIMESTAMP, next_attempt_at=NULL, upstream_used_before=NULL,
-                    server_id=COALESCE(server_id,?), outcome_reason=?, updated_at=CURRENT_TIMESTAMP
+                    outcome_reason=?, updated_at=CURRENT_TIMESTAMP
                 WHERE state='pending' AND legacy=? AND NOT legacy_hold
                   AND (next_attempt_at IS NULL OR next_attempt_at<=CURRENT_TIMESTAMP)
                   AND id=(SELECT d.id FROM filament_delivery_outbox d
-                    WHERE d.state='pending' AND d.grams_used<>0 AND {target}
+                    WHERE d.state='pending' AND d.grams_used<>0 AND d.server_id=? AND {target}
                       AND (d.next_attempt_at IS NULL OR d.next_attempt_at<=CURRENT_TIMESTAMP)
                       AND NOT {EARLIER_DELIVERY}
                     ORDER BY COALESCE(d.created_at,'1970-01-01'),d.id LIMIT 1)
-                RETURNING id, spoolman_spool_id, grams_used, print_job_id, attempts, spool_id, spool_birth_nonce, server_id""",
-                (server, token, legacy, legacy_ids[index]) if legacy else (server, token, legacy))
+                RETURNING id, spoolman_spool_id, grams_used, print_job_id, attempts, spool_id, spool_birth_nonce, orphan_resend""",
+                (token, legacy, server, legacy_ids[index]) if legacy else (token, legacy, server))
             row = cur.fetchone()
             conn.commit()
         if row is None:
             if legacy:
                 continue
             break
-        outbox_id, spoolman_id, grams, print_job_id, attempts, spool_id, nonce, original_server = row
+        outbox_id, spoolman_id, grams, print_job_id, attempts, spool_id, nonce, orphan_resend = row
         claim = (outbox_id, token)
         try:
-            if original_server != server:
-                outcome = Outcome("failed", "different_server")
-            elif stop_event is not None and stop_event.is_set():
+            if stop_event is not None and stop_event.is_set():
                 outcome = Outcome("pending", "not_sent: stopped")
             elif legacy:
                 outcome = Outcome(*deliver_spoolman_usage(spoolman_id, grams, stop_event=stop_event, base=base))
@@ -313,11 +311,12 @@ def deliver_filament_outbox(limit: int = 100, *, stop_event=None, include_legacy
             if state == "pending" and not legacy:
                 # Serialize a retry with link edits. An unlink during HTTP must
                 # not put the old destination back on the queue.
-                cur.execute("UPDATE spools SET id=id WHERE id=? RETURNING spoolman_spool_id,economic_birth_nonce", (spool_id,))
-                link = cur.fetchone()
-                if not link or link[0] != spoolman_id or link[1] != nonce:
-                    state, reason = "failed", "unlinked"
-                else:
+                if not orphan_resend:
+                    cur.execute("UPDATE spools SET id=id WHERE id=? RETURNING spoolman_spool_id,economic_birth_nonce", (spool_id,))
+                    link = cur.fetchone()
+                    if not link or link[0] != spoolman_id or link[1] != nonce:
+                        state, reason = "failed", "unlinked"
+                if state == "pending":
                     seconds = min(3600, max(retry_after, 60 * 2 ** min(attempts - 1, 6)))
                     cur.execute("SELECT " + sql.now_offset(f"+{seconds} seconds"))
                     next_attempt = cur.fetchone()[0]

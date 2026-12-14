@@ -316,9 +316,9 @@ def test_unreachable_spoolman_keeps_outbox_row_queued_for_retry(archive_case, mo
     monkeypatch.delenv("ODIN_ITAR_MODE", raising=False)
     with engine.begin() as conn:
         conn.execute(text("UPDATE spools SET spoolman_spool_id=42 WHERE id=7099"))
-    assert archive.create_print_archive(7099, 9, True) is not None
     closed = socket.socket(); closed.bind(("127.0.0.1", 0)); port = closed.getsockname()[1]; closed.close()
     monkeypatch.setattr(settings, "spoolman_url", f"http://127.0.0.1:{port}")
+    assert archive.create_print_archive(7099, 9, True) is not None
     assert archive.deliver_filament_outbox()["pending"] == 1
     with engine.connect() as conn:
         assert tuple(conn.execute(text("SELECT state,outcome_reason FROM filament_delivery_outbox")).one()) == (

@@ -1,7 +1,7 @@
 """Real migration, claim, retry and unlink transactions. Only the provider is substituted."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from importlib import import_module
 from threading import Event
 
@@ -11,6 +11,8 @@ import requests
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from core.config import settings
+from core.models import SystemConfig
 from modules.archives import archive as archive_module
 from modules.inventory.spoolman_delivery import Outcome, spoolman_server_id
 from tests.test_contracts.test_archive_persistence_accounting_behavior import archive_case, review_db
@@ -21,11 +23,16 @@ migration = import_module("core.schema.migrations.090_spoolman_delivery")
 
 
 @pytest.mark.parametrize("native_engine", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgresql)], indirect=True)
-def test_upgrade_preserves_existing_delivery_and_signed_usage(native_engine):
+@pytest.mark.parametrize("base", ["http://old.invalid", ""])
+def test_upgrade_preserves_existing_delivery_and_signed_usage(native_engine, monkeypatch, base):
+    monkeypatch.setattr(settings, "spoolman_url", "")
     old = migration.LEGACY.outbox
     with native_engine.begin() as c:
         if c.dialect.name == "sqlite":
             c.exec_driver_sql("PRAGMA foreign_keys=ON")
+        SystemConfig.__table__.create(c)
+        if base:
+            c.execute(SystemConfig.__table__.insert().values(key="spoolman_url", value=base))
         c.exec_driver_sql("CREATE TABLE spool_usage(id INTEGER PRIMARY KEY)")
         c.exec_driver_sql("INSERT INTO spool_usage VALUES(77)")
         c.exec_driver_sql("CREATE TABLE spools(id INTEGER PRIMARY KEY,spoolman_spool_id INTEGER,economic_birth_nonce TEXT)")
@@ -40,7 +47,10 @@ def test_upgrade_preserves_existing_delivery_and_signed_usage(native_engine):
                                       grams_used=0, state="pending"))
         migration.apply(c)
         migration.validate(c)
+        monkeypatch.setattr(settings, "spoolman_url", "http://new.invalid")
         migration.apply(c)
+        assert c.exec_driver_sql("SELECT server_id FROM filament_delivery_outbox").scalars().all() == [
+            spoolman_server_id(base)] * 4
         assert tuple(c.execute(old.select().where(old.c.id=="existing")).one()) == before
         assert c.exec_driver_sql("SELECT usage_id,attempts,next_attempt_at FROM filament_delivery_outbox WHERE id='existing'").one() == (None,0,None)
         assert c.exec_driver_sql("SELECT id,state,outcome_reason FROM filament_delivery_outbox WHERE legacy ORDER BY id").all() == [
@@ -97,8 +107,11 @@ def queue(queue_db):
         c.exec_driver_sql("INSERT INTO filament_library(id,brand,name) VALUES(7099,'Fixture','PLA')")
         _linked_spool(c, 7099, 1, 42, "a" * 32)
         _linked_spool(c, 7101, 2, 43, "b" * 32)
-        c.exec_driver_sql("INSERT INTO filament_delivery_outbox(id,spool_id,spoolman_spool_id,grams_used,state,spool_birth_nonce) "
-                          "VALUES ('a',7099,42,4,'pending','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'),('b',7099,42,-1,'pending','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')")
+        c.execute(text("""INSERT INTO filament_delivery_outbox
+            (id,spool_id,spoolman_spool_id,grams_used,state,spool_birth_nonce,server_id)
+            VALUES ('a',7099,42,4,'pending','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',:server),
+                   ('b',7099,42,-1,'pending','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',:server)"""),
+            {"server": spoolman_server_id("http://example.invalid")})
     return archive_module, engine
 
 
@@ -438,9 +451,8 @@ def operator(queue, monkeypatch):
     monkeypatch.setattr(spoolman, "get_spoolman_url", lambda db: "http://example.invalid")
     monkeypatch.setattr(spoolman, "usage_request", lambda base, remote: (Outcome("sent"), 82.5))
     with engine.begin() as c:
-        c.execute(text("""UPDATE filament_delivery_outbox SET state='outcome_unknown',server_id=:server,
-            upstream_used_before=78.5,attempts=1,outcome_reason='HTTP 503' WHERE id='a'"""),
-            {"server": spoolman_server_id("http://example.invalid")})
+        c.exec_driver_sql("""UPDATE filament_delivery_outbox SET state='outcome_unknown',
+            upstream_used_before=78.5,attempts=1,outcome_reason='HTTP 503' WHERE id='a'""")
         c.exec_driver_sql("""INSERT INTO filament_delivery_outbox(id,spool_id,spoolman_spool_id,grams_used,state,spool_birth_nonce)
             VALUES ('other',7101,43,5,'failed','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb')""")
 
@@ -549,22 +561,30 @@ def test_operator_choice_releases_only_the_intended_sends(operator, queue, monke
     assert client.get("/spoolman/deliveries").json()["spools"] == {}
 
 
-def test_upgrade_never_assigns_another_organizations_reused_id(native_engine, monkeypatch):
+@pytest.mark.parametrize("native_engine,zone", [
+    ("sqlite", None),
+    pytest.param("postgresql", "Asia/Tokyo", marks=pytest.mark.postgresql),
+    pytest.param("postgresql", "America/Los_Angeles", marks=pytest.mark.postgresql),
+], indirect=["native_engine"])
+def test_upgrade_never_assigns_another_organizations_reused_id(native_engine, monkeypatch, zone):
     from fastapi import HTTPException
     from sqlalchemy.orm import Session
     from modules.inventory.routes import spoolman
 
     monkeypatch.setattr(spoolman, "get_spoolman_url", lambda db: "")
     with native_engine.begin() as c:
+        SystemConfig.__table__.create(c)
+        if zone:
+            c.execute(text("SELECT set_config('TimeZone', :zone, true)"), {"zone": zone})
         c.exec_driver_sql("CREATE TABLE spool_usage(id INTEGER PRIMARY KEY)")
         c.exec_driver_sql("""CREATE TABLE spools(id INTEGER PRIMARY KEY, org_id INTEGER,
             spoolman_spool_id INTEGER, economic_birth_nonce TEXT, created_at TIMESTAMP)""")
-        c.exec_driver_sql("INSERT INTO spools VALUES(3,1,41,'original','2025-01-01'),(4,1,42,'retained','2025-01-01')")
+        c.exec_driver_sql("INSERT INTO spools VALUES(3,1,41,'original','2025-01-01'),(4,1,42,'retained','2025-12-31 23:59:59')")
         old = migration.LEGACY.outbox
         old.create(c)
         for i, (name, spool, day) in enumerate([("lost", 3, 1), ("tie", 3, 2), ("kept", 4, 1)], 1):
             c.execute(old.insert().values(id=name, print_job_id=i, spool_id=spool, spoolman_spool_id=spool+38,
-                                          created_at=datetime(2026, 1, day), grams_used=5, state="failed"))
+                                          created_at=datetime(2026, 1, day, tzinfo=timezone.utc), grams_used=5, state="failed"))
         c.exec_driver_sql("DELETE FROM spools WHERE id=3")
         c.exec_driver_sql("INSERT INTO spools VALUES(3,2,41,'replacement','2026-01-02')")
         migration.apply(c)
@@ -750,11 +770,11 @@ def test_queued_retry_never_changes_servers(queue, monkeypatch):
     with engine.begin() as c:
         c.exec_driver_sql("UPDATE filament_delivery_outbox SET next_attempt_at=NULL WHERE id='a'")
     monkeypatch.setattr(archive, "get_spoolman_url", lambda **kw: "http://different.invalid")
-    assert archive.deliver_filament_outbox()["failed"] == 1
+    assert sum(archive.deliver_filament_outbox().values()) == 0
     assert servers == ["http://example.invalid"]
     with engine.connect() as c:
-        stored, reason = c.exec_driver_sql("SELECT server_id,outcome_reason FROM filament_delivery_outbox WHERE id='a'").one()
-        assert stored == spoolman_server_id(servers[0]) and len(stored) == 64 and reason == "different_server"
+        assert c.exec_driver_sql("SELECT server_id,state,attempts,outcome_reason FROM filament_delivery_outbox WHERE id='a'").one() == (
+            spoolman_server_id(servers[0]), "pending", 1, "not_sent: no connection")
 
 
 def test_unlinked_spool_keeps_set_aside_history_without_a_badge(operator):
@@ -779,3 +799,143 @@ def test_missing_server_evidence_never_authorizes_unassigned_resend(operator):
     assert client.post(url + "/a", json=body).status_code == 409
     assert not wakes
     assert client.post(url + "/a", json={**body, "action": "set_aside"}).status_code == 200
+
+
+@pytest.mark.parametrize("base", ["http://example.invalid", ""])
+def test_enqueue_binds_the_transaction_destination_before_first_claim(queue, monkeypatch, base):
+    from core.print_attempts import sqlalchemy_runner
+    from modules.archives.attempt_accounting import queue_spoolman_deduction
+
+    archive, engine = queue
+    monkeypatch.setattr(settings, "spoolman_url", "")
+    with engine.begin() as c:
+        c.exec_driver_sql("DELETE FROM filament_delivery_outbox")
+        if base:
+            c.execute(SystemConfig.__table__.insert().values(key="spoolman_url", value=base))
+        c.exec_driver_sql("INSERT INTO spool_usage(print_job_id,spool_id,weight_used_g) VALUES(91,7099,3)")
+        queue_spoolman_deduction(sqlalchemy_runner(c), 91, dict(spool_id=7099, spoolman_spool_id=42, grams=3))
+        assert c.exec_driver_sql("SELECT server_id FROM filament_delivery_outbox").scalar_one() == spoolman_server_id(base)
+
+    calls = []
+    monkeypatch.setattr(archive, "_sync_spoolman_consumption", lambda *args: calls.append(args) or Outcome("sent"))
+    monkeypatch.setattr(archive, "get_spoolman_url", lambda **kw: "http://different.invalid")
+    assert sum(archive.deliver_filament_outbox().values()) == 0
+    assert not calls
+    with engine.connect() as c:
+        assert c.exec_driver_sql("SELECT state,attempts,server_id FROM filament_delivery_outbox").one() == (
+            "pending", 0, spoolman_server_id(base))
+    monkeypatch.setattr(archive, "get_spoolman_url", lambda **kw: "http://example.invalid")
+    assert archive.deliver_filament_outbox()["sent"] == int(bool(base))
+    assert [call[0] for call in calls] == ([base] if base else [])
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_upstream_order_is_per_server_but_local_order_survives_a_change(operator, monkeypatch, legacy):
+    from modules.inventory import services
+
+    client, actor, engine, _ = operator
+    url = "/spoolman/deliveries/7099"
+    calls = []
+    monkeypatch.setattr(services, "deliver_spoolman_usage", lambda *a, **kw: pytest.fail("wrong server"))
+    monkeypatch.setattr(archive_module, "_sync_spoolman_consumption", lambda *args: calls.append(args) or Outcome("sent"))
+    with engine.begin() as c:
+        c.execute(text("UPDATE filament_delivery_outbox SET state='pending',legacy=:legacy,server_id=:server WHERE id='a'"),
+                  {"legacy": legacy, "server": spoolman_server_id("http://old.invalid")})
+    first, second = client.get(url).json()["rows"]
+    assert first["different_server"] and second["waiting"]
+    assert client.get("/spoolman/deliveries").json()["spools"] == {"7099": 1}
+    assert client.post(url + "/a", json=dict(action="send_again" if legacy else "retry",
+                                            state="pending", attempts=1)).status_code == 409
+    assert sum(archive_module.deliver_filament_outbox().values()) == 0
+    with engine.begin() as c:
+        c.exec_driver_sql("UPDATE filament_delivery_outbox SET spool_birth_nonce='previous' WHERE id='a'")
+    assert not client.get(url).json()["rows"][0]["waiting"]
+    assert archive_module.deliver_filament_outbox(limit=1)["sent"] == 1
+    assert [call[2] for call in calls] == [-1]
+    with engine.begin() as c:
+        c.execute(text("UPDATE filament_delivery_outbox SET state='pending',server_id=:server WHERE id IN ('a','b')"),
+                  {"server": spoolman_server_id("http://example.invalid")})
+        c.exec_driver_sql("UPDATE filament_delivery_outbox SET state='failed' WHERE id='a'")
+    assert client.get(url).json()["rows"][0]["waiting"]
+    assert sum(archive_module.deliver_filament_outbox().values()) == 0
+
+
+@pytest.mark.parametrize("action,close", [("send_again", "mark_sent"), ("retry", "set_aside")])
+def test_legacy_without_destination_never_acquires_one(operator, monkeypatch, action, close):
+    from modules.inventory import services
+    from modules.inventory.routes import spoolman
+
+    client, _, engine, wakes = operator
+    with engine.begin() as c:
+        c.exec_driver_sql("UPDATE filament_delivery_outbox SET state='pending',legacy=TRUE,server_id=NULL WHERE id='a'")
+    monkeypatch.setattr(services, "deliver_spoolman_usage", lambda *a, **kw: pytest.fail("unexpected legacy PUT"))
+    monkeypatch.setattr(spoolman, "usage_request", lambda *a: pytest.fail("unexpected GET"))
+    assert sum(archive_module.deliver_filament_outbox().values()) == 0
+    url = "/spoolman/deliveries/7099"
+    data = client.get(url).json()
+    assert data["server_configured"] and not data["rows"][0]["same_server"]
+    body = dict(action=action, attempts=1, state="pending")
+    response = client.post(url + "/a", json=body)
+    assert response.status_code == 409 and "original Spoolman server" in response.json()["detail"]
+    assert not wakes
+    assert client.post(url + "/a", json={**body, "action": close}).status_code == 200
+    with engine.connect() as c:
+        assert c.exec_driver_sql("SELECT server_id FROM filament_delivery_outbox WHERE id='a'").scalar_one() is None
+
+
+@pytest.mark.parametrize("status,expected", [(200, "sent"), (404, "failed"), (403, "failed"), (503, "outcome_unknown")])
+def test_orphan_resend_survives_backoff_until_a_definitive_result(operator, monkeypatch, status, expected):
+    from core import spoolman_client
+
+    client, actor, engine, _ = operator
+    actor["group_id"] = None
+    with engine.begin() as c:
+        c.exec_driver_sql("DELETE FROM spools WHERE id=7099")
+        c.exec_driver_sql("UPDATE filament_delivery_outbox SET state='failed' WHERE id='b'")
+    body = dict(action="send_again", attempts=1, state="outcome_unknown")
+    assert client.post("/spoolman/deliveries/unassigned/a", json=body).status_code == 200
+    calls = []
+
+    def receive(session, method, url, **kwargs):
+        calls.append(method)
+        response = requests.Response()
+        response.status_code = 200 if method == "GET" else (429 if len(calls) == 2 else status)
+        response._content = b'{"used_weight":20}'
+        return response
+
+    monkeypatch.setattr(spoolman_client, "spoolman_destination_ips", lambda *args: ["192.0.2.1"])
+    monkeypatch.setattr(requests.Session, "request", receive)
+    assert archive_module.deliver_filament_outbox()["pending"] == 1
+    assert sum(archive_module.deliver_filament_outbox().values()) == 0
+    with engine.begin() as c:
+        assert c.exec_driver_sql("""SELECT state,orphan_resend,outcome_reason,next_attempt_at>CURRENT_TIMESTAMP
+            FROM filament_delivery_outbox WHERE id='a'""").one() == ("pending", True, "not_sent: busy", True)
+        c.exec_driver_sql("UPDATE filament_delivery_outbox SET next_attempt_at=CURRENT_TIMESTAMP WHERE id='a'")
+    assert archive_module.deliver_filament_outbox()[expected] == 1
+    assert sum(archive_module.deliver_filament_outbox().values()) == 0
+    assert calls == ["GET", "PUT", "GET", "PUT"]
+
+
+def test_no_server_distinguishes_pending_from_reviewable_deliveries(operator, monkeypatch):
+    from modules.inventory.routes import spoolman
+
+    client, actor, engine, _ = operator
+    monkeypatch.setattr(spoolman, "get_spoolman_url", lambda db: "")
+    monkeypatch.setattr(spoolman, "usage_request", lambda *a: pytest.fail("unexpected GET"))
+    url = "/spoolman/deliveries/7099"
+    data = client.get(url).json()
+    assert not data["server_configured"] and data["current_used"] is None
+    assert all(not row["different_server"] and not row["same_server"] for row in data["rows"])
+    pending = dict(attempts=0, state="pending")
+    for action in ("mark_sent", "set_aside", "retry"):
+        result = client.post(url + "/b", json={**pending, "action": action})
+        assert result.status_code == 409
+        if action == "retry":
+            assert result.json()["detail"] == "Set the Spoolman URL in Settings first."
+    assert client.post(url + "/a", json=dict(action="mark_sent", attempts=1, state="outcome_unknown")).status_code == 200
+    with engine.begin() as c:
+        c.exec_driver_sql("UPDATE filament_delivery_outbox SET legacy=TRUE,legacy_hold=TRUE WHERE id='b'")
+    assert client.post(url + "/b", json={**pending, "action": "set_aside"}).status_code == 200
+    actor["group_id"] = None
+    assert not client.get("/spoolman/deliveries/unassigned").json()["server_configured"]
+    assert client.post("/spoolman/deliveries/7101/other", json=dict(action="mark_sent", attempts=0, state="failed")).status_code == 200

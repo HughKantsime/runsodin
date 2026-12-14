@@ -9,6 +9,7 @@ import json
 import re
 from decimal import Decimal, InvalidOperation
 from core.db_utils import _postgres_placeholders
+from core.spoolman_settings import get_spoolman_url, spoolman_server_id
 
 
 def _json_value(value):
@@ -674,11 +675,12 @@ def queue_spoolman_deduction(run, print_job_id, deduction):
     """Use the locked ledger row's identity and microsecond timestamp for delivery order."""
     import uuid
     result = run("""INSERT INTO filament_delivery_outbox
-            (id, print_job_id, spool_id, spoolman_spool_id, grams_used, state, usage_id, created_at, spool_birth_nonce)
-        SELECT :id, print_job_id, spool_id, :remote, :grams, 'pending', id, used_at,
+            (id, print_job_id, spool_id, spoolman_spool_id, grams_used, state, usage_id, created_at, server_id, spool_birth_nonce)
+        SELECT :id, print_job_id, spool_id, :remote, :grams, 'pending', id, used_at, :server,
             (SELECT economic_birth_nonce FROM spools WHERE id=:spool)
         FROM spool_usage WHERE print_job_id=:print AND spool_id=:spool RETURNING id""",
         {"id": uuid.uuid4().hex, "print": print_job_id, "spool": deduction["spool_id"],
-         "remote": deduction["spoolman_spool_id"], "grams": deduction["grams"]})
+         "remote": deduction["spoolman_spool_id"], "grams": deduction["grams"],
+         "server": spoolman_server_id(get_spoolman_url(run=run))})
     if result.fetchone() is None:
         raise RuntimeError("Missing usage record for Spoolman delivery")

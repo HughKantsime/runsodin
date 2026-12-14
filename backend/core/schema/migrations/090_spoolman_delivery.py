@@ -5,7 +5,9 @@ from uuid import uuid4
 from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 
+from core.print_attempts import sqlalchemy_runner
 from core.schema.migrator import MigrationError, validate_column_shape
+from core.spoolman_settings import get_spoolman_url, spoolman_server_id
 
 MIGRATION_ID = "python:090-spoolman-delivery"
 TABLE = "filament_delivery_outbox"
@@ -70,11 +72,19 @@ def apply(connection):
             ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0,
             ADD COLUMN next_attempt_at TIMESTAMP WITH TIME ZONE""")
         connection.exec_driver_sql("ALTER TABLE filament_delivery_outbox ALTER COLUMN legacy SET DEFAULT FALSE")
+    # Only the initial upgrade may bind old rows. Re-adoption must preserve NULLs.
+    server = spoolman_server_id(get_spoolman_url(run=sqlalchemy_runner(connection)))
+    if server:
+        connection.execute(text("UPDATE filament_delivery_outbox SET server_id=:server"), {"server": server})
     # A reused number is not proof of ownership. Ties (including SQLite's
     # second-resolution defaults) cannot distinguish two successive spools.
     if "created_at" in {c["name"] for c in inspect(connection).get_columns("spools")}:
-        older = ("julianday(s.created_at) < julianday(filament_delivery_outbox.created_at)"
-                 if connection.dialect.name == "sqlite" else "s.created_at < filament_delivery_outbox.created_at")
+        if connection.dialect.name == "sqlite":
+            older = "julianday(s.created_at) < julianday(filament_delivery_outbox.created_at)"
+        else:
+            # Spool timestamps are naive UTC. The outbox already stores an instant.
+            older = ("EXTRACT(EPOCH FROM s.created_at AT TIME ZONE 'UTC') < "
+                     "EXTRACT(EPOCH FROM filament_delivery_outbox.created_at)")
         connection.exec_driver_sql(f"""UPDATE filament_delivery_outbox SET spool_birth_nonce=(
             SELECT s.economic_birth_nonce FROM spools s
             WHERE s.id=filament_delivery_outbox.spool_id AND {older})""")

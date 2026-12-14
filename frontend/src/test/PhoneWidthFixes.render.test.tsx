@@ -115,6 +115,7 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     if (!('output' in output)) throw new Error('Expected a browser bundle')
     const page = await browser.newPage({ viewport: { width: 375, height: 667 }, hasTouch: true })
     const actions: unknown[] = []
+    let configured = true
     const errors: string[] = []
     page.on('pageerror', error => errors.push(error.message))
     page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()) })
@@ -124,11 +125,17 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
           case '/': return route.fulfill({ contentType: 'text/html', body:
             `<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style><div id="root"></div>` })
           case '/api/spoolman/deliveries': return route.fulfill({ json: { count: 2, spools: { 7: 1 }, can_review_unassigned: true } })
-          case '/api/spoolman/deliveries/unassigned': return route.fulfill({ json: { can_act: true, linked_id: null, current_used: null,
+          case '/api/spoolman/deliveries/unassigned': return route.fulfill({ json: { can_act: true, server_configured: true, linked_id: null, current_used: null,
             rows: [{ id: 'lost', spoolman_spool_id: 96, state: actions.length === 3 ? 'set_aside' : 'failed', grams_used: 9,
-              attempts: 0, reason: 'unlinked', created_at: new Date(Date.now() - 3600000).toISOString() }] } })
-          case '/api/spoolman/deliveries/7': return route.fulfill({ json: { can_act: true, current_used: 53, linked_id: 42,
-            rows: [{ id: 'a', spoolman_spool_id: 42, state: 'outcome_unknown', same_server: true, grams_used: 3, attempts: 1 + actions.length, upstream_used_before: 50 }] } })
+              attempts: 0, reason: 'unlinked', same_server: true, created_at: new Date(Date.now() - 3600000).toISOString() }] } })
+          case '/api/spoolman/deliveries/7': {
+            const rows = [{ id: 'a', spoolman_spool_id: 42, state: 'outcome_unknown', same_server: configured,
+              grams_used: 3, attempts: 1 + actions.length, upstream_used_before: 50 }]
+            if (!configured) rows.push({ id: 'b', spoolman_spool_id: 42, state: 'pending', same_server: false,
+              grams_used: 4, attempts: 0, upstream_used_before: null })
+            return route.fulfill({ json: { can_act: true, server_configured: configured, current_used: configured ? 53 : null, linked_id: 42,
+              rows } })
+          }
           case '/api/spoolman/deliveries/unassigned/lost':
           case '/api/spoolman/deliveries/7/a':
             actions.push(route.request().postDataJSON())
@@ -163,6 +170,18 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       await page.getByRole('button', { name: 'Mark as sent' }).waitFor()
       await page.getByRole('button', { name: 'Set aside' }).click()
       await page.getByText('Set aside · 9 g · Spoolman #96').waitFor()
+      await page.getByRole('button', { name: 'Deliveries without a matching ODIN spool' }).click()
+      configured = false
+      await page.getByRole('button', { name: 'Spoolman · 1 to review' }).click()
+      await page.getByText('Set the Spoolman URL in Settings first.').waitFor()
+      expect(await page.getByText(/different Spoolman server|Used now/).count()).toBe(0)
+      expect(await page.getByRole('button', { name: /Send again|Retry now/ }).count()).toBe(0)
+      const pending = page.getByRole('listitem').filter({ hasText: 'Pending · 4 g' })
+      expect(await pending.isVisible()).toBe(true)
+      expect(await pending.getByRole('button').count()).toBe(0)
+      const unknown = page.getByRole('listitem').filter({ hasText: 'Result unknown' })
+      expect(await unknown.getByRole('button', { name: 'Mark as sent' }).isVisible()).toBe(true)
+      expect(await unknown.getByRole('button', { name: 'Set aside' }).isVisible()).toBe(true)
       expect(actions).toEqual([{ action: 'send_again', attempts: 1, state: 'outcome_unknown' },
         { action: 'mark_sent', attempts: 2, state: 'outcome_unknown' },
         { action: 'set_aside', attempts: 0, state: 'failed' }])

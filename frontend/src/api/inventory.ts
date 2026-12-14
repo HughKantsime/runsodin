@@ -156,7 +156,7 @@ export const spoolman = {
   deliverySummary: (): Promise<{ count: number | null; spools: Record<number, number>; can_review_unassigned: boolean }> =>
     fetchAPI('/spoolman/deliveries'),
   deliveries: (spoolId: DeliverySpool): Promise<{
-    rows: SpoolmanDelivery[]; current_used: number | null; linked_id: number | null; can_act: boolean
+    rows: SpoolmanDelivery[]; current_used: number | null; linked_id: number | null; can_act: boolean; server_configured: boolean
   }> => fetchAPI(`/spoolman/deliveries/${spoolId}`),
   decide: (spoolId: DeliverySpool, row: SpoolmanDelivery, action: DeliveryAction) =>
     fetchAPI(`/spoolman/deliveries/${spoolId}/${row.id}`, {

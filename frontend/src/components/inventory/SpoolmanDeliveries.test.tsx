@@ -6,11 +6,11 @@ import { DeliveryCount, SpoolDeliveries } from './SpoolmanDeliveries'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
-function mount(canAct: boolean, changes: Partial<SpoolmanDelivery> = {}) {
+function mount(canAct: boolean, changes: Partial<SpoolmanDelivery> = {}, configured = true) {
   const row: SpoolmanDelivery = { id: 'a', attempts: 2, state: 'outcome_unknown', reason: 'HTTP 503',
     created_at: new Date(Date.now() - 3600000).toISOString(), grams_used: 3.5, spoolman_spool_id: 42,
     upstream_used_before: 33, legacy: false, legacy_hold: false, waiting: false, same_server: true, different_server: false, ...changes }
-  vi.spyOn(spoolman, 'deliveries').mockResolvedValue({ linked_id: 42, current_used: 37, can_act: canAct, rows: [row] })
+  vi.spyOn(spoolman, 'deliveries').mockResolvedValue({ linked_id: 42, current_used: 37, can_act: canAct, server_configured: configured, rows: [row] })
   vi.spyOn(spoolman, 'deliverySummary').mockResolvedValue({ count: 1, spools: { 7: 1 }, can_review_unassigned: canAct })
   const decide = vi.spyOn(spoolman, 'decide').mockResolvedValue({ success: true })
   render(<QueryClientProvider client={new QueryClient()}>
@@ -58,7 +58,7 @@ it.each(['failed', 'outcome_unknown'] as const)('blocks sending %s to a differen
 it('keeps failed deliveries retryable and set-aside history read only', async () => {
   const { row, decide } = mount(true, { state: 'failed' })
   expect(await screen.findByRole('button', { name: 'Retry now' })).toBeEnabled()
-  vi.mocked(spoolman.deliveries).mockResolvedValue({ linked_id: 42, current_used: null, can_act: true,
+  vi.mocked(spoolman.deliveries).mockResolvedValue({ linked_id: 42, current_used: null, can_act: true, server_configured: true,
     rows: [{ ...row, state: 'set_aside' }] })
   fireEvent.click(screen.getByRole('button', { name: 'Set aside' }))
   expect(await screen.findByText(/Set aside · 3.5 g/)).toBeVisible()
@@ -70,6 +70,25 @@ it('explains why later deliveries cannot be retried', async () => {
   mount(true, { state: 'pending', waiting: true })
   expect(await screen.findByText('Waiting behind an earlier delivery.')).toBeVisible()
   expect(screen.getByRole('button', { name: 'Retry now' })).toBeDisabled()
+})
+
+it('only offers closure when the original server was never recorded', async () => {
+  mount(true, { state: 'pending', legacy: true, same_server: false })
+  expect(await screen.findByText(/cannot verify the original Spoolman server/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Retry now|Send again/ })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Mark as sent' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Set aside' })).toBeEnabled()
+})
+
+it.each([
+  ['pending', false, false], ['pending', true, true], ['failed', false, true], ['outcome_unknown', false, true],
+] as const)('limits %s actions with no URL and legacy hold %s', async (state, held, review) => {
+  mount(true, { state, legacy: held, legacy_hold: held, same_server: false }, false)
+  expect(await screen.findByText('Set the Spoolman URL in Settings first.')).toBeVisible()
+  expect(screen.queryByText(/different Spoolman server|Used now/)).toBeNull()
+  expect(screen.queryByRole('button', { name: /Retry now|Send again/ })).toBeNull()
+  expect(!!screen.queryByRole('button', { name: 'Mark as sent' })).toBe(review)
+  expect(!!screen.queryByRole('button', { name: 'Set aside' })).toBe(review)
 })
 
 it.each([
