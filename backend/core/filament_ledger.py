@@ -15,6 +15,7 @@ from typing import Mapping, Optional
 
 from core.spool_weight_changes import spool_weight_savepoint, weight_changed
 from core.spool_seals import break_spool_seal
+from core.system_config_values import config_text
 from core.print_attempts import (PREFIX, attempt_seq, attempt_starts, bound_print_attempt, moment,
                                  filament_marker_for)
 
@@ -739,24 +740,73 @@ def create_rfid_spool(run, *, filament_id, qr_code, tag, tray_uuid, color_hex, c
              hex=color_hex, color=color_name, org=org_id)).fetchone()[0]
 
 
-def record_ams_measurement(run, spool_id, weight, printer_id):
-    """Replace remaining and its measured basis, never invent per-job usage.
+def _ams_band(nominal, step_g):
+    """Without a usable roll weight, a reading cannot displace an operator balance."""
+    try:
+        nominal = float(nominal)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(nominal) or nominal <= 0:
+        return None
+    try:
+        step = float(step_g)
+    except (TypeError, ValueError, OverflowError):
+        return nominal / 10
+    return step if math.isfinite(step) and step >= 0 else nominal / 10
+
+
+def record_ams_measurement(run, spool_id, weight, printer_id, *, step_g=None) -> bool:
+    """Record the reading and return whether the inventory balance changed.
 
     The caller has validated the measuring printer and locked the spool graph.
-    This shares its transaction and does not acquire a different lock order.
+    Compare against the current balance, including any usage since a weigh.
+    Use one reported increment (1 g for whole grams), or 10% if unknown.
     """
     value = float(weight)
     if not math.isfinite(value) or value < 0:
         raise ValueError("Measured remaining must be finite and nonnegative")
+    keys = dict(weighed=f'filament_balance_weighed:{int(spool_id)}',
+                edited=f'filament_balance_edited:{int(spool_id)}')
+    row = run("""SELECT s.remaining_weight_g,s.initial_weight_g,s.created_at,w.value,e.value
+        FROM spools s LEFT JOIN system_config w ON w.key=:weighed
+        LEFT JOIN system_config e ON e.key=:edited WHERE s.id=:id""", dict(keys, id=spool_id)).fetchone()
+    if not row:
+        return False
+    before, nominal, created_at, weighed, edited = row
+    # As in settlement, ignore markers left over from an earlier spool with this id.
+    created = moment(created_at)
+    timestamps = (moment(config_text(raw)) for raw in (weighed, edited) if raw is not None)
+    marked = any(at and (not created or at >= created) for at in timestamps)
+    band = _ams_band(nominal, step_g) if marked else None
+    # Scaling a whole percentage can land a few floating-point digits past the boundary.
+    keep = marked and before is not None and (band is None or abs(value - before) <= band + 1e-9)
     at = _now()
-    previous = run("SELECT remaining_weight_g FROM spools WHERE id=:id", {"id": spool_id}).fetchone()
-    run("""UPDATE spools SET remaining_weight_g=:weight,remaining_measured_g=:weight,
-        remaining_measured_at=:at,remaining_measured_printer_id=:printer,updated_at=CURRENT_TIMESTAMP WHERE id=:id""",
-        dict(weight=value, at=at, printer=printer_id, id=spool_id))
-    if previous:
-        from core.spool_weight_history import record_ams_reading
-        record_ams_reading(run, spool_id, printer_id, value, at)
-        weight_changed(spool_id, previous[0], value)
+    params = dict(weight=value, at=at, printer=printer_id, id=spool_id)
+    if keep:
+        run("""UPDATE spools SET remaining_measured_g=:weight,remaining_measured_at=:at,
+            remaining_measured_printer_id=:printer,updated_at=CURRENT_TIMESTAMP WHERE id=:id""", params)
+    else:
+        run("""UPDATE spools SET remaining_weight_g=:weight,remaining_measured_g=:weight,
+            remaining_measured_at=:at,remaining_measured_printer_id=:printer,updated_at=CURRENT_TIMESTAMP WHERE id=:id""",
+            params)
+    from core.spool_weight_history import record_ams_reading
+    record_ams_reading(run, spool_id, printer_id, value, at)
+    if keep:
+        return False
+    if marked:
+        run("DELETE FROM system_config WHERE key IN (:weighed,:edited)", keys)
+        if before is not None:
+            details = dict(before_g=before, after_g=value, printer_id=printer_id,
+                           reason=f"The AMS reading differed by more than {band:g} g "
+                                  "and replaced the weight set by the operator.")
+            # Spool history is separate from deduplicated readings. A correction uses no filament.
+            run("""INSERT INTO spool_usage(spool_id,weight_used_g,used_at,notes)
+                VALUES(:id,0,:at,:reason)""", dict(id=spool_id, at=at, reason=details['reason']))
+            run("""INSERT INTO audit_logs(action,entity_type,entity_id,details)
+                VALUES('spool.ams_override','spool',:id,:details)""",
+                dict(id=spool_id, details=json.dumps(details)))
+    weight_changed(spool_id, before, value)
+    return before != value
 
 
 def transfer_rfid_balance(run, source_id, target_id):

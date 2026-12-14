@@ -17,7 +17,7 @@ from core.rbac import require_role, require_action, check_org_access, require_or
 from core.material_identity import canonical_reported_material
 from core.print_attempts import sqlalchemy_runner
 from core.filament_ledger import restore_sealed_rfid_balance, transfer_rfid_balance
-from modules.inventory.models import Spool, SpoolUsage
+from modules.inventory.models import Spool
 from modules.inventory import rfid_identity as rfid
 from modules.inventory.slot_assignments import lock_slot_graph, _involved_graph, link_external_feed
 from modules.inventory.stock import break_seal
@@ -305,7 +305,7 @@ def undo_binding(spool_id: int, body: UndoBinding,
         if not details or details['bound_event_id'] != body.bound_event_id or source.status == SpoolStatus.ARCHIVED:
             raise HTTPException(409, 'The tag assignment has changed. Refresh the spool.')
         shelf = details['sealed_before']
-        if db.query(SpoolUsage.id).filter_by(spool_id=spool_id).first():
+        if rfid.recorded_usage(db, spool_id).first():
             raise HTTPException(409, 'This spool already has recorded usage.')
         reason = captured_print_reason(db, source)
         if reason:

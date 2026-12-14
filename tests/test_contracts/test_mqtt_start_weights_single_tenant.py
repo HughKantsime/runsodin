@@ -89,21 +89,13 @@ def test_capture_rechecks_live_tenancy_and_identity(mqtt_case, change):
         assert capture_mqtt_start_weights(conn, 700, 59, {'_ams_remain': {1: 80}}) == {}
 
 
-@pytest.mark.parametrize('status,end_pct,grams,provenance', [
-    ('completed', 70, 100, 'measured'),
-    ('failed', 70, 100, 'measured'),
-    ('cancelled', 70, 100, 'measured'),
-    ('failed', 80, None, None),
-    ('completed', 80, 120, 'sliced_estimate'),
-])
-def test_single_tenant_monitor_accounts_measured_usage(mqtt_case, monkeypatch, status, end_pct, grams, provenance):
+def start_print(engine):
     from core import auth, dispatch_claims
     from core.dispatch_identity import build_identity
     from modules.printers import dispatch
     from modules.printers.dispatch_admission import admit
     from modules.printers.monitors import mqtt_job_lifecycle as lifecycle
 
-    engine, _ = mqtt_case
     # Admit an owned synthetic attempt without entering printer transport.
     job = dispatch._load_job(53)
     creds = dispatch._get_printer_info(59)
@@ -121,6 +113,55 @@ def test_single_tenant_monitor_accounts_measured_usage(mqtt_case, monkeypatch, s
     identifier, linked, weights = lifecycle.record_job_started(59, 'Synthetic', state, lambda **kw: None, lambda: None)
     assert identifier is not None and linked == 53
     assert weights == {700: {'remain_pct': 80, 'initial_weight_g': 1000, 'slot': 1}}
+    return identifier, linked, weights, state
+
+
+@pytest.mark.parametrize('percent,expected,overrides', [(80, 795, 0), (85, 850, 1)])
+def test_mid_print_ams_then_repeated_completion_deducts_once(mqtt_case, percent, expected, overrides):
+    from core.filament_ledger import record_weighed_spool
+    from core.print_attempts import sqlalchemy_runner
+    from modules.printers.monitors import mqtt_job_lifecycle as lifecycle
+    from modules.printers.monitors.ams_inventory import sync_ams_inventory
+    from tests.test_contracts.test_spool_rfid_identity import report
+
+    engine, database = mqtt_case
+    with engine.begin() as c:
+        c.execute(text("UPDATE printers SET model='X1C',machine_type='X1C' WHERE id=59"))
+        c.execute(text("UPDATE spools SET rfid_tag=:tag WHERE id=700"), dict(tag=report()['tag_uid']))
+        c.execute(text("UPDATE print_files SET filament_weight_grams=4,filaments_json=:materials WHERE id=52"),
+                  dict(materials=json.dumps([dict(slot=1, type='PLA', used_grams=4)])))
+        record_weighed_spool(sqlalchemy_runner(c), 700, 795)
+    identifier, linked, weights, state = start_print(engine)
+    with database() as conn:
+        sync_ams_inventory(conn, 59, [{'id': '0', 'tray': [report(remain=percent)]}])
+        conn.commit()
+        row = conn.execute('SELECT remaining_weight_g,remaining_measured_g,remaining_measured_at FROM spools WHERE id=700').fetchone()
+        assert tuple(row[:2]) == (expected, percent * 10) and row[2] is not None
+    for _ in range(2):
+        lifecycle.record_job_ended(59, 'Synthetic', identifier, linked, 'completed',
+                                   dict(state, _ams_remain={1: percent}), weights, lambda **kw: None)
+    with engine.connect() as c:
+        assert c.execute(text('SELECT remaining_weight_g FROM spools WHERE id=700')).scalar_one() == expected - 4
+        assert c.execute(text('SELECT spool_id,weight_used_g FROM spool_usage WHERE print_job_id=:id'),
+                         dict(id=identifier)).all() == [(700, 4)]
+        assert c.execute(text("SELECT accounting_state FROM print_archives WHERE print_job_id=:id"),
+                         dict(id=identifier)).scalar_one() == 'accounted'
+        corrections = c.execute(text("SELECT weight_used_g FROM spool_usage WHERE spool_id=700 AND notes LIKE '%AMS%'"))
+        assert corrections.all() == [(0,)] * overrides
+
+
+@pytest.mark.parametrize('status,end_pct,grams,provenance', [
+    ('completed', 70, 100, 'measured'),
+    ('failed', 70, 100, 'measured'),
+    ('cancelled', 70, 100, 'measured'),
+    ('failed', 80, None, None),
+    ('completed', 80, 120, 'sliced_estimate'),
+])
+def test_single_tenant_monitor_accounts_measured_usage(mqtt_case, monkeypatch, status, end_pct, grams, provenance):
+    from modules.printers.monitors import mqtt_job_lifecycle as lifecycle
+
+    engine, _ = mqtt_case
+    identifier, linked, weights, state = start_print(engine)
 
     def no_recapture(*args, **kwargs):
         raise AssertionError('Resume must reuse first-start evidence')

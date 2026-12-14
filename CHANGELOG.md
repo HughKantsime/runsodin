@@ -23,6 +23,7 @@ All notable changes to O.D.I.N. are documented here.
 ### Fixed
 
 - Interrupted timelapse recordings and edits no longer block deletion after a restart. Administrators can release a recording with missing or changed files and see which files ODIN left on disk.
+- A spool you weigh keeps that weight when the printer’s next AMS reading agrees with it, instead of being rounded to the AMS percentage.
 - Timeline: the Reserve label is no longer covered by the current-time line.
 - On two-nozzle Bambu printers, ODIN checks that a one-filament file’s AMS slot feeds the nozzle it needs. When ODIN chooses the tray, it prefers a matching spool on the correct nozzle.
 - Filament demand sets aside stock for printing and paused jobs first, then names the first job that will run short by scheduled start and shows its time in the farm’s time zone. Shortage alerts include that time when available and say when the shortage is for orders owed. Scanning on a device without a camera opens manual entry with a message explaining why. Order Profit & Loss identifies costs ODIN does not measure.

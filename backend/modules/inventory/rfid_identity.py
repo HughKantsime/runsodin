@@ -190,7 +190,7 @@ def current_binding(spool, saved, event):
 
 
 def review_records(db):
-    used = db.query(SpoolUsage.id).filter(SpoolUsage.spool_id == Spool.id).correlate(Spool).exists()
+    used = recorded_usage(db, Spool.id).correlate(Spool).exists()
     latest = db.query(AuditLog.entity_id, func.max(AuditLog.id).label('id')).filter(
         AuditLog.entity_type == 'spool', AuditLog.action.in_(IDENTITY_ACTIONS)).group_by(AuditLog.entity_id).subquery()
     return db.query(Spool, AuditLog, SystemConfig.value, used).select_from(Spool).outerjoin(
@@ -245,6 +245,11 @@ class LockedMatches(dict):
         self.candidates = candidates
 
 
+def recorded_usage(db, spool_id):
+    """Zero-gram AMS corrections do not count as use when undoing a tag assignment."""
+    return db.query(SpoolUsage.id).filter(SpoolUsage.spool_id == spool_id, SpoolUsage.weight_used_g != 0)
+
+
 def measures_remaining(model, machine_type=None):
     """A nonempty machine_type is authoritative; never infer from remain%."""
     from modules.printers.services import BAMBU_AMS_MEASURING_IDS
@@ -264,12 +269,27 @@ def measured_weight(model, machine_type, percent, initial):
     if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in (percent, initial)):
         return None
     try:
-        if math.isfinite(percent) and 0 <= percent <= 100 and math.isfinite(initial) and initial >= 0:
+        if math.isfinite(percent) and 0 <= percent <= 100 and math.isfinite(initial) and initial > 0:
             weight = initial * (percent / 100)
             return weight if math.isfinite(weight) else None
     except OverflowError:
         pass
     return None
+
+
+def ams_step_percent(slot_number):
+    """AMS, AMS 2 Pro, AMS Lite and AMS HT all use the same integer remain field.
+
+    The slot mapping distinguishes HT, but no coarser step is known for any unit.
+    """
+    return 1
+
+
+def ams_measurement(model, machine_type, percent, initial, slot_number):
+    weight = measured_weight(model, machine_type, percent, initial)
+    if weight is None:
+        return None, None
+    return weight, initial * (ams_step_percent(slot_number) / 100)
 
 
 def create_session_spool(db, **values):
@@ -280,12 +300,14 @@ def create_session_spool(db, **values):
     return spool_id
 
 
-def accept_measurement(db, spool, printer, percent):
-    weight = measured_weight(printer.model, printer.machine_type, percent, spool.initial_weight_g)
+def accept_measurement(db, spool, printer, percent, slot_number):
+    weight, step = ams_measurement(printer.model, printer.machine_type, percent, spool.initial_weight_g, slot_number)
     if weight is not None:
         db.flush()
-        record_ams_measurement(sqlalchemy_runner(db), spool.id, weight, printer.id)
+        changed = record_ams_measurement(sqlalchemy_runner(db), spool.id, weight, printer.id, step_g=step)
         from modules.inventory.change_events import stage
-        fields = ['remaining_weight_g', 'remaining_measured_g', 'remaining_measured_at', 'remaining_measured_printer_id']
+        fields = ['remaining_measured_g', 'remaining_measured_at', 'remaining_measured_printer_id']
+        if changed:
+            fields.append('remaining_weight_g')
         stage(db, "spool", spool.id, spool.org_id, "updated", fields)
         db.expire(spool, fields)

@@ -577,6 +577,7 @@ def test_census_no_filament_stock_writer_outside_the_ledger(target):
         assert job_census.counts([w for w in writes if w.path == LEDGER]) == {
             (LEDGER, "_deduct", "sql insert"): 1,
             (LEDGER, "_record_balance", "sql insert"): 1,
+            (LEDGER, "record_ams_measurement", "sql insert"): 1,  # zero-gram override history
             (LEDGER, "_append_evidence", "sql update"): 1,
         }
     assert any(w.path == LEDGER for w in writes)  # the ledger itself is seen
