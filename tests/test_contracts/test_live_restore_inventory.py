@@ -38,7 +38,7 @@ def test_live_current_trigger_union_uses_table_name_keys_and_native_power_shape(
 def test_live_executable_counts():
     # Update together with the migration that adds a PostgreSQL function or trigger.
     functions, triggers = canonical_functions(), canonical_triggers()
-    assert (len(functions), len(triggers)) == (41, 64)
+    assert (len(functions), len(triggers)) == (42, 65)
     assert "power_target_operation_guard" in functions and "spool_purchase_evidence_guard" in functions
     assert all(value[6] == "" for value in functions.values())
 
@@ -147,6 +147,7 @@ POST027_RAW_TABLES = {
     "python:089-print-attempt-evidence": {
         "print_attempt_evidence": frozenset("id print_job_id print_birth_nonce kind slot payload recorded_at".split()),
     },
+    "python:090-timelapse-frame-retirement": {},  # Existing namespace table.
     "python:084-serial-packing": {},  # Columns on an ORM-managed table.
     "python:080-first-layer-done-alert": {},  # Enum label only.
     "python:070-printer-delete-history": {},  # Columns on existing raw tables.
@@ -215,6 +216,7 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
     expected_columns["print_jobs"] = sorted([*expected_columns["print_jobs"], "completed_counted_at", "printer_name",
                                               "deleted_printer_org_id", "deleted_printer_public", "legacy_tray_id_cutoff"])
     expected_columns["api_tokens"] = sorted([*expected_columns["api_tokens"], "arrival", "printer_id", "cost_center_id"])
+    expected_columns["timelapse_frame_namespaces"] = sorted([*expected_columns["timelapse_frame_namespaces"], "retiring_reason"])
     assert live_columns == expected_columns
     # Registered migrations add exactly their source-owned functions and triggers.
     import importlib
@@ -260,6 +262,17 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
         for name, ddl in definitions.items():
             added_triggers[table, name] = ddl
             assert triggers[table, name] == (ddl, function, 'public', 'O')
+    from core import timelapse_frame_retirement as current
+    for name, body in current.pg_functions().items():
+        assert functions[name][0] == body
+        if name in accepted["functions"]:
+            accepted["functions"][name][0] = body
+        else:
+            added_functions[name] = body
+            table = current.namespaces.name
+            ddl = current.pg_triggers()[name].replace('EXECUTE FUNCTION public.', 'EXECUTE FUNCTION ')
+            assert triggers[table, name] == (ddl, name, 'public', 'O')
+            added_triggers[table, name] = ddl
     assert set(functions)-set(accepted['functions']) == set(added_functions)
     assert json.loads(json.dumps({k:v for k,v in functions.items() if k not in added_functions})) == accepted["functions"]
     assert json.loads(json.dumps([[list(k), list(v)] for k, v in sorted(triggers.items()) if k not in added_triggers])) == accepted["triggers"]

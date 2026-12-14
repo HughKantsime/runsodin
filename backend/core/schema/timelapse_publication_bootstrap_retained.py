@@ -145,7 +145,7 @@ def _authority(db):
     statement = select(bindings, namespaces.c.lifetime_nonce.label('space_life'), namespaces.c.phase).select_from(binding_graph)
     for binding in _rows(db, statement):
         number(binding['next_number'], 1)
-        if binding['space_life'] != binding['lifetime_nonce'] or binding['phase'] not in ('bound', 'retired'):
+        if binding['space_life'] != binding['lifetime_nonce'] or binding['phase'] not in ('bound', 'retiring', 'retired'):
             refuse()
 
 

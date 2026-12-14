@@ -16,7 +16,8 @@ from core.timelapse_retirement_schema import intent,objects
 from core.timelapse_recovery_schema import parents,moves,quarantine
 from core.timelapse_unlink_schema import unlinks
 from core.timelapse_retirement_membership_schema import bindings,members,receipts as containers
-from core.timelapse_retirement_membership_validation import seal_proof,static_binding_proof
+from core.timelapse_retirement_membership_validation import static_binding_proof
+from core.timelapse_frame_retirement import seal_proof
 from core.timelapse_publication_schema import lifetimes,versions,namespaces,publications,facts,retained,bindings as frame_bindings
 from modules.archives.timelapse_retirement import _owned,_snapshot,_refuse,RetirementUnavailable
 from modules.archives.timelapse_stage_transactions import directory_identity
@@ -369,9 +370,13 @@ def _complete(db,principal,plan):
             if not any(r['object_index']==row['object_index'] for r in plan['containers']):
                 db.execute(containers.insert(),{'operation_id':nonce,'object_index':row['object_index'],'role':member['role'],'phase':'complete','completed_at':stamp})
         if member['role']=='frame_namespace' and row['state']=='retired':
-            db.execute(namespaces.update().where(namespaces.c.namespace_id==member['namespace_id'],namespaces.c.phase=='bound').values(phase='retired'))
+            db.execute(namespaces.update().where(namespaces.c.namespace_id==member['namespace_id'],namespaces.c.phase=='bound').values(phase='retiring'))
         if member['role']=='retained_video':
             db.execute(retained.update().where(retained.c.version_nonce==member['retained_version_nonce'],retained.c.state=='retained').values(state='retired',retire_operation_id=nonce))
+    # A removal interrupted after rmdir has no physical directory member.
+    from core.timelapse_frame_retirement import namespaces as spaces
+    db.execute(spaces.update().where(spaces.c.lifetime_nonce==plan['binding']['lifetime_nonce'],
+        spaces.c.phase=='retiring').values(phase='retired',retiring_reason=None))
     changed=db.execute(text("DELETE FROM timelapses WHERE id=:id AND status='deleting' AND ownership_operation_id=:op AND retirement_operation_id=:op"),{'id':plan['intent']['timelapse_id'],'op':nonce})
     if changed.rowcount!=1:_refuse('ownership_changed')
     db.execute(intent.update().where(intent.c.operation_id==nonce,intent.c.revision==plan['intent']['revision']).values(state='complete',completed_at=stamp,revision=plan['intent']['revision']+1,reason_code=None))
@@ -486,7 +491,7 @@ from core.timelapse_media_errors import NoCompletedReceiptYet
 
 def sealed_lifetime_receipt(engine,evidence,*,operation_id,original_id=None):
     """Current-authorized immutable replay; never act on a reused live ID."""
-    from core.timelapse_retirement_membership_validation import completion_proof
+    from core.timelapse_frame_retirement import completion_proof
     from core.timelapse_access import immutable_timelapse_policy,_PROJECTION
     from modules.archives.timelapse_action_authority import ActionCredential
     if type(evidence) is not ActionCredential or evidence.purpose!='retire':_refuse('unknown_authority')

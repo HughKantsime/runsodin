@@ -6,7 +6,8 @@ import uuid
 from datetime import datetime,timezone
 from sqlalchemy import select,update,text
 from core.timelapse_publication_schema import publications,facts,bindings,lifetimes
-from core.timelapse_publication_validation import operation,bind,STABLE,FILE,EMPTY
+from core.timelapse_publication_validation import STABLE,FILE,EMPTY
+from core.timelapse_frame_retirement import operation,bind
 from core.timelapse_manifest import MAX_OBJECTS,root_relative_facts
 from core.timelapse_recipes import make_recipe
 from core.timelapse_rename import rename_noreplace

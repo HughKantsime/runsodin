@@ -15,3 +15,8 @@ __all__ = ["freeze_running_link", "job_waits_for_print_measurement", "linked_pri
 def create_print_archive(*args, **kwargs):
     from .archive import create_print_archive as create
     return create(*args, **kwargs)
+
+
+def timelapse_frame_storage(db, root):
+    from .timelapse_frame_storage import frame_storage
+    return frame_storage(db, root)

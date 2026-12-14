@@ -8,6 +8,7 @@ import { gdpr, fetchAPI, config as configApi, backups as backupsApi, downloadBlo
 import BackupRestore from './BackupRestore'
 import TroubleshootingPanel from './TroubleshootingPanel'
 import DataRetentionSettings from './DataRetentionSettings'
+import TimelapseFrames from './TimelapseFrames'
 import ReportScheduleManager from './ReportScheduleManager'
 import ChargebackReport from './ChargebackReport'
 import { useLicense } from '../../LicenseContext'
@@ -536,6 +537,7 @@ export default function SystemTab() {
           </Button>
         </div>
       </Card>
+      <TimelapseFrames />
       {/* Data Retention */}
       <Card padding="lg" className="mb-4 md:mb-6">
         <DataRetentionSettings />

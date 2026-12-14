@@ -31,6 +31,8 @@ def verify_registration(engine):
         canonical_extras = sorted(inventory - set(canonical_tables()))
         for table in TABLES:
             expected = {column.name for column in table.columns}
+            if table.name == 'timelapse_frame_namespaces':
+                expected.add('retiring_reason')
             assert RAW_REQUIRED_COLUMNS[table.name] == expected
             assert {column['name'] for column in inspect(db).get_columns(table.name)} == expected
             assert db.execute(text('SELECT count(*) FROM '+table.name)).scalar_one() == 0

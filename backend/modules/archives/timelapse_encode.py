@@ -1,4 +1,4 @@
-"""Durable ordered encode: completed frame receipts only; original media retained."""
+"""Durable ordered encode: completed frame receipts only; optional verified frame removal."""
 import os
 import re
 import stat
@@ -10,7 +10,9 @@ from sqlalchemy.exc import NoResultFound, SQLAlchemyError
 from core.schema.migrator import MigrationError
 from core.timelapse_publication_schema import publications,facts,bindings,versions,lifetimes,namespaces
 from core.timelapse_ownership_schema import anchors
-from core.timelapse_publication_validation import operation,bind,STABLE,FILE,EMPTY
+from core.timelapse_publication_validation import STABLE,FILE,EMPTY
+from core.timelapse_frame_retirement import operation,bind,enabled
+from .timelapse_frame_cleanup import remove_frames,verify_remaining
 from core.timelapse_media_lock import MediaGuardUnavailable, acquire_media_guard
 from core.timelapse_manifest import _root,MAX_OBJECTS,root_relative_facts
 from core.timelapse_recipes import make_recipe,recipe_from_row
@@ -55,6 +57,7 @@ def reopen_namespace(sessions,root_fd,root_identity,guard,nonce):
 class EncodeJournal(FrameJournal):
     def __init__(self,*,job_id,**kwargs):
         super().__init__(authority=self._authority,**kwargs)
+        self.remove_after_completion=False
         self.job_id=job_id;self.deadline=time.monotonic()+300
 
     def _authority(self,db,*,allow_ended=True,op=None,completed=False):
@@ -104,7 +107,7 @@ class EncodeJournal(FrameJournal):
         return descriptor
 
     def _verify(self,directory,name,expected,*,published_ctime=None,rename_ctime=False):
-        descriptor=os.open(name,os.O_RDONLY|os.O_NOFOLLOW,dir_fd=directory)
+        descriptor=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory)
         try:
             before=os.fstat(descriptor);actual=dict(file_facts(descriptor,self.deadline),kind='file')
             _same(actual,_file(before,actual['digest_sha256']),FILE)
@@ -150,7 +153,7 @@ class EncodeJournal(FrameJournal):
         mapped={value['namespace_id']:value for value in all_bindings};expected={};saved=[]
         for value in records:
             if type(value['relative_path']) is not str or value['relative_path']!='frames_'+value['namespace_id']:_refuse('frame_mismatch')
-            if value['phase']!='bound':continue
+            if value['phase'] not in ('bound','retiring'):continue
             binding=mapped.get(value['namespace_id'])
             if binding is None:_refuse('frame_mismatch')
             space=dict(bind(db,binding))
@@ -260,6 +263,7 @@ class EncodeJournal(FrameJournal):
                         {'destination':row['destination_path'],'result_nonce':row['result_nonce'],'count':count,'duration':count/recipe_from_row(row).encode_fps,
                         'size':output['byte_count']/(1024*1024),'now':changes['completed_at'],'id':self.tid,'source_nonce':self.nonce,'source_filename':row['source_filename']})
                     if updated.rowcount!=1:_refuse('timelapse_changed')
+                    self.remove_after_completion=enabled(db)
                     log_audit(db,'timelapse_encode_complete','timelapse',self.tid,{'operation_id':identifier,'frame_count':count})
                 changed=db.execute(update(publications).where(publications.c.operation_id==identifier,publications.c.phase==expected,
                     publications.c.state=='active',publications.c.revision==row['revision']).values(**changes))
@@ -326,13 +330,18 @@ class EncodeJournal(FrameJournal):
         row,saved=self.load(identifier)
         device=next(r['device'] for r in saved if r['role']=='root')
         if row['phase']=='complete':
-            with self.sessions() as db:self._authority(db,op=row,completed=True)
-            namespace=self._namespace(row)
-            try:
-                self.inventory(namespace)
-                for value in saved:
-                    if value['role']=='source':self._verify(namespace,value['relative_path'].split('/')[-1],self.live(value,device))
-            finally:os.close(namespace)
+            with self.sessions() as db:
+                self._authority(db,op=row,completed=True)
+                _,space,_=self.bound_space(db)
+            if space['phase']=='bound':
+                namespace=self._namespace(row)
+                try:
+                    self.inventory(namespace)
+                    for value in saved:
+                        if value['role']=='source':self._verify(namespace,value['relative_path'].split('/')[-1],self.live(value,device))
+                finally:os.close(namespace)
+            elif space['phase']=='retiring':
+                verify_remaining(self,space,saved)
             expected=self.live(next(value for value in saved if value['role']=='output'),device)
             self._verify(self.root_fd,row['destination_path'],expected,published_ctime=row['published_ctime_ns'])
             return True
@@ -370,7 +379,10 @@ class EncodeJournal(FrameJournal):
             if row['phase']=='published':
                 self._verify(self.root_fd,row['destination_path'],expected,published_ctime=row['published_ctime_ns'])
                 if not self._absent(private,'output.mp4'):_refuse('output_conflict')
-                self._advance(identifier,'published','complete',snapshot=(row,saved));return True
+                self._advance(identifier,'published','complete',snapshot=(row,saved))
+                if self.remove_after_completion:
+                    remove_frames(self,identifier,namespace)
+                return True
             _refuse('publication_mismatch')
         finally:os.close(namespace);os.close(private)
 

@@ -213,6 +213,8 @@ def main_loop():
     active = {}
     tick = 0
     from modules.archives.controlled_retention import start_worker
+    from modules.archives.timelapse_frame_cleanup import recover_removals
+    recover_removals(SessionLocal, TIMELAPSE_DIR)
     start_worker(engine, TIMELAPSE_DIR)
 
     while True:

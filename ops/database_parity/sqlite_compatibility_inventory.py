@@ -59,6 +59,8 @@ CLASSIFICATIONS: dict[str, tuple[str, str]] = {
         "sqlite-provider-only", "Runout attribution uses a SQLite writer transaction or PostgreSQL row locks. Bound qmark SQL uses the monitor adapter."),
     "backend/core/schema/migrations/084_serial_packing.py": (
         "sqlite-provider-only", "SQLite validates packed piece foreign-key delete actions via PRAGMA; PostgreSQL uses native reflection."),
+    "backend/core/schema/migrations/090_timelapse_frame_retirement.py": (
+        "sqlite-provider-only", "SQLite rebuilds the frame namespace table in a dedicated transaction. PostgreSQL replaces its check constraint."),
     "backend/core/schema/migrations/071_spool_weight_readings.py": (
         "sqlite-provider-only", "Verify SQLite AUTOINCREMENT in sqlite_master and PostgreSQL identity and validated constraints on the native provider."),
     "backend/core/schema/migrations/070_printer_delete_history.py": (

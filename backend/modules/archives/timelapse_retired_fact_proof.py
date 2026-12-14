@@ -77,6 +77,51 @@ def _never_created_gap_proves(db,op,lifetime,view,old_facts,old_objects,old_memb
                and all(by_index[member['object_index']][key]==space[key] for key in STABLE) for member in old_members)
 
 
+def _removed_frame_facts(db, lifetime, candidates, foreign, scope, budget):
+    """Only JPEG file identities omitted from retirement after encode cleanup.
+
+    A private directory still exists. Frames in a sealed plan continue to
+    require the original, stronger receipt proof below.
+    """
+    ids = {f['operation_id'] for f in candidates if f['role'] in ('output', 'private_creation')
+           and foreign[f['operation_id']]['kind'] == 'frame'}
+    if not ids:
+        return set()
+    budget.check()
+    p, s, b = publications.c, namespaces.c, frame_bindings.c
+    encode = publications.alias('completed_encode')
+    query = (select(publications).join(namespaces, s.namespace_id == p.frame_namespace_id)
+             .join(frame_bindings, b.namespace_id == s.namespace_id)
+             .where(p.operation_id.in_(ids), p.kind == 'frame', p.source_lifetime == lifetime,
+                    p.result_lifetime == lifetime, p.state == 'complete', p.phase == 'complete',
+                    s.lifetime_nonce == lifetime, b.lifetime_nonce == lifetime, s.phase == 'retired',
+                    select(encode.c.operation_id).join(facts, facts.c.operation_id == encode.c.operation_id)
+                    .where(encode.c.kind == 'encode', encode.c.source_lifetime == lifetime,
+                           encode.c.phase == 'complete', encode.c.state == 'complete', facts.c.role == 'source',
+                           facts.c.relative_path == p.destination_path, facts.c.digest_sha256 == p.payload_digest_sha256,
+                           facts.c.ctime_ns == p.published_ctime_ns).exists(),
+                    ~select(members).where(members.c.publication_id == p.operation_id,
+                                           members.c.role == 'completed_frame').exists()))
+    matched = {row['operation_id']: dict(row) for row in db.execute(query).mappings()}
+    if not matched:
+        return set()
+    from core.timelapse_frame_retirement import operation
+    life = db.execute(select(lifetimes).where(lifetimes.c.lifetime_nonce == lifetime)).mappings().one()
+    root = {k: life['root_' + k] for k in STABLE}
+    live = root_relative_facts(root, root['device'], scope.identity.device)
+    if any(live[k] != getattr(scope.identity, k) for k in STABLE):
+        _refuse('shared_workspace')
+    for identifier, row in matched.items():
+        budget.check()
+        if row != foreign[identifier]:
+            _refuse('shared_workspace')
+        operation(db, row)
+    saved = db.execute(select(facts).where(facts.c.operation_id.in_(matched),
+                       facts.c.role.in_(('output', 'private_creation')))).mappings()
+    exact = {(r['operation_id'], r['role'], r['relative_path']): dict(r) for r in saved}
+    return {key for f in candidates if exact.get(key := (f['operation_id'], f['role'], f['relative_path'])) == f}
+
+
 def retired_fact_exemptions(db,collisions,foreign_publications,*,scope,budget):
     """Return exact proven fact PKs, only inside this fenced caller transaction."""
     if (type(scope) is not GraphFenceScope or scope.retirement_proofs is not True
@@ -93,6 +138,12 @@ def retired_fact_exemptions(db,collisions,foreign_publications,*,scope,budget):
     allowance=[MAX_ROWS,MAX_BYTES];exempt=set()
     for lifetime in sorted(grouped):
         scope.check(db);budget.check()
+        removed = _removed_frame_facts(db, lifetime, grouped[lifetime], foreign, scope, budget)
+        exempt.update(removed)
+        grouped[lifetime] = [f for f in grouped[lifetime]
+                             if (f['operation_id'], f['role'], f['relative_path']) not in removed]
+        if not grouped[lifetime]:
+            continue
         binding_rows=_history_rows(db,bindings,bindings.c.lifetime_nonce==lifetime,allowance,budget)
         if len(binding_rows)!=1 or binding_rows[0]['phase']!='sealed':_refuse('shared_workspace')
         binding=binding_rows[0];operation_id=binding['operation_id']

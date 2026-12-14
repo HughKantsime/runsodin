@@ -176,7 +176,7 @@ RAW_REQUIRED_COLUMNS = {
     "timelapse_retirement_unlinks": frozenset("operation_id object_index phase".split()),
     "timelapse_media_lifetimes": frozenset("lifetime_nonce original_timelapse_id original_printer_id root_device root_inode root_uid root_gid root_mode created_at".split()),
     "timelapse_media_versions": frozenset("version_nonce lifetime_nonce".split()),
-    "timelapse_frame_namespaces": frozenset("namespace_id lifetime_nonce relative_path phase device inode uid gid mode created_at".split()),
+    "timelapse_frame_namespaces": frozenset("namespace_id lifetime_nonce relative_path phase device inode uid gid mode created_at retiring_reason".split()),
     "timelapse_frame_bindings": frozenset("lifetime_nonce namespace_id next_number".split()),
     "timelapse_publications": frozenset("operation_id source_nonce source_lifetime recipe_version encode_fps speed_numerator speed_denominator trim_start trim_end kind source_timelapse_id source_printer_id source_filename source_status source_preclaim_status actor_id frame_namespace_id frame_number payload_byte_count payload_digest_sha256 private_directory private_name destination_path result_nonce result_lifetime result_tid phase state revision reason_code published_ctime_ns created_at completed_at".split()),
     "timelapse_publication_facts": frozenset("operation_id role relative_path kind device inode uid gid mode link_count byte_count mtime_ns ctime_ns digest_sha256".split()),
@@ -421,6 +421,7 @@ POST027_MIGRATIONS = (
     ("python:087-alert-external-handoffs", "core.schema.migrations.087_alert_external_handoffs"),
     ("python:088-printer-api-type-backfill", "core.schema.migrations.088_printer_api_type_backfill"),
     ("python:089-print-attempt-evidence", "core.schema.migrations.089_print_attempt_evidence"),
+    ("python:090-timelapse-frame-retirement", "core.schema.migrations.090_timelapse_frame_retirement"),
 )
 
 
@@ -687,7 +688,7 @@ def _bootstrap_database_contract(
             applied.append("python:027-power-target-operations")
         if contract is None:
             for migration_id, module_name in POST027_MIGRATIONS:
-                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert", "python:068-maintenance-intervals", "python:069-alert-send-claims", "python:070-printer-delete-history", "python:071-spool-weight-readings", "python:072-filament-record", "python:073-spoolman-filament-id", "python:074-open-catalogue", "python:075-custom-fields", "python:076-spool-tags", "python:077-label-designs", "python:078-job-not-before-printer-bed-clear", "python:079-slicer-arrival", "python:080-first-layer-done-alert", "python:081-serial-sequences", "python:082-automation-hooks", "python:083-label-subject", "python:084-serial-packing", "python:085-printer-reservations", "python:086-plate-clear-gate", "python:087-alert-external-handoffs", "python:088-printer-api-type-backfill", "python:089-print-attempt-evidence"}:
+                if migration_id in {"python:037-education-memberships", "python:039-measured-filament", "python:048-training-signoff", "python:049-education-classes", "python:050-education-program-reports", "python:051-roster-sync", "python:052-traceability", "python:053-term-retention", "python:054-controlled-parts", "python:055-controlled-history", "python:056-dispatch-recovery-global", "python:057-slot-feed-policy", "python:058-filament-catalogue", "python:059-six-materials", "python:060-print-files-stored-path-index", "python:061-print-filament-evidence", "python:062-ams-humidity-percent", "python:063-mfa-recovery-codes", "python:064-mfa-code-attempts", "python:065-mfa-last-totp-step", "python:066-maintenance-task-targets", "python:067-printer-offline-alert", "python:068-maintenance-intervals", "python:069-alert-send-claims", "python:070-printer-delete-history", "python:071-spool-weight-readings", "python:072-filament-record", "python:073-spoolman-filament-id", "python:074-open-catalogue", "python:075-custom-fields", "python:076-spool-tags", "python:077-label-designs", "python:078-job-not-before-printer-bed-clear", "python:079-slicer-arrival", "python:080-first-layer-done-alert", "python:081-serial-sequences", "python:082-automation-hooks", "python:083-label-subject", "python:084-serial-packing", "python:085-printer-reservations", "python:086-plate-clear-gate", "python:087-alert-external-handoffs", "python:088-printer-api-type-backfill", "python:089-print-attempt-evidence", "python:090-timelapse-frame-retirement"}:
                     continue
                 if apply_python_migration(connection, module_name):
                     applied.append(migration_id)
@@ -774,6 +775,14 @@ def _bootstrap_database_contract(
             applied.append("python:088-printer-api-type-backfill")
         if contract is None and apply_python_migration(connection, "core.schema.migrations.089_print_attempt_evidence"):
             applied.append("python:089-print-attempt-evidence")
+    if contract is None and apply_dedicated_python_migration(engine, "core.schema.migrations.090_timelapse_frame_retirement"):
+        applied.append("python:090-timelapse-frame-retirement")
+
+    with engine.begin() as connection:
+        if connection.dialect.name == "postgresql":
+            acquire_schema_writer_lock(connection)
+        elif connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
         if _record_orm_baseline(connection):
             applied.append("orm-baseline:1")
         if contract is None:

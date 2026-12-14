@@ -96,18 +96,19 @@ class MediaGuard:
     def __enter__(self):self.fileno();return self
     def __exit__(self,*args):self.close()
 
-def acquire_media_guard(root,timelapse_id):
+def acquire_media_guard(root,timelapse_id,*,create=True):
     """Private retained directories; only lock FD may be passed to a child."""
     if type(timelapse_id) is not int or not 1<=timelapse_id<=(1<<63)-1:_refuse()
     descriptor=None;directory=None;chain=None
     try:
         root=Path(root).absolute();chain=_open_chain(root);root_identity=chain.check();root_fd=chain.root_fd
-        try:os.mkdir('.locks',0o700,dir_fd=root_fd)
-        except FileExistsError:pass
+        if create:
+            try:os.mkdir('.locks',0o700,dir_fd=root_fd)
+            except FileExistsError:pass
         directory=os.open('.locks',os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|getattr(os,'O_CLOEXEC',0),dir_fd=root_fd);os.set_inheritable(directory,False)
         folder=os.fstat(directory)
         if folder.st_uid!=root_identity.uid or folder.st_gid!=root_identity.gid or stat.S_IMODE(folder.st_mode)!=0o700 or folder.st_dev!=root_identity.device:_refuse()
-        descriptor=os.open('media.lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW|getattr(os,'O_CLOEXEC',0),0o600,dir_fd=directory);os.set_inheritable(descriptor,False)
+        descriptor=os.open('media.lock',(os.O_RDWR|os.O_CREAT if create else os.O_RDONLY)|os.O_NOFOLLOW|getattr(os,'O_CLOEXEC',0),0o600,dir_fd=directory);os.set_inheritable(descriptor,False)
         identity=os.fstat(descriptor)
         if not stat.S_ISREG(identity.st_mode) or identity.st_nlink!=1 or identity.st_size!=0 or identity.st_uid!=root_identity.uid or identity.st_gid!=root_identity.gid or stat.S_IMODE(identity.st_mode)!=0o600 or identity.st_dev!=root_identity.device:_refuse()
         fcntl.flock(descriptor,fcntl.LOCK_EX|fcntl.LOCK_NB)

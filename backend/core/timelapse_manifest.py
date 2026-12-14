@@ -157,13 +157,19 @@ def _parent(root_fd, parts, root, parents, max_depth=MAX_DEPTH):
         if failed:_refuse()
 
 
-def _names(descriptor, remaining):
+def bounded_names(descriptor, remaining):
     names = []
     with os.scandir(descriptor) as entries:
         for entry in entries:
-            if len(names) >= remaining:_refuse()
+            if len(names) >= remaining:return sorted(names), True
             names.append(entry.name)
-    return sorted(names)
+    return sorted(names), False
+
+
+def _names(descriptor, remaining):
+    names, cut = bounded_names(descriptor, remaining)
+    if cut:_refuse()
+    return names
 
 
 def capture_manifest(root, video_relative, frames_relative, *, max_objects=MAX_OBJECTS,max_depth=MAX_DEPTH):

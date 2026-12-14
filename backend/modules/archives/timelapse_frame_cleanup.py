@@ -1,0 +1,208 @@
+"""Remove only the original JPEGs of a newly verified, completed encode."""
+import logging
+import os
+
+from sqlalchemy import select, text
+
+from core.timelapse_frame_retirement import namespaces, operation
+from core.timelapse_manifest import MAX_OBJECTS, _names, _root
+from core.timelapse_media_lock import acquire_media_guard
+from core.timelapse_ownership_schema import anchors
+from core.timelapse_publication_schema import bindings, facts, publications, versions
+from core.timelapse_publication_validation import FILE, STABLE
+from core.timelapse_retirement_schema import intent
+from .timelapse_frame_publication import _directory, _file, _same
+from .timelapse_refusals import EncodeUnavailable
+
+log = logging.getLogger('odin.timelapse')
+
+
+def _check_directory(journal, fd, space):
+    journal.guard.assert_root_identity(journal.root_identity)
+    expected = journal.live(space, space['device'])
+    _same(_directory(os.fstat(fd)), expected, STABLE)
+    named = os.stat(space['relative_path'], dir_fd=journal.root_fd, follow_symlinks=False)
+    _same(_directory(named), expected, STABLE)
+
+
+def verify_remaining(journal, space, saved, fd=None):
+    """A missing entry is legal only once the removal intent has committed."""
+    partial = space['phase'] == 'retiring'
+    journal.guard.assert_root_identity(journal.root_identity)
+    if fd is None:
+        try:
+            fd = os.open(space['relative_path'], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                         dir_fd=journal.root_fd)
+        except FileNotFoundError:
+            if partial:
+                return {}
+            raise
+        try:
+            return verify_remaining(journal, space, saved, fd)
+        finally:
+            os.close(fd)
+    _check_directory(journal, fd, space)
+    sources = {f['relative_path'].split('/')[-1]: journal.live(f, space['device'])
+               for f in saved if f['role'] == 'source'}
+    names = _names(fd, MAX_OBJECTS)
+    if not sources or (not partial and len(names) != len(sources)) or not set(names) <= sources.keys():
+        raise EncodeUnavailable('frame_mismatch')
+    for name in names:
+        journal._verify(fd, name, sources[name])
+    if _names(fd, MAX_OBJECTS) != names:
+        raise EncodeUnavailable('frame_mismatch')
+    _check_directory(journal, fd, space)
+    return {name: sources[name] for name in names}
+
+
+def _retirement_exists(db, nonce):
+    return db.execute(select(intent).join(versions, versions.c.version_nonce == intent.c.operation_id)
+                      .where(versions.c.lifetime_nonce == nonce)).first() is not None
+
+
+def _authorize(journal, db, row, saved, space):
+    if row['phase'] != 'complete' or row['state'] != 'complete' or row['kind'] != 'encode':
+        raise EncodeUnavailable('publication_mismatch')
+    journal._authority(db, op=row, completed=True)
+    if db.get_bind().dialect.name == 'postgresql':
+        db.execute(text(
+            'LOCK TABLE timelapse_publications, timelapse_publication_facts, timelapse_frame_bindings, '
+            'timelapse_frame_namespaces, timelapse_retirements IN SHARE ROW EXCLUSIVE MODE NOWAIT'))
+    if journal.bound_space(db)[1] != space:
+        raise EncodeUnavailable('frame_mismatch')
+    if _retirement_exists(db, journal.nonce):
+        raise EncodeUnavailable('retirement_pending')
+    current = db.execute(select(publications).where(
+        publications.c.operation_id == row['operation_id'])).mappings().one()
+    actual = db.execute(select(facts).where(facts.c.operation_id == row['operation_id'])).mappings()
+    key = lambda f: (f['role'], f['relative_path'])
+    if current != row or sorted(actual, key=key) != sorted(saved, key=key):
+        raise EncodeUnavailable('publication_mismatch')
+    operation(db, current)
+    frames = db.execute(select(publications).where(publications.c.kind == 'frame',
+        (publications.c.source_lifetime == journal.nonce) |
+        (publications.c.frame_namespace_id == space['namespace_id'])).limit(MAX_OBJECTS + 1)).mappings().all()
+    if any(f['phase'] != 'complete' or f['state'] != 'complete' or
+           f['source_nonce'] != journal.nonce or f['frame_namespace_id'] != space['namespace_id'] for f in frames):
+        raise EncodeUnavailable('writer_active')
+    if {f['destination_path'] for f in frames} != {f['relative_path'] for f in saved if f['role'] == 'source'}:
+        raise EncodeUnavailable('frame_mismatch')
+
+
+def _transition(journal, space, target, *, verified=None):
+    with journal.sessions() as db:
+        if verified:
+            _authorize(journal, db, *verified, space)
+        changed = db.execute(namespaces.update().where(
+            namespaces.c.namespace_id == space['namespace_id'], namespaces.c.lifetime_nonce == journal.nonce,
+            namespaces.c.phase == space['phase']).values(phase=target, retiring_reason=None))
+        if changed.rowcount != 1:
+            raise EncodeUnavailable('frame_mismatch')
+        journal.guard.assert_owned()
+        db.commit()
+    space['phase'] = target
+
+
+def _finish(journal, space, fd, remaining):
+    if fd is not None:
+        for name, expected in remaining.items():
+            _check_directory(journal, fd, space)
+            journal._verify(fd, name, expected)
+            os.unlink(name, dir_fd=fd)
+        os.fsync(fd)
+        _check_directory(journal, fd, space)
+        os.rmdir(space['relative_path'], dir_fd=journal.root_fd)
+    journal.guard.assert_root_identity(journal.root_identity)
+    os.fsync(journal.root_fd)
+    if not journal._absent(journal.root_fd, space['relative_path']):
+        raise EncodeUnavailable('frame_mismatch')
+    _transition(journal, space, 'retired')
+
+
+def remove_frames(journal, identifier, fd=None):
+    """Fresh completion supplies its open descriptor. Recovery never starts new work."""
+    recovery = fd is None
+    reason = 'publication_mismatch'
+    try:
+        row, saved = journal.load(identifier)
+        with journal.sessions() as db:
+            _, space, device = journal.bound_space(db)
+        if space['phase'] != ('retiring' if recovery else 'bound'):
+            return
+        if recovery:
+            try:
+                fd = os.open(space['relative_path'], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                             dir_fd=journal.root_fd)
+            except FileNotFoundError:
+                # No bytes remain to authorize. Never advance a namespace
+                # that belongs to an in-progress sealed DELETE.
+                with journal.sessions() as db:
+                    if _retirement_exists(db, journal.nonce):
+                        return
+                _finish(journal, space, None, {})
+                return
+        reason = 'output_conflict'
+        output = next(f for f in saved if f['role'] == 'output')
+        video = journal._verify(journal.root_fd, row['destination_path'], journal.live(output, device),
+                                published_ctime=row['published_ctime_ns'])
+        reason = 'frame_mismatch'
+        remaining = verify_remaining(journal, space, saved, fd)
+        if recovery:
+            with journal.sessions() as db:
+                _authorize(journal, db, row, saved, space)
+        else:
+            _transition(journal, space, 'retiring', verified=(row, saved))
+        # Database checks and commit can take time. Recheck the entire verified
+        # snapshot before deleting even the first JPEG, including on restart.
+        reason = 'output_conflict'
+        _same(_file(os.stat(row['destination_path'], dir_fd=journal.root_fd, follow_symlinks=False), None),
+              video, FILE)
+        reason = 'frame_mismatch'
+        if _names(fd, MAX_OBJECTS) != list(remaining):
+            raise EncodeUnavailable(reason)
+        for name, expected in remaining.items():
+            _same(_file(os.stat(name, dir_fd=fd, follow_symlinks=False), None), expected, FILE)
+        _finish(journal, space, fd, remaining)
+    except Exception as error:
+        if isinstance(error, OSError) and reason == 'frame_mismatch' and not isinstance(error, FileNotFoundError):
+            reason = 'file_io'
+        if isinstance(error, EncodeUnavailable):
+            reason = error.reason
+        log.warning('Timelapse %s frame removal stopped (%s)', journal.tid, reason)
+        try:
+            with journal.sessions() as db:
+                db.execute(namespaces.update().where(namespaces.c.lifetime_nonce == journal.nonce,
+                    namespaces.c.namespace_id.in_(select(bindings.c.namespace_id).where(
+                        bindings.c.lifetime_nonce == journal.nonce)),
+                    namespaces.c.phase.in_(('bound', 'retiring'))).values(retiring_reason=reason))
+                db.commit()
+        except Exception:
+            log.warning('Could not save the frame removal result for timelapse %s', journal.tid)
+    finally:
+        if recovery and fd is not None:
+            os.close(fd)
+
+
+def recover_removals(sessions, root):
+    """One pass at capture daemon startup, independent of the current setting."""
+    from .timelapse_encode import EncodeJournal
+    try:
+        with sessions() as db:
+            pending = db.execute(select(publications, anchors.c.scheduled_job_id)
+                .join(namespaces, namespaces.c.lifetime_nonce == publications.c.source_lifetime)
+                .join(anchors, anchors.c.operation_id == publications.c.source_nonce)
+                .where(namespaces.c.phase == 'retiring', publications.c.kind == 'encode')
+                .order_by(namespaces.c.namespace_id)).mappings().all()
+    except Exception:
+        log.warning('Could not check for interrupted timelapse frame removals')
+        return
+    for row in pending:
+        tid = row['source_timelapse_id']
+        try:
+            with acquire_media_guard(root, tid) as guard, _root(root) as (root_fd, identity):
+                journal = EncodeJournal(sessions=sessions, root_fd=root_fd, root_identity=identity,
+                    guard=guard, nonce=row['source_nonce'], timelapse_id=tid,
+                    printer_id=row['source_printer_id'], job_id=row['scheduled_job_id'])
+                remove_frames(journal, row['operation_id'])
+        except Exception:
+            log.warning('Could not resume frame removal for timelapse %s', tid)

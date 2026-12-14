@@ -226,6 +226,20 @@ export const smtpConfig = {
   testEmail: (): Promise<unknown> => fetchAPI('/alerts/test-email', { method: 'POST' }),
 };
 
+type FrameTotal = { count: number; bytes: number }
+export type FrameStorage = Record<'ready' | 'capturing' | 'failed' | 'attention', FrameTotal> & {
+  partial: boolean
+  issues: { id: number; reason: string }[]
+}
+
+export const timelapseFrames = {
+  get: (): Promise<{ remove_frames: boolean }> => fetchAPI('/config/timelapse-frames'),
+  set: (remove_frames: boolean): Promise<{ remove_frames: boolean }> => fetchAPI('/config/timelapse-frames', {
+    method: 'PUT', body: JSON.stringify({ remove_frames }),
+  }),
+  storage: (): Promise<FrameStorage> => fetchAPI('/config/timelapse-frames/storage'),
+}
+
 // Data Retention
 export const retention = {
   get: (): Promise<RetentionConfig> => fetchAPI('/config/retention'),

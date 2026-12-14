@@ -1338,7 +1338,15 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 301,
+      "line": 19,
+      "path": "backend/core/schema/migrations/090_timelapse_frame_retirement.py",
+      "pattern": "PRAGMA",
+      "reason": "SQLite rebuilds the frame namespace table in a dedicated transaction. PostgreSQL replaces its check constraint.",
+      "source": "if db.exec_driver_sql('PRAGMA foreign_keys').scalar_one():"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 302,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1346,7 +1354,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 652,
+      "line": 653,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1354,7 +1362,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 678,
+      "line": 679,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1362,7 +1370,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 680,
+      "line": 681,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1370,7 +1378,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 690,
+      "line": 691,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1378,7 +1386,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 705,
+      "line": 706,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1386,7 +1394,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 707,
+      "line": 708,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -3178,7 +3186,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 280,
+      "line": 281,
       "path": "backend/modules/system/backup_service.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite backup, validation, and offline restore provider",
@@ -3186,7 +3194,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 281,
+      "line": 282,
       "path": "backend/modules/system/backup_service.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite backup, validation, and offline restore provider",
@@ -3194,7 +3202,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 282,
+      "line": 283,
       "path": "backend/modules/system/backup_service.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite backup, validation, and offline restore provider",
@@ -3202,7 +3210,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 290,
+      "line": 291,
       "path": "backend/modules/system/backup_service.py",
       "pattern": "qmark-parameter",
       "reason": "Dedicated SQLite backup, validation, and offline restore provider",
@@ -3210,7 +3218,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 536,
+      "line": 537,
       "path": "backend/modules/system/backup_service.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite backup, validation, and offline restore provider",
@@ -3250,7 +3258,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 92,
+      "line": 93,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -3258,7 +3266,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 93,
+      "line": 94,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",

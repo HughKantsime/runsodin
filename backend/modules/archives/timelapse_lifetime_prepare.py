@@ -9,7 +9,7 @@ from core.timelapse_media_lock import acquire_media_guard
 from core.timelapse_manifest import root_relative_facts,_root,_parent,_parts,_facts,_owned as owned_object,_names,MediaManifest,ObjectIdentity,MAX_OBJECTS,MAX_DEPTH
 from core.timelapse_publication_schema import lifetimes,versions,namespaces,bindings as frame_bindings,publications,facts as publication_facts,retained
 from core.timelapse_retirement_membership_schema import bindings,members
-from core.timelapse_retirement_membership_validation import validate_retained
+from core.timelapse_frame_retirement import validate_retained
 from core.timelapse_retirement_schema import intent,objects,facts as object_facts
 from core.timelapse_recovery_schema import parents,moves
 from modules.archives.timelapse_retirement import _floor,_actor,_owned,_snapshot,_write_boundary,_quarantine,_refuse,PreparedRetirement,RetirementUnavailable
@@ -77,8 +77,9 @@ def _links(inv):
   add(r['filename'],'retained_video',version=r['version_nonce'],old=r['version_nonce'],op=p,fact=one(p,'source'),kind='file')
  for s in inv['spaces']:
   if s['relative_path']!='frames_'+s['namespace_id']:_refuse('phase_uncertain')
-  if s['phase'] not in ('bound','planned','blocked'):_refuse('phase_uncertain')
-  if s['inode'] is not None and s['phase']!='bound':_refuse('phase_uncertain')
+  if s['phase']=='retired':continue
+  if s['phase'] not in ('bound','retiring','planned','blocked'):_refuse('phase_uncertain')
+  if s['inode'] is not None and s['phase'] not in ('bound','retiring'):_refuse('phase_uncertain')
   add(s['relative_path'],'frame_namespace',space=s['namespace_id'],fact=None,absent=s['inode'] is None,kind='directory')
   expected[s['relative_path']]['space']=s
  for p in inv.get('owned_ops',inv['ops']):
@@ -96,7 +97,9 @@ def _links(inv):
    if space is None or binding is None or type(number) is not int or not 1<=number<binding['next_number'] or p['destination_path']!=space['relative_path']+'/frame_'+str(number).zfill(6)+'.jpg':_refuse('phase_uncertain')
    output=one(p,'output')
    if p['payload_byte_count']!=output['byte_count'] or p['payload_digest_sha256']!=output['digest_sha256']:_refuse('phase_uncertain')
-   add(p['destination_path'],'completed_frame',space=p['frame_namespace_id'],op=p,fact=output,kind='file')
+   if space['phase']!='retired':
+    add(p['destination_path'],'completed_frame',space=p['frame_namespace_id'],op=p,fact=output,kind='file')
+    expected[p['destination_path']]['optional']=space['phase']=='retiring'
   add(p['private_directory'],'private_directory',op=p,fact=one(p,'private_root'),kind='directory')
   add(p['private_directory']+'/'+p['private_name'],'private_output',op=p,fact=one(p,'output'),absent=True,kind='file')
  return links,expected
@@ -115,7 +118,7 @@ def _capture(root,identity,inv,links,expected,deadline):
    for name in _names(fd,MAX_OBJECTS):
     if name.startswith('frames_'):
      s=recorded.get(name)
-     if s is None or s['inode'] is None or s['phase']!='bound':_refuse('phase_uncertain')
+     if s is None or s['inode'] is None or s['phase'] not in ('bound','retiring'):_refuse('phase_uncertain')
      life=next((l for l in inv['all_lifetimes'] if l['lifetime_nonce']==s['lifetime_nonce']),None)
      binding=next((b for b in inv['all_bindings'] if b['namespace_id']==s['namespace_id']),None)
      if life is None or binding is None or binding['lifetime_nonce']!=s['lifetime_nonce']:_refuse('object_changed')
@@ -148,6 +151,9 @@ def _capture(root,identity,inv,links,expected,deadline):
    with _parent(fd,_parts(path),identity,parent_facts) as (parent,name):
     try:before=_facts(path,os.stat(name,dir_fd=parent,follow_symlinks=False))
     except FileNotFoundError:
+     if e.get('space',{}).get('phase')=='retiring':
+      del links[path]
+      return
      if not e.get('absent') and not e.get('check_only_absent'):_refuse('object_changed')
      if not e.get('check_only_absent'):results[path]=ObjectIdentity(path,'absent')
      return
@@ -172,7 +178,12 @@ def _capture(root,identity,inv,links,expected,deadline):
       if _names(child,MAX_OBJECTS)!=names:_refuse('object_changed')
      if _facts(path,os.fstat(child))!=before or _facts(path,os.stat(name,dir_fd=parent,follow_symlinks=False))!=before:_refuse('object_changed')
     finally:os.close(child)
-  for path in sorted(expected):visit(path)
+  for path in sorted(expected):
+   # The parent walk has already checked every present entry and
+   # re-listed the directory. Missing JPEGs are outside this plan.
+   if expected[path].get('optional') and path not in results:
+    del links[path]
+   else:visit(path)
   for path,v in results.items():
    with _parent(fd,_parts(path),identity,parent_facts) as (parent,name):
     try:now=_facts(path,os.stat(name,dir_fd=parent,follow_symlinks=False))
@@ -208,7 +219,8 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
      validate_evidence(db,expected_nonce,rows,identity,stored_device=saved_device)
      return PreparedRetirement(expected_nonce,'pending',False)
     inv=_inventory(db,media,owner,graph_scope=graph_scope)
-    if _evidence is not None:_preparation_sharing(db,inv,tid,graph_scope=graph_scope,budget=_budget)
+    if _evidence is not None and not any(s['phase']=='retiring' for s in inv['spaces']):
+     _preparation_sharing(db,inv,tid,graph_scope=graph_scope,budget=_budget)
    deadline=_budget.deadline if _budget else begin_capture_deadline();links,expected=_links(inv)
    manifest=_capture(root,identity,inv,links,expected,deadline)
    if _budget:_budget.consume(sum(v.byte_count for v in manifest.objects if v.kind=='file'))
@@ -226,7 +238,7 @@ def prepare_lifetime_retirement(engine,root,tid,principal,*,expected_nonce,_evid
     if media.ownership_operation_id!=expected_nonce or _inventory(db,media,owner,graph_scope=graph_scope)!=inv:_refuse('ownership_changed')
     if _evidence is not None:
      lock_media_sources(db,((lifetimes,[inv['life']] if inv['life'] else []),(versions,inv['lifetime_versions']),(publications,inv['ops']),(publication_facts,inv['facts'])))
-     _preparation_sharing(db,inv,tid,graph_scope=graph_scope,budget=_budget)
+     _preparation_sharing(db,inv,tid,graph_scope=graph_scope,budget=_budget,links=links,expected=expected)
     guard.assert_root_identity(manifest.root)
     if inv['life'] is None:
      db.execute(lifetimes.insert(),dict(lifetime_nonce=expected_nonce,original_timelapse_id=tid,original_printer_id=media.printer_id,**{'root_'+k:getattr(identity,k) for k in STABLE}))
@@ -264,9 +276,9 @@ def prepare_request_lifetime_retirement(engine,root,tid,evidence,*,expected_nonc
  return prepare_lifetime_retirement(engine,root,tid,principal,expected_nonce=expected_nonce,_evidence=evidence,_budget=budget)
 
 
-def _preparation_sharing(db,inv,tid,*,graph_scope=None,budget=None):
+def _preparation_sharing(db,inv,tid,*,graph_scope=None,budget=None,links=None,expected=None):
  from modules.archives.timelapse_lifetime_action import _sharing
- links,expected=_links(inv)
+ if links is None:links,expected=_links(inv)
  selected=[]
  for path in links:
   value=expected[path]
