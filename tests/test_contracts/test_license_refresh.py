@@ -12,6 +12,7 @@ from fastapi import HTTPException
 
 import license_manager
 from modules.system import license_refresh, routes_license
+from tests.test_contracts.test_license_clock import clock_env  # noqa: F401  (fixture)
 from tests.test_contracts.test_license_offline_import import owned_import  # noqa: F401  (fixture)
 from tests.test_contracts.test_paid_license_binding import device, portal  # noqa: F401  (fixtures)
 
@@ -753,11 +754,17 @@ def test_clock_allowance_replacement_requires_the_installed_key(app, key):
     assert app.lm.get_license().valid and app.lm.get_license().key == KEY
 
 
-def test_not_entitled_file_ending_after_the_allowance_is_refused(app):
-    installed = app.make(ago(days=30), ahead(days=5))
+def test_not_entitled_file_ending_after_the_allowance_is_refused(app, clock_env, monkeypatch):
+    # After 105 minutes from collection, NOW + 2 hours falls inside the 15-minute allowance.
+    wall, _, _, new_clock, _ = clock_env
+    clock = new_clock()
+    monkeypatch.setattr(app.lm, "license_clock", lambda: clock)
+    now = wall[0]
+    installed = app.make(now - timedelta(days=30), now + timedelta(days=5))
     app.lm.save_license_file(installed)
+    candidate = app.make(now - timedelta(seconds=1), now + timedelta(hours=2))
     with pytest.raises(HTTPException) as exc:
-        app.refresh(license_file=app.make(ago(seconds=1), ahead(hours=2)), refresh_status="not_entitled")
+        app.refresh(license_file=candidate, refresh_status="not_entitled")
     assert exc.value.status_code == 502
     assert app.path.read_text() == installed
 
