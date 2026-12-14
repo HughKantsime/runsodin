@@ -1,7 +1,9 @@
 """Allow signed deliveries, ledger identities and durable retry scheduling."""
 from importlib import import_module
+from uuid import uuid4
 
-from sqlalchemy import inspect
+from sqlalchemy import inspect, text
+from sqlalchemy.exc import IntegrityError
 
 from core.schema.migrator import MigrationError, validate_column_shape
 
@@ -17,15 +19,17 @@ SQLITE_TABLE = f"""CREATE TABLE filament_delivery_outbox (
     attempt_started_at DATETIME, outcome_reason TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP, usage_id INTEGER,
     attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at DATETIME,
+    legacy BOOLEAN NOT NULL DEFAULT FALSE, legacy_hold BOOLEAN NOT NULL DEFAULT FALSE,
+    upstream_used_before FLOAT, spool_birth_nonce TEXT,
     CONSTRAINT fk_filament_delivery_usage FOREIGN KEY(usage_id) REFERENCES spool_usage(id) ON DELETE SET NULL,
-    CONSTRAINT ck_filament_delivery_signed CHECK ({QUANTITY}),
+    CONSTRAINT ck_filament_delivery_signed CHECK (legacy OR ({QUANTITY})),
     CONSTRAINT ck_filament_delivery_state CHECK ({STATE_CHECK})
 )"""
 INDEXES = {
     "uq_filament_delivery_attempt_spool": "CREATE UNIQUE INDEX uq_filament_delivery_attempt_spool ON filament_delivery_outbox(print_job_id,spool_id) WHERE print_job_id IS NOT NULL",
     "uq_filament_delivery_usage": "CREATE UNIQUE INDEX uq_filament_delivery_usage ON filament_delivery_outbox(usage_id) WHERE usage_id IS NOT NULL",
-    "ix_filament_delivery_local_queue": "CREATE INDEX ix_filament_delivery_local_queue ON filament_delivery_outbox(spool_id,created_at,id) WHERE state IN ('pending','in_flight')",
-    "ix_filament_delivery_queue": "CREATE INDEX ix_filament_delivery_queue ON filament_delivery_outbox(spoolman_spool_id,created_at,id) WHERE state IN ('pending','in_flight')",
+    "ix_filament_delivery_local_queue": "CREATE INDEX ix_filament_delivery_local_queue ON filament_delivery_outbox(spool_id,created_at,id) WHERE state<>'sent'",
+    "ix_filament_delivery_queue": "CREATE INDEX ix_filament_delivery_queue ON filament_delivery_outbox(spoolman_spool_id,created_at,id) WHERE state<>'sent'",
 }
 
 
@@ -43,36 +47,59 @@ def apply(connection):
         "AND type IN ('index','trigger') AND sql IS NOT NULL LIMIT 1"
     ).first():
         raise MigrationError("Unexpected index or trigger on the existing Spoolman delivery table")
-    # The old writer only queued positive deductions. Never discard an unexpected historical row.
-    if connection.exec_driver_sql("SELECT 1 FROM filament_delivery_outbox WHERE grams_used=0 LIMIT 1").first():
-        raise MigrationError("A zero-gram Spoolman delivery needs review before upgrading.")
     if connection.dialect.name == "sqlite":
         connection.exec_driver_sql("ALTER TABLE filament_delivery_outbox RENAME TO filament_delivery_legacy")
         connection.exec_driver_sql(SQLITE_TABLE)
         names = ", ".join(LEGACY.outbox.columns.keys())
-        connection.exec_driver_sql(f"INSERT INTO filament_delivery_outbox ({names}) SELECT {names} FROM filament_delivery_legacy")
+        connection.exec_driver_sql(f"INSERT INTO filament_delivery_outbox ({names}, legacy) SELECT {names}, TRUE FROM filament_delivery_legacy")
         connection.exec_driver_sql("DROP TABLE filament_delivery_legacy")
     else:
         connection.exec_driver_sql(f"""ALTER TABLE filament_delivery_outbox
             ALTER COLUMN print_job_id DROP NOT NULL, DROP CONSTRAINT ck_filament_delivery_nonnegative,
             DROP CONSTRAINT uq_filament_delivery_attempt_spool,
-            ADD CONSTRAINT ck_filament_delivery_signed CHECK ({QUANTITY}),
+            ADD COLUMN legacy BOOLEAN NOT NULL DEFAULT TRUE,
+            ADD COLUMN legacy_hold BOOLEAN NOT NULL DEFAULT FALSE,
+            ADD COLUMN upstream_used_before FLOAT, ADD COLUMN spool_birth_nonce TEXT,
+            ADD CONSTRAINT ck_filament_delivery_signed CHECK (legacy OR ({QUANTITY})),
             ADD COLUMN usage_id INTEGER,
             ADD CONSTRAINT fk_filament_delivery_usage FOREIGN KEY(usage_id) REFERENCES spool_usage(id) ON DELETE SET NULL,
             ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0,
             ADD COLUMN next_attempt_at TIMESTAMP WITH TIME ZONE""")
-    # Earlier versions classified every requests.ConnectionError as pre-connect,
-    # including a reset after the peer received the body. The old reason cannot
-    # distinguish the two, so a background sweep must not replay these rows.
-    connection.exec_driver_sql("""UPDATE filament_delivery_outbox SET state='outcome_unknown',
-        outcome_reason='Spoolman did not confirm the previous delivery', updated_at=CURRENT_TIMESTAMP
-        WHERE state='pending' AND outcome_reason='connect_failed: ConnectionError'""")
-    connection.exec_driver_sql("""UPDATE filament_delivery_outbox SET state='failed',
-        outcome_reason='unlinked', updated_at=CURRENT_TIMESTAMP WHERE state='pending'
-        AND NOT EXISTS (SELECT 1 FROM spools WHERE spools.id=filament_delivery_outbox.spool_id
-          AND spools.spoolman_spool_id=filament_delivery_outbox.spoolman_spool_id)""")
+        connection.exec_driver_sql("ALTER TABLE filament_delivery_outbox ALTER COLUMN legacy SET DEFAULT FALSE")
+    # A deleted SQLite spool number can be reused by another organization.
+    connection.exec_driver_sql("""UPDATE filament_delivery_outbox SET spool_birth_nonce=(
+        SELECT economic_birth_nonce FROM spools WHERE spools.id=filament_delivery_outbox.spool_id)""")
     for ddl in INDEXES.values():
         connection.exec_driver_sql(ddl)
+
+
+def _validate_checks(connection):
+    # PostgreSQL rewrites floating point bounds and state lists. Exercise the
+    # actual checks, rolling back even a successful probe on an adopted table.
+    insert = text("""INSERT INTO filament_delivery_outbox
+        (id, spool_id, spoolman_spool_id, grams_used, state, legacy)
+        VALUES (:id, 1, 1, :grams, :state, :legacy)""")
+
+    def probe(grams, state="pending", *, legacy=False, forbidden=None):
+        savepoint = connection.begin_nested()
+        try:
+            connection.execute(insert, dict(id=uuid4().hex, grams=grams, state=state, legacy=legacy))
+        except IntegrityError as error:
+            name = getattr(getattr(error.orig, "diag", None), "constraint_name", None)
+            if not forbidden or (name != forbidden and forbidden not in str(error.orig)):
+                raise MigrationError("Spoolman delivery checks differ") from error
+        else:
+            if forbidden:
+                raise MigrationError("Spoolman delivery check missing: " + forbidden)
+        finally:
+            savepoint.rollback()
+
+    for grams in (0, float("inf"), float("-inf")):
+        probe(grams, forbidden="ck_filament_delivery_signed")
+    probe(1, "invalid", forbidden="ck_filament_delivery_state")
+    probe(0, legacy=True)
+    for state in ("pending", "in_flight", "sent", "failed", "outcome_unknown"):
+        probe(-1.5, state)
 
 
 def validate(connection):
@@ -83,7 +110,9 @@ def validate(connection):
                "spoolman_spool_id": "INTEGER NOT NULL", "grams_used": "FLOAT NOT NULL", "state": "VARCHAR(20) NOT NULL",
                "attempt_started_at": clock, "outcome_reason": "TEXT", "created_at": clock + " DEFAULT CURRENT_TIMESTAMP",
                "updated_at": clock + " DEFAULT CURRENT_TIMESTAMP", "usage_id": "INTEGER",
-               "attempts": "INTEGER NOT NULL DEFAULT 0", "next_attempt_at": clock}
+               "attempts": "INTEGER NOT NULL DEFAULT 0", "next_attempt_at": clock,
+               "legacy": "BOOLEAN NOT NULL DEFAULT FALSE", "legacy_hold": "BOOLEAN NOT NULL DEFAULT FALSE",
+               "upstream_used_before": "FLOAT", "spool_birth_nonce": "TEXT"}
     for name, shape in columns.items():
         validate_column_shape(connection, TABLE, name, shape)
     if inspector.get_pk_constraint(TABLE)["constrained_columns"] != ["id"]:
@@ -93,15 +122,11 @@ def validate(connection):
                           keys[0].get("options", {}).get("ondelete")) != (["usage_id"], "spool_usage", ["id"], "SET NULL"):
         raise MigrationError("Spoolman delivery usage reference differs")
     normal = LEGACY._normal_check
-    states = "'pending','in_flight','sent','failed','outcome_unknown'"
-    expected = {"ck_filament_delivery_signed": normal(QUANTITY),
-                "ck_filament_delivery_state": "state=anyarray[" + states + "]" if pg else "statein" + states}
-    if {i["name"]: normal(i["sqltext"]) for i in inspector.get_check_constraints(TABLE)} != expected:
-        raise MigrationError("Spoolman delivery checks differ")
+    _validate_checks(connection)
     indexes = {i["name"]: (i["column_names"], bool(i["unique"]),
                            normal(i.get("dialect_options", {}).get(connection.dialect.name + "_where", "")))
                for i in inspector.get_indexes(TABLE)}
-    queue = "state=anyarray['pending','in_flight']" if pg else "statein'pending','in_flight'"
+    queue = "state<>'sent'"
     if (indexes.get("uq_filament_delivery_attempt_spool") != (["print_job_id", "spool_id"], True, "print_job_idisnotnull") or
             indexes.get("uq_filament_delivery_usage") != (["usage_id"], True, "usage_idisnotnull") or
             indexes.get("ix_filament_delivery_local_queue") != (["spool_id", "created_at", "id"], False, queue) or

@@ -5,12 +5,17 @@ from importlib import import_module
 from threading import Event
 
 import pytest
+import requests
+
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from modules.archives import archive as archive_module
+from modules.inventory.spoolman_delivery import Outcome
 from tests.test_contracts.test_archive_persistence_accounting_behavior import archive_case, review_db
 from tests.test_contracts.test_education_classes_migration import native_engine, pg_engine
 
+REAL_SYNC = archive_module._sync_spoolman_consumption
 migration = import_module("core.schema.migrations.090_spoolman_delivery")
 
 
@@ -22,7 +27,7 @@ def test_upgrade_preserves_existing_delivery_and_signed_usage(native_engine):
             c.exec_driver_sql("PRAGMA foreign_keys=ON")
         c.exec_driver_sql("CREATE TABLE spool_usage(id INTEGER PRIMARY KEY)")
         c.exec_driver_sql("INSERT INTO spool_usage VALUES(77)")
-        c.exec_driver_sql("CREATE TABLE spools(id INTEGER PRIMARY KEY,spoolman_spool_id INTEGER)")
+        c.exec_driver_sql("CREATE TABLE spools(id INTEGER PRIMARY KEY,spoolman_spool_id INTEGER,economic_birth_nonce TEXT)")
         old.create(c)
         c.execute(old.insert().values(id="existing", print_job_id=19, spool_id=3, spoolman_spool_id=41,
                                       grams_used=1.25, state="outcome_unknown", outcome_reason="interrupted_in_flight"))
@@ -30,13 +35,16 @@ def test_upgrade_preserves_existing_delivery_and_signed_usage(native_engine):
         c.execute(old.insert(), [dict(id=name, print_job_id=i, spool_id=3, spoolman_spool_id=41,
             grams_used=2, state="pending", outcome_reason=reason) for i, (name, reason) in enumerate([
                 ("old-reset", "connect_failed: ConnectionError"), ("old-link", None)], 20)])
+        c.execute(old.insert().values(id="zero", print_job_id=22, spool_id=3, spoolman_spool_id=41,
+                                      grams_used=0, state="pending"))
         migration.apply(c)
         migration.validate(c)
         migration.apply(c)
         assert tuple(c.execute(old.select().where(old.c.id=="existing")).one()) == before
         assert c.exec_driver_sql("SELECT usage_id,attempts,next_attempt_at FROM filament_delivery_outbox WHERE id='existing'").one() == (None,0,None)
-        assert c.exec_driver_sql("SELECT id,state FROM filament_delivery_outbox WHERE id LIKE 'old-%' ORDER BY id").all() == [
-            ("old-link", "failed"), ("old-reset", "outcome_unknown")]
+        assert c.exec_driver_sql("SELECT id,state,outcome_reason FROM filament_delivery_outbox WHERE legacy ORDER BY id").all() == [
+            ("existing", "outcome_unknown", "interrupted_in_flight"), ("old-link", "pending", None),
+            ("old-reset", "pending", "connect_failed: ConnectionError"), ("zero", "pending", None)]
         insert = text("INSERT INTO filament_delivery_outbox(id,spool_id,spoolman_spool_id,usage_id,grams_used,state) "
                       "VALUES(:id,3,41,77,-2.75,'pending')")
         c.execute(insert, {"id": "correction"})
@@ -52,7 +60,7 @@ def test_upgrade_preserves_existing_delivery_and_signed_usage(native_engine):
 @pytest.fixture
 def queue(archive_case, monkeypatch):
     archive, engine = archive_case
-    monkeypatch.setattr(archive, "get_spoolman_url", lambda **kw: "configured")
+    monkeypatch.setattr(archive, "get_spoolman_url", lambda **kw: "http://example.invalid")
     with engine.begin() as c:
         c.exec_driver_sql("UPDATE spools SET spoolman_spool_id=42 WHERE id=7099")
         c.exec_driver_sql("INSERT INTO filament_delivery_outbox(id,spool_id,spoolman_spool_id,grams_used,state) "
@@ -65,9 +73,9 @@ def test_day_offline_capped_backoff_and_signed_order(queue, monkeypatch):
     calls = []
     offline = True
 
-    def deliver(remote, grams):
+    def deliver(base, remote, grams, *args):
         calls.append((remote, grams))
-        return ("pending", "connection refused") if offline else ("sent", None)
+        return Outcome("pending", "connection refused") if offline else Outcome("sent")
 
     monkeypatch.setattr(archive, "_sync_spoolman_consumption", deliver)
     elapsed = 0
@@ -95,11 +103,11 @@ def test_two_workers_cannot_take_a_live_claim_or_its_successor(queue, monkeypatc
     started, release = Event(), Event()
     calls = []
 
-    def deliver(remote, grams):
+    def deliver(base, remote, grams, *args):
         calls.append(grams)
         started.set()
         assert release.wait(5)
-        return "sent", None
+        return Outcome("sent")
 
     monkeypatch.setattr(archive, "_sync_spoolman_consumption", deliver)
     with ThreadPoolExecutor(1) as pool:
@@ -130,7 +138,7 @@ def test_unlink_during_safe_connection_failure_cannot_resurrect_a_retry(queue, r
     def disconnect(*args):
         update_spool(7099, SpoolUpdate(spoolman_spool_id=None),
                      current_user={"id": 3, "role": "admin", "group_id": 1}, db=review_db)
-        return "pending", "connection refused"
+        return Outcome("pending", "connection refused")
 
     monkeypatch.setattr(archive, "_sync_spoolman_consumption", disconnect)
     assert archive.deliver_filament_outbox()["failed"] == 1
@@ -138,26 +146,34 @@ def test_unlink_during_safe_connection_failure_cannot_resurrect_a_retry(queue, r
         assert c.exec_driver_sql("SELECT state,outcome_reason FROM filament_delivery_outbox").all() == [("failed","unlinked")]*2
 
 
-def test_ambiguous_transport_and_missing_spool_are_never_auto_retried(queue, monkeypatch):
-    import requests
-    from modules.inventory import services
+@pytest.mark.parametrize("status,expected", [(404, "failed"), (503, "outcome_unknown"), (None, "outcome_unknown")])
+def test_ambiguous_transport_and_missing_spool_are_never_auto_retried(queue, monkeypatch, status, expected):
+    from core import spoolman_client
     archive, engine = queue
-    monkeypatch.setattr(services, "get_spoolman_url", lambda: "configured")
+    monkeypatch.setattr(archive, "_sync_spoolman_consumption", REAL_SYNC)
+    monkeypatch.setattr(spoolman_client, "spoolman_destination_ips", lambda *a: ["192.0.2.1"])
+    calls = []
 
-    def send_with_404(base, spool, grams):
-        if grams == 4:
-            raise requests.ConnectionError("peer reset after reading request")
+    def receive(session, method, url, **kwargs):
+        calls.append(method)
         response = requests.Response()
-        response.status_code = 404
+        if method == "GET":
+            response.status_code = 200
+            response._content = b'{"used_weight": 123.25}'
+        else:
+            with engine.connect() as c:
+                assert c.exec_driver_sql("SELECT upstream_used_before FROM filament_delivery_outbox WHERE id='a'").scalar_one() == 123.25
+            if not status:
+                raise requests.ConnectionError("reset")
+            response.status_code = status
         return response
 
-    monkeypatch.setattr(services, "_post_spoolman_usage", send_with_404)
-    monkeypatch.setattr(archive, "_sync_spoolman_consumption", services.deliver_spoolman_usage)
-    counts = archive.deliver_filament_outbox()
-    assert counts["outcome_unknown"] == counts["failed"] == 1
+    monkeypatch.setattr(requests.Session, "request", receive)
+    assert archive.deliver_filament_outbox()[expected] == 1
     assert sum(archive.deliver_filament_outbox().values()) == 0
+    assert calls == ["GET", "PUT"]
     with engine.connect() as c:
-        assert c.exec_driver_sql("SELECT outcome_reason FROM filament_delivery_outbox WHERE id='b'").scalar_one() == "spool missing in Spoolman"
+        assert c.exec_driver_sql("SELECT attempts FROM filament_delivery_outbox WHERE id='b'").scalar_one() == 0
 
 
 def test_legacy_manual_changes_and_ams_never_enqueue(archive_case, review_db, monkeypatch):
@@ -165,39 +181,28 @@ def test_legacy_manual_changes_and_ams_never_enqueue(archive_case, review_db, mo
     from core.config import settings
     from core.print_attempts import sqlalchemy_runner
     archive, engine = archive_case
-    monkeypatch.setattr(settings, "spoolman_url", "http://configured.invalid")
     run = sqlalchemy_runner(review_db)
     review_db.execute(text("UPDATE spools SET spoolman_spool_id=42 WHERE id=7099"))
+    monkeypatch.setattr(settings, "spoolman_url", "")
     filament_ledger.record_manual_usage(run, 7099, 3)
+    monkeypatch.setattr(settings, "spoolman_url", "http://configured.invalid")
     filament_ledger.record_weighed_spool(run, 7099, 990)
     filament_ledger.record_balance_edit(run, 7099, 995)
     filament_ledger.record_ams_measurement(run, 7099, 950, 9)
     review_db.commit()
+    assert sum(archive.deliver_filament_outbox().values()) == 0
     with engine.connect() as c:
         assert c.exec_driver_sql("SELECT id FROM filament_delivery_outbox").all() == []
 
 def test_crashed_claim_is_recovered_on_sweep_without_a_job_event(queue, monkeypatch):
-    import asyncio
-    from modules.archives.services import run_filament_sweeper
-
     archive, engine = queue
     with engine.begin() as c:
         c.exec_driver_sql("UPDATE filament_delivery_outbox SET state='in_flight',outcome_reason='claim:old',"
                           "attempt_started_at='2000-01-01' WHERE id='a'")
-    sent = []
-    stop = Event()
-
-    def deliver(remote, grams):
-        sent.append(grams)
-        stop.set()
-        return "sent", None
-
-    monkeypatch.setattr(archive, "_sync_spoolman_consumption", deliver)
-    asyncio.run(asyncio.wait_for(run_filament_sweeper(stop_event=stop, interval=0), timeout=5))
-    assert sent == [-1]
-    with engine.connect() as c:
-        assert c.exec_driver_sql("SELECT state FROM filament_delivery_outbox ORDER BY id").scalars().all() == ["outcome_unknown","sent"]
+    assert archive.recover_stale_outbox_claims(include_legacy=False) == 1
     assert sum(archive.deliver_filament_outbox().values()) == 0
+    with engine.connect() as c:
+        assert c.exec_driver_sql("SELECT state FROM filament_delivery_outbox ORDER BY id").scalars().all() == ["outcome_unknown","pending"]
 
 
 def test_restore_validates_delivery_indexes_and_missing_ledger_is_readopted(tmp_path):
@@ -221,38 +226,21 @@ def test_restore_validates_delivery_indexes_and_missing_ledger_is_readopted(tmp_
         engine.dispose()
 
 
-@pytest.mark.parametrize("error,expected_state", [("refused", "pending"), ("reset", "outcome_unknown")])
-def test_wrapped_requests_connection_error_requires_preconnect_evidence(monkeypatch, error, expected_state):
-    import requests
-    from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
-    from modules.inventory import services
-
-    reason = NewConnectionError(None, "connection refused") if error == "refused" else ProtocolError("connection reset")
-
-    def send(*args):
-        raise requests.ConnectionError(MaxRetryError(None, "/use", reason))
-
-    monkeypatch.setattr(services, "_post_spoolman_usage", send)
-    monkeypatch.setattr(services, "get_spoolman_url", lambda: "configured")
-    assert services.deliver_spoolman_usage(42, 2)[0] == expected_state
-
-
 def test_default_reporting_delivers_the_committed_archive_once(archive_case, monkeypatch):
-    import requests
     from core import spoolman_client
     from core.config import settings
-    from modules.inventory.services import deliver_spoolman_usage
 
     archive, engine = archive_case
     monkeypatch.setattr(settings, "spoolman_url", "http://spoolman.invalid")
     monkeypatch.setattr(spoolman_client, "spoolman_destination_ips", lambda host, port: ["192.0.2.1"])
-    monkeypatch.setattr(archive, "_sync_spoolman_consumption", deliver_spoolman_usage)
+    monkeypatch.setattr(archive, "_sync_spoolman_consumption", REAL_SYNC)
     received = []
 
     def receive(session, method, url, **kwargs):
-        received.append((method, url, kwargs["json"]))
+        received.append((method, url, kwargs.get("json")))
         response = requests.Response()
         response.status_code = 200
+        response._content = b'{"used_weight": 200}'
         return response
 
     monkeypatch.setattr(requests.Session, "request", receive)
@@ -262,24 +250,258 @@ def test_default_reporting_delivers_the_committed_archive_once(archive_case, mon
     assert received == []
     assert archive.deliver_filament_outbox()["sent"] == 1
     assert archive.deliver_filament_outbox()["sent"] == 0
-    assert received == [("PUT", "http://spoolman.invalid/api/v1/spool/42/use", {"use_weight": 40})]
+    assert received == [("GET", "http://spoolman.invalid/api/v1/spool/42", None),
+                        ("PUT", "http://spoolman.invalid/api/v1/spool/42/use", {"use_weight": 40})]
 
 
-def test_unexpected_legacy_zero_stops_upgrade_with_history_intact(tmp_path):
-    from sqlalchemy import create_engine, inspect
-    from core.schema.migrator import MigrationError
+def test_legacy_drain_preserves_released_behavior_and_skips_zero(queue, monkeypatch):
+    from modules.inventory import services
+    archive, engine = queue
+    with engine.begin() as c:
+        c.exec_driver_sql("UPDATE filament_delivery_outbox SET legacy=TRUE,grams_used=0 WHERE id='a'")
+        c.exec_driver_sql("UPDATE filament_delivery_outbox SET legacy=TRUE,grams_used=3 WHERE id='b'")
+    calls = []
+    monkeypatch.setattr(services, "get_spoolman_url", lambda: "http://example.invalid")
 
-    engine = create_engine(f"sqlite:///{tmp_path / 'zero.db'}")
-    old = migration.LEGACY.outbox
+    def refused(base, remote, grams, **kwargs):
+        calls.append((remote, grams))
+        raise requests.ConnectionError()
+
+    monkeypatch.setattr(services, "_post_spoolman_usage", refused)
+    assert sum(archive.deliver_filament_outbox(include_legacy=False).values()) == 0
+    assert archive.deliver_filament_outbox()["pending"] == 1
+    assert calls == [(42, 3)]
+    with engine.connect() as c:
+        assert c.exec_driver_sql("SELECT attempts,outcome_reason,next_attempt_at FROM filament_delivery_outbox ORDER BY id").all() == [
+            (0, None, None), (1, "connect_failed: ConnectionError", None)]
+
+
+@pytest.mark.parametrize("status,delay", [(503, 60), (429, 3600), (200, 60)])
+def test_read_failure_never_puts(queue, monkeypatch, status, delay):
+    from core import spoolman_client
+    archive, engine = queue
+    monkeypatch.setattr(archive, "_sync_spoolman_consumption", REAL_SYNC)
+    monkeypatch.setattr(spoolman_client, "spoolman_destination_ips", lambda *a: ["192.0.2.1"])
+    calls = []
+
+    def receive(session, method, url, **kw):
+        calls.append(method)
+        response = requests.Response()
+        response.status_code = status
+        response.headers["Retry-After"] = "7200"
+        response._content = b'{}'
+        return response
+
+    monkeypatch.setattr(requests.Session, "request", receive)
+    assert archive.deliver_filament_outbox()["pending"] == 1
+    assert calls == ["GET"]
+    with engine.connect() as c:
+        start, due = c.exec_driver_sql("SELECT updated_at,next_attempt_at FROM filament_delivery_outbox WHERE id='a'").one()
+        assert (datetime.fromisoformat(due) - datetime.fromisoformat(start)).total_seconds() == delay
+
+
+def test_shutdown_during_put_resolution_is_bounded_and_stops_send(queue, monkeypatch):
+    from core import spoolman_client
+    from modules.archives.services import start_filament_sweeper
+    from time import monotonic
+    archive, engine = queue
+    monkeypatch.setattr(archive, "_delivery_stop", Event())
+    monkeypatch.setattr(archive, "_sync_spoolman_consumption", REAL_SYNC)
+    started, release, finished = Event(), Event(), Event()
+    calls = []
+    original = archive.deliver_filament_outbox
+
+    def drain(**kwargs):
+        try:
+            return original(**kwargs)
+        finally:
+            finished.set()
+
+    def resolve(*args):
+        if calls:
+            started.set()
+            assert release.wait(5)
+        return ["192.0.2.1"]
+
+    def receive(session, method, url, **kw):
+        calls.append(method)
+        response = requests.Response()
+        response.status_code = 200
+        response._content = b'{"used_weight":1}'
+        return response
+
+    monkeypatch.setattr(archive, "deliver_filament_outbox", drain)
+    monkeypatch.setattr(spoolman_client, "spoolman_destination_ips", resolve)
+    monkeypatch.setattr(requests.Session, "request", receive)
+    stop = start_filament_sweeper(interval=0.01)
     try:
-        with engine.begin() as c:
-            old.create(c)
-            c.execute(old.insert().values(id="zero", print_job_id=1, spool_id=2, spoolman_spool_id=3,
-                                          grams_used=0, state="sent"))
-        with pytest.raises(MigrationError, match="zero-gram"), engine.begin() as c:
-            migration.apply(c)
-        with engine.connect() as c:
-            assert c.execute(old.select()).one().grams_used == 0
-            assert "usage_id" not in {col["name"] for col in inspect(c).get_columns(migration.TABLE)}
+        assert started.wait(3)
+        before = monotonic()
+        stop()
+        assert monotonic() - before < 2
     finally:
-        engine.dispose()
+        release.set()
+        stop()
+    assert finished.wait(2)
+    assert calls == ["GET"]
+
+
+def test_restore_holds_old_and_new_pending_through_restart(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    import sqlite3
+    from sqlalchemy import create_engine
+    from core.schema import bootstrap_database
+    from modules.system import backup_service as backup
+
+    path = tmp_path / "live.db"
+    url = "sqlite:///" + str(path)
+    engine = create_engine(url)
+    bootstrap_database(engine)
+    with engine.begin() as c:
+        c.exec_driver_sql("""INSERT INTO filament_delivery_outbox
+            (id,spool_id,spoolman_spool_id,grams_used,state,legacy,outcome_reason) VALUES
+            ('old',1,41,4,'pending',TRUE,'old reason'),('new',2,42,5,'pending',FALSE,NULL)""")
+    engine.dispose()
+    candidate, _ = backup.create_online_backup(url)
+    backup.stage_restore(candidate, url)
+    backup.apply_pending_restore(url, pid_file=None)
+    bootstrap_database(engine)
+    engine.dispose()
+    assert backup.finalize_pending_restore(url, pid_file=None)["status"] == "restored"
+    bootstrap_database(engine)
+    engine.dispose()
+
+    @contextmanager
+    def database():
+        with sqlite3.connect(path) as db:
+            yield db
+
+    monkeypatch.setattr(archive_module, "get_db", database)
+    monkeypatch.setattr(archive_module, "get_spoolman_url", lambda **kw: "configured")
+    assert sum(archive_module.deliver_filament_outbox().values()) == 0
+    with database() as db:
+        assert db.execute("SELECT state,legacy_hold,outcome_reason,attempts FROM filament_delivery_outbox ORDER BY id").fetchall() == [
+            ("outcome_unknown", 0, "restored from backup", 0), ("pending", 1, "old reason", 0)]
+
+
+@pytest.fixture
+def operator(queue, monkeypatch):
+    from core.db import get_db
+    from core.dependencies import get_current_user
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import Session
+    from modules.inventory.routes import spoolman
+    from modules.archives import services
+
+    archive, engine = queue
+    actor = {"role": "admin", "group_id": 1, "id": 3}
+    wakes = []
+    monkeypatch.setattr(services, "retry_filament_deliveries", lambda: wakes.append(True))
+    monkeypatch.setattr(spoolman, "get_spoolman_url", lambda db: "http://example.invalid")
+    monkeypatch.setattr(spoolman, "usage_request", lambda base, remote: (Outcome("sent"), 82.5))
+    with engine.begin() as c:
+        c.exec_driver_sql("""UPDATE filament_delivery_outbox SET state='outcome_unknown',
+            upstream_used_before=78.5,attempts=1,outcome_reason='HTTP 503' WHERE id='a'""")
+        c.exec_driver_sql("""INSERT INTO filament_delivery_outbox(id,spool_id,spoolman_spool_id,grams_used,state)
+            VALUES ('other',7101,43,5,'failed')""")
+
+    def database():
+        with Session(engine) as db:
+            yield db
+
+    app = FastAPI()
+    app.include_router(spoolman.router)
+    app.dependency_overrides[get_current_user] = lambda: actor
+    app.dependency_overrides[get_db] = database
+    with TestClient(app) as client:
+        yield client, actor, engine, wakes
+
+
+def test_counts_evidence_permissions_and_order(operator):
+    client, actor, engine, wakes = operator
+    url = "/spoolman/deliveries"
+    assert client.get(url).json() == {"count": 2, "spools": {"7099": 1}}
+    assert client.get(url + "/7101").status_code == 404
+    data = client.get(url + "/7099").json()
+    assert data["current_used"] == 82.5 and data["can_act"]
+    first, second = data["rows"]
+    assert first["upstream_used_before"] == 78.5 and first["grams_used"] == 4
+    assert first["reason"] == "HTTP 503" and not first["waiting"] and second["waiting"]
+    assert "print_job_id" not in first
+    assert client.post(url + "/7099/b", json=dict(action="retry", attempts=0, state="pending")).status_code == 409
+    body = dict(action="send_again", attempts=1, state="outcome_unknown")
+    assert client.post(url + "/7101/other", json=body).status_code == 404
+    actor.update(_auth_kind="user_api_token", _token_scopes=["read:spools"])
+    assert client.get(url + "/7099").status_code == 200
+    assert client.post(url + "/7099/a", json=body).status_code == 403
+    actor.update(role="operator", _auth_kind="session_jwt", _token_scopes=[])
+    assert client.get(url).json() == {"count": None, "spools": {"7099": 1}}
+    assert not client.get(url + "/7099").json()["can_act"]
+    assert client.post(url + "/7099/a", json=body).status_code == 403
+    assert not wakes
+
+
+@pytest.mark.parametrize("action,state,legacy", [
+    ("send_again", "outcome_unknown", False), ("mark_sent", "outcome_unknown", False),
+    ("send_again", "pending", True), ("mark_sent", "pending", True),
+    ("retry", "failed", False), ("retry", "pending", False),
+])
+def test_operator_resolves_only_reviewed_attempt_and_audits(operator, action, state, legacy):
+    import json
+    client, actor, engine, wakes = operator
+    with engine.begin() as c:
+        c.execute(text("""UPDATE filament_delivery_outbox SET state=:state,legacy=:old,legacy_hold=:old,
+            next_attempt_at='2099-01-01' WHERE id='a'"""), dict(state=state, old=legacy))
+    url = "/spoolman/deliveries/7099/a"
+    body = dict(action=action, state=state, attempts=1)
+    assert client.post(url, json={**body, "attempts": 0}).status_code == 409
+    if legacy:
+        assert client.post(url, json={**body, "action": "retry"}).status_code == 409
+    response = client.post(url, json=body)
+    assert response.status_code == 200, response.text
+    assert wakes == [True]
+    with engine.begin() as c:
+        result = c.exec_driver_sql("SELECT state,legacy_hold,next_attempt_at FROM filament_delivery_outbox WHERE id='a'").one()
+        assert result == ("sent" if action == "mark_sent" else "pending", 0, None)
+        details = c.execute(text("SELECT details FROM audit_logs WHERE action=:action"),
+                            {"action": "spoolman." + action}).scalar_one()
+        assert json.loads(details)["actor_id"] == 3
+        c.exec_driver_sql("UPDATE filament_delivery_outbox SET attempts=2,state='outcome_unknown' WHERE id='a'")
+    assert client.post(url, json=body).status_code == 409
+
+
+def test_orphaned_delivery_does_not_follow_reused_spool_id(operator):
+    client, actor, engine, wakes = operator
+    with engine.begin() as c:
+        c.exec_driver_sql("UPDATE filament_delivery_outbox SET spool_birth_nonce='previous' WHERE id='a'")
+    url = "/spoolman/deliveries"
+    assert client.get(url).json()["spools"] == {}
+    assert [r["id"] for r in client.get(url + "/7099").json()["rows"]] == ["b"]
+    assert client.post(url + "/7099/a", json=dict(action="mark_sent", state="outcome_unknown", attempts=1)).status_code == 404
+
+
+@pytest.mark.parametrize("action,expected", [("send_again", [4, -1]), ("mark_sent", [-1])])
+def test_operator_choice_releases_only_the_intended_sends(operator, queue, monkeypatch, action, expected):
+    from core import spoolman_client
+    from modules.archives import services
+    client, actor, engine, wakes = operator
+    archive, _ = queue
+    monkeypatch.setattr(archive, "_sync_spoolman_consumption", REAL_SYNC)
+    monkeypatch.setattr(spoolman_client, "spoolman_destination_ips", lambda *a: ["192.0.2.1"])
+    monkeypatch.setattr(services, "retry_filament_deliveries", lambda: archive.deliver_filament_outbox(include_legacy=False))
+    puts = []
+
+    def receive(session, method, url, **kwargs):
+        if method == "PUT":
+            puts.append(kwargs["json"]["use_weight"])
+        response = requests.Response()
+        response.status_code = 200
+        response._content = b'{"used_weight":20}'
+        return response
+
+    monkeypatch.setattr(requests.Session, "request", receive)
+    assert client.post("/spoolman/deliveries/7099/a", json=dict(action=action, attempts=1, state="outcome_unknown")).status_code == 200
+    assert puts == expected
+    assert sum(archive.deliver_filament_outbox().values()) == 0
+    assert client.get("/spoolman/deliveries").json()["spools"] == {}

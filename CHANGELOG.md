@@ -6,7 +6,6 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
-- If ODIN cannot connect to Spoolman, it retries queued filament deductions in spool order, even if no more prints finish.
 - Two-nozzle Bambu printers: each AMS slot shows which nozzle it feeds, in the web app and the API.
 - ODIN alerts administrators when the data disk is nearly full (under 10% or 2 GB free). The alert repeats at most once a day while space stays low, and a new drop counts as a new alert only after free space has recovered to at least 12% and 3 GB.
 - Spools and the filament library have an Export control (CSV or JSON) that downloads exactly the rows your current search and filters show. It is offered on tablet and desktop widths, on plans that include export.
@@ -14,6 +13,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Changed
 
+- When Spoolman does not confirm a new filament deduction, ODIN waits for an administrator to send it again or mark it as sent. Check Settings or the spool to see which deliveries need attention.
 - On installations without organisations, ODIN can now deduct measured filament when a print started at the printer is linked to a queued job while it runs. This works for a Klipper printer with one confirmed filament slot or a Bambu print that used one identified tray. Rack-fed Bambu H3C prints and controlled reprints can be settled by hand.
 - On an installation without organisations, a print started at the printer now deducts its measured filament when ODIN can identify the spool on a single-slot Klipper printer or the one tray used on a Bambu printer. If filament use was already logged by hand on that spool since the print started, ODIN skips the automatic deduction and asks you to settle the print.
 - PostgreSQL backups made with ODIN 2.10.0 can be restored after a later update changes the database schema.

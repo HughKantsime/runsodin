@@ -116,7 +116,7 @@ def _destination(base: str):
     return parsed.hostname, port, spoolman_destination_ips(parsed.hostname, port)
 
 
-def spoolman_request(method: str, path: str, *, url: str | None = None, timeout: float = 10, **kwargs):
+def spoolman_request(method: str, path: str, *, url: str | None = None, timeout: float = 10, before_request=None, **kwargs):
     """One validated, pinned, redirect-free request to the configured Spoolman.
 
     The host is resolved once (core.webhook_utils.pinned_device_destination: device policy
@@ -135,6 +135,8 @@ def spoolman_request(method: str, path: str, *, url: str | None = None, timeout:
         session.trust_env = False
         session.proxies = {}
         with _pin_dns(hostname, port, addresses):
+            if before_request is not None:
+                before_request()
             return session.request(method, base + path, timeout=timeout, allow_redirects=False, **kwargs)
 
 

@@ -7,15 +7,18 @@ helper from here — go through services.py.
 """
 
 import logging
-from typing import Annotated, List, Optional
+from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from core.audit import log_audit
 from core.db import get_db
-from core.rbac import require_action, require_role
+from core.rbac import check_org_access, check_org_write, require_action, require_role
+from modules.inventory.spoolman_delivery import EARLIER_DELIVERY, usage_request
 from core.spoolman_client import MAX_SPOOLMAN_ID, SPOOLMAN_MAX_ROWS
 from core.spoolman_settings import get_spoolman_url
 from modules.inventory.spoolman_projection import project_spool
@@ -153,3 +156,102 @@ async def get_spoolman_filaments(
     if not spoolman_url:
         raise HTTPException(status_code=400, detail="Spoolman URL not configured")
     return await _fetch_filaments(url=spoolman_url)
+
+
+class DeliveryDecision(BaseModel):
+    action: Literal["retry", "send_again", "mark_sent"]
+    attempts: int = Field(ge=0)
+    state: Literal["pending", "failed", "outcome_unknown"]
+
+
+_DELIVERY_OWNER = """s.id=d.spool_id AND s.economic_birth_nonce IS NOT DISTINCT FROM d.spool_birth_nonce"""
+
+
+@router.get("/deliveries")
+def delivery_summary(current_user: dict = Depends(require_role("viewer", scope="read:spools")),
+                     db: Session = Depends(get_db)):
+    """One badge query for the whole roster. Only Settings gets an installation total."""
+    rows = db.execute(text(f"""SELECT d.spool_id, s.id, s.org_id, d.state, COUNT(*)
+        FROM filament_delivery_outbox d LEFT JOIN spools s ON {_DELIVERY_OWNER}
+        WHERE d.grams_used<>0 AND (d.state IN ('failed','outcome_unknown') OR (d.legacy AND d.state='pending'))
+        GROUP BY d.spool_id, s.id, s.org_id, d.state"""))
+    badges = {}
+    count = 0
+    for spool_id, live_id, org, state, total in rows:
+        if state != "pending":
+            count += total
+        if live_id is not None and check_org_access(current_user, org):
+            badges[spool_id] = badges.get(spool_id, 0) + total
+    return {"count": count if current_user["role"] == "admin" else None, "spools": badges}
+
+
+def _delivery_spool(db, user, spool_id, *, write=False):
+    if write:
+        # Serialize decisions with unlinking, including on SQLite.
+        db.execute(text("UPDATE spools SET id=id WHERE id=:id"), {"id": spool_id})
+    spool = db.execute(text("SELECT org_id,spoolman_spool_id FROM spools WHERE id=:id"), {"id": spool_id}).first()
+    allowed = check_org_write if write else check_org_access
+    if not spool or not allowed(user, spool.org_id):
+        raise HTTPException(404, "Spool not found")
+    return spool
+
+
+@router.get("/deliveries/{spool_id}")
+def spool_deliveries(spool_id: int, current_user: dict = Depends(require_role("viewer", scope="read:spools")),
+                     db: Session = Depends(get_db)):
+    spool = _delivery_spool(db, current_user, spool_id)
+    rows = db.execute(text(f"""SELECT d.id,d.spoolman_spool_id,d.grams_used,d.state,d.created_at,d.attempts,
+        d.legacy,d.legacy_hold,d.upstream_used_before,
+        CASE WHEN d.state<>'in_flight' THEN d.outcome_reason END AS reason,
+        CASE WHEN d.state<>'sent' THEN {EARLIER_DELIVERY} ELSE FALSE END AS waiting
+        FROM filament_delivery_outbox d JOIN spools s ON {_DELIVERY_OWNER}
+        WHERE d.spool_id=:id ORDER BY COALESCE(d.created_at,'1970-01-01'),d.id"""), {"id": spool_id}).mappings().all()
+    base = get_spoolman_url(db)
+    remote = spool.spoolman_spool_id
+    current = None
+    if base and remote and any(r.spoolman_spool_id == remote and
+            (r.state == "outcome_unknown" or (r.legacy and r.state == "pending")) for r in rows):
+        _, current = usage_request(base, remote)
+    return {"rows": rows, "linked_id": remote, "current_used": current,
+            "can_act": current_user["role"] == "admin" and check_org_write(current_user, spool.org_id)}
+
+
+@router.post("/deliveries/{spool_id}/{delivery_id}")
+def decide_delivery(spool_id: int, delivery_id: str, body: DeliveryDecision,
+                    current_user: dict = Depends(require_role("admin", scope="write:spools")),
+                    db: Session = Depends(get_db)):
+    from modules.archives.services import retry_filament_deliveries
+
+    spool = _delivery_spool(db, current_user, spool_id, write=True)
+    params = {"delivery": delivery_id, "spool": spool_id, "state": body.state, "attempts": body.attempts}
+    row = db.execute(text(f"""SELECT d.state,d.legacy,d.spoolman_spool_id,{EARLIER_DELIVERY} AS waiting
+        FROM filament_delivery_outbox d JOIN spools s ON {_DELIVERY_OWNER}
+        WHERE d.id=:delivery AND d.spool_id=:spool AND d.grams_used<>0"""), params).first()
+    if not row:
+        raise HTTPException(404, "Delivery not found")
+    uncertain = row.state == "outcome_unknown" or (row.legacy and row.state == "pending")
+    if uncertain != (body.action in ("send_again", "mark_sent")):
+        raise HTTPException(409, "Check the latest delivery status before choosing an action.")
+    mark = body.action == "mark_sent"
+    if not mark:
+        if row.waiting:
+            raise HTTPException(409, "Waiting behind an earlier delivery.")
+        if row.spoolman_spool_id != spool.spoolman_spool_id:
+            raise HTTPException(409, "Link the original Spoolman spool before trying again.")
+        if not get_spoolman_url(db):
+            raise HTTPException(409, "Set the Spoolman URL in Settings first.")
+    # A deliberate resend is a new attempt under the safe retry rules. A
+    # stale decision cannot replay a later unknown result of the same row.
+    changed = db.execute(text("""UPDATE filament_delivery_outbox SET state=:new_state,
+        legacy=CASE WHEN :mark THEN legacy ELSE FALSE END, legacy_hold=FALSE,
+        outcome_reason=NULL, next_attempt_at=NULL, updated_at=CURRENT_TIMESTAMP
+        WHERE id=:delivery AND spool_id=:spool AND state=:state AND attempts=:attempts"""),
+        {**params, "new_state": "sent" if mark else "pending", "mark": mark})
+    if changed.rowcount != 1:
+        raise HTTPException(409, "This delivery has changed. Refresh and check it again.")
+    log_audit(db, "spoolman." + body.action, "spool", spool_id,
+              {"delivery_id": delivery_id, "actor_id": current_user.get("id"), "previous_state": body.state,
+               "attempts": body.attempts})
+    db.commit()
+    retry_filament_deliveries()
+    return {"success": True}

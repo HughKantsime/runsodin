@@ -342,6 +342,8 @@ ROLE_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/orders/{order_id}/owed"): "viewer",
     ("GET", "/api/spools/labels/designs"): "viewer",
     ("GET", "/api/spools/labels/render"): "viewer",
+    ("GET", "/api/spoolman/deliveries"): "viewer",
+    ("GET", "/api/spoolman/deliveries/{spool_id}"): "viewer",
     ("GET", "/api/spools/groups"): "viewer",
     ("GET", "/api/spools/locations"): "viewer",
     ("GET", "/api/alert-preferences/first-layer-support"): "viewer",
@@ -408,6 +410,7 @@ WRITE_EXEMPTIONS: dict[tuple[str, str], str] = {
     ("GET", "/api/budgets/current"): "Viewer reads their own monthly budget",
     ("POST", "/api/system/diagnostics"): "Admin diagnostics read; install-wide logs additionally require interactive superadmin and controlled acknowledgement.",
     ("PUT", "/api/printers/{printer_id}/maintenance-state"): "Safety hold administration is fixed admin-only, with write:printers scope and owner check; not delegable via the permissions matrix.",
+    ("POST", "/api/spoolman/deliveries/{spool_id}/{delivery_id}"): "admin role; audited resolution can repeat a filament deduction",
     ("POST", "/api/inventory/conflicts/resolve"): "admin role; audited explicit inventory conflict resolution is stricter than spools.edit",
     # Platform administration (superadmin)
     **{(m, p): _SUPERADMIN for m, p in [

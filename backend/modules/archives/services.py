@@ -17,15 +17,29 @@ def create_print_archive(*args, **kwargs):
     return create(*args, **kwargs)
 
 
-async def run_filament_sweeper(*, stop_event, interval=60):
-    import asyncio
-    import logging
-    from .archive import deliver_filament_outbox, recover_stale_outbox_claims
+def retry_filament_deliveries():
+    from .archive import _deliver_outbox_in_background
+    _deliver_outbox_in_background(include_legacy=False)
 
-    while not stop_event.is_set():
-        await asyncio.sleep(interval)  # startup already drains once
-        try:
-            await asyncio.to_thread(recover_stale_outbox_claims)
-            await asyncio.to_thread(deliver_filament_outbox, stop_event=stop_event)
-        except Exception:
-            logging.getLogger(__name__).exception("Spoolman delivery sweep failed")
+
+def start_filament_sweeper(interval=60):
+    import logging
+    from threading import Thread
+    from .archive import _delivery_stop, deliver_filament_outbox, recover_stale_outbox_claims
+
+    def sweep():
+        while not _delivery_stop.wait(interval):
+            try:
+                recover_stale_outbox_claims(include_legacy=False)
+                deliver_filament_outbox(stop_event=_delivery_stop, include_legacy=False)
+            except Exception:
+                logging.getLogger(__name__).exception("Spoolman delivery sweep failed")
+
+    worker = Thread(target=sweep, daemon=True, name="spoolman-sweeper")
+    worker.start()
+
+    def stop():
+        _delivery_stop.set()
+        worker.join(timeout=0.5)
+
+    return stop

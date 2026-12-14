@@ -1,3 +1,4 @@
+import { DeliveryCount } from '../inventory/SpoolmanDeliveries'
 import EnergyTariffSetting from './EnergyTariffSetting'
 import DisplayCurrencySetting from './DisplayCurrencySetting'
 import ThemeSettings from './ThemeSettings'
@@ -435,6 +436,7 @@ export default function GeneralTab() {
             </Button>
           </div>
         </div>
+        {principal?.role === 'admin' && <DeliveryCount audience={String(principal.id)} />}
         {testSpoolman.isSuccess && (
           <p className={`mt-2 text-sm ${testSpoolman.data?.success ? 'text-green-400' : 'text-red-400'}`}>
             {testSpoolman.data?.message || (testSpoolman.data?.success ? 'Connection successful!' : 'Connection failed')}

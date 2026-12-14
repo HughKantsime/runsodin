@@ -133,7 +133,32 @@ export interface SpoolmanImportResult {
   filament_ids: number[]
 }
 
+export type DeliveryAction = 'retry' | 'send_again' | 'mark_sent'
+
+export interface SpoolmanDelivery {
+  id: string
+  spoolman_spool_id: number
+  grams_used: number
+  created_at: string | null
+  state: 'pending' | 'in_flight' | 'sent' | 'failed' | 'outcome_unknown'
+  reason: string | null
+  attempts: number
+  legacy: boolean
+  legacy_hold: boolean
+  waiting: boolean
+  upstream_used_before: number | null
+}
+
 export const spoolman = {
+  deliverySummary: (): Promise<{ count: number | null; spools: Record<number, number> }> =>
+    fetchAPI('/spoolman/deliveries'),
+  deliveries: (spoolId: number): Promise<{
+    rows: SpoolmanDelivery[]; current_used: number | null; linked_id: number | null; can_act: boolean
+  }> => fetchAPI(`/spoolman/deliveries/${spoolId}`),
+  decide: (spoolId: number, row: SpoolmanDelivery, action: DeliveryAction) =>
+    fetchAPI(`/spoolman/deliveries/${spoolId}/${row.id}`, {
+      method: 'POST', body: JSON.stringify({ action, attempts: row.attempts, state: row.state }),
+    }),
   previewImport: (options: { include_archived?: boolean } = {}): Promise<SpoolmanImportPreview> =>
     fetchAPI('/spoolman/import/preview', { method: 'POST', body: JSON.stringify(options) }),
   confirmImport: (data: { snapshot: string; spool_ids?: number[]; include_archived?: boolean; custom_fields?: boolean }): Promise<SpoolmanImportResult> =>

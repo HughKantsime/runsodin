@@ -19,12 +19,13 @@ from core.webhook_utils import _pin_dns, WebhookSSRFError
 from sqlalchemy import text
 
 from core.rbac import check_org_access
+from .spoolman_delivery import EARLIER_DELIVERY, DeliveryStopped, Outcome, usage_request
 
 log = logging.getLogger("odin.api")
 
 
 
-def _post_spoolman_usage(base: str, spool_id: int, grams: float):
+def _post_spoolman_usage(base: str, spool_id: int, grams: float, *, stop_event=None):
     """PUT one usage record through core.spoolman_client (the one validator: no userinfo,
     query or fragment; device policy and ODIN's own endpoints refused; pinned; no redirects).
 
@@ -36,7 +37,12 @@ def _post_spoolman_usage(base: str, spool_id: int, grams: float):
     from core.spoolman_client import spoolman_request
     if isinstance(spool_id, bool) or not isinstance(spool_id, int) or spool_id <= 0:
         raise ValueError("Invalid Spoolman spool ID")
-    return spoolman_request("PUT", f"/api/v1/spool/{spool_id}/use", url=base, json={"use_weight": grams}, timeout=5)
+
+    def before_request():
+        if stop_event is not None and stop_event.is_set():
+            raise DeliveryStopped()
+
+    return spoolman_request("PUT", f"/api/v1/spool/{spool_id}/use", url=base, json={"use_weight": grams}, timeout=5, before_request=before_request)
 
 def push_consumption_to_spoolman(deductions: list) -> list:
     """PUT usage records to the configured Spoolman instance.
@@ -139,50 +145,35 @@ def visible_spoolman_link_conflicts(db, current_user: dict) -> list:
 def cancel_unlinked_deliveries(db, spool_id, linked_id):
     """Caller holds the spool write lock and owns the transaction."""
     db.execute(text("""UPDATE filament_delivery_outbox SET state='failed', outcome_reason='unlinked',
-        next_attempt_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE spool_id=:id AND state='pending'
+        next_attempt_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE spool_id=:id AND state='pending' AND NOT legacy
         AND spoolman_spool_id IS DISTINCT FROM :linked"""), {"id": spool_id, "linked": linked_id})
 
 
-def deliver_spoolman_usage(spoolman_spool_id: int, grams: float):
-    """Deliver one usage record; return (state, reason) for a durable outbox row.
+def deliver_spoolman_usage(spoolman_spool_id: int, grams: float, *, stop_event=None):
+    """Released delivery rules for pre-upgrade rows only.
 
-    States: 'sent' (Spoolman answered 2xx), 'failed' (refused: HTTP error,
-    invalid identity/URL, SSRF/ITAR block), 'pending' (not delivered and safe
-    to retry: integration disabled or the connection was never established),
-    'outcome_unknown' (the request may have reached Spoolman; never resent,
-    which would double-deduct).
+    Preserve the historical ConnectionError and HTTP classifications for the
+    startup and job-event drains. New rows use classify_delivery instead.
     """
     import httpx
     import requests
-    from core.spoolman_client import SpoolmanResolutionError
-    from urllib3.exceptions import MaxRetryError, NewConnectionError
     base = get_spoolman_url().rstrip("/")
     if not base:
         return "pending", "spoolman_not_configured"
     try:
-        resp = _post_spoolman_usage(base, spoolman_spool_id, grams)
-    except SpoolmanResolutionError:
-        return "pending", "Spoolman host could not be resolved"
+        resp = _post_spoolman_usage(base, spoolman_spool_id, grams, stop_event=stop_event)
+    except DeliveryStopped:
+        return "pending", "not_sent: stopped"
     except (ValueError, WebhookSSRFError) as exc:  # SpoolmanURLRefused is a ValueError
         return "failed", f"refused: {redact_urls(exc)}"[:500]
-    except (httpx.ConnectError, httpx.ConnectTimeout,
+    except (httpx.ConnectError, httpx.ConnectTimeout, requests.exceptions.ConnectionError,
             requests.exceptions.ConnectTimeout) as exc:
         return "pending", f"connect_failed: {type(exc).__name__}"
-    except requests.exceptions.ConnectionError as exc:
-        # requests also wraps a reset after the server accepted the request.
-        cause = exc.args[0] if exc.args else None
-        if isinstance(cause, MaxRetryError) and isinstance(cause.reason, NewConnectionError):
-            return "pending", "connect_failed: ConnectionError"
-        return "outcome_unknown", "Spoolman closed the connection before confirming delivery"
     except Exception as exc:
         return "outcome_unknown", f"transport: {type(exc).__name__}"
     status = getattr(resp, "status_code", None)
     if isinstance(status, int) and 200 <= status < 300:
         return "sent", None
-    if status == 404:
-        return "failed", "spool missing in Spoolman"
-    if not isinstance(status, int) or status >= 500:
-        return "outcome_unknown", f"HTTP {status}"
     return "failed", f"HTTP {status}"
 
 

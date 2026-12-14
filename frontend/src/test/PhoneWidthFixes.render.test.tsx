@@ -106,6 +106,52 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
 
+  it('keeps Spoolman read only on phones and submits both administrator decisions on desktop', async () => {
+    const { build } = await import('vite')
+    const bundle = await build({ configFile: false, publicDir: false, logLevel: 'silent', mode: 'production',
+      oxc: { jsx: { development: false } }, define: { 'process.env.NODE_ENV': '"production"' },
+      build: { write: false, lib: { entry: 'src/test/spoolmanDeliveryFixture.tsx', name: 'DeliveryFixture', formats: ['iife'] } } })
+    const output = Array.isArray(bundle) ? bundle[0] : bundle
+    if (!('output' in output)) throw new Error('Expected a browser bundle')
+    const page = await browser.newPage({ viewport: { width: 375, height: 667 } })
+    const actions: unknown[] = []
+    const errors: string[] = []
+    page.on('pageerror', error => errors.push(error.message))
+    page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()) })
+    try {
+      await page.route('**/*', route => {
+        switch (new URL(route.request().url()).pathname) {
+          case '/': return route.fulfill({ contentType: 'text/html', body:
+            `<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style><div id="root"></div>` })
+          case '/api/spoolman/deliveries': return route.fulfill({ json: { count: 1, spools: { 7: 1 } } })
+          case '/api/spoolman/deliveries/7': return route.fulfill({ json: { can_act: true, current_used: 53, linked_id: 42,
+            rows: [{ id: 'a', spoolman_spool_id: 42, state: 'outcome_unknown', grams_used: 3, attempts: 1 + actions.length, upstream_used_before: 50 }] } })
+          case '/api/spoolman/deliveries/7/a':
+            actions.push(route.request().postDataJSON())
+            return route.fulfill({ json: { success: true } })
+          default: return route.abort()
+        }
+      })
+      await page.goto('http://deliveries.test/')
+      await page.addScriptTag({ content: output.output.find(chunk => chunk.type === 'chunk')!.code })
+      await page.getByText('1 failed or unconfirmed delivery').waitFor()
+      await page.getByText('Spoolman · 1 to review').waitFor()
+      expect(await page.getByRole('button').count()).toBe(0)
+      expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true)
+      await page.setViewportSize({ width: 1100, height: 800 })
+      await page.getByRole('button', { name: 'Spoolman · 1 to review' }).click()
+      await page.getByText('Used before sending · 50 g').waitFor()
+      await page.getByText('Used now · 53 g').waitFor()
+      await page.getByRole('button', { name: 'Send again' }).click()
+      await page.getByText(/2 attempts/).waitFor()
+      await page.getByRole('button', { name: 'Mark as sent' }).click()
+      await page.getByText('Marked as sent.').waitFor()
+      expect(actions).toEqual([{ action: 'send_again', attempts: 1, state: 'outcome_unknown' },
+        { action: 'mark_sent', attempts: 2, state: 'outcome_unknown' }])
+      expect(errors).toEqual([])
+    } finally { await page.close() }
+  })
+
   it.each(['dark', 'light'])('keeps Reserve readable in the %s Timeline on desktop and phone', async mode => {
     const page = await browser.newPage({ timezoneId: 'UTC', viewport: { width: 1280, height: 844 } })
     try {

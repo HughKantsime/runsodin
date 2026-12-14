@@ -554,8 +554,8 @@ def create_app() -> FastAPI:
         from modules.notifications.automation_sender import run_sweeper as run_hook_sweeper
         outbox_task = asyncio.create_task(run_sweeper())
         hook_stop = Event()
-        from modules.archives.services import run_filament_sweeper
-        filament_task = asyncio.create_task(run_filament_sweeper(stop_event=hook_stop))
+        from modules.archives.services import start_filament_sweeper
+        stop_filament_sweeper = start_filament_sweeper()
         hook_task = asyncio.create_task(run_hook_sweeper(stop_event=hook_stop))
         from modules.system.audit_integrity_job import run as audit_maintenance
         audit_task = asyncio.create_task(audit_maintenance())
@@ -579,6 +579,7 @@ def create_app() -> FastAPI:
                 yield
             finally:
                 hook_stop.set()
+                stop_filament_sweeper()
                 await asyncio.to_thread(drain, 30)
         finally:
             shutdown()
@@ -586,7 +587,6 @@ def create_app() -> FastAPI:
         cleanup_task.cancel()
         outbox_task.cancel()
         hook_task.cancel()
-        filament_task.cancel()
         audit_task.cancel()
         maintenance_alert_task.cancel()
         demand_alert_task.cancel()
@@ -594,7 +594,7 @@ def create_app() -> FastAPI:
         temperature_task.cancel()
         pause_reminder_task.cancel()
         quiet_dispatch_task.cancel()
-        await asyncio.gather(filament_task, hook_task, audit_task, maintenance_alert_task, demand_alert_task, offline_task, temperature_task, pause_reminder_task, quiet_dispatch_task, return_exceptions=True)
+        await asyncio.gather(hook_task, audit_task, maintenance_alert_task, demand_alert_task, offline_task, temperature_task, pause_reminder_task, quiet_dispatch_task, return_exceptions=True)
         app.state.branding_assets.close()
 
     # FastAPI instance

@@ -65,6 +65,9 @@ class SpoolmanPeer:
                     if self.path.partition("?")[0] == "/api/v1/filament" and method == "GET":
                         return self._send(200, [s["filament"] for s in peer.spools.values()])
                     parts = self.path.strip("/").split("/")
+                    if len(parts) == 4 and parts[:3] == ["api", "v1", "spool"] and method == "GET":
+                        spool = peer.spools.get(int(parts[3]))
+                        return self._send(200, spool) if spool else self._send(404, {})
                     if len(parts) == 5 and parts[:3] == ["api", "v1", "spool"] and parts[4] == "use":
                         if method != "PUT":
                             return self._send(405, {"detail": "Method Not Allowed"})
@@ -319,7 +322,7 @@ def test_unreachable_spoolman_keeps_outbox_row_queued_for_retry(archive_case, mo
     assert archive.deliver_filament_outbox()["pending"] == 1
     with engine.connect() as conn:
         assert tuple(conn.execute(text("SELECT state,outcome_reason FROM filament_delivery_outbox")).one()) == (
-            "pending", "connect_failed: ConnectionError")  # requests (core.spoolman_client)
+            "pending", "not_sent: no connection")  # requests (core.spoolman_client)
     peer = SpoolmanPeer()
     try:
         monkeypatch.setattr(settings, "spoolman_url", peer.url)
