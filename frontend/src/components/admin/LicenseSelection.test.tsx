@@ -4,6 +4,7 @@ import toast from 'react-hot-toast'
 import { afterEach, expect, it, vi } from 'vitest'
 import { fetchAPI } from '../../api/client'
 import { clearSensitiveBrowserState } from '../../permissions'
+import { SelectionForm } from './LicenseSelection'
 import LicenseTab from './LicenseTab'
 
 vi.mock('../../permissions', () => ({ clearSensitiveBrowserState: vi.fn() }))
@@ -88,6 +89,30 @@ it('keeps the recovery seat, confirms a running print, enforces both caps and se
   fireEvent.click(screen.getByText('Save choices'))
   await screen.findByText('Your choices were saved.')
   expect(saves).toEqual([{ printers: [10, 9], users: [1, 3], expected_revision: 7, confirmed_printers: [8] }])
+})
+
+it.each([false, true])('does not infer confirmation from a status refresh, previously reselected %s', async reselected => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+  const send = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(policy))
+  const reload = vi.fn()
+  const form = (printing: boolean) => <SelectionForm reload={reload} roster={{
+    policy,
+    printers: ['North', 'West', 'East'].map((name, i) => ({ id: i + 8, name, printing: i === 1 && printing, finishing: false })),
+    users: [{ id: 1, name: 'Alex', recovery: true }, { id: 2, name: 'Sam', recovery: false }],
+  }} />
+  const view = render(form(reselected))
+  if (reselected) {
+    fireEvent.click(screen.getByLabelText('West'))
+    fireEvent.click(screen.getByLabelText('West'))
+    view.rerender(form(false))
+  }
+  fireEvent.click(screen.getByLabelText('West'))
+  fireEvent.click(screen.getByLabelText('East'))
+  view.rerender(form(true))
+  fireEvent.click(screen.getByText('Save choices'))
+  await waitFor(() => expect(reload).toHaveBeenCalled())
+  expect(confirm).toHaveBeenCalledTimes(reselected ? 1 : 0)
+  expect(JSON.parse(String(send.mock.calls[0][1]?.body))).toEqual({ printers: [8, 10], users: [1, 2], expected_revision: 7 })
 })
 
 it.each([true, false])('asks before saving a newly printing printer, confirmation %s', async accepted => {

@@ -921,9 +921,9 @@ def printer_allowed(policy, printer_id, cap='N'):
                                    or (record.get('kind') == 'pending' and _pending_open(record)))
 
 
-def _printer_error(policy, printer_id):
+def printer_lock_error(policy, printer_id=None):
     limit = policy.entitlement.get('max_printers')
-    if printer_allowed(policy, printer_id, 'M'):
+    if printer_id is not None and printer_allowed(policy, printer_id, 'M'):
         message = _FINISHING
     elif limit is None or limit == 0:
         message = 'This printer is locked by the license. Ask an administrator to check Settings > License.'
@@ -939,7 +939,7 @@ def _printer_error(policy, printer_id):
 
 def require_printer(policy, printer_id, cap='N'):
     if not printer_allowed(policy, printer_id, cap):
-        raise _printer_error(policy, printer_id)
+        raise printer_lock_error(policy, printer_id)
 
 
 def printer_snapshot(db, printer_id):
@@ -965,7 +965,7 @@ def require_hardware(db, printer_id, cap='N'):
             policy = snapshot(db, fresh=True)
             if attempt_allowed(db, policy, printer_id, cap):
                 return
-        raise _printer_error(policy, printer_id)
+        raise printer_lock_error(policy, printer_id)
     except LicenseLockError as exc:
         logging.getLogger('odin.api').warning('Printer command refused: %s', exc.detail['code'])
         raise
@@ -1030,7 +1030,7 @@ def admit_start(engine, *, printer_id, job_id, claim_token):
             policy = _snapshot(_reconcile(db))  # takes the policy lock; prunes stale records
             if not printer_allowed(policy, printer_id, 'N'):
                 db.commit()  # keep any reconciliation; the refusal itself writes nothing
-                return _printer_error(policy, printer_id)
+                return printer_lock_error(policy, printer_id)
             try:
                 entries = _read(db, ADMITTED_KEY)
             except (ValueError, TypeError):

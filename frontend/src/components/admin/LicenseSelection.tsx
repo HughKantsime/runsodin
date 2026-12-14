@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { printers, users } from '../../api'
@@ -31,7 +31,7 @@ async function loadChoices() {
 }
 
 function Choices({ title, rows, selected, limit, change }: {
-  title: string; rows: Choice[]; selected: number[]; limit: number; change: (ids: number[]) => void
+  title: string; rows: Choice[]; selected: number[]; limit: number; change: (ids: number[], confirmedId?: number) => void
 }) {
   const positions = new Map(selected.map((id, index) => [id, index]))
   const ordered = [...rows].sort((a, b) => (positions.get(a.id) ?? limit) - (positions.get(b.id) ?? limit))
@@ -43,8 +43,9 @@ function Choices({ title, rows, selected, limit, change }: {
           const index = positions.get(row.id)
           const chosen = index !== undefined
           const toggle = () => {
-            if (chosen && row.printing && !confirmRemoval(row)) return
-            change(chosen ? selected.filter(id => id !== row.id) : [...selected, row.id])
+            const needsConfirmation = chosen && row.printing
+            if (needsConfirmation && !confirmRemoval(row)) return
+            change(chosen ? selected.filter(id => id !== row.id) : [...selected, row.id], needsConfirmation ? row.id : undefined)
           }
           const move = (offset: number) => {
             if (index === undefined) return
@@ -82,6 +83,7 @@ type Roster = NonNullable<Awaited<ReturnType<typeof loadChoices>>>
 export function SelectionForm({ roster, reload }: { roster: Roster; reload: (message: string) => void }) {
   const { policy } = roster
   const [draft, setDraft] = useState<Pick<Selection, 'printers' | 'users'>>(policy)
+  const confirmedRemovals = useRef(new Set<number>())
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   // The server fills empty places by ID. Require an explicit replacement instead.
@@ -91,9 +93,8 @@ export function SelectionForm({ roster, reload }: { roster: Roster; reload: (mes
     setSaving(true)
     setError('')
     const removed = roster.printers.filter(p => policy.printers.includes(p.id) && !draft.printers.includes(p.id))
-    // Printers already printing when loaded were confirmed at the checkbox.
-    const confirmed = removed.filter(p => p.printing).map(p => p.id)
     while (true) {
+      const confirmed = removed.filter(p => confirmedRemovals.current.has(p.id)).map(p => p.id)
       try {
         await licenseSelection.save(draft.printers, draft.users, policy.revision, confirmed.length ? confirmed : undefined)
         reload('Your choices were saved.')
@@ -108,7 +109,7 @@ export function SelectionForm({ roster, reload }: { roster: Roster; reload: (mes
         const row = removed.find(p => p.id === id && !confirmed.includes(p.id))
         if (failure.status === 422 && failure.code === 'license_print_confirmation_required' && row) {
           if (confirmRemoval(row)) {
-            confirmed.push(row.id)
+            confirmedRemovals.current.add(row.id)
             continue
           }
         } else {
@@ -132,7 +133,14 @@ export function SelectionForm({ roster, reload }: { roster: Roster; reload: (mes
         {(['printers', 'users'] as const).map(kind => (
           <Choices key={kind} title={kind === 'printers' ? 'Printers' : 'Users'} rows={roster[kind]}
             selected={draft[kind]} limit={limit(kind)}
-            change={ids => { setError(''); setDraft({ ...draft, [kind]: ids }) }} />
+            change={(ids, confirmedId) => {
+              if (kind === 'printers') {
+                ids.forEach(id => confirmedRemovals.current.delete(id))
+                if (confirmedId !== undefined) confirmedRemovals.current.add(confirmedId)
+              }
+              setError('')
+              setDraft({ ...draft, [kind]: ids })
+            }} />
         ))}
         {!complete && <p role="status">Fill all available places before saving.</p>}
         {error && <p role="alert">{error}</p>}

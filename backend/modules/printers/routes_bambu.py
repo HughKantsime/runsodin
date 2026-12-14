@@ -104,7 +104,7 @@ async def test_bambu_printer_connection(request: BambuConnectionTest, current_us
 
     from modules.printers.route_utils import _check_ssrf_blocklist, check_saved_probe
     resolved = _check_ssrf_blocklist(request.ip_address)
-    check_saved_probe(db, request.ip_address, current_user, resolved)
+    check_saved_probe(db, request.ip_address, resolved)
     result = test_bambu_connection(
         ip_address=request.ip_address,
         serial_number=request.serial_number,

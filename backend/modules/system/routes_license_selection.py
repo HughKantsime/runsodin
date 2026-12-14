@@ -1,6 +1,6 @@
 """License selection control plane (B1). No hardware reconciliation is enabled by this API."""
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field, StrictInt
+from pydantic import BaseModel, Field, StrictInt, field_validator
 from sqlalchemy.orm import Session
 
 from core.db import get_db
@@ -15,6 +15,12 @@ class LicenseSelectionInput(BaseModel):
     expected_revision: StrictInt
     recovery_user_id: StrictInt | None = None
     confirmed_printers: list[StrictInt] = Field(default_factory=list)
+
+    @field_validator('confirmed_printers', mode='before')
+    @classmethod
+    def validate_confirmations(cls, value):
+        from core.license_lock import enabled
+        return [] if value is None or not enabled() else value
 
 
 @router.get('/license/selection', tags=['License'], dependencies=[Depends(require_interactive_session())])

@@ -295,8 +295,11 @@ def refused(response, message=LOCKED):
     assert response.headers['X-ODIN-License-Lock'] == 'license_printer_locked'
     detail = response.json()['detail']
     assert detail['code'] == 'license_printer_locked' and detail['message'] == message
-    assert detail['resource_id'] == 10
-    assert set(detail) == {'code', 'message', 'reason', 'policy_revision', 'resource_type', 'resource_id'}
+    fields = {'code', 'message', 'reason', 'policy_revision', 'resource_type'}
+    if not response.request.url.path.endswith('/test-connection'):
+        assert detail['resource_id'] == 10
+        fields.add('resource_id')
+    assert set(detail) == fields
 
 
 def test_t2_locked(engines, monkeypatch):
@@ -533,13 +536,14 @@ def test_unsaved_probes_and_normalized_names(policy_db, monkeypatch):
         assert request(client, path).status_code == 200
     assert calls == ['probe', 'mqtt']
     actor.update(group_id=2)
-    assert client.post(path, json={**COMMANDS[path], field: 'printer.test'}).json() == BASELINE[path][2]
+    refused(client.post(path, json={**COMMANDS[path], field: 'printer.test'}))
 
 
 @pytest.mark.parametrize('path', ['/bambu/test-connection', '/printers/test-connection'])
 def test_probe_saved_hostname_by_ip(policy_db, monkeypatch, path):
     from core import webhook_utils
-    client, calls, _ = setup_routes(policy_db, monkeypatch)
+    client, calls, actor = setup_routes(policy_db, monkeypatch)
+    actor.update(group_id=2)
     policy_db.execute(text("UPDATE printers SET api_host='saved.test' WHERE id=10"))
     policy_db.commit()
     monkeypatch.setattr(webhook_utils, '_real_getaddrinfo', lambda host, port, **kw: [
@@ -549,7 +553,7 @@ def test_probe_saved_hostname_by_ip(policy_db, monkeypatch, path):
 
 
 @pytest.mark.parametrize('path', ['/bambu/test-connection', '/printers/test-connection'])
-@pytest.mark.parametrize('reason', ['inactive', 'other_org'])
+@pytest.mark.parametrize('reason', ['inactive', 'unlocked_other_org'])
 def test_probe_ignores_unavailable_records(policy_db, monkeypatch, path, reason):
     from core import webhook_utils
     client, calls, actor = setup_routes(policy_db, monkeypatch)
@@ -558,12 +562,75 @@ def test_probe_ignores_unavailable_records(policy_db, monkeypatch, path, reason)
         policy_db.commit()
     else:
         actor.update(group_id=2)
+        pick(policy_db, [3], [10])
     response = request(client, path)
     assert (response.status_code, response.json(), calls) == BASELINE[path][1:]
     policy_db.execute(text("UPDATE printers SET api_host='ignored.test' WHERE id=10"))
     policy_db.commit()
     monkeypatch.setattr(webhook_utils, '_real_getaddrinfo', lambda *a, **kw: pytest.fail('unrelated lookup'))
     assert request(client, path).json() == BASELINE[path][2]
+
+
+@pytest.mark.parametrize('path', ['/bambu/test-connection', '/printers/test-connection'])
+def test_probe_locked_other_org_is_anonymous(policy_db, monkeypatch, path):
+    client, calls, actor = setup_routes(policy_db, monkeypatch)
+    actor.update(group_id=2)
+    response = request(client, path)
+    refused(response)
+    actor.update(group_id=1)
+    assert request(client, path).json() == response.json()
+    assert not calls
+
+
+def test_probe_skips_unlocked_hostname(policy_db, monkeypatch):
+    from threading import Event
+    from core import webhook_utils
+    client, calls, _ = setup_routes(policy_db, monkeypatch)
+    policy_db.execute(text("UPDATE printers SET api_host='dead.test' WHERE id=9"))
+    policy_db.commit()
+    release = Event()
+    lookups = []
+
+    def stalled(host, *args, **kwargs):
+        lookups.append(host)
+        release.wait(2)
+        return []
+
+    monkeypatch.setattr(webhook_utils, '_real_getaddrinfo', stalled)
+    try:
+        path = '/bambu/test-connection'
+        response = client.post(path, json={**COMMANDS[path], 'ip_address': '192.0.2.11'})
+        assert not lookups
+        assert response.status_code == 200 and calls == ['probe']
+    finally:
+        release.set()
+
+
+def test_probe_has_one_deadline_for_locked_names(policy_db, monkeypatch):
+    import time
+    from threading import Event
+    from core import webhook_utils
+    client, calls, _ = setup_routes(policy_db, monkeypatch)
+    policy_db.execute(text("UPDATE printers SET api_host='slow.test' WHERE id=10"))
+    policy_db.execute(text("INSERT INTO printers(id,name,is_active,api_type,api_host) VALUES "
+                           "(11,'Second',TRUE,'bambu','second.test'), (12,'Third',TRUE,'bambu','third.test')"))
+    policy_db.commit()
+    release = Event()
+    started = Event()
+
+    def stalled(*args, **kwargs):
+        started.set()
+        release.wait(2)
+        return []
+
+    monkeypatch.setattr(webhook_utils, '_real_getaddrinfo', stalled)
+    try:
+        before = time.monotonic()
+        response = request(client, '/bambu/test-connection')
+        assert started.is_set() and time.monotonic() - before < 1
+        assert response.status_code == 200 and calls == ['probe']
+    finally:
+        release.set()
 
 
 def test_probe_distinguishes_ports(policy_db, monkeypatch):
@@ -603,14 +670,21 @@ def test_troubleshooting_rechecks_after_lock_acquisition(policy_db, monkeypatch)
     assert not calls
 
 
-def test_t1_disabled_save_needs_no_confirmation(policy_db, monkeypatch):
+@pytest.mark.parametrize('extras', [{}, {'confirmed_printers': None}, {'confirmed_printers': [10]},
+                                    {'confirmed_printers': 'ignored'}])
+def test_t1_disabled_save_needs_no_confirmation(policy_db, monkeypatch, extras):
+    from unittest.mock import ANY
     client, _, _ = setup_routes(policy_db, monkeypatch)
     pick(policy_db, [3], [10])
-    revision = client.get('/license/selection').json()['revision']
     _telemetry(policy_db, 10)
     monkeypatch.delenv(FLAG)
-    saved = client.put('/license/selection', json=dict(printers=[9], users=[3], expected_revision=revision))
-    assert saved.status_code == 200 and saved.json()['printers'] == [9]
+    before = client.get('/license/selection').json()
+    body = dict(printers=[9], users=[3], expected_revision=before['revision'])
+    saved = client.put('/license/selection', json={**body, **extras})
+    assert saved.status_code == 200
+    # Pre-B2d PUT response, apart from per-write times and the transition UUID.
+    assert saved.json() == dict(before, printers=[9], revision=before['revision'] + 1,
+                                effective_at=ANY, set_at=ANY, transition_id=ANY)
 
 
 @pytest.mark.parametrize('activity', ['RUNNING', 'PAUSED', 'PREPARE', 'job'])
@@ -623,7 +697,8 @@ def test_save_checks_new_print_before_unpick(policy_db, monkeypatch, activity):
     else:
         _telemetry(policy_db, 10, activity)
     body = dict(printers=[9], users=[3], expected_revision=revision)
-    for extras in ({}, {'confirmed_printers': [9]}):
+    assert client.put('/license/selection', json={**body, 'confirmed_printers': ['10']}).status_code == 422
+    for extras in ({}, {'confirmed_printers': None}, {'confirmed_printers': [9]}):
         result = client.put('/license/selection', json={**body, **extras})
         assert result.status_code == 422
         assert result.json()['detail']['code'] == 'license_print_confirmation_required'

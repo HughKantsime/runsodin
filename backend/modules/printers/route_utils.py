@@ -10,6 +10,7 @@ import os
 import re
 import threading
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from urllib.parse import quote as urlquote
 
 import yaml
@@ -53,13 +54,28 @@ class TestConnectionRequest(PydanticBaseModel):
 # SSRF / URL Validation
 # ====================================================================
 
-def check_saved_probe(db, host, actor, resolved, api_type='bambu'):
-    """Compare visible active endpoints using the device destination policy."""
+_PROBE_DNS_SECONDS = 0.5
+_PROBE_DNS_WORKERS = 4
+_probe_dns = ThreadPoolExecutor(max_workers=_PROBE_DNS_WORKERS, thread_name_prefix='saved-printer-dns')
+
+
+def check_saved_probe(db, host, resolved, api_type='bambu'):
+    """Match locked endpoints across organizations without identifying the saved printer."""
+    # Best effort: DNS can rotate before connect, and an unresolved saved name
+    # cannot match a raw IP. Commands enforce the license on the saved record.
     if not license_lock.enabled():
         return
-    from core.rbac import check_org_access
+    from core.itar import _literal_address
     from core.webhook_utils import DeviceDestinationBlocked, device_destination_ips, normalize_hostname, split_device_host
     from modules.printers.models import Printer
+
+    policy = license_lock.snapshot(db)
+    if not policy.enforcing:
+        return
+
+    def refuse():
+        log.warning('Printer command refused: license_printer_locked')
+        raise license_lock.printer_lock_error(policy)
 
     def endpoint(value, protocol):
         name, port = split_device_host(value)
@@ -69,25 +85,42 @@ def check_saved_probe(db, host, actor, resolved, api_type='bambu'):
 
     name, port = endpoint(host, api_type)
     targets = {name, *(normalize_hostname(ip) for ip in resolved)}
-    rows = db.query(Printer.id, Printer.org_id, Printer.api_host, Printer.api_type).filter(
+    rows = db.query(Printer.id, Printer.api_host, Printer.api_type).filter(
         Printer.is_active.is_(True), Printer.api_host.isnot(None))
-    addresses = {}
+    names = set()
     for row in rows:
-        if not check_org_access(actor, row.org_id):
+        if license_lock.printer_allowed(policy, row.id):
             continue
         try:
             saved, saved_port = endpoint(row.api_host, row.api_type)
-            if port != saved_port:
-                continue
-            if saved not in targets:
-                if saved not in addresses:
-                    addresses[saved] = {normalize_hostname(ip) for ip in device_destination_ips(row.api_host, port)}
-                if targets.isdisjoint(addresses[saved]):
-                    continue
         except DeviceDestinationBlocked:
-            # An unrelated broken saved hostname must not disable other probes.
             continue
-        license_lock.require_hardware(db, row.id)
+        if port != saved_port:
+            continue
+        address = _literal_address(saved)
+        if saved in targets or (address is not None and str(address) in targets):
+            refuse()
+        if address is None:
+            names.add(saved)
+
+    # Check exact matches first. A slow lookup must not hide a faster match
+    # or give each saved name a separate timeout.
+    deadline = time.monotonic() + _PROBE_DNS_SECONDS
+    pending = set()
+    try:
+        while (names or pending) and time.monotonic() < deadline:
+            while names and len(pending) < _PROBE_DNS_WORKERS:
+                pending.add(_probe_dns.submit(device_destination_ips, names.pop(), port))
+            done, pending = wait(pending, timeout=deadline - time.monotonic(), return_when=FIRST_COMPLETED)
+            for lookup in done:
+                try:
+                    if not targets.isdisjoint(normalize_hostname(ip) for ip in lookup.result()):
+                        refuse()
+                except DeviceDestinationBlocked:
+                    continue
+    finally:
+        for lookup in pending:
+            lookup.cancel()
 
 
 def _check_ssrf_blocklist(host: str) -> list[str]:
