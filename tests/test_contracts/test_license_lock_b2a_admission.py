@@ -95,8 +95,8 @@ def test_locked_printer_refused_and_nothing_recorded(policy_db):
     refused = policy.admit_start(policy_db.get_bind(), printer_id=LOCKED, job_id=1, claim_token=token)
     assert refused is not None and refused.detail['code'] == 'license_printer_locked'
     assert _admitted(policy_db) == {}
-    assert 'not in the active license selection' in policy.refusal_message(refused)
-    assert policy.refusal_message(refused).endswith('no command was sent')
+    assert 'locked because the license covers' in policy.refusal_message(refused)
+    assert policy.refusal_message(refused) == refused.detail['message']
 
 
 def test_stale_admissions_are_pruned(policy_db):
@@ -116,7 +116,7 @@ def test_policy_failure_refuses(policy_db, monkeypatch):
     monkeypatch.setattr(policy, '_reconcile', broken)
     refused = policy.admit_start(policy_db.get_bind(), printer_id=SELECTED, job_id=1, claim_token='e' * 32)
     assert refused.status_code == 503 and refused.detail['code'] == 'license_policy_unavailable'
-    assert 'could not be checked' in policy.refusal_message(refused)
+    assert 'could not check the license' in policy.refusal_message(refused)
 
 
 def test_order_selection_first_refuses(policy_db):
@@ -326,7 +326,7 @@ def test_dispatch_prepared_refuses_locked_printer_before_any_lock(policy_db, mon
     monkeypatch.setattr(dispatch, '_notify_start_outcome', lambda job, reason, **k: notified.append((reason, k)))
     ok, message = orchestration.dispatch_prepared({'id': 1, 'printer_id': LOCKED}, {'api_type': 'moonraker'},
                                                   '/x', 'x', 's', None)
-    assert ok is False and 'not in the active license selection' in message
+    assert ok is False and 'locked because the license covers' in message
     assert notified and notified[0][1]['gate_refusal'].code == 'license_printer_locked'
     assert notified[0][1]['message'] == message
 

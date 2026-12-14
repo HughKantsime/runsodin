@@ -52,9 +52,22 @@ function apiError(err: ApiErrorBody, fallback: string, status?: number): ApiErro
   if (typeof err.error?.reason === 'string') error.reason = err.error.reason
   if (typeof err.error?.retriable === 'boolean') error.retriable = err.error.retriable
   const detail = err.detail
+  if (detail && typeof detail === 'object' && 'code' in detail && typeof detail.code === 'string' && detail.code.startsWith('license_')) {
+    error.code = detail.code
+  }
   const reason = detail && typeof detail === 'object' && 'storage_reason' in detail ? detail.storage_reason : err.error?.storage_reason
   if (typeof reason === 'string') error.storageReason = reason
   error.status = status
+  return error
+}
+
+function refusal(response: Response, body: ApiErrorBody, fallback: string): ApiError {
+  const error = apiError(body, fallback, response.status)
+  const lock = notifyLicenseRefusal(response, body.detail)
+  if (lock) error.code = lock
+  if (response.status === 403 && error.code === 'license_printer_locked') {
+    toast.error(error.message, { id: 'license-printer-locked' })
+  }
   return error
 }
 
@@ -92,8 +105,7 @@ export async function fetchAPI<T = unknown>(endpoint: string, options: RequestIn
   }
   if (response.status === 403) {
     const err = await response.json().catch(() => ({}))
-    notifyLicenseRefusal(response, err.detail)
-    throw apiError(err, 'You do not have permission to perform this action.', response.status)
+    throw refusal(response, err, 'You do not have permission to perform this action.')
   }
   if (response.status === 404) {
     const err = await response.json().catch(() => ({}))
@@ -131,8 +143,7 @@ export const downloadBlobWithHeaders = async (endpoint: string, filename: string
   const res = await fetch(`${API_BASE}${endpoint}`, { credentials: 'include' })
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
-    notifyLicenseRefusal(res, err.detail)
-    throw apiError(err, 'Export failed', res.status)
+    throw refusal(res, err, 'Export failed')
   }
   const blob = await res.blob()
   const url = URL.createObjectURL(blob)

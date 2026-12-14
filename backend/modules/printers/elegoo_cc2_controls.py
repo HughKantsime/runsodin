@@ -9,6 +9,7 @@ import uuid
 from sqlalchemy import text
 
 from core.db import live_engine as engine
+from core.license_lock import LicenseLockError, require_send
 from core.license_monitor import connection_fingerprint
 from modules.printers.adapters.elegoo_cc2 import (RESUME_WAIT, STATUS_MAX_AGE, START_TIMEOUT,
                                                    START_UNKNOWN, Refusal, UNCONFIRMED)
@@ -55,6 +56,8 @@ def start(creds, live, filename):
 
 def _send(pid, fingerprint, action, *, expected_session=None, filename=None, slots=None):
     starting = action == 'start'
+    # A start is new work for the licence; other controls act on the current print.
+    require_send(pid, 'N' if starting else 'C')
     command = f'cc2_command:{pid}'
     identifier = uuid.uuid4().hex
     wait = RESUME_WAIT + 10 if action == 'resume' else 10
@@ -82,6 +85,8 @@ def _send(pid, fingerprint, action, *, expected_session=None, filename=None, slo
         if result.get('id') != identifier:
             break
         if result['phase'] == 'done':
+            if detail := result.get('license_error'):
+                raise LicenseLockError.from_monitor(pid, detail)
             if result.get('error'):
                 raise Refusal(result['error'])
             return
@@ -132,6 +137,7 @@ def deliver(pid, session, fingerprint):
         nonlocal attempted
         if pending['claim_by'] < time.time():
             raise Refusal('The request expired before it could be sent.')
+        require_send(pid, 'N' if starting else 'C')
         with engine.begin() as conn:
             authorize(conn, pid, fingerprint, start=starting)
             if starting and (get(conn, key) != pending
@@ -150,6 +156,9 @@ def deliver(pid, session, fingerprint):
             session.start(pending['filename'], pending['slots'], check)
         else:
             session.control(pending['action'], check)
+    except LicenseLockError as exc:
+        pending['license_error'] = exc.detail
+        error = exc.detail['message']
     except Refusal as exc:
         error = str(exc)
         if starting:

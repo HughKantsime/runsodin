@@ -58,9 +58,21 @@ def stored_fleet_status(db, printers, actor):
         readings[slot.printer_id]['filament_slots'].append(FilamentSlotResponse.model_validate(slot).model_dump(mode='json'))
 
     controlled = bool(printers) and any_controlled_data(db)
+    from core import license_lock
+    policy = license_lock.snapshot(db)
+    # A print can finish before the monitor's next policy refresh. Reconcile
+    # once for the fleet if a cached attempt no longer matches the stored job.
+    if policy.exempt_attempts and any(
+        (record := license_lock.exempt_attempt(policy, p.id)) and record.get('kind') == 'observed'
+        and record.get('print_job_id') != jobs.get(p.id, {}).get('id') for p in printers
+    ):
+        policy = license_lock.snapshot(db, fresh=True)
     rows = []
     for printer in printers:
         row = dict(printer_id=printer.id, printer_name=printer.name, last_seen=iso(printer.last_seen))
         row.update(readings.get(printer.id, {'error': 'This printer is not connected to ODIN.'}))
+        if policy.enforcing:
+            row['license_state'] = ('active' if printer.id in policy.printers else
+                                    'finishing' if license_lock.printer_allowed(policy, printer.id, 'M') else 'locked')
         rows.append(printer_status(db, printer.id, actor, row) if controlled else row)
     return rows

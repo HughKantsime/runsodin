@@ -9,6 +9,8 @@ from types import SimpleNamespace as NS
 
 import pytest
 
+from tests.support.printer_probe import probe_unsaved_printer
+
 
 def _fake_printer(events):
     def make(**kwargs):
@@ -29,7 +31,7 @@ def test_crud_test_connection_disconnects_when_status_raises(monkeypatch):
     monkeypatch.setattr(bambu, "BambuPrinter", _fake_printer(events))
     monkeypatch.setattr(routes_crud.time, "sleep", lambda s: None)
     request = route_utils.TestConnectionRequest(api_type="bambu", api_host="192.168.1.44", serial="s", access_code="c")
-    result = routes_crud.test_printer_connection(request, {"id": 1, "role": "admin"})
+    result = probe_unsaved_printer(request, {"id": 1, "role": "admin"})
     assert result["success"] is False
     assert events == ["connect", "status", "disconnect"]
 

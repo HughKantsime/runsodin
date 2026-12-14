@@ -12,6 +12,8 @@ from types import SimpleNamespace as NS
 import httpx
 import pytest
 
+from tests.support.printer_probe import probe_unsaved_printer
+
 USER = {"id": 1, "role": "admin"}
 HOST = "192.168.77.41"
 SERIAL = "SERIALSECRET0001"
@@ -21,10 +23,10 @@ SECRETS = (HOST, SERIAL, CODE, KEY)
 
 
 def run(**fields):
-    from modules.printers import route_utils, routes_crud
+    from modules.printers import route_utils
     from modules.printers.connection_reasons import REASONS
     request = route_utils.TestConnectionRequest(**{"api_host": HOST, **fields})
-    result = routes_crud.test_printer_connection(request, USER)
+    result = probe_unsaved_printer(request, USER)
     if not result["success"]:
         assert result["reason"] in REASONS and isinstance(result["error"], str) and result["error"]
         assert not any(secret in str(result) for secret in SECRETS), result
@@ -51,20 +53,20 @@ def tls_error(reason, error_type=ssl.SSLError):
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "169.254.169.254", "[::1]", "0.0.0.0"])
 def test_policy_refused_address_is_blocked_address(host):
-    from modules.printers import route_utils, routes_crud
+    from modules.printers import route_utils
     for api_type in ("bambu", "moonraker", "elegoo"):
         request = route_utils.TestConnectionRequest(api_type=api_type, api_host=host, serial=SERIAL, access_code=CODE)
-        result = routes_crud.test_printer_connection(request, USER)
+        result = probe_unsaved_printer(request, USER)
         assert result["success"] is False and result["reason"] == "blocked_address"
         assert host not in result["error"] and SERIAL not in str(result) and CODE not in str(result)
 
 
 def test_name_that_does_not_resolve_is_unreachable_not_blocked(monkeypatch):
     import core.webhook_utils as network
-    from modules.printers import route_utils, routes_crud
+    from modules.printers import route_utils
     monkeypatch.setattr(network, "_real_getaddrinfo", raising(socket.gaierror(8, "nodename nor servname provided")))
     request = route_utils.TestConnectionRequest(api_type="moonraker", api_host="printer-typo.test")
-    result = routes_crud.test_printer_connection(request, USER)
+    result = probe_unsaved_printer(request, USER)
     assert result["success"] is False and result["reason"] == "unreachable"
     assert "printer-typo" not in str(result)
 

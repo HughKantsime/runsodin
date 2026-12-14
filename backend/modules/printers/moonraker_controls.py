@@ -257,6 +257,8 @@ def _rollback_bookkeeping(db, printer_id):
 def send_control(db, printer, action, actor, *, live_check=None, detection_id=None, expected_print_job_id=None, via=None):
     from modules.printers.adapters.moonraker import MoonrakerPrinter
     from core.crypto import decrypt
+    from core.license_lock import require_hardware
+    require_hardware(db, printer.id, 'C')
     automatic = live_check is not None
     proof = control_proof(printer, action)
     if proof == "not_working":
@@ -285,6 +287,7 @@ def send_control(db, printer, action, actor, *, live_check=None, detection_id=No
         db.rollback()
         if attempt is None or attempt.id != expected_print_job_id:
             raise HTTPException(409, "Detection no longer matches the active print")
+    require_hardware(db, printer_id, 'C')
     sent = datetime.now(timezone.utc)
     if automatic:
         success = adapter.pause_print()

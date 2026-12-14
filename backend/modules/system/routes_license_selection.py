@@ -1,6 +1,6 @@
 """License selection control plane (B1). No hardware reconciliation is enabled by this API."""
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, StrictInt
+from pydantic import BaseModel, Field, StrictInt, field_validator
 from sqlalchemy.orm import Session
 
 from core.db import get_db
@@ -14,6 +14,13 @@ class LicenseSelectionInput(BaseModel):
     users: list[StrictInt]
     expected_revision: StrictInt
     recovery_user_id: StrictInt | None = None
+    confirmed_printers: list[StrictInt] = Field(default_factory=list)
+
+    @field_validator('confirmed_printers', mode='before')
+    @classmethod
+    def validate_confirmations(cls, value):
+        from core.license_lock import enabled
+        return [] if value is None or not enabled() else value
 
 
 @router.get('/license/selection', tags=['License'], dependencies=[Depends(require_interactive_session())])
@@ -25,11 +32,12 @@ def get_license_selection(current_user: dict = Depends(require_superadmin(scope=
 
 @router.put('/license/selection', tags=['License'], dependencies=[Depends(require_interactive_session())])
 def put_license_selection(body: LicenseSelectionInput, current_user: dict = Depends(require_superadmin(scope='write')), db: Session = Depends(get_db)):
-    from core.license_lock import replace_selection, status_view
+    from core.license_lock import enabled, replace_selection, selection_counts, status_view
     try:
         result = replace_selection(db, **body.model_dump(), actor=current_user['id'])
         from core.audit import log_audit
-        log_audit(db, 'license.selection', 'system', details={'revision': result['revision'], 'actor_id': current_user['id']})
+        details = selection_counts(result) if enabled() else {'revision': result['revision'], 'actor_id': current_user['id']}
+        log_audit(db, 'license.selection', 'system', details=details)
         db.commit()
         return status_view(result)
     except Exception:

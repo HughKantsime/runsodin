@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from core.license_lock import require_hardware
 from core.db import get_db
 from core.db_compat import sql
 from core.rbac import require_role, check_org_access, require_org_write, require_action
@@ -223,6 +224,7 @@ def _manual_power(command, printer_id, authority):
 def plug_power_on(printer_id: int, request: Request, current_user: dict = Depends(require_action("printers.plug", scope="write:printers")), db: Session = Depends(get_db)):
     """Turn on a printer's smart plug."""
     printer = _require_printer_org_access(printer_id, current_user, db, operate=True)
+    require_hardware(db, printer_id)
     if printer.plug_type in ('homeassistant', 'mqtt'):
         # A frontend nonce is accepted, but these protocols cannot prove
         # command completion and retain legacy process-local behavior.
@@ -241,6 +243,7 @@ def plug_power_on(printer_id: int, request: Request, current_user: dict = Depend
 def plug_power_off(printer_id: int, request: Request, current_user: dict = Depends(require_action("printers.plug", scope="write:printers")), db: Session = Depends(get_db)):
     """Turn off a printer's smart plug."""
     printer = _require_printer_org_access(printer_id, current_user, db, operate=True)
+    require_hardware(db, printer_id)
     if printer.plug_type in ('homeassistant', 'mqtt'):
         # A frontend nonce is accepted, but these protocols cannot prove
         # command completion and retain legacy process-local behavior.
@@ -259,6 +262,7 @@ def plug_power_off(printer_id: int, request: Request, current_user: dict = Depen
 def plug_power_toggle(printer_id: int, request: Request, current_user: dict = Depends(require_action("printers.plug", scope="write:printers")), db: Session = Depends(get_db)):
     """Toggle a printer's smart plug."""
     printer = _require_printer_org_access(printer_id, current_user, db, operate=True)
+    require_hardware(db, printer_id)
     if printer.plug_type in ('homeassistant', 'mqtt'):
         # A frontend nonce is accepted, but these protocols cannot prove
         # command completion and retain legacy process-local behavior.
@@ -277,6 +281,7 @@ def plug_power_toggle(printer_id: int, request: Request, current_user: dict = De
 async def plug_energy(printer_id: int, current_user: dict = Depends(require_role("viewer", scope="read:printers")), db: Session = Depends(get_db)):
     """Get current energy data from smart plug."""
     _require_visible_plug_printer(printer_id, current_user, db)
+    require_hardware(db, printer_id)
     data = smart_plug.get_energy(printer_id)
     if data is None:
         raise HTTPException(400, "No energy data available")
@@ -287,6 +292,7 @@ async def plug_energy(printer_id: int, current_user: dict = Depends(require_role
 async def plug_state(printer_id: int, current_user: dict = Depends(require_role("viewer", scope="read:printers")), db: Session = Depends(get_db)):
     """Query current power state from smart plug."""
     _require_visible_plug_printer(printer_id, current_user, db)
+    require_hardware(db, printer_id)
     state = smart_plug.get_power_state(printer_id)
     if state is None:
         raise HTTPException(400, "No smart plug configured or plug unreachable")

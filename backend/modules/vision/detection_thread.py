@@ -693,6 +693,11 @@ class PrinterVisionThread(threading.Thread):
             if not row or rack_printer_refusal(row) or not self._live_printing():
                 return
 
+            from core.license_lock import LicenseLockError, require_send
+            try:
+                require_send(self.printer_id, 'C')
+            except LicenseLockError:
+                return
             api_type = row['api_type']
             api_host = row['api_host']
             api_key = row['api_key']

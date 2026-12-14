@@ -54,7 +54,8 @@ def status(db):
 def pick(db, users, printers=None, recovery=None):
     p = status(db)
     result = policy.replace_selection(db, printers=printers if printers is not None else p['printers'],
-        users=users, expected_revision=p['revision'], actor=3, recovery_user_id=recovery)
+        users=users, expected_revision=p['revision'], actor=3, recovery_user_id=recovery,
+        confirmed_printers=[pid for pid in p['printers'] if printers is not None and pid not in printers])
     db.commit()
     return result
 

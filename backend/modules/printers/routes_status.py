@@ -34,9 +34,13 @@ def _fetch_printer_live_status(printer_id: int, db: Session) -> dict:
     if not printer:
         raise HTTPException(status_code=404, detail="Printer not found")
 
-    if printer.api_type == "anycubic_lan":
+    from core import license_lock
+    policy = license_lock.printer_snapshot(db, printer_id)
+    locked = not license_lock.printer_allowed(policy, printer_id, 'M')
+    if locked or printer.api_type == "anycubic_lan":
         # The daemon owns acquisition; no credential-dependent MQTT route here.
-        return {"printer_id": printer.id, "printer_name": printer.name,
+        return {**({"license_state": "locked"} if locked else {}),
+                "printer_id": printer.id, "printer_name": printer.name,
                 "gcode_state": printer.gcode_state, "bed_temp": printer.bed_temp,
                 "bed_target": printer.bed_target_temp, "nozzle_temp": printer.nozzle_temp,
                 "nozzle_target": printer.nozzle_target_temp, "fan_speed": printer.fan_speed,

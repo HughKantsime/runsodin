@@ -6,6 +6,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from tests.support.printer_probe import probe_unsaved_printer
 from tests.test_contracts.test_education_review_workflow import review_db
 
 USER = {'id': 3, 'role': 'admin', 'group_id': 1, 'is_superadmin': True}
@@ -63,8 +64,8 @@ def test_prusa_routes_authenticated_pinned_transport(monkeypatch, route, credent
         pinned.append(url)
         yield
     monkeypatch.setattr(destinations, 'pinned_device_destination', pin)
-    monkeypatch.setattr(route_utils, '_check_ssrf_blocklist', lambda host: None)
-    monkeypatch.setattr(routes_crud, '_check_ssrf_blocklist', lambda host: None)
+    monkeypatch.setattr(route_utils, '_check_ssrf_blocklist', lambda host: [])
+    monkeypatch.setattr(routes_crud, '_check_ssrf_blocklist', lambda host: [])
     monkeypatch.setattr(routes_setup, '_validate_setup_phase', lambda db: None)
     requests = []
     def transport(request):
@@ -85,7 +86,7 @@ def test_prusa_routes_authenticated_pinned_transport(monkeypatch, route, credent
     monkeypatch.setattr(httpx, 'get', get)
     args = dict(api_type='prusalink', api_host='192.168.1.44', api_key=credential)
     if route == 'normal':
-        result = routes_crud.test_printer_connection(route_utils.TestConnectionRequest(**args), USER)
+        result = probe_unsaved_printer(route_utils.TestConnectionRequest(**args), USER)
     else:
         result = routes_setup.setup_test_printer(routes_setup.SetupTestPrinterRequest(**args), Request({'type': 'http'}), None)
     assert result['success'] is authorized

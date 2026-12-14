@@ -10,6 +10,7 @@ import os
 import re
 import threading
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from urllib.parse import quote as urlquote
 
 import yaml
@@ -19,6 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from typing import Optional
 
+from core import license_lock
 import core.crypto as crypto
 from modules.printers.printer_models import identified_h3c
 from modules.printers.bambu_chamber_camera import (
@@ -52,7 +54,76 @@ class TestConnectionRequest(PydanticBaseModel):
 # SSRF / URL Validation
 # ====================================================================
 
-def _check_ssrf_blocklist(host: str) -> None:
+_PROBE_DNS_SECONDS = 0.5
+_PROBE_DNS_WORKERS = 4
+_probe_dns = ThreadPoolExecutor(max_workers=_PROBE_DNS_WORKERS, thread_name_prefix='saved-printer-dns')
+
+
+def check_saved_probe(db, host, resolved, api_type='bambu'):
+    """Match locked endpoints across organizations without identifying the saved printer."""
+    # Best effort: DNS can rotate before connect, and an unresolved saved name
+    # cannot match a raw IP. Commands enforce the license on the saved record.
+    if not license_lock.enabled():
+        return
+    from core.itar import _literal_address
+    from core.webhook_utils import DeviceDestinationBlocked, device_destination_ips, normalize_hostname, split_device_host
+    from modules.printers.models import Printer
+
+    policy = license_lock.snapshot(db)
+    if not policy.enforcing:
+        return
+
+    def refuse():
+        log.warning('Printer command refused: license_printer_locked')
+        raise license_lock.printer_lock_error(policy)
+
+    def endpoint(value, protocol):
+        name, port = split_device_host(value)
+        # The MQTT and discovery clients use fixed ports even for host:port input.
+        fixed = {'bambu': 8883, 'elegoo_cc2': 1883, 'anycubic_lan': 18910, 'elegoo': 3030}
+        return normalize_hostname(name), fixed.get((protocol or 'bambu').lower(), port or 80)
+
+    name, port = endpoint(host, api_type)
+    targets = {name, *(normalize_hostname(ip) for ip in resolved)}
+    rows = db.query(Printer.id, Printer.api_host, Printer.api_type).filter(
+        Printer.is_active.is_(True), Printer.api_host.isnot(None))
+    names = set()
+    for row in rows:
+        if license_lock.printer_allowed(policy, row.id):
+            continue
+        try:
+            saved, saved_port = endpoint(row.api_host, row.api_type)
+        except DeviceDestinationBlocked:
+            continue
+        if port != saved_port:
+            continue
+        address = _literal_address(saved)
+        if saved in targets or (address is not None and str(address) in targets):
+            refuse()
+        if address is None:
+            names.add(saved)
+
+    # Check exact matches first. A slow lookup must not hide a faster match
+    # or give each saved name a separate timeout.
+    deadline = time.monotonic() + _PROBE_DNS_SECONDS
+    pending = set()
+    try:
+        while (names or pending) and time.monotonic() < deadline:
+            while names and len(pending) < _PROBE_DNS_WORKERS:
+                pending.add(_probe_dns.submit(device_destination_ips, names.pop(), port))
+            done, pending = wait(pending, timeout=deadline - time.monotonic(), return_when=FIRST_COMPLETED)
+            for lookup in done:
+                try:
+                    if not targets.isdisjoint(normalize_hostname(ip) for ip in lookup.result()):
+                        refuse()
+                except DeviceDestinationBlocked:
+                    continue
+    finally:
+        for lookup in pending:
+            lookup.cancel()
+
+
+def _check_ssrf_blocklist(host: str) -> list[str]:
     """Config-time device destination policy (printers, plugs, cameras).
 
     Delegates to core.webhook_utils.device_destination_ips: parses brackets
@@ -62,7 +133,7 @@ def _check_ssrf_blocklist(host: str) -> None:
     """
     from core.webhook_utils import DeviceDestinationBlocked, ITAR_DEVICE_REFUSAL, device_destination_ips
     try:
-        device_destination_ips(host)
+        return device_destination_ips(host)
     except DeviceDestinationBlocked as exc:
         # Under ITAR mode say why; every other refusal keeps the generic message.
         # `from exc`: the connection test reads __cause__ to say why (blocked vs. unresolved).
@@ -631,6 +702,8 @@ def _send_printer_command(printer, action: str) -> bool:
     if action not in _ALLOWED_COMMANDS:
         log.error(f"Rejected unknown printer command: {action}")
         return False
+    if license_lock.enabled():
+        license_lock.require_send(printer.id, 'C')
     from modules.printers.support_levels import command_refusal, normalize
     # Pausing or stopping a print is always allowed (Vigil auto-pause, operator stop): refusing a
     # safety action on an Experimental printer would leave its print uncontrollable.
@@ -672,6 +745,8 @@ def _send_printer_command(printer, action: str) -> bool:
 
 def _bambu_command_direct(printer, method_name: str, *args, **kwargs) -> bool:
     """Call a BambuPrinter method directly (for commands not in the generic allowlist)."""
+    if license_lock.enabled():
+        license_lock.require_send(printer.id)
     from modules.printers.printer_models import rack_printer_refusal
     from modules.printers.support_levels import normalize
     if rack_printer_refusal(printer) or normalize(getattr(printer, 'api_type', None)) == 'elegoo_cc2':

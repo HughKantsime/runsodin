@@ -1,0 +1,31 @@
+{
+  "$include": ["fjord.json"],
+  "GET /api/license": {
+    "tier": "education",
+    "valid": true,
+    "features": ["rbac", "permissions", "print_quotas", "education_workflows", "email_notifications"],
+    "managed_externally": true,
+    "fleet_lock_rollout_enabled": true,
+    "max_printers": 2,
+    "max_users": 1
+  },
+  "GET /api/license/selection": {
+    "revision": 3,
+    "rollout_enabled": true,
+    "enforcing": true,
+    "printers": [1, 2],
+    "users": [1],
+    "recovery_user_id": 1,
+    "allowance": { "printers": 2, "users": 1 },
+    "exempt_attempts": { "3": { "kind": "observed" } }
+  },
+  "GET /api/printers": [
+    { "id": 1, "name": "North", "is_active": true },
+    { "id": 2, "name": "West", "is_active": true },
+    { "id": 3, "name": "East", "is_active": true, "gcode_state": "RUNNING" }
+  ],
+  "GET /api/users": [
+    { "id": 1, "username": "Alex", "is_active": true },
+    { "id": 2, "username": "Sam", "is_active": true }
+  ]
+}

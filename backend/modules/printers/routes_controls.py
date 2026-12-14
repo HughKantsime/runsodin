@@ -8,6 +8,7 @@ from fastapi import BackgroundTasks, Body, APIRouter, Depends, HTTPException, Re
 from sqlalchemy import String, cast, text
 from sqlalchemy.orm import Session
 
+from core.license_lock import require_hardware
 from core.db import get_db
 from core.errors import ErrorCode, OdinError
 from core.middleware.dry_run import dry_run_preview, is_dry_run
@@ -58,6 +59,7 @@ async def stop_printer(printer_id: int, current_user: dict = Depends(require_act
         raise HTTPException(status_code=404, detail="Printer not found")
     if not check_org_write(current_user, printer.org_id, operate=True):
         raise HTTPException(status_code=404, detail="Printer not found")
+    require_hardware(db, printer_id, 'C')
 
     from core.audit import log_audit
     audit_details = {"actor_token_id": current_user.get("_token_id")}
@@ -109,6 +111,7 @@ async def pause_printer(
             f"Printer {printer_id} not found",
             status=404,
         )
+    require_hardware(db, printer_id, 'C')
 
     if is_dry_run(request):
         return dry_run_preview(
@@ -203,6 +206,7 @@ async def resume_printer(
             f"Printer {printer_id} not found",
             status=404,
         )
+    require_hardware(db, printer_id, 'C')
 
     from core.audit import log_audit
     refusal = resume_refusal(db, printer, current_user)
@@ -303,6 +307,7 @@ async def clear_printer_errors(printer_id: int, current_user: dict = Depends(req
     row = target.add_columns(error_stamp).first()
     if not row or not check_org_write(current_user, row[0].org_id, operate=True):
         raise HTTPException(status_code=404, detail="Printer not found")
+    require_hardware(db, printer_id)
     printer, stamp = row
     code, detail = printer.last_error_code, printer.last_error_message
     command_sent = normalize(printer.api_type) == "bambu"
@@ -339,6 +344,7 @@ def skip_printer_objects(
     printer = db.query(Printer).filter(Printer.id == printer_id).first()
     if not printer or not check_org_write(current_user, printer.org_id, operate=True):
         raise HTTPException(status_code=404, detail="Printer not found")
+    require_hardware(db, printer_id)
     invalid = "Send print_job_id and object_ids exactly as the object list gave them (1 to 64 objects)."
     if type(body) is not dict:
         raise OdinError('invalid_request', invalid, status=422)
@@ -407,6 +413,7 @@ async def set_printer_speed(
         raise HTTPException(status_code=404, detail="Printer not found")
     if not check_org_write(current_user, printer.org_id, operate=True):
         raise HTTPException(status_code=404, detail="Printer not found")
+    require_hardware(db, printer_id)
     if printer.api_type != "bambu":
         raise HTTPException(status_code=400, detail="Speed control is only supported on Bambu printers")
     speed = body.get("speed")
@@ -438,6 +445,7 @@ async def set_fan_speed(
         raise HTTPException(status_code=404, detail="Printer not found")
     if not check_org_write(current_user, printer.org_id, operate=True):
         raise HTTPException(status_code=404, detail="Printer not found")
+    require_hardware(db, printer_id)
     if printer.api_type != "bambu":
         raise HTTPException(status_code=400, detail="Fan control is only supported on Bambu printers")
     fan = body.get("fan")
@@ -464,6 +472,7 @@ def toggle_printer_lights(printer_id: int, current_user: dict = Depends(require_
         raise HTTPException(status_code=404, detail="Printer not found")
     if not check_org_write(current_user, printer.org_id, operate=True):
         raise HTTPException(status_code=404, detail="Printer not found")
+    require_hardware(db, printer_id)
 
     if not printer.api_type or printer.api_type.lower() != "bambu":
         raise HTTPException(status_code=400, detail="Light control only supported for Bambu printers")
