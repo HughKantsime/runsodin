@@ -304,35 +304,35 @@ def deliver_filament_outbox(limit: int = 100, *, stop_event=None, include_legacy
                 outcome = _sync_spoolman_consumption(base, spoolman_id, grams, claim, stop_event)
         except Exception as exc:
             outcome = Outcome("outcome_unknown", f"delivery_error: {type(exc).__name__}")
-        state, reason, retry_after = outcome
+        delivery_state, delivery_reason, retry_after = outcome
         with get_db() as conn:
             cur = conn.cursor()
             next_attempt = None
-            if state == "pending" and not legacy:
+            if delivery_state == "pending" and not legacy:
                 # Serialize a retry with link edits. An unlink during HTTP must
                 # not put the old destination back on the queue.
                 if not orphan_resend:
                     cur.execute("UPDATE spools SET id=id WHERE id=? RETURNING spoolman_spool_id,economic_birth_nonce", (spool_id,))
                     link = cur.fetchone()
                     if not link or link[0] != spoolman_id or link[1] != nonce:
-                        state, reason = "failed", "unlinked"
-                if state == "pending":
+                        delivery_state, delivery_reason = "failed", "unlinked"
+                if delivery_state == "pending":
                     seconds = min(3600, max(retry_after, 60 * 2 ** min(attempts - 1, 6)))
                     cur.execute("SELECT " + sql.now_offset(f"+{seconds} seconds"))
                     next_attempt = cur.fetchone()[0]
             cur.execute("UPDATE filament_delivery_outbox SET state=?, outcome_reason=?, next_attempt_at=?, updated_at=CURRENT_TIMESTAMP "
                         "WHERE id=? AND state='in_flight' AND outcome_reason=?",
-                        (state, reason, next_attempt, *claim))
+                        (delivery_state, delivery_reason, next_attempt, *claim))
             recorded = cur.rowcount == 1
             conn.commit()
         if not recorded:
             continue
-        counts[state] += 1
-        if state == "sent":
+        counts[delivery_state] += 1
+        if delivery_state == "sent":
             log.info("Spoolman usage delivered: print_job=%s spoolman_spool=%s grams=%s", print_job_id, spoolman_id, grams)
         else:
             log.warning("Spoolman usage %s: print_job=%s spoolman_spool=%s grams=%s reason=%s",
-                        state, print_job_id, spoolman_id, grams, reason)
+                        delivery_state, print_job_id, spoolman_id, grams, delivery_reason)
     return counts
 
 

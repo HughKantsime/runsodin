@@ -51,7 +51,14 @@ def apply(connection):
     ).first():
         raise MigrationError("Unexpected index or trigger on the existing Spoolman delivery table")
     if connection.dialect.name == "sqlite":
-        connection.exec_driver_sql("ALTER TABLE filament_delivery_outbox RENAME TO filament_delivery_legacy")
+        # The 039 insert guard can reference purchase evidence before 025 is adopted.
+        # Keep SQLite from reparsing unrelated triggers during this rename.
+        legacy_alter = connection.exec_driver_sql("PRAGMA legacy_alter_table").scalar_one()
+        connection.exec_driver_sql("PRAGMA legacy_alter_table=ON")
+        try:
+            connection.exec_driver_sql("ALTER TABLE filament_delivery_outbox RENAME TO filament_delivery_legacy")
+        finally:
+            connection.exec_driver_sql(f"PRAGMA legacy_alter_table={int(legacy_alter)}")
         connection.exec_driver_sql(SQLITE_TABLE)
         names = ", ".join(LEGACY.outbox.columns.keys())
         connection.exec_driver_sql(f"INSERT INTO filament_delivery_outbox ({names}, legacy) SELECT {names}, TRUE FROM filament_delivery_legacy")

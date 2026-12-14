@@ -68,6 +68,54 @@ def test_upgrade_preserves_existing_delivery_and_signed_usage(native_engine, mon
         assert c.exec_driver_sql("SELECT usage_id FROM filament_delivery_outbox WHERE id='correction'").one() == (None,)
 
 
+@pytest.mark.parametrize("native_engine", ["sqlite"], indirect=True)
+@pytest.mark.parametrize("legacy_alter", [0, 1])
+def test_upgrade_matches_with_unadopted_purchase_evidence(native_engine, monkeypatch, legacy_alter):
+    from core.spool_purchase_schema import ddl as purchase_ddl
+
+    lifetimes = import_module("core.schema.migrations.022_economic_source_lifetimes")
+    measured = import_module("core.schema.migrations.039_measured_filament")
+    monkeypatch.setattr(settings, "spoolman_url", "")
+    with native_engine.begin() as c:
+        c.exec_driver_sql("PRAGMA foreign_keys=ON")
+        c.exec_driver_sql(f"PRAGMA legacy_alter_table={legacy_alter}")
+        SystemConfig.__table__.create(c)
+        c.exec_driver_sql("CREATE TABLE spool_usage(id INTEGER PRIMARY KEY)")
+        c.exec_driver_sql("CREATE TABLE spools(id INTEGER PRIMARY KEY)")
+        import_module("core.schema.migrations.009_cost_foundation").apply(c)
+        c.exec_driver_sql(lifetimes._history_ddl(postgres=False))
+        measured.apply(c)
+        old = migration.LEGACY.outbox
+        old.create(c)
+        c.execute(old.insert().values(id="existing", print_job_id=19, spool_id=3, spoolman_spool_id=41,
+                                      grams_used=1.25, state="outcome_unknown", outcome_reason="interrupted_in_flight"))
+        before = c.execute(old.select()).one()
+
+        def upgrade():
+            migration.apply(c)
+            migration.validate(c)
+            assert c.exec_driver_sql("PRAGMA legacy_alter_table").scalar_one() == legacy_alter
+            guard = c.exec_driver_sql(
+                "SELECT sql FROM sqlite_master WHERE name='filament_cost_events_insert_guard'"
+            ).scalar_one()
+            assert guard == measured.sqlite_triggers()["filament_cost_events_insert_guard"]
+            assert c.execute(old.select()).one() == before
+            schema = c.exec_driver_sql(
+                "SELECT type,name,sql FROM sqlite_master WHERE tbl_name='filament_delivery_outbox' ORDER BY name"
+            ).all()
+            keys = c.exec_driver_sql("PRAGMA foreign_key_list(filament_delivery_outbox)").all()
+            rows = c.exec_driver_sql("SELECT * FROM filament_delivery_outbox WHERE legacy").all()
+            assert len(rows) == 1
+            return schema, keys, rows
+
+        # Replay the same legacy row and timestamps with only the purchase table missing.
+        savepoint = c.begin_nested()
+        c.exec_driver_sql(purchase_ddl(pg=False))
+        adopted = upgrade()
+        savepoint.rollback()
+        assert upgrade() == adopted
+
+
 @pytest.fixture
 def queue_db(native_engine, monkeypatch):
     from core import db_compat

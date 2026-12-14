@@ -1338,6 +1338,30 @@
     },
     {
       "classification": "sqlite-provider-only",
+      "line": 56,
+      "path": "backend/core/schema/migrations/090_spoolman_delivery.py",
+      "pattern": "PRAGMA",
+      "reason": "SQLite temporarily enables legacy_alter_table for the outbox rename. PostgreSQL alters the table in place.",
+      "source": "legacy_alter = connection.exec_driver_sql(\"PRAGMA legacy_alter_table\").scalar_one()"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 57,
+      "path": "backend/core/schema/migrations/090_spoolman_delivery.py",
+      "pattern": "PRAGMA",
+      "reason": "SQLite temporarily enables legacy_alter_table for the outbox rename. PostgreSQL alters the table in place.",
+      "source": "connection.exec_driver_sql(\"PRAGMA legacy_alter_table=ON\")"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 61,
+      "path": "backend/core/schema/migrations/090_spoolman_delivery.py",
+      "pattern": "PRAGMA",
+      "reason": "SQLite temporarily enables legacy_alter_table for the outbox rename. PostgreSQL alters the table in place.",
+      "source": "connection.exec_driver_sql(f\"PRAGMA legacy_alter_table={int(legacy_alter)}\")"
+    },
+    {
+      "classification": "sqlite-provider-only",
       "line": 302,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
