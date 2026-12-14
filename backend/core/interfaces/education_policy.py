@@ -28,6 +28,11 @@ def is_education_reserved_filename(value: str | None) -> bool:
     return parse_education_token(value) is not None
 
 
+def education_sensitive_start(*names, education_owned=False) -> bool:
+    """Check all reported and stored identities, even on a monitor handover."""
+    return education_owned or any(is_education_reserved_filename(name) for name in names)
+
+
 def generic_archive_audience_sql() -> str:
     """Absent/older authorities exclude every identifiable Education source."""
     return (

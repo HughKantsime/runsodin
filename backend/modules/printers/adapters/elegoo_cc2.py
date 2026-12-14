@@ -8,6 +8,7 @@ import uuid
 
 import paho.mqtt.client as mqtt
 
+from core.printer_presence import bed_reading
 from core.webhook_utils import device_connect_ip
 from modules.printers.elegoo_cc2_store import RequestSlot
 from modules.printers.connection_reasons import failed, reason_for_exception
@@ -69,6 +70,7 @@ class Session:
         self.host, self.factory, self.clock, self.observe = host, factory, clock, observe
         self.slot_factory = slot_factory
         self.client = None
+        self.bed_reading = None
         self.sequence = 0
         self.request_lock = threading.Lock()
 
@@ -169,7 +171,7 @@ class Session:
                         if method == 1002:
                             self.raw = normalize(result)
                             self.seeded, self.refresh = True, False
-                            self._observed()
+                            self._observed(result)
                         elif method == 1001:
                             self.attributes = result
                 return
@@ -185,11 +187,14 @@ class Session:
                         self.raw, self.refresh = {}, True
                     else:
                         self.raw = merged
-                        self._observed()
+                        self._observed(result)
         except (UnicodeError, ValueError, RecursionError):
             return
 
-    def _observed(self):
+    def _observed(self, report):
+        heater = obj(report.get('heater_bed'))
+        if 'temperature' in heater:
+            self.bed_reading = bed_reading(heater['temperature'])
         self.last_status = self.clock()
         if self.observe:
             self.observe(self.raw)

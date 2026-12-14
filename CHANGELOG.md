@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Turn on Print started in Settings → Notifications to hear when a print begins. Klipper printers that report bed temperature now support Bed cooled alerts after a successful print.
 - Timelapses: check how much space frames use and choose to remove them after each new video is made. Off by default.
 - In Settings, choose whether ODIN reports print deductions, manual changes, both or neither to Spoolman. Manual use, weighing and balance edits on linked spools are retried when safe. Check the spool for failures. Spoolman caps increases at the spool’s initial weight. ODIN keeps the balance you entered.
 - Elegoo Centauri Carbon 2 (Experimental) now accepts manual sends of single-tool `.gcode` files on stock firmware. A platform administrator can turn on **Allow job sending (Experimental)** for each printer. It is off by default. Built from Elegoo's published protocol; not yet verified on a real printer. Stay with the printer for the first jobs. Files ODIN sends stay on the printer's storage.

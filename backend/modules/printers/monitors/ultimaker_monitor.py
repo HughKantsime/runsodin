@@ -31,7 +31,7 @@ import threading
 from sqlalchemy import text
 
 # Resolved at use time: never a stale engine bound at import.
-from core.printer_presence import record_online_heartbeat
+from core.printer_presence import bed_reading, record_online_heartbeat
 from core.db import live_engine as engine
 from core.db_compat import sql
 
@@ -104,6 +104,7 @@ class UltimakerMonitorThread(threading.Thread):
                 self._consecutive_failures = 0
                 self._process_status(status)
             except Exception:
+                self._start_witnessed = False
                 self._consecutive_failures += 1
                 with self._status_lock:
                     self._gap_state = None  # a later UNKNOWN reading must be written again
@@ -167,6 +168,7 @@ class UltimakerMonitorThread(threading.Thread):
         # ----------------------------------------------------------
         if status.state == UltimakerState.UNKNOWN:
             gstate = status.internal_state
+            self._start_witnessed = False
             if self._gap_state != gstate:
                 if self._persist_state(gstate, "Unknown"):
                     self._gap_state = gstate
@@ -180,6 +182,8 @@ class UltimakerMonitorThread(threading.Thread):
         # ----------------------------------------------------------
         current_state = status.internal_state  # IDLE | PRINTING | PAUSED | ERROR
         current_file = status.filename
+        witnessed = getattr(self, '_start_witnessed', False)
+        self._start_witnessed = current_state in ('IDLE', 'ERROR')
         first_look = not getattr(self, '_known_state_seen', False)
         self._known_state_seen = True
         odin_state = _ODIN_STATE.get(current_state, "IDLE")
@@ -209,6 +213,7 @@ class UltimakerMonitorThread(threading.Thread):
                     0,
                     None,
                     remaining_min,
+                    witnessed=witnessed,
                     observed_elapsed=continuing_print_limit(status.time_printing, first_look=first_look),
                     physical_job_id=f"ultimaker_{status.job_uuid}" if status.job_uuid else None,
                 )
@@ -309,7 +314,7 @@ class UltimakerMonitorThread(threading.Thread):
                         {"bed_t": bed_t, "bed_tt": bed_tt, "noz_t": noz_t, "noz_tt": noz_tt,
                          "gstate": gstate, "stage": stage, "fan_speed": fan_speed_val, "pid": self.printer_id}
                     )
-                    record_online_heartbeat(conn, self.printer_id)
+                    record_online_heartbeat(conn, self.printer_id, bed=bed_reading(bed_t))
 
                     if gstate in ('PRINTING', 'PAUSED') and time.time() - self._last_telemetry_insert >= 60:
                         self._last_telemetry_insert = time.time()

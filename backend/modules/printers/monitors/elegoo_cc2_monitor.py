@@ -97,6 +97,7 @@ class Monitor(threading.Thread):
                 close_pause_episode(self.pid)
             if state in ACTIVE and self.previous not in ACTIVE:
                 events.on_print_start(self.pid, name or 'Unknown', data['total_layers'],
+                                      witnessed=not first_look and (self.previous == 'IDLE' or self.previous in TERMINAL),
                                       observed_elapsed=continuing_print_limit(data['elapsed_seconds'], first_look=self.previous is None),
                                       physical_job_id=f'cc2_{uid}' if uid else None)
                 # A UUID delta can retain the previous print's cached filename.
@@ -168,7 +169,7 @@ class Monitor(threading.Thread):
             conn.execute(text('UPDATE printers SET gcode_state=:state, print_stage=:stage,last_seen=CURRENT_TIMESTAMP,'
                               'bed_temp=:bed_temp,bed_target_temp=:bed_target,nozzle_temp=:nozzle_temp,'
                               'nozzle_target_temp=:nozzle_target,hms_errors=:faults WHERE id=:printer_id'), reading)
-            record_online_heartbeat(conn, self.pid)
+            record_online_heartbeat(conn, self.pid, bed=self.session.bed_reading)
             if sample:
                 conn.execute(text('INSERT INTO printer_telemetry (printer_id,bed_temp,bed_target,nozzle_temp,nozzle_target) '
                                   'VALUES (:printer_id,:bed_temp,:bed_target,:nozzle_temp,:nozzle_target)'), reading)

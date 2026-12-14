@@ -1426,7 +1426,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 304,
+      "line": 305,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1434,7 +1434,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 680,
+      "line": 684,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1442,7 +1442,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 706,
+      "line": 710,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1450,7 +1450,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 708,
+      "line": 712,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1458,7 +1458,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 718,
+      "line": 722,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1466,7 +1466,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 733,
+      "line": 737,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1474,7 +1474,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 735,
+      "line": 739,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -2402,7 +2402,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 170,
+      "line": 179,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2410,7 +2410,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 175,
+      "line": 184,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2418,7 +2418,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 180,
+      "line": 189,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2426,27 +2426,11 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 191,
+      "line": 200,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
       "source": "cur.execute(\"SELECT name, nickname FROM printers WHERE id = ?\", (printer_id,))"
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 380,
-      "path": "backend/modules/notifications/job_events.py",
-      "pattern": "qmark-parameter",
-      "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
-      "source": "\"SELECT printer_id,status FROM print_jobs WHERE id=?\", (print_job_id,)"
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 385,
-      "path": "backend/modules/notifications/job_events.py",
-      "pattern": "qmark-parameter",
-      "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
-      "source": "cur.execute(\"UPDATE print_jobs SET status='cancelled', ended_at=? WHERE id=?\","
     },
     {
       "classification": "dialect-neutral",
@@ -2454,11 +2438,27 @@
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
+      "source": "\"SELECT printer_id,status FROM print_jobs WHERE id=?\", (print_job_id,)"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 394,
+      "path": "backend/modules/notifications/job_events.py",
+      "pattern": "qmark-parameter",
+      "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
+      "source": "cur.execute(\"UPDATE print_jobs SET status='cancelled', ended_at=? WHERE id=?\","
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 398,
+      "path": "backend/modules/notifications/job_events.py",
+      "pattern": "qmark-parameter",
+      "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
       "source": "\"SELECT job_name, scheduled_job_id, ended_at FROM print_jobs WHERE id = ?\","
     },
     {
       "classification": "dialect-neutral",
-      "line": 399,
+      "line": 408,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2466,7 +2466,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 464,
+      "line": 473,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2474,7 +2474,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 467,
+      "line": 476,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2482,7 +2482,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 470,
+      "line": 479,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2490,7 +2490,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 482,
+      "line": 491,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2498,7 +2498,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 640,
+      "line": 650,
       "path": "backend/modules/notifications/job_events.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2586,7 +2586,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 276,
+      "line": 282,
       "path": "backend/modules/organizations/education_policy_inventory.py",
       "pattern": "qmark-parameter",
       "reason": "Static source-discovery regex contains SQL vocabulary and regex question marks; it executes no database statement",
@@ -2890,7 +2890,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 152,
+      "line": 156,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2898,7 +2898,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 180,
+      "line": 184,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2906,7 +2906,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 271,
+      "line": 275,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2914,7 +2914,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 284,
+      "line": 288,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2922,7 +2922,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 385,
+      "line": 389,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2930,7 +2930,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 395,
+      "line": 400,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2938,7 +2938,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 459,
+      "line": 464,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2946,7 +2946,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 486,
+      "line": 491,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2954,7 +2954,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 568,
+      "line": 573,
       "path": "backend/modules/printers/monitors/mqtt_job_lifecycle.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark and insert identity paths use the dialect-aware shared DBAPI adapter",
@@ -2962,7 +2962,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 248,
+      "line": 249,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2970,7 +2970,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 332,
+      "line": 333,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2978,7 +2978,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 344,
+      "line": 345,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2986,7 +2986,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 365,
+      "line": 366,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -2994,7 +2994,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 456,
+      "line": 457,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3002,7 +3002,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 502,
+      "line": 503,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3010,7 +3010,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 731,
+      "line": 734,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3018,7 +3018,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 780,
+      "line": 784,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3026,7 +3026,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 824,
+      "line": 836,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3042,7 +3042,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 418,
+      "line": 426,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3050,7 +3050,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 442,
+      "line": 450,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3058,7 +3058,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 455,
+      "line": 463,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3066,7 +3066,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 543,
+      "line": 552,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3074,7 +3074,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 570,
+      "line": 579,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3082,7 +3082,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 575,
+      "line": 584,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3090,7 +3090,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 647,
+      "line": 656,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3098,7 +3098,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 717,
+      "line": 726,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3106,7 +3106,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 720,
+      "line": 729,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3114,7 +3114,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 725,
+      "line": 734,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3122,7 +3122,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 762,
+      "line": 771,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3130,7 +3130,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 771,
+      "line": 780,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3138,7 +3138,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 785,
+      "line": 794,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3146,7 +3146,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 786,
+      "line": 795,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",

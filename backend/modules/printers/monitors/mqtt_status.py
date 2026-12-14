@@ -2,7 +2,7 @@
 
 from time import monotonic
 
-from core.printer_presence import record_online_heartbeat
+from core.printer_presence import bed_reading, record_online_heartbeat
 from core.hms_state import is_notice
 from core.monitor_observations import fresh_report
 from core.tray_grams import receipt_time
@@ -75,7 +75,15 @@ def handle_status(self, status, generation, runtime):
         warn_missing_fault_table(getattr(self, 'serial', ''), raw)
         # Keep the live delta seed across a refused commit. Publish only after persistence or throttling.
         from modules.printers.monitors.live_state import stage_mqtt
-        stage_mqtt(self, status, raw)
+        previous_live = getattr(self, '_live_mqtt_state', None)
+        fresh = stage_mqtt(self, status, raw)
+        if fresh and raw.get('gcode_state') == 'PREPARE':
+            from modules.notifications.services import cancel_bed_cooled_monitor
+            cancel_bed_cooled_monitor(self.printer_id)
+        if fresh and 'bed_temper' in raw:
+            self._pending_bed = bed_reading(raw['bed_temper'], getattr(status, 'report_age_seconds', None) or 0)
+        if raw.get('gcode_state') in ('RUNNING', 'PAUSE') and not self._pending_running_state:
+            self._start_witnessed = fresh and previous_live in ('IDLE', 'FINISH', 'FAILED', 'PREPARE')
         from modules.printers.monitors.terminal_evidence import capture
         from modules.printers.monitors.pause_cause import observe as observe_pause, stage as pause_stage
         capture(self, raw, runtime.log)
@@ -445,7 +453,7 @@ def handle_status(self, status, generation, runtime):
                         " nozzle_type=?,fan_speed=COALESCE(?,fan_speed) WHERE id=?",
                         (bed_t, bed_tt, noz_t, noz_tt, gstate, stage,
                          noz_type, fan_speed_val, self.printer_id))
-                    record_online_heartbeat(conn, self.printer_id)
+                    record_online_heartbeat(conn, self.printer_id, bed=getattr(self, '_pending_bed', None))
                     if noz_dia is not None:
                         observe_printer_identity(conn, self.printer_id, "nozzle_diameter", noz_dia)
                     from modules.printers.monitors.light_state import persist_light_observation
@@ -470,6 +478,7 @@ def handle_status(self, status, generation, runtime):
                     self._pending_installed_nozzles = {}
                     self._pending_rack_filaments = unconfirmed_filaments
                     self._pending_right_nozzle = {}
+                    self._pending_bed = None
                     # Foundry's display cache is optional: write it after the
                     # status commit so a cache failure can't roll that back.
                     try:

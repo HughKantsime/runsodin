@@ -8,6 +8,7 @@ monitor compatibility wrappers used by PrusaLink and Elegoo monitors.
 from core.base import AlertType, AlertSeverity
 
 import logging
+import time
 from typing import Optional
 
 from core.order_production import (prepare_job_write, reconcile_job_write, prepare_print_job_write,
@@ -19,7 +20,7 @@ from core.event_bus import get_event_bus
 from core.interfaces.event_bus import Event
 from core import events as ev
 from modules.notifications.printer_health import increment_care_counters
-from modules.notifications.alert_dispatch import dispatch_alert, _start_bed_cooled_monitor
+from modules.notifications.alert_dispatch import dispatch_alert, _start_bed_cooled_monitor, cancel_bed_cooled_monitor
 from modules.notifications.error_handling import record_error
 
 log = logging.getLogger("printer_events")
@@ -48,6 +49,7 @@ def job_started(
     *,
     observed_elapsed: float = None,
     physical_job_id: str = None,
+    witnessed: bool = False,
 ):
     """
     Called when a print job starts on any printer.
@@ -74,12 +76,16 @@ def job_started(
             except Exception:
                 conn.rollback()
                 raise
+            cancel_bed_cooled_monitor(printer_id)
             if not result.fresh:
+                if witnessed and not result.education_sensitive:
+                    from modules.notifications.print_started import notify_start
+                    notify_start(printer_id, job_id)
                 return job_id
 
         from core.job_timeline import for_attempt
         for_attempt(job_id, "started")
-        log.info(f"Job started on printer {printer_id}: {job_name} (print_jobs.id={job_id})")
+        log.info("Job started on printer %s (print_jobs.id=%s)", printer_id, job_id)
 
         if education_result and (
             education_result.get("education_owned")
@@ -96,6 +102,7 @@ def job_started(
                     "printer_id": printer_id,
                     "job_name": job_name,
                     "print_job_id": job_id,
+                    "witnessed": witnessed,
                 },
             ))
         except Exception:
@@ -163,6 +170,8 @@ def job_completed(
             # Update print_jobs record
             from modules.jobs.services import adopt_at_end, completion_session, deduct_manual_print_end
             audit_rows = None
+            # SQLite stores whole seconds. Keep the precise boundary for telemetry only.
+            observed_end = time.time()
             ended_at = cur.execute('SELECT ' + sql.now()).fetchone()[0]
             adopted_job_id = adopt_at_end(conn, printer_id, print_job_id, ended_at)
             linked_id, production_orders = prepare_print_job_write(conn, print_job_id)
@@ -306,7 +315,7 @@ def job_completed(
 
         # Start bed-cooled monitoring if enabled and print was successful
         if success:
-            _start_bed_cooled_monitor(printer_id, printer_name)
+            _start_bed_cooled_monitor(printer_id, printer_name, print_job_id, observed_end)
 
     except ProductionLinkageChanged:
         raise
@@ -496,7 +505,7 @@ def update_job_progress(
 
 def on_print_start(printer_id: int, filename: str, total_layers: int = None,
                    layer_count: int = None, remaining_min: int = None,
-                   *, observed_elapsed: float = None, physical_job_id: str = None):
+                   *, observed_elapsed: float = None, physical_job_id: str = None, witnessed: bool = False):
     """Called by PrusaLink/Elegoo monitors when a print starts."""
     pj_id = job_started(
         printer_id=printer_id,
@@ -504,6 +513,7 @@ def on_print_start(printer_id: int, filename: str, total_layers: int = None,
         total_layers=total_layers or layer_count,
         observed_elapsed=observed_elapsed,
         physical_job_id=physical_job_id,
+        witnessed=witnessed,
     )
     if pj_id:
         _active_print_jobs[printer_id] = pj_id

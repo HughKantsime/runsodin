@@ -28,6 +28,7 @@
     "queue_skipped",
     "queue_failed_start",
     "printer_offline",
-    "first_layer_done"
+    "first_layer_done",
+    "print_started"
   ]
 }

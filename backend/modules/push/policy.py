@@ -3,6 +3,7 @@ import re
 from core.recipient_policy import education_notification_scope as education_scope
 
 CATEGORIES = {
+    'print_started': 'PRINT_STARTED',
     'print_complete': 'PRINT_COMPLETE', 'print_failed': 'PRINT_FAILED',
     'print_paused': 'PRINT_PAUSED', 'print_cancelled': 'PRINT_CANCELLED',
     'printer_error': 'HMS_ERROR', 'spaghetti_detected': 'SPAGHETTI_DETECTED',

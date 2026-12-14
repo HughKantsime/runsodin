@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from sqlalchemy import text
 
 # Resolved at use time: never a stale engine bound at import.
-from core.printer_presence import record_online_heartbeat
+from core.printer_presence import bed_reading, record_online_heartbeat
 from core.db import live_engine as engine
 from core.db_compat import sql
 
@@ -102,6 +102,7 @@ class PrusaLinkMonitorThread(threading.Thread):
                 self._consecutive_failures = 0
                 self._process_status(status)
             except Exception:
+                self._start_witnessed = False
                 self._consecutive_failures += 1
                 with self._status_lock:
                     if not self._retired:
@@ -152,6 +153,10 @@ class PrusaLinkMonitorThread(threading.Thread):
         current_state = status.internal_state
         current_file = status.filename
         # BUSY and UNKNOWN don't say whether it was printing, so the first look lasts until a state does.
+        witnessed = getattr(self, '_start_witnessed', False)
+        if status.state not in (PrusaLinkState.BUSY, PrusaLinkState.UNKNOWN):
+            self._start_witnessed = status.state in (PrusaLinkState.IDLE, PrusaLinkState.FINISHED,
+                                                     PrusaLinkState.STOPPED, PrusaLinkState.ERROR)
         first_look = not getattr(self, '_known_state_seen', False)
         self._known_state_seen = not first_look or status.state not in (PrusaLinkState.UNKNOWN, PrusaLinkState.BUSY)
 
@@ -188,6 +193,7 @@ class PrusaLinkMonitorThread(threading.Thread):
                     0,  # total_layers — PrusaLink doesn't always provide
                     None,  # layer count
                     status.time_remaining // 60 if status.time_remaining else None,
+                    witnessed=witnessed,
                     observed_elapsed=continuing_print_limit(status.time_printing, first_look=first_look),
                     # /api/v1/status names no file, so the job id is what identifies this print.
                     physical_job_id=f"prusalink_{status.job_id}" if status.job_id is not None else None,
@@ -299,7 +305,8 @@ class PrusaLinkMonitorThread(threading.Thread):
                         {"bed_t": bed_t, "bed_tt": bed_tt, "noz_t": noz_t, "noz_tt": noz_tt,
                          "gstate": gstate, "stage": stage, "fan_speed": fan_speed_val, "pid": self.printer_id}
                     )
-                    record_online_heartbeat(conn, self.printer_id)
+                    from modules.printers.monitors.live_state import prusalink_bed
+                    record_online_heartbeat(conn, self.printer_id, bed=bed_reading(prusalink_bed(status)))
 
                     # ---- Timeseries Telemetry Capture ----
                     # Record temps + fan speed every 60s during active prints

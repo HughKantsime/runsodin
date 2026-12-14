@@ -153,7 +153,7 @@ bootstrap_database(create_engine(sys.stdin.read()))
     assert applied[0] == migration.MIGRATION_ID
     assert applied == [mid for mid, _ in POST027_MIGRATIONS if mid not in released]
     with native_engine.begin() as db:
-        import_module("core.schema.migrations.080_first_layer_done_alert").validate(db)
+        import_module("core.schema.migrations.093_print_started_alert").validate(db)
         db.exec_driver_sql("INSERT INTO alerts(user_id,alert_type,severity,title) VALUES(1,'printer_offline','warning','Offline')")
         assert db.exec_driver_sql("SELECT alert_type,title FROM alerts ORDER BY id").all() == [
             ('printer_error', 'Prior'), ('printer_offline', 'Offline')]

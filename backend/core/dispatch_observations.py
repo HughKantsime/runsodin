@@ -179,7 +179,7 @@ def bind_education_observation(executor,*,print_job_id,context,key):
     return _bind(TransactionView(executor),printer_id=context['printer_id'],print_job_id=print_job_id,key=key,link=False,education=context)
 
 
-def publish_observed_start(printer_id,print_job_id,job_name):
+def publish_observed_start(printer_id,print_job_id,job_name,witnessed=False):
     """Delivery failure must not undo a committed observation or request reinsertion."""
     from core.job_timeline import for_attempt
     for_attempt(print_job_id, "started")
@@ -188,6 +188,6 @@ def publish_observed_start(printer_id,print_job_id,job_name):
     from core import events
     import logging
     try:
-        get_event_bus().publish(Event(event_type=events.JOB_STARTED,source_module='printers',data={'printer_id':printer_id,'print_job_id':print_job_id,'job_name':job_name}))
+        get_event_bus().publish(Event(event_type=events.JOB_STARTED,source_module='printers',data={'printer_id':printer_id,'print_job_id':print_job_id,'job_name':job_name,'witnessed':witnessed}))
     except Exception:
         logging.getLogger('printers').warning('Committed print start event delivery failed; observation retained')

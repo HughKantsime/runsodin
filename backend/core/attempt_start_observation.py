@@ -4,7 +4,7 @@ from sqlalchemy import text
 from core.attempt_start_transaction import start_transaction
 from core.attempt_start_plan import prepare_start,create_start,finalize_start
 from core.dispatch_observation_executor import TransactionView
-from core.interfaces.education_policy import is_education_reserved_filename
+from core.interfaces.education_policy import education_sensitive_start, is_education_reserved_filename
 from core.order_production import prepare_job_write
 
 
@@ -40,7 +40,7 @@ def observe_start(executor,*,printer_id,filename,job_name,physical_values,source
         if protocol is None:
             protocol=view.execute(text('SELECT api_type FROM printers WHERE id=:id'),{'id':printer_id}).scalar_one()
         transport=job_name if protocol=='bambu' else filename
-        education_sensitive=any(is_education_reserved_filename(value) for value in (filename,job_name,transport))
+        education_sensitive=education_sensitive_start(filename,job_name)
         claim_held=view.execute(text('SELECT 1 FROM printer_dispatch_claims WHERE printer_id=:id'),{'id':printer_id}).first() is not None
         reserved=claim_held or (isinstance(transport,str) and 'odin-dispatch-' in transport.lower())
         candidates=parents=()

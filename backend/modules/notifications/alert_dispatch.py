@@ -11,11 +11,13 @@ import json
 import logging
 import math
 import threading
+import time
 from dataclasses import replace
+from datetime import datetime, timezone
 from functools import partial
 from typing import Optional
 
-from sqlalchemy import select, text
+from sqlalchemy import JSON, bindparam, select, text
 from sqlalchemy.orm import Session
 from core.alert_preferences import preferences_for
 from modules.notifications.deferred_deliveries import org_webhook_key
@@ -27,11 +29,15 @@ from modules.notifications.models import AlertPreference, stored_classification_
 from core.db import concrete_engine, live_engine as engine
 from core.db_compat import sql
 from core.event_bus import get_event_bus
+from core.monitor_observations import cache_key
+from core.printer_presence import ONLINE_SECONDS, bed_reading_key, heartbeat_time, is_online
+from core.system_config_values import read_config_mapping
 from core.interfaces.event_bus import Event
 
 log = logging.getLogger("printer_events")
 
 # Per-printer bed-cooled monitor cancel flags
+_bed_cooled_lock = threading.Lock()
 _bed_cooled_monitors = {}  # printer_id -> threading.Event (cancel flag)
 
 
@@ -141,7 +147,11 @@ def dispatch_alert(
             daily_claim = alert_policy.uses_daily_destination_claim(
                 alert_type, printer_id=printer_id, job_id=job_id, metadata=metadata)
             use_claims = not suppress and alert_policy.uses_external_send_claim(alert_type, crossing_key)
-            if alert_policy.daemon_window_duplicate(conn, alert_type, printer_id, job_id, spool_id, title, message):
+            # The subscriber already claimed this print row. Two short prints
+            # of the same file can have identical copy within five minutes.
+            claimed_start = alert_type == AlertType.PRINT_STARTED and pending_claim is not None
+            if not claimed_start and alert_policy.daemon_window_duplicate(
+                    conn, alert_type, printer_id, job_id, spool_id, title, message):
                 # The global in-app lookup also gates shared channels. Another user's
                 # row cannot tell us whether an external-only recipient got this channel.
                 if not use_claims:
@@ -388,23 +398,94 @@ def check_low_spool(spool_id, before, remaining):
             metadata={"remaining_g": remaining, "threshold_g": threshold, "slot": slot})
 
 
-def _start_bed_cooled_monitor(printer_id: int, printer_name: str):
+def cancel_bed_cooled_monitor(printer_id):
+    with _bed_cooled_lock:
+        previous = _bed_cooled_monitors.pop(printer_id, None)
+        if previous:
+            previous.set()
+
+
+_ACTIVE_BED_STATES = {'PREPARE', 'PREPARING', 'HEATING', 'LEVELING', 'HOMING', 'BUSY',
+                      'RUNNING', 'PRINTING', 'PAUSE', 'PAUSED', 'ATTENTION', 'RESUMING'}
+
+
+def _bed_check(conn, printer_id, print_job_id, observed_end):
+    """Return (still watching this print, usable temperature)."""
+    row = conn.execute(text(
+        "SELECT p.bed_temp, p.last_seen, p.gcode_state, j.id, j.status, j.ended_at "
+        "FROM printers p JOIN print_jobs j ON j.printer_id=p.id "
+        "WHERE p.id=:pid ORDER BY j.id DESC LIMIT 1"
+    ), {"pid": printer_id}).first()
+    if not row or row.id != print_job_id or row.status != 'completed':
+        return False, None
+    ended = heartbeat_time(row.ended_at)
+    if ended is None:
+        return False, None
+    end = max(ended.timestamp(), observed_end)
+    now = time.time()
+    # last_seen can be refreshed without a new state. Only a dated observation
+    # can prove that the printer became active after this completion.
+    observation = read_config_mapping(conn, cache_key(printer_id))
+    state, received = observation.get('state'), observation.get('at')
+    if (isinstance(state, str) and state.strip().upper() in _ACTIVE_BED_STATES
+            and type(received) in (int, float) and end < received <= now):
+        return False, None
+    if row.bed_temp is None or not is_online(row.gcode_state, row.last_seen, datetime.now(timezone.utc)):
+        return True, None
+    reading = read_config_mapping(conn, bed_reading_key(printer_id))
+    at = reading.get('at')
+    if (reading.get('temperature') != row.bed_temp or type(at) not in (int, float)
+            or not end < at <= end + 7200 or not 0 <= now - at < ONLINE_SECONDS):
+        return True, None
+    return True, float(row.bed_temp)
+
+
+def _claim_bed_cooled(conn, *, printer_id, print_job_id, observed_end, threshold, title, stop_event):
+    # Serialize with observed starts before re-reading the latest print. The
+    # per-printer high-water mark commits in the same transaction as the alert.
+    lock = ("SELECT id FROM printers WHERE id=:pid FOR UPDATE" if conn.dialect.name == "postgresql"
+            else "UPDATE printers SET id=id WHERE id=:pid")
+    conn.execute(text(lock), {"pid": printer_id})
+    watching, temp = _bed_check(conn, printer_id, print_job_id, observed_end)
+    if not watching:
+        stop_event.set()
+    if stop_event.is_set() or temp is None or temp >= threshold:
+        return None
+    claimed = conn.execute(text(
+        "INSERT INTO system_config (key, value) VALUES (:key, :id) "
+        "ON CONFLICT (key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP "
+        "WHERE CAST(CAST(system_config.value AS TEXT) AS BIGINT) < :attempt RETURNING key"
+    ).bindparams(bindparam("id", type_=JSON)), {
+        "key": f"printer.bed_cooled_fired.{printer_id}", "id": print_job_id, "attempt": print_job_id,
+    }).first()
+    if claimed:
+        return title, f"Bed temperature dropped to {temp:.0f}°C — safe to remove print", None
+    stop_event.set()  # Another worker already claimed this print or a later one.
+
+
+def _start_bed_cooled_monitor(printer_id: int, printer_name: str, print_job_id: int, observed_end: float = 0):
     """Start background thread to monitor bed temp after print completion.
 
     Checks every 30 seconds until bed temp drops below the configured
     threshold (default 40°C), then dispatches a bed_cooled alert.
     Times out after 2 hours.
     """
-    # Cancel any existing monitor for this printer
-    cancel = _bed_cooled_monitors.pop(printer_id, None)
-    if cancel:
-        cancel.set()
-
     stop_event = threading.Event()
-    _bed_cooled_monitors[printer_id] = stop_event
+    with _bed_cooled_lock:
+        previous = _bed_cooled_monitors.get(printer_id)
+        if previous:
+            previous.set()
+        _bed_cooled_monitors[printer_id] = stop_event
+
+    def _take_wait():
+        # A cancellation or replacement can occur while reading the printer.
+        with _bed_cooled_lock:
+            if _bed_cooled_monitors.get(printer_id) is not stop_event:
+                return False
+            del _bed_cooled_monitors[printer_id]
+            return True
 
     def _monitor():
-        import time
         threshold = 40
         max_checks = 240  # 2 hours at 30s intervals
 
@@ -422,35 +503,37 @@ def _start_bed_cooled_monitor(printer_id: int, printer_name: str):
             log.debug(f"Failed to read bed_cooled threshold: {e}")
 
         for _ in range(max_checks):
-            if stop_event.is_set():
+            if stop_event.wait(30):
                 return
-            time.sleep(30)
-            if stop_event.is_set():
-                return
-
             try:
                 with engine.connect() as conn:
-                    row = conn.execute(
-                        text("SELECT bed_temp FROM printers WHERE id = :pid"), {"pid": printer_id}
-                    ).mappings().fetchone()
-                    if row and row['bed_temp'] is not None:
-                        bed_temp = float(row['bed_temp'])
-                        if bed_temp < threshold:
-                            dispatch_alert(
-                                alert_type=AlertType.BED_COOLED,
-                                severity=AlertSeverity.INFO,
-                                title=f"Bed Cooled: {printer_name}",
-                                message=f"Bed temperature dropped to {bed_temp:.0f}°C — safe to remove print",
-                                printer_id=printer_id,
-                            )
-                            _bed_cooled_monitors.pop(printer_id, None)
-                            return
+                    watching, bed_temp = _bed_check(conn, printer_id, print_job_id, observed_end)
+                if not watching:
+                    _take_wait()
+                    return
+                if bed_temp is not None and bed_temp < threshold:
+                    if stop_event.is_set():
+                        return
+                    title = f"Bed Cooled: {printer_name}"
+                    sent = dispatch_alert(
+                        alert_type=AlertType.BED_COOLED,
+                        severity=AlertSeverity.INFO,
+                        title=title,
+                        printer_id=printer_id,
+                        pending_claim=partial(_claim_bed_cooled, printer_id=printer_id,
+                                              print_job_id=print_job_id, observed_end=observed_end,
+                                              threshold=threshold, title=title, stop_event=stop_event),
+                    )
+                    # A warmer or missing reading at claim time can still cool later.
+                    if sent is False and not stop_event.is_set():
+                        continue
+                    _take_wait()
+                    return
             except Exception as e:
                 log.debug(f"Bed cooled check failed for printer {printer_id}: {e}")
 
-        # Timeout - clean up
-        _bed_cooled_monitors.pop(printer_id, None)
-        log.debug(f"Bed cooled monitor timed out for printer {printer_id}")
+        if _take_wait():
+            log.debug(f"Bed cooled monitor timed out for printer {printer_id}")
 
     t = threading.Thread(target=_monitor, daemon=True, name=f"bed-cool-{printer_id}")
     t.start()

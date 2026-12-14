@@ -92,6 +92,27 @@ def monitor_events():
     return event_dispatcher
 
 
+def register_start_alert(bus):
+    from core.events import JOB_STARTED
+    from modules.notifications.print_started import on_job_started
+    bus.subscribe(JOB_STARTED, on_job_started)
+
+
+def notify_start(printer_id, attempt_id):
+    from modules.notifications.print_started import notify_start as notify
+    notify(printer_id, attempt_id)
+
+
+def start_bed_cooled_monitor(printer_id, name, print_job_id, observed_end=0):
+    from modules.notifications.alert_dispatch import _start_bed_cooled_monitor
+    _start_bed_cooled_monitor(printer_id, name, print_job_id, observed_end)
+
+
+def cancel_bed_cooled_monitor(printer_id):
+    from modules.notifications.alert_dispatch import cancel_bed_cooled_monitor as cancel
+    cancel(printer_id)
+
+
 def observe_first_layer(printer_id, current_layer):
     from modules.notifications.first_layer import observe
     observe(printer_id, current_layer)

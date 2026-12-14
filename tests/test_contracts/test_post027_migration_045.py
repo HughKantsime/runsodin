@@ -8,6 +8,7 @@ from core.schema.migrator import MigrationError
 from core.schema.audit_integrity_version import MIGRATION_ID as AUDIT_MIGRATION_ID
 
 OFFLINE = importlib.import_module('core.schema.migrations.067_printer_offline_alert')
+STARTED = importlib.import_module('core.schema.migrations.093_print_started_alert')
 FIRST_LAYER = importlib.import_module('core.schema.migrations.080_first_layer_done_alert')
 M = importlib.import_module('core.schema.migrations.045_pause_cancel_alerts')
 
@@ -100,7 +101,7 @@ def test_sqlite_legacy_enum_upgrade(engine):
 
 
 def _upgrade_legacy_enum(engine):
-    enum_migrations = [M.MIGRATION_ID, AUDIT_MIGRATION_ID, OFFLINE.MIGRATION_ID, FIRST_LAYER.MIGRATION_ID]
+    enum_migrations = [M.MIGRATION_ID, AUDIT_MIGRATION_ID, OFFLINE.MIGRATION_ID, FIRST_LAYER.MIGRATION_ID, STARTED.MIGRATION_ID]
     bootstrap_database(engine)
     with engine.begin() as c:
         if engine.dialect.name == 'postgresql':
@@ -117,4 +118,4 @@ def _upgrade_legacy_enum(engine):
     assert bootstrap_database(engine)['applied'] == enum_migrations
     assert bootstrap_database(engine)['applied'] == []
     with engine.begin() as c:
-        FIRST_LAYER.validate(c)
+        STARTED.validate(c)

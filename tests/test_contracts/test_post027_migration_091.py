@@ -19,6 +19,8 @@ migration = import_module('core.schema.migrations.091_timelapse_frame_retirement
 
 @pytest.fixture(autouse=True)
 def through_091(monkeypatch):
+    monkeypatch.setattr(bootstrap, 'apply_python_migration',
+                        lambda db, name: name != 'core.schema.migrations.093_print_started_alert' and apply_python_migration(db, name))
     monkeypatch.setattr(bootstrap, 'apply_dedicated_python_migration',
                         lambda target, name: name != 'core.schema.migrations.092_timelapse_publication_recovery' and apply_dedicated_python_migration(target, name))
     monkeypatch.setattr(bootstrap, 'RAW_REQUIRED_TABLES', bootstrap.RAW_REQUIRED_TABLES - {'timelapse_leftovers'})

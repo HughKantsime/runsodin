@@ -2,12 +2,26 @@
 import logging
 
 from core.monitor_observations import ObservationPublisher, fresh_report
+from modules.printers.parsing.elegoo import elegoo_has_state
 
 log = logging.getLogger(__name__)
 
 
 def _mapping(value):
     return value if isinstance(value, dict) else {}
+
+
+def elegoo_report(status):
+    raw = _mapping(getattr(status, 'raw_data', None))
+    return _mapping(raw.get('Status') or _mapping(raw.get('Data')).get('Status'))
+
+
+def prusalink_bed(status):
+    """The parser defaults an omitted temperature to zero."""
+    raw = _mapping(status.raw_data)
+    if 'printer' in raw:
+        return _mapping(raw['printer']).get('temp_bed')
+    return _mapping(_mapping(raw.get('temperature')).get('bed')).get('actual')
 
 
 def publisher(owner, printer_id):
@@ -26,6 +40,8 @@ def reset_mqtt(monitor, runtime, *, clear_attention=True):
     monitor._display_print_error = None
     monitor._feeding_slot = None
     monitor._live_mqtt_state = None
+    monitor._start_witnessed = False
+    monitor._pending_bed = None
     monitor._live_mqtt_generation = monitor._connection_generation
     if clear_attention:
         from core.printer_display_facts import remove_attention
@@ -117,8 +133,7 @@ def observe_status(engine, printer_id, status, protocol, *, owner=None):
         if status.internal_state in ('IDLE', 'PRINTING', 'PAUSED', 'ERROR') and isinstance(raw.get('status'), str):
             state = status.internal_state
     elif protocol == 'elegoo':
-        reported = _mapping(raw.get('Status') or _mapping(raw.get('Data')).get('Status'))
-        if 'CurrentStatus' in reported or 'Status' in _mapping(reported.get('PrintInfo')):
+        if elegoo_has_state(elegoo_report(status)):
             state = status.internal_state
     if state is None:
         return

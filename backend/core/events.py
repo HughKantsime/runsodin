@@ -10,7 +10,7 @@ PRINTER_HMS_CODE = "printer.hms_code"                 # {printer_id, code, messa
 
 # Job events
 JOB_CREATED = "job.created"                           # {job_id, model_id, printer_id}
-JOB_STARTED = "job.started"                           # {job_id, printer_id}
+JOB_STARTED = "job.started"                           # {print_job_id, printer_id, job_name, witnessed}
 JOB_COMPLETED = "job.completed"                       # {job_id, printer_id, duration, filament_used}
 JOB_FAILED = "job.failed"                             # {job_id, printer_id, error}
 JOB_CANCELLED = "job.cancelled"                       # {job_id, reason}

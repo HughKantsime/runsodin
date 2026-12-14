@@ -648,7 +648,9 @@ See [Alert settings](docs/features/alerts.md) for thresholds, delivery channels 
 - Users receive a low-filament alert when a spool loaded on a printer drops below their threshold (100 g by default). Webhooks and MQTT use the lowest threshold in scope. Print usage, AMS measurements, weighing and balance corrections all count.
 - Alert bell icon with unread count in header
 - Platform administrators can set the printer offline alert delay in Settings > Notifications (2–60 minutes, default 5). For a silent printer, the 90-second heartbeat expiry plus the default delay means an alert about 6½ minutes after last contact. An explicit disconnect can start the delay sooner.
-- Alert types: print_complete, print_failed, print_paused, print_cancelled, printer_error (v1.3.15), printer_offline, spool_low, maintenance_overdue, job_submitted, job_approved, job_rejected, spaghetti_detected, first_layer_issue, detachment_detected, bed_cooled, queue_added, queue_skipped, queue_failed_start, audit_integrity
+- Print started is off by default. ODIN can alert you when it sees a print begin, including prints started at the printer.
+- Bed cooled alerts include Klipper printers that report bed temperature.
+- Alert types: print_started, print_complete, print_failed, print_paused, print_cancelled, printer_error (v1.3.15), printer_offline, spool_low, maintenance_overdue, job_submitted, job_approved, job_rejected, spaghetti_detected, first_layer_issue, detachment_detected, bed_cooled, queue_added, queue_skipped, queue_failed_start, audit_integrity
 - Filterable Alerts page
 - Mark individual alerts as read
 - Delete alerts (operator/admin)

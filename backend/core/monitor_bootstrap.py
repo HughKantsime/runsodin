@@ -25,5 +25,7 @@ def bootstrap_monitor_authority() -> None:
         from modules.printers import register_subscribers
 
         register_subscribers(get_event_bus())
+        from modules.notifications.services import register_start_alert
+        register_start_alert(get_event_bus())
     except Exception:
-        raise RuntimeError("Monitor power event initialization failed") from None
+        raise RuntimeError("Monitor event initialization failed") from None

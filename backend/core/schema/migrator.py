@@ -153,6 +153,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.090_spoolman_delivery",
         "core.schema.migrations.091_timelapse_frame_retirement",
         "core.schema.migrations.092_timelapse_publication_recovery",
+        "core.schema.migrations.093_print_started_alert",
         "core.schema.migrations.036_ctec_pilot",
     }
 )
@@ -577,12 +578,14 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
         schema = inspect(connection)
         if schema.has_table("piece_serials") and any(c["name"] == "packed_order_id" for c in schema.get_columns("piece_serials")):
             table_successor = importlib.import_module("core.schema.migrations.084_serial_packing")
-    offline_successor = None
-    if migration_id == 'python:067-printer-offline-alert' and dialect == 'postgresql':
-        offline_successor = importlib.import_module('core.schema.migrations.080_first_layer_done_alert')
-        if prior and _recorded(connection, offline_successor.MIGRATION_ID):
-            # 080 owns the live enum and validates it later in this bootstrap.
+    alert_successors = ()
+    if dialect == 'postgresql' and migration_id in ('python:067-printer-offline-alert', 'python:080-first-layer-done-alert'):
+        started = importlib.import_module('core.schema.migrations.093_print_started_alert')
+        successors = (started.first_layer, started) if module is started.offline else (started,)
+        if prior and any(_recorded(connection, successor.MIGRATION_ID) for successor in successors):
+            # The recorded successor validates the live enum later in this bootstrap.
             return False
+        alert_successors = tuple(successor.CURRENT for successor in successors)
     context_token = _ACTIVE_PYTHON_MIGRATION.set(migration_id)
 
     def validate():
@@ -590,10 +593,9 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
             table_successor.validate_attempt_accounting(connection)
         elif table_successor:
             table_successor.validate(connection)
-        elif offline_successor:
-            # 080 only appends a label. Reflect once to validate either exact state,
-            # including restores where the enum advanced before the ledger.
-            if module.shape(connection) not in (module.CURRENT, offline_successor.CURRENT):
+        elif alert_successors:
+            # Restores may have advanced the enum before recording its ledger entries.
+            if started.offline.shape(connection) not in (module.CURRENT, *alert_successors):
                 raise MigrationError('Alert enum labels differ')
         elif migration_id == 'python:012-dispatch-receipts':
             source = source_path.parents[2] / 'dispatch_receipt_schema.py'
@@ -607,7 +609,9 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
             audit = module if migration_id == AUDIT_MIGRATION_ID else importlib.import_module(AUDIT_MIGRATION_MODULE)
             labels = audit.alert_labels(connection) if dialect == 'postgresql' else ()
             if 'printer_offline' in labels:
-                if 'first_layer_done' in labels:
+                if 'print_started' in labels:
+                    importlib.import_module('core.schema.migrations.093_print_started_alert').validate(connection)
+                elif 'first_layer_done' in labels:
                     importlib.import_module('core.schema.migrations.080_first_layer_done_alert').validate(connection)
                 else:
                     importlib.import_module('core.schema.migrations.067_printer_offline_alert').validate(connection)
@@ -653,7 +657,7 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
             validate_audit_backfill(module, connection)
         elif table_successor:
             pass  # The successor validates the expanded table below.
-        elif offline_successor and module.shape(connection) == offline_successor.CURRENT:
+        elif alert_successors and started.offline.shape(connection) in alert_successors:
             pass  # Adopt the pre-applied enum after validation below.
         elif migration_id == 'python:024-audit-actor' and inspect(connection).has_table('audit_chain_state'):
             validate()

@@ -21,6 +21,7 @@ from urllib.parse import urlencode, urlsplit
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.padding import PKCS7
+from core.printer_presence import bed_reading
 from modules.printers.parsing.anycubic_lan import parse_report, valid_report
 
 log = logging.getLogger(__name__)
@@ -52,6 +53,7 @@ class AnycubicLANPrinter:
         self._identity = None
         self.model_id = None
         self._state = {}
+        self._bed_reading = None
         self._lock = threading.RLock()
         self._callback = None
         self.last_report = 0
@@ -327,6 +329,10 @@ class AnycubicLANPrinter:
                 if not valid_report(message.topic, payload):
                     return
                 self._state = parse_report(message.topic, payload, self._state)
+                data = payload['data']
+                temps = data.get('temp') if message.topic.endswith('/info/report') else data
+                if isinstance(temps, dict) and 'curr_hotbed_temp' in temps:
+                    self._bed_reading = bed_reading(temps['curr_hotbed_temp'])
                 self.last_report = time.monotonic()
                 if message.topic.endswith('/info/report'):
                     self.last_info = self.last_report
@@ -342,7 +348,7 @@ class AnycubicLANPrinter:
             seconds = state.get("time_remaining")
             live_values = {"progress": state.get("progress_percent"), "current_layer": state.get("current_layer"),
                            "total_layers": state.get("total_layers"), "remaining_min": seconds // 60 if seconds is not None else None}
-            return SimpleNamespace(**(deepcopy(DEFAULTS) | state), live_values=live_values)
+            return SimpleNamespace(**(deepcopy(DEFAULTS) | state), live_values=live_values, bed_reading=self._bed_reading)
 
     def on_status(self, callback):
         self._callback = callback

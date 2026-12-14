@@ -1,4 +1,8 @@
 """Shared printer heartbeat rule. Database timestamps are UTC."""
+import json
+import math
+import time
+
 from sqlalchemy import text
 
 from core.db_compat import as_utc_datetime
@@ -27,9 +31,23 @@ def last_online_key(printer_id_text):
     return "printer.live_state." + printer_id_text + ".last_online"
 
 
-def record_online_heartbeat(connection, printer_id):
+def bed_reading(temperature, age=0):
+    """Stamp the measurement before partial reports are merged or defaulted."""
+    if type(temperature) in (int, float) and math.isfinite(temperature):
+        return {"temperature": temperature, "at": time.time() - age}
+
+
+def bed_reading_key(printer_id):
+    return f"printer.live_state.{printer_id}.bed"
+
+
+def record_online_heartbeat(connection, printer_id, *, bed=None):
     """Record the first heartbeat and the first recovery from each observed outage."""
     db = TransactionView(connection)
+    if bed is not None:
+        db.execute(text("INSERT INTO system_config (key,value) VALUES (:key,:value) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value"),
+                   {"key": bed_reading_key(printer_id), "value": json.dumps(bed)})
     # The checker remembers the marker it saw while offline. Once a recovery
     # replaces that marker, later heartbeats can skip the write.
     if db.dialect.name == "postgresql":

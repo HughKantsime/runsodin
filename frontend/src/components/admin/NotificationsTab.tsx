@@ -1,6 +1,6 @@
 import PageState from '../ui/PageState'
 import { useState, useEffect, useId } from 'react'
-import { WifiOff, Bell, Mail, Save, CheckCircle, AlertTriangle, RefreshCw, XCircle, Wrench, FileText, XOctagon, Thermometer, ListPlus, SkipForward } from 'lucide-react'
+import { WifiOff, Play, Bell, Mail, Save, CheckCircle, AlertTriangle, RefreshCw, XCircle, Wrench, FileText, XOctagon, Thermometer, ListPlus, SkipForward } from 'lucide-react'
 import usePushNotifications from '../../hooks/usePushNotifications'
 import { alertPreferences, smtpConfig, pushKeys, pushTest, describePushTestDevice } from '../../api'
 import { getCurrentUser } from '../../permissions'
@@ -54,16 +54,17 @@ export default function NotificationsTab() {
       try {
         const data = await alertPreferences.get()
         // Backfill newly supported alert types when older servers omit them.
-        const types = ['print_complete', 'print_failed', 'print_paused', 'print_cancelled', 'printer_error', 'printer_offline', 'spool_low', 'maintenance_overdue', 'bed_cooled', 'first_layer_done', 'queue_added', 'queue_skipped', 'queue_failed_start']
+        const types = ['print_started', 'print_complete', 'print_failed', 'print_paused', 'print_cancelled', 'printer_error', 'printer_offline', 'spool_low', 'maintenance_overdue', 'bed_cooled', 'first_layer_done', 'queue_added', 'queue_skipped', 'queue_failed_start']
         const prefs = types.map(type => {
           const existing = data.find(p => p.alert_type.toLowerCase() === type)
-          return existing ? { ...existing, alert_type: type } : { alert_type: type, in_app: type !== 'first_layer_done', browser_push: ['print_paused', 'print_cancelled', 'printer_error', 'printer_offline'].includes(type), email: false, threshold_value: type === 'spool_low' ? 100 : null }
+          return existing ? { ...existing, alert_type: type } : { alert_type: type, in_app: !['print_started', 'first_layer_done'].includes(type), browser_push: ['print_paused', 'print_cancelled', 'printer_error', 'printer_offline'].includes(type), email: false, threshold_value: type === 'spool_low' ? 100 : null }
         })
         setAlertPrefs(prefs)
       } catch (err) {
         console.error('Failed to load alert preferences:', err)
         // Set defaults if no prefs exist
         setAlertPrefs([
+          { alert_type: 'print_started', in_app: false, browser_push: false, email: false, threshold_value: null },
           { alert_type: 'print_complete', in_app: true, browser_push: false, email: false, threshold_value: null },
           { alert_type: 'print_paused', in_app: true, browser_push: true, email: false, threshold_value: null },
           { alert_type: 'print_cancelled', in_app: true, browser_push: true, email: false, threshold_value: null },
@@ -114,6 +115,7 @@ export default function NotificationsTab() {
   }
 
   const alertTypeLabels = {
+    'print_started': { label: 'Print started', desc: 'When a printer begins a print, whether ODIN sent it or it was started at the printer.', icon: Play, color: 'var(--status-printing)' },
     'print_complete':      { label: 'Print Complete',       desc: 'When a print job finishes successfully',          icon: CheckCircle,    color: 'var(--status-completed)' },
     'print_paused':        { label: 'Print Paused',         desc: 'When a print pauses, including before printing', icon: AlertTriangle,  color: 'var(--status-failed)' },
     'print_cancelled':     { label: 'Print Cancelled',      desc: 'When a printer or user cancels a print',         icon: XCircle,        color: 'var(--status-warning)' },
@@ -126,7 +128,7 @@ export default function NotificationsTab() {
     'job_approved':        { label: 'Job Approved',         desc: 'When a submitted job is approved',                icon: CheckCircle,    color: 'var(--status-printing)' },
     'job_rejected':        { label: 'Job Rejected',         desc: 'When a submitted job is rejected',                icon: XOctagon,       color: 'var(--status-failed)' },
     'first_layer_done': { label: 'First layer done', desc: 'When a print starts its second layer. MQTT republishing does not send this alert.', icon: CheckCircle, color: 'var(--status-printing)' },
-    'bed_cooled':          { label: 'Bed Cooled',           desc: 'When bed temp drops below threshold after print',  icon: Thermometer,    color: 'var(--status-printing)' },
+    'bed_cooled':          { label: 'Bed Cooled',           desc: 'When the bed cools below the set temperature after a print. Printers that report no bed temperature send no alert.',  icon: Thermometer,    color: 'var(--status-printing)' },
     'queue_added':         { label: 'Job Queued',           desc: 'When a job enters the print queue',               icon: ListPlus,       color: 'var(--brand-text-muted)' },
     'queue_skipped':       { label: 'Job Skipped',          desc: 'When a job is skipped (filament/printer mismatch)', icon: SkipForward,   color: 'var(--brand-text-muted)' },
     'queue_failed_start':  { label: 'Job Failed to Start',  desc: 'When a job fails to dispatch to printer',         icon: AlertTriangle,  color: 'var(--status-failed)' },

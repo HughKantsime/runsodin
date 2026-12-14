@@ -1,6 +1,7 @@
 // Notification domain types
 
 export const alertTypeLabels = {
+  print_started: 'Print started',
   print_complete: 'Print complete',
   print_failed: 'Print failed',
   print_paused: 'Print paused',

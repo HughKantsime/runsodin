@@ -14,6 +14,12 @@ ODIN holds email, browser push and webhook alerts and checks every minute for di
 
 Turn on **Critical alerts ignore quiet hours** to receive critical alerts immediately and omit them from the digest. The switch starts off. Warning alerts still wait, and in-app alerts remain available throughout the window. Existing urgent database health alerts retain their immediate delivery.
 
+## Print started and Bed cooled
+
+Turn on **Print started** to hear when ODIN sees a print begin. It works for prints sent by ODIN and prints started at the printer. Resuming a print or reconnecting to a running print sends no start alert. Education prints stay private. This alert is off by default. Select it by name for each webhook that should receive it. MQTT does not republish it.
+
+**Bed cooled** is on in the app by default. After a successful print, ODIN checks the bed temperature every 30 seconds for up to two hours, including on Klipper printers connected through Moonraker. It alerts you once the bed drops below the set temperature (40 °C by default). Printers that report no bed temperature send no alert. Starting another print or restarting ODIN ends the wait.
+
 ## Camera photos for webhook alerts
 
 Platform administrators can enable **Attach a camera photo to alerts (Experimental)** for installation webhooks. This setting is off by default. Eligible printer alerts send one still image off the server to Discord, Telegram, ntfy or Pushover. Photos are sent only for alerts about a print ODIN is running as an ordinary job on that printer. An alert sent within ten minutes of that print ending (for example Print complete) can also carry a photo; it shows the bed as it is when the alert is sent. Alerts with no job, prints started outside ODIN, class prints, organisation prints and controlled work are text only. ITAR mode disables photos. If a photo upload stalls, the alert is sent as text, up to about 15 seconds later. Turning the setting off stops new photos; an upload already in progress may still complete.

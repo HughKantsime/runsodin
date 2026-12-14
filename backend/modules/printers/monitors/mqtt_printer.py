@@ -92,6 +92,7 @@ class PrinterMonitor:
         self._bambu: Optional[BambuPrinter] = None
         self._state: Dict[str, Any] = {}
         self._last_gcode_state: Optional[str] = None
+        self._start_witnessed = False
         self._current_job_id: Optional[int] = None
         self._linked_job_id: Optional[int] = None  # Linked scheduled job from jobs table
         self._last_progress_update: float = 0
@@ -647,7 +648,7 @@ class PrinterMonitor:
             # Entering RUNNING or PAUSE without a tracked job = new job
             if new_state in ('RUNNING', 'PAUSE') and not self._current_job_id:
                 if old_state in (None, 'IDLE', 'FINISH', 'FAILED', 'PREPARE', 'PAUSE'):
-                    self._job_started()
+                    self._job_started(witnessed=old_state not in (None, 'PAUSE') and self._start_witnessed)
 
             # First-seen FINISH/FAILED, nothing tracked: the print may have ended unwatched.
             # Recovery runs only once per connect and a status can arrive after its wait.
@@ -711,7 +712,7 @@ class PrinterMonitor:
             log.warning("Could not record spool runout for printer %s, slot %s", self.printer_id, slot,
                         exc_info=True)
 
-    def _job_started(self):
+    def _job_started(self, *, witnessed=False):
         """Thin wrapper: delegate to mqtt_job_lifecycle.record_job_started()."""
         # Guard: already tracking a job — skip duplicate start
         if self._current_job_id:
@@ -724,6 +725,8 @@ class PrinterMonitor:
         if self._current_job_id:
             return True
 
+        from modules.notifications.services import cancel_bed_cooled_monitor
+        cancel_bed_cooled_monitor(self.printer_id)
         # Check for existing running job in DB (e.g. after reconnect)
         try:
             with get_db() as conn:
@@ -745,10 +748,11 @@ class PrinterMonitor:
                         if policy
                         else None
                     )
-                    if classification and (
+                    education_owned = bool(classification and (
                         classification.get("education_owned")
                         or classification.get("education_reserved")
-                    ):
+                    ))
+                    if education_owned:
                         claimed = policy.claim_monitor_observation(
                             conn,
                             print_job_id=row[0],
@@ -788,13 +792,21 @@ class PrinterMonitor:
                                     self._start_spool_weights[spool_id] = weight
                         except Exception as e:
                             log.debug(f"Failed to load spool weights for job resume: {e}")
-                        log.info(f"[{self.name}] Resumed tracking existing job {row[0]} ({row[1]})")
+                        log.info("[%s] Resumed tracking existing job %s", self.name, row[0])
+                        from core.interfaces.education_policy import education_sensitive_start
+                        if (witnessed and incoming_name and incoming_name in (row[1], row[3])
+                                and not education_sensitive_start(
+                                    incoming_name, self._state.get('gcode_file'), row[1], row[3],
+                                    education_owned=education_owned)):
+                            from modules.notifications.services import notify_start
+                            notify_start(self.printer_id, row[0])
                         return True
         except Exception as e:
             log.warning(f"[{self.name}] DB check for running job failed: {e}")
             return False
 
         new_job_id, linked_job_id, start_weights = record_job_started(
+            witnessed=witnessed,
             printer_id=self.printer_id,
             printer_name=self.name,
             state=self._state,

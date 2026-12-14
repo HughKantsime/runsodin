@@ -23,6 +23,7 @@ SUBSCRIBES = [
     "printer.disconnected",
     "printer.error",
     "printer.hms_code",
+    "job.started",
     "job.completed",
     "job.failed",
     "vision.detection",
@@ -54,4 +55,6 @@ def register(app, registry) -> None:
 def register_subscribers(bus) -> None:
     """Register all notifications module event subscribers."""
     from modules.notifications import mqtt_republish
+    from modules.notifications.services import register_start_alert
+    register_start_alert(bus)
     mqtt_republish.register_subscribers(bus)

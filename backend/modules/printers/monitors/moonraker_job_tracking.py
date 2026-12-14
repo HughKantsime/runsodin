@@ -35,16 +35,22 @@ class MoonrakerJobTracking:
                 self._last_filename=filename
                 education_sensitive=observed.education_sensitive
                 generic_reserved=observed.reserved
+            from modules.notifications.services import cancel_bed_cooled_monitor, notify_start
+            cancel_bed_cooled_monitor(self.printer_id)
+            witnessed = (not getattr(self, '_first_look_open', True)
+                         and self._prev_state in ('IDLE', 'FAILED'))
             if not observed.fresh:
+                if witnessed and not education_sensitive:
+                    notify_start(self.printer_id, observed.id)
                 return
-            log.info(f"[{self.name}] Job started: {filename} (DB id: {self._current_job_db_id})")
+            log.info("[%s] Job started (DB id: %s)", self.name, self._current_job_db_id)
 
             # Attempt auto-link to scheduled job (same logic as Bambu monitor)
             if not education_sensitive and not generic_reserved:
                 self._try_auto_link(filename, total_layers)
             if not education_sensitive:
                 from core.dispatch_observations import publish_observed_start
-                publish_observed_start(self.printer_id,self._current_job_db_id,filename)
+                publish_observed_start(self.printer_id, self._current_job_db_id, filename, witnessed)
 
         except ProductionLinkageChanged:
             self._current_job_db_id = None
@@ -263,6 +269,12 @@ class MoonrakerJobTracking:
                     message=f"Finished on {self.name}",
                     printer_id=self.printer_id,
                 )
+                if ended_observation_id != getattr(self, '_unwatched_row', None):
+                    from modules.notifications.services import start_bed_cooled_monitor
+                    try:
+                        start_bed_cooled_monitor(self.printer_id, self.name, ended_observation_id)
+                    except Exception:
+                        log.warning("Could not start bed temperature checks for printer %s", self.printer_id)
             else:
                 dispatch_terminal_alert(self._current_job_db_id, printer_events.dispatch_alert,
                     attempt_uid=timeline_item['attempt'] if timeline_item else None,

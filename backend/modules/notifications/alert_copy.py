@@ -28,6 +28,17 @@ def job_names(db, job_id):
                       {'id': job_id}).first() or ()
 
 
+def print_started_copy(attempt):
+    # Use the original file for an ODIN dispatch, never its opaque transport name.
+    candidates = (attempt.original_filename, attempt.job_name, attempt.item_name, attempt.filename)
+    for value in candidates:
+        if isinstance(value, str) and value.strip() and 'odin-dispatch-' not in value.lower():
+            name = PurePosixPath(value.strip().replace('\\', '/')).name
+            if name and name.lower() not in ('unknown', 'none'):
+                return f"Print started: {name}"[:200], f"Started on {attempt.printer_name}."
+    return "Print started", f"Started on {attempt.printer_name}."
+
+
 def reason_for(code, model_prefix=''):
     from modules.printers.hms_codes import lookup_hms_code
     if code is None or code == 0:

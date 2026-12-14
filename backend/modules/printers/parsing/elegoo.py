@@ -5,40 +5,58 @@ from __future__ import annotations
 from typing import Any
 
 
+def _internal_state(report):
+    """PrintInfo can supply a missing CurrentStatus, but not a malformed one."""
+    current = report.get("CurrentStatus")
+    if "CurrentStatus" in report and not (
+            isinstance(current, list) and current and type(current[0]) is int):
+        return "UNKNOWN"
+    code = current[0] if current else None
+    info = report.get("PrintInfo")
+    detail = info.get("Status") if isinstance(info, dict) else None
+    if code == 1:
+        return "PRINTING"
+    if type(detail) is int:
+        if detail == 8:
+            return "PRINTING"
+        if detail in {5, 6}:
+            return "PAUSED"
+        if detail == 16:
+            return "FINISHED"
+        if detail == 7:
+            return "STOPPING"
+        if detail == 0 and code is None:
+            return "IDLE"
+        # Homing, resin phases, file checking and the undecided reconnect
+        # codes (9, 13) are not evidence of idle even with CurrentStatus [0].
+        if code == 0 and detail in {1, 2, 3, 4, 9, 13, 17}:
+            return "UNKNOWN"
+    return {0: "IDLE", 6: "LEVELING", 8: "HEATING", 9: "HOMING"}.get(code, "UNKNOWN")
+
+
+def elegoo_has_state(report):
+    return _internal_state(report) != "UNKNOWN"
+
+
 def parse_status(data: dict[str, Any]) -> dict[str, Any]:
     status = data.get("Status")
     if not isinstance(status, dict) or not status:
         nested = data.get("Data")
-        status = nested.get("Status") if isinstance(nested, dict) else {}
+        if isinstance(nested, dict) and "Status" in nested:
+            status = nested["Status"]
+        elif "Status" not in data:
+            return {}
     if not isinstance(status, dict) or not status:
-        return {}
+        return {"internal_state": "UNKNOWN", "raw_data": data}
     current = status.get("CurrentStatus", [0])
     current_status = current[0] if isinstance(current, list) and current else current
     print_info = status.get("PrintInfo") if isinstance(status.get("PrintInfo"), dict) else {}
     print_status = print_info.get("Status", 0)
-    if print_status == 8 or current_status == 1:
-        internal = "PRINTING"
-    elif print_status in {5, 6}:
-        internal = "PAUSED"
-    elif print_status == 16:
-        internal = "FINISHED"
-    elif print_status == 7:
-        internal = "STOPPING"
-    elif current_status == 8:
-        internal = "HEATING"
-    elif current_status == 9:
-        internal = "HOMING"
-    elif current_status == 6:
-        internal = "LEVELING"
-    elif print_status == 0 and current_status == 0:
-        internal = "IDLE"
-    else:
-        internal = "UNKNOWN"
     fans = status.get("CurrentFanSpeed") if isinstance(status.get("CurrentFanSpeed"), dict) else {}
     current_ticks = print_info.get("CurrentTicks", 0)
     total_ticks = print_info.get("TotalTicks", 0)
     return {
-        "connected": True, "internal_state": internal,
+        "connected": True, "internal_state": _internal_state(status),
         "mainboard_id": data.get("MainboardID", ""),
         "bed_temp": status.get("TempOfHotbed", 0.0), "nozzle_temp": status.get("TempOfNozzle", 0.0),
         "box_temp": status.get("TempOfBox", 0.0), "bed_target": status.get("TempTargetHotbed", 0.0),

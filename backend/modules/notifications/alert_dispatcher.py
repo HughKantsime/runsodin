@@ -82,6 +82,7 @@ DEFAULT_PREFERENCES = [
     {"alert_type": AlertType.QUEUE_FAILED_START, "in_app": True, "browser_push": True, "email": False, "threshold_value": None},
     {"alert_type": AlertType.PRINTER_OFFLINE, "in_app": True, "browser_push": True, "email": False, "threshold_value": None},
     {"alert_type": AlertType.FIRST_LAYER_DONE, "in_app": False, "browser_push": False, "email": False, "threshold_value": None},
+    {"alert_type": AlertType.PRINT_STARTED, "in_app": False, "browser_push": False, "email": False, "threshold_value": None},
 ]
 
 

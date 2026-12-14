@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 from sqlalchemy import text
 
 # Resolved at use time: never a stale engine bound at import.
-from core.printer_presence import record_online_heartbeat
+from core.printer_presence import bed_reading, record_online_heartbeat
 from core.db import live_engine as engine
 from core.db_compat import sql
 
@@ -98,6 +98,7 @@ class ElegooMonitorThread(threading.Thread):
             # Connect (or reconnect)
             if not self.client._connected:
                 log.info(f"[{self.name}] Connecting to {self.host}...")
+                self._start_witnessed = False
                 connected = self.client.connect()
                 if not connected:
                     # A closed socket that cannot reconnect still has to honour the
@@ -169,8 +170,15 @@ class ElegooMonitorThread(threading.Thread):
         # ----------------------------------------------------------
         # 1. Detect state transitions via printer_events.py
         # ----------------------------------------------------------
+        from modules.printers.monitors.live_state import elegoo_has_state, elegoo_report
+        report = elegoo_report(status)
         current_state = status.internal_state
+        if self.api_type == 'elegoo' and getattr(status, 'raw_data', None) and not elegoo_has_state(report):
+            current_state = 'UNKNOWN'
         # A frame naming no state says nothing about the print, so the first look lasts until a known one.
+        witnessed = getattr(self, '_start_witnessed', False)
+        if current_state != 'UNKNOWN':
+            self._start_witnessed = current_state in ('IDLE', 'FINISHED', 'STOPPING')
         first_look = not getattr(self, '_known_state_seen', False)
         self._known_state_seen = not first_look or current_state not in ('UNKNOWN', 'OFFLINE')
 
@@ -192,7 +200,7 @@ class ElegooMonitorThread(threading.Thread):
         # finish, stop or drop to idle from pause still ends it.
         active = ("PRINTING", "HEATING", "HOMING", "LEVELING", "PAUSED")
         # Only fire events on transitions
-        if current_state != self._last_state:
+        if current_state != 'UNKNOWN' and current_state != self._last_state:
             if odin_state != "PAUSE":
                 from core.job_timeline import close_pause_episode
                 close_pause_episode(self.printer_id)
@@ -208,6 +216,7 @@ class ElegooMonitorThread(threading.Thread):
                     status.total_layers,
                     None,  # layer count from file
                     remaining_min,
+                    witnessed=witnessed,
                     observed_elapsed=continuing_print_limit(status.current_ticks, first_look=first_look),
                 )
             elif odin_state == "FINISH" and (self._last_state in active or first_look):
@@ -266,7 +275,7 @@ class ElegooMonitorThread(threading.Thread):
                     bed_tt = status.bed_target
                     noz_t = status.nozzle_temp
                     noz_tt = status.nozzle_target
-                    gstate = status.internal_state
+                    gstate = current_state
                     fan_speed_val = status.model_fan  # Primary fan speed (0-100)
 
                     # Stage determination
@@ -292,7 +301,9 @@ class ElegooMonitorThread(threading.Thread):
                         {"bed_t": bed_t, "bed_tt": bed_tt, "noz_t": noz_t, "noz_tt": noz_tt,
                          "gstate": gstate, "stage": stage, "fan_speed": fan_speed_val, "pid": self.printer_id}
                     )
-                    record_online_heartbeat(conn, self.printer_id)
+                    reading = (getattr(status, 'bed_reading', None) if self.api_type == 'anycubic_lan'
+                               else bed_reading(report.get('TempOfHotbed')))
+                    record_online_heartbeat(conn, self.printer_id, bed=reading)
 
                     # ---- Timeseries Telemetry Capture ----
                     # Record temps + fan speed every 60s during active prints

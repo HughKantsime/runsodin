@@ -87,6 +87,7 @@ def record_job_started(
     state: dict,
     dispatch_alert_fn,
     trigger_reschedule_fn,
+    witnessed: bool = False,
 ) -> Tuple[Optional[int], Optional[int], dict]:
     """
     Record a new print job starting and link to a scheduled job if found.
@@ -140,7 +141,10 @@ def record_job_started(
                                    else load_mqtt_start_weights(conn,new_job_id) if not observed.education_sensitive else {})
                     conn.execute('COMMIT')
                     if observed.fresh and not observed.education_sensitive:
-                        publish_observed_start(printer_id,new_job_id,job_name)
+                        publish_observed_start(printer_id, new_job_id, job_name, witnessed)
+                    elif witnessed and not observed.education_sensitive:
+                        from modules.notifications.services import notify_start
+                        notify_start(printer_id, new_job_id)
                     return new_job_id,linked_job_id,start_weights
                 candidate_ids=list(observed.candidate_ids)
                 production_orders=list(observed.production_orders)
@@ -325,7 +329,7 @@ def record_job_started(
         log.info(f"[{printer_name}] Job started: {job_name} (DB id: {new_job_id})")
 
         from core.dispatch_observations import publish_observed_start
-        publish_observed_start(printer_id,new_job_id,job_name)
+        publish_observed_start(printer_id, new_job_id, job_name, witnessed)
         # Dispatch deferred alerts and reschedule (outside transaction)
         for alert_kwargs in pending_alerts:
             dispatch_alert_fn(**alert_kwargs)
@@ -389,7 +393,8 @@ def record_job_ended(
                          f"(status={existing[0]}), skipping duplicate end")
                 return linked_job_id
 
-            now_utc = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
+            observed_end = datetime.now(timezone.utc)
+            now_utc = observed_end.strftime('%Y-%m-%d %H:%M:%S')
 
             # Calculate duration
             pj_row = cur.execute("SELECT started_at FROM print_jobs WHERE id = ?",
@@ -547,7 +552,7 @@ def record_job_ended(
 
         # Lazy imports to avoid circular import at module load time
         from modules.notifications.alert_dispatch import dispatch_alert as _dispatch_alert_b
-        from modules.notifications.alert_dispatch import _start_bed_cooled_monitor
+        from modules.notifications.services import start_bed_cooled_monitor
         from modules.archives.archive import create_print_archive
 
         from core.job_terminal_observations import dispatch_terminal_alert
@@ -619,7 +624,7 @@ def record_job_ended(
         # Start bed-cooled monitoring after successful completion
         if status == 'completed':
             try:
-                _start_bed_cooled_monitor(printer_id, printer_name)
+                start_bed_cooled_monitor(printer_id, printer_name, current_job_id, observed_end.timestamp())
             except Exception as be:
                 log.debug(f"[{printer_name}] Bed cooled monitor start failed: {be}")
 

@@ -185,6 +185,7 @@ class AlertType(str, Enum):
     AUDIT_INTEGRITY = "audit_integrity"
     PRINTER_OFFLINE = "printer_offline"
     FIRST_LAYER_DONE = "first_layer_done"
+    PRINT_STARTED = "print_started"
 
 
 class AlertSeverity(str, Enum):

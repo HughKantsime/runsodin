@@ -27,7 +27,7 @@ EVENTS = {
     "detachment_detected": "Print detached", "bed_cooled": "Bed cooled",
     "queue_added": "Job added to queue", "queue_skipped": "Queued job skipped",
     "queue_failed_start": "Queued job failed to start", "printer_offline": "Printer offline",
-    "first_layer_done": "First layer finished",
+    "first_layer_done": "First layer finished", "print_started": "Print started",
 }
 
 
@@ -38,7 +38,7 @@ def private_enabled(db):
 
 def sample(event):
     label = EVENTS.get(event, "Test delivery")
-    statuses = {"print_failed": "failed", "print_complete": "completed", "print_paused": "paused",
+    statuses = {"print_started": "printing", "print_failed": "failed", "print_complete": "completed", "print_paused": "paused",
                 "print_cancelled": "cancelled", "first_layer_done": "printing", "first_layer_issue": "printing",
                 "spaghetti_detected": "printing", "detachment_detected": "printing", "queue_added": "scheduled",
                 "queue_skipped": "scheduled", "queue_failed_start": "scheduled", "job_approved": "scheduled",

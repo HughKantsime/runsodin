@@ -289,14 +289,16 @@ def test_postgres_steady_heartbeats_and_quick_recovery(pg_engine, monkeypatch):
 
 
 def test_delete_printer_clears_its_online_heartbeat(farm):
+    from core.printer_presence import bed_reading, bed_reading_key
     from modules.printers.models import Printer
 
     add_printer(farm, 1, "North")
     seen(farm)
     with farm.factory.begin() as db:
-        record_online_heartbeat(db, 1)
+        record_online_heartbeat(db, 1, bed=bed_reading(25))
         db.delete(db.get(Printer, 1))
     assert execute(farm, "SELECT value FROM system_config WHERE key=:key", key=last_online_key("1")).first() is None
+    assert execute(farm, "SELECT value FROM system_config WHERE key=:key", key=bed_reading_key(1)).first() is None
 
 
 def test_manually_started_job_at_last_contact(farm):

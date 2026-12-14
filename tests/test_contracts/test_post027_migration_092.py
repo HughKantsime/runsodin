@@ -13,6 +13,7 @@ from tests.test_contracts.test_timelapse_publication_retained import phase_fixtu
 
 previous = import_module('core.schema.migrations.091_timelapse_frame_retirement')
 migration = import_module('core.schema.migrations.092_timelapse_publication_recovery')
+started = import_module('core.schema.migrations.093_print_started_alert')
 
 
 def references(db):
@@ -28,6 +29,8 @@ def test_upgrade_and_adoption(native_engine, monkeypatch):
     engine = native_engine
     sqlite = engine.dialect.name == 'sqlite'
     with monkeypatch.context() as patch:
+        patch.setattr(bootstrap, 'apply_python_migration',
+                      lambda db, name: name != started.__name__ and apply_python_migration(db, name))
         patch.setattr(bootstrap, 'apply_dedicated_python_migration',
                       lambda target, name: name != migration.__name__ and apply_dedicated_python_migration(target, name))
         patch.setattr(bootstrap, 'RAW_REQUIRED_TABLES', bootstrap.RAW_REQUIRED_TABLES - {'timelapse_leftovers'})
@@ -43,7 +46,7 @@ def test_upgrade_and_adoption(native_engine, monkeypatch):
             keys = references(db)
         before = db.exec_driver_sql('SELECT * FROM timelapse_publications').one()
     upgraded = bootstrap.bootstrap_database(engine)
-    assert upgraded['applied'] == [migration.MIGRATION_ID]
+    assert upgraded['applied'] == [migration.MIGRATION_ID, started.MIGRATION_ID]
     with engine.begin() as db:
         assert db.exec_driver_sql('SELECT * FROM timelapse_publications').one() == (*before, None, None)
         if sqlite:
@@ -56,7 +59,7 @@ def test_upgrade_and_adoption(native_engine, monkeypatch):
                            "abandoned_at=CURRENT_TIMESTAMP")
         MIGRATION_TABLE.drop(db)
     adopted = bootstrap.bootstrap_database(engine)
-    assert adopted['applied'][-3:] == [previous.MIGRATION_ID, migration.MIGRATION_ID, 'orm-baseline:1']
+    assert adopted['applied'][-4:] == [previous.MIGRATION_ID, migration.MIGRATION_ID, started.MIGRATION_ID, 'orm-baseline:1']
     assert bootstrap.bootstrap_database(engine)['applied'] == []
     with pytest.raises(IntegrityError), engine.begin() as db:
         db.exec_driver_sql("UPDATE timelapse_publications SET state='active',reason_code=NULL,"

@@ -7,7 +7,7 @@ from sqlalchemy import text
 from core.db_compat import sql
 
 
-OPT_IN_TYPES = frozenset({"first_layer_done"})
+OPT_IN_TYPES = frozenset({"first_layer_done", "print_started"})
 
 
 def is_print_event(alert_type):
