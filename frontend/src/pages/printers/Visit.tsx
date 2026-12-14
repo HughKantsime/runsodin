@@ -68,7 +68,7 @@ function PrinterCard({ row, check, phone }: { row: VisitRow; check?: NextVisit['
 }
 
 export default function Visit() {
-  const phone = useMediaQuery('(max-width: 639px), (pointer: coarse) and (max-height: 639px)')
+  const phone = useMediaQuery('(pointer: coarse)') && Math.min(window.screen.width, window.screen.height) < 600
   const { data, isError, isFetching, refetch } = useQuery({
     queryKey: ['next-visit'], queryFn: nextVisit, refetchInterval: 60000,
   })

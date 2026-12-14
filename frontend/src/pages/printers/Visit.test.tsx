@@ -59,15 +59,22 @@ it.each(['classic', 'foundry', 'fjord'])('shows the visit, packing list and orde
   expect(api.suggestion).toHaveBeenCalledTimes(1)
 })
 
-function phoneScreen(landscape: boolean) {
+function device(width: number, height: number, coarse = true, viewportWidth = width, viewportHeight = height) {
+  vi.stubGlobal('screen', { width, height })
+  vi.stubGlobal('innerWidth', viewportWidth)
+  vi.stubGlobal('innerHeight', viewportHeight)
   vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: query === '(max-width: 639px), (pointer: coarse) and (max-height: 639px)' ||
-      (!landscape && query === '(max-width: 639px)'),
+    matches: (query === '(pointer: coarse)' && coarse) ||
+      (query === '(max-width: 639px)' && viewportWidth <= 639) ||
+      (query === '(max-width: 639px), (pointer: coarse) and (max-height: 639px)' &&
+        (viewportWidth <= 639 || (coarse && viewportHeight <= 639))),
   }))
 }
 
-it.each([false, true])('keeps local phone ticks without starting jobs or assigning slots (landscape %s)', async landscape => {
-  phoneScreen(landscape)
+const phones = [[390, 844], [844, 390]]
+
+it.each(phones)('keeps local phone ticks without starting jobs or assigning slots at %i by %i', async (width, height) => {
+  device(width, height)
   mount()
   await screen.findByText('Next job · Lid')
   const tick = screen.getByRole('checkbox', { name: /Load PLA-CF Blue/ })
@@ -80,13 +87,31 @@ it.each([false, true])('keeps local phone ticks without starting jobs or assigni
   expect(screen.queryByRole('button', { name: /start next|assign/i })).toBeNull()
 })
 
-it.each([false, true])('describes where to set attended hours without a phone setup link (landscape %s)', async landscape => {
-  phoneScreen(landscape)
+it.each(phones)('describes where to set attended hours without a phone setup link at %i by %i', async (width, height) => {
+  device(width, height)
   api.visit.mockResolvedValue({ ...visit, visit: null, reason: 'Attended hours are off.' })
   mount()
   const message = await screen.findByText(/Attended hours are off/)
   expect(screen.queryByRole('link')).toBeNull()
   expect(message).toHaveTextContent(/Settings.*General.*Attended hours/)
+})
+
+it.each([
+  ['unfolded foldable', 690, 800, true, 690, 800],
+  ['portrait iPad Mini', 744, 1133, true, 744, 602],
+  ['landscape iPad Mini', 1133, 744, true, 1133, 602],
+  ['split view', 744, 1133, true, 390, 844],
+  ['narrow desktop window', 1440, 900, false, 390, 844],
+  ['fine pointer on a small screen', 390, 844, false, 390, 844],
+  ['tablet at the cutoff', 600, 800, true, 600, 800],
+] as const)('keeps start and setup controls on a %s', async (_, width, height, coarse, vw, vh) => {
+  device(width, height, coarse, vw, vh)
+  mount()
+  expect(await screen.findByRole('button', { name: 'Bed clear, start next' })).toBeVisible()
+  expect(screen.queryByRole('checkbox', { name: /Load PLA-CF Blue/ })).toBeNull()
+  api.visit.mockResolvedValue({ ...visit, visit: null, reason: 'Attended hours are off.' })
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(await screen.findByRole('link', { name: 'Open attended hours' })).toBeVisible()
 })
 
 it('offers no writes to a viewer and links to attended hours without a window', async () => {

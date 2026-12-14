@@ -13,7 +13,6 @@ from core.farm_time import farm_zone_source
 from core.interfaces.completion import next_suggestion
 from core.printer_display_facts import may_read, visible_printer_list_query
 from core.printer_maintenance import enrich_maintenance
-from core.printer_presence import is_online
 from core.rbac import check_org_access, get_org_scope, require_role
 from license_manager import feature_gate
 from modules.inventory.services import visit_packing_list
@@ -21,7 +20,7 @@ from modules.jobs.services import row_duration
 from modules.printers.dispatch_readiness import display_state
 from modules.printers.integration_floor import visible_clauses
 from modules.printers.plate_clear import plate_clear_states, select_plate_clear
-from modules.printers.services import running_print_ends
+from modules.printers.services import printer_wait_states
 
 router = APIRouter()
 
@@ -45,10 +44,10 @@ def _job_facts(db, actor, suggestions):
     return durations, names
 
 
-def _state(printer, now, reported, busy, finish, start, end):
+def _state(printer, wait, reported, busy, finish, start, end):
     if printer.maintenance['state'] == 'hold' or reported == 'needs_attention':
         return 'on_hold'
-    if not printer.is_active or not is_online(printer.gcode_state, printer.last_seen, now):
+    if not printer.is_active or wait == 'offline':
         return 'offline'
     if not busy:
         return 'ready_now'
@@ -92,15 +91,15 @@ def build_visit(db, actor, now):
     plates = plate_clear_states(db, printers, actor, selection=selection)
     suggestions = {p.id: next_suggestion(db, p, actor=actor, at=now,
                    visible=lambda job: check_org_access(actor, job.charged_to_org_id)) for p in printers}
-    ends = running_print_ends(db, list(selection[2]), now, actor, printing_only=True)
+    waits = printer_wait_states(db, [p for p in printers if p.is_active], now, actor, printing_only=True)
     durations, names = _job_facts(db, actor, suggestions)
     for printer in printers:
         pid = printer.id
         plate, suggestion = plates[pid], suggestions[pid]
         reported = display_state(printer.gcode_state, printer.state_needs_attention, printer.api_type)
         busy = pid in selection[2] or reported in ('printing', 'paused', 'busy')
-        finish = ends.get(pid) if reported != 'paused' else None
-        state = _state(printer, now, reported, busy, finish, start, end)
+        wait, finish = waits.get(pid, (None, None))
+        state = _state(printer, wait, reported, busy, finish, start, end)
         identity = dict(id=pid, name=printer.name)
         row = dict(printer=identity, state=state, clear_plate=plate, finishes_at=finish,
                    next_job=None, filament='verify_needed', load=[])

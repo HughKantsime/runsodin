@@ -67,6 +67,7 @@ def test_states_clear_first_finish_order_and_name_ties(queue, review_db):
                {'hold': json.dumps({'state': 'hold', 'note': 'Service'})})
     for pid, minutes in [(302, 10), (303, 20), (304, 72), (305, 130), (307, None),
                          (308, 10), (309, 60), (310, 120)]:
+        db.execute(text("UPDATE printers SET gcode_state='PRINTING' WHERE id=:id"), {'id': pid})
         db.execute(text("INSERT INTO jobs(id,item_name,printer_id,status) VALUES(:id,'Printing',:id,'printing')"),
                    {'id': pid})
         db.execute(text("INSERT INTO print_jobs(printer_id,scheduled_job_id,status,filename,started_at,remaining_minutes) "
@@ -101,6 +102,30 @@ def test_print_started_at_printer_uses_live_remaining_time(queue, review_db, min
         assert row['finishes_at'] == NOW + timedelta(minutes=minutes)
         assert row['next_job']['ends_at'] == NOW + timedelta(minutes=max(60, minutes) + 8 + 60)
     assert not row['load'] and row['filament'] == 'verify_needed'
+
+
+@pytest.mark.parametrize('reading,age,active,state', [
+    ('OFFLINE', 0, True, 'offline'),
+    ('PRINTING', 90, True, 'offline'),
+    ('RUNNING', 0, False, 'offline'),
+    ('ERROR', 0, True, 'on_hold'),
+    ('ATTENTION', 0, True, 'on_hold'),
+    ('PAUSED', 0, True, 'still_printing'),
+    ('IDLE', 0, True, 'still_printing'),
+])
+def test_running_record_without_live_printing_does_not_supply_a_finish(queue, review_db, reading, age, active, state):
+    hours(review_db, 60)
+    queue.gcode_state = reading
+    queue.last_seen = NOW - timedelta(seconds=age)
+    queue.is_active = active
+    review_db.execute(text("INSERT INTO print_jobs(printer_id,status,filename,started_at,remaining_minutes) "
+                           "VALUES(201,'running','local.gcode','2026-12-14 09:00:00',20)"))
+    review_db.commit()
+    row = next(r for r in build_visit(review_db, VIEWER, NOW)['printers'] if r['printer']['id'] == queue.id)
+    assert row['state'] == state
+    assert row['finishes_at'] is None
+    if row['next_job']:
+        assert row['next_job']['ends_at'] is None
 
 
 def test_hidden_running_job_does_not_supply_a_finish(queue, review_db):

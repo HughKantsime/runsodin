@@ -415,7 +415,7 @@ def experimental_refusal(db, printer_id, api_type):
     return _refusal(db, printer_id, api_type)
 
 
-def printer_wait_states(db, printers, now, actor):
+def printer_wait_states(db, printers, now, actor, *, printing_only=False):
     """Why work assigned to these printers is not starting, in one read however many printers.
 
     {printer id: ('offline' | 'busy', the running print's estimated end or None)}; an idle
@@ -432,7 +432,7 @@ def printer_wait_states(db, printers, now, actor):
             states[printer.id] = ("busy", None)
             if state in PRINTING_STATES:  # a paused print's remaining time says nothing about its end
                 printing.append(printer.id)
-    for pid, end in running_print_ends(db, printing, now, actor).items():
+    for pid, end in running_print_ends(db, printing, now, actor, printing_only=printing_only).items():
         states[pid] = ("busy", end)
     return states
 

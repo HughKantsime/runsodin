@@ -113,9 +113,11 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
     const page = await browser.newPage({ viewport: { width, height }, hasTouch: true })
     try {
       await page.route('**/*', route => route.abort())
-      const queries = await page.evaluate(() => [
-        '(max-width: 639px)', '(max-width: 639px), (pointer: coarse) and (max-height: 639px)',
-      ].filter(query => matchMedia(query).matches))
+      const { screenSize, queries } = await page.evaluate(() => ({
+        screenSize: { width: window.screen.width, height: window.screen.height },
+        queries: ['(max-width: 639px)', '(pointer: coarse)'].filter(query => matchMedia(query).matches),
+      }))
+      vi.stubGlobal('screen', screenSize)
       vi.stubGlobal('matchMedia', (query: string) => ({ matches: queries.includes(query) }))
       document.documentElement.dataset.themeFamily = family
       const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
