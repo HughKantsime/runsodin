@@ -409,21 +409,22 @@ class TestInterruptedCapture:
     def test_other_process_cannot_abandon_live_frame(self, frame_writer, review_db, monkeypatch):
         writer, tid, root, nonce = frame_writer
         engine = review_db.get_bind()
-        if engine.dialect.name != 'sqlite':
-            pytest.skip('The child shares only a disposable SQLite file')
+        # The media flock is a file lock, so the proof is the same on both databases.
+        url = engine.url.render_as_string(hide_password=False)
         child = """
 import sys
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from modules.archives.timelapse_recovery import recover_publications
-sessions = sessionmaker(create_engine('sqlite:///' + sys.argv[1]))
+sessions = sessionmaker(create_engine(sys.argv[1]))
 print(recover_publications(sessions, sys.argv[2]))
 """
 
         def sweep():
             return subprocess.check_output(
-                [sys.executable, '-c', child, engine.url.database, str(root)],
+                [sys.executable, '-c', child, url, str(root)],
                 cwd=Path(__file__).resolve().parents[2] / 'backend', timeout=30, text=True,
+                env={**os.environ, 'DATABASE_URL': url},
             ).strip().splitlines()[-1]
 
         def interrupt(self, identifier, payload):
