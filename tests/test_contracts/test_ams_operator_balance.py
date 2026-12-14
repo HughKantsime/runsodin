@@ -155,7 +155,7 @@ def test_invalid_initial_keeps_operator_balance(inventory, initial):
     from modules.inventory.rfid_identity import measured_weight
     assert measured_weight('X1C', None, 50, initial) is None
     if initial == 'unknown' and inventory.dialect.name != 'sqlite':
-        pytest.skip('Only SQLite permits legacy text in a numeric column')
+        return  # PostgreSQL cannot hold text in this numeric column; the pure check above still ran.
     seed(inventory, sealed=False)
     with inventory.begin() as c:
         run = sqlalchemy_runner(c)
