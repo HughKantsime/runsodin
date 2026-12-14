@@ -431,10 +431,11 @@ def test_unconfigured_spoolman_leaves_rows_unclaimed(archive_case, monkeypatch):
     from core.config import settings
     archive, engine = archive_case
     monkeypatch.setattr(archive, "_sync_spoolman_consumption", REAL_ARCHIVE_SYNC)
-    monkeypatch.setattr(settings, "spoolman_url", "")
+    monkeypatch.setattr(settings, "spoolman_url", "http://example.invalid")
     with engine.begin() as conn:
         conn.execute(text("UPDATE spools SET spoolman_spool_id=42 WHERE id=7099"))
     assert archive.create_print_archive(7099, 9, True) is not None
+    monkeypatch.setattr(settings, "spoolman_url", "")
     for _ in range(2):
         assert archive.deliver_filament_outbox()["skipped"] == 1
     with engine.connect() as conn:

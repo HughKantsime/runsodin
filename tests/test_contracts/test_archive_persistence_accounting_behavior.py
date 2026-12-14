@@ -128,7 +128,9 @@ def test_changed_spool_owner_leaves_all_balances_unchanged(archive_case):
  "BEFORE INSERT ON filament_delivery_outbox",
  "BEFORE UPDATE OF accounting_state ON print_archives",
 ])
-def test_each_persistence_failure_rolls_back_entire_archive_transaction(archive_case,definition):
+def test_each_persistence_failure_rolls_back_entire_archive_transaction(archive_case,definition,monkeypatch):
+ from core.config import settings
+ monkeypatch.setattr(settings,'spoolman_url','http://example.invalid')
  archive,engine=archive_case
  with engine.begin() as conn:
   conn.execute(text('UPDATE spools SET spoolman_spool_id=123 WHERE id=7099'))
@@ -141,6 +143,8 @@ def test_each_persistence_failure_rolls_back_entire_archive_transaction(archive_
   assert conn.execute(text('SELECT remaining_weight_g FROM spools WHERE id IN (7099,7100) ORDER BY id')).scalars().all()==[1000,1000]
 
 def test_provider_delivery_is_queued_once_without_request_in_local_transaction(archive_case,monkeypatch):
+ from core.config import settings
+ monkeypatch.setattr(settings,'spoolman_url','http://example.invalid')
  archive,engine=archive_case
  def forbidden(*args):raise AssertionError('provider delivery occurred inside local archive transaction')
  monkeypatch.setattr(archive,'_sync_spoolman_consumption',forbidden)

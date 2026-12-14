@@ -6,8 +6,11 @@ from sqlalchemy import text
 from core import filament_ledger as ledger
 from core.config import settings
 from core.dependencies import get_current_user
+from core.models import SystemConfig
 from core.print_attempts import sqlalchemy_runner
-from core.spoolman_settings import set_usage_reporting, spoolman_server_id
+from core.spoolman_settings import (
+    REPORTING_KEY, get_usage_reporting, set_spoolman_url, set_usage_reporting, spoolman_server_id,
+)
 from tests.test_contracts.test_archive_filament_settlement import post, settlement_case
 from tests.test_contracts.test_archive_persistence_accounting_behavior import archive_case, review_db
 from tests.test_contracts.test_cert_E_integ_spoolman import odin, _background_threads, _completion_case
@@ -22,6 +25,23 @@ MODES = ("legacy", "all", "manual_only", "none")
 def choose(db, mode):
     set_usage_reporting(db, mode)
     db.commit()
+
+
+@pytest.mark.parametrize("value", [None, "", "sometimes", True, ["all"]])
+def test_invalid_stored_reporting_defaults_to_legacy(review_db, value):
+    assert get_usage_reporting(review_db) == "legacy"
+    review_db.add(SystemConfig(key=REPORTING_KEY, value=value))
+    review_db.commit()
+    assert get_usage_reporting(review_db) == "legacy"
+
+
+@pytest.mark.parametrize("value", [None, "", "sometimes", True, ["all"]])
+def test_invalid_reporting_is_refused_before_save(review_db, value):
+    choose(review_db, "manual_only")
+    with pytest.raises(ValueError):
+        set_usage_reporting(review_db, value)
+    review_db.commit()
+    assert get_usage_reporting(review_db) == "manual_only"
 
 
 def test_reporting_is_install_admin_only_and_independent_of_environment_url(odin, monkeypatch):
@@ -47,20 +67,24 @@ def test_reporting_is_install_admin_only_and_independent_of_environment_url(odin
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_print_deductions_follow_the_choice_without_changing_stock(archive_case, review_db, mode):
+@pytest.mark.parametrize("base", [BASE, ""])
+def test_print_deductions_follow_the_choice_without_changing_stock(archive_case, review_db, monkeypatch, mode, base):
     archive, engine = archive_case
+    monkeypatch.setattr(settings, "spoolman_url", base)
     review_db.execute(text("UPDATE spools SET spoolman_spool_id=42 WHERE id=7099"))
     choose(review_db, mode)
     assert archive.create_print_archive(7099, 9, True)
     with engine.connect() as c:
         assert c.exec_driver_sql("SELECT remaining_weight_g FROM spools WHERE id=7099").scalar_one() == 960
         deliveries = c.exec_driver_sql("SELECT grams_used FROM filament_delivery_outbox").scalars().all()
-        assert deliveries == ([40] if mode in ("legacy", "all") else [])
+        assert deliveries == ([40] if base and mode in ("legacy", "all") else [])
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_monitor_deduction_before_archive_is_reported_once_only_in_all(archive_case, review_db, mode):
+@pytest.mark.parametrize("base", [BASE, ""])
+def test_monitor_deduction_before_archive_is_reported_once_only_in_all(archive_case, review_db, monkeypatch, mode, base):
     archive, engine = archive_case
+    monkeypatch.setattr(settings, "spoolman_url", base)
     review_db.execute(text("UPDATE spools SET spoolman_spool_id=42 WHERE id=7099"))
     choose(review_db, mode)
     with engine.begin() as c:
@@ -68,16 +92,18 @@ def test_monitor_deduction_before_archive_is_reported_once_only_in_all(archive_c
                                           grams_by_spool={7099: 40, 7100: 40}).deducted
     assert archive.create_print_archive(7099, 9, True)
     rows = review_db.execute(text("SELECT print_job_id,grams_used FROM filament_delivery_outbox")).all()
-    assert rows == ([(7099, 40)] if mode == "all" else [])
+    assert rows == ([(7099, 40)] if base and mode == "all" else [])
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_settlement_reports_only_print_deductions(settlement_case, review_db, mode):
+@pytest.mark.parametrize("base", [BASE, ""])
+def test_settlement_reports_only_print_deductions(settlement_case, review_db, monkeypatch, mode, base):
+    monkeypatch.setattr(settings, "spoolman_url", base)
     review_db.execute(text("UPDATE spools SET spoolman_spool_id=42 WHERE id=7099"))
     choose(review_db, mode)
     assert post(settlement_case, entries=[dict(spool_id=7099, grams=40)]).status_code == 200
     rows = review_db.execute(text("SELECT grams_used FROM filament_delivery_outbox")).scalars().all()
-    assert rows == ([40] if mode in ("legacy", "all") else [])
+    assert rows == ([40] if base and mode in ("legacy", "all") else [])
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -97,9 +123,10 @@ def test_completing_a_job_by_hand_still_counts_as_print_usage(odin, review_db, m
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_manual_routes_freeze_signed_changes_and_never_backfill(odin, review_db, monkeypatch, mode):
+@pytest.mark.parametrize("base", [BASE, ""])
+def test_manual_routes_freeze_signed_changes_and_never_backfill(odin, review_db, monkeypatch, mode, base):
     client, _ = odin
-    monkeypatch.setattr(settings, "spoolman_url", BASE)
+    monkeypatch.setattr(settings, "spoolman_url", base)
     choose(review_db, mode)
     response = client.post("/spools", json={"filament_id": 101, "spoolman_spool_id": 42,
                                             "initial_weight_g": 1000, "spool_weight_g": 200})
@@ -116,7 +143,7 @@ def test_manual_routes_freeze_signed_changes_and_never_backfill(odin, review_db,
     assert [r.weight_used_g for r in usage] == [17.5, 20, 55]
     rows = review_db.execute(text("""SELECT d.*, s.economic_birth_nonce AS nonce FROM filament_delivery_outbox d
         JOIN spools s ON s.id=d.spool_id ORDER BY d.created_at,d.id""")).all()
-    if mode in ("legacy", "none"):
+    if not base or mode in ("legacy", "none"):
         assert not rows
         return
     assert [(r.grams_used, r.usage_id) for r in rows] == [
@@ -166,7 +193,38 @@ def test_use_then_increase_send_only_signed_deltas_in_order(queue_db, monkeypatc
         WHERE grams_used<0""")).one() == (*expected[status], 3)
 
 
-def test_manual_queue_rolls_back_with_ledger(archive_case, review_db):
+def test_clearing_url_preserves_only_the_original_delivery(archive_case, review_db, monkeypatch):
+    from modules.inventory.spoolman_delivery import Outcome
+
+    archive, engine = archive_case
+    monkeypatch.setattr(settings, "spoolman_url", "")
+    review_db.execute(text("UPDATE spools SET spoolman_spool_id=42 WHERE id=7099"))
+    set_spoolman_url(review_db, BASE)
+    choose(review_db, "all")
+    run = sqlalchemy_runner(review_db)
+    ledger.record_manual_usage(run, 7099, 3)
+    review_db.commit()
+    rows = text("SELECT * FROM filament_delivery_outbox")
+    original = review_db.execute(rows).one()
+    set_spoolman_url(review_db, "")
+    review_db.commit()
+    ledger.record_manual_usage(run, 7099, 5)
+    review_db.commit()
+    assert archive.create_print_archive(7099, 9, True)
+    assert archive.deliver_filament_outbox()["skipped"] == 1
+    with engine.connect() as c:
+        assert c.execute(rows).all() == [original]
+        assert c.exec_driver_sql("SELECT remaining_weight_g FROM spools WHERE id=7099").scalar_one() == 952
+    set_spoolman_url(review_db, BASE)
+    review_db.commit()
+    sent = []
+    monkeypatch.setattr(archive, "_sync_spoolman_consumption", lambda *args: sent.append(args[:3]) or Outcome("sent"))
+    assert archive.deliver_filament_outbox()["sent"] == 1
+    assert sent == [(BASE, 42, 3)]
+
+
+def test_manual_queue_rolls_back_with_ledger(archive_case, review_db, monkeypatch):
+    monkeypatch.setattr(settings, "spoolman_url", BASE)
     db = review_db
     db.execute(text("UPDATE spools SET spoolman_spool_id=42 WHERE id=7099"))
     choose(db, "all")

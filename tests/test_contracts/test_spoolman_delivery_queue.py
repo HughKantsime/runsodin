@@ -862,6 +862,9 @@ def test_enqueue_binds_the_transaction_destination_before_first_claim(queue, mon
             c.execute(SystemConfig.__table__.insert().values(key="spoolman_url", value=base))
         c.exec_driver_sql("INSERT INTO spool_usage(print_job_id,spool_id,weight_used_g) VALUES(91,7099,3)")
         queue_spoolman_deduction(sqlalchemy_runner(c), 91, dict(spool_id=7099, spoolman_spool_id=42, grams=3))
+        if not base:
+            assert c.exec_driver_sql("SELECT COUNT(*) FROM filament_delivery_outbox").scalar_one() == 0
+            return
         assert c.exec_driver_sql("SELECT server_id FROM filament_delivery_outbox").scalar_one() == spoolman_server_id(base)
 
     calls = []
@@ -873,8 +876,8 @@ def test_enqueue_binds_the_transaction_destination_before_first_claim(queue, mon
         assert c.exec_driver_sql("SELECT state,attempts,server_id FROM filament_delivery_outbox").one() == (
             "pending", 0, spoolman_server_id(base))
     monkeypatch.setattr(archive, "get_spoolman_url", lambda **kw: "http://example.invalid")
-    assert archive.deliver_filament_outbox()["sent"] == int(bool(base))
-    assert [call[0] for call in calls] == ([base] if base else [])
+    assert archive.deliver_filament_outbox()["sent"] == 1
+    assert [call[0] for call in calls] == [base]
 
 
 @pytest.mark.parametrize("legacy", [False, True])

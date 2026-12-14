@@ -1309,6 +1309,7 @@ def test_midprint_policy_flip_applies_whole_archive_consumption(archive_case, mo
     from core.config import settings
     from modules.archives.attempt_accounting import capture_attempt_spools
     archive, engine = archive_case
+    monkeypatch.setattr(settings, 'spoolman_url', 'http://example.invalid')
     monkeypatch.setattr(settings, 'external_filament_accounting_printers', initial)
     with engine.begin() as conn:
         conn.execute(text('UPDATE spools SET spoolman_spool_id=123 WHERE id=7099'))
