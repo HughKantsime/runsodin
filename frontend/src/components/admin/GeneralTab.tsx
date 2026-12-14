@@ -1,4 +1,6 @@
-import { DeliveryCount } from '../inventory/SpoolmanDeliveries'
+import { DeliveryCount, spoolmanPhoneQuery } from '../inventory/SpoolmanDeliveries'
+import { useMediaQuery } from '../../hooks/useMediaQuery'
+import type { AppConfig } from '../../api/system'
 import EnergyTariffSetting from './EnergyTariffSetting'
 import DisplayCurrencySetting from './DisplayCurrencySetting'
 import ThemeSettings from './ThemeSettings'
@@ -235,10 +237,13 @@ export default function GeneralTab() {
   const [languageError, setLanguageError] = useState('')
   const principal = getCurrentUser()
   const isSuperadmin = principal?.role === 'admin' && principal?.group_id == null
+  const phone = useMediaQuery(spoolmanPhoneQuery)
+  const canSetReporting = isSuperadmin && !phone
   const queryClient = useQueryClient()
   const lic = useLicense()
   const [settings, setSettings] = useState({
     spoolman_url: '',
+    reporting: 'legacy' as NonNullable<AppConfig['spoolman_usage_reporting']>,
     jobOrder: 'queue' as 'queue' | 'shortest_first',
     gapSeconds: '0',
     blackout_start: '22:30',
@@ -258,6 +263,7 @@ export default function GeneralTab() {
       const end = configData.blackout_end || '05:30'
       setSettings({
         spoolman_url: configData.spoolman_url || '',
+        reporting: configData.spoolman_usage_reporting ?? 'legacy',
         jobOrder: configData.scheduler_job_order ?? 'queue',
         gapSeconds: String(configData.auto_start_gap_seconds ?? 0),
         blackout_start: start,
@@ -312,9 +318,10 @@ export default function GeneralTab() {
   const validGap = settings.gapSeconds !== '' && Number.isInteger(gap) && gap >= 0 && gap <= 1800
   const handleSave = () => {
     if (!validGap) return
-    const { spoolman_url, blackout_timezone, gapSeconds, jobOrder, ...times } = settings
+    const { spoolman_url, reporting, blackout_timezone, gapSeconds, jobOrder, ...times } = settings
     const scheduling = blackout_timezone ? { ...times, blackout_timezone } : times
     saveSettings.mutate({ ...scheduling, ...(spoolmanFromEnv ? {} : { spoolman_url }),
+      ...(canSetReporting && reporting !== (configData?.spoolman_usage_reporting ?? 'legacy') ? { spoolman_usage_reporting: reporting } : {}),
       ...(jobOrder !== (configData?.scheduler_job_order ?? 'queue') ? { scheduler_job_order: jobOrder } : {}),
       ...(gap !== (configData?.auto_start_gap_seconds ?? 0) ? { auto_start_gap_seconds: gap } : {}) })
   }
@@ -409,7 +416,7 @@ export default function GeneralTab() {
           )}
         </div>
         <p className="text-sm text-[var(--brand-text-secondary)] mb-4">
-          Connect to Spoolman to track your filament inventory and automatically sync spool data.
+          Connect to Spoolman to import spools and report filament use.
         </p>
         <div className="flex flex-col sm:flex-row gap-3 md:gap-4">
           <div className="flex-1">
@@ -438,6 +445,23 @@ export default function GeneralTab() {
           </div>
         </div>
         {principal?.role === 'admin' && <DeliveryCount audience={`${principal.id}:${principal.group_id}`} />}
+        {canSetReporting && <div className="mt-4">
+          <label htmlFor="spoolman-reporting" className="block text-sm font-medium mb-1">What ODIN reports to Spoolman</label>
+          <select id="spoolman-reporting" value={settings.reporting} disabled={!configData || saveSettings.isPending}
+            aria-describedby="spoolman-reporting-help"
+            className="w-full max-w-md bg-[var(--brand-input-bg)] text-[var(--brand-text-primary)] border border-[var(--brand-card-border)] rounded-md p-2"
+            onChange={e => setSettings(s => ({ ...s, reporting: e.target.value as typeof s.reporting }))}>
+            <option value="legacy">Existing print reports only (default)</option>
+            <option value="all">Print deductions and manual changes</option>
+            <option value="manual_only">Manual changes only</option>
+            <option value="none">Nothing</option>
+          </select>
+          <div id="spoolman-reporting-help" className="mt-2 space-y-1 text-sm text-[var(--brand-text-secondary)]">
+            <p>If your printers already report filament use to Spoolman, choose Manual changes only or Nothing to avoid counting prints twice.</p>
+            <p>Manual changes include logging use, weighing a linked spool and editing its remaining weight. Spoolman caps increases at the spool’s initial weight. ODIN keeps the balance you entered.</p>
+            <p>Choose <a className="underline" href="#save-scheduling">Save Scheduling Settings</a> below to apply this to future changes. Queued deliveries continue.</p>
+          </div>
+        </div>}
         {testSpoolman.isSuccess && (
           <p className={`mt-2 text-sm ${testSpoolman.data?.success ? 'text-green-400' : 'text-red-400'}`}>
             {testSpoolman.data?.message || (testSpoolman.data?.success ? 'Connection successful!' : 'Connection failed')}
@@ -599,7 +623,7 @@ export default function GeneralTab() {
 
       {/* Save Button - General */}
       <div className="flex items-center gap-4">
-        <Button variant="primary" icon={Save} loading={saveSettings.isPending} disabled={!validGap} onClick={handleSave}>
+        <Button id="save-scheduling" variant="primary" icon={Save} loading={saveSettings.isPending} disabled={!validGap} onClick={handleSave}>
           Save Scheduling Settings
         </Button>
         {saved && (

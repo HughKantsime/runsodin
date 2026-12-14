@@ -1,4 +1,4 @@
-"""O.D.I.N. — Spoolman URL (saved in Settings > General).
+"""O.D.I.N. — Spoolman URL and usage reporting (Settings > General).
 
 Stored in system_config (key ``spoolman_url``) so a save applies at once in
 the API and in every daemon, like the scheduler blackout hours; a saved empty
@@ -11,11 +11,14 @@ import json
 from hashlib import sha256
 from typing import Optional
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from core.config import settings
 from core.spoolman_client import SpoolmanURLRefused, check_spoolman_url_shape
 
 SPOOLMAN_KEY = "spoolman_url"  # also spelled out in the raw query below
+REPORTING_KEY = "spoolman_usage_reporting"
+REPORTING_MODES = ("legacy", "all", "manual_only", "none")
 
 
 def _decode(value) -> Optional[str]:
@@ -71,10 +74,51 @@ def get_spoolman_url(db=None, conn=None, *, run=None) -> str:
 
 def set_spoolman_url(db, url: str) -> None:
     """Save the URL ('' disables the integration); the caller commits."""
+    _save(db, SPOOLMAN_KEY, (url or "").strip())
+
+
+def _save(db, key, value):
     from core.models import SystemConfig
-    value = (url or "").strip()
-    row = db.query(SystemConfig).filter(SystemConfig.key == SPOOLMAN_KEY).first()
+    row = db.query(SystemConfig).filter(SystemConfig.key == key).first()
     if row:
         row.value = value
     else:
-        db.add(SystemConfig(key=SPOOLMAN_KEY, value=value))
+        db.add(SystemConfig(key=key, value=value))
+
+
+def set_usage_reporting(db, mode):
+    if mode not in REPORTING_MODES:
+        raise ValueError("Invalid Spoolman reporting choice")
+    _save(db, REPORTING_KEY, mode)
+
+
+def get_usage_reporting(db=None, *, run=None):
+    """Decide at write time. Changing the setting never reclassifies existing deliveries."""
+    if run is None:
+        from core.print_attempts import sqlalchemy_runner
+        run = sqlalchemy_runner(db)
+    row = run("SELECT value FROM system_config WHERE key=:key", {"key": REPORTING_KEY}).fetchone()
+    mode = _decode(row[0]) if row else None
+    return mode if mode in REPORTING_MODES else "legacy"
+
+
+def usage_reporting_server(run, modes):
+    """A delivery can only go to the server identified when it was queued."""
+    if get_usage_reporting(run=run) not in modes:
+        return None
+    return spoolman_server_id(get_spoolman_url(run=run))
+
+
+def queue_spoolman_usage(run, spool_id, remote, grams, usage_id, at, *, manual, print_job_id=None):
+    """Called under the ledger's spool lock. An increase has no consumption record."""
+    if remote is None:
+        return
+    server = usage_reporting_server(run, ("all", "manual_only") if manual else ("all",))
+    if server is None:
+        return
+    run("""INSERT INTO filament_delivery_outbox
+        (id, print_job_id, spool_id, spoolman_spool_id, grams_used, state, usage_id, created_at, server_id, spool_birth_nonce)
+        VALUES (:id, :print, :spool, :remote, :grams, 'pending', :usage, :at, :server,
+                (SELECT economic_birth_nonce FROM spools WHERE id=:spool))""",
+        {"id": uuid4().hex, "print": print_job_id, "spool": spool_id, "remote": remote, "grams": grams,
+         "usage": usage_id, "at": at, "server": server})

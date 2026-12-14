@@ -109,6 +109,7 @@ class PaginatedResponse(BaseModel):
 # PUT /config body (routes_config.update_config).
 class ConfigUpdate(BaseModel):
     spoolman_url: Optional[str] = None
+    spoolman_usage_reporting: Literal["legacy", "all", "manual_only", "none"] = "legacy"
     blackout_start: Optional[str] = None
     blackout_end: Optional[str] = None
     blackout_timezone: Optional[str] = None  # IANA name; the quiet-hours clock times are in it

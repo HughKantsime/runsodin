@@ -230,7 +230,9 @@ def test_archive_writes_cost_even_after_earlier_monitor_deduction(archive_termin
 
 
 def test_event_failure_preserves_archive_inventory_and_outbox(archive_terminal,monkeypatch):
+    from core.config import settings
     from modules.archives import measured_filament
+    monkeypatch.setattr(settings,'spoolman_url','http://example.invalid')
     archive,engine,identifier,printer,_=archive_terminal
     with engine.begin() as c:
         c.execute(text('UPDATE spools SET spoolman_spool_id=123'))

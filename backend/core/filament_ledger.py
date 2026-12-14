@@ -16,6 +16,7 @@ from typing import Mapping, Optional
 from core.spool_weight_changes import spool_weight_savepoint, weight_changed
 from core.spool_seals import break_spool_seal
 from core.system_config_values import config_text
+from core.spoolman_settings import queue_spoolman_usage
 from core.print_attempts import (PREFIX, attempt_seq, attempt_starts, bound_print_attempt, moment,
                                  filament_marker_for)
 
@@ -359,7 +360,7 @@ def _lock_spools(run, spool_ids) -> set:
             if getattr(run("UPDATE spools SET id = id WHERE id = :id", {"id": spool_id}), "rowcount", 0) == 1}
 
 
-def _deduct(run, spool_id, grams, *, job_id, print_job_id, notes, allow_unknown_balance=False):
+def _deduct(run, spool_id, grams, *, job_id, print_job_id, source, notes, allow_unknown_balance=False):
     """Read and decrement one locked spool. Confirmed usage may retain an unknown balance."""
     row = run("SELECT remaining_weight_g, spoolman_spool_id FROM spools WHERE id = :id", {"id": spool_id}).fetchone()
     before = row[0] if row else None
@@ -379,6 +380,10 @@ def _deduct(run, spool_id, grams, *, job_id, print_job_id, notes, allow_unknown_
         "THEN (SELECT printer_id FROM print_jobs WHERE id=:pj) ELSE "
         "(SELECT printer_id FROM jobs WHERE id=:job) END) RETURNING id",
         {"spool": spool_id, "job": job_id, "pj": print_job_id, "g": grams, "at": at, "notes": notes}).fetchone()[0]
+    # Archives and operator completions have their own delivery paths. A monitor
+    # deduction wins the print claim, so the later archive won't enqueue it.
+    if source in ("manual", "moonraker"):
+        queue_spoolman_usage(run, spool_id, row[1], grams, uid, at, manual=source == "manual", print_job_id=print_job_id)
     break_spool_seal(run, spool_id)
     remaining = max(0.0, before - grams) if before is not None else None
     weight_changed(spool_id, before, remaining)
@@ -494,7 +499,7 @@ def record_job_filament(run, job_id, *, source: str, grams_by_spool: Mapping, pr
     for spool, grams in items:
         if spool not in locked:
             continue
-        row = _deduct(run, spool, grams, job_id=job_id, print_job_id=None,
+        row = _deduct(run, spool, grams, job_id=job_id, print_job_id=None, source=source,
                       notes=f'auto:{source}: {notes}'[:NOTES_MAX], allow_unknown_balance=allow_unknown_balance)
         if row:
             row.pop('_usage_id'); row.pop('_used_at')
@@ -608,7 +613,7 @@ def record_print_usage(run, print_job_id, *, source, grams_by_spool, allow_unkno
         for spool, grams in items:
             if spool not in locked:
                 continue
-            entry = _deduct(run, spool, grams, job_id=job_id, print_job_id=print_job_id,
+            entry = _deduct(run, spool, grams, job_id=job_id, print_job_id=print_job_id, source=source,
                             notes=f'auto:{source}: {notes}'[:NOTES_MAX], allow_unknown_balance=allow_unknown_balance)
             if entry is None:
                 continue
@@ -666,7 +671,7 @@ def record_settlement(run, job_id, print_job_id, *, grams_by_spool, counted_usag
     job_id = job_id if job_link_is_live(run, print_job_id, job_id) else None
     deductions = []
     for spool, grams in items:
-        entry = _deduct(run, spool, grams, job_id=job_id, print_job_id=print_job_id,
+        entry = _deduct(run, spool, grams, job_id=job_id, print_job_id=print_job_id, source='settlement',
                         notes=f'auto:settlement: archive {archive_id}', allow_unknown_balance=True)
         if entry is None:
             raise InvalidSettlementBalance(f'Spool {spool} has an invalid balance. Correct or weigh the spool, then try again.')
@@ -684,7 +689,7 @@ def record_manual_usage(run, spool_id, grams, *, job_id=None, notes=None):
         raise ValueError(f'Manual usage notes are limited to {MANUAL_NOTES_MAX} characters')
     if not _lock_spools(run, [items[0][0]]):
         return None
-    entry = _deduct(run, items[0][0], items[0][1], job_id=job_id, print_job_id=None,
+    entry = _deduct(run, items[0][0], items[0][1], job_id=job_id, print_job_id=None, source='manual',
                     notes=f'manual: {notes}' if notes else 'manual:')
     if entry:
         uid = entry.pop('_usage_id'); entry.pop('_used_at')
@@ -711,14 +716,18 @@ def _record_balance(run, spool_id, net_weight_g, notes):
     value = max(0.0, value)
     if getattr(run("UPDATE spools SET id = id WHERE id = :id", {"id": int(spool_id)}), "rowcount", 0) != 1:
         return None
-    row = run("SELECT remaining_weight_g FROM spools WHERE id = :id", {"id": int(spool_id)}).fetchone()
+    row = run("SELECT remaining_weight_g, spoolman_spool_id FROM spools WHERE id = :id", {"id": int(spool_id)}).fetchone()
     before = float(row[0]) if row and row[0] is not None else None
     run("UPDATE spools SET remaining_weight_g = :w WHERE id = :id", {"w": value, "id": int(spool_id)})
-    if before is not None and value < before:
-        run("INSERT INTO spool_usage (spool_id, job_id, print_job_id, weight_used_g, used_at, notes) "
-            "VALUES (:spool, NULL, NULL, :g, :at, :notes)",
-            {"spool": int(spool_id), "g": before - value, "at": _now(), "notes": notes})
-        break_spool_seal(run, spool_id)
+    if before is not None and value != before:
+        at = _now()
+        uid = None
+        if value < before:
+            uid = run("INSERT INTO spool_usage (spool_id, job_id, print_job_id, weight_used_g, used_at, notes) "
+                      "VALUES (:spool, NULL, NULL, :g, :at, :notes) RETURNING id",
+                      {"spool": int(spool_id), "g": before - value, "at": at, "notes": notes}).fetchone()[0]
+            break_spool_seal(run, spool_id)
+        queue_spoolman_usage(run, int(spool_id), row[1], before - value, uid, at, manual=True)
     weight_changed(spool_id, before, value)
     record_balance_set(run, spool_id, edited=notes == 'manual: balance edit')
     return {"spool_id": int(spool_id), "old_weight_g": before, "remaining_g": value}

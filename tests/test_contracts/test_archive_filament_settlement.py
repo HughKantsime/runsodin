@@ -148,7 +148,9 @@ def test_accept_each_existing_usage_kind(settlement_case, kind):
     assert query(case, 'SELECT remaining_weight_g FROM spools WHERE id=7099')[0][0] == 1000
 
 
-def test_shortfall_outbox_and_audit(settlement_case):
+def test_shortfall_outbox_and_audit(settlement_case, monkeypatch):
+    from core.config import settings
+    monkeypatch.setattr(settings, 'spoolman_url', 'http://example.invalid')
     case = settlement_case
     case[3]['_token_id'] = 42
     write(case, 'UPDATE spools SET remaining_weight_g=10,spoolman_spool_id=123 WHERE id=7099')
