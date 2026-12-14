@@ -84,6 +84,40 @@ def test_states_clear_first_finish_order_and_name_ties(queue, review_db):
     assert rows[9]['finishes_at'] is None
 
 
+@pytest.mark.parametrize('minutes,state', [(20, 'finishes_before_visit'), (75, 'finishes_during_visit'),
+                                          (-1, 'still_printing'), (None, 'still_printing')])
+def test_print_started_at_printer_uses_live_remaining_time(queue, review_db, minutes, state):
+    hours(review_db, 60, 150)
+    queue.last_seen = NOW
+    queue.gcode_state = 'PRINTING'
+    review_db.execute(text("INSERT INTO print_jobs(printer_id,status,filename,started_at,remaining_minutes) "
+                           "VALUES(201,'running','local.gcode','2026-12-14 09:00:00',:minutes)"), {'minutes': minutes})
+    review_db.commit()
+    row = next(r for r in build_visit(review_db, VIEWER, NOW)['printers'] if r['printer']['id'] == queue.id)
+    assert row['state'] == state
+    if state == 'still_printing':
+        assert row['finishes_at'] is None and row['next_job']['ends_at'] is None
+    else:
+        assert row['finishes_at'] == NOW + timedelta(minutes=minutes)
+        assert row['next_job']['ends_at'] == NOW + timedelta(minutes=max(60, minutes) + 8 + 60)
+    assert not row['load'] and row['filament'] == 'verify_needed'
+
+
+def test_hidden_running_job_does_not_supply_a_finish(queue, review_db):
+    hours(review_db, 60)
+    queue.last_seen = NOW
+    queue.gcode_state = 'PRINTING'
+    review_db.execute(text("UPDATE jobs SET status='printing',charged_to_org_id=99 WHERE id=201"))
+    review_db.execute(text("INSERT INTO print_jobs(printer_id,status,filename,started_at,remaining_minutes) "
+                           "VALUES(201,'running','older.gcode','2026-12-14 08:00:00',10)"))
+    review_db.execute(text("INSERT INTO print_jobs(printer_id,scheduled_job_id,status,filename,started_at,remaining_minutes) "
+                           "VALUES(201,201,'running','private.gcode','2026-12-14 09:00:00',20)"))
+    review_db.commit()
+    visit = build_visit(review_db, dict(VIEWER, group_id=1), NOW)
+    row = next(r for r in visit['printers'] if r['printer']['id'] == queue.id)
+    assert row['state'] == 'still_printing' and row['finishes_at'] is None
+
+
 def load_stock(db):
     db.execute(text("UPDATE printers SET api_type='moonraker', is_active=TRUE, last_seen=:now"), {'now': NOW})
     db.execute(text('UPDATE jobs SET printer_id=204 WHERE id=203'))
@@ -109,6 +143,32 @@ def test_bring_counts_slots_across_printers_and_limits_stock(queue, review_db):
     assert visit['printers'][0]['next_job']['name'] == 'Queue job'
 
 
+def test_bring_counts_named_and_hex_loads_against_one_visible_stock_group(queue, review_db):
+    hours(review_db, 60)
+    load_stock(review_db)
+    review_db.execute(text("UPDATE spools SET color_hex='#000000' WHERE filament_id=201"))
+    review_db.execute(text("UPDATE jobs SET colors_required='#000000' WHERE id=202"))
+    review_db.commit()
+    visit = build_visit(review_db, VIEWER, NOW)
+    assert [row['load'][0]['color'] for row in visit['printers']] == ['black', '#000000']
+    assert visit['bring'] == [dict(material='PLA', color='black', printers=['Other printer', 'Queue printer'],
+                                   slots=2, stock_g=320)]
+    scoped = build_visit(review_db, dict(VIEWER, _token_scopes=['read:printers']), NOW)
+    assert len(scoped['bring']) == 2 and all('stock_g' not in item for item in scoped['bring'])
+
+
+def test_missing_required_color_never_becomes_a_load(queue, review_db):
+    hours(review_db, 60)
+    load_stock(review_db)
+    review_db.execute(text("UPDATE jobs SET colors_required=NULL WHERE model_id=201"))
+    review_db.execute(text("UPDATE print_files SET filaments_json=:source WHERE id=201"),
+                      {'source': json.dumps([{'type': 'PLA', 'color': None}])})
+    review_db.commit()
+    visit = build_visit(review_db, VIEWER, NOW)
+    assert not visit['bring'] and len(visit['unknown']) == 2
+    assert all(not row['load'] for row in visit['printers'])
+
+
 @pytest.mark.parametrize('running', [True, False])
 def test_uncertain_filament_shows_requirements_without_slots(queue, review_db, running, monkeypatch):
     from modules.jobs import completion_summary
@@ -127,16 +187,32 @@ def test_uncertain_filament_shows_requirements_without_slots(queue, review_db, r
     assert check['required'] == [dict(material='PLA', color='black')]
 
 
-def test_plate_clear_estimate_uses_farm_default_and_keeps_release_precondition(queue, review_db):
+def test_plate_clear_estimate_uses_farm_default(queue, review_db):
     hours(review_db, 60, 125)
     queue.last_seen = NOW
-    review_db.execute(text("UPDATE jobs SET status='waiting_plate_clear',item_name='Waiting' WHERE id=201"))
+    review_db.execute(text("INSERT INTO print_jobs(printer_id,filename,status,started_at,ended_at) "
+                           "VALUES(201,'part.gcode','completed','2026-12-14 09:00:00','2026-12-14 09:50:00')"))
     review_db.commit()
     row = build_visit(review_db, VIEWER, NOW)['printers'][0]
-    assert row['clear_plate']['needed'] and row['clear_plate']['has_waiting_job']
-    assert row['clear_plate']['releases_job'] == {'id': 201, 'name': 'Waiting'}
+    assert row['clear_plate']['needed'] and not row['clear_plate']['has_waiting_job']
     assert row['next_job']['ends_at'] == NOW + timedelta(minutes=128)
     assert row['next_job']['ends_before_following_visit'] is False
+
+
+@pytest.mark.parametrize('printer_only', [False, True])
+def test_no_finish_for_pending_job_when_plate_clear_releases_another_job(queue, review_db, printer_only):
+    hours(review_db, 60, 150)
+    queue.last_seen = NOW
+    review_db.execute(text("UPDATE jobs SET status='waiting_plate_clear',item_name='Waiting',duration_hours=2 WHERE id=201"))
+    review_db.commit()
+    actor = dict(VIEWER, _token_scopes=['read:printers']) if printer_only else VIEWER
+    row = build_visit(review_db, actor, NOW)['printers'][0]
+    assert row['clear_plate']['needed'] and row['clear_plate']['has_waiting_job']
+    assert row['clear_plate']['releases_job'] == (None if printer_only else {'id': 201, 'name': 'Waiting'})
+    assert row['next_job']['id'] == 202
+    if printer_only:
+        assert 'Waiting' not in str(row) and 'Queue job' not in str(row)
+    assert row['next_job']['ends_at'] is None and row['next_job']['ends_before_following_visit'] is None
 
 
 def test_no_projected_start_during_a_fault_or_without_a_live_finish(queue, review_db):

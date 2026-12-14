@@ -16,40 +16,33 @@ from core.printer_maintenance import enrich_maintenance
 from core.printer_presence import is_online
 from core.rbac import check_org_access, get_org_scope, require_role
 from license_manager import feature_gate
-from modules.inventory.services import visit_stock
+from modules.inventory.services import visit_packing_list
 from modules.jobs.services import row_duration
 from modules.printers.dispatch_readiness import display_state
 from modules.printers.integration_floor import visible_clauses
 from modules.printers.plate_clear import plate_clear_states, select_plate_clear
-from modules.printers.services import running_job_ends
+from modules.printers.services import running_print_ends
 
 router = APIRouter()
 
 
-def _job_facts(db, actor, printer_ids, suggestions, now):
-    """Only visible printing jobs can supply an ETA. Recheck suggested jobs before naming them."""
+def _job_facts(db, actor, suggestions):
+    """Recheck suggested jobs before naming them."""
     ids = {s['job_id'] for s in suggestions.values() if s['job_id'] is not None}
     clauses, params = visible_clauses(actor, get_org_scope(actor), any_read_restrictions(db), 'j')
     # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- source-owned visibility predicates, bound ids
     rows = db.execute(text(
-        "SELECT j.id, j.printer_id, j.status, j.duration_hours, j.quantity, m.build_time_hours "
+        "SELECT j.id, j.duration_hours, j.quantity, m.build_time_hours "
         "FROM jobs j LEFT JOIN models m ON m.id=j.model_id "
-        "WHERE ((j.status='printing' AND j.printer_id IN :printers) OR (j.status='pending' AND j.id IN :ids)) "
+        "WHERE j.status='pending' AND j.id IN :ids "
         "AND " + ' AND '.join(clauses)
-    ).bindparams(bindparam('printers', expanding=True), bindparam('ids', expanding=True)),
-        {**params, 'printers': printer_ids, 'ids': list(ids)})
-    printing, durations = [], {}
-    for row in rows:
-        if row.status == 'printing':
-            printing.append((row.id, row.printer_id))
-        else:
-            durations[row.id] = row_duration(row)
-    ends = running_job_ends(db, printing, now)
+    ).bindparams(bindparam('ids', expanding=True)), {**params, 'ids': list(ids)})
+    durations = {row.id: row_duration(row) for row in rows}
     # The printer suggestion includes the job number. As on the plate control,
     # a printer-only token must not also disclose job names.
     names = (display_names(db, 'job', list(durations), actor, visibility_checked=True)
              if may_read(actor, 'jobs') else {jid: f'Job {jid}' for jid in durations})
-    return {pid: ends[jid] for jid, pid in printing if jid in ends}, durations, names
+    return durations, names
 
 
 def _state(printer, now, reported, busy, finish, start, end):
@@ -80,21 +73,6 @@ def _order(row):
     return group, row['finishes_at'] if group in (1, 2) else None, name.casefold(), name
 
 
-def _packing_list(db, actor, rows):
-    groups = {}
-    for row in rows:
-        for load in row['load']:
-            material, color = load['material'], load['color']
-            key = material.strip().casefold(), color.strip().lstrip('#').casefold()
-            item = groups.setdefault(key, dict(material=material, color=color, slots=0, printers=[]))
-            item['slots'] += 1
-            if row['printer']['name'] not in item['printers']:
-                item['printers'].append(row['printer']['name'])
-    items = list(groups.values())
-    visit_stock(db, actor, items)
-    return items
-
-
 def build_visit(db, actor, now):
     config = get_attended_hours(db, now=now)
     zone = farm_zone_source(db)[0]
@@ -114,13 +92,14 @@ def build_visit(db, actor, now):
     plates = plate_clear_states(db, printers, actor, selection=selection)
     suggestions = {p.id: next_suggestion(db, p, actor=actor, at=now,
                    visible=lambda job: check_org_access(actor, job.charged_to_org_id)) for p in printers}
-    ends, durations, names = _job_facts(db, actor, ids, suggestions, now)
+    ends = running_print_ends(db, list(selection[2]), now, actor, printing_only=True)
+    durations, names = _job_facts(db, actor, suggestions)
     for printer in printers:
         pid = printer.id
         plate, suggestion = plates[pid], suggestions[pid]
         reported = display_state(printer.gcode_state, printer.state_needs_attention, printer.api_type)
         busy = pid in selection[2] or reported in ('printing', 'paused', 'busy')
-        finish = ends.get(pid)
+        finish = ends.get(pid) if reported != 'paused' else None
         state = _state(printer, now, reported, busy, finish, start, end)
         identity = dict(id=pid, name=printer.name)
         row = dict(printer=identity, state=state, clear_plate=plate, finishes_at=finish,
@@ -134,7 +113,9 @@ def build_visit(db, actor, now):
             continue
 
         ready = max(start, now)
-        if state in ('offline', 'on_hold', 'still_printing'):
+        # Clearing the plate can release a different job, including one hidden from this caller.
+        other_waiting = plate['has_waiting_job'] and (plate['releases_job'] or {}).get('id') != jid
+        if state in ('offline', 'on_hold', 'still_printing') or other_waiting:
             ready = None
         elif busy or plate['needed']:
             ready = printer_ready_at(finish or now, config, zone, printer.bed_clear_minutes)
@@ -153,7 +134,8 @@ def build_visit(db, actor, now):
             row.update(filament=suggestion['filament'], load=suggestion['load'])
 
     result['printers'].sort(key=_order)
-    result['bring'] = _packing_list(db, actor, result['printers'])
+    loads = [(row['printer']['name'], load) for row in result['printers'] for load in row['load']]
+    result['bring'] = visit_packing_list(db, actor, loads)
     return result
 
 

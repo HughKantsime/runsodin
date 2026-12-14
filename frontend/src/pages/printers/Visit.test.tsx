@@ -30,7 +30,7 @@ const visit: NextVisit = {
 
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={client}><MemoryRouter><Visit /></MemoryRouter></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/visit']}><Visit /></MemoryRouter></QueryClientProvider>)
 }
 
 beforeEach(() => {
@@ -59,10 +59,18 @@ it.each(['classic', 'foundry', 'fjord'])('shows the visit, packing list and orde
   expect(api.suggestion).toHaveBeenCalledTimes(1)
 })
 
-it('keeps local ticks on the phone without starting jobs or assigning slots', async () => {
-  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 639px)' }))
+function phoneScreen(landscape: boolean) {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 639px), (pointer: coarse) and (max-height: 639px)' ||
+      (!landscape && query === '(max-width: 639px)'),
+  }))
+}
+
+it.each([false, true])('keeps local phone ticks without starting jobs or assigning slots (landscape %s)', async landscape => {
+  phoneScreen(landscape)
   mount()
-  const tick = await screen.findByRole('checkbox', { name: /Load PLA-CF Blue/ })
+  await screen.findByText('Next job · Lid')
+  const tick = screen.getByRole('checkbox', { name: /Load PLA-CF Blue/ })
   fireEvent.click(tick)
   expect(tick).toBeChecked()
   expect(screen.getByRole('button', { name: 'Plate cleared' })).toBeVisible()
@@ -72,10 +80,20 @@ it('keeps local ticks on the phone without starting jobs or assigning slots', as
   expect(screen.queryByRole('button', { name: /start next|assign/i })).toBeNull()
 })
 
+it.each([false, true])('describes where to set attended hours without a phone setup link (landscape %s)', async landscape => {
+  phoneScreen(landscape)
+  api.visit.mockResolvedValue({ ...visit, visit: null, reason: 'Attended hours are off.' })
+  mount()
+  const message = await screen.findByText(/Attended hours are off/)
+  expect(screen.queryByRole('link')).toBeNull()
+  expect(message).toHaveTextContent(/Settings.*General.*Attended hours/)
+})
+
 it('offers no writes to a viewer and links to attended hours without a window', async () => {
   api.allowed = false
   mount()
   expect(await screen.findByText('Next job · Lid')).toBeVisible()
+  expect(screen.getByText('Plate not cleared yet')).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Plate cleared' })).toBeNull()
   expect(api.suggestion).not.toHaveBeenCalled()
   api.visit.mockResolvedValue({ ...visit, visit: null, reason: 'Attended hours are off.' })

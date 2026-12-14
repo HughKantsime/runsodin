@@ -107,12 +107,16 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
 
-  it.each(['classic', 'foundry', 'fjord'])('fits the %s visit list at 390px without start or setup controls', async family => {
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+  it.each(['classic', 'foundry', 'fjord'].flatMap(family => [
+    { family, width: 390, height: 844 }, { family, width: 844, height: 390 },
+  ]))('fits the $family visit list at $width by $height without start or setup controls', async ({ family, width, height }) => {
+    const page = await browser.newPage({ viewport: { width, height }, hasTouch: true })
     try {
       await page.route('**/*', route => route.abort())
-      const phone = await page.evaluate(() => matchMedia('(max-width: 639px)').matches)
-      vi.stubGlobal('matchMedia', (query: string) => ({ matches: phone && query === '(max-width: 639px)' }))
+      const queries = await page.evaluate(() => [
+        '(max-width: 639px)', '(max-width: 639px), (pointer: coarse) and (max-height: 639px)',
+      ].filter(query => matchMedia(query).matches))
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: queries.includes(query) }))
       document.documentElement.dataset.themeFamily = family
       const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
       const load = { slot: 1, material: 'ASA_CF', color: name }
@@ -123,13 +127,13 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
         printers: [{ printer: { id: 7, name }, state: 'ready_now', clear_plate: { needed: true },
           next_job: { id: 3, name: 'LongJobName'.repeat(8) }, load: [load], filament: 'change_needed' }],
       })
-      const view = mount(<Visit />, client)
+      const view = render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/visit']}><Visit /></MemoryRouter></QueryClientProvider>)
       await page.setContent(`<!doctype html><html data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body>${view.container.innerHTML}</body></html>`)
       expect(await page.getByRole('button').allTextContents()).toEqual(['Refresh', 'Plate cleared'])
       expect(await page.getByRole('link').count()).toBe(0)
       expect(await page.getByRole('checkbox').count()).toBe(4)
       expect(await page.getByText(/Start and manage prints on an iPad/).isVisible()).toBe(true)
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     } finally {
       vi.unstubAllGlobals()
       await page.close()

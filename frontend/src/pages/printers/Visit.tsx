@@ -68,7 +68,7 @@ function PrinterCard({ row, check, phone }: { row: VisitRow; check?: NextVisit['
 }
 
 export default function Visit() {
-  const phone = useMediaQuery('(max-width: 639px)')
+  const phone = useMediaQuery('(max-width: 639px), (pointer: coarse) and (max-height: 639px)')
   const { data, isError, isFetching, refetch } = useQuery({
     queryKey: ['next-visit'], queryFn: nextVisit, refetchInterval: 60000,
   })
@@ -82,7 +82,9 @@ export default function Visit() {
     {phone && <p className="text-[var(--brand-text-secondary)]">Start and manage prints on an iPad or in the web app.</p>}
     {isError ? <p role="alert">Could not load the visit list. Try refreshing.</p>
       : !data ? <p role="status">Loading visit list…</p>
-      : !visit ? <Card>{data.reason} {!phone && <Link className="underline" to="/settings?tab=general#settings-attended-hours">Open attended hours</Link>}</Card>
+      : !visit ? <Card>{data.reason} {phone
+        ? 'On an iPad or computer, go to Settings, then General, then Attended hours.'
+        : <Link className="underline" to="/settings?tab=general#settings-attended-hours">Open attended hours</Link>}</Card>
       : <div key={visit.start} className="space-y-4">
         <Card className="space-y-2">
           <h2 className="font-display text-lg font-semibold">Bring</h2>
