@@ -19,7 +19,7 @@ from core.webhook_utils import _pin_dns, WebhookSSRFError
 from sqlalchemy import text
 
 from core.rbac import check_org_access
-from .spoolman_delivery import EARLIER_DELIVERY, DeliveryStopped, Outcome, usage_request
+from .spoolman_delivery import EARLIER_DELIVERY, DeliveryStopped, Outcome, spoolman_server_id, usage_request
 
 log = logging.getLogger("odin.api")
 
@@ -146,10 +146,10 @@ def cancel_unlinked_deliveries(db, spool_id, linked_id):
     """Caller holds the spool write lock and owns the transaction."""
     db.execute(text("""UPDATE filament_delivery_outbox SET state='failed', outcome_reason='unlinked',
         next_attempt_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE spool_id=:id AND state='pending' AND NOT legacy
-        AND spoolman_spool_id IS DISTINCT FROM :linked"""), {"id": spool_id, "linked": linked_id})
+        AND NOT orphan_resend AND spoolman_spool_id IS DISTINCT FROM :linked"""), {"id": spool_id, "linked": linked_id})
 
 
-def deliver_spoolman_usage(spoolman_spool_id: int, grams: float, *, stop_event=None):
+def deliver_spoolman_usage(spoolman_spool_id: int, grams: float, *, stop_event=None, base=None):
     """Released delivery rules for pre-upgrade rows only.
 
     Preserve the historical ConnectionError and HTTP classifications for the
@@ -157,7 +157,7 @@ def deliver_spoolman_usage(spoolman_spool_id: int, grams: float, *, stop_event=N
     """
     import httpx
     import requests
-    base = get_spoolman_url().rstrip("/")
+    base = (get_spoolman_url() if base is None else base).rstrip("/")
     if not base:
         return "pending", "spoolman_not_configured"
     try:

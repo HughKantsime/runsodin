@@ -1554,23 +1554,15 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 223,
+      "line": 229,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
-      "source": "cur.execute(\"\"\"UPDATE filament_delivery_outbox SET upstream_used_before=?"
+      "source": "cur.execute(\"\"\"UPDATE filament_delivery_outbox AS d SET upstream_used_before=?"
     },
     {
       "classification": "dialect-neutral",
-      "line": 234,
-      "path": "backend/modules/archives/archive.py",
-      "pattern": "qmark-parameter",
-      "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
-      "source": "cur.execute(\"\"\"SELECT 1 FROM filament_delivery_outbox d JOIN spools s ON s.id=d.spool_id"
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 263,
+      "line": 261,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -1578,7 +1570,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 271,
+      "line": 269,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -1586,7 +1578,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 279,
+      "line": 278,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -1594,15 +1586,15 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 315,
+      "line": 316,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
-      "source": "cur.execute(\"UPDATE spools SET id=id WHERE id=? RETURNING spoolman_spool_id\", (spool_id,))"
+      "source": "cur.execute(\"UPDATE spools SET id=id WHERE id=? RETURNING spoolman_spool_id,economic_birth_nonce\", (spool_id,))"
     },
     {
       "classification": "dialect-neutral",
-      "line": 323,
+      "line": 324,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -1610,15 +1602,15 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 359,
+      "line": 360,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
-      "source": "cur.execute(\"UPDATE filament_delivery_outbox SET state='outcome_unknown', \""
+      "source": "cur.execute(\"UPDATE filament_delivery_outbox SET \""
     },
     {
       "classification": "dialect-neutral",
-      "line": 445,
+      "line": 448,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",

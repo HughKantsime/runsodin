@@ -99,7 +99,7 @@ export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUs
         <p className="break-words">{fullName}</p>
       </Modal>, document.body)}
 
-      {(spool.spoolman_spool_id != null || !!deliveryCount) && (
+      {(spool.spoolman_spool_id != null || deliveryCount != null) && (
         <SpoolDeliveries spoolId={spool.id} count={deliveryCount} />
       )}
 

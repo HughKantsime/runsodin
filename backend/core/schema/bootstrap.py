@@ -263,7 +263,7 @@ RAW_REQUIRED_COLUMNS['education_term_policies'] = frozenset('id org_id cost_cent
 RAW_REQUIRED_COLUMNS['education_erasure_pending'] = frozenset({'user_id', 'identifiers_json'})
 RAW_REQUIRED_COLUMNS['education_term_cleanup'] = frozenset('term_id submission_id kind state updated_at'.split())
 RAW_REQUIRED_COLUMNS['filament_delivery_outbox'] = frozenset(
-    'id print_job_id spool_id spoolman_spool_id grams_used state attempt_started_at outcome_reason created_at updated_at usage_id attempts next_attempt_at legacy legacy_hold upstream_used_before spool_birth_nonce'.split())
+    'id print_job_id spool_id spoolman_spool_id grams_used state attempt_started_at outcome_reason created_at updated_at usage_id attempts next_attempt_at legacy legacy_hold upstream_used_before spool_birth_nonce server_id orphan_resend'.split())
 RAW_REQUIRED_COLUMNS['tray_confirmations'] = frozenset('state_id slot_id decision spool_id previous_spool_id'.split())
 RAW_REQUIRED_COLUMNS['education_classes'] = frozenset('id org_id cost_center_id title term state revision created_by created_at'.split())
 RAW_REQUIRED_COLUMNS['education_assignments'] = frozenset('id org_id class_id title brief due_at max_print_seconds max_material_grams allowed_materials submission_quota auto_print_seconds auto_material_grams auto_printer_ids authorized_by state revision created_at'.split())

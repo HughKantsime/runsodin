@@ -11,7 +11,7 @@ MIGRATION_ID = "python:090-spoolman-delivery"
 TABLE = "filament_delivery_outbox"
 QUANTITY = "grams_used <> 0 AND grams_used >= -1.7976931348623157e308 AND grams_used <= 1.7976931348623157e308"
 LEGACY = import_module("core.schema.migrations.007_attempt_accounting")
-STATE_CHECK = "state IN ('pending','in_flight','sent','failed','outcome_unknown')"
+STATE_CHECK = "state IN ('pending','in_flight','sent','failed','outcome_unknown','set_aside')"
 
 SQLITE_TABLE = f"""CREATE TABLE filament_delivery_outbox (
     id VARCHAR(64) NOT NULL PRIMARY KEY, print_job_id INTEGER, spool_id INTEGER NOT NULL,
@@ -20,7 +20,8 @@ SQLITE_TABLE = f"""CREATE TABLE filament_delivery_outbox (
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP, usage_id INTEGER,
     attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at DATETIME,
     legacy BOOLEAN NOT NULL DEFAULT FALSE, legacy_hold BOOLEAN NOT NULL DEFAULT FALSE,
-    upstream_used_before FLOAT, spool_birth_nonce TEXT,
+    upstream_used_before FLOAT, spool_birth_nonce TEXT, server_id TEXT,
+    orphan_resend BOOLEAN NOT NULL DEFAULT FALSE,
     CONSTRAINT fk_filament_delivery_usage FOREIGN KEY(usage_id) REFERENCES spool_usage(id) ON DELETE SET NULL,
     CONSTRAINT ck_filament_delivery_signed CHECK (legacy OR ({QUANTITY})),
     CONSTRAINT ck_filament_delivery_state CHECK ({STATE_CHECK})
@@ -59,16 +60,24 @@ def apply(connection):
             DROP CONSTRAINT uq_filament_delivery_attempt_spool,
             ADD COLUMN legacy BOOLEAN NOT NULL DEFAULT TRUE,
             ADD COLUMN legacy_hold BOOLEAN NOT NULL DEFAULT FALSE,
-            ADD COLUMN upstream_used_before FLOAT, ADD COLUMN spool_birth_nonce TEXT,
+            ADD COLUMN upstream_used_before FLOAT, ADD COLUMN spool_birth_nonce TEXT, ADD COLUMN server_id TEXT,
+            ADD COLUMN orphan_resend BOOLEAN NOT NULL DEFAULT FALSE,
+            DROP CONSTRAINT ck_filament_delivery_state,
+            ADD CONSTRAINT ck_filament_delivery_state CHECK ({STATE_CHECK}),
             ADD CONSTRAINT ck_filament_delivery_signed CHECK (legacy OR ({QUANTITY})),
             ADD COLUMN usage_id INTEGER,
             ADD CONSTRAINT fk_filament_delivery_usage FOREIGN KEY(usage_id) REFERENCES spool_usage(id) ON DELETE SET NULL,
             ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0,
             ADD COLUMN next_attempt_at TIMESTAMP WITH TIME ZONE""")
         connection.exec_driver_sql("ALTER TABLE filament_delivery_outbox ALTER COLUMN legacy SET DEFAULT FALSE")
-    # A deleted SQLite spool number can be reused by another organization.
-    connection.exec_driver_sql("""UPDATE filament_delivery_outbox SET spool_birth_nonce=(
-        SELECT economic_birth_nonce FROM spools WHERE spools.id=filament_delivery_outbox.spool_id)""")
+    # A reused number is not proof of ownership. Ties (including SQLite's
+    # second-resolution defaults) cannot distinguish two successive spools.
+    if "created_at" in {c["name"] for c in inspect(connection).get_columns("spools")}:
+        older = ("julianday(s.created_at) < julianday(filament_delivery_outbox.created_at)"
+                 if connection.dialect.name == "sqlite" else "s.created_at < filament_delivery_outbox.created_at")
+        connection.exec_driver_sql(f"""UPDATE filament_delivery_outbox SET spool_birth_nonce=(
+            SELECT s.economic_birth_nonce FROM spools s
+            WHERE s.id=filament_delivery_outbox.spool_id AND {older})""")
     for ddl in INDEXES.values():
         connection.exec_driver_sql(ddl)
 
@@ -98,7 +107,7 @@ def _validate_checks(connection):
         probe(grams, forbidden="ck_filament_delivery_signed")
     probe(1, "invalid", forbidden="ck_filament_delivery_state")
     probe(0, legacy=True)
-    for state in ("pending", "in_flight", "sent", "failed", "outcome_unknown"):
+    for state in ("pending", "in_flight", "sent", "failed", "outcome_unknown", "set_aside"):
         probe(-1.5, state)
 
 
@@ -112,7 +121,8 @@ def validate(connection):
                "updated_at": clock + " DEFAULT CURRENT_TIMESTAMP", "usage_id": "INTEGER",
                "attempts": "INTEGER NOT NULL DEFAULT 0", "next_attempt_at": clock,
                "legacy": "BOOLEAN NOT NULL DEFAULT FALSE", "legacy_hold": "BOOLEAN NOT NULL DEFAULT FALSE",
-               "upstream_used_before": "FLOAT", "spool_birth_nonce": "TEXT"}
+               "upstream_used_before": "FLOAT", "spool_birth_nonce": "TEXT", "server_id": "TEXT",
+               "orphan_resend": "BOOLEAN NOT NULL DEFAULT FALSE"}
     for name, shape in columns.items():
         validate_column_shape(connection, TABLE, name, shape)
     if inspector.get_pk_constraint(TABLE)["constrained_columns"] != ["id"]:

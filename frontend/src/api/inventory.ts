@@ -133,14 +133,17 @@ export interface SpoolmanImportResult {
   filament_ids: number[]
 }
 
-export type DeliveryAction = 'retry' | 'send_again' | 'mark_sent'
+export type DeliveryAction = 'retry' | 'send_again' | 'mark_sent' | 'set_aside'
+export type DeliverySpool = number | 'unassigned'
 
 export interface SpoolmanDelivery {
   id: string
   spoolman_spool_id: number
   grams_used: number
   created_at: string | null
-  state: 'pending' | 'in_flight' | 'sent' | 'failed' | 'outcome_unknown'
+  state: 'pending' | 'in_flight' | 'sent' | 'failed' | 'outcome_unknown' | 'set_aside'
+  different_server: boolean
+  same_server: boolean
   reason: string | null
   attempts: number
   legacy: boolean
@@ -150,12 +153,12 @@ export interface SpoolmanDelivery {
 }
 
 export const spoolman = {
-  deliverySummary: (): Promise<{ count: number | null; spools: Record<number, number> }> =>
+  deliverySummary: (): Promise<{ count: number | null; spools: Record<number, number>; can_review_unassigned: boolean }> =>
     fetchAPI('/spoolman/deliveries'),
-  deliveries: (spoolId: number): Promise<{
+  deliveries: (spoolId: DeliverySpool): Promise<{
     rows: SpoolmanDelivery[]; current_used: number | null; linked_id: number | null; can_act: boolean
   }> => fetchAPI(`/spoolman/deliveries/${spoolId}`),
-  decide: (spoolId: number, row: SpoolmanDelivery, action: DeliveryAction) =>
+  decide: (spoolId: DeliverySpool, row: SpoolmanDelivery, action: DeliveryAction) =>
     fetchAPI(`/spoolman/deliveries/${spoolId}/${row.id}`, {
       method: 'POST', body: JSON.stringify({ action, attempts: row.attempts, state: row.state }),
     }),

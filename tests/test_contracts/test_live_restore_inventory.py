@@ -145,7 +145,7 @@ POST027_RAW_TABLES = {
     "python:087-alert-external-handoffs": {},  # ORM-managed table.
     "python:088-printer-api-type-backfill": {},  # Data-only printer type backfill.
     "python:090-spoolman-delivery": {
-        "filament_delivery_outbox": frozenset("id print_job_id spool_id spoolman_spool_id grams_used state attempt_started_at outcome_reason created_at updated_at usage_id attempts next_attempt_at legacy legacy_hold upstream_used_before spool_birth_nonce".split()),
+        "filament_delivery_outbox": frozenset("id print_job_id spool_id spoolman_spool_id grams_used state attempt_started_at outcome_reason created_at updated_at usage_id attempts next_attempt_at legacy legacy_hold upstream_used_before spool_birth_nonce server_id orphan_resend".split()),
     },
     "python:089-print-attempt-evidence": {
         "print_attempt_evidence": frozenset("id print_job_id print_birth_nonce kind slot payload recorded_at".split()),

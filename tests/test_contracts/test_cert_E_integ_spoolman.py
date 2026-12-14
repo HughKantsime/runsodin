@@ -37,7 +37,7 @@ SPOOLMAN_SPOOLS = [
 
 
 class SpoolmanPeer:
-    def __init__(self):
+    def __init__(self, port=0):
         self.requests = []
         self.spools = {s["id"]: json.loads(json.dumps(s)) for s in SPOOLMAN_SPOOLS}
         self.event = threading.Event()
@@ -86,7 +86,7 @@ class SpoolmanPeer:
             def do_POST(self): self._route("POST")
             def log_message(self, *a): pass
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -323,9 +323,9 @@ def test_unreachable_spoolman_keeps_outbox_row_queued_for_retry(archive_case, mo
     with engine.connect() as conn:
         assert tuple(conn.execute(text("SELECT state,outcome_reason FROM filament_delivery_outbox")).one()) == (
             "pending", "not_sent: no connection")  # requests (core.spoolman_client)
-    peer = SpoolmanPeer()
+    peer = SpoolmanPeer(port)
     try:
-        monkeypatch.setattr(settings, "spoolman_url", peer.url)
+        assert settings.spoolman_url == peer.url
         assert archive.deliver_filament_outbox()["sent"] == 0
         with engine.begin() as conn:
             conn.execute(text("UPDATE filament_delivery_outbox SET next_attempt_at=CURRENT_TIMESTAMP"))
@@ -341,7 +341,7 @@ def test_interrupted_in_flight_delivery_is_recorded_unknown_not_resent(archive_c
         conn.execute(text("UPDATE spools SET spoolman_spool_id=42 WHERE id=7099"))
     assert archive.create_print_archive(7099, 9, True) is not None
     with engine.begin() as conn:  # claimed 20 minutes ago by a process that stopped
-        conn.execute(text("UPDATE filament_delivery_outbox SET state='in_flight', outcome_reason='claim:dead', "
+        conn.execute(text("UPDATE filament_delivery_outbox SET state='in_flight', outcome_reason='claim:dead', upstream_used_before=0, "
                           "attempt_started_at=datetime('now','-20 minutes')"))
     assert archive.recover_stale_outbox_claims() == 1
     monkeypatch.setattr(archive, "_sync_spoolman_consumption", REAL_ARCHIVE_SYNC)

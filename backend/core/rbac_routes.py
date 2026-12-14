@@ -414,6 +414,7 @@ WRITE_EXEMPTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/inventory/conflicts/resolve"): "admin role; audited explicit inventory conflict resolution is stricter than spools.edit",
     # Platform administration (superadmin)
     **{(m, p): _SUPERADMIN for m, p in [
+        ("GET", "/api/spoolman/deliveries/unassigned"), ("POST", "/api/spoolman/deliveries/unassigned/{delivery_id}"),
         ("GET", "/api/webhooks/network-setting"), ("PUT", "/api/webhooks/network-setting"),
         ("GET", "/api/webhooks/photo-setting"), ("PUT", "/api/webhooks/photo-setting"),
         ("GET", "/api/admin/budgets/unscoped"), ("PUT", "/api/admin/budgets/unscoped"),
