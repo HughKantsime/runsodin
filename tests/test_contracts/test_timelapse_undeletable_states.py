@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
 from sqlalchemy import event, select, text
@@ -19,7 +21,7 @@ from core.schema import bootstrap_database
 from core.timelapse_publication_schema import namespaces, publications, retained
 from core.timelapse_recipes import make_recipe
 from modules.archives import timelapse_refusals, timelapse_recovery
-from core.timelapse_media_lock import acquire_media_guard
+from core.timelapse_media_lock import acquire_media_guard, MediaGuard, MediaGuardUnavailable
 from core.timelapse_publication_recovery import leftovers
 from modules.archives.controlled_retention import purge_due
 from modules.archives.timelapse_frame_publication import FrameJournal
@@ -263,6 +265,146 @@ class TestInterruptedCapture:
         assert timelapse_recovery.recover_publications(writer.SessionLocal, root)
         assert publication(engine, 'frame')['state'] == 'abandoned'
         assert not list(root.glob('publish_*'))
+
+    def test_sweep_catches_gap_between_captures(self, frame_writer, review_db, monkeypatch):
+        writer, tid, root, nonce = frame_writer
+        monkeypatch.setattr(FrameJournal, 'write', lambda *args: False)
+        assert not writer.capture_frame(77, tid, nonce=nonce, job_id=444)
+        engine = review_db.get_bind()
+        assert publication(engine, 'frame')['state'] == 'active'
+        held = threading.Event()
+        stop = threading.Event()
+        cycles = []
+
+        def cameras():
+            while not stop.is_set():
+                try:
+                    with acquire_media_guard(root, tid + 1):
+                        cycles.append(True)
+                        if len(cycles) == 2:
+                            held.set()
+                        stop.wait(.05 if len(cycles) == 2 else .005)
+                except MediaGuardUnavailable:
+                    stop.wait(.001)
+
+        thread = threading.Thread(target=cameras)
+        thread.start()
+        try:
+            assert held.wait(2)
+            start = time.monotonic()
+            assert timelapse_recovery.recover_publications(writer.SessionLocal, root)
+            assert time.monotonic() - start < 3.5
+        finally:
+            stop.set()
+            thread.join(2)
+        assert not thread.is_alive()
+        assert publication(engine, 'frame')['state'] == 'abandoned'
+        assert recording(engine, tid) == ('failed', 0, None)
+
+    def test_sweep_timeout_warns_once_per_streak(self, frame_writer, monkeypatch, caplog):
+        writer, tid, root, _ = frame_writer
+        monkeypatch.setattr(timelapse_recovery, 'LOCK_WAIT_SECONDS', .02)
+        for streak in (1, 2):
+            assert timelapse_recovery.recover_publications(writer.SessionLocal, root)
+            with acquire_media_guard(root, tid):
+                for attempt in range(1, 6):
+                    start = time.monotonic()
+                    assert not timelapse_recovery.recover_publications(writer.SessionLocal, root)
+                    assert .015 <= time.monotonic() - start < .5
+                    warnings = [m for m in caplog.messages if 'skipped' in m.lower()]
+                    assert len(warnings) == streak - 1 + (attempt >= 3)
+        assert timelapse_recovery.recover_publications(writer.SessionLocal, root)
+
+    def test_sweep_releases_between_publications(self, frame_writer, review_db, monkeypatch):
+        writer, tid, root, nonce = frame_writer
+        monkeypatch.setattr(FrameJournal, 'write', lambda *args: False)
+        for _ in range(2):
+            assert not writer.capture_frame(77, tid, nonce=nonce, job_id=444)
+        abandon = timelapse_recovery._abandon
+        guards = []
+
+        def observe(db, guard, *args):
+            guards.append(guard)
+            return abandon(db, guard, *args)
+
+        monkeypatch.setattr(timelapse_recovery, '_abandon', observe)
+        assert timelapse_recovery.recover_publications(writer.SessionLocal, root)
+        assert len(guards) == 2 and guards[0] is not guards[1]
+        assert review_db.scalars(select(publications.c.state)).all() == ['abandoned', 'abandoned']
+
+    @pytest.mark.parametrize('interleave', ['capture', 'replace', 'complete', 'timeout'])
+    def test_sweep_yields_during_source_verification(self, encoder, review_db, monkeypatch, interleave):
+        writer, tid, root, nonce, module, orders = encoder
+        review_db.execute(text("INSERT INTO printers(id,name,org_id,shared,timelapse_enabled,is_active) "
+                               "VALUES(78,'Second printer',1,FALSE,TRUE,TRUE)"))
+        review_db.execute(text("INSERT INTO jobs(id,item_name,printer_id,print_file_id,charged_to_org_id,status) "
+                               "VALUES(445,'Second print',78,111,1,'printing')"))
+        other = writer.get_or_create_timelapse(review_db, 78, 445, return_ticket=True)
+
+        def encode():
+            return writer.encode_timelapse(tid, printer_id=77, nonce=nonce, job_id=444)
+
+        def interrupt(self, identifier):
+            raise Interrupted()
+
+        with monkeypatch.context() as patch:
+            patch.setattr(module.EncodeJournal, 'resume', interrupt)
+            with pytest.raises(Interrupted):
+                encode()
+        engine = review_db.get_bind()
+        assert publication(engine, 'encode')['phase'] == 'output_ready'
+        verify = module.EncodeJournal._verify
+        close = MediaGuard.close
+        hashed = []
+        results = []
+
+        def slow_source(self, directory, name, *args, **kwargs):
+            result = verify(self, directory, name, *args, **kwargs)
+            if name.endswith('.jpg'):
+                hashed.append(name)
+                time.sleep(.12)  # Slow storage, longer than one verification slice.
+            return result
+
+        def between_slices(guard):
+            close(guard)
+            if results or not 0 < len(hashed) < 3:
+                return
+            results.append(None)
+            if interleave == 'capture':
+                # One real, non-blocking capture attempt while the encode is still pending.
+                results[0] = writer.capture_frame(78, other.timelapse_id, nonce=other.nonce, job_id=445)
+            elif interleave == 'replace':
+                results[0] = replace_same_bytes(next(root.glob('frames_*/' + hashed[0])))
+            elif interleave == 'timeout':
+                results[0] = acquire_media_guard(root, other.timelapse_id)
+            else:
+                results[0] = encode()
+
+        monkeypatch.setattr(module.EncodeJournal, '_verify', slow_source)
+        monkeypatch.setattr(MediaGuard, 'close', between_slices)
+        start = time.monotonic()
+        if interleave == 'timeout':
+            monkeypatch.setattr(timelapse_recovery, 'LOCK_WAIT_SECONDS', .02)
+            try:
+                assert not timelapse_recovery.recover_publications(writer.SessionLocal, root)
+                assert publication(engine, 'encode')['state'] == 'active'
+                assert recording(engine, tid) == ('encoding', 3, None)
+            finally:
+                if results:
+                    results[0].close()
+        assert timelapse_recovery.recover_publications(writer.SessionLocal, root)
+        assert results and results[0]
+        assert len(orders) == 1
+        if interleave == 'replace':
+            assert publication(engine, 'encode')['state'] == 'abandoned'
+            assert not list(root.glob('encode_*.mp4'))
+        else:
+            assert publication(engine, 'encode')['state'] == 'complete'
+            assert recording(engine, tid) == ('ready', 3, None)
+            assert review_db.scalar(text("SELECT COUNT(*) FROM audit_logs WHERE action='timelapse_encode_complete'")) == 1
+            if interleave == 'capture':
+                assert time.monotonic() - start < writer.CAPTURE_INTERVAL
+                assert recording(engine, other.timelapse_id) == ('capturing', 1, None)
 
     def test_other_process_cannot_abandon_live_frame(self, frame_writer, review_db, monkeypatch):
         writer, tid, root, nonce = frame_writer

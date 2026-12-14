@@ -1,4 +1,5 @@
-"""Recover interrupted publications only while the entire media root is idle."""
+"""Recover interrupted publications one at a time under the media lock."""
+from contextlib import contextmanager, ExitStack
 from datetime import datetime, timezone
 import logging
 import os
@@ -12,7 +13,7 @@ from sqlalchemy import select, text
 from core.audit import log_audit
 from core.timelapse_frame_retirement import operation
 from core.timelapse_manifest import _root, _names, _parent, _parts, MAX_OBJECTS, ManifestUnavailable, root_relative_facts
-from core.timelapse_media_lock import acquire_media_guard, MediaGuardUnavailable
+from core.timelapse_media_lock import acquire_media_guard, MediaGuardTimeout, MediaGuardUnavailable
 from core.timelapse_media_worker import file_facts
 from core.timelapse_ownership_schema import anchors
 from core.timelapse_publication_recovery import leftovers, publications
@@ -21,6 +22,9 @@ from core.timelapse_publication_validation import STABLE, FILE
 from .timelapse_frame_publication import _directory, _file, _same
 
 log = logging.getLogger('odin.timelapse')
+LOCK_WAIT_SECONDS = 3
+WARN_AFTER_SKIPS = 3
+_skipped_sweeps = 0
 
 
 def leftover(path, size, reason):
@@ -246,55 +250,85 @@ def _abandon(db, guard, fd, identity, identifier):
         warn_refusal(tid, row['reason_code'] or 'phase_uncertain')
 
 
-def _resume_encode(sessions, guard, fd, identity, row):
-    """A finished codec output can still be published without restarting the worker."""
-    from .timelapse_encode import EncodeJournal
-    journal = EncodeJournal(sessions=sessions, root_fd=fd, root_identity=identity, guard=guard,
-                            nonce=row.source_nonce, timelapse_id=row.source_timelapse_id,
-                            printer_id=row.source_printer_id, job_id=row.scheduled_job_id)
-    try:
-        return journal.resume(row.operation_id)
-    except MediaGuardUnavailable:
-        raise
-    except Exception:
-        # Abandonment reloads the current phase and checks ownership afresh.
-        guard.assert_root_identity(identity)
-        return False
+def _recover_one(sessions, root, identifier):
+    # The sweep's list is only a hint. Another writer may have finished this
+    # operation since the previous release, even in a different process.
+    with _root(root) as (fd, identity), ExitStack() as locks:
+        def acquire():
+            guard = locks.enter_context(acquire_media_guard(root, 1, wait_seconds=LOCK_WAIT_SECONDS))
+            guard.assert_root_identity(identity)
+            return guard
+
+        guard = acquire()
+        with sessions() as db:
+            p = publications.c
+            row = db.execute(select(p.kind, p.state, p.phase, p.source_nonce,
+                p.source_timelapse_id, p.source_printer_id, anchors.c.scheduled_job_id)
+                .outerjoin(anchors, anchors.c.operation_id == p.source_nonce)
+                .where(p.operation_id == identifier, p.state.in_(('active', 'blocked')))).first()
+        if row is None:
+            return
+        if (row.kind == 'encode' and row.state == 'active'
+                and row.phase in ('output_ready', 'publish_pending', 'published')):
+            from .timelapse_encode import EncodeJournal
+            journal = EncodeJournal(sessions=sessions, root_fd=fd, root_identity=identity, guard=guard,
+                                    nonce=row.source_nonce, timelapse_id=row.source_timelapse_id,
+                                    printer_id=row.source_printer_id, job_id=row.scheduled_job_id)
+
+            @contextmanager
+            def pause():
+                nonlocal guard
+                guard.assert_root_identity(identity)
+                locks.close()
+                try:
+                    yield
+                finally:
+                    guard = journal.guard = acquire()
+
+            try:
+                journal.resume(identifier, recovery_pause=pause)
+                return  # Completed or superseded during verification.
+            except MediaGuardUnavailable:
+                raise
+            except Exception:
+                # Abandonment reloads the current phase and checks ownership afresh.
+                guard.assert_root_identity(identity)
+        with sessions() as db:
+            _abandon(db, guard, fd, identity, identifier)
 
 
 def recover_publications(sessions, root):
+    global _skipped_sweeps
     try:
-        # Capture, encode and edit hold this root-wide exclusive flock from
-        # before admission until their descriptors close. A surviving worker
-        # retains its copy. A busy root skips the whole sweep before any SQL.
-        with acquire_media_guard(root, 1) as guard, _root(root) as (fd, identity):
+        # Capture, encode and edit retain this exclusive flock through descriptor
+        # close. A surviving worker retains its copy. Only recovery waits.
+        with acquire_media_guard(root, 1, wait_seconds=LOCK_WAIT_SECONDS) as guard, _root(root) as (fd, identity):
             guard.assert_root_identity(identity)
             with sessions() as db:
-                p = publications.c
-                pending = db.execute(select(p.operation_id, p.kind, p.state, p.phase, p.source_nonce,
-                    p.source_timelapse_id, p.source_printer_id, anchors.c.scheduled_job_id)
-                    .outerjoin(anchors, anchors.c.operation_id == p.source_nonce)
-                    .where(p.state.in_(('active', 'blocked')))).all()
+                pending = db.scalars(select(publications.c.operation_id).where(
+                    publications.c.state.in_(('active', 'blocked')))).all()
                 _orphans(db, fd)
                 guard.assert_owned()
                 db.commit()
-            for row in pending:
-                try:
-                    if (row.kind == 'encode' and row.state == 'active'
-                            and row.phase in ('output_ready', 'publish_pending', 'published')
-                            and _resume_encode(sessions, guard, fd, identity, row)):
-                        continue
-                    with sessions() as db:
-                        _abandon(db, guard, fd, identity, row.operation_id)
-                except MediaGuardUnavailable:
-                    raise
-                except Exception:
-                    log.warning('Could not recover interrupted timelapse operation %s', row.operation_id)
+        for identifier in pending:
+            try:
+                _recover_one(sessions, root, identifier)
+            except MediaGuardUnavailable:
+                raise
+            except Exception:
+                log.warning('Could not recover interrupted timelapse operation %s', identifier)
+    except MediaGuardTimeout:
+        _skipped_sweeps += 1
+        if _skipped_sweeps == WARN_AFTER_SKIPS:
+            log.warning('Timelapse recovery skipped %s checks in a row because the media lock was busy',
+                        _skipped_sweeps)
+        return False
     except MediaGuardUnavailable:
         return False
     except Exception:
         log.warning('Could not check for interrupted timelapse recordings')
         return False
+    _skipped_sweeps = 0
     return True
 
 

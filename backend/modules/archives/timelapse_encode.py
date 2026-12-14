@@ -5,7 +5,7 @@ import stat
 import time
 import uuid
 from datetime import datetime,timezone
-from sqlalchemy import select,update,text
+from sqlalchemy import select,update,text,tuple_
 from sqlalchemy.exc import NoResultFound, SQLAlchemyError
 from core.schema.migrator import MigrationError
 from core.timelapse_publication_schema import publications,facts,bindings,versions,lifetimes,namespaces
@@ -14,7 +14,7 @@ from core.timelapse_publication_validation import STABLE,FILE,EMPTY
 from core.timelapse_frame_retirement import operation,bind,enabled
 from .timelapse_frame_cleanup import prepare_removal,remove_frames,verify_remaining
 from core.timelapse_media_lock import MediaGuardUnavailable, acquire_media_guard
-from core.timelapse_manifest import _root,MAX_OBJECTS,root_relative_facts
+from core.timelapse_manifest import _names,_root,MAX_OBJECTS,root_relative_facts
 from core.timelapse_recipes import make_recipe,recipe_from_row
 from core.timelapse_rename import rename_noreplace
 from core.media_process_capability import MediaEncodeCapability,worker_command,complete_media_transport
@@ -337,7 +337,55 @@ class EncodeJournal(FrameJournal):
                 if fd is not None:os.close(fd)
         return self.resume(identifier)
 
-    def resume(self,identifier):
+    def _recover_sources(self, row, saved, namespace, private, device, pause):
+        # Only read from the pinned directory while unlocked. No transaction,
+        # write handle or authority to publish survives a pause.
+        sources = [f for f in saved if f['role'] == 'source']
+        shared = [f for f in saved if f['role'] != 'source']
+        index = 0
+        while index < len(sources):
+            start = index
+            with pause():
+                if index == 0:
+                    self.inventory(namespace)
+                until = time.monotonic() + .1
+                for value in sources[index:index + 64]:
+                    self._verify(namespace, value['relative_path'].split('/')[-1], self.live(value, device))
+                    index += 1
+                    if time.monotonic() >= until:
+                        break
+            with self.sessions() as db:
+                current = db.execute(select(publications).where(
+                    publications.c.operation_id == row['operation_id'])).mappings().one_or_none()
+                if current != row:
+                    return False
+                # Check this slice and the shared identities after each pause.
+                # Reserve the full comparison for the final check before publication.
+                final = index == len(sources)
+                expected = saved if final else shared + sources[start:index]
+                by_path = {(f['role'], f['relative_path']): f for f in expected}
+                query = select(facts).where(facts.c.operation_id == row['operation_id'])
+                if not final:
+                    query = query.where(tuple_(facts.c.role, facts.c.relative_path).in_(list(by_path)))
+                present = db.execute(query).mappings()
+                if {(f['role'], f['relative_path']): f for f in present} != by_path:
+                    _refuse('publication_mismatch')
+            for original, reopened in ((namespace, lambda: self._namespace(row)),
+                                       (private, lambda: self._private(row, saved))):
+                fd = reopened()
+                try:
+                    _same(_directory(os.fstat(original)), _directory(os.fstat(fd)), STABLE)
+                finally:
+                    os.close(fd)
+        # A previously hashed JPEG could have been replaced in any later gap.
+        names = {f['relative_path'].split('/')[-1]: f for f in sources}
+        if _names(namespace, MAX_OBJECTS) != sorted(names):
+            _refuse('frame_mismatch')
+        for name, value in names.items():
+            _same(_file(os.stat(name, dir_fd=namespace, follow_symlinks=False), None), self.live(value, device), FILE)
+        return True
+
+    def resume(self,identifier,*,recovery_pause=None):
         row,saved=self.load(identifier)
         device=next(r['device'] for r in saved if r['role']=='root')
         if row['phase']=='complete':
@@ -367,9 +415,13 @@ class EncodeJournal(FrameJournal):
         private=self._private(row,saved);namespace=None
         try:
             namespace=self._namespace(row)
-            self.inventory(namespace)
-            for value in saved:
-                if value['role']=='source':self._verify(namespace,value['relative_path'].split('/')[-1],self.live(value,device))
+            if recovery_pause is not None:
+                if not self._recover_sources(row,saved,namespace,private,device,recovery_pause):
+                    return False
+            else:
+                self.inventory(namespace)
+                for value in saved:
+                    if value['role']=='source':self._verify(namespace,value['relative_path'].split('/')[-1],self.live(value,device))
             if row['phase']=='output_ready':
                 self._verify(private,'output.mp4',expected)
                 row,saved=self._advance(identifier,'output_ready','publish_pending',snapshot=(row,saved))
