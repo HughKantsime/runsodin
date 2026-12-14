@@ -15,7 +15,7 @@ const policy = {
   exempt_attempts: { 10: { kind: 'observed' } },
 }
 
-function openTab(role = 'admin', group_id: number | null = null, flag = true, failure = 0) {
+function openTab(role = 'admin', group_id: number | null = null, flag = true, failure: number | 'printing' = 0) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: async () => null } } })
   client.setQueryData(['auth', 'me'], { id: 1, role, group_id })
   const saves: unknown[] = []
@@ -27,8 +27,15 @@ function openTab(role = 'admin', group_id: number | null = null, flag = true, fa
         return Response.json({ tier: 'education', valid: true, managed_externally: true, fleet_lock_rollout_enabled: flag })
       case '/api/license/selection':
         if (failure === 403) return Response.json({ detail: 'Interactive sessions only' }, { status: 403 })
-        if (options.method === 'PUT') {
-          saves.push(JSON.parse(String(options.body)))
+        if (options?.method === 'PUT') {
+          const body = JSON.parse(String(options.body))
+          saves.push(body)
+          if (failure === 'printing') {
+            if (!body.confirmed_printers?.includes(9)) return Response.json({ detail: {
+              code: 'license_print_confirmation_required', resource_id: 9, message: 'This printer is printing.',
+            } }, { status: 422 })
+            return Response.json(policy)
+          }
           if (failure) return Response.json({ detail: { message: 'Review your choices.' } }, { status: failure })
         }
         return Response.json(saves.length && failure === 409 ? { ...policy, revision: 8, printers: [9, 10] } : policy)
@@ -80,7 +87,26 @@ it('keeps the recovery seat, confirms a running print, enforces both caps and se
   fireEvent.click(screen.getByLabelText('Lou'))
   fireEvent.click(screen.getByText('Save choices'))
   await screen.findByText('Your choices were saved.')
-  expect(saves).toEqual([{ printers: [10, 9], users: [1, 3], expected_revision: 7 }])
+  expect(saves).toEqual([{ printers: [10, 9], users: [1, 3], expected_revision: 7, confirmed_printers: [8] }])
+})
+
+it.each([true, false])('asks before saving a newly printing printer, confirmation %s', async accepted => {
+  const { saves } = openTab('admin', null, true, 'printing')
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(accepted)
+  fireEvent.click(await screen.findByLabelText('West'))
+  fireEvent.click(screen.getByRole('checkbox', { name: /East/ }))
+  expect(confirm).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('Save choices'))
+  await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringContaining('West')))
+  const body = { printers: [8, 10], users: [1, 2], expected_revision: 7 }
+  if (accepted) {
+    await screen.findByText('Your choices were saved.')
+    expect(saves).toEqual([body, { ...body, confirmed_printers: [9] }])
+  } else {
+    await waitFor(() => expect(screen.getByText('Save choices')).toBeEnabled())
+    expect(saves).toEqual([body])
+    expect(screen.getByLabelText('West')).not.toBeChecked()
+  }
 })
 
 it('reloads a conflict without retrying the write', async () => {

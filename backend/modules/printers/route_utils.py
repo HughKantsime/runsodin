@@ -53,27 +53,40 @@ class TestConnectionRequest(PydanticBaseModel):
 # SSRF / URL Validation
 # ====================================================================
 
-def check_saved_probe(db, host, actor, resolved):
-    """Match configured device names locally, without another DNS lookup."""
+def check_saved_probe(db, host, actor, resolved, api_type='bambu'):
+    """Compare visible active endpoints using the device destination policy."""
     if not license_lock.enabled():
         return
     from core.rbac import check_org_access
-    from core.webhook_utils import DeviceDestinationBlocked, normalize_hostname, split_device_host
+    from core.webhook_utils import DeviceDestinationBlocked, device_destination_ips, normalize_hostname, split_device_host
     from modules.printers.models import Printer
 
-    def address(value):
-        try:
-            return normalize_hostname(split_device_host(value)[0])
-        except DeviceDestinationBlocked:
-            return None
+    def endpoint(value, protocol):
+        name, port = split_device_host(value)
+        # The MQTT and discovery clients use fixed ports even for host:port input.
+        fixed = {'bambu': 8883, 'elegoo_cc2': 1883, 'anycubic_lan': 18910, 'elegoo': 3030}
+        return normalize_hostname(name), fixed.get((protocol or 'bambu').lower(), port or 80)
 
-    targets = {address(host), *(normalize_hostname(ip) for ip in resolved)}
-    targets.discard(None)
-    matches = [row for row in db.query(Printer.id, Printer.org_id, Printer.api_host).filter(Printer.api_host.isnot(None))
-               if address(row.api_host) in targets]
-    if any(not check_org_access(actor, row.org_id) for row in matches):
-        raise HTTPException(404, 'Printer not found')
-    for row in matches:
+    name, port = endpoint(host, api_type)
+    targets = {name, *(normalize_hostname(ip) for ip in resolved)}
+    rows = db.query(Printer.id, Printer.org_id, Printer.api_host, Printer.api_type).filter(
+        Printer.is_active.is_(True), Printer.api_host.isnot(None))
+    addresses = {}
+    for row in rows:
+        if not check_org_access(actor, row.org_id):
+            continue
+        try:
+            saved, saved_port = endpoint(row.api_host, row.api_type)
+            if port != saved_port:
+                continue
+            if saved not in targets:
+                if saved not in addresses:
+                    addresses[saved] = {normalize_hostname(ip) for ip in device_destination_ips(row.api_host, port)}
+                if targets.isdisjoint(addresses[saved]):
+                    continue
+        except DeviceDestinationBlocked:
+            # An unrelated broken saved hostname must not disable other probes.
+            continue
         license_lock.require_hardware(db, row.id)
 
 

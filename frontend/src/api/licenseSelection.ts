@@ -13,8 +13,8 @@ export interface Selection {
 
 export const licenseSelection = {
   get: () => fetchAPI<Selection>('/license/selection', { quiet: true }),
-  save: (printers: number[], users: number[], expected_revision: number) =>
+  save: (printers: number[], users: number[], expected_revision: number, confirmed_printers?: number[]) =>
     fetchAPI<Selection>('/license/selection', {
-      method: 'PUT', quiet: true, body: JSON.stringify({ printers, users, expected_revision }),
+      method: 'PUT', quiet: true, body: JSON.stringify({ printers, users, expected_revision, confirmed_printers }),
     }),
 }

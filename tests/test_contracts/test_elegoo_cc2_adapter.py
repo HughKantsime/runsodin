@@ -5,6 +5,7 @@ import pytest
 
 from modules.printers.adapters import elegoo_cc2 as adapter
 from modules.printers.parsing import elegoo_cc2 as parser
+from tests.support.printer_probe import probe_unsaved_printer
 from tests.support.elegoo_cc2 import Replay
 
 
@@ -157,11 +158,11 @@ def test_control_results_and_no_overlap(broker, action, method):
 def test_connection_route_reads_attributes_only(broker, monkeypatch):
     from modules.printers import routes_crud
     from modules.printers.route_utils import TestConnectionRequest
-    monkeypatch.setattr(routes_crud, '_check_ssrf_blocklist', lambda _: None)
+    monkeypatch.setattr(routes_crud, '_check_ssrf_blocklist', lambda _: [])
     session = broker.session()
     monkeypatch.setattr(adapter, 'Session', lambda *args: session)
     req = TestConnectionRequest(api_host='fixture-host', api_type='elegoo_cc2', serial=broker.serial, access_code=broker.code)
-    result = routes_crud.test_printer_connection(req, {})
+    result = probe_unsaved_printer(req, {})
     assert result['model'] == 'Reported model' and result['firmware'] == '02.01.00.00'
     assert broker.methods() == [1001]
 

@@ -9,6 +9,10 @@ import { Button, Card } from '../ui'
 
 type Choice = { id: number; name: string; printing?: boolean; finishing?: boolean; recovery?: boolean }
 
+function confirmRemoval(row: Choice) {
+  return window.confirm(`Remove ${row.name} from the selection? Its current print can finish, but it cannot start another print.`)
+}
+
 async function loadChoices() {
   // Selection is restricted to interactive sessions. Wait for that check before loading any names.
   const policy = await licenseSelection.get()
@@ -39,10 +43,11 @@ function Choices({ title, rows, selected, limit, change }: {
           const index = positions.get(row.id)
           const chosen = index !== undefined
           const toggle = () => {
-            if (chosen && row.printing && !window.confirm(`Remove ${row.name} from the selection? Its current print can finish, but it cannot start another print.`)) return
+            if (chosen && row.printing && !confirmRemoval(row)) return
             change(chosen ? selected.filter(id => id !== row.id) : [...selected, row.id])
           }
           const move = (offset: number) => {
+            if (index === undefined) return
             const next = [...selected]
             next.splice(index, 1)
             next.splice(index + offset, 0, row.id)
@@ -85,17 +90,33 @@ export function SelectionForm({ roster, reload }: { roster: Roster; reload: (mes
   const save = async () => {
     setSaving(true)
     setError('')
-    try {
-      await licenseSelection.save(draft.printers, draft.users, policy.revision)
-      reload('Your choices were saved.')
-    } catch (e) {
-      const failure = e as ApiError
-      if (failure.status === 409) {
-        reload(failure.message + ' The latest choices have been loaded.')
+    const removed = roster.printers.filter(p => policy.printers.includes(p.id) && !draft.printers.includes(p.id))
+    // Printers already printing when loaded were confirmed at the checkbox.
+    const confirmed = removed.filter(p => p.printing).map(p => p.id)
+    while (true) {
+      try {
+        await licenseSelection.save(draft.printers, draft.users, policy.revision, confirmed.length ? confirmed : undefined)
+        reload('Your choices were saved.')
+        return
+      } catch (e) {
+        const failure = e as ApiError
+        if (failure.status === 409) {
+          reload(failure.message + ' The latest choices have been loaded.')
+          return
+        }
+        const id = (failure.detail as { resource_id?: number } | undefined)?.resource_id
+        const row = removed.find(p => p.id === id && !confirmed.includes(p.id))
+        if (failure.status === 422 && failure.code === 'license_print_confirmation_required' && row) {
+          if (confirmRemoval(row)) {
+            confirmed.push(row.id)
+            continue
+          }
+        } else {
+          setError(failure.message)
+        }
+        setSaving(false)
         return
       }
-      setError(failure.message)
-      setSaving(false)
     }
   }
   const count = limit('printers')

@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
+from tests.support.printer_probe import probe_unsaved_printer
 from core import itar, webhook_utils
 from core.webhook_utils import ITAR_DEVICE_REFUSAL, DeviceDestinationBlocked
 
@@ -302,7 +303,6 @@ def test_elegoo_websocket_and_camera_probe(lan, monkeypatch, on, host, address):
 @pytest.mark.parametrize("host", [PUBLIC, "printer-public.test", "printer-mixed.test"])
 def test_the_connection_test_route_refuses_before_any_client_is_built(lan, monkeypatch, api_type, host):
     import httpx
-    from modules.printers import routes_crud
     from modules.printers.route_utils import TestConnectionRequest
     lan(True)
 
@@ -312,14 +312,13 @@ def test_the_connection_test_route_refuses_before_any_client_is_built(lan, monke
     request = TestConnectionRequest(api_type=api_type, api_host=host, serial="SYNTH",
                                     access_code="synthetic", api_key="synthetic")
     with pytest.raises(HTTPException) as refused:
-        routes_crud.test_printer_connection(request, current_user={})
+        probe_unsaved_printer(request, current_user={})
     assert (refused.value.status_code, refused.value.detail) == (400, ITAR_DEVICE_REFUSAL)
 
 
 @pytest.mark.parametrize("on, host, address", CASES)
 def test_the_connection_test_route_for_moonraker(lan, monkeypatch, on, host, address):
     import httpx
-    from modules.printers import routes_crud
     from modules.printers.route_utils import TestConnectionRequest
     lan(on)
     fetched = []
@@ -331,11 +330,11 @@ def test_the_connection_test_route_for_moonraker(lan, monkeypatch, on, host, add
     request = TestConnectionRequest(api_type="moonraker", api_host=host)
     if address is None:
         with pytest.raises(HTTPException) as refused:
-            routes_crud.test_printer_connection(request, current_user={})
+            probe_unsaved_printer(request, current_user={})
         assert refused.value.detail == ITAR_DEVICE_REFUSAL
         assert fetched == []
     else:
-        assert routes_crud.test_printer_connection(request, current_user={}) == {
+        assert probe_unsaved_printer(request, current_user={}) == {
             "success": False, "error": "Moonraker returned HTTP 503", "reason": "unknown"}
         assert fetched == [f"http://{host}/printer/info"]
 

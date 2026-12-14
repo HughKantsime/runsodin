@@ -12,6 +12,7 @@ from modules.printers import support_levels
 from modules.printers.adapters import ultimaker as adapter_module
 from modules.printers.adapters.ultimaker import UltimakerPrinter, UltimakerState
 from modules.printers.parsing import ultimaker as parsing
+from tests.support.printer_probe import probe_unsaved_printer
 from tests.support.device_http import route_device_requests
 from tests.support.octoprint_http import Octo, Reply
 from tests.support.ultimaker_http import J, P, S, UUID, job_body, printer_body, system_body
@@ -265,17 +266,17 @@ def test_system_that_is_not_an_ultimaker_answer_is_none(um, reply):
 
 def test_add_form_test_connection_reads_system_only(um, monkeypatch):
     from modules.printers import route_utils, routes_crud
-    monkeypatch.setattr(routes_crud, '_check_ssrf_blocklist', lambda host: None)
+    monkeypatch.setattr(routes_crud, '_check_ssrf_blocklist', lambda host: [])
     um.routes[('GET', S)] = Reply(200, system_body())
     request = route_utils.TestConnectionRequest(api_type='Ultimaker', api_host=HOST, api_key='ignored')
-    result = routes_crud.test_printer_connection(request, {'id': 1, 'role': 'admin'})
+    result = probe_unsaved_printer(request, {'id': 1, 'role': 'admin'})
     assert result['success'] is True and result['variant'] == 'Ultimaker S5' and result['firmware'] == '8.3.0.20240617'
     assert 'Ultimaker S5' in result['detail'] and '8.3.0.20240617' in result['detail']
     assert [(r.method, r.path) for r in um.requests] == [('GET', S)]
     assert 'ignored' not in str(result) and all('X-Api-Key' not in (r.headers or {}) for r in um.requests)
 
     um.routes[('GET', S)] = Reply(404, {})
-    failed = routes_crud.test_printer_connection(request, {'id': 1, 'role': 'admin'})
+    failed = probe_unsaved_printer(request, {'id': 1, 'role': 'admin'})
     assert failed['success'] is False and 'error' in failed
 
 

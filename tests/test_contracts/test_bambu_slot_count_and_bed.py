@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import event, text
 
 from core.print_attempts import qmark_runner, sqlalchemy_runner
+from tests.support.printer_probe import probe_unsaved_printer
 from tests.test_contracts.test_monitor_restart_reconciliation_postgres import pg_server, review_db as pg_review_db
 from modules.printers.bambu_slots import full_ams_slots, repair_phantom_slots
 from tests.test_contracts.test_ams_sync_acceptance import ams_client, own_ams_operator, sync_client, token_client
@@ -95,7 +96,6 @@ def no_units():
                                              (8, unit_without_trays), (0, no_units)])
 @pytest.mark.parametrize('v2', [False, True], ids=['legacy', 'v2'])
 def test_connection_routes_count_standard_and_ht(monkeypatch, v2, standard, packet):
-    from modules.printers import routes_crud
     from modules.printers.adapters import bambu
     from modules.printers.route_utils import TestConnectionRequest
     from modules.printers.telemetry import feature_flag
@@ -116,14 +116,13 @@ def test_connection_routes_count_standard_and_ht(monkeypatch, v2, standard, pack
         monkeypatch.setattr(bambu, 'BambuPrinter', lambda **kw: SimpleNamespace(
             connect=lambda: True, get_status=printer.get_status, disconnect=lambda: None))
         setup_probe = routes_setup._test_bambu_legacy
-    for response in (routes_crud.test_printer_connection(request, {}), setup_probe(request)):
+    for response in (probe_unsaved_printer(request, {}), setup_probe(request)):
         assert response['success']
         assert (response['ams_slots'], response['ams_ht_slots']) == (standard, 1 if standard else 0)
 
 
 @pytest.mark.parametrize('route', ['crud', 'setup'])
 def test_legacy_connection_counts_survive_temperature_delta(monkeypatch, route):
-    from modules.printers import routes_crud
     from modules.printers.adapters import bambu
     from modules.printers.route_utils import TestConnectionRequest
     from modules.printers.telemetry import feature_flag
@@ -139,7 +138,7 @@ def test_legacy_connection_counts_survive_temperature_delta(monkeypatch, route):
     monkeypatch.setattr(time, 'sleep', lambda _: None)
     monkeypatch.setattr(bambu, 'BambuPrinter', lambda **kw: SimpleNamespace(
         connect=lambda: True, get_status=printer.get_status, disconnect=lambda: None))
-    result = (routes_crud.test_printer_connection(request, {}) if route == 'crud'
+    result = (probe_unsaved_printer(request, {}) if route == 'crud'
               else routes_setup._test_bambu_legacy(request))
     assert (result['ams_slots'], result['ams_ht_slots']) == (8, 1)
 

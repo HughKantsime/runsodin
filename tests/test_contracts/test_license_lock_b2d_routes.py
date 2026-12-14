@@ -41,7 +41,7 @@ def request(client, name, **kwargs):
     return client.request(method, path, json=COMMANDS.get(name), **kwargs)
 
 
-def setup_routes(db, monkeypatch):
+def setup_routes(db, monkeypatch, *, real_senders=False):
     from core import crypto
     from core.db import get_db
     from core.dependencies import get_current_user
@@ -83,10 +83,11 @@ def setup_routes(db, monkeypatch):
     monkeypatch.setattr(routes_crud, '_check_ssrf_blocklist', lambda host: [HOST] if host == 'alias.test' else [])
     monkeypatch.setattr(routes_bambu, 'BAMBU_AVAILABLE', True)
     monkeypatch.setattr(routes_bambu, 'test_bambu_connection', transport('probe', {'success': True}))
-    monkeypatch.setattr(routes_controls, '_send_printer_command', transport('control', True))
+    if not real_senders:
+        monkeypatch.setattr(routes_controls, '_send_printer_command', transport('control', True))
+        monkeypatch.setattr(monitor_commands, 'request_command', transport('monitor', 'accepted'))
     monkeypatch.setattr(routes_controls, '_bambu_command_direct', transport('direct', True))
     monkeypatch.setattr(route_utils, '_bambu_command_direct', transport('rfid', True))
-    monkeypatch.setattr(monitor_commands, 'request_command', transport('monitor', 'accepted'))
     monkeypatch.setattr(print_objects, 'running_print_objects', lambda *a: dict(
         supported=True, objects=[dict(id=str(i), state='printing') for i in (1, 2)],
         print=dict(print_job_id=1, job_id=2), source='test'))
@@ -168,6 +169,7 @@ def recorded_body(name, response):
 
 
 def test_t1_disabled_baseline(review_db, monkeypatch, tier_license):
+    from core.models import AuditLog
     from core.schema.bootstrap import schema_fingerprint, POST027_MIGRATIONS
     monkeypatch.delenv(FLAG, raising=False)
     tier_license('enterprise', max_printers=1)
@@ -190,7 +192,59 @@ def test_t1_disabled_baseline(review_db, monkeypatch, tier_license):
         calls.clear()
     assert policy._read(db, STARTED) is None
     assert not db.scalar(text("SELECT count(*) FROM audit_logs WHERE action LIKE 'license.%'"))
+    rows = db.query(AuditLog).filter_by(entity_type='printer').order_by(AuditLog.id).all()
+    assert [(r.action, r.entity_id, r.details) for r in rows] == [
+        ('printer.errors_cleared', 10, {'error_code': None}),
+        ('printer.skip_objects_requested', 10, dict(print_job_id=1, job_id=2, source='test', object_ids=['1'],
+                                                    object_ids_not_sent=[], already_skipped=[], outcome='accepted',
+                                                    actor_token_id=None)),
+        ('printer.ams_reread_requested', 10, {'actor_token_id': None}),
+        ('printer.tray_set_requested', 10, dict(printer_id=10, ams_id=0, slot_id=0, preset_id='PLA',
+                                                outcome={'result': 'success'})),
+        ('printer.pause_requested', 10, {'actor_token_id': None}),
+        ('printer.resume_requested', 10, {'actor_token_id': None}),
+        ('printer.stop_requested', 10, {'actor_token_id': None}),
+        ('printer.camera_rediscovered', 10, {'reason': 'missing'}),
+    ]
     assert schema_fingerprint(db.connection()) == fingerprint
+
+
+def test_t1_disabled_real_senders(review_db, monkeypatch, tier_license):
+    import json
+    from unittest.mock import MagicMock
+    from core.models import AuditLog
+    from modules.printers import monitor_commands
+    from modules.printers.telemetry.bambu import session
+    from tests.test_contracts.test_monitor_command_channel import monitor
+
+    monkeypatch.delenv(FLAG, raising=False)
+    tier_license('enterprise', max_printers=1)
+    client, calls, _ = setup_routes(review_db, monkeypatch, real_senders=True)
+    monkeypatch.setattr(session, 'run_command', lambda config, action: calls.append(action) or True)
+    owner, published = monitor()
+    conn = MagicMock()
+    conn.recv.side_effect = lambda size: json.dumps(monitor_commands.execute(
+        {10: owner}, json.loads(conn.sendall.call_args.args[0]))).encode() + b'\n'
+    socket = MagicMock()
+    socket.socket.return_value.__enter__.return_value = conn
+    monkeypatch.setattr(monitor_commands, 'socket', socket)
+    monkeypatch.setattr('core.db.engine', review_db.get_bind())
+    for name in ('pause', 'resume', 'stop', 'lights'):
+        seen, stop = _count_queries(review_db.get_bind())
+        try:
+            response = request(client, name)
+        finally:
+            stop()
+        count, code, body, _ = BASELINE[name]
+        # The monitor reads the printer model once before publishing.
+        assert (len(seen), response.status_code, response.json()) == (count + int(name == 'lights'), code, body)
+        assert 'X-ODIN-License-Lock' not in response.headers
+    assert calls == ['pause_print', 'resume_print', 'stop_print']
+    assert len(published) == 1 and json.loads(published[0][0][1])['system']['led_mode'] == 'on'
+    rows = review_db.query(AuditLog).order_by(AuditLog.id).all()
+    assert [(r.action, r.entity_type, r.entity_id, r.details) for r in rows] == [
+        (f'printer.{name}_requested', 'printer', 10, {'actor_token_id': None})
+        for name in ('pause', 'resume', 'stop')]
 
 
 def first_enforcement(db, monkeypatch, signed_license, preselected=False):
@@ -468,6 +522,8 @@ def test_pick_commits_before_send(engines, monkeypatch):
 
 
 def test_unsaved_probes_and_normalized_names(policy_db, monkeypatch):
+    from core import webhook_utils
+    monkeypatch.setattr(webhook_utils, '_real_getaddrinfo', lambda *a, **kw: [])
     client, calls, actor = setup_routes(policy_db, monkeypatch)
     refused(client.post('/bambu/test-connection', json={**COMMANDS['/bambu/test-connection'], 'ip_address': 'alias.test'}))
     policy_db.execute(text("UPDATE printers SET api_host='printer.test:8883' WHERE id=10"))
@@ -477,7 +533,104 @@ def test_unsaved_probes_and_normalized_names(policy_db, monkeypatch):
         assert request(client, path).status_code == 200
     assert calls == ['probe', 'mqtt']
     actor.update(group_id=2)
-    assert client.post(path, json={**COMMANDS[path], field: 'printer.test'}).status_code == 404
+    assert client.post(path, json={**COMMANDS[path], field: 'printer.test'}).json() == BASELINE[path][2]
+
+
+@pytest.mark.parametrize('path', ['/bambu/test-connection', '/printers/test-connection'])
+def test_probe_saved_hostname_by_ip(policy_db, monkeypatch, path):
+    from core import webhook_utils
+    client, calls, _ = setup_routes(policy_db, monkeypatch)
+    policy_db.execute(text("UPDATE printers SET api_host='saved.test' WHERE id=10"))
+    policy_db.commit()
+    monkeypatch.setattr(webhook_utils, '_real_getaddrinfo', lambda host, port, **kw: [
+        (2, 1, 6, '', (ip, port)) for ip in ('192.0.2.11', HOST)])
+    refused(request(client, path))
+    assert not calls
+
+
+@pytest.mark.parametrize('path', ['/bambu/test-connection', '/printers/test-connection'])
+@pytest.mark.parametrize('reason', ['inactive', 'other_org'])
+def test_probe_ignores_unavailable_records(policy_db, monkeypatch, path, reason):
+    from core import webhook_utils
+    client, calls, actor = setup_routes(policy_db, monkeypatch)
+    if reason == 'inactive':
+        policy_db.execute(text('UPDATE printers SET is_active=FALSE WHERE id=10'))
+        policy_db.commit()
+    else:
+        actor.update(group_id=2)
+    response = request(client, path)
+    assert (response.status_code, response.json(), calls) == BASELINE[path][1:]
+    policy_db.execute(text("UPDATE printers SET api_host='ignored.test' WHERE id=10"))
+    policy_db.commit()
+    monkeypatch.setattr(webhook_utils, '_real_getaddrinfo', lambda *a, **kw: pytest.fail('unrelated lookup'))
+    assert request(client, path).json() == BASELINE[path][2]
+
+
+def test_probe_distinguishes_ports(policy_db, monkeypatch):
+    from modules.printers import route_utils
+    client, calls, _ = setup_routes(policy_db, monkeypatch)
+    policy_db.execute(text("UPDATE printers SET api_type='moonraker', api_host=:host WHERE id=:id"),
+                      [dict(id=9, host=HOST + ':7125'), dict(id=10, host=HOST + ':7126')])
+    policy_db.commit()
+
+    def get(client, url, **kwargs):
+        calls.append(url)
+        return SimpleNamespace(status_code=503)
+
+    def probe(port):
+        return client.post('/printers/test-connection', json=dict(api_type='moonraker', api_host=f'{HOST}:{port}'))
+
+    monkeypatch.setattr(route_utils, 'pinned_device_get', get)
+    refused(probe(7126))
+    assert probe(7125).status_code == 200
+    assert calls == [f'http://{HOST}:7125/printer/info']
+
+
+def test_troubleshooting_rechecks_after_lock_acquisition(policy_db, monkeypatch):
+    from contextlib import contextmanager
+    from modules.system import troubleshooting
+    client, calls, _ = setup_routes(policy_db, monkeypatch)
+    pick(policy_db, [3], [10])
+
+    @contextmanager
+    def acquire(printer_id):
+        with Session(policy_db.get_bind()) as writer:
+            pick(writer, [3], [9])
+        yield
+
+    monkeypatch.setattr(troubleshooting, 'printer_lock', acquire)
+    refused(request(client, '/system/troubleshooting/printer'))
+    assert not calls
+
+
+def test_t1_disabled_save_needs_no_confirmation(policy_db, monkeypatch):
+    client, _, _ = setup_routes(policy_db, monkeypatch)
+    pick(policy_db, [3], [10])
+    revision = client.get('/license/selection').json()['revision']
+    _telemetry(policy_db, 10)
+    monkeypatch.delenv(FLAG)
+    saved = client.put('/license/selection', json=dict(printers=[9], users=[3], expected_revision=revision))
+    assert saved.status_code == 200 and saved.json()['printers'] == [9]
+
+
+@pytest.mark.parametrize('activity', ['RUNNING', 'PAUSED', 'PREPARE', 'job'])
+def test_save_checks_new_print_before_unpick(policy_db, monkeypatch, activity):
+    client, _, _ = setup_routes(policy_db, monkeypatch)
+    pick(policy_db, [3], [10])
+    revision = client.get('/license/selection').json()['revision']
+    if activity == 'job':
+        _attempt(policy_db, 10)
+    else:
+        _telemetry(policy_db, 10, activity)
+    body = dict(printers=[9], users=[3], expected_revision=revision)
+    for extras in ({}, {'confirmed_printers': [9]}):
+        result = client.put('/license/selection', json={**body, **extras})
+        assert result.status_code == 422
+        assert result.json()['detail']['code'] == 'license_print_confirmation_required'
+        assert result.json()['detail']['resource_id'] == 10
+        assert client.get('/license/selection').json()['revision'] == revision
+    saved = client.put('/license/selection', json={**body, 'confirmed_printers': [10]})
+    assert saved.status_code == 200 and saved.json()['printers'] == [9]
 
 
 def test_monitor_rechecks_before_publish(policy_db):

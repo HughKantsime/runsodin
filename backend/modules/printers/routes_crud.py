@@ -484,7 +484,7 @@ def test_printer_connection(request: TestConnectionRequest, current_user: dict =
             raise
         # blocked_address when policy refused it, unreachable when the name did not resolve.
         return failed(reason_for_exception(exc.__cause__), "ODIN cannot use this printer address.")
-    check_saved_probe(db, request.api_host, current_user, resolved)
+    check_saved_probe(db, request.api_host, current_user, resolved, request.api_type)
     api_type = request.api_type.lower()
 
     if api_type == "bambu":

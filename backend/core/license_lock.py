@@ -49,6 +49,7 @@ _MESSAGES = {
     'license_policy_unavailable': 'O.D.I.N. could not check the license just now. Nothing was sent to the printer. Try again in a few seconds.',
     'license_selection_stale': 'The selection has changed. Review the latest choices before saving again.',
     'license_selection_invalid': 'Choose active printers and users only once each, within the license limits.',
+    'license_print_confirmation_required': 'This printer has a print in progress. Confirm that you want to remove it from the selection.',
     'license_verification_unavailable': 'O.D.I.N. could not verify the license. Your previous choices are still in place.',
     'ineligible_recovery': 'Choose an active administrator with a local password and no organization for recovery.',
     'recovery_seat_required': 'Keep the recovery administrator in the selection.',
@@ -354,6 +355,14 @@ def _reconcile(db, *, selection=None, expected_revision=None, actor=None, recove
         member_printers = _fill(picks['printers'], printers, entitlement.get('max_printers'))
         member_users = (_fill(picks['users'], users, entitlement.get('max_users'), recovery)
                         if recovery is not None or entitlement.get('max_users') is None or not entitlement.get('enforce') else [])
+    if selection is not None and enabled() and entitlement.get('enforce'):
+        removed = set(old['printers']).intersection(printers).difference(member_printers)
+        for printer_id in sorted(removed.difference(selection['confirmed_printers'])):
+            # Re-read under the selection lock. A job can start without changing the revision.
+            state = db.execute(text('SELECT gcode_state FROM printers WHERE id=:p'), {'p': printer_id}).scalar()
+            if str(state).strip().upper() in CONFIRM_PRINT_STATES or _running_rows(db, printer_id):
+                raise LicenseLockError('license_print_confirmation_required', status=422, revision=revision,
+                                       resource_type='printer', resource_id=printer_id)
     resolved = dict(old, entitlement=entitlement, recovery_user_id=recovery,
                     printers=member_printers, users=member_users,
                     usage={'printers': len(printers), 'users': len(users)}, warning=warning)
@@ -413,6 +422,8 @@ def _prune_admissions(db):
 PENDING_SECONDS = 60
 FRESH_SECONDS = 90
 LIVE_STATES = frozenset({'RUNNING', 'PRINTING', 'PAUSE', 'PAUSED'})
+# Match the picker's active states without widening eligibility for an exempt print.
+CONFIRM_PRINT_STATES = LIVE_STATES | {'ONPAUSE', 'PREPARE', 'HEATING', 'HOMING', 'LEVELING'}
 
 
 def _utc(value):
@@ -1166,10 +1177,11 @@ def issuance_snapshot(db):
     return _snapshot(reconcile(db))
 
 
-def replace_selection(db, *, printers, users, expected_revision, actor, recovery_user_id=None):
+def replace_selection(db, *, printers, users, expected_revision, actor, recovery_user_id=None, confirmed_printers=()):
     if type(expected_revision) is not int or expected_revision < 0:
         raise LicenseLockError('license_selection_invalid', status=422)
-    return reconcile(db, selection={'printers': printers, 'users': users}, expected_revision=expected_revision,
+    selection = dict(printers=printers, users=users, confirmed_printers=confirmed_printers)
+    return reconcile(db, selection=selection, expected_revision=expected_revision,
                      actor=actor, recovery_user_id=recovery_user_id)
 
 
