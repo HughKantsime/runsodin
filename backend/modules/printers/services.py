@@ -266,6 +266,9 @@ def request_observed_task_resume(printer, print_job_id: int) -> str:
     Bambu adds monitor-side current observation and paused telemetry admission.
     Acceptance never proves the printer has actually resumed.
     """
+    from core import license_lock
+    if license_lock.enabled():
+        license_lock.require_send(printer.id, 'C')
     if rack_printer_refusal(printer):
         return 'refused'
     if (printer.api_type or '').lower() == 'bambu':

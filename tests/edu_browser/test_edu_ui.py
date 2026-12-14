@@ -10,7 +10,7 @@ from playwright.sync_api import Route, sync_playwright
 BASE_URL = os.environ.get("EDU_FRONTEND_URL", "http://127.0.0.1:4173")
 
 
-def _api_handler(features: list[str]):
+def _api_handler(features: list[str], *, teacher=False):
     def handle(route: Route) -> None:
         path = urlparse(route.request.url).path
         if path == "/api/license":
@@ -21,9 +21,10 @@ def _api_handler(features: list[str]):
                 "max_printers": 20,
                 "max_users": 500,
                 "managed_externally": True,
+                "fleet_lock_rollout_enabled": teacher,
             }
         elif path == "/api/auth/me":
-            body = {"id": 1, "username": "edu-admin", "role": "admin", "group_id": None}
+            body = {"id": 1, "username": "edu-admin", "role": "admin", "group_id": 1 if teacher else None}
         elif path == "/api/setup/status":
             body = {"needs_setup": False}
         elif path == "/api/permissions":
@@ -46,7 +47,7 @@ def _api_handler(features: list[str]):
     return handle
 
 
-def _open_settings(playwright, features: list[str]):
+def _open_settings(playwright, features: list[str], *, teacher=False):
     browser = playwright.chromium.launch(headless=True, args=["--no-sandbox"])
     context = browser.new_context()
     context.add_init_script(
@@ -60,7 +61,7 @@ def _open_settings(playwright, features: list[str]):
         lambda message: browser_errors.append(message.text)
         if message.type == "error" else None,
     )
-    page.route("**/api/**", _api_handler(features))
+    page.route("**/api/**", _api_handler(features, teacher=teacher))
     page.goto(f"{BASE_URL}/settings", wait_until="domcontentloaded")
     page.get_by_text("Configure your print farm").wait_for()
     return browser, page, browser_errors
@@ -91,5 +92,20 @@ def test_pro_contract_hides_education_only_controls():
             page.get_by_role("button", name="Quotas & Restrictions").click()
             assert page.get_by_text("Print Quotas", exact=True).count() == 0
             assert browser_errors == []
+        finally:
+            browser.close()
+
+
+def test_teacher_cannot_choose_active_printers():
+    with sync_playwright() as playwright:
+        browser, page, errors = _open_settings(playwright, ["education_workflows", "print_quotas"], teacher=True)
+        try:
+            selections = []
+            page.on("request", lambda request: selections.append(request.url) if "/license/selection" in request.url else None)
+            page.get_by_role("button", name="License", exact=True).click()
+            page.get_by_text("This deployment mounts", exact=False).wait_for()
+            assert page.get_by_text("Active printers and users").count() == 0
+            assert selections == []
+            assert errors == []
         finally:
             browser.close()

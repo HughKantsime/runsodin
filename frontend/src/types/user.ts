@@ -177,6 +177,7 @@ export interface GroupUpdate {
 
 /** Exact unauthenticated capability response; customer/device identity is absent. */
 export interface PublicLicense {
+  fleet_lock_rollout_enabled?: boolean;
   device_bound?: boolean;
   valid: boolean;
   tier: string;

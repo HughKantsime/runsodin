@@ -594,7 +594,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 954,
+      "line": 1055,
       "path": "backend/core/license_lock.py",
       "pattern": "PRAGMA",
       "reason": "Mixed sites: policy serialization is dialect guarded (SQLite BEGIN IMMEDIATE and a bounded busy_timeout PRAGMA for start admission, restoring the connection timeout; PostgreSQL SET LOCAL lock_timeout and row locks). The stored_snapshot qmark read is dialect-neutral: it runs through the shared monitor DBAPI cursor adapter on both providers.",
@@ -602,7 +602,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 955,
+      "line": 1056,
       "path": "backend/core/license_lock.py",
       "pattern": "PRAGMA",
       "reason": "Mixed sites: policy serialization is dialect guarded (SQLite BEGIN IMMEDIATE and a bounded busy_timeout PRAGMA for start admission, restoring the connection timeout; PostgreSQL SET LOCAL lock_timeout and row locks). The stored_snapshot qmark read is dialect-neutral: it runs through the shared monitor DBAPI cursor adapter on both providers.",
@@ -610,7 +610,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 964,
+      "line": 1065,
       "path": "backend/core/license_lock.py",
       "pattern": "PRAGMA",
       "reason": "Mixed sites: policy serialization is dialect guarded (SQLite BEGIN IMMEDIATE and a bounded busy_timeout PRAGMA for start admission, restoring the connection timeout; PostgreSQL SET LOCAL lock_timeout and row locks). The stored_snapshot qmark read is dialect-neutral: it runs through the shared monitor DBAPI cursor adapter on both providers.",
@@ -618,7 +618,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 1018,
+      "line": 1119,
       "path": "backend/core/license_lock.py",
       "pattern": "qmark-parameter",
       "reason": "Mixed sites: policy serialization is dialect guarded (SQLite BEGIN IMMEDIATE and a bounded busy_timeout PRAGMA for start admission, restoring the connection timeout; PostgreSQL SET LOCAL lock_timeout and row locks). The stored_snapshot qmark read is dialect-neutral: it runs through the shared monitor DBAPI cursor adapter on both providers.",

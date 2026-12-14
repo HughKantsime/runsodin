@@ -1,4 +1,5 @@
 """AMS environment routes — AMS telemetry, current readings, RFID refresh, slot configuration."""
+from core.license_lock import require_hardware
 from core.base import FilamentType, slot_filament_value
 
 import logging
@@ -32,6 +33,7 @@ def _ams_printer(printer_id: int, db: Session, current_user: dict, *, write: boo
         raise HTTPException(status_code=404, detail="Printer not found")
     if write:
         require_org_write(current_user, printer.org_id, "printer", operate=True)
+        require_hardware(db, printer_id)
         from modules.printers.support_levels import require_control_capable_model
         require_control_capable_model(printer)
     elif not (check_org_access(current_user, printer.org_id) or printer.shared):

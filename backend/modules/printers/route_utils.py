@@ -19,6 +19,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from typing import Optional
 
+from core import license_lock
 import core.crypto as crypto
 from modules.printers.printer_models import identified_h3c
 from modules.printers.bambu_chamber_camera import (
@@ -52,7 +53,31 @@ class TestConnectionRequest(PydanticBaseModel):
 # SSRF / URL Validation
 # ====================================================================
 
-def _check_ssrf_blocklist(host: str) -> None:
+def check_saved_probe(db, host, actor, resolved):
+    """Match configured device names locally, without another DNS lookup."""
+    if not license_lock.enabled():
+        return
+    from core.rbac import check_org_access
+    from core.webhook_utils import DeviceDestinationBlocked, normalize_hostname, split_device_host
+    from modules.printers.models import Printer
+
+    def address(value):
+        try:
+            return normalize_hostname(split_device_host(value)[0])
+        except DeviceDestinationBlocked:
+            return None
+
+    targets = {address(host), *(normalize_hostname(ip) for ip in resolved)}
+    targets.discard(None)
+    matches = [row for row in db.query(Printer.id, Printer.org_id, Printer.api_host).filter(Printer.api_host.isnot(None))
+               if address(row.api_host) in targets]
+    if any(not check_org_access(actor, row.org_id) for row in matches):
+        raise HTTPException(404, 'Printer not found')
+    for row in matches:
+        license_lock.require_hardware(db, row.id)
+
+
+def _check_ssrf_blocklist(host: str) -> list[str]:
     """Config-time device destination policy (printers, plugs, cameras).
 
     Delegates to core.webhook_utils.device_destination_ips: parses brackets
@@ -62,7 +87,7 @@ def _check_ssrf_blocklist(host: str) -> None:
     """
     from core.webhook_utils import DeviceDestinationBlocked, ITAR_DEVICE_REFUSAL, device_destination_ips
     try:
-        device_destination_ips(host)
+        return device_destination_ips(host)
     except DeviceDestinationBlocked as exc:
         # Under ITAR mode say why; every other refusal keeps the generic message.
         # `from exc`: the connection test reads __cause__ to say why (blocked vs. unresolved).
@@ -631,6 +656,8 @@ def _send_printer_command(printer, action: str) -> bool:
     if action not in _ALLOWED_COMMANDS:
         log.error(f"Rejected unknown printer command: {action}")
         return False
+    if license_lock.enabled():
+        license_lock.require_send(printer.id, 'C')
     from modules.printers.support_levels import command_refusal, normalize
     # Pausing or stopping a print is always allowed (Vigil auto-pause, operator stop): refusing a
     # safety action on an Experimental printer would leave its print uncontrollable.
@@ -672,6 +699,8 @@ def _send_printer_command(printer, action: str) -> bool:
 
 def _bambu_command_direct(printer, method_name: str, *args, **kwargs) -> bool:
     """Call a BambuPrinter method directly (for commands not in the generic allowlist)."""
+    if license_lock.enabled():
+        license_lock.require_send(printer.id)
     from modules.printers.printer_models import rack_printer_refusal
     from modules.printers.support_levels import normalize
     if rack_printer_refusal(printer) or normalize(getattr(printer, 'api_type', None)) == 'elegoo_cc2':

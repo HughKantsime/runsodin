@@ -130,7 +130,7 @@ const fjordReviewRows = [
   // GET /license includes Education's tier-defined email_notifications even for older keys.
   { id: 'A22', route: '/settings', tab: 'Notifications', fixture: 'fjord.json', ready: 'SMTP Host' },
   { id: 'A23', route: '/settings', tab: 'Filaments', fixture: 'fjord.json' },
-  { id: 'A24', route: '/settings', tab: 'License', fixture: 'fjord.json' },
+  { id: 'A24', route: '/settings', tab: 'License', fixture: 'license-selection.json', ready: 'Finishing current print' },
 ].map(row => ({ ...row, personas: ['admin'], family: 'fjord', themes: ['light', 'dark'], viewports: [[1440, 900], [390, 844]] }))
 const runs = [
   ...fjordReviewRows,

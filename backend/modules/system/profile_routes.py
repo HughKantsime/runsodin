@@ -501,6 +501,8 @@ async def apply_profile(
         raise HTTPException(status_code=400, detail="printer_id is required")
 
     printer = _accessible_profile_printer(db, target_printer_id, current_user)
+    from core.license_lock import require_hardware
+    require_hardware(db, target_printer_id)
     if printer.api_type != "moonraker":
         raise HTTPException(status_code=400, detail="Profile can only be applied to Klipper/Moonraker printers")
     from modules.printers.services import is_kobra_s1
@@ -596,12 +598,14 @@ def _apply_profile_commands(db,profile_id,target_printer_id,row,printer,gcodes,t
         raise HTTPException(409,'Profile target ownership requires reconciliation before retrying')
     adapter = MoonrakerPrinter(printer.api_host)
 
+    from core.license_lock import require_send
     # Send each GCode
     failures = []
     for gcode in gcodes:
         _profile_snapshot_current(db,profile_id,target_printer_id,row,current_user,key,expected_identity)
         if not target_handle.held():
             raise HTTPException(409,'Profile target ownership changed; reconcile before retrying')
+        require_send(target_printer_id)
         try:
             success = adapter.send_gcode(gcode)
         except Exception as exc:

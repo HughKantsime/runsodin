@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from core import crypto
+from core.license_lock import require_hardware
 from core.db import get_db
 from core.dependencies import log_audit
 from core.rate_limit import limiter
@@ -60,6 +61,7 @@ def rediscover_camera(
     if not printer:
         raise HTTPException(404, "Printer not found")
     require_org_write(current_user, printer.org_id, "printer")
+    require_hardware(db, printer_id)
     if printer.api_type != "moonraker":
         raise HTTPException(400, "Find camera again is available for Klipper printers.")
     try:

@@ -9,6 +9,7 @@ import uuid
 from sqlalchemy import text
 
 from core.db import live_engine as engine
+from core.license_lock import LicenseLockError, require_send
 from core.license_monitor import connection_fingerprint
 from modules.printers.adapters.elegoo_cc2 import RESUME_WAIT, STATUS_MAX_AGE, Refusal, UNCONFIRMED
 from modules.printers.elegoo_cc2_store import get, put
@@ -33,6 +34,7 @@ def authorize(conn, pid, fingerprint):
 
 
 def send(pid, host, encrypted_key, action):
+    require_send(pid, 'C')
     fingerprint = connection_fingerprint(host, encrypted_key)
     command = f'cc2_command:{pid}'
     identifier = uuid.uuid4().hex
@@ -54,6 +56,8 @@ def send(pid, host, encrypted_key, action):
         if result.get('id') != identifier:
             break
         if result['phase'] == 'done':
+            if detail := result.get('license_error'):
+                raise LicenseLockError.from_monitor(pid, detail)
             if result.get('error'):
                 raise Refusal(result['error'])
             return
@@ -77,6 +81,7 @@ def deliver(pid, session, fingerprint):
     def check():
         if pending['claim_by'] < time.time():
             raise Refusal('The request expired before it could be sent.')
+        require_send(pid, 'C')
         with engine.begin() as conn:
             authorize(conn, pid, fingerprint)
 
@@ -84,6 +89,9 @@ def deliver(pid, session, fingerprint):
     try:
         check()
         session.control(pending['action'], check)
+    except LicenseLockError as exc:
+        pending['license_error'] = exc.detail
+        error = exc.detail['message']
     except Refusal as exc:
         error = str(exc)
     except Exception:

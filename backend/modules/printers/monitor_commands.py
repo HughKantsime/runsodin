@@ -7,6 +7,8 @@ import stat
 import threading
 import time
 
+from core.license_lock import LicenseLockError, require_send
+
 TIMEOUT = 4.0
 MAX_FRAME = 4096
 
@@ -34,6 +36,7 @@ def _read(conn, deadline=None):
 
 def request_command(printer_id, action, *, on=None, print_job_id=None, object_ids=None):
     """Never retries. Once connected, failure is conservatively unknown."""
+    require_send(printer_id, 'C' if action == 'resume' else 'N')
     deadline = time.monotonic() + TIMEOUT
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(TIMEOUT)
@@ -46,7 +49,11 @@ def request_command(printer_id, action, *, on=None, print_job_id=None, object_id
             conn.sendall(json.dumps(dict(printer_id=printer_id, action=action, on=on,
                 print_job_id=print_job_id, object_ids=object_ids, deadline=deadline)).encode()+b'\n')
             result = _read(conn, deadline)
+            if isinstance(result, dict) and 'license_error' in result:
+                raise LicenseLockError.from_monitor(printer_id, result['license_error'])
             return result if result in ('accepted', 'unavailable', 'refused', 'unknown') else 'unknown'
+        except LicenseLockError:
+            raise
         except Exception:
             return 'unknown'
 
@@ -130,6 +137,10 @@ def execute(monitors, message):
             return 'unavailable'
         if action == 'skip_state':
             return skip_state(monitor)
+        try:
+            require_send(pid, 'C' if action == 'resume' else 'N')
+        except LicenseLockError as exc:
+            return {'license_error': exc.detail}
         if action == 'skip_objects' and (monitor._current_job_id != message['print_job_id'] or
                 monitor._state.get('gcode_state') not in ('RUNNING', 'PAUSE', 'PAUSED')):
             return 'refused'

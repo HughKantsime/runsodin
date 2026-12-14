@@ -1,4 +1,5 @@
 """AMS routes — AMS sync (multi-protocol: Bambu, Moonraker MMU)."""
+from core.license_lock import require_hardware
 from core.base import slot_filament_value
 
 from modules.inventory.services import assign_slot, lock_slot_graph
@@ -187,6 +188,7 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
     printer = db.query(Printer).filter(Printer.id == printer_id).first()
     if not printer or not check_org_write(current_user, printer.org_id, operate=True):
         raise HTTPException(status_code=404, detail="Printer not found")
+    require_hardware(db, printer_id)
     from modules.printers.printer_models import is_h3c_printer, rack_model_identity
     rack = is_h3c_printer(printer)
     h3c = rack and rack_model_identity(printer.model, printer.machine_type) is True

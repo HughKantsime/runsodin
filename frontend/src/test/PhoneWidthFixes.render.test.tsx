@@ -1,3 +1,4 @@
+import { SelectionForm } from '../components/admin/LicenseSelection'
 import AutomationHooks from '../components/admin/AutomationHooks'
 import SerialNumberSettings from '../components/jobs/SerialNumberSettings'
 import PackByScan from '../components/orders/PackByScan'
@@ -105,6 +106,24 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it('keeps license choices and reorder controls usable at phone width', async () => {
+    const view = mount(<SelectionForm reload={noop} roster={{
+      policy: { revision: 1, printers: [1, 2], users: [3], allowance: { printers: 2, users: 1 } },
+      printers: [1, 2, 3].map(id => ({ id, name: 'Printer'.repeat(12) + id, printing: false, finishing: id === 3 })),
+      users: [{ id: 3, name: 'Administrator', recovery: true }],
+    }} />)
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style><main class="p-4">${view.container.innerHTML}</main>`)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      const targets = await page.locator('main label, main button').evaluateAll(nodes =>
+        nodes.map(node => Math.min(node.getBoundingClientRect().width, node.getBoundingClientRect().height)))
+      expect(targets).toHaveLength(9)
+      expect(Math.min(...targets)).toBeGreaterThanOrEqual(44)
+    } finally { await page.close() }
+  })
 
   it('keeps Spoolman read only on rotated phones and resolves both spool and Settings deliveries on desktop', async () => {
     const { build } = await import('vite')

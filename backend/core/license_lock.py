@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
+import logging
 import os
 import re
 import time
@@ -19,6 +20,7 @@ from sqlalchemy import text
 
 POLICY_KEY = 'license_active_selection'
 EVIDENCE_KEY = 'license_lock_evidence'
+ENFORCEMENT_KEY = 'license_lock_enforcement_started'
 REVISION_KEY = 'license_lock_revision'
 # Print starts admitted under the policy lock, keyed by a digest of the dispatch
 # claim token (never the token). B2b turns a live entry into the exempt attempt
@@ -42,13 +44,39 @@ RESTRICTED_RECOVERY_ENABLED = False
 COMMUNITY_DOWNGRADE_ENABLED = False
 
 
+_MESSAGES = {
+    'license_user_locked': 'Your account is outside the license limit. Ask an administrator to choose your account under Settings > License.',
+    'license_policy_unavailable': 'O.D.I.N. could not check the license just now. Nothing was sent to the printer. Try again in a few seconds.',
+    'license_selection_stale': 'The selection has changed. Review the latest choices before saving again.',
+    'license_selection_invalid': 'Choose active printers and users only once each, within the license limits.',
+    'license_verification_unavailable': 'O.D.I.N. could not verify the license. Your previous choices are still in place.',
+    'ineligible_recovery': 'Choose an active administrator with a local password and no organization for recovery.',
+    'recovery_seat_required': 'Keep the recovery administrator in the selection.',
+    'last_local_recovery_principal': 'Keep at least one active administrator with a local password and no organization.',
+}
+_FINISHING = ('This printer is locked by the license. Its current print may finish: '
+              'pause, resume and stop still work; nothing else does.')
+
+
 class LicenseLockError(HTTPException):
-    def __init__(self, code, *, status=403, revision=0, resource_id=None, reason=None, resource_type='user'):
-        detail = dict(code=code, message=code.replace('_', ' '), resource_type=resource_type,
+    def __init__(self, code, *, status=403, revision=0, resource_id=None, reason=None, resource_type='user', message=None):
+        if not enabled():
+            message = code.replace('_', ' ')
+        elif message is None:
+            message = _MESSAGES.get(reason, _MESSAGES.get(code, 'This printer is locked by the license.'))
+        detail = dict(code=code, message=message, resource_type=resource_type,
                       policy_revision=revision, reason=reason or code)
         if resource_id is not None:
             detail['resource_id'] = resource_id
         super().__init__(status, detail, headers={'X-ODIN-License-Lock': code})
+
+    @classmethod
+    def from_monitor(cls, printer_id, detail):
+        # A selection can change while the command is waiting on the owner.
+        code = detail['code']
+        return cls(code, status=503 if code == 'license_policy_unavailable' else 403,
+                   resource_id=printer_id, resource_type='printer', revision=detail['policy_revision'],
+                   reason=detail['reason'], message=detail['message'])
 
 
 def _decode(value):
@@ -269,6 +297,13 @@ def _saved_proof(evidence):
     return verified
 
 
+def selection_counts(policy):
+    enforcing = policy['entitlement']['enforce']
+    return dict(revision=policy['revision'], printers=len(policy['printers']), users=len(policy['users']),
+                locked_printers=policy['usage']['printers'] - len(policy['printers']) if enforcing else 0,
+                locked_users=policy['usage']['users'] - len(policy['users']) if enforcing else 0)
+
+
 def _reconcile(db, *, selection=None, expected_revision=None, actor=None, recovery_user_id=None):
     """One short caller-owned transaction; never commits unrelated work."""
     from license_manager import get_license, license_clock
@@ -331,13 +366,22 @@ def _reconcile(db, *, selection=None, expected_revision=None, actor=None, recove
     elif resolved != old:
         resolved['change_reason'] = 'automatic_reconciliation'
     _prune_admissions(db)
+    # A selection can already exist from before rollout. Its deadline and
+    # membership do not say which prints were running when enforcement began.
+    first = enabled() and entitlement['enforce'] and _read(db, ENFORCEMENT_KEY) is None
     resolved['exempt_attempts'] = _exemptions(db, old if valid else None, resolved, entitlement,
-                                              reconstructed=not valid and bool(revision))
-    if resolved != old or not valid:
+                                              reconstructed=not valid and bool(revision), first=first)
+    if first:
+        _write(db, ENFORCEMENT_KEY, True)
+    if first or resolved != old or not valid:
         resolved['revision'] = _next_revision(db, revision)
         resolved['transition_id'] = str(uuid4())
         resolved['effective_at'] = license_clock().sample()[0].isoformat()
         _write(db, POLICY_KEY, resolved)
+        if enabled() and selection is None:
+            from core.audit import log_audit
+            log_audit(db, 'license.lock_changed', 'system',
+                      details=dict(selection_counts(resolved), reason=entitlement['state']))
     return resolved
 
 
@@ -556,7 +600,7 @@ def _refresh(db, printer_id, record, now):
     return None
 
 
-def _exemptions(db, old, resolved, entitlement, *, reconstructed=False):
+def _exemptions(db, old, resolved, entitlement, *, reconstructed=False, first=False):
     """Capture on unlocked->locked transitions; resolve and retire the rest."""
     applied = (old or {}).get('expiry_applied')
     if applied is not None:
@@ -566,7 +610,10 @@ def _exemptions(db, old, resolved, entitlement, *, reconstructed=False):
     members = set(resolved['printers'])
     previous = (old or {}).get('exempt_attempts') or {}
     was_enforcing = bool(old and old.get('entitlement', {}).get('enforce'))
-    if old is None:
+    if first:
+        previously_unlocked = None
+        previous = {}
+    elif old is None:
         # A first policy: nothing was locked before. A reconstructed one (lost or
         # corrupt row) is no evidence of a transition, so it captures nothing.
         previously_unlocked = set() if reconstructed else None
@@ -586,7 +633,7 @@ def _exemptions(db, old, resolved, entitlement, *, reconstructed=False):
                       and clock_now >= instant(deadline) and applied != deadline)
     if expiry_now:
         resolved['expiry_applied'] = deadline
-    cutoff_at = instant(deadline) if expiry_now else clock_now
+    cutoff_at = instant(deadline) if expiry_now and not first else clock_now
     cutoff, captured = _utc(cutoff_at).isoformat(), _utc(clock_now).isoformat()
     now = _db_now(db)
     result = {}
@@ -863,10 +910,70 @@ def printer_allowed(policy, printer_id, cap='N'):
                                    or (record.get('kind') == 'pending' and _pending_open(record)))
 
 
+def _printer_error(policy, printer_id):
+    limit = policy.entitlement.get('max_printers')
+    if printer_allowed(policy, printer_id, 'M'):
+        message = _FINISHING
+    elif limit is None or limit == 0:
+        message = 'This printer is locked by the license. Ask an administrator to check Settings > License.'
+    else:
+        covered = '1 printer and it is not the one chosen' if limit == 1 else (
+            f'{limit} printers and it is not one of the {limit} chosen')
+        message = (f'This printer is locked because the license covers {covered}. '
+                   'An administrator can change the choice under Settings > License, '
+                   'or renew the license to unlock every printer.')
+    return LicenseLockError('license_printer_locked', revision=policy.revision, resource_id=printer_id,
+                            resource_type='printer', reason=policy.entitlement.get('reason'), message=message)
+
+
 def require_printer(policy, printer_id, cap='N'):
     if not printer_allowed(policy, printer_id, cap):
-        raise LicenseLockError('license_printer_locked', revision=policy.revision, resource_id=printer_id,
-                               resource_type='printer', reason=policy.entitlement.get('reason'))
+        raise _printer_error(policy, printer_id)
+
+
+def printer_snapshot(db, printer_id):
+    policy = snapshot(db)
+    # A cached exemption can outlive its print. Refresh before advertising
+    # finishing privileges or connecting on behalf of that attempt.
+    if exempt_attempt(policy, printer_id):
+        return snapshot(db, fresh=True)
+    return policy
+
+
+def require_hardware(db, printer_id, cap='N'):
+    """Check again at the send boundary, without a cached request decision."""
+    if not enabled():
+        return
+    try:
+        policy = snapshot(db)
+        if attempt_allowed(db, policy, printer_id, cap):
+            return
+        if exempt_attempt(policy, printer_id):
+            # Resolve pending or ended attempts. Successful C checks already
+            # verified the live row and need no extra writer transaction.
+            policy = snapshot(db, fresh=True)
+            if attempt_allowed(db, policy, printer_id, cap):
+                return
+        raise _printer_error(policy, printer_id)
+    except LicenseLockError as exc:
+        logging.getLogger('odin.api').warning('Printer command refused: %s', exc.detail['code'])
+        raise
+    except Exception:
+        raise LicenseLockError('license_policy_unavailable', status=503, resource_type='printer') from None
+
+
+def require_send(printer_id, cap='N'):
+    """For senders running outside the request transaction."""
+    if not enabled():
+        return
+    from core.db import SessionLocal
+    try:
+        with SessionLocal() as db:
+            require_hardware(db, printer_id, cap)
+    except LicenseLockError:
+        raise
+    except Exception:
+        raise LicenseLockError('license_policy_unavailable', status=503, resource_type='printer') from None
 
 
 def printer_refusal(engine, printer_id, cap='N'):
@@ -889,12 +996,7 @@ def printer_refusal(engine, printer_id, cap='N'):
 def refusal_message(exc, *, outcome=True):
     """Operator text for a printer refusal; nothing was sent."""
     detail = exc.detail if isinstance(getattr(exc, 'detail', None), dict) else {}
-    code = detail.get('code', 'license_policy_unavailable')
-    if code == 'license_printer_locked':
-        text = f'This printer is not in the active license selection ({detail.get("reason", code)})'
-    else:
-        text = 'The license policy could not be checked; retry shortly'
-    return text + ('; no command was sent' if outcome else '')
+    return detail.get('message') or _MESSAGES['license_policy_unavailable']
 
 
 def _attempt_key(claim_token):
@@ -917,8 +1019,7 @@ def admit_start(engine, *, printer_id, job_id, claim_token):
             policy = _snapshot(_reconcile(db))  # takes the policy lock; prunes stale records
             if not printer_allowed(policy, printer_id, 'N'):
                 db.commit()  # keep any reconciliation; the refusal itself writes nothing
-                return LicenseLockError('license_printer_locked', revision=policy.revision, resource_id=printer_id,
-                                        resource_type='printer', reason=policy.entitlement.get('reason'))
+                return _printer_error(policy, printer_id)
             try:
                 entries = _read(db, ADMITTED_KEY)
             except (ValueError, TypeError):

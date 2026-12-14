@@ -97,14 +97,14 @@ def _owned_printer(db, printer_id, current_user, *, operate=False):
 
 
 @router.post("/bambu/test-connection", tags=["Bambu"])
-async def test_bambu_printer_connection(request: BambuConnectionTest, current_user: dict = Depends(require_action("printers.edit", scope="write:printers"))):
+async def test_bambu_printer_connection(request: BambuConnectionTest, current_user: dict = Depends(require_action("printers.edit", scope="write:printers")), db: Session = Depends(get_db)):
     """Test connection to a Bambu Lab printer via local MQTT."""
     if not BAMBU_AVAILABLE:
         raise HTTPException(status_code=501, detail="Bambu integration not available. Install: pip install paho-mqtt")
 
-    from modules.printers.route_utils import _check_ssrf_blocklist
-    _check_ssrf_blocklist(request.ip_address)
-
+    from modules.printers.route_utils import _check_ssrf_blocklist, check_saved_probe
+    resolved = _check_ssrf_blocklist(request.ip_address)
+    check_saved_probe(db, request.ip_address, current_user, resolved)
     result = test_bambu_connection(
         ip_address=request.ip_address,
         serial_number=request.serial_number,

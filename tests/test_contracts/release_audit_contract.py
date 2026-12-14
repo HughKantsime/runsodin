@@ -10,6 +10,10 @@ MOONRAKER = 'modules/printers/monitors/moonraker_job_tracking.py'
 MQTT = 'modules/printers/monitors/mqtt_job_lifecycle.py'
 NOTIFICATIONS = 'modules/notifications/job_events.py'
 PROTOCOLS = {
+    ('core/license_lock.py', '_reconcile'): {
+        'modules/system/routes_health.py': ('reconcile', {'audit_installation', 'publish_activation'}),
+        'modules/system/routes_license.py': ('reconcile', {'audit_refresh'}),
+    },
     (MOONRAKER, '_job_ended'): {MOONRAKER: ('engine.begin()', {'_job_ended'})},
     (MQTT, 'record_job_ended'): {MQTT: ('get_db()', {'record_job_ended'})},
     (NOTIFICATIONS, 'job_completed'): {NOTIFICATIONS: ('get_db()', {'job_completed'})},

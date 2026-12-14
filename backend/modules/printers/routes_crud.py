@@ -41,7 +41,7 @@ from modules.printers.schemas import (
 from modules.printers.support_levels import enrich_response_opt_ins, matches_protocol_target, printer_type_for_write
 from modules.printers.ledger_display import enrich_printers, ensure_local_filaments
 from modules.printers.camera_urls import camera_url_for_storage, masked_camera_url
-from modules.printers.route_utils import TestConnectionRequest, _check_ssrf_blocklist
+from modules.printers.route_utils import TestConnectionRequest, _check_ssrf_blocklist, check_saved_probe
 
 log = logging.getLogger("odin.api")
 router = APIRouter()
@@ -467,7 +467,7 @@ async def bulk_update_printers(body: dict, current_user: dict = Depends(require_
 # Test Connection
 
 @router.post("/printers/test-connection", tags=["Printers"])
-def test_printer_connection(request: TestConnectionRequest, current_user: dict = Depends(require_action("printers.edit", scope="write:printers"))):
+def test_printer_connection(request: TestConnectionRequest, current_user: dict = Depends(require_action("printers.edit", scope="write:printers")), db: Session = Depends(get_db)):
     """Test connection to a printer without saving.
 
     A failure is {success: False, error, reason}: `reason` is one of
@@ -476,7 +476,7 @@ def test_printer_connection(request: TestConnectionRequest, current_user: dict =
     serial or credential.
     """
     try:
-        _check_ssrf_blocklist(request.api_host)
+        resolved = _check_ssrf_blocklist(request.api_host)
     except HTTPException as exc:
         # ITAR mode's refusal stays an HTTP 400 that says why, as released in 2.2.1.
         from core.webhook_utils import ITAR_DEVICE_REFUSAL
@@ -484,6 +484,7 @@ def test_printer_connection(request: TestConnectionRequest, current_user: dict =
             raise
         # blocked_address when policy refused it, unreachable when the name did not resolve.
         return failed(reason_for_exception(exc.__cause__), "ODIN cannot use this printer address.")
+    check_saved_probe(db, request.api_host, current_user, resolved)
     api_type = request.api_type.lower()
 
     if api_type == "bambu":

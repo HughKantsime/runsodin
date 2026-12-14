@@ -305,6 +305,8 @@ def run_printer(request:PrinterTest,user=Depends(require_superadmin()),db:Sessio
     from modules.printers.models import Printer
     printer=db.query(Printer).filter(Printer.id==request.printer_id).first()
     if not printer: raise HTTPException(404,'Printer not found')
+    from core.license_lock import require_hardware
+    require_hardware(db, printer.id)
     if request.transfer and not request.confirm_transfer: raise HTTPException(400,'Confirm the disposable file transfer test.')
     with printer_lock(printer.id): return printer_checks(printer,request.transfer)
 

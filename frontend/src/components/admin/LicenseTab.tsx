@@ -6,6 +6,7 @@ import { license as licenseApi, downloadBlob } from '../../api'
 import { licenseRefresh, type LicenseWithRefresh, type RefreshResult } from '../../api/licenseRefresh'
 import { LICENSE_REFRESH_EVENT } from '../../api/licenseEvents'
 import { Button, Card, Input } from '../ui'
+import LicenseSelection from './LicenseSelection'
 import LicenseRenewalBanner, { renewalBannerState, formatLicenseDate } from './LicenseRenewalBanner'
 
 function titleCase(value: string): string {
@@ -376,6 +377,10 @@ export default function LicenseTab() {
           </div>
         )}
       </Card>
+
+      {isSuperadmin && principal?.group_id === null && licenseInfo?.fleet_lock_rollout_enabled === true && (
+        <LicenseSelection audience={currentAudience} key={JSON.stringify([currentAudience, licenseInfo.license_sha256, licenseInfo.expired])} />
+      )}
 
       {idMessage && <p role="status">{idMessage}</p>}
 
