@@ -280,6 +280,12 @@ def engines(request, tier_license, monkeypatch):
     if request.param == 'sqlite':
         yield request.getfixturevalue('policy_db')
     else:
+        from core import db as db_module, db_compat
+
+        # policy_db swaps the engine, but db_compat copied the dialect flags at import.
+        for module in (db_module, db_compat):
+            monkeypatch.setattr(module, 'IS_SQLITE', False)
+            monkeypatch.setattr(module, 'IS_POSTGRES', True)
         with review_session(request.getfixturevalue('native_pg')) as db:
             yield from policy_db.__wrapped__(db, tier_license, monkeypatch)
 
