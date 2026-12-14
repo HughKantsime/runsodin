@@ -333,11 +333,11 @@ MAINTENANCE_TASKS = [
 ALERT_TEMPLATES = [
     (AlertType.PRINT_COMPLETE.value,      AlertSeverity.INFO.value,     "Print Completed",        "Print job '{}' finished successfully on {}"),
     (AlertType.PRINT_FAILED.value,        AlertSeverity.CRITICAL.value, "Print Failed",           "Print job '{}' failed on {}: {}"),
-    (AlertType.SPOOL_LOW.value,           AlertSeverity.WARNING.value,  "Spool Running Low",      "Spool {} is below 100g remaining ({:.0f}g left)"),
+    (AlertType.SPOOL_LOW.value,           AlertSeverity.WARNING.value,  "Spool Low",              "Spool {} is below 100g remaining ({:.0f}g left)"),
     (AlertType.MAINTENANCE_OVERDUE.value, AlertSeverity.WARNING.value,  "Maintenance Overdue",    "{} is overdue for {} by {:.0f} hours"),
     (AlertType.PRINT_COMPLETE.value,      AlertSeverity.INFO.value,     "Print Completed",        "Print job '{}' completed in {:.1f}h on {}"),
     (AlertType.PRINT_FAILED.value,        AlertSeverity.CRITICAL.value, "Print Failed",           "Print job '{}' failed at {:.0f}% on {}"),
-    (AlertType.SPOOL_LOW.value,           AlertSeverity.WARNING.value,  "Low Filament Alert",     "{} filament spool has only {:.0f}g remaining"),
+    (AlertType.SPOOL_LOW.value,           AlertSeverity.WARNING.value,  "Spool Low",              "{} filament spool has only {:.0f}g remaining"),
     (AlertType.MAINTENANCE_OVERDUE.value, AlertSeverity.CRITICAL.value, "Maintenance Critical",   "{} has exceeded maintenance interval for {}"),
 ]
 

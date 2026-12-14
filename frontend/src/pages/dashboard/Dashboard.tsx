@@ -282,7 +282,7 @@ function AlertsWidget() {
 
   const items = [
     { key: 'print_failed', count: summary.print_failed, icon: <XCircle size={14} className="text-[var(--status-failed)]" />, label: 'failed print', plural: 'failed prints', filter: 'critical' },
-    { key: 'spool_low', count: summary.spool_low, icon: <AlertCircle size={14} className="text-amber-400" />, label: 'low spool', plural: 'low spools', filter: 'warning' },
+    { key: 'spool_low', count: summary.spool_low, icon: <AlertCircle size={14} className="text-amber-400" />, label: 'Spool Low alert', plural: 'Spool Low alerts', filter: 'warning' },
     { key: 'maintenance_overdue', count: summary.maintenance_overdue, icon: <Wrench size={14} className="text-amber-400" />, label: 'maintenance overdue', plural: 'maintenance overdue', filter: 'warning' },
   ].filter(i => i.count > 0)
 
