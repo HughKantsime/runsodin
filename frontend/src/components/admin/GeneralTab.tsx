@@ -1,3 +1,4 @@
+import { DeliveryCount } from '../inventory/SpoolmanDeliveries'
 import EnergyTariffSetting from './EnergyTariffSetting'
 import DisplayCurrencySetting from './DisplayCurrencySetting'
 import ThemeSettings from './ThemeSettings'
@@ -289,6 +290,7 @@ export default function GeneralTab() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['config'] })
       queryClient.invalidateQueries({ queryKey: ['stats'] })
+      queryClient.invalidateQueries({ queryKey: ['spoolman-deliveries'] })
       setSaved(true)
       setTimeout(() => setSaved(false), 3000)
     },
@@ -435,6 +437,7 @@ export default function GeneralTab() {
             </Button>
           </div>
         </div>
+        {principal?.role === 'admin' && <DeliveryCount audience={`${principal.id}:${principal.group_id}`} />}
         {testSpoolman.isSuccess && (
           <p className={`mt-2 text-sm ${testSpoolman.data?.success ? 'text-green-400' : 'text-red-400'}`}>
             {testSpoolman.data?.message || (testSpoolman.data?.success ? 'Connection successful!' : 'Connection failed')}

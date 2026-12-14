@@ -20,7 +20,7 @@ PRIVATE_SETTING = "automation_hooks_allow_private"
 EVENTS = {
     "print_complete": "Print completed", "print_failed": "Print failed",
     "print_paused": "Print paused", "print_cancelled": "Print cancelled",
-    "printer_error": "Printer error", "spool_low": "Spool running low",
+    "printer_error": "Printer error", "spool_low": "Spool Low",
     "maintenance_overdue": "Maintenance overdue", "job_submitted": "Job submitted",
     "job_approved": "Job approved", "job_rejected": "Job rejected",
     "spaghetti_detected": "Loose filament detected", "first_layer_issue": "First layer issue",

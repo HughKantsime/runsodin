@@ -15,6 +15,7 @@ import { PageHeader, StatCard, SearchInput, TabBar, Button, EmptyState, Modal } 
 import ConfirmModal from '../../components/shared/ConfirmModal'
 import FilamentLibraryView from '../../components/inventory/FilamentLibraryView'
 import SpoolFilters, { matchingSpools, readSpoolFilters } from '../../components/inventory/SpoolFilters'
+import { useDeliverySummary } from '../../components/inventory/SpoolmanDeliveries'
 import SpoolGrid from '../../components/inventory/SpoolGrid'
 import InventoryExport from '../../components/inventory/InventoryExport'
 import { CreateSpoolModal, LoadSpoolModal, UseSpoolModal, DryingModal } from '../../components/inventory/SpoolModals'
@@ -148,6 +149,7 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
     queryFn: () => configApi.get(),
     enabled: canDo('spools.edit'),
   })
+  const deliveries = useDeliverySummary(createOwner)
   const canImportSpoolman = canDo('spools.edit') && Boolean(appConfig?.spoolman_url)
 
   const createMutation = useMutation({
@@ -424,6 +426,7 @@ function SpoolInventory({ org, createPrincipal }: { org: ReturnType<typeof useOr
           )}
           {!isLoading && spools?.length > 0 && (
             <SpoolGrid
+              deliveryCounts={deliveries.data?.spools}
               spools={spools}
               printers={printers}
               sortBy={remote && sortBy !== 'printer' ? '' : sortBy}

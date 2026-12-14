@@ -118,7 +118,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 - Header: app branding, printing count, live clock + date
 - Responsive grid of printer cards with WebRTC camera thumbnails, status, job progress + ETA
 - Auto-pagination every 30 seconds for farms with more than 12 printers (12 per page), with page dots
-- Stats bar with count of unread print-failure, low-spool and overdue-maintenance alerts
+- Stats bar with count of unread print-failure, Spool Low and overdue-maintenance alerts
 - Exit with Escape or X button
 
 ### 2.7 Timelapse Management (v1.2.0)

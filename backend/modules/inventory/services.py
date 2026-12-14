@@ -19,12 +19,13 @@ from core.webhook_utils import _pin_dns, WebhookSSRFError
 from sqlalchemy import text
 
 from core.rbac import check_org_access
+from .spoolman_delivery import EARLIER_DELIVERY, DeliveryStopped, Outcome, spoolman_server_id, usage_request
 
 log = logging.getLogger("odin.api")
 
 
 
-def _post_spoolman_usage(base: str, spool_id: int, grams: float):
+def _post_spoolman_usage(base: str, spool_id: int, grams: float, *, stop_event=None):
     """PUT one usage record through core.spoolman_client (the one validator: no userinfo,
     query or fragment; device policy and ODIN's own endpoints refused; pinned; no redirects).
 
@@ -36,7 +37,12 @@ def _post_spoolman_usage(base: str, spool_id: int, grams: float):
     from core.spoolman_client import spoolman_request
     if isinstance(spool_id, bool) or not isinstance(spool_id, int) or spool_id <= 0:
         raise ValueError("Invalid Spoolman spool ID")
-    return spoolman_request("PUT", f"/api/v1/spool/{spool_id}/use", url=base, json={"use_weight": grams}, timeout=5)
+
+    def before_request():
+        if stop_event is not None and stop_event.is_set():
+            raise DeliveryStopped()
+
+    return spoolman_request("PUT", f"/api/v1/spool/{spool_id}/use", url=base, json={"use_weight": grams}, timeout=5, before_request=before_request)
 
 def push_consumption_to_spoolman(deductions: list) -> list:
     """PUT usage records to the configured Spoolman instance.
@@ -136,22 +142,28 @@ def visible_spoolman_link_conflicts(db, current_user: dict) -> list:
     return visible
 
 
-def deliver_spoolman_usage(spoolman_spool_id: int, grams: float):
-    """Deliver one usage record; return (state, reason) for a durable outbox row.
+def cancel_unlinked_deliveries(db, spool_id, linked_id):
+    """Caller holds the spool write lock and owns the transaction."""
+    db.execute(text("""UPDATE filament_delivery_outbox SET state='failed', outcome_reason='unlinked',
+        next_attempt_at=NULL, updated_at=CURRENT_TIMESTAMP WHERE spool_id=:id AND state='pending' AND NOT legacy
+        AND NOT orphan_resend AND spoolman_spool_id IS DISTINCT FROM :linked"""), {"id": spool_id, "linked": linked_id})
 
-    States: 'sent' (Spoolman answered 2xx), 'failed' (refused: HTTP error,
-    invalid identity/URL, SSRF/ITAR block), 'pending' (not delivered and safe
-    to retry: integration disabled or the connection was never established),
-    'outcome_unknown' (the request may have reached Spoolman; never resent,
-    which would double-deduct).
+
+def deliver_spoolman_usage(spoolman_spool_id: int, grams: float, *, stop_event=None, base=None):
+    """Released delivery rules for pre-upgrade rows only.
+
+    Preserve the historical ConnectionError and HTTP classifications for the
+    startup and job-event drains. New rows use classify_delivery instead.
     """
     import httpx
     import requests
-    base = get_spoolman_url().rstrip("/")
+    base = (get_spoolman_url() if base is None else base).rstrip("/")
     if not base:
         return "pending", "spoolman_not_configured"
     try:
-        resp = _post_spoolman_usage(base, spoolman_spool_id, grams)
+        resp = _post_spoolman_usage(base, spoolman_spool_id, grams, stop_event=stop_event)
+    except DeliveryStopped:
+        return "pending", "not_sent: stopped"
     except (ValueError, WebhookSSRFError) as exc:  # SpoolmanURLRefused is a ValueError
         return "failed", f"refused: {redact_urls(exc)}"[:500]
     except (httpx.ConnectError, httpx.ConnectTimeout, requests.exceptions.ConnectionError,

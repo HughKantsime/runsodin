@@ -1,3 +1,4 @@
+import { SpoolDeliveries } from './SpoolmanDeliveries'
 import PrinterGramReading from './PrinterGramReading'
 import { SpoolMatchNotice } from './RfidMatchNotice'
 import { materialLabel } from '../../utils/shared'
@@ -21,6 +22,7 @@ const HYGROSCOPIC_TYPES = new Set([
 ])
 
 interface SpoolCardProps {
+  deliveryCount?: number
   spool: Spool
   onLoad: (spool: Spool) => void
   onUnload: (spool: Spool) => void
@@ -32,7 +34,7 @@ interface SpoolCardProps {
   printers?: Printer[]
   customFieldDefs?: CustomFieldDefinition[]
 }
-export default function SpoolCard({ spool, onLoad, onUnload, onUse, onArchive, onEdit, onSetSealed, onDry, printers, customFieldDefs }: SpoolCardProps) {
+export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUse, onArchive, onEdit, onSetSealed, onDry, printers, customFieldDefs }: SpoolCardProps) {
   const foundry = useFoundry()
   const fullName = `${spool.filament_brand || ''} ${spool.filament_name || ''}`.trim()
   const { ref: titleRef, overflow: titleClamped } = useTextOverflow<HTMLSpanElement>(fullName)
@@ -96,6 +98,10 @@ export default function SpoolCard({ spool, onLoad, onUnload, onUse, onArchive, o
       {nameOpen && createPortal(<Modal isOpen title="Filament name" onClose={() => setNameOpen(false)}>
         <p className="break-words">{fullName}</p>
       </Modal>, document.body)}
+
+      {(spool.spoolman_spool_id != null || deliveryCount != null) && (
+        <SpoolDeliveries spoolId={spool.id} count={deliveryCount} />
+      )}
 
       {/* Weight bar */}
       <div className="mb-3">

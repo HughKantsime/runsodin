@@ -381,7 +381,7 @@ def check_low_spool(spool_id, before, remaining):
     for threshold, users in groups.items():
         threshold_label = str(threshold).removesuffix(".0")
         dispatch_alert(AlertType.SPOOL_LOW, AlertSeverity.WARNING,
-            f"Low Spool: {label} ({location})",
+            f"Spool Low: {label} ({location})",
             f"{math.floor(remaining)} g remaining (threshold: {threshold_label} g)",
             printer_id=printer, spool_id=spool_id, target_users=users,
             webhook=threshold == min(thresholds.values()), crossing_key=prefix + str(float(threshold)),

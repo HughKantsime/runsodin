@@ -18,7 +18,7 @@ def captured(review_db, tmp_path):
     review_db.execute(text("UPDATE timelapses SET status='capturing' WHERE id=:id"), {'id':tid})
     review_db.execute(text("UPDATE jobs SET status='printing' WHERE id=444"))
     review_db.commit()
-    migration = importlib.import_module('core.schema.migrations.090_timelapse_frame_retirement')
+    migration = importlib.import_module('core.schema.migrations.091_timelapse_frame_retirement')
     migration.apply(review_db.connection()); review_db.commit()
     nonce = review_db.execute(text('SELECT ownership_operation_id FROM timelapses WHERE id=:id'), {'id':tid}).scalar_one()
     review_db.rollback()

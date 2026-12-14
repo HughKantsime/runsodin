@@ -110,7 +110,7 @@
   "spools.material": "Material",
   "spools.brand": "Brand",
   "spools.color": "Color",
-  "spools.low_warning": "Low spool warning",
+  "spools.low_warning": "Spool Low warning",
   "cameras.title": "Cameras",
   "cameras.control_room": "Control Room",
   "cameras.no_cameras": "No cameras configured",

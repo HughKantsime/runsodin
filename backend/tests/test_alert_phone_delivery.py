@@ -1,5 +1,7 @@
 """Phone delivery contracts using disposable databases and mocked transports."""
+import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -117,6 +119,23 @@ def devices(alert_db, monkeypatch):
     provider = Mock()
     monkeypatch.setattr(fanout, 'get_provider', Mock(return_value=provider))
     return provider
+
+
+def test_spool_low_name_matches_settings_and_delivery(alert_db, devices):
+    from modules.notifications import automation_hooks
+
+    admin = Path(__file__).resolve().parents[2] / 'frontend/src/components/admin'
+    notifications = (admin / 'NotificationsTab.tsx').read_text()
+    webhooks = (admin / 'WebhookSettings.tsx').read_text()
+    check_crossing(alert_db)
+    title = devices.send_push_result.call_args.kwargs['title']
+    name, _, details = title.partition(': ')
+    assert details.startswith('Test PLA (')
+    assert name == 'Spool Low'
+    assert re.findall(r"'spool_low':\s*\{\s*label:\s*'([^']+)'", notifications) == [name]
+    assert re.findall(r"\bspool_low:\s*'([^']+)'", webhooks) == [name]
+    assert automation_hooks.sample('spool_low')['title'] == name
+    assert automation_hooks.occurrence('spool_low', 1, 'warning')['title'] == name
 
 
 @pytest.mark.parametrize('path', ['orm', 'daemon', 'mqtt'])

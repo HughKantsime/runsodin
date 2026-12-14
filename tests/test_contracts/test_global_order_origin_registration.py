@@ -37,7 +37,7 @@ def test_source_pin_refusal_leaves_no026_footprint(tmp_path,monkeypatch):
 
 def test_exact_current_canonical29_47_shared_truncate_map():
     functions=canonical_functions();triggers=canonical_triggers()
-    # Migration 090 adds the frame namespace transition guard.
+    # Migration 091 adds the frame namespace transition guard.
     assert (len(functions), len(triggers)) == (42, 65)
     intervals = importlib.import_module('core.schema.migrations.068_maintenance_intervals')
     assert functions['odin_maintenance_filament_charge'][:2] == (intervals.PG_BODY, None)

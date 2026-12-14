@@ -7,7 +7,7 @@ from core import timelapse_frame_retirement as current
 from core.schema.migrator import MigrationError
 from core.schema.timelapse_publication_bootstrap_validation import validate_membership, validate_guards
 
-MIGRATION_ID = 'python:090-timelapse-frame-retirement'
+MIGRATION_ID = 'python:091-timelapse-frame-retirement'
 previous = import_module('core.schema.migrations.023_timelapse_retirement_membership')
 
 
@@ -24,7 +24,7 @@ def apply(db):
             db.exec_driver_sql('DROP TRIGGER ' + name)
         metadata = MetaData()
         current.original.lifetimes.to_metadata(metadata)
-        replacement = current.namespaces.to_metadata(metadata, name='odin_frame_namespaces_090')
+        replacement = current.namespaces.to_metadata(metadata, name='odin_frame_namespaces_091')
         replacement.create(db)
         old = current.original.namespaces
         db.execute(replacement.insert().from_select(old.c.keys(), select(old)))
@@ -34,7 +34,7 @@ def apply(db):
         legacy = db.exec_driver_sql('PRAGMA legacy_alter_table').scalar_one()
         db.exec_driver_sql('PRAGMA legacy_alter_table=ON')
         try:
-            db.exec_driver_sql('ALTER TABLE odin_frame_namespaces_090 RENAME TO timelapse_frame_namespaces')
+            db.exec_driver_sql('ALTER TABLE odin_frame_namespaces_091 RENAME TO timelapse_frame_namespaces')
         finally:
             db.exec_driver_sql(f'PRAGMA legacy_alter_table={int(legacy)}')
         for ddl in current.sqlite_triggers().values():

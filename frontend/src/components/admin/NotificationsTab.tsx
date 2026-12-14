@@ -386,8 +386,8 @@ export default function NotificationsTab() {
                     {typeKey === 'spool_low' && (
                       <div className="mt-3 pt-3 border-t border-[var(--brand-border)] ml-6 md:ml-0">
                         <div className="flex items-center gap-3">
-                          <label className="text-xs text-[var(--brand-text-secondary)] whitespace-nowrap">Low spool threshold:</label>
-                          <input aria-label="Low spool threshold"
+                          <label className="text-xs text-[var(--brand-text-secondary)] whitespace-nowrap">{meta.label} threshold:</label>
+                          <input aria-label={`${meta.label} threshold`}
                             type="range"
                             min="50"
                             max="500"

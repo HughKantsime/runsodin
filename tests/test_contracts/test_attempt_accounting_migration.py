@@ -43,12 +43,12 @@ def test_wrong_adopted_shape_fails_before_mutation(tmp_path):
   assert 'print_job_id' not in {c['name'] for c in inspect(conn).get_columns('spool_usage')}
   assert 'filament_delivery_outbox' not in inspect(conn).get_table_names()
 
-def test_outbox_rejects_duplicate_delivery_invalid_state_and_negative_weight(review_db):
+def test_outbox_rejects_duplicate_delivery_invalid_state_and_zero_weight(review_db):
  from sqlalchemy.exc import IntegrityError
  engine=review_db.get_bind()
  statement=text("INSERT INTO filament_delivery_outbox(id,print_job_id,spool_id,spoolman_spool_id,grams_used,state) VALUES(:id,7,:spool,9,:grams,:state)")
  with engine.begin() as conn:conn.execute(statement,{'id':'synthetic-delivery','grams':80,'state':'pending','spool':8})
- for identifier,grams,state,spool in [('duplicate',80,'pending',8),('negative',-1,'pending',9),('bad-state',80,'pretend_sent',10)]:
+ for identifier,grams,state,spool in [('duplicate',80,'pending',8),('zero',0,'pending',9),('bad-state',80,'pretend_sent',10)]:
   with pytest.raises(IntegrityError):
    with engine.begin() as conn:conn.execute(statement,{'id':identifier,'grams':grams,'state':state,'spool':spool})
  with engine.connect() as conn:assert conn.execute(text('SELECT COUNT(*) FROM filament_delivery_outbox')).scalar_one()==1
@@ -97,7 +97,7 @@ def test_recorded_schema_index_drift_rejected(review_db):
   conn.execute(text('DROP INDEX uq_spool_usage_attempt_spool'))
   conn.execute(text('CREATE INDEX uq_spool_usage_attempt_spool ON spool_usage(print_job_id,spool_id) WHERE print_job_id IS NOT NULL'))
  with pytest.raises(Exception,match='index'):
-  with engine.connect() as conn:migration.validate(conn)
+  with engine.connect() as conn:importlib.import_module('core.schema.migrations.090_spoolman_delivery').validate_attempt_accounting(conn)
 
 @pytest.mark.parametrize('grams',[float('inf'),float('-inf'),float('nan')])
 def test_nonfinite_delivery_quantity_rejected(review_db,grams):

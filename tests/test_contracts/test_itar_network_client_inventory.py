@@ -210,6 +210,7 @@ ITAR_FILES = (
     "core/itar_connect.py",                                              # the mail and MQTT guards
     "core/spoolman_client.py", "core/mqtt_power_protocol.py",
     "modules/inventory/open_catalogue.py",           # administrator download, refused before DNS in ITAR mode
+    "modules/inventory/spoolman_delivery.py",        # Guarded Spoolman preflight and usage
     "modules/inventory/services.py",                 # Spoolman, through core.spoolman_client.spoolman_request
     "modules/notifications/alert_dispatcher.py", "modules/notifications/channels.py",
     "modules/notifications/automation_sender.py",

@@ -6,6 +6,8 @@ Called from printer_events.job_completed().
 """
 
 import logging
+import threading
+from uuid import uuid4
 
 from core.spoolman_settings import get_spoolman_url
 from core.db_compat import sql
@@ -209,110 +211,161 @@ def _retain_terminal_safely(conn, attempt_id, *, archive_id, **kwargs):
         cur.execute('RELEASE SAVEPOINT measured_filament_capture')
 
 
-def _sync_spoolman_consumption(spoolman_spool_id: int, grams_used: float):
-    """Deliver one consumption record to Spoolman; return (state, reason).
+def _sync_spoolman_consumption(base, remote, grams, claim, stop_event):
+    """Commit the hint at the PUT boundary, after DNS and before sending."""
+    from modules.inventory.services import spoolman_server_id, usage_request
 
-    Delegates to the inventory module's single guarded Spoolman client
-    (DNS pinning, no proxies/redirects, ITAR refusal, PUT /use).
-    """
-    from modules.inventory.services import deliver_spoolman_usage
-    return deliver_spoolman_usage(spoolman_spool_id, grams_used)
+    result, weight = usage_request(base, remote, stop_event=stop_event)
+    if result.state != "sent":
+        return result
+
+    def still_claimed():
+        # DNS may have taken longer than the stale-claim interval.
+        with get_db() as conn:
+            server = spoolman_server_id(base)
+            if not server or spoolman_server_id(get_spoolman_url(conn=conn)) != server:
+                return False
+            cur = conn.cursor()
+            cur.execute("""UPDATE filament_delivery_outbox AS d SET upstream_used_before=?
+                WHERE d.id=? AND d.state='in_flight' AND d.outcome_reason=? AND d.server_id=?
+                AND (d.orphan_resend OR EXISTS (SELECT 1 FROM spools s WHERE s.id=d.spool_id
+                    AND s.economic_birth_nonce IS NOT DISTINCT FROM d.spool_birth_nonce
+                    AND s.spoolman_spool_id=d.spoolman_spool_id))""", (weight, *claim, server))
+            recorded = cur.rowcount == 1
+            conn.commit()
+            return recorded
+
+    return usage_request(base, remote, grams=grams, stop_event=stop_event, still_claimed=still_claimed)[0]
 
 
 _OUTBOX_STATES = ("sent", "failed", "pending", "outcome_unknown")
-# Per-process claim token, recorded on rows this process holds in flight.
-import uuid as _uuid  # noqa: E402
-_PROCESS_CLAIM = "claim:" + _uuid.uuid4().hex
-# A delivery attempt takes at most a few seconds (5 s HTTP timeout); an in-flight
-# claim older than this belongs to a process that stopped mid-delivery.
 STALE_CLAIM_MINUTES = 15
+_delivery_stop = threading.Event()
 
 
-def deliver_filament_outbox(limit: int = 100) -> dict:
-    """Deliver queued printer-observed consumption (filament_delivery_outbox) to Spoolman.
+def deliver_filament_outbox(limit: int = 100, *, stop_event=None, include_legacy=True) -> dict:
+    """Claim one due row at a time. Only startup and job events drain old rows."""
+    from modules.inventory.services import EARLIER_DELIVERY, Outcome, deliver_spoolman_usage, spoolman_server_id
 
-    Runs after the archive transaction committed, never inside it. Each row is
-    claimed atomically (pending -> in_flight) so concurrent runners never send
-    a row twice; the result is recorded on the row and logged, so a failure is
-    never silent. Rows that may have reached Spoolman become 'outcome_unknown'
-    and are not resent.
-    """
-    counts = {state: 0 for state in _OUTBOX_STATES}
-    counts["skipped"] = 0
+    counts = dict.fromkeys((*_OUTBOX_STATES, "skipped"), 0)
+    legacy_ids = []
     with get_db() as conn:
-        configured = bool(get_spoolman_url(conn=conn))
-    if not configured:
-        # Integration not configured: leave rows pending, untouched, until it is.
-        with get_db() as conn:
-            cur = conn.cursor()
+        base = get_spoolman_url(conn=conn)
+        cur = conn.cursor()
+        if not base:
             cur.execute("SELECT COUNT(*) FROM filament_delivery_outbox WHERE state='pending'")
             counts["skipped"] = cur.fetchone()[0]
-        return counts
-    with get_db() as conn:
-        cur = conn.cursor()
-        cur.execute("SELECT id, spoolman_spool_id, grams_used, print_job_id FROM filament_delivery_outbox "
-                    "WHERE state='pending' ORDER BY created_at, id LIMIT ?", (limit,))
-        rows = cur.fetchall()
-    for outbox_id, spoolman_id, grams, print_job_id in rows:
+            return counts
+        if include_legacy:
+            # Released rows get at most one attempt per drain, with no backoff.
+            cur.execute("""SELECT id FROM filament_delivery_outbox WHERE legacy AND NOT legacy_hold
+                AND server_id=? AND state='pending' AND grams_used<>0 ORDER BY created_at,id LIMIT ?""",
+                (spoolman_server_id(base), limit))
+            legacy_ids = [row[0] for row in cur.fetchall()]
+
+    for index in range(limit):
+        if stop_event is not None and stop_event.is_set():
+            break
+        legacy = index < len(legacy_ids)
+        target = "d.legacy AND NOT d.legacy_hold AND d.id=?" if legacy else "NOT d.legacy"
+        token = "claim:" + uuid4().hex
         with get_db() as conn:
+            base = get_spoolman_url(conn=conn)
+            if not base:
+                break
             cur = conn.cursor()
-            cur.execute("UPDATE filament_delivery_outbox SET state='in_flight', attempt_started_at=CURRENT_TIMESTAMP, "
-                        "outcome_reason=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND state='pending'",
-                        (_PROCESS_CLAIM, outbox_id))
-            claimed = cur.rowcount == 1
+            server = spoolman_server_id(base)
+            cur.execute(f"""UPDATE filament_delivery_outbox SET state='in_flight', attempts=attempts+1,
+                    attempt_started_at=CURRENT_TIMESTAMP, next_attempt_at=NULL, upstream_used_before=NULL,
+                    outcome_reason=?, updated_at=CURRENT_TIMESTAMP
+                WHERE state='pending' AND legacy=? AND NOT legacy_hold
+                  AND (next_attempt_at IS NULL OR next_attempt_at<=CURRENT_TIMESTAMP)
+                  AND id=(SELECT d.id FROM filament_delivery_outbox d
+                    WHERE d.state='pending' AND d.grams_used<>0 AND d.server_id=? AND {target}
+                      AND (d.next_attempt_at IS NULL OR d.next_attempt_at<=CURRENT_TIMESTAMP)
+                      AND NOT {EARLIER_DELIVERY}
+                    ORDER BY COALESCE(d.created_at,'1970-01-01'),d.id LIMIT 1)
+                RETURNING id, spoolman_spool_id, grams_used, print_job_id, attempts, spool_id, spool_birth_nonce, orphan_resend""",
+                (token, legacy, server, legacy_ids[index]) if legacy else (token, legacy, server))
+            row = cur.fetchone()
             conn.commit()
-        if not claimed:
-            continue
+        if row is None:
+            if legacy:
+                continue
+            break
+        outbox_id, spoolman_id, grams, print_job_id, attempts, spool_id, nonce, orphan_resend = row
+        claim = (outbox_id, token)
         try:
-            outcome = _sync_spoolman_consumption(spoolman_id, grams)
+            if stop_event is not None and stop_event.is_set():
+                outcome = Outcome("pending", "not_sent: stopped")
+            elif legacy:
+                outcome = Outcome(*deliver_spoolman_usage(spoolman_id, grams, stop_event=stop_event, base=base))
+            else:
+                outcome = _sync_spoolman_consumption(base, spoolman_id, grams, claim, stop_event)
         except Exception as exc:
-            outcome = ("outcome_unknown", f"delivery_error: {type(exc).__name__}")
-        state, reason = outcome if (isinstance(outcome, tuple) and len(outcome) == 2
-                                    and outcome[0] in _OUTBOX_STATES) else ("outcome_unknown", "no_delivery_result")
+            outcome = Outcome("outcome_unknown", f"delivery_error: {type(exc).__name__}")
+        delivery_state, delivery_reason, retry_after = outcome
         with get_db() as conn:
             cur = conn.cursor()
-            cur.execute("UPDATE filament_delivery_outbox SET state=?, outcome_reason=?, updated_at=CURRENT_TIMESTAMP "
-                        "WHERE id=? AND state='in_flight' AND outcome_reason=?", (state, reason, outbox_id, _PROCESS_CLAIM))
+            next_attempt = None
+            if delivery_state == "pending" and not legacy:
+                # Serialize a retry with link edits. An unlink during HTTP must
+                # not put the old destination back on the queue.
+                if not orphan_resend:
+                    cur.execute("UPDATE spools SET id=id WHERE id=? RETURNING spoolman_spool_id,economic_birth_nonce", (spool_id,))
+                    link = cur.fetchone()
+                    if not link or link[0] != spoolman_id or link[1] != nonce:
+                        delivery_state, delivery_reason = "failed", "unlinked"
+                if delivery_state == "pending":
+                    seconds = min(3600, max(retry_after, 60 * 2 ** min(attempts - 1, 6)))
+                    cur.execute("SELECT " + sql.now_offset(f"+{seconds} seconds"))
+                    next_attempt = cur.fetchone()[0]
+            cur.execute("UPDATE filament_delivery_outbox SET state=?, outcome_reason=?, next_attempt_at=?, updated_at=CURRENT_TIMESTAMP "
+                        "WHERE id=? AND state='in_flight' AND outcome_reason=?",
+                        (delivery_state, delivery_reason, next_attempt, *claim))
+            recorded = cur.rowcount == 1
             conn.commit()
-        counts[state] += 1
-        if state == "sent":
+        if not recorded:
+            continue
+        counts[delivery_state] += 1
+        if delivery_state == "sent":
             log.info("Spoolman usage delivered: print_job=%s spoolman_spool=%s grams=%s", print_job_id, spoolman_id, grams)
         else:
             log.warning("Spoolman usage %s: print_job=%s spoolman_spool=%s grams=%s reason=%s",
-                        state, print_job_id, spoolman_id, grams, reason)
+                        delivery_state, print_job_id, spoolman_id, grams, delivery_reason)
     return counts
 
 
-def _deliver_outbox_in_background():
-    import threading
+def _deliver_outbox_in_background(*, include_legacy=True):
+    stop = _delivery_stop
 
     def run():
         try:
-            deliver_filament_outbox()
+            deliver_filament_outbox(stop_event=stop, include_legacy=include_legacy)
         except Exception as exc:
             log.error("Spoolman outbox delivery run failed (%s); rows stay queued", type(exc).__name__)
     threading.Thread(target=run, daemon=True, name="spoolman-outbox").start()
 
 
-def recover_stale_outbox_claims(max_age_minutes: int = STALE_CLAIM_MINUTES) -> int:
-    """A row left 'in_flight' by a stopped process may or may not have reached
-    Spoolman: record it as 'outcome_unknown' (visible, never resent).
+def recover_stale_outbox_claims(max_age_minutes: int = STALE_CLAIM_MINUTES, *, include_legacy=True) -> int:
+    """Only a new claim without a committed weight is provably unsent.
+    The released legacy sender does not read a weight before its PUT.
 
-    Only claims older than ``max_age_minutes`` (or without a start time) and not
-    held by this process are touched, so a starting worker never steals the live
-    claim of a sibling process that is delivering right now.
+    Only claims older than ``max_age_minutes`` (or without a start time) are touched. This also retires claims left by
+    a thread whose result transaction failed in a still-running process.
     """
     with get_db() as conn:
         cur = conn.cursor()
-        cur.execute("UPDATE filament_delivery_outbox SET state='outcome_unknown', "
-                    "outcome_reason='interrupted_in_flight', updated_at=CURRENT_TIMESTAMP "
-                    "WHERE state='in_flight' AND (outcome_reason IS NULL OR outcome_reason<>?) "
-                    f"AND (attempt_started_at IS NULL OR attempt_started_at < {sql.now_offset(f'-{int(max_age_minutes)} minutes')})",
-                    (_PROCESS_CLAIM,))
+        cur.execute("UPDATE filament_delivery_outbox SET "
+                    "state=CASE WHEN NOT legacy AND upstream_used_before IS NULL THEN 'pending' ELSE 'outcome_unknown' END, "
+                    "outcome_reason=CASE WHEN NOT legacy AND upstream_used_before IS NULL "
+                    "THEN 'not_sent: interrupted before send' ELSE 'interrupted_in_flight' END, updated_at=CURRENT_TIMESTAMP "
+                    "WHERE state='in_flight' AND grams_used<>0 AND (? OR NOT legacy) "
+                    f"AND (attempt_started_at IS NULL OR attempt_started_at < {sql.now_offset(f'-{int(max_age_minutes)} minutes')})", (include_legacy,))
         count = cur.rowcount or 0
         conn.commit()
     if count:
-        log.warning("Spoolman outbox: %s interrupted deliveries recorded as outcome_unknown", count)
+        log.warning("Spoolman outbox: recovered %s interrupted deliveries", count)
     return count
 
 
@@ -358,6 +411,8 @@ def register_subscribers(bus) -> None:
     """
     from core import events as ev
 
+    global _delivery_stop
+    _delivery_stop = threading.Event()
     bus.subscribe(ev.JOB_COMPLETED, _on_job_completed_event)
     bus.subscribe(ev.JOB_FAILED, _on_job_completed_event)
     bus.subscribe(ev.JOB_CANCELLED, _on_job_cancelled_event)

@@ -10,7 +10,7 @@ from core.timelapse_retirement_membership_schema import bindings,members,receipt
 from modules.archives.timelapse_lifetime_prepare import prepare_lifetime_retirement
 from modules.archives.timelapse_retirement import RetirementUnavailable
 from tests.test_contracts.test_timelapse_retirement_prepare import owned_plan
-M=importlib.import_module('core.schema.migrations.090_timelapse_frame_retirement')
+M=importlib.import_module('core.schema.migrations.091_timelapse_frame_retirement')
 @pytest.fixture
 def prepared_source(encoder,review_db):
  assert encode(encoder)

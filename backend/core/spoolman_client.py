@@ -25,6 +25,10 @@ class SpoolmanURLRefused(ValueError):
     """The configured Spoolman URL is not an allowed destination."""
 
 
+class SpoolmanResolutionError(SpoolmanURLRefused):
+    """DNS failed before a request could be sent."""
+
+
 class SpoolmanRowLimitError(ValueError):
     """Spoolman returned more records than ODIN's import limit."""
 
@@ -79,7 +83,9 @@ def spoolman_destination_ips(hostname: str, port: int) -> list:
     try:
         name = webhook_utils.normalize_hostname(hostname)
         infos = webhook_utils._real_getaddrinfo(name, port, type=socket.SOCK_STREAM)
-    except (socket.gaierror, UnicodeError, OSError):
+    except OSError:
+        raise SpoolmanResolutionError("Spoolman host could not be resolved") from None
+    except UnicodeError:
         raise SpoolmanURLRefused(f"Spoolman destination refused: host {hostname!r} could not be resolved") from None
     addresses = []
     for *_ignored, sockaddr in infos:
@@ -110,7 +116,7 @@ def _destination(base: str):
     return parsed.hostname, port, spoolman_destination_ips(parsed.hostname, port)
 
 
-def spoolman_request(method: str, path: str, *, url: str | None = None, timeout: float = 10, **kwargs):
+def spoolman_request(method: str, path: str, *, url: str | None = None, timeout: float = 10, before_request=None, **kwargs):
     """One validated, pinned, redirect-free request to the configured Spoolman.
 
     The host is resolved once (core.webhook_utils.pinned_device_destination: device policy
@@ -129,6 +135,8 @@ def spoolman_request(method: str, path: str, *, url: str | None = None, timeout:
         session.trust_env = False
         session.proxies = {}
         with _pin_dns(hostname, port, addresses):
+            if before_request is not None:
+                before_request()
             return session.request(method, base + path, timeout=timeout, allow_redirects=False, **kwargs)
 
 

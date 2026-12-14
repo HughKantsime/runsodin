@@ -7,7 +7,7 @@ export const alertTypeLabels = {
   print_cancelled: 'Print cancelled',
   printer_error: 'Printer errors',
   printer_offline: 'Printer offline',
-  spool_low: 'Low filament',
+  spool_low: 'Spool Low',
   maintenance_overdue: 'Maintenance due',
   job_submitted: 'Job submitted',
   job_approved: 'Job approved',

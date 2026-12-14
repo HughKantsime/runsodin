@@ -554,6 +554,8 @@ def create_app() -> FastAPI:
         from modules.notifications.automation_sender import run_sweeper as run_hook_sweeper
         outbox_task = asyncio.create_task(run_sweeper())
         hook_stop = Event()
+        from modules.archives.services import start_filament_sweeper
+        stop_filament_sweeper = start_filament_sweeper()
         hook_task = asyncio.create_task(run_hook_sweeper(stop_event=hook_stop))
         from modules.system.audit_integrity_job import run as audit_maintenance
         audit_task = asyncio.create_task(audit_maintenance())
@@ -577,6 +579,7 @@ def create_app() -> FastAPI:
                 yield
             finally:
                 hook_stop.set()
+                stop_filament_sweeper()
                 await asyncio.to_thread(drain, 30)
         finally:
             shutdown()

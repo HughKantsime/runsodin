@@ -165,7 +165,7 @@ test('CertENotif: webhook type selector offers every advertised channel', async 
     expect(subtitle).toHaveTextContent(option.textContent!)
   }
   for (const id of catalog.alertTypes) {
-    const label = { spool_low: 'Low Spool', maintenance_overdue: 'Maintenance Due', printer_error: 'Printer Errors' }[id] ?? id.split('_').join(' ')
+    const label = { spool_low: 'Spool Low', maintenance_overdue: 'Maintenance Due', printer_error: 'Printer Errors' }[id] ?? id.split('_').join(' ')
     expect(screen.getByRole('button', { name: new RegExp('^' + label + '$', 'i') })).toBeVisible()
   }
 })

@@ -150,7 +150,8 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.087_alert_external_handoffs",
         "core.schema.migrations.088_printer_api_type_backfill",
         "core.schema.migrations.089_print_attempt_evidence",
-        "core.schema.migrations.090_timelapse_frame_retirement",
+        "core.schema.migrations.090_spoolman_delivery",
+        "core.schema.migrations.091_timelapse_frame_retirement",
         "core.schema.migrations.036_ctec_pilot",
     }
 )
@@ -549,13 +550,17 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
     publication_successor = False
     if migration_id in ('python:019-timelapse-publications', 'python:023-timelapse-retirement-membership'):
         # A missing journal is created by 019. An existing journal may already
-        # have 090's DDL even when the ledger is being rebuilt.
+        # have 091's DDL even when the ledger is being rebuilt.
         from core import timelapse_frame_retirement as retirement
         if inspect(connection).has_table(retirement.namespaces.name):
             publication_successor = retirement.expanded(connection)
-            if not publication_successor and _recorded(connection, 'python:090-timelapse-frame-retirement'):
+            if not publication_successor and _recorded(connection, 'python:091-timelapse-frame-retirement'):
                 raise MigrationError('Publication columns differ')
     table_successor = None
+    if migration_id == "python:007-attempt-accounting":
+        schema = inspect(connection)
+        if schema.has_table("filament_delivery_outbox") and any(c["name"] == "usage_id" for c in schema.get_columns("filament_delivery_outbox")):
+            table_successor = importlib.import_module("core.schema.migrations.090_spoolman_delivery")
     if migration_id == "python:077-label-designs":
         schema = inspect(connection)
         if schema.has_table("label_designs") and any(c["name"] == "subject" for c in schema.get_columns("label_designs")):
@@ -574,7 +579,9 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
     context_token = _ACTIVE_PYTHON_MIGRATION.set(migration_id)
 
     def validate():
-        if table_successor:
+        if table_successor and migration_id == "python:007-attempt-accounting":
+            table_successor.validate_attempt_accounting(connection)
+        elif table_successor:
             table_successor.validate(connection)
         elif offline_successor:
             # 080 only appends a label. Reflect once to validate either exact state,
@@ -644,7 +651,7 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
         elif migration_id == 'python:012-dispatch-receipts' and inspect(connection).has_table('dispatch_attempt_receipts'):
             validate()
         elif publication_successor:
-            pass  # Both frozen apply paths use the pre-090 table check. Validate the exact successor below.
+            pass  # Both frozen apply paths use the pre-091 table check. Validate the exact successor below.
         else:
             module.apply(connection)
         validate()

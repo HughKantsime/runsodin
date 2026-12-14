@@ -57,9 +57,11 @@ CLASSIFICATIONS: dict[str, tuple[str, str]] = {
     "backend/modules/system/sqlite_backup_guards.py": ("sqlite-provider-only", "Source-owned SQLite archive schema guards, extracted from backup_service."),
     "backend/core/spool_weight_history.py": (
         "sqlite-provider-only", "Runout attribution uses a SQLite writer transaction or PostgreSQL row locks. Bound qmark SQL uses the monitor adapter."),
+    "backend/core/schema/migrations/090_spoolman_delivery.py": (
+        "sqlite-provider-only", "SQLite temporarily enables legacy_alter_table for the outbox rename. PostgreSQL alters the table in place."),
     "backend/core/schema/migrations/084_serial_packing.py": (
         "sqlite-provider-only", "SQLite validates packed piece foreign-key delete actions via PRAGMA; PostgreSQL uses native reflection."),
-    "backend/core/schema/migrations/090_timelapse_frame_retirement.py": (
+    "backend/core/schema/migrations/091_timelapse_frame_retirement.py": (
         "sqlite-provider-only", "SQLite rebuilds the frame namespace table in a dedicated transaction. PostgreSQL replaces its check constraint."),
     "backend/core/schema/migrations/071_spool_weight_readings.py": (
         "sqlite-provider-only", "Verify SQLite AUTOINCREMENT in sqlite_master and PostgreSQL identity and validated constraints on the native provider."),

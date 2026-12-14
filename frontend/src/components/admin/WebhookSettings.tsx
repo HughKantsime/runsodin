@@ -64,7 +64,7 @@ export default function WebhookSettings() {
   const kindLabel = (id: string) => ({ ntfy: 'ntfy', whatsapp: 'WhatsApp', generic: 'Generic JSON' }[id] ?? titleCase(id))
   const labelFor = (id: string) => ({
     all: 'All alerts except First layer done', first_layer_done: 'First layer done',
-    spool_low: 'Low Spool', maintenance_overdue: 'Maintenance Due',
+    spool_low: 'Spool Low', maintenance_overdue: 'Maintenance Due',
     printer_error: 'Printer Errors', printer_offline: 'Printer offline',
   }[String(id).toLowerCase()] ?? titleCase(id))
 

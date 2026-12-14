@@ -309,7 +309,7 @@ def test_upgrade_sealed_plan_unchanged(monkeypatch, native_engine, complete):
     from core.schema.migrator import apply_dedicated_python_migration
     from modules.system.backup_service import validate_database
     from tests.test_contracts.test_timelapse_bootstrap_validation import seed, phase_fixture, seed_sealed_retirement
-    migration = import_module('core.schema.migrations.090_timelapse_frame_retirement')
+    migration = import_module('core.schema.migrations.091_timelapse_frame_retirement')
     engine = native_engine
     sqlite = engine.dialect.name == 'sqlite'
     with monkeypatch.context() as patch:

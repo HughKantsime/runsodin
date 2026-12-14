@@ -8,9 +8,12 @@ value while it is set (the same precedence as VAPID_PRIVATE_KEY).
 """
 
 import json
+from hashlib import sha256
 from typing import Optional
+from urllib.parse import urlsplit
 
 from core.config import settings
+from core.spoolman_client import SpoolmanURLRefused, check_spoolman_url_shape
 
 SPOOLMAN_KEY = "spoolman_url"  # also spelled out in the raw query below
 
@@ -29,15 +32,27 @@ def managed_by_environment() -> bool:
     return bool((settings.spoolman_url or "").strip())
 
 
-def get_spoolman_url(db=None, conn=None) -> str:
+def spoolman_server_id(base):
+    """Identify the effective destination without DNS or retaining the URL."""
+    try:
+        url = urlsplit(check_spoolman_url_shape(base))
+    except SpoolmanURLRefused:
+        return None
+    port = url.port if url.port is not None else (443 if url.scheme == "https" else 80)
+    return sha256(f"{url.scheme}://[{url.hostname}]:{port}{url.path}".encode()).hexdigest()
+
+
+def get_spoolman_url(db=None, conn=None, *, run=None) -> str:
     """Effective Spoolman base URL ('' when the integration is disabled).
 
-    ``db`` is an ORM session and ``conn`` a raw cursor-compatible connection;
-    with neither, the value is read through core.db_utils.get_db.
+    Use the caller's ORM session, raw connection or ledger runner when supplied.
     """
     if managed_by_environment():
         return settings.spoolman_url.strip()
-    if db is not None:
+    if run is not None:
+        row = run("SELECT value FROM system_config WHERE key=:key", {"key": SPOOLMAN_KEY}).fetchone()
+        stored = _decode(row[0]) if row else None
+    elif db is not None:
         from core.models import SystemConfig
         row = db.query(SystemConfig).filter(SystemConfig.key == SPOOLMAN_KEY).first()
         stored = _decode(row.value) if row else None

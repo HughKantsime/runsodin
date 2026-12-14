@@ -1,6 +1,6 @@
-"""090 extensions to the source-pinned 019 and 023 contracts.
+"""091 extensions to the source-pinned 019 and 023 contracts.
 
-Keep the old table projection for the snapshot graph and pre-090 databases.
+Keep the old table projection for the snapshot graph and pre-091 databases.
 Only the migration, cleanup and storage report need the extra column.
 """
 from types import FunctionType
