@@ -1222,9 +1222,9 @@ def main():
             assert c.execute(text("SELECT id,title FROM " + DEFERRED)).all() == [('roundtrip032', 'kept')]
             assert c.execute(text("SELECT operation_id,captured_single_tenant FROM " + TENANCY)).all() == [('roundtrip033', True)]
             assert c.execute(text("SELECT job_id,alert_kind,attempts FROM " + OUTBOX)).all() == [(990034, 'queue_added', 0)]
-            assert c.execute(text("SELECT timelapse_id,digest,byte_count,relative_name,phase,verified_at "
+            assert c.execute(text("SELECT timelapse_id,digest,byte_count,relative_name,phase,verified_at IS NOT NULL "
                                   "FROM timelapse_archive_copies WHERE nonce='roundtrip099'")).one() == (
-                990099, 'a'*64, 123, '2026/roundtrip.mp4', 'claimed', None)
+                990099, 'a'*64, 123, '2026/roundtrip.mp4', 'claimed', True)
             assert c.execute(text("SELECT external_id,density_g_cm3,multi_color_hexes,multi_color_direction,"
                                   "spoolman_filament_id,custom_fields FROM filament_library WHERE id=990046")).one() == (
                 'catalogue-roundtrip', 1.24, ['112233', '445566'], 'coaxial', 990046, {'batch': 'F-42'})

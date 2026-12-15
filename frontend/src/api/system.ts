@@ -233,7 +233,7 @@ export type FrameStorage = Record<'ready' | 'capturing' | 'failed' | 'attention'
   issues: { id: number; reason: string }[]
 }
 
-type ArchiveSettings = { enabled: boolean; days: number }
+type ArchiveSettings = { enabled: boolean; days: number; same_disk?: boolean }
 type ArchiveStatus = ArchiveSettings & {
   folder: 'not_set' | 'offline' | 'ready'
   message?: string
@@ -250,7 +250,7 @@ type ArchiveStatus = ArchiveSettings & {
 export const timelapseArchive = {
   get: (): Promise<ArchiveStatus> => fetchAPI('/config/timelapse-archive'),
   set: (settings: ArchiveSettings): Promise<ArchiveStatus> => fetchAPI('/config/timelapse-archive', {
-    method: 'PUT', body: JSON.stringify(settings),
+    quiet: true, method: 'PUT', body: JSON.stringify(settings),
   }),
 }
 

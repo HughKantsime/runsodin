@@ -7,6 +7,7 @@ from .ownership import (freeze_running_link, job_waits_for_print_measurement, li
                         manual_estimate_without_file_owner, printer_only_attempt, printer_only_attempt_reason, printer_only_context)
 from .access import archive_visibility, assert_archive_access
 from .settlement_data import settlement_actors
+from .timelapse_archive_storage import SameDisk
 
 __all__ = ["freeze_running_link", "job_waits_for_print_measurement", "linked_print_measurement",
            "printer_only_attempt", "printer_only_attempt_reason", "printer_only_context", "manual_estimate_without_file_owner",
@@ -56,9 +57,9 @@ def archive_status(db, root):
     return status(db, root)
 
 
-def configure_archive(db, root, enabled, days):
+def configure_archive(db, root, enabled, days, *, same_disk=False):
     from .timelapse_archive import configure
-    configure(db, root, enabled, days)
+    configure(db, root, enabled, days, same_disk=same_disk)
 
 
 def timelapse_archive_badges(db, items):

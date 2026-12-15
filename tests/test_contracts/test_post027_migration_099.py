@@ -15,6 +15,10 @@ def test_archive_upgrade_replay_and_phase_guard(native_engine):
     table = migration.copies
     assert migration.MIGRATION_ID in bootstrap_database(native_engine)['applied']
     with native_engine.begin() as c:
+        assert any(i['column_names'] == ['phase', 'created_at'] for i in inspect(c).get_indexes(table.name))
+        c.exec_driver_sql('DROP INDEX ix_timelapse_archive_queue')
+        with pytest.raises(MigrationError):
+            migration.validate(c)
         table.drop(c)
         c.execute(text('DELETE FROM odin_schema_migrations WHERE migration_id=:id'), {'id': migration.MIGRATION_ID})
     assert bootstrap_database(native_engine)['applied'] == [migration.MIGRATION_ID]
@@ -52,8 +56,8 @@ def test_sqlite_archive_receipt_restore_and_missing_table(tmp_path):
     backup.apply_pending_restore(url, pid_file=None)
     bootstrap_database(engine)
     with engine.connect() as c:
-        assert c.execute(text('SELECT nonce,phase,verified_at FROM timelapse_archive_copies')).one() == (
-            'saved', 'claimed', None)
+        assert c.execute(text('SELECT nonce,phase,verified_at IS NOT NULL FROM timelapse_archive_copies')).one() == (
+            'saved', 'claimed', True)
     engine.dispose()
     assert backup.finalize_pending_restore(url, pid_file=None)['status'] == 'restored'
     with engine.begin() as c:

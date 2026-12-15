@@ -5,9 +5,10 @@ from importlib import import_module
 import json
 import logging
 import os
-import re
 import threading
+from time import monotonic
 import uuid
+from weakref import WeakKeyDictionary
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -34,15 +35,26 @@ def policy(db):
     return saved.get('enabled') is True, saved.get('days', 14), saved.get('marker')
 
 
-def configure(db, root, enabled, days):
-    _, _, marker = policy(db)
+def configure(db, root, enabled, days, *, same_disk=False):
+    saved = read_config_mapping(db, SETTING)
+    marker = saved.get('marker')
+    pending = saved.get('pending', False)
     if enabled:
+        db.rollback()
         try:
-            with storage.folder(root, marker, enable=True) as (_, marker):
-                pass
+            with storage.folder(root, marker, pending=pending) as (fd, present):
+                storage.probe(fd, root, first=not present, same_disk=same_disk)
+                if not marker:
+                    marker = uuid.uuid4().hex
+                    write_config_text(db, SETTING, json.dumps(dict(
+                        enabled=False, days=saved.get('days', 14), marker=marker, pending=True)))
+                    db.commit()
+                if not present:
+                    storage.write_marker(fd, marker)
+                pending = False
         except (OSError, RuntimeError):
             raise storage.ArchiveError('Cannot open the archive folder. Check its mount and permissions.') from None
-    write_config_text(db, SETTING, json.dumps(dict(enabled=enabled, days=days, marker=marker)))
+    write_config_text(db, SETTING, json.dumps(dict(enabled=enabled, days=days, marker=marker, pending=pending)))
 
 
 # No user or audience membership can exempt this background copy from controlled retention.
@@ -51,7 +63,8 @@ _files, _ = file_visibility(None, 'a.print_file_id')
 _RECORDINGS = """
     SELECT t.id AS timelapse_id, t.ownership_operation_id AS nonce, p.name AS printer_name,
            t.created_at AS recorded, v.completed_at AS published, f.digest_sha256 AS digest, f.byte_count,
-           (a.owner_state='known' AND a.capture_printer_shared IS FALSE
+           (t.created_at IS NOT NULL AND v.completed_at IS NOT NULL AND f.digest_sha256 IS NOT NULL
+            AND a.owner_state='known' AND a.capture_printer_shared IS FALSE
             AND a.education_submission_id IS NULL AND t.retirement_operation_id IS NULL
             AND NOT EXISTS (SELECT 1 FROM education_submissions s
                 WHERE s.job_id=a.scheduled_job_id OR s.print_file_id=a.print_file_id
@@ -60,7 +73,7 @@ _RECORDINGS = """
                 WHERE (l.version_nonce=t.ownership_operation_id OR
                        (l.version_nonce IS NULL AND l.timelapse_id=t.id)) AND l.state='attention')
             AND t.ownership_operation_id NOT IN (SELECT source_nonce FROM timelapse_publications
-                WHERE kind IN ('trim','speed') AND state IN ('active','blocked'))
+                WHERE frame_namespace_id IS NULL AND kind IN ('trim','speed') AND state IN ('active','blocked'))
             AND """ + _jobs + " AND " + _files + """) AS allowed
     FROM timelapses t
     LEFT JOIN printers p ON p.id=t.printer_id
@@ -68,7 +81,7 @@ _RECORDINGS = """
         AND a.timelapse_id=t.id AND a.printer_id=t.printer_id AND a.filename=t.filename
         AND a.scheduled_job_id=t.print_job_id
     LEFT JOIN timelapse_publications v ON v.result_nonce=t.ownership_operation_id
-        AND v.result_tid=t.id AND v.destination_path=t.filename AND v.kind<>'frame'
+        AND v.result_tid=t.id AND v.destination_path=t.filename AND v.frame_namespace_id IS NULL AND v.kind<>'frame'
         AND v.state='complete' AND v.phase='complete'
     LEFT JOIN timelapse_publication_facts f ON f.operation_id=v.operation_id AND f.role='output'
         AND f.relative_path=v.private_name
@@ -76,25 +89,26 @@ _RECORDINGS = """
 """
 
 
-def recordings(db, nonce=None):
-    query = _RECORDINGS
-    if nonce is not None:
-        query += ' AND t.ownership_operation_id=:nonce'
-    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- fixed controlled visibility fragments, bound nonce
-    rows = db.execute(text(query + ' ORDER BY v.completed_at,t.id'), {**_params, 'nonce': nonce})
-    for row in rows.mappings():
-        item = dict(row)
-        for field in ('recorded', 'published'):
-            if item[field]:
-                stamp = datetime.fromisoformat(str(item[field]))
-                item[field] = stamp.astimezone(timezone.utc).replace(tzinfo=None) if stamp.tzinfo else stamp
-        item['allowed'] = bool(item['allowed'] and item['recorded'] and item['published']
-                               and re.fullmatch('[a-f0-9]{64}', item['digest'] or ''))
-        yield item
+def cutoff(db, days):
+    stamp = now() - timedelta(days=days)
+    return stamp.replace(tzinfo=timezone.utc) if db.get_bind().dialect.name == 'postgresql' else stamp
 
 
-def current(db, row):
-    item = next(recordings(db, row['nonce']), None)
+def recordings(db, row, *, check_setting=False):
+    # Publication facts enforce a 64-character lowercase SHA-256 for every output.
+    query = _RECORDINGS + ' AND t.id=:tid AND t.ownership_operation_id=:nonce'
+    params = {**_params, 'tid': row['timelapse_id'], 'nonce': row['nonce']}
+    if check_setting:
+        enabled, days, _ = policy(db)
+        if not enabled:
+            return None
+        query += ' AND v.completed_at<=:cutoff'
+        params['cutoff'] = cutoff(db, days)
+    return db.execute(text(query + ' LIMIT 1'), params).mappings().first()
+
+
+def current(db, row, *, check_setting=False):
+    item = recordings(db, row, check_setting=check_setting)
     if not item or not item['allowed']:
         return False
     if any(item[key] != row[key] for key in ('digest', 'byte_count', 'timelapse_id')):
@@ -102,39 +116,46 @@ def current(db, row):
     return True
 
 
+# A restored claim may already have a final file, even before re-verification.
+_EMPTY = """c.phase IN ('claimed','failed') AND c.temporary_name IS NULL AND c.verified_at IS NULL"""
+
+
 def status(db, root):
-    enabled, days, marker = policy(db)
+    saved = read_config_mapping(db, SETTING)
+    enabled, days, marker = saved.get('enabled') is True, saved.get('days', 14), saved.get('marker')
     result = dict(enabled=enabled, days=days, folder='not_set', verified=0, bytes=0, waiting=0,
                   kept=0, failed=0, reasons=[], delete_pending=0,
                   last_run=read_config_mapping(db, LAST_RUN).get('time'))
     if not os.getenv(storage.ENV) and not marker:
         return result
+    pending = saved.get('pending', False)
+    counts = """WITH recordings AS (""" + _RECORDINGS + """),
+        queue AS (
+            SELECT c.*, (r.allowed IS TRUE AND c.phase <> 'delete_pending') AS active
+            FROM timelapse_archive_copies c LEFT JOIN recordings r ON r.nonce=c.nonce
+                AND r.timelapse_id=c.timelapse_id WHERE c.phase <> 'deleted'
+        )
+        SELECT
+            (SELECT count(*) FROM recordings WHERE allowed IS NOT TRUE) AS kept,
+            (SELECT count(*) FROM recordings r LEFT JOIN timelapse_archive_copies c ON c.nonce=r.nonce
+                WHERE r.allowed AND r.published<=:cutoff AND
+                (c.phase IS NULL OR c.phase IN ('deleted','claimed','copying'))) AS waiting,
+            count(CASE WHEN active AND phase='verified' THEN 1 END) AS verified,
+            coalesce(sum(CASE WHEN active AND phase='verified' THEN byte_count END),0) AS bytes,
+            count(CASE WHEN NOT active AND NOT (""" + _EMPTY + """) THEN 1 END) AS delete_pending,
+            count(reason) AS failed FROM queue c"""
+    result.update(db.execute(text(counts), {**_params, 'cutoff': cutoff(db, days)}).mappings().one())
+    if result['failed']:
+        result['reasons'] = list(db.scalars(select(copies.c.reason).where(
+            copies.c.phase != 'deleted', copies.c.reason.is_not(None)).distinct()))
+    db.rollback()
     if os.getenv(storage.ENV):
         try:
-            with storage.folder(root, marker):
+            with storage.folder(root, marker, pending=pending):
                 result['folder'] = 'ready'
         except (OSError, RuntimeError, storage.ArchiveError) as error:
             result['folder'] = 'offline'
             result['message'] = str(error) if isinstance(error, storage.ArchiveError) else 'Check the mount and permissions.'
-    items = list(recordings(db))
-    eligible = {r['nonce']: r for r in items if r['allowed']}
-    result['kept'] = sum(not r['allowed'] for r in items)
-    cutoff = now() - timedelta(days=days)
-    pending = {r['nonce'] for r in eligible.values() if r['published'] <= cutoff}
-    for row in db.execute(select(copies).where(copies.c.phase != 'deleted')).mappings():
-        phase = row['phase']
-        if phase == 'delete_pending' or row['nonce'] not in eligible:
-            result['delete_pending'] += 1
-        elif phase == 'verified':
-            result['verified'] += 1
-            result['bytes'] += row['byte_count']
-        if row['reason']:
-            result['failed'] += 1
-            if row['reason'] not in result['reasons']:
-                result['reasons'].append(row['reason'])
-        if phase not in ('claimed', 'copying'):
-            pending.discard(row['nonce'])
-    result['waiting'] = len(pending)
     return result
 
 
@@ -156,43 +177,64 @@ def change(engine, row, phase, **values):
     row.update(values)
 
 
+_next_review = WeakKeyDictionary()
+
+
+def review_receipts(db):
+    """One runner per engine. Reconcile from open receipts, even while offline."""
+    engine = db.get_bind()
+    if monotonic() < _next_review.get(engine, 0):
+        return
+    if not db.scalar(select(copies.c.nonce).where(
+            copies.c.phase.in_(('claimed', 'copying', 'failed', 'verified'))).limit(1)):
+        return
+    stale = """ NOT EXISTS (SELECT 1 FROM (""" + _RECORDINGS + """) r
+        WHERE r.timelapse_id=c.timelapse_id AND r.nonce=c.nonce AND r.allowed)"""
+    db.execute(text('DELETE FROM timelapse_archive_copies AS c WHERE ' + _EMPTY + ' AND ' + stale), _params)
+    db.execute(text("""UPDATE timelapse_archive_copies AS c SET phase='delete_pending',
+        attempts=0, next_attempt_at=NULL, reason=NULL, updated_at=:stamp
+        WHERE phase IN ('claimed','copying','failed','verified') AND NOT (""" + _EMPTY + ') AND ' + stale),
+        {**_params, 'stamp': now()})
+    db.commit()
+    _next_review[engine] = monotonic() + 60
+
+
 def plan(db, enabled, days):
-    """Record pending removals even when the mount is offline or new copies are paused."""
-    items = [item for item in recordings(db) if item['allowed']]
-    eligible = {item['nonce'] for item in items}
-    rows = {r['nonce']: dict(r) for r in db.execute(select(copies).order_by(copies.c.created_at)).mappings()}
-    due = None
-    for nonce, row in rows.items():
-        if row['phase'] == 'deleted':
-            continue
-        if nonce not in eligible and row['phase'] != 'delete_pending':
-            row.update(phase='delete_pending', attempts=0, next_attempt_at=None, reason=None)
-            db.execute(copies.update().where(copies.c.nonce == nonce).values(
-                phase='delete_pending', attempts=0, next_attempt_at=None, reason=None, updated_at=now()))
-        if row['phase'] == 'delete_pending' and not due and ready(row):
-            due = row
-    if due:
-        return due
-    cutoff = now() - timedelta(days=days)
-    for item in items:
-        prior = rows.get(item['nonce'])
-        old_enough = item['published'] <= cutoff
-        if prior and prior['phase'] not in ('deleted', 'verified'):
-            if ready(prior) and ((enabled and old_enough) or prior['temporary_name']):
-                return {**prior, 'cleanup_only': not enabled or not old_enough}
-        elif enabled and old_enough and (not prior or prior['phase'] == 'deleted'):
-            values = {key: item[key] for key in ('nonce', 'timelapse_id', 'digest', 'byte_count')}
-            values.update(relative_name=storage.relative_name(item), temporary_name=None, phase='claimed',
-                          reason=None, attempts=0, verified_at=None, next_attempt_at=None, updated_at=now())
-            if prior:
-                db.execute(copies.update().where(copies.c.nonce == item['nonce']).values(**values))
-            else:
-                db.execute(copies.insert().values(**values))
-            return values
-
-
-def ready(row):
-    return not row['next_attempt_at'] or row['next_attempt_at'] <= now()
+    due = (copies.c.next_attempt_at.is_(None) | (copies.c.next_attempt_at <= now()))
+    row = db.execute(select(copies).where(copies.c.phase == 'delete_pending', due)
+                     .order_by(copies.c.created_at).limit(1)).mappings().first()
+    if row:
+        return dict(row)
+    params = {**_params, 'cutoff': cutoff(db, days), 'enabled': enabled, 'stamp': now()}
+    retry = """SELECT c.*, NOT (:enabled AND r.published<=:cutoff) AS cleanup_only
+        FROM timelapse_archive_copies c JOIN (""" + _RECORDINGS + """) r
+        ON r.timelapse_id=c.timelapse_id AND r.nonce=c.nonce
+        WHERE c.phase IN ('claimed','copying','failed') AND r.allowed
+        AND (c.next_attempt_at IS NULL OR c.next_attempt_at<=:stamp)
+        AND (c.temporary_name IS NOT NULL OR (:enabled AND r.published<=:cutoff))
+        ORDER BY c.created_at LIMIT 1"""
+    if enabled or db.scalar(select(copies.c.nonce).where(copies.c.temporary_name.is_not(None),
+                            copies.c.phase.in_(('claimed','copying','failed')), due).limit(1)):
+        row = db.execute(text(retry), params).mappings().first()
+        if row:
+            return dict(row)
+    if not enabled:
+        return
+    oldest = """SELECT r.nonce, r.timelapse_id, r.digest, r.byte_count, r.recorded, r.printer_name, c.phase
+        FROM (""" + _RECORDINGS + """) r
+        LEFT JOIN timelapse_archive_copies c ON c.nonce=r.nonce
+        WHERE (c.phase IS NULL OR c.phase='deleted') AND r.allowed AND r.published<=:cutoff
+        ORDER BY r.published,r.timelapse_id LIMIT 1"""
+    item = db.execute(text(oldest), params).mappings().first()
+    if item:
+        values = {key: item[key] for key in ('nonce', 'timelapse_id', 'digest', 'byte_count')}
+        values.update(relative_name=storage.relative_name(item), temporary_name=None, phase='claimed',
+                      reason=None, attempts=0, verified_at=None, next_attempt_at=None, updated_at=now())
+        if item['phase']:
+            db.execute(copies.update().where(copies.c.nonce == item['nonce']).values(**values))
+        else:
+            db.execute(copies.insert().values(**values))
+        return values
 
 
 def admit(engine, root, row):
@@ -213,32 +255,37 @@ def process(engine, root, archive, marker, row, enabled, stop):
     if stop.is_set():
         return
     with storage.year_folder(archive, row, create=enabled and not deleting) as fd:
-        storage.remove_temp(fd, row)
+        storage.remove_temp(fd, row, root, archive, marker)
         if deleting:
-            if fd is not None:
-                storage.verified(fd, name, row, stop, delete_from=(archive, marker))
+            if fd is None or not storage.verified(fd, name, row, stop, delete_from=(root, archive, marker)):
+                storage.recheck(root, archive, marker)
             change(engine, row, 'deleted', temporary_name=None, verified_at=None)
             return
         if not enabled:
-            change(engine, row, 'claimed', temporary_name=None)
+            # A crash after publishing leaves a finished copy. Keep its record, or a later deletion would miss it.
+            copied = fd is not None and storage.verified(fd, name, row, stop)
+            change(engine, row, 'verified' if copied else 'claimed', temporary_name=None,
+                   verified_at=now() if copied else None)
             return
         source = admit(engine, root, row)
         try:
             if not storage.verified(fd, name, row, stop):
                 temp = name + '.' + uuid.uuid4().hex + '.part'
                 change(engine, row, 'copying', temporary_name=temp)
-                storage.check_marker(archive, marker)
-                storage.copy_video(source, fd, temp, stop, row['byte_count'])
-                if not storage.verified(fd, temp, row, stop):
+                storage.recheck(root, archive, marker)
+
+                def allowed():
+                    with Session(engine) as db:
+                        return current(db, row, check_setting=True)
+
+                finished = storage.copy_video(source, fd, temp, stop, row['byte_count'], allowed)
+                if finished and not storage.verified(fd, temp, row, stop):
                     raise storage.ArchiveError('The temporary archive file is missing.')
-                storage.check_marker(archive, marker)
-                with Session(engine) as db:
-                    allowed = current(db, row) and policy(db)[0]
-                if not allowed:
-                    storage.remove_temp(fd, row)
+                if not finished or not allowed():
+                    storage.remove_temp(fd, row, root, archive, marker)
                     change(engine, row, 'deleted', temporary_name=None)
                     return
-                storage.publish(fd, row, stop, archive, marker)
+                storage.publish(fd, row, stop, root, archive, marker)
         finally:
             os.close(source)
         with Session(engine) as db:
@@ -252,16 +299,21 @@ def run_once(engine, root, stop=None):
     if stop.is_set() or not os.getenv(storage.ENV):
         return False
     with Session(engine) as db:
-        enabled, days, marker = policy(db)
+        _, _, marker = policy(db)
         if not marker:
             return False
-        row = plan(db, enabled, days)
-        write_config_text(db, LAST_RUN, json.dumps({'time': now().isoformat() + 'Z'}))
-        db.commit()
-    if not row:
-        return False
+        review_receipts(db)
     try:
         with storage.folder(root, marker) as (archive, _):
+            with Session(engine) as db:
+                enabled, days, saved = policy(db)
+                if saved != marker or stop.is_set():
+                    return False
+                row = plan(db, enabled, days)
+                write_config_text(db, LAST_RUN, json.dumps({'time': now().isoformat() + 'Z'}))
+                db.commit()
+            if not row:
+                return False
             try:
                 process(engine, root, archive, marker, row, enabled, stop)
             except Exception as error:

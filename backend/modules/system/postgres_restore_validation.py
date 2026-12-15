@@ -96,6 +96,7 @@ def _validate_current_postgres_restore(
         if power_era is not None and power_era < 99:
             allowed_structure = allowed_structure - {
                 'TABLE public timelapse_archive_copies',
+                'INDEX public ix_timelapse_archive_queue',
                 'CONSTRAINT public timelapse_archive_copies timelapse_archive_copies_pkey',
             }
         if power_era in (95, 96, 97):

@@ -3650,7 +3650,15 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 324,
+      "line": 317,
+      "path": "backend/modules/system/sqlite_backup_guards.py",
+      "pattern": "qmark-parameter",
+      "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
+      "source": "actual = connection.execute(\"SELECT sql FROM sqlite_master WHERE type='index' AND name=?\", (migration.queue.name,)).fetchone()"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 328,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -3658,7 +3666,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 328,
+      "line": 332,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",

@@ -49,6 +49,8 @@ Controlled, Education and shared recordings stay in ODIN, as do recordings that 
 Deleting a recording also queues its archive copy for deletion. The same applies if a recording becomes restricted. Turning off new copies does not cancel these deletions. Keep the mount and setting available until the queue is empty.
 After a database restore, ODIN checks saved copies again. If the name or contents differ, it leaves the file alone and reports the problem in Settings.
 
+The database may have no record of copies made after the backup. Restoring the archive folder can also bring back copies you deleted. ODIN neither lists nor deletes these files. Compare the videos in the archive’s year folders with the Timelapses list in ODIN. Check the printer, date and recording ID before removing any unwanted copies by hand.
+
 ## SQLite backup
 
 1. Confirm the data volume has sufficient free space. ODIN requires at least twice the live database size or 16 MiB, whichever is greater.

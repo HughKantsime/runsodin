@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FolderArchive } from 'lucide-react'
+import type { ApiError } from '../../api/client'
 import { timelapseArchive } from '../../api/system'
 import { getCurrentUser } from '../../permissions'
 import { Button, Card } from '../ui'
@@ -17,9 +18,11 @@ export default function TimelapseArchive() {
 function ArchiveSettings() {
   const client = useQueryClient()
   const [draft, setDraft] = useState<{ enabled: boolean; days: string }>()
+  const [confirmed, setConfirmed] = useState(false)
   const query = useQuery({ queryKey, queryFn: timelapseArchive.get, retry: false, refetchInterval: 60000 })
   const save = useMutation({
     mutationFn: timelapseArchive.set, retry: false,
+    onSettled: () => setConfirmed(false),
     onSuccess: data => {
       client.setQueryData(queryKey, data)
       setDraft(undefined)
@@ -28,6 +31,10 @@ function ArchiveSettings() {
   })
   const data = query.data
   const values = draft ?? { enabled: data?.enabled ?? false, days: String(data?.days ?? 14) }
+  const error = save.error as ApiError | null
+  const detail = error?.detail
+  const sameDisk = values.enabled && error?.status === 409 && detail !== null && typeof detail === 'object'
+    && 'code' in detail && detail.code === 'same_disk'
   const days = Number(values.days)
   const valid = values.days !== '' && Number.isInteger(days) && days >= 0 && days <= 3650
   return (
@@ -45,7 +52,7 @@ function ArchiveSettings() {
           {data.message && <p role="alert">{data.message}</p>}
           <label className="flex items-center gap-2 font-medium">
             <input type="checkbox" checked={values.enabled} disabled={save.isPending || (!values.enabled && data.folder === 'offline')}
-              onChange={event => setDraft({ ...values, enabled: event.target.checked })} />
+              onChange={event => { save.reset(); setConfirmed(false); setDraft({ ...values, enabled: event.target.checked }) }} />
             Copy finished timelapses to the archive
           </label>
           <p>ODIN keeps the originals. Deleting a recording also removes its copy when the archive is online.</p>
@@ -57,11 +64,15 @@ function ArchiveSettings() {
             days
           </label>
           {!valid && <p role="alert">Enter a whole number from 0 to 3650.</p>}
-          <Button disabled={!draft || !valid || save.isPending || query.isError}
-            onClick={() => save.mutate({ enabled: values.enabled, days })}>
+          {save.isError && <p role="alert">{save.error.message || 'Could not save the archive settings.'}</p>}
+          {sameDisk && <label className="flex items-center gap-2">
+            <input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
+            Save copies on the same disk anyway
+          </label>}
+          <Button disabled={!draft || !valid || save.isPending || query.isError || (sameDisk && !confirmed)}
+            onClick={() => save.mutate({ enabled: values.enabled, days, ...(sameDisk && confirmed && { same_disk: true }) })}>
             {save.isPending ? 'Saving…' : 'Save archive settings'}
           </Button>
-          {save.isError && <p role="alert">{save.error.message || 'Could not save the archive settings.'}</p>}
           {save.isSuccess && !draft && <p role="status">Archive settings saved.</p>}
           <dl className="divide-y divide-[var(--brand-card-border)]">
             {[

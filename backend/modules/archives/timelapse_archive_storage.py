@@ -1,11 +1,13 @@
 """Archive I/O. All paths below the marker are single components relative to pinned folders."""
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from datetime import datetime
 import errno
 import hashlib
 import os
 from pathlib import Path
 import re
 import stat
+from time import monotonic
 import uuid
 
 from core.timelapse_rename import rename_noreplace, RenameUnavailable
@@ -29,28 +31,30 @@ def sync_directory(fd):
             raise
 
 
-def check_marker(fd, expected):
+def check_marker(fd, expected, *, pending=False):
     try:
         marker = os.open(MARKER, READ, dir_fd=fd)
     except FileNotFoundError:
-        if expected:
+        if expected and not pending:
             raise ArchiveError('The archive marker is missing. Check the mount.')
-        return
+        return False
     try:
         if (not expected or not stat.S_ISREG(os.fstat(marker).st_mode)
                 or os.read(marker, 64) != expected.encode()):
             raise ArchiveError('This archive belongs to another installation or its marker has changed.')
     finally:
         os.close(marker)
+    return True
 
 
 @contextmanager
-def folder(root, expected, *, enable=False):
+def folder(root, expected, *, pending=False):
     configured = os.getenv(ENV)
     if not configured or not os.path.isabs(configured):
         raise ArchiveError('Set an absolute path for the archive folder.')
     path = Path(configured).resolve(strict=True)
-    for primary in (Path('/data'), Path(os.getenv('ODIN_DATA_DIR', '/data')), Path(root)):
+    primaries = {Path('/data'), Path(os.getenv('ODIN_DATA_DIR', '/data')), Path(root)}
+    for primary in primaries:
         primary = primary.resolve()
         if path.is_relative_to(primary) or primary.is_relative_to(path):
             raise ArchiveError('Choose an archive folder outside ODIN’s data and timelapse folders.')
@@ -59,18 +63,72 @@ def folder(root, expected, *, enable=False):
         for part in path.parts[1:]:
             parent, fd = fd, os.open(part, DIRECTORY, dir_fd=fd)
             os.close(parent)
-        check_marker(fd, expected)
-        if enable and not expected:
-            expected = uuid.uuid4().hex
-            with os.fdopen(os.open(MARKER, CREATE, 0o600, dir_fd=fd), 'wb') as handle:
-                handle.write(expected.encode())
-                handle.flush()
-                os.fsync(handle.fileno())
-            sync_directory(fd)
-            check_marker(fd, expected)
-        yield fd, expected
+        identity = os.fstat(fd)
+        for primary in primaries:
+            with suppress(FileNotFoundError):
+                if os.path.samestat(identity, primary.stat()):
+                    raise ArchiveError('Choose an archive folder outside ODIN’s data and timelapse folders.')
+        yield fd, check_marker(fd, expected, pending=pending)
     finally:
         os.close(fd)
+
+
+class SameDisk(ArchiveError):
+    pass
+
+
+def recheck(root, archive, marker):
+    with folder(root, marker) as (current, _):
+        if not os.path.samestat(os.fstat(current), os.fstat(archive)):
+            raise ArchiveError('The archive folder changed. Check the mount.')
+
+
+def move(fd, temp, name):
+    try:
+        rename_noreplace(fd, temp, fd, name)
+    except RenameUnavailable:
+        os.link(temp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+        os.unlink(temp, dir_fd=fd)
+
+
+@contextmanager
+def small_file(fd, data):
+    name = '.odin-' + uuid.uuid4().hex
+    handle = os.open(name, CREATE, 0o600, dir_fd=fd)
+    try:
+        with os.fdopen(handle, 'wb') as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        yield name
+    finally:
+        with suppress(FileNotFoundError):
+            os.unlink(name, dir_fd=fd)
+
+
+def write_marker(fd, marker):
+    # A crash must never leave a partial ID at the permanent name.
+    with small_file(fd, marker.encode()) as temp:
+        move(fd, temp, MARKER)
+    sync_directory(fd)
+    check_marker(fd, marker)
+
+
+def probe(fd, root, *, first, same_disk):
+    if first and not same_disk and os.fstat(fd).st_dev == os.stat(root).st_dev:
+        raise SameDisk('The archive folder is on the same disk as ODIN’s recordings. '
+                       'Your network drive may not be mounted.')
+    try:
+        with small_file(fd, b'1') as source, small_file(fd, b'2') as target:
+            try:
+                move(fd, source, target)
+            except FileExistsError:
+                os.unlink(target, dir_fd=fd)
+                move(fd, source, target)
+                return
+    except OSError:
+        pass
+    raise ArchiveError('ODIN cannot save copies safely in this folder. Check its permissions or choose another folder.')
 
 
 def suffix(row):
@@ -81,7 +139,7 @@ def suffix(row):
 
 def relative_name(row):
     name = re.sub(r'[^a-zA-Z0-9 _-]', '_', row['printer_name'] or '')[:72].strip() or 'Printer'
-    date = row['recorded'].date().isoformat()
+    date = datetime.fromisoformat(str(row['recorded'])).date().isoformat()
     return f"{date[:4]}/Printer-{name}-{date}{suffix(row)}"
 
 
@@ -118,9 +176,10 @@ def year_folder(fd, row, *, create=False):
         os.close(year_fd)
 
 
-def remove_temp(fd, row):
+def remove_temp(fd, row, root, archive, marker):
     names(row)
     if fd is not None and row['temporary_name']:
+        recheck(root, archive, marker)
         try:
             os.unlink(row['temporary_name'], dir_fd=fd)
         except FileNotFoundError:
@@ -143,7 +202,7 @@ def verified(fd, name, row, stop, *, delete_from=None):
                 raise InterruptedError()
             digest.update(chunk)
         if delete_from:
-            check_marker(*delete_from)
+            recheck(*delete_from)
         current = os.stat(name, dir_fd=fd, follow_symlinks=False)
         if (digest.hexdigest() != row['digest'] or not os.path.samestat(before, current)
                 or current.st_size != before.st_size or current.st_mtime_ns != before.st_mtime_ns):
@@ -154,11 +213,16 @@ def verified(fd, name, row, stop, *, delete_from=None):
         return True
 
 
-def copy_video(source, fd, temp, stop, size):
+def copy_video(source, fd, temp, stop, size, allowed):
+    next_check = monotonic() + 10
     with os.fdopen(os.open(temp, CREATE, 0o600, dir_fd=fd), 'wb') as handle:
         while size:
             if stop.is_set():
                 raise InterruptedError()
+            if monotonic() >= next_check:
+                if not allowed():
+                    return False
+                next_check = monotonic() + 10
             chunk = os.read(source, min(size, 1024 * 1024))
             if not chunk:
                 raise ArchiveError('The original recording changed during the copy.')
@@ -168,31 +232,16 @@ def copy_video(source, fd, temp, stop, size):
             raise ArchiveError('The original recording changed during the copy.')
         handle.flush()
         os.fsync(handle.fileno())
+    return True
 
 
-def publish(fd, row, stop, archive, marker):
+def publish(fd, row, stop, root, archive, marker):
     _, name = names(row)
-    temp = row['temporary_name']
-    check_marker(archive, marker)
+    recheck(root, archive, marker)
     try:
-        try:
-            rename_noreplace(fd, temp, fd, name)
-        except RenameUnavailable:
-            # A hard link also publishes atomically without replacing another file.
-            try:
-                os.link(temp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
-            except OSError as error:
-                if error.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM, errno.ENOSYS):
-                    raise
-                # Some shares support neither primitive. Create exclusively and verify
-                # again. A partial final file is a conflict, never permission to replace it.
-                with os.fdopen(os.open(temp, READ, dir_fd=fd), 'rb') as source:
-                    copy_video(source.fileno(), fd, name, stop, row['byte_count'])
-                if not verified(fd, name, row, stop):
-                    raise ArchiveError('The archive copy could not be confirmed.')
-            remove_temp(fd, row)
+        move(fd, row['temporary_name'], name)
     except FileExistsError:
         if not verified(fd, name, row, stop):
             raise
-        remove_temp(fd, row)
+        remove_temp(fd, row, root, archive, marker)
     sync_directory(fd)

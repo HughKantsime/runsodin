@@ -1,8 +1,10 @@
 """Real published descriptors, a separate local archive and the single capture worker."""
+import os
 import threading
+from pathlib import Path
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
 from tests.test_contracts.test_timelapse_device_renumber import (
@@ -12,16 +14,22 @@ from tests.test_contracts.test_timelapse_device_renumber import (
 
 
 @pytest.fixture
-def archive(activated, monkeypatch):
+def unconfigured(activated, monkeypatch):
     from modules.archives import timelapse_archive as worker
     client, engine, root, tid, nonce, token = activated
     folder = root.with_name('archive')
     folder.mkdir()
     monkeypatch.setenv('ODIN_TIMELAPSE_ARCHIVE_DIR', str(folder))
-    with Session(engine) as db:
-        worker.configure(db, root, True, 0)
-        db.commit()
     return worker, folder, engine, root, tid, nonce, client, {'Authorization': 'Bearer ' + token}
+
+
+@pytest.fixture
+def archive(unconfigured):
+    worker, _, engine, root, *_ = unconfigured
+    with Session(engine) as db:
+        worker.configure(db, root, True, 0, same_disk=True)
+        db.commit()
+    return unconfigured
 
 
 @pytest.mark.parametrize('damage', ['missing', 'foreign', 'unmounted'])
@@ -137,14 +145,19 @@ def test_setting_permission_audit_paths_and_defaults(review_db, tmp_path, monkey
         marker.write_text('x'*32)
         assert 'another installation' in client.put(url, json=body).json()['detail']
         marker.unlink()
-        for invalid in ({'enabled': 1}, {'days': -1}, {'days': 3651}, {'days': '0'}, {'path': '/'}):
+        for invalid in ({'enabled': 1}, {'days': -1}, {'days': 3651}, {'days': '0'}, {'path': '/'}, {'same_disk': 1}):
             assert client.put(url, json={**body, **invalid}).status_code == 422
-        assert client.put(url, json=body).json()['enabled']
+        refused = client.put(url, json=body)
+        assert refused.status_code == 409 and refused.json()['detail']['code'] == 'same_disk'
+        assert 'same disk' in refused.json()['detail']['message']
+        assert not list(folder.iterdir())
+        assert client.put(url, json={**body, 'same_disk': True}).json()['enabled']
         assert client.get(url).json()['folder'] == 'ready'
         assert len(marker.read_text()) == 32
         with Session(review_db.get_bind()) as db:
             audit = db.execute(text("SELECT details FROM audit_logs WHERE action='config.updated'")).scalar_one()
             assert 'timelapse_archive' in str(audit) and marker.read_text() not in str(audit)
+            assert 'same_disk' in str(audit)
 
 
 @pytest.mark.parametrize('kind', ['controlled', 'shared', 'shared_printer', 'education', 'term', 'attention', 'undigested', 'edit'])
@@ -244,6 +257,7 @@ def test_failures_back_off_without_overwrite(archive, fault, monkeypatch):
         def corrupt(*args):
             worker_copy(*args)
             next(folder.glob('*/*.part')).write_bytes(b'X'*len(original))
+            return True
         worker_copy = worker.storage.copy_video
         monkeypatch.setattr(worker.storage, 'copy_video', corrupt)
     else:
@@ -328,6 +342,12 @@ def test_archive_without_native_rename_or_folder_sync(archive, monkeypatch, link
     monkeypatch.setattr(os, 'fsync', file_sync)
     if not link_supported:
         monkeypatch.setattr(os, 'link', no_link)
+        with Session(engine) as db, pytest.raises(ValueError, match='safely'):
+            worker.configure(db, root, True, 0)
+        assert list(folder.iterdir()) == [folder / '.odin-archive']
+        worker.run_once(engine, root)
+        assert not list(folder.glob('*/*.mp4'))
+        return
     worker.run_once(engine, root)
     copy, = folder.glob('*/*.mp4')
     assert copy.read_bytes() == next(root.glob('encode_*.mp4')).read_bytes()
@@ -345,7 +365,8 @@ def test_shutdown_and_symlinked_year_never_escape(archive):
     assert not worker.run_once(engine, root, stop)
     with Session(engine) as db:
         assert db.execute(worker.copies.select()).first() is None
-        year = next(worker.recordings(db))['recorded'].year
+        year = db.scalar(text('SELECT created_at FROM timelapses LIMIT 1'))
+        year = str(year)[:4]
     (folder / str(year)).symlink_to(root)
     original = list(root.glob('*.mp4'))
     worker.run_once(engine, root)
@@ -394,3 +415,262 @@ def test_daemon_skips_unconfigured_and_stops_on_exit(review_db, monkeypatch, tmp
     monkeypatch.setenv('ODIN_TIMELAPSE_ARCHIVE_DIR', str(tmp_path / 'mount'))
     timelapse_capture.main_loop()
     assert stop.is_set()
+
+
+@pytest.mark.parametrize('primary', ['data', 'recordings'])
+def test_second_mount_of_primary_is_refused(unconfigured, monkeypatch, primary):
+    worker, folder, engine, root, *_ = unconfigured
+    data = root.with_name('data')
+    data.mkdir()
+    monkeypatch.setenv('ODIN_DATA_DIR', str(data))
+    target = data if primary == 'data' else root
+    real_stat = os.stat
+    monkeypatch.setattr(os, 'stat', lambda path, **kw: real_stat(folder if str(path) == str(target) else path, **kw))
+    with Session(engine) as db, pytest.raises(ValueError, match='outside'):
+        worker.configure(db, root, True, 0)
+    assert not list(folder.iterdir())
+
+
+@pytest.mark.parametrize('written', [False, True])
+def test_interrupted_enable_reuses_pending_marker(unconfigured, monkeypatch, written):
+    from tests.test_contracts.test_timelapse_device_renumber import renumber
+    worker, folder, engine, root, *_ = unconfigured
+    renumber(monkeypatch, folder)
+    marker = folder / '.odin-archive'
+    with Session(engine) as db:
+        if written:
+            worker.configure(db, root, True, 0)
+            db.rollback()  # crash before committing the setting and audit
+        else:
+            with monkeypatch.context() as patch:
+                def crash(*args):
+                    raise OSError('interrupted')
+                patch.setattr(worker.storage, 'write_marker', crash)
+                with pytest.raises(ValueError):
+                    worker.configure(db, root, True, 0)
+        enabled, _, saved = worker.policy(db)
+        assert saved and not enabled and marker.exists() == written
+        assert worker.status(db, root)['folder'] == 'ready'
+        marker.write_text('foreign')
+        with pytest.raises(ValueError, match='another installation'):
+            worker.configure(db, root, True, 0)
+        if written:
+            marker.write_text(saved)
+        else:
+            marker.unlink()
+        worker.configure(db, root, True, 0)
+        db.commit()
+        assert worker.policy(db) == (True, 0, saved) and marker.read_text() == saved
+
+
+def test_folder_io_releases_database(unconfigured, monkeypatch):
+    from tests.test_contracts.test_timelapse_device_renumber import renumber
+    worker, folder, engine, root, *_ = unconfigured
+    renumber(monkeypatch, folder)
+    checked_out = set()
+    event.listen(engine, 'checkout', lambda conn, *_: checked_out.add(conn))
+    event.listen(engine, 'checkin', lambda conn, *_: checked_out.discard(conn))
+    original = worker.storage.check_marker
+    checks = []
+
+    def check(*args, **kwargs):
+        checks.append(len(checked_out))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(worker.storage, 'check_marker', check)
+    with Session(engine) as db:
+        worker.configure(db, root, True, 0)
+        db.commit()
+        worker.status(db, root)
+    worker.run_once(engine, root)
+    assert checks and not any(checks)
+
+
+@pytest.mark.parametrize('deleting', [False, True])
+def test_replaced_mount_with_identical_marker(archive, monkeypatch, deleting):
+    worker, folder, engine, root, tid, nonce, client, headers = archive
+    if deleting:
+        worker.run_once(engine, root)
+        assert client.delete(f'/timelapses/{tid}', headers={**headers, 'If-Match': f'"{nonce}"'}).status_code == 204
+    old = folder.with_name('detached')
+    original = worker.storage.verified
+
+    def swap(fd, name, *args, **kwargs):
+        if deleting or name.endswith('.part'):
+            folder.rename(old)
+            folder.mkdir()
+            (folder / '.odin-archive').write_bytes((old / '.odin-archive').read_bytes())
+        return original(fd, name, *args, **kwargs)
+
+    monkeypatch.setattr(worker.storage, 'verified', swap)
+    worker.run_once(engine, root)
+    assert old.exists() and bool(list(old.glob('*/*.mp4'))) == deleting
+    assert not list(folder.glob('*/*.mp4'))
+
+
+@pytest.mark.parametrize('restrict', ['controlled', 'off', 'age'])
+def test_long_copy_stops_between_chunks(archive, monkeypatch, restrict):
+    from tests.test_contracts.test_controlled_parts_retention import mark
+    worker, folder, engine, root, tid, *_ = archive
+    clock = [0]
+    read = os.read
+    reads = []
+
+    def slow_read(fd, size):
+        if list(folder.glob('*/*.part')) and size < 64:
+            reads.append(size)
+            if len(reads) == 1:
+                if restrict == 'controlled':
+                    mark(engine, tid)
+                else:
+                    with Session(engine) as db:
+                        worker.configure(db, root, restrict == 'age', 14)
+                        db.commit()
+                clock[0] += 11
+            return read(fd, 1)
+        return read(fd, size)
+
+    monkeypatch.setattr(worker.storage, 'monotonic', lambda: clock[0], raising=False)
+    monkeypatch.setattr(os, 'read', slow_read)
+    worker.run_once(engine, root)
+    assert len(reads) == 1
+    assert not list(folder.glob('*/*'))
+    with engine.connect() as db:
+        assert db.scalar(text('SELECT phase FROM timelapse_archive_copies')) == 'deleted'
+
+
+def test_offline_no_claim_or_run_and_empty_claim_discarded(archive):
+    worker, folder, engine, root, tid, nonce, client, headers = archive
+    marker = folder / '.odin-archive'
+    marker.rename(folder / 'hidden')
+    assert not worker.run_once(engine, root)
+    with Session(engine) as db:
+        assert worker.status(db, root)['last_run'] is None
+        assert not db.execute(worker.copies.select()).first()
+        db.execute(worker.copies.insert().values(nonce=nonce, phase='claimed', timelapse_id=tid,
+                   relative_name='unused', digest='a'*64, byte_count=2))
+        db.commit()
+    assert client.delete(f'/timelapses/{tid}', headers={**headers, 'If-Match': f'"{nonce}"'}).status_code == 204
+    worker.run_once(engine, root)
+    with Session(engine) as db:
+        assert worker.status(db, root)['delete_pending'] == 0
+        assert not db.execute(worker.copies.select()).first()
+
+
+def test_bounded_queries_and_idle_worker(archive):
+    from core.timelapse_ownership_schema import anchors
+    from core.timelapse_publication_schema import facts, publications, versions
+    worker, _, engine, root, _, nonce, *_ = archive
+    with engine.begin() as db:
+        owner = db.execute(anchors.select().where(anchors.c.operation_id == nonce)).mappings().one()
+        version = db.execute(versions.select().where(versions.c.version_nonce == nonce)).mappings().one()
+        op = db.execute(publications.select().where(publications.c.kind == 'encode')).mappings().one()
+        output = db.execute(facts.select().where(facts.c.operation_id == op['operation_id'],
+                            facts.c.role == 'output')).mappings().one()
+        ids = range(1000, 2999)
+        db.execute(text("""INSERT INTO timelapses(id,printer_id,print_job_id,filename,status,ownership_operation_id)
+                           VALUES(:id,77,444,:name,'ready',:nonce)"""),
+                   [dict(id=i, name=f'{i}.mp4', nonce=str(i)) for i in ids])
+        db.execute(anchors.insert(), [dict(owner, operation_id=str(i), timelapse_id=i, filename=f'{i}.mp4') for i in ids])
+        db.execute(versions.insert(), [dict(version, version_nonce=str(i)) for i in ids])
+        db.execute(publications.insert(), [dict(op, operation_id=str(i), result_nonce=str(i), result_tid=i,
+                   source_timelapse_id=i, destination_path=f'{i}.mp4', private_directory=f'publish_{i}') for i in ids])
+        db.execute(facts.insert(), [dict(output, operation_id=str(i)) for i in ids])
+        db.execute(worker.copies.insert(), [dict(nonce=str(i), timelapse_id=i, phase='verified', relative_name=f'{i}.mp4',
+                   digest=output['digest_sha256'], byte_count=output['byte_count']) for i in ids[:1000]])
+    sizes = []
+
+    @event.listens_for(engine, 'before_cursor_execute')
+    def count(conn, cursor, statement, params, context, many):
+        sql = statement.lower()
+        if ('timelapses ' in sql or 'timelapse_archive_copies' in sql) and sql.lstrip().startswith(('select', 'with')):
+            cursor.execute('SELECT count(*) FROM (' + statement + ') archive_rows', params)
+            sizes.append(('timelapses ' in sql, cursor.fetchone()[0]))
+
+    with Session(engine) as db:
+        state = worker.status(db, root)
+        assert state['verified'] == state['waiting'] == 1000
+    assert worker.run_once(engine, root)
+    assert sizes and sum(size for _, size in sizes) < 20
+    with Session(engine) as db:
+        worker.configure(db, root, False, 0)
+        db.execute(worker.copies.delete())
+        db.commit()
+    sizes.clear()
+    assert not worker.run_once(engine, root)
+    assert not any(recordings for recordings, _ in sizes)
+
+
+def test_restore_limit_documented(review_db):
+    guide = (Path(__file__).parents[2] / 'docs/BACKUP_RESTORE_RUNBOOK.md').read_text()
+    section = guide.split('ODIN_TIMELAPSE_ARCHIVE_DIR', 1)[1].split('\n## ', 1)[0]
+    assert 'Timelapses list' in section and 'by hand' in section and 'after the backup' in section
+
+
+def test_probe_checks_no_replace_and_cleans_both_files(unconfigured, monkeypatch):
+    worker, folder, engine, root, *_ = unconfigured
+
+    def unsafe_move(src, temp, dst, name):
+        os.rename(temp, name, src_dir_fd=src, dst_dir_fd=dst)
+
+    monkeypatch.setattr(worker.storage, 'rename_noreplace', unsafe_move)
+    with Session(engine) as db, pytest.raises(ValueError, match='safely'):
+        worker.configure(db, root, True, 0, same_disk=True)
+    assert not list(folder.iterdir())
+
+
+def test_restored_copy_is_still_deleted_if_restricted(archive):
+    from importlib import import_module
+    from tests.test_contracts.test_controlled_parts_retention import mark
+    worker, folder, engine, root, tid, *_ = archive
+    worker.run_once(engine, root)
+    copy, = folder.glob('*/*.mp4')
+    with engine.begin() as db:
+        import_module('core.schema.migrations.099_timelapse_archive').after_restore(db)
+    mark(engine, tid)
+    with Session(engine) as db:
+        assert worker.status(db, root)['delete_pending'] == 1
+    worker.run_once(engine, root)
+    assert not copy.exists()
+
+
+def test_review_receipts_at_most_once_a_minute(archive, monkeypatch):
+    worker, _, engine, root, *_ = archive
+    clock = [0]
+    monkeypatch.setattr(worker, 'monotonic', lambda: clock[0])
+    worker.run_once(engine, root)
+    checks = []
+
+    @event.listens_for(engine, 'before_cursor_execute')
+    def count(conn, cursor, statement, *args):
+        if 'UPDATE timelapse_archive_copies' in statement and 'timelapses ' in statement:
+            checks.append(clock[0])
+
+    for second in (1, 2, 60, 61):
+        clock[0] = second
+        worker.run_once(engine, root)
+    assert checks == [1, 61]
+
+
+def test_published_copy_is_remembered_after_a_crash_and_turning_off(archive, monkeypatch):
+    worker, folder, engine, root, tid, nonce, client, headers = archive
+    publish = worker.storage.publish
+
+    def crash(*args, **kwargs):
+        publish(*args, **kwargs)
+        raise SystemExit
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker.storage, 'publish', crash)
+        with pytest.raises(SystemExit):
+            worker.run_once(engine, root)
+    assert len(list(folder.glob('*/*.mp4'))) == 1
+    with Session(engine) as db:
+        worker.configure(db, root, False, 0)
+        db.commit()
+    worker.run_once(engine, root)
+    assert client.delete(f'/timelapses/{tid}', headers={**headers, 'If-Match': f'"{nonce}"'}).status_code == 204
+    worker._next_review.clear()
+    for _ in range(2):
+        worker.run_once(engine, root)
+    assert not list(folder.glob('*/*.mp4'))

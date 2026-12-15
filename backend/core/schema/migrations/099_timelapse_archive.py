@@ -1,5 +1,5 @@
 """Copy journal independent of the lifetime of a recording or its numeric ID."""
-from sqlalchemy import (BigInteger, CheckConstraint, Column, DateTime, Integer,
+from sqlalchemy import (BigInteger, CheckConstraint, Column, DateTime, Index, Integer,
                         MetaData, String, Table, Text, inspect, text)
 
 from core.schema.migrator import MigrationError
@@ -22,6 +22,8 @@ copies = Table('timelapse_archive_copies', MetaData(),
     CheckConstraint("phase IN ('claimed','copying','verified','failed','delete_pending','deleted')",
                     name='ck_timelapse_archive_phase'))
 
+queue = Index('ix_timelapse_archive_queue', copies.c.phase, copies.c.created_at)
+
 
 def apply(connection):
     copies.create(connection, checkfirst=True)
@@ -39,8 +41,15 @@ def validate(connection):
             or schema.get_pk_constraint(name)['constrained_columns'] != ['nonce']
             or schema.get_foreign_keys(name) or schema.get_unique_constraints(name)):
         raise MigrationError('Timelapse archive schema differs')
+    indexes = schema.get_indexes(name)
+    if (len(indexes) != 1 or indexes[0]['name'] != queue.name or indexes[0]['unique']
+            or indexes[0]['column_names'] != ['phase', 'created_at']
+            or indexes[0].get('column_sorting') or indexes[0].get('include_columns')
+            or indexes[0].get('dialect_options', {}).get(dialect.name + '_where') is not None):
+        raise MigrationError('Timelapse archive queue index differs')
     # Compare the database's own normalization of the phase CHECK (as in 097).
     reference = copies.to_metadata(MetaData(), name='_check_timelapse_archive')
+    reference.indexes.clear()
     reference._prefixes = ['TEMPORARY']
     reference.create(connection)
     try:
@@ -53,6 +62,7 @@ def validate(connection):
 
 
 def after_restore(connection):
-    # Keep paths and deletion intent. No badge until the worker has read the file again.
+    # Only phase='verified' grants a badge. Keep the timestamp so cleanup can
+    # distinguish a possible final file from a claim that never wrote anything.
     connection.execute(copies.update().where(copies.c.phase == 'verified').values(
-        phase='claimed', verified_at=None, next_attempt_at=None))
+        phase='claimed', next_attempt_at=None))

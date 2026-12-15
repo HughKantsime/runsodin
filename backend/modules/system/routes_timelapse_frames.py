@@ -12,7 +12,7 @@ from core.system_config_values import write_config_text
 from core.timelapse_frame_retirement import SETTING, enabled
 from core.timelapse_manifest import ManifestUnavailable
 from core.timelapse_media_lock import MediaGuardUnavailable
-from modules.archives.services import timelapse_frame_storage, archive_status, configure_archive
+from modules.archives.services import timelapse_frame_storage, archive_status, configure_archive, SameDisk
 
 router = APIRouter()
 TIMELAPSE_ROOT = Path('/data/timelapses')
@@ -46,6 +46,7 @@ def storage(current_user: dict = Depends(require_superadmin()), db: Session = De
 class ArchiveSetting(BaseModel):
     model_config = ConfigDict(extra='forbid')
     enabled: StrictBool
+    same_disk: StrictBool = False
     days: int = Field(strict=True, ge=0, le=3650)
 
 
@@ -57,7 +58,9 @@ def get_archive(current_user: dict = Depends(require_superadmin()), db: Session 
 @router.put('/config/timelapse-archive', tags=['Config'])
 def set_archive(body: ArchiveSetting, current_user: dict = Depends(require_superadmin()), db: Session = Depends(get_db)):
     try:
-        configure_archive(db, TIMELAPSE_ROOT, body.enabled, body.days)
+        configure_archive(db, TIMELAPSE_ROOT, body.enabled, body.days, same_disk=body.same_disk)
+    except SameDisk as error:
+        raise HTTPException(409, {'code': 'same_disk', 'message': str(error)}) from None
     except ValueError as error:
         raise HTTPException(409, str(error)) from None
     log_audit(db, 'config.updated', 'system', details={
