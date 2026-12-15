@@ -44,6 +44,9 @@ def test_each_bambu_model_id_schedules_only_on_its_own_model(fleet, code):
     job = _job_for_file(fleet, code)
     run(fleet)
     status, printer, *_ = rows(fleet, [job])[job]
+    if BAMBU_MODEL_IDS[code] == 'P3C':  # ODIN monitors the P3C but does not send prints to it.
+        assert (status, printer) == ('pending', None)
+        return
     assert status == 'scheduled' and FLEET[printer] == BAMBU_MODEL_IDS[code], (code, printer)
 
 

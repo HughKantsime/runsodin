@@ -146,7 +146,7 @@ class BambuPrinter:
         on_status_update: Optional[Callable[[PrinterStatus], None]] = None,
         client_id: Optional[str] = None,
         on_connection_change: Optional[Callable[[], None]] = None,
-        on_product_name: Optional[Callable[[str], None]] = None,
+        on_product_name: Optional[Callable[[str, Optional[bool]], None]] = None,
         printer_id: Optional[int] = None,
         *, allow_print_start: bool = False, h3c: bool = False,
     ):
@@ -181,6 +181,8 @@ class BambuPrinter:
         self.connect_failure: Optional[str] = None
         self._status = PrinterStatus()
         self._model_fresh = False
+        # Keep the tool reading across reconnects without carrying over model evidence for commands.
+        self._p3c_tool = False
         self._lock = threading.Lock()
         
         # MQTT topics for this printer
@@ -613,16 +615,23 @@ class BambuPrinter:
             # Model identity: real printers report it only in the get_version
             # reply (info.module[name=ota].product_name), never in print.
             from modules.printers.monitors.mqtt_telemetry import ota_product_name
+            from modules.printers.printer_models import BAMBU_MODEL_IDS, bambu_model_name, p3c_serial
             product = ota_product_name(payload.get("info"))
+            print_data = payload.get("print") or {}
+            raw_pt = print_data.get("printer_type", "")
+            if product or raw_pt:
+                self._model_fresh = self._status.mqtt_retained is False
+                model = bambu_model_name(raw_pt or product)
+                if self._model_fresh and not p3c_serial(self.serial) and model in BAMBU_MODEL_IDS.values():
+                    if self._p3c_tool and model != 'P3C':
+                        self._status.nozzle_target = 0.0
+                    self._p3c_tool = model == 'P3C'
             if product:
                 self._status.printer_type = product
-                self._model_fresh = self._status.mqtt_retained is False
-                if self.on_product_name and mqtt_retained is not True:
-                    self.on_product_name(product)
+                if self.on_product_name:
+                    self.on_product_name(product, self._status.mqtt_retained)
 
             # Get the print section if present
-            print_data = payload.get("print", {})
-            
             if not print_data:
                 return
             
@@ -650,18 +659,7 @@ class BambuPrinter:
             self._status.bed_temp = print_data.get("bed_temper", 0.0)
             self._status.bed_target = print_data.get("bed_target_temper", 0.0)
             self._status.nozzle_temp = print_data.get("nozzle_temper", 0.0)
-            
-            # Parse fan
-            self._status.fan_speed = print_data.get("cooling_fan_speed", 0)
-            
-            # Capture printer_type (model code) from MQTT
-            raw_pt = print_data.get("printer_type", "")
-            if raw_pt:
-                self._status.printer_type = raw_pt
-                self._model_fresh = self._status.mqtt_retained is False
-
-            from modules.printers.printer_models import is_p3c
-            if is_p3c(dict(model=self._status.printer_type, serial=self.serial)):
+            if self._p3c_tool or p3c_serial(self.serial):
                 from modules.printers.monitors.mqtt_telemetry import p3c_temperatures
                 temperatures = p3c_temperatures(print_data)
                 if temperatures:
@@ -670,6 +668,13 @@ class BambuPrinter:
                         self._status.nozzle_target = target
             else:
                 self._status.nozzle_target = print_data.get("nozzle_target_temper", 0.0)
+
+            # Parse fan
+            self._status.fan_speed = print_data.get("cooling_fan_speed", 0)
+
+            # Capture printer_type (model code) from MQTT
+            if raw_pt:
+                self._status.printer_type = raw_pt
 
             # Parse AMS state
             ams_data = print_data.get("ams", {})

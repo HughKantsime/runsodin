@@ -137,7 +137,7 @@ class PrinterMonitor:
                 access_code=self.access_code,
                 on_status_update=lambda status: self._on_status(status, generation),
                 on_connection_change=lambda: self._reset_live_connection(generation),
-                on_product_name=lambda product: self._on_product_name(product, generation),
+                on_product_name=lambda product, retained: self._on_product_name(product, generation, retained),
                 client_id=f"odin_{self.printer_id}_{int(time.time())}"
             )
             if self._bambu.connect():
@@ -157,38 +157,45 @@ class PrinterMonitor:
             log.error(f"[{self.name}] Connection error: {e}")
             return False
 
-    def _on_product_name(self, product, generation):
-        from modules.printers.monitors.nozzle_observations import live_model, observe, persist
-        from modules.printers.printer_models import RACK_LAYOUTS, rack_layout
+    def _on_product_name(self, product, generation, retained=False):
+        from modules.printers.monitors.nozzle_observations import p3c_identity
+        from modules.printers.printer_models import RACK_LAYOUTS, bambu_model_name, rack_layout, rack_model_identity
         if not product:
             return
         with self._lock:
             if generation != self._connection_generation or self._connection_retired:
                 return
-            self._unlisted_model = product  # Recorded at the next heartbeat when no listed model is known.
-            product = live_model(self, product)
-            if not product:
+            override = p3c_identity(self, runtime=sys.modules[__name__], fresh_name=product if retained is False else None)
+            if retained is not False and (override or rack_layout(product) == RACK_LAYOUTS['P3C']):
                 return
-            layout = rack_layout(product)
-            newly_identified = layout != getattr(self, '_rack_layout', None)
-            self._reported_model = product
-            rack = layout is not None
-            self._rack_layout = layout
-            self._identified_h3c = product == 'H3C'
+            if override and not getattr(self, '_fresh_model', None):
+                return
+            newly_identified = not getattr(self, '_identified_h3c', False)
+            layout = rack_layout(override or product)
+            if override:
+                product = override
+                newly_identified = layout != getattr(self, '_rack_layout', None)
+                self._rack_layout = layout
+                self._identified_h3c = False
+                self._state.pop('printer_type', None)
+                if product == 'P3C':
+                    self._feeding_slot = None
+                    getattr(self, '_display_facts', {}).pop('feeding_slot', None)
+            # A P3C name belongs only to this connection's fresh evidence.
+            self._reported_model = None if product == 'P3C' else product
+            rack = rack_model_identity(product)
             if rack and newly_identified and getattr(self, '_inventory_ams_units', None):
                 from modules.printers.telemetry.bambu.ams_identity import inventory_report
                 ams = self._state.get('ams', {})
                 self._note_ams_report(inventory_report(self._inventory_ams_units, ams.get('tray_exist_bits'), layout=layout))
-            if product == 'P3C':
-                self._feeding_slot = None
-                getattr(self, '_display_facts', {}).pop('feeding_slot', None)
-            elif not rack:
+            if rack:
+                self._identified_h3c = layout.model == 'H3C'
+            elif rack is False:
                 self._unconfirmed_nozzle_report = None
-            stored = getattr(self, '_stored_models', None)
-            rack_change = rack or self._rack_rows_stored or getattr(self, '_pending_rack_ids', None)
-            if rack_change or stored is None or rack_layout(*stored) == RACK_LAYOUTS['P3C']:
+            if override or rack or (rack is False and (self._rack_rows_stored or getattr(self, '_pending_rack_ids', None))):
                 # The rack can arrive before get_version, with no further status delta.
                 from core.printer_identity_audit import observe_printer_identity
+                from modules.printers.monitors.nozzle_observations import observe, persist
                 try:
                     held = getattr(self, '_unconfirmed_nozzle_report', None)
                     if rack and held:
@@ -203,13 +210,10 @@ class PrinterMonitor:
                                 if temperatures[1] is not None:
                                     self._state['nozzle_target_temper'] = temperatures[1]
                     with get_db() as conn:
-                        if product != 'P3C':
-                            row = conn.execute('SELECT model,machine_type FROM printers WHERE id=?', (self.printer_id,)).fetchone()
-                            if row and rack_layout(*row) == RACK_LAYOUTS['P3C']:
-                                observe_printer_identity(conn, self.printer_id, 'model', product)
-                            elif not rack_change:
-                                return
-                        observe_printer_identity(conn, self.printer_id, 'machine_type', product)
+                        observe_printer_identity(conn, self.printer_id, 'machine_type', bambu_model_name(product))
+                        if override and override != 'P3C':
+                            from modules.printers.monitors.mqtt_status import replace_p3c_model
+                            replace_p3c_model(conn, self.printer_id, override)
                         unconfirmed_filaments = persist(conn, self, first_rack=None if rack else set())
                         conn.commit()
                     self._unconfirmed_nozzle_report = None
@@ -249,8 +253,8 @@ class PrinterMonitor:
                 # model_dump() preserves the same keys legacy saw
                 section_dict = item.section.model_dump(exclude_unset=True)
                 on_status(_LegacyStatusShim(section_dict, item.mqtt_retained, item.ts), generation)
-            elif isinstance(item, BambuInfoEvent) and item.mqtt_retained is not True:
-                self._on_product_name(ota_product_name(item.section.model_dump()), generation)
+            elif isinstance(item, BambuInfoEvent):
+                self._on_product_name(ota_product_name(item.section.model_dump()), generation, item.mqtt_retained)
             elif isinstance(item, ConnectionEvent) and item.kind == "connected":
                 if not self._reset_live_connection(generation):
                     return
@@ -549,13 +553,13 @@ class PrinterMonitor:
         with self._lock:
             self._connection_generation += 1
             self._connection_retired = False
-            self._reported_model = self._stored_models = self._unlisted_model = None
+            self._fresh_model = self._stored_models = None
             from modules.printers.monitors.live_state import reset_mqtt
             reset_mqtt(self, sys.modules[__name__])
             # A held AMS list belongs to the previous connection; the printer
             # re-reports it after pushall.
             self._reset_pending_ams()
-            if getattr(self, '_rack_layout', None):
+            if getattr(self, '_identified_h3c', False) or getattr(self, '_rack_layout', None):
                 self._inventory_ams_units = []
             self._ams_zones = {}
             return self._connection_generation
@@ -565,7 +569,7 @@ class PrinterMonitor:
         with self._lock:
             if generation != self._connection_generation or self._connection_retired:
                 return False
-            self._reported_model = self._stored_models = self._unlisted_model = None
+            self._fresh_model = self._stored_models = None
             from modules.printers.monitors.live_state import reset_mqtt
             reset_mqtt(self, sys.modules[__name__])
             return True

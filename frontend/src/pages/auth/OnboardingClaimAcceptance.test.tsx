@@ -387,3 +387,25 @@ test('setup restores a chosen model and its slot default after a temporary rack 
   const created = vi.mocked(fetch).mock.calls.find(([url]) => url === '/api/setup/printer')!
   expect(JSON.parse(String(created[1]?.body))).toMatchObject({ model: 'P1P', slot_count: 1 })
 })
+
+test('BASE setup keeps the first suggested name and chosen model through an ordinary probe', async () => {
+  mount()
+  await admin()
+  fireEvent.click(screen.getByText('Community (free)'))
+  fireEvent.click(screen.getByRole('button', { name: 'Start with Community' }))
+  const menu = screen.getByRole('combobox')
+  fireEvent.change(menu, { target: { value: 'P1S' } })
+  fireEvent.change(menu, { target: { value: 'H3C' } })
+  fireEvent.change(screen.getByPlaceholderText('192.168.1.100'), { target: { value: '192.0.2.45' } })
+  fireEvent.change(screen.getByPlaceholderText('From printer settings or Bambu app'), { target: { value: 'fixture' } })
+  fireEvent.change(screen.getByPlaceholderText('8-digit code from printer'), { target: { value: 'fixture' } })
+  vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ success: true, model: 'A1', ams_slots: 4 }) } as Response)
+  fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }))
+  // BASE still displays the ordinary response if the host changes during the test.
+  fireEvent.change(screen.getByPlaceholderText('192.168.1.100'), { target: { value: '192.0.2.46' } })
+  await screen.findByText(/^Connected!/)
+  fireEvent.click(screen.getByRole('button', { name: 'Add Printer' }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/setup/printer', expect.anything()))
+  const created = vi.mocked(fetch).mock.calls.find(([url]) => url === '/api/setup/printer')!
+  expect(JSON.parse(String(created[1]?.body))).toMatchObject({ name: 'P1S', model: 'H3C', slot_count: 9 })
+})

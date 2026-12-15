@@ -190,7 +190,7 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
     if not printer or not check_org_write(current_user, printer.org_id, operate=True):
         raise HTTPException(status_code=404, detail="Printer not found")
     require_hardware(db, printer_id)
-    from modules.printers.printer_models import is_rack_printer, printer_rack
+    from modules.printers.printer_models import RACK_LAYOUTS, is_p3c, is_rack_printer, printer_rack, rack_model_identity
     stored_layout = layout = printer_rack(printer)
     ensure_local_filaments(printer_id)
 
@@ -373,12 +373,8 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
             printer.api_host, printer_id=f"ams-sync-{printer_id}",
         )
         config = BambuAdapterConfig(
-            printer_id=f"ams-sync-{printer_id}",
-            serial=serial,
-            host=endpoint.host,
-            port=endpoint.port,
-            use_tls=endpoint.use_tls,
-            access_code=access_code,
+            printer_id=f"ams-sync-{printer_id}", serial=serial, access_code=access_code,
+            host=endpoint.host, port=endpoint.port, use_tls=endpoint.use_tls,
         )
         try:
             result = read_status_once(config, timeout=20.0)
@@ -390,9 +386,9 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
             raise HTTPException(status_code=503, detail=result.error or "Failed to connect to printer")
 
         try:
-            if result.section and getattr(result, 'mqtt_retained', None) is not True:
-                layout = printer_rack(printer, getattr(result.section, 'printer_type', None),
-                                      getattr(getattr(result, 'view', None), 'printer_type', None), serial=serial)
+            if (result.section and getattr(result, 'mqtt_retained', None) is False
+                    and is_p3c(printer, getattr(result.section, 'printer_type', None), serial=serial)):
+                layout = RACK_LAYOUTS['P3C']
             slots = ams_slots_from_section(result.section, layout=layout, received_at=getattr(result, 'received_at', None)) if result.section else []
         except ValueError:
             raise HTTPException(409, "The printer reported conflicting tray positions. Try syncing again.")
@@ -419,17 +415,18 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
             finally:
                 # An exception mid-poll must not leave an MQTT session holding a printer slot.
                 bambu.disconnect()
-            layout = printer_rack(printer, getattr(bambu_status, 'printer_type', None), serial=serial)
-            retained = getattr(bambu_status, 'mqtt_retained', None)
-            if not layout and retained is False:
+            if is_p3c(printer, getattr(bambu_status, 'printer_type', None), serial=serial):
+                layout = RACK_LAYOUTS['P3C']
+            elif getattr(bambu_status, 'mqtt_retained', None) is False:
                 packet = (bambu_status.raw_data or {}).get('print', {})
                 received_at = bambu_status.mqtt_received_at
+
         except ImportError:
             raise HTTPException(status_code=500, detail="bambu_adapter not installed")
         except Exception as e:
             log.error(f"Printer connection error (Bambu sync): {e}")
             raise HTTPException(status_code=503, detail="Printer connection error. Check printer IP and credentials.")
-        if layout != stored_layout and (retained is not False or not getattr(bambu_status, 'ams_model_fresh', True)):
+        if layout and (bambu_status.mqtt_retained is not False or not bambu_status.ams_model_fresh):
             raise HTTPException(409, "The printer model changed. Refresh its details and try syncing again.")
 
     units = named_units(packet)
@@ -458,6 +455,8 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
                 "slots_synced": 0, "slots": [], "mismatches": [],
                 "message": "No AMS data received. Printer may not have an AMS or timed out."}
 
+    if not layout and rack_model_identity(getattr(bambu_status, 'printer_type', None)):
+        raise HTTPException(409, "The printer model changed. Refresh its details and try syncing again.")
     # Normalize placeholders before authorization, graph matching or creation.
     trays = [rfid.slot_tray(slot) for slot in bambu_status.ams_slots]
     tags = [t['tag_uid'] for t in trays if t['tag_uid'] and t['tray_type']]
@@ -481,8 +480,9 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
         raise HTTPException(409, "The printer model changed. Refresh its details and try syncing again.")
     if layout != stored_layout:
         from core.printer_identity_audit import observe_printer_identity
-        observe_printer_identity(db.connection(), printer_id, 'machine_type', layout.model)
+        observe_printer_identity(db.connection(), printer_id, 'machine_type', 'P3C')
         db.refresh(printer)
+    h3c = layout == RACK_LAYOUTS['H3C']
     sealed_rows = locked_rfid.candidates
     known = [rfid.match_id(locked_rfid, tray) for tray in trays if tray['tray_type']]
     known_ids = [spool.id for spool in known if spool is not None]
@@ -497,7 +497,7 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
     states = inventory_moves().observe_slots(db, printer_id,
         [(s.slot_number, s.empty, t['tag_uid']) for s, t in zip(bambu_status.ams_slots, trays)],
         set(known_ids), current_user,
-        trays={s.slot_number: t for s, t in zip(bambu_status.ams_slots, trays)}, h3c=bool(layout and layout.model == 'H3C'))
+        trays={s.slot_number: t for s, t in zip(bambu_status.ams_slots, trays)}, h3c=h3c)
     updated_slots = []
     used_candidates = set()
     for ams_slot, tray in zip(bambu_status.ams_slots, trays):

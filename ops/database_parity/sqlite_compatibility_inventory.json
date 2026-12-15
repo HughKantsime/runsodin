@@ -3226,15 +3226,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 207,
-      "path": "backend/modules/printers/monitors/mqtt_printer.py",
-      "pattern": "qmark-parameter",
-      "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
-      "source": "row = conn.execute('SELECT model,machine_type FROM printers WHERE id=?', (self.printer_id,)).fetchone()"
-    },
-    {
-      "classification": "dialect-neutral",
-      "line": 272,
+      "line": 276,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3242,7 +3234,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 356,
+      "line": 360,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3250,7 +3242,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 368,
+      "line": 372,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3258,7 +3250,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 389,
+      "line": 393,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3266,7 +3258,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 480,
+      "line": 484,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3274,7 +3266,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 526,
+      "line": 530,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3282,7 +3274,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 759,
+      "line": 763,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3290,7 +3282,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 809,
+      "line": 813,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3298,7 +3290,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 861,
+      "line": 865,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3314,7 +3306,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 550,
+      "line": 559,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3322,7 +3314,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 574,
+      "line": 583,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3330,7 +3322,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 587,
+      "line": 596,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3338,7 +3330,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 670,
+      "line": 696,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3346,7 +3338,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 697,
+      "line": 724,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3354,7 +3346,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 702,
+      "line": 729,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3362,7 +3354,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 774,
+      "line": 801,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3370,7 +3362,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 846,
+      "line": 873,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3378,7 +3370,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 849,
+      "line": 876,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3386,7 +3378,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 854,
+      "line": 881,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3394,7 +3386,15 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 891,
+      "line": 919,
+      "path": "backend/modules/printers/monitors/mqtt_status.py",
+      "pattern": "qmark-parameter",
+      "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
+      "source": "row = conn.execute('SELECT model FROM printers WHERE id=?', (printer_id,)).fetchone()"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 926,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3402,7 +3402,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 900,
+      "line": 935,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3410,7 +3410,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 914,
+      "line": 949,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3418,7 +3418,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 915,
+      "line": 950,
       "path": "backend/modules/printers/monitors/mqtt_status.py",
       "pattern": "qmark-parameter",
       "reason": "Extracted MQTT status handler uses the owning monitor's live DBAPI adapter; qmark parameters translate for PostgreSQL and time expressions use core.db_compat.sql.",
@@ -3426,7 +3426,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 100,
+      "line": 25,
       "path": "backend/modules/printers/monitors/nozzle_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",
@@ -3434,7 +3434,15 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 177,
+      "line": 105,
+      "path": "backend/modules/printers/monitors/nozzle_observations.py",
+      "pattern": "qmark-parameter",
+      "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",
+      "source": "row = conn.execute('SELECT model,machine_type FROM printers WHERE id=?', (monitor.printer_id,)).fetchone()"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 188,
       "path": "backend/modules/printers/monitors/nozzle_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",
@@ -3442,7 +3450,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 216,
+      "line": 228,
       "path": "backend/modules/printers/monitors/nozzle_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",
@@ -3450,7 +3458,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 225,
+      "line": 237,
       "path": "backend/modules/printers/monitors/nozzle_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",
@@ -3458,7 +3466,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 226,
+      "line": 238,
       "path": "backend/modules/printers/monitors/nozzle_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",
@@ -3466,7 +3474,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 231,
+      "line": 243,
       "path": "backend/modules/printers/monitors/nozzle_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",
@@ -3474,7 +3482,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 240,
+      "line": 252,
       "path": "backend/modules/printers/monitors/nozzle_observations.py",
       "pattern": "qmark-parameter",
       "reason": "Monitor observation writes use the live database compatibility executor for qmark binding and JSON storage.",

@@ -148,9 +148,16 @@ def handle_status(self, status, generation, runtime):
         warn_missing_fault_table(getattr(self, 'serial', ''), raw)
         # Keep the live delta seed across a refused commit. Publish only after persistence or throttling.
         from modules.printers.monitors.live_state import stage_mqtt
-        from modules.printers.monitors.nozzle_observations import observe
+        from modules.printers.monitors.nozzle_observations import p3c_identity
+        from modules.printers.printer_models import RACK_LAYOUTS, rack_layout
         previous_layout = getattr(self, '_rack_layout', None)
-        observe(self, raw, status, runtime)
+        age = getattr(status, 'report_age_seconds', None)
+        if age is None and getattr(status, 'mqtt_received_at', None) is not None:
+            age = runtime.time.time() - status.mqtt_received_at
+        live = getattr(status, 'mqtt_retained', None) is False and fresh_report(False, age)
+        override = p3c_identity(self, runtime=runtime, fresh_name=raw.get('printer_type') if live else None)
+        if override:
+            self._rack_layout = rack_layout(override)  # Suppress an unverified feeder before pause handling.
         previous_live = getattr(self, '_live_mqtt_state', None)
         fresh = stage_mqtt(self, status, raw)
         if fresh and raw.get('gcode_state') == 'PREPARE':
@@ -166,6 +173,8 @@ def handle_status(self, status, generation, runtime):
         observe_pause(self, raw)
         if getattr(status, 'mqtt_retained', None) is True:
             log_retained_report(self, raw, runtime)
+        from modules.printers.monitors.nozzle_observations import observe
+        observe(self, raw, status, runtime)
         from core.printer_display_facts import observe as observe_display_facts, restore_ht
         if not hasattr(self, '_display_facts'):
             try:
@@ -217,7 +226,6 @@ def handle_status(self, status, generation, runtime):
             # get_version may identify the rack after a partial zone update.
             from modules.printers.monitors.mqtt_telemetry import parse_ams_env
             zones = getattr(self, '_ams_zones', {})
-            from modules.printers.printer_models import RACK_LAYOUTS
             for candidate in (layout,) if layout else RACK_LAYOUTS.values():
                 for sample in parse_ams_env(incoming_ams_report, layout=candidate):
                     zones[sample['unit_idx']] = (runtime.time.time(), sample)
@@ -249,11 +257,10 @@ def handle_status(self, status, generation, runtime):
             from modules.printers.telemetry.bambu.ams_identity import ams_trays_by_slot
             for _, tray in ams_trays_by_slot(self._inventory_ams_units, layout=layout):
                 tray.pop('_removed', None)
-            from modules.printers.printer_models import rack_unit_layout
-            # A built-in rack is not a standard AMS. Hold its roster until identification.
-            built_in = (isinstance(units, list) and len(units) == 1 and isinstance(units[0], dict)
-                        and rack_unit_layout(units[0].get('id')))
-            if layout or not built_in:
+            # Hold unit 33 until get_version confirms the P3C.
+            p3c_unit = (isinstance(units, list) and len(units) == 1 and isinstance(units[0], dict)
+                        and str(units[0].get('id')) == str(RACK_LAYOUTS['P3C'].unit))
+            if layout or not p3c_unit:
                 self._note_ams_report(report)
             # Bind repair evidence to this exact inventory batch, including across a throttled heartbeat.
             from modules.printers.bambu_slots import full_ams_slots, named_units
@@ -273,6 +280,8 @@ def handle_status(self, status, generation, runtime):
         # the token observation must be claimed/quarantined first.
         speed_fields = runtime.parse_bambu_speed(raw)
         for key, value in raw.items():
+            if key == 'printer_type' and rack_layout(value) == RACK_LAYOUTS['P3C']:
+                continue  # Only the fresh connection identity may establish a P3C.
             if key == 's_obj':
                 continue  # bound to the current print after lifecycle transitions below
             if key in ('nozzle_temper_1', 'nozzle_target_temper_1'):
@@ -616,19 +625,34 @@ def handle_status(self, status, generation, runtime):
                         conn.rollback()
                         runtime.log.debug(f"[{self.name}] Display facts cache write failed: {e}")
 
-                    # Keep operator names unless they would pin a reused record to the P3C.
-                    from modules.printers.printer_models import BAMBU_BEDS, RACK_LAYOUTS, rack_layout, rack_model_identity
-                    detected_type = self._reported_model
-                    if not detected_type and rack_layout(*self._stored_models) != RACK_LAYOUTS['P3C']:
-                        # A model ODIN does not list yet is still shown as the printer names it.
-                        unlisted = self._state.get('printer_type') or getattr(self, '_unlisted_model', None)
-                        detected_type = unlisted if isinstance(unlisted, str) else None
-                    if detected_type:
+                    # Auto-detect printer model from MQTT — write once, never overwrite a user-set value.
+                    # print.printer_type when present, else the ota product_name
+                    # from the get_version reply (what real printers send).
+                    raw_pt = (self._state.get('printer_type', '') or getattr(status, 'printer_type', '')
+                              or getattr(self, '_reported_model', '') or '')
+                    override = p3c_identity(self, self._stored_models)
+                    if override:
+                        raw_pt = getattr(self, '_fresh_model', None) or ''
+                    elif rack_layout(raw_pt) == RACK_LAYOUTS['P3C']:
+                        raw_pt = ''  # Unverified code cached by the legacy adapter.
+                    if not isinstance(raw_pt, str):
+                        raw_pt = ''
+                    from modules.printers.printer_models import bambu_model_name
+                    replacing_p3c = override and override != 'P3C'
+                    if raw_pt and not replacing_p3c:
                         try:
-                            replace = detected_type != 'P3C' and rack_layout(*self._stored_models) == RACK_LAYOUTS['P3C']
-                            observe_printer_identity(conn, self.printer_id, 'model', detected_type, only_unset=not replace)
-                            observe_printer_identity(conn, self.printer_id, 'machine_type', detected_type)
+                            friendly = bambu_model_name(raw_pt) or raw_pt
+                            observe_printer_identity(conn, self.printer_id, 'model', friendly, only_unset=True)
                             conn.commit()
+                        except Exception as e:
+                            runtime.log.debug(f"[{self.name}] Model auto-detect failed: {e}")
+
+                    # Auto-detect machine_type (H2D, X1C, P1S, etc.) — always update
+                    if raw_pt:
+                        try:
+                            detected_type = bambu_model_name(raw_pt) or raw_pt
+                            observe_printer_identity(conn, self.printer_id, 'machine_type', detected_type)
+                            from modules.printers.printer_models import BAMBU_BEDS
                             if detected_type in BAMBU_BEDS:
                                 try:
                                     conn.execute('SAVEPOINT observed_bed')
@@ -637,10 +661,12 @@ def handle_status(self, status, generation, runtime):
                                 except Exception:
                                     # A failed SAVEPOINT can itself abort a PostgreSQL transaction.
                                     conn.rollback()
+                                    observe_printer_identity(conn, self.printer_id, 'machine_type', detected_type)
                                     runtime.log.warning("Could not update bed size for printer %s", self.printer_id)
+                            if replacing_p3c:
+                                replace_p3c_model(conn, self.printer_id, override)
                             conn.commit()
                         except Exception as e:
-                            conn.rollback()
                             runtime.log.debug(f"[{self.name}] machine_type detect failed: {e}")
 
                     # Republish telemetry to external broker
@@ -677,7 +703,8 @@ def handle_status(self, status, generation, runtime):
                             conn.rollback()
                             runtime.log.debug(f"[{self.name}] Telemetry insert: {e}")
 
-                    models = (self._reported_model,) if self._reported_model else self._stored_models
+                    from modules.printers.printer_models import rack_model_identity
+                    models = (override,) if override else (raw_pt, getattr(self, '_reported_model', None), *self._stored_models)
                     identity = rack_model_identity(*models)
                     rack = identity if identity is not None else getattr(self, '_rack_rows_stored', False)
 
@@ -884,6 +911,14 @@ def handle_status(self, status, generation, runtime):
         if self._current_job_id and runtime.time.time() - self._last_progress_update >= 5:
             self._update_progress()
 
+
+
+def replace_p3c_model(conn, printer_id, replacement):
+    # The machine_type write holds the row lock. The operator may have edited the name since our last heartbeat.
+    from modules.printers.printer_models import rack_layout, RACK_LAYOUTS
+    row = conn.execute('SELECT model FROM printers WHERE id=?', (printer_id,)).fetchone()
+    if row and rack_layout(row[0]) == RACK_LAYOUTS['P3C']:
+        observe_printer_identity(conn, printer_id, 'model', replacement)
 
 
 def observe_bambu_bed(conn, printer_id, model, dims):

@@ -79,28 +79,30 @@ def read_status_once(
     product = None
     connected = threading.Event()
     had_report = threading.Event()
-    model_ready = threading.Event()
-    named_report = False
     probe = getattr(config, 'probe_model', False)
+    model_ready = threading.Event() if probe else None
+    named_report = False
 
     def emitter(item) -> None:
         nonlocal report, product, named_report
         if isinstance(item, ConnectionEvent) and item.kind == "connected":
             connected.set()
-        elif isinstance(item, BambuInfoEvent):
+        elif probe and isinstance(item, BambuInfoEvent) and item.mqtt_retained is False:
             from modules.printers.monitors.mqtt_telemetry import ota_product_name
             product = ota_product_name(item.section.model_dump()) or product
-            model_ready.set()
+            if product:
+                model_ready.set()
         elif isinstance(item, BambuReportEvent):
-            if probe and not named_report:
+            if not probe or report is None:
+                report = item
+            if probe and not named_report and item.mqtt_retained is False:
                 from modules.printers.printer_models import BAMBU_MODEL_IDS, normalize_model_name
                 model = normalize_model_name('bambu', item.section.printer_type, serial=config.serial)
                 named_report = model in BAMBU_MODEL_IDS.values()
-                if named_report:
+                if named_report or report.mqtt_retained is not False:
                     report = item
+                if named_report:
                     model_ready.set()
-            if not probe or report is None:
-                report = item
             had_report.set()
 
     adapter = BambuTelemetryAdapter(config, emitter=emitter)
@@ -121,16 +123,17 @@ def read_status_once(
         remaining = max(0.0, deadline - time.monotonic())
         had_report.wait(timeout=remaining)
         if probe and report is not None and not model_ready.is_set() and time.monotonic() < deadline:
-            if adapter.request_version():
-                model_ready.wait(timeout=max(0.0, deadline - time.monotonic()))
+            adapter.request_version()
+            model_ready.wait(timeout=max(0.0, deadline - time.monotonic()))
         status = adapter.status()
         received = report
-        section = received.section if received else None
+        # Keep the packet at timeout, but never let a replay outrank a live product.
+        section = received.section if received and received.mqtt_retained is False else None
         return StatusReadResult(
             success=True,
-            view=BambuV2StatusView(status, section=section, product=product, serial=getattr(config, 'serial', None))
-                 if section or product else BambuV2StatusView(status),
-            section=section,
+            view=BambuV2StatusView(status, section=section, product=product, serial=config.serial)
+                 if probe else BambuV2StatusView(status),
+            section=received.section if received else None,
             received_at=received.ts if received else None,
             mqtt_retained=received.mqtt_retained if received else None,
         )

@@ -10,16 +10,27 @@ from modules.printers.printer_models import (
 )
 
 
-_RACK_UNITS = {str(layout.unit) for layout in RACK_LAYOUTS.values()}
-
-
-def live_model(monitor, value):
-    """Only identity from this connection can supersede the configured rack."""
-    previous = getattr(monitor, '_reported_model', None)
-    if is_p3c(monitor, previous, value):
+def p3c_identity(monitor, stored=None, *, runtime=None, fresh_name=None):
+    """Return a P3C or its confirmed replacement. Other printers keep their normal evidence order."""
+    current = getattr(monitor, '_fresh_model', None)
+    if current == 'P3C' or is_p3c(monitor, fresh_name):
+        monitor._fresh_model = 'P3C'
         return 'P3C'
-    model = bambu_model_name(value)
-    return model if model in BAMBU_MODEL_IDS.values() else previous
+    if stored is None:
+        stored = getattr(monitor, '_stored_models', None)
+    if stored is None:
+        # A partial packet can arrive before the first heartbeat or version reply.
+        try:
+            with runtime.get_db() as conn:
+                row = conn.execute('SELECT model,machine_type FROM printers WHERE id=?', (monitor.printer_id,)).fetchone()
+            monitor._stored_models = stored = tuple(row or ())
+        except Exception:
+            stored = ()
+    if rack_layout(*stored) == RACK_LAYOUTS['P3C']:
+        name = bambu_model_name(fresh_name)
+        if name in BAMBU_MODEL_IDS.values():
+            monitor._fresh_model = current = name
+        return current or 'P3C'
 
 
 def _key(row):
@@ -70,7 +81,7 @@ def observe(monitor, packet, status, runtime):
         age = now - received_at
     fresh = fresh_report(getattr(status, 'mqtt_retained', False), age)
     pending = getattr(monitor, '_pending_installed_nozzles', {})
-    model = monitor._reported_model = live_model(monitor, packet.get('printer_type') if fresh else None)
+    model = bambu_model_name(getattr(monitor, '_reported_model', None))
     device = packet.get('device')
     nozzle = device.get('nozzle') if isinstance(device, dict) else None
     info = nozzle.get('info') if isinstance(nozzle, dict) else None
@@ -86,14 +97,8 @@ def observe(monitor, packet, status, runtime):
     stored_rack = getattr(monitor, '_rack_rows_stored', False)
     ams = packet.get('ams')
     units = ams.get('ams') if isinstance(ams, dict) else None
-    rack_unit = isinstance(units, list) and any(isinstance(u, dict) and str(u.get('id')) in _RACK_UNITS for u in units)
-    # A P3C can report parked tools without a presence mask. Never use an
-    # invalid mask as evidence or infer the model from the tools alone.
-    parked = mask is None and rack_rows and all(i - 15 in RACK_LAYOUTS['P3C'].positions for i in rack_rows)
-    # A partial feed or temperature report can precede the first inventory.
-    partial = ((isinstance(ams, dict) and 'tray_now' in ams) or packet.get('stg_cur') == 6
-               or (isinstance(nozzle, dict) and mask is None))
-    if stored_models is None and (rack_only_mask or stored_rack or rack_unit or parked or partial):
+    rack_unit = isinstance(units, list) and any(isinstance(u, dict) and str(u.get('id')) == '32' for u in units)
+    if stored_models is None and (rack_only_mask or stored_rack or rack_unit):
         # Before the first heartbeat even get_version may not have supplied a model.
         try:
             with runtime.get_db() as conn:
@@ -104,13 +109,19 @@ def observe(monitor, packet, status, runtime):
             ids = set()  # The stored identity could not be verified for this report.
     if stored_models is None:
         stored_models = ('H3C',) if getattr(monitor, '_configured_h3c', False) else ()
-    models = (model,) if model else stored_models
+    override = p3c_identity(monitor, stored_models)
+    model_code = packet.get('printer_type') or monitor._state.get('printer_type')
+    models = (override,) if override else (model, model_code, getattr(status, 'printer_type', None), *stored_models)
+    if not override and rack_layout(*models) == RACK_LAYOUTS['P3C']:
+        # Ignore a replay and any cached copy of its code on the legacy status.
+        models = tuple(m for m in models if rack_layout(m) != RACK_LAYOUTS['P3C'])
     identity = rack_model_identity(*models)
     layout = monitor._rack_layout = rack_layout(*models)
     monitor._identified_h3c = layout == RACK_LAYOUTS['H3C']
     fixed_report = fresh and isinstance(info, list) and any(
         isinstance(r, dict) and type(r.get('id')) is int and r['id'] < 16 for r in info)
-    unconfirmed = (identity is False and ids) or (not identity and rack_rows and rack_unit)
+    p3c_unit = isinstance(units, list) and any(isinstance(u, dict) and str(u.get('id')) == str(RACK_LAYOUTS['P3C'].unit) for u in units)
+    unconfirmed = (identity is False and ids) or (not identity and rack_rows and p3c_unit)
     if unconfirmed and not getattr(monitor, '_reported_model', None):
         # get_version may correct an operator-entered model. Keep this fresh reading
         # for that explicit identification, without applying it to the fixed printer.
@@ -181,8 +192,9 @@ def persist(conn, monitor, *, first_rack=None):
         stored = json.loads(row[0]) if isinstance(row[0], str) else row[0]
     except ValueError:
         stored = None
-    model = getattr(monitor, '_reported_model', None)
-    models = (model,) if model else (row[1], row[2])
+    override = p3c_identity(monitor, row[1:3])
+    models = (override,) if override else (getattr(monitor, '_reported_model', None), monitor._state.get('printer_type'),
+                                          row[1], row[2])
     identified = rack_model_identity(*models)
     if identified is False:
         first_rack = None

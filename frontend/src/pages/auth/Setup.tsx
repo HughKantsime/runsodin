@@ -110,8 +110,8 @@ export default function Setup() {
   const [printerApiKey, setPrinterApiKey] = useState('')
   const [reportedSlots, setReportedSlots] = useState<{ host: string, serial: string, count: number } | null>(null)
   const [modelSlotCount, setModelSlotCount] = useState(4)
-  const connection = useRef('')
-  connection.current = [printerType, printerIp, serial, accessCode].join('\n')
+  const connection = useRef({ key: '', p3c: false })
+  connection.current = { key: [printerType, printerIp, serial, accessCode].join('\n'), p3c: printerModel === 'P3C' }
   const rack = isRackPrinter({ api_type: printerType, model: printerModel, serial })
   const counts = bambuSlotCounts(printerModel)
   const slotCount = printerType !== 'bambu' ? modelSlotCount
@@ -162,8 +162,13 @@ export default function Setup() {
   useEffect(() => {
     const models = PRINTER_MODELS[printerType] || []
     const found = models.find(m => m.value === printerModel)
-    if (found || printerType === 'bambu') setModelSlotCount(defaultSlotCount(printerType, printerModel))
-    if (!printerName || printerName === suggestedName.current) setPrinterName(found?.label || '')
+    if (printerModel === 'P3C' || suggestedName.current === 'P3C') {
+      setModelSlotCount(defaultSlotCount(printerType, printerModel))
+      if (!printerName || printerName === suggestedName.current) setPrinterName(found?.label || '')
+    } else if (found) {
+      setModelSlotCount(found.slots)
+      if (!printerName) setPrinterName(found.label)
+    }
     suggestedName.current = found?.label || ''
   }, [printerModel, printerType])
 
@@ -247,6 +252,8 @@ export default function Setup() {
     }
 
     const tested = connection.current
+    const staleP3C = (model?: string) => tested.key !== connection.current.key &&
+      (tested.p3c || connection.current.p3c || model === 'P3C')
     setTestLoading(true)
     try {
       // The admin account already exists at this step, so /api/setup/test-printer (open only
@@ -263,15 +270,13 @@ export default function Setup() {
         }),
       })
       const data = await resp.json().catch(() => null)
-      if (tested !== connection.current) return
+      const detected = printerType === 'bambu' ? detectedBambuModel(serial, data?.model) : undefined
+      if (staleP3C(detected)) return
       if (!resp.ok) {
         setTestResult({ success: false, error: errorText(data?.detail) || `The connection test could not run (HTTP ${resp.status})` })
       } else {
-        if (printerType === 'bambu' && data?.success) {
-          const detected = detectedBambuModel(serial, data.model)
-          if (detected && detected !== printerModel) {
-            setPrinterModel(detected)
-          }
+        if (data?.success && detected && (detected === 'P3C' || tested.p3c)) {
+          setPrinterModel(detected)
         }
         if (printerType === 'bambu' && data?.success && data.ams_slots > 0) {
           setReportedSlots({ host: printerIp.trim(), serial: serial.trim(), count: data.ams_slots })
@@ -279,7 +284,7 @@ export default function Setup() {
         setTestResult(data && typeof data === 'object' ? data : { success: false, error: 'Connection failed' })
       }
     } catch (err: any) {
-      if (tested !== connection.current) return
+      if (staleP3C()) return
       setTestResult({ success: false, error: errorText(err?.message) || 'Connection failed' })
     } finally {
       setTestLoading(false)
@@ -831,9 +836,11 @@ export default function Setup() {
                     <input type="text" value={serial} onChange={e => {
                       const detected = detectedBambuModel(e.target.value)
                       setSerial(e.target.value)
-                      setTestResult(null)
-                      setReportedSlots(null)
-                      setPrinterModel(detected || selectedModel.current)
+                      if (detected || printerModel === 'P3C') {
+                        setTestResult(null)
+                        setReportedSlots(null)
+                        setPrinterModel(detected || selectedModel.current)
+                      }
                     }} placeholder="From printer settings or Bambu app" className={inputClass + " pl-10"} />
                   </div>
                 </div>
