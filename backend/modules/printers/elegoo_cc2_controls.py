@@ -106,6 +106,8 @@ def _wait_for_start(pid, identifier, fingerprint, filename, reply_deadline):
         same = result.get('id') == identifier
         done = result.get('phase') == 'done'
         if same and done and result.get('not_sent') is True and result.get('error'):
+            if detail := result.get('license_error'):
+                raise LicenseLockError.from_monitor(pid, detail)
             raise StartRefused(result['error'])
         if same and done and not result.get('error'):
             return True
@@ -157,6 +159,8 @@ def deliver(pid, session, fingerprint):
         else:
             session.control(pending['action'], check)
     except LicenseLockError as exc:
+        if starting and not attempted:
+            pending['not_sent'] = True
         pending['license_error'] = exc.detail
         error = exc.detail['message']
     except Refusal as exc:

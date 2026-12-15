@@ -444,6 +444,7 @@ def _dispatch_elegoo(job_id: int, stored_path: str, remote_filename: str, creds:
 
 def _dispatch_elegoo_cc2(job_id, stored_path, remote_filename, creds, *, before_start=None):
     from core.db import engine
+    from core.license_lock import LicenseLockError, refusal_message
     from modules.printers.adapters.elegoo_cc2 import Refusal
     from modules.printers.adapters.elegoo_cc2_upload import inspect_gcode, upload, UploadUncertain
     from modules.printers.dispatch_readiness import cc2_ready
@@ -475,6 +476,8 @@ def _dispatch_elegoo_cc2(job_id, stored_path, remote_filename, creds, *, before_
     try:
         _submit_print_command(start, creds, live, remote_filename)
     except DispatchOutcomeUncertain as exc:
+        if isinstance(exc.__cause__, LicenseLockError):
+            return False, NoStartMessage(refusal_message(exc.__cause__))
         if isinstance(exc.__cause__, StartRefused):
             return False, NoStartMessage(str(exc.__cause__))
         raise

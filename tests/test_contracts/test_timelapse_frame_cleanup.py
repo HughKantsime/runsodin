@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 from importlib import import_module
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select, text
@@ -228,9 +229,18 @@ def test_changed_entry_stops_recovery_and_delete(encoder, review_db, monkeypatch
 
 @pytest.mark.parametrize('boundary', ['intent', 'unlink-1', 'unlink-3', 'rmdir-1'])
 def test_delete_during_interrupted_removal(encoder, review_db, monkeypatch, boundary):
+    from core import timelapse_digest, timelapse_drain_fs, timelapse_request_budget, timelapse_staging_fs
+    from modules.archives import timelapse_recovery_evidence
+
     interrupt(encoder, review_db, monkeypatch, boundary)
     value = ready(encoder, review_db)
     engine, root, tid, _, nonce = value
+    # Preparation and retirement share deadlines with their filesystem checks.
+    # Exercise the crash boundary independently of time spent waiting on the DB.
+    clock = SimpleNamespace(monotonic=lambda: 100.0)
+    for module in (timelapse_recovery_evidence, timelapse_digest, timelapse_request_budget,
+                   timelapse_staging_fs, timelapse_drain_fs):
+        monkeypatch.setattr(module, 'time', clock)
     assert prepare(value).created
     assert retire_sealed_lifetime(engine, root, tid, credential(engine), expected_nonce=nonce).state == 'complete'
     assert state(review_db) == ('retired', None)
