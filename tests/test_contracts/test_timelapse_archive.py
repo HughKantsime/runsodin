@@ -17,6 +17,7 @@ from tests.test_contracts.test_timelapse_device_renumber import (
 def unconfigured(activated, monkeypatch):
     from modules.archives import timelapse_archive as worker
     client, engine, root, tid, nonce, token = activated
+    worker._next_review.clear()  # PostgreSQL tests share one engine; each test is a fresh start.
     folder = root.with_name('archive')
     folder.mkdir()
     monkeypatch.setenv('ODIN_TIMELAPSE_ARCHIVE_DIR', str(folder))
