@@ -183,6 +183,7 @@ def finalize_stale_timelapses():
     from modules.archives.timelapse_refusals import NORMAL_REFUSAL_CUTOFF, warn_refusal
     try:
         with SessionLocal() as session:
+            # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- now_offset gets the module constant NORMAL_REFUSAL_CUTOFF; no other input
             rows = session.execute(text(
                 "SELECT t.id,t.printer_id,t.print_job_id,t.ownership_operation_id,j.id,j.status,t.retirement_operation_id, "
                 f"t.created_at < {sql.now_offset(NORMAL_REFUSAL_CUTOFF)} AS overdue "

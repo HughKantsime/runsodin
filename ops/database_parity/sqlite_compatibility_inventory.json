@@ -1970,7 +1970,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 278,
+      "line": 279,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -1978,7 +1978,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 315,
+      "line": 316,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -1986,7 +1986,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 323,
+      "line": 325,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -1994,7 +1994,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 359,
+      "line": 361,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2002,7 +2002,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 447,
+      "line": 449,
       "path": "backend/modules/archives/archive.py",
       "pattern": "qmark-parameter",
       "reason": "Insert identity is supplied by the dialect-aware DBAPI result adapter",
@@ -2322,7 +2322,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 208,
+      "line": 210,
       "path": "backend/modules/archives/ownership.py",
       "pattern": "qmark-parameter",
       "reason": "Authoritative job/file/Education graph reads use the shared attempt SQL adapter on SQLite and PostgreSQL; no device-sharing ownership inference",
@@ -2330,7 +2330,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 213,
+      "line": 215,
       "path": "backend/modules/archives/ownership.py",
       "pattern": "qmark-parameter",
       "reason": "Authoritative job/file/Education graph reads use the shared attempt SQL adapter on SQLite and PostgreSQL; no device-sharing ownership inference",
@@ -2338,7 +2338,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 235,
+      "line": 237,
       "path": "backend/modules/archives/ownership.py",
       "pattern": "qmark-parameter",
       "reason": "Authoritative job/file/Education graph reads use the shared attempt SQL adapter on SQLite and PostgreSQL; no device-sharing ownership inference",
@@ -2346,7 +2346,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 279,
+      "line": 281,
       "path": "backend/modules/archives/ownership.py",
       "pattern": "qmark-parameter",
       "reason": "Authoritative job/file/Education graph reads use the shared attempt SQL adapter on SQLite and PostgreSQL; no device-sharing ownership inference",

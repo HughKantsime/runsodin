@@ -118,6 +118,7 @@ def generate_vapid_keys() -> dict:
     """A fresh P-256 pair in the encodings pywebpush and PushManager expect."""
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import ec
+    # nosemgrep: python.cryptography.security.insufficient-ec-key-size.insufficient-ec-key-size -- Web Push requires P-256 for VAPID keys (RFC 8292); browsers refuse any other curve
     private = ec.generate_private_key(ec.SECP256R1())
     public = private.public_key().public_bytes(serialization.Encoding.X962,
                                                serialization.PublicFormat.UncompressedPoint)

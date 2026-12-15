@@ -60,6 +60,7 @@ def list_leftovers(response: Response, offset: int = Query(0, ge=0), limit: int 
     visible = 'EXISTS (SELECT 1 FROM ' + _PROJECTION + ' WHERE a.operation_id=l.version_nonce AND ' + policy + ')'
     if platform:
         visible = '(l.version_nonce IS NULL OR ' + visible + ')'
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- visible joins module constants and the access policy's fixed fragments; account values, limit and offset are bound
     statement = text("SELECT l.* FROM timelapse_leftovers l WHERE l.state<>'attention' AND " + visible +
                      " ORDER BY l.created_at DESC,l.id LIMIT :limit OFFSET :offset")
     response.headers['Cache-Control'] = 'private, no-store'

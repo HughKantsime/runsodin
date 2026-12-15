@@ -18,6 +18,7 @@ def enabled(db, *, lock=False):
     from core.system_config_values import config_text
     # SQLite already holds the writer lock when marking a recording ready.
     locked = lock and db.get_bind().dialect.name == 'postgresql'
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- adds only a literal lock clause; the key is bound
     query = text('SELECT value FROM system_config WHERE key=:key' + (' FOR SHARE' if locked else ''))
     row = db.execute(query, {'key': SETTING}).first()
     if locked and row is None:
