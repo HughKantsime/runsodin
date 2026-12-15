@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 import selectors
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -205,11 +206,13 @@ def prove(root, staging, source, name, prefix, baseline, receipt, started):
     receipt['baseline_archive_sha256'] = hashlib.sha256((source / 'baseline.dump').read_bytes()).hexdigest()
     receipt['durations']['baseline_backup_seconds'] = round(time.monotonic() - phase_started, 3)
     phase_started = time.monotonic()
+    remaining = signal.getitimer(signal.ITIMER_REAL)[0] or PROOF_TIMEOUT
     returncode, stdout = run_proof_steps(['docker', 'run', '--rm', '--tmpfs', '/data:rw,mode=1777', '--label', label, '--name', runtime, '--platform', runtime_platform, '--network', name,
         '--user', '0', '--entrypoint', '/bin/sh', '-v', str(source) + ':/source:ro', '-e', 'PYTHONPATH=/source/backend:/source',  # /source: the proof imports ops.database_parity.audit_integrity_native
         '-e', 'PYTHONPYCACHEPREFIX=/tmp/odin-post027-bytecode', '-e', 'BASE_URL=http://127.0.0.1:9', '-e', 'ODIN_CONTAINER_EXEC=/usr/bin/false',
         '-e', 'DEBUG=false', '-e', 'COOKIE_SECURE=false', '-e', 'POST027_NATIVE_URL=postgresql+psycopg://postgres@pg/postgres',
         '-e', 'POST027_BASELINE_ERA='+str(baseline['schema_era']),
+        '-e', 'POST027_DEADLINE='+str(time.time() + remaining),
         '-e', 'POST027_RELEASED056_SOURCE=/source/released056/backend',
         '-e', 'POST027_RELEASED057_SOURCE=/source/released057/backend',
         '-e', 'POST027_RELEASED060_SOURCE=/source/released060/backend',
