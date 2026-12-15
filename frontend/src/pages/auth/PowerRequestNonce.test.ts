@@ -26,3 +26,13 @@ test('concurrent clicks share one request and one nonce', async () => {
  finish({accepted:true,power_state:false})
  expect(await first).toEqual(await second)
 })
+
+test('only the explicit retry sends consent and reuses the refused request nonce', async () => {
+ api.fetch.mockReset().mockRejectedValueOnce(new Error('busy')).mockResolvedValue({ power_state: false })
+ await expect(plugPowerOff(601)).rejects.toThrow()
+ await plugPowerOff(601, undefined, true)
+ const [request, retry] = api.fetch.mock.calls.map(call => call[1])
+ expect(request.body).toBeUndefined()
+ expect(JSON.parse(retry.body)).toEqual({ confirm_power_cut: true })
+ expect(retry.headers).toEqual(request.headers)
+})

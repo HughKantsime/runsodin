@@ -28,6 +28,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- ODIN no longer switches a smart plug off automatically while any printer on that plug is busy, asks before a manual power-off would cut a running print, and warns when a plug reports off during a print.
 - A smart plug command that failed before anything was sent to the plug no longer blocks its printer: ODIN clears it by itself.
 - A smart plug command that never got an answer no longer blocks a printer for ever: after five minutes an administrator can check the plug and clear it from the printer's page.
 - Bambu printers keep spool assignments when an AMS stops reporting. ODIN shows which slots are missing and blocks printing from them or removing slots that still hold spools.

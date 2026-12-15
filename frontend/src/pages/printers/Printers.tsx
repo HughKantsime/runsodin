@@ -1,4 +1,5 @@
-import { dataFolderLockMessage } from '../../api/client'
+import PowerCutDialog, { type BusyPlug } from '../../components/printers/PowerCutDialog'
+import { dataFolderLockMessage, type ApiError } from '../../api/client'
 import CheckTarget from '../../components/ui/CheckTarget'
 import PageState from '../../components/ui/PageState'
 import { useFoundry } from '../../hooks/themePreferences'
@@ -37,7 +38,8 @@ export default function Printers() {
   const queryClient = useQueryClient()
   const [showModal, setShowModal] = useState(false)
   const [showUpgradeModal, setShowUpgradeModal] = useState(false)
-  const [plugStates, setPlugStates] = useState<Record<number, { context: string; value: boolean | undefined }>>({})
+  const [plugStates, setPlugStates] = useState<Record<number, { context: string; value: boolean | undefined; mismatch?: boolean; notice?: string | null }>>({})
+  const [cut, setCut] = useState<{ id: number; context: string; busy: BusyPlug } | null>(null)
   const [plugPending, setPlugPending] = useState<Record<number, string>>({})
   const [plugOutcomes, setPlugOutcomes] = useState<Record<number, { context: string; text: string }>>({})
   const plugBusy = useRef(new Set<string>())
@@ -45,10 +47,11 @@ export default function Printers() {
   const mounted = useRef(false)
   const contextRef = useRef('')
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
-  const handlePlugToggle = async (printerId) => {
+  const handlePlugToggle = async (printerId: number, off = false, confirm = false) => {
     const context = JSON.stringify([getCurrentUser(), org.orgId])
     const target = (queryClient.getQueryData(['printers', org.orgId]) as any[])?.find(p => p.id === printerId)
     const key = `${context}:${printerId}`
+    if (confirm && (cut?.context !== context || cut.id !== printerId)) return
     if (!target || !canControlPlug(target) || plugBusy.current.has(key)) return
     plugBusy.current.add(key)
     plugVersions.current[printerId] = (plugVersions.current[printerId] || 0) + 1
@@ -57,10 +60,11 @@ export default function Printers() {
     const stillCurrent = () => mounted.current && contextRef.current === context
       && JSON.stringify([getCurrentUser(), org.orgId]) === context
       && ((queryClient.getQueryData(['printers', org.orgId]) as any[]) || []).some(p => p.id === printerId)
+    const current = plugStates[printerId]
+    const turningOff = off || (current?.context === context && current.value === true)
     try {
-      const current = plugStates[printerId]
-      const isOn = current?.context === context && current.value === true
-      const result = isOn ? await plugPowerOff(printerId) : await plugPowerOn(printerId)
+      const result = confirm ? await plugPowerOff(printerId, undefined, true)
+        : turningOff ? await plugPowerOff(printerId) : await plugPowerOn(printerId)
       if (!stillCurrent()) return
       if (typeof result?.power_state === 'boolean' && result.accepted !== false) {
         setPlugStates(prev => ({ ...prev, [printerId]: { context, value: result.power_state as boolean } }))
@@ -72,7 +76,17 @@ export default function Printers() {
         setPlugOutcomes(prev => ({ ...prev, [printerId]: { context, text: 'Power command not confirmed. Check plug state before retrying.' } }))
       }
     } catch (error) {
-      const text = dataFolderLockMessage(error) ?? 'Power command not confirmed. Check plug state before retrying.'
+      const { status, detail } = error as ApiError
+      if (stillCurrent() && turningOff && !confirm && status === 409 && detail && typeof detail === 'object'
+          && 'code' in detail && detail.code === 'plug_busy' && 'busy_printers' in detail && Array.isArray(detail.busy_printers)
+          && 'hidden_count' in detail && typeof detail.hidden_count === 'number') {
+        setCut({ id: printerId, context, busy: { busy_printers: detail.busy_printers, hidden_count: detail.hidden_count } })
+        return
+      }
+      const text = confirm && detail && typeof detail === 'object' && 'code' in detail
+        && detail.code === 'plug_cut_refused' && 'message' in detail && typeof detail.message === 'string'
+        ? detail.message
+        : dataFolderLockMessage(error) ?? 'Power command not confirmed. Check plug state before retrying.'
       if (stillCurrent()) setPlugOutcomes(prev => ({ ...prev, [printerId]: { context, text } }))
     } finally {
       plugBusy.current.delete(key)
@@ -101,6 +115,7 @@ export default function Printers() {
   const org = useOrg()
   const plugContext = JSON.stringify([getCurrentUser(), org.orgId])
   contextRef.current = plugContext
+  useEffect(() => { setCut(null) }, [plugContext])
   const { data: printersData, isLoading, isError, error, refetch } = useQuery({ queryKey: ['printers', org.orgId], queryFn: () => printers.list(false, '', org.orgId) })
   const lic = useLicense()
   const atLimit = lic.atPrinterLimit(printersData?.length || 0)
@@ -158,7 +173,8 @@ export default function Printers() {
             && JSON.stringify([getCurrentUser(), org.orgId]) === plugContext
             && !plugBusy.current.has(`${plugContext}:${p.id}`)
             && (plugVersions.current[p.id] || 0) === version) {
-          setPlugStates(prev => ({ ...prev, [p.id]: { context: plugContext, value: typeof result?.power_state === 'boolean' ? result.power_state : undefined } }))
+          setPlugStates(prev => ({ ...prev, [p.id]: { context: plugContext, value: typeof result?.power_state === 'boolean' ? result.power_state : undefined,
+            mismatch: result?.power_mismatch, notice: result?.cooldown_notice ?? result?.last_skip } }))
         }
       } catch { /* An unavailable observation remains unknown. */ }
     })
@@ -286,6 +302,17 @@ export default function Printers() {
             </Button>
         )}
       </PageHeader>
+      {cut?.context === plugContext && <PowerCutDialog busy={cut.busy} cancel={() => setCut(null)}
+        confirm={() => { setCut(null); void handlePlugToggle(cut.id, true, true) }} />}
+      {printersData?.map(printer => {
+        const state = plugStates[printer.id]
+        if (!printer.plug_type || state?.context !== plugContext || (!state.notice && !state.mismatch)) return null
+        return <div key={printer.id} className="mb-3 rounded-md border border-amber-500/50 p-3 text-sm [overflow-wrap:anywhere]">
+          <strong>{printer.nickname || printer.name}</strong>
+          {state.mismatch && <p role="alert">The plug reports OFF, but ODIN shows a print running. ODIN has changed nothing. Check the printer.</p>}
+          {state.notice && <p>{state.notice}</p>}
+        </div>
+      })}
       {/* Filter Toolbar */}
       {printersData?.length > 0 && (
         <div className="bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md p-3 mb-4 md:mb-6 flex flex-wrap items-center gap-3">

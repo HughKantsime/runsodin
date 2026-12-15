@@ -192,8 +192,10 @@ it('F12-12.7-04 census: dialog-role modal surfaces include the current shared an
       { file, line: expect.any(Number), alert: false },
     ])
   }
-  expect(summary.shared_modal_call_sites).toBe(40 + disclosures.length + settlementDialogs.length)
-  expect(summary.shared_modal_alertdialog_call_sites).toBe(3)
+  const powerCut = 'components/printers/PowerCutDialog.tsx'
+  expect(C.modalUsages.filter(modal => modal.file === powerCut)).toEqual([{ file: powerCut, line: expect.any(Number), alert: true }])
+  expect(summary.shared_modal_call_sites).toBe(41 + disclosures.length + settlementDialogs.length)
+  expect(summary.shared_modal_alertdialog_call_sites).toBe(4)
   // Super Admin restore adds one named, focus-trapped confirmation dialog.
   // 20 static role="dialog", 1 alertdialog (SystemTab) and DetailDrawer's role that is 'dialog' while open.
   // 2.2.0 release merge: the model plates panel and the Vigil pending-review panel are two more named dialogs.

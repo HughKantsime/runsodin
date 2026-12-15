@@ -5,12 +5,12 @@ import math
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, StrictInt
-from modules.printers import power_blockers
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from core.audit import log_audit
 from core.license_lock import require_hardware
 from core.db import get_db
 from core.db_compat import sql
@@ -18,6 +18,7 @@ from core.rbac import require_role, check_org_access, require_org_write, require
 import core.crypto as crypto
 import modules.printers.smart_plug as smart_plug
 from modules.printers.models import Printer
+from modules.printers import plug_safety, power_blockers
 
 log = logging.getLogger("odin.api")
 router = APIRouter()
@@ -64,6 +65,7 @@ async def get_plug_config(printer_id: int, current_user: dict = Depends(require_
         "power_state": result[6],
         "energy_kwh": result[7] or 0,
         "configured": result[0] is not None,
+        **plug_safety.status(db, printer_id, *result[:3], result[6], current_user),
     }
 
 
@@ -161,8 +163,10 @@ async def update_plug_config(printer_id: int, request: Request, current_user: di
         # Never send a stored token to a different plug destination.
         auth_token = None
 
+    entity = data.get("entity_id", cur_entity)
     db.execute(text("""
         UPDATE printers SET
+            plug_power_state = CASE WHEN :changed THEN NULL ELSE plug_power_state END,
             plug_type = :plug_type,
             plug_host = :plug_host,
             plug_entity_id = :plug_entity_id,
@@ -175,7 +179,8 @@ async def update_plug_config(printer_id: int, request: Request, current_user: di
         "id": printer_id,
         "plug_type": plug_type,
         "plug_host": host,
-        "plug_entity_id": data["entity_id"] if "entity_id" in data else cur_entity,
+        "changed": (plug_type, host, entity) != (cur_type, cur_host, cur_entity),
+        "plug_entity_id": entity,
         "plug_auth_token": auth_token,
         "plug_auto_on": data["auto_on"] if "auto_on" in data else (cur_on if cur_on is not None else True),
         "plug_auto_off": data["auto_off"] if "auto_off" in data else (cur_off if cur_off is not None else True),
@@ -202,6 +207,8 @@ async def remove_plug_config(printer_id: int, current_user: dict = Depends(requi
 
 
 def _power_receipt(result, *, fenced=True):
+    if isinstance(result, smart_plug.ReplayedPower):
+        return {"power_state": result.power_state}
     if isinstance(result, smart_plug.MqttPowerReceipt):
         if result.status == "accepted":
             return {"accepted": True, "power_state": None}
@@ -218,12 +225,11 @@ def _power_receipt(result, *, fenced=True):
 def _manual_power(command, printer_id, authority):
     from modules.printers.power_fence import PowerStorageRefusal, UnconfirmedPower
     try:
-        result = command(printer_id, authority=authority)
+        return command(printer_id, authority=authority)
     except UnconfirmedPower as exc:
         raise HTTPException(409, str(exc)) from exc
     except PowerStorageRefusal as exc:
         raise HTTPException(409, {'storage_reason': exc.reason, 'message': str(exc)}) from exc
-    return _power_receipt(result)
 
 
 @router.post("/printers/{printer_id}/plug/on", tags=["Smart Plug"])
@@ -242,45 +248,61 @@ def plug_power_on(printer_id: int, request: Request, current_user: dict = Depend
         authority = capture(db.get_bind(), request, current_user, printer_id, 'manual_on')
     except ValueError as exc:
         raise HTTPException(422, str(exc))
-    return _manual_power(smart_plug.power_on, printer_id, authority)
+    return _power_receipt(_manual_power(smart_plug.power_on, printer_id, authority))
+
+
+def _manual_cut(printer_id, request, current_user, db, body, *, toggle):
+    printer = _require_printer_org_access(printer_id, current_user, db, operate=True)
+    require_hardware(db, printer_id)
+    kind, host, entity = printer.plug_type, printer.plug_host, printer.plug_entity_id
+    command = smart_plug.power_toggle if toggle else smart_plug.power_off
+    db.rollback()
+    confirmed = []
+    if not (toggle and kind == 'mqtt'):
+        _, busy, _ = plug_safety.busy_printers(db.connection(), kind, host, entity)
+        db.rollback()
+        if busy and (not toggle or smart_plug.get_power_state(printer_id) is True):
+            if not body or body.get('confirm_power_cut') is not True:
+                names = [p.name for p in busy if plug_safety.visible(current_user, p)]
+                raise HTTPException(409, {'code': 'plug_busy', 'busy_printers': names,
+                                          'hidden_count': len(busy) - len(names),
+                                          'message': 'Turning off this plug will cut power to busy printers.'})
+            if current_user.get('role') not in ('admin', 'operator'):
+                raise HTTPException(403, 'Only operators and administrators can confirm a power cut.')
+            confirmed = [p.name for p in busy]
+    authority = None
+    if kind not in ('homeassistant', 'mqtt'):
+        from modules.printers.power_authority import capture
+        try:
+            authority = capture(db.get_bind(), request, current_user, printer_id,
+                                'manual_toggle' if toggle else 'manual_off')
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+    try:
+        result = _manual_power(command, printer_id, authority) if authority else command(printer_id)
+        receipt = _power_receipt(result, fenced=authority is not None)
+    except HTTPException as exc:
+        if not confirmed or exc.status_code not in (400, 409):
+            raise
+        detail = dict(exc.detail) if isinstance(exc.detail, dict) else {}
+        detail.update(code='plug_cut_refused', message='ODIN cannot switch this plug. Cut power at the plug or printer.')
+        raise HTTPException(exc.status_code, detail) from exc
+    if confirmed and not isinstance(result, smart_plug.ReplayedPower):
+        log_audit(db, 'plug_power_cut_confirmed', 'printer', printer_id, {'busy_printers': confirmed})
+        db.commit()
+    return receipt
 
 
 @router.post("/printers/{printer_id}/plug/off", tags=["Smart Plug"])
-def plug_power_off(printer_id: int, request: Request, current_user: dict = Depends(require_action("printers.plug", scope="write:printers")), db: Session = Depends(get_db)):
+def plug_power_off(printer_id: int, request: Request, current_user: dict = Depends(require_action("printers.plug", scope="write:printers")), db: Session = Depends(get_db), body: dict | None = None):
     """Turn off a printer's smart plug."""
-    printer = _require_printer_org_access(printer_id, current_user, db, operate=True)
-    require_hardware(db, printer_id)
-    if printer.plug_type in ('homeassistant', 'mqtt'):
-        # A frontend nonce is accepted, but these protocols cannot prove
-        # command completion and retain legacy process-local behavior.
-        return _power_receipt(smart_plug.power_off(printer_id), fenced=False)
-    # Finish the request's read transaction before target-first admission.
-    db.rollback()
-    from modules.printers.power_authority import capture
-    try:
-        authority = capture(db.get_bind(), request, current_user, printer_id, 'manual_off')
-    except ValueError as exc:
-        raise HTTPException(422, str(exc))
-    return _manual_power(smart_plug.power_off, printer_id, authority)
+    return _manual_cut(printer_id, request, current_user, db, body, toggle=False)
 
 
 @router.post("/printers/{printer_id}/plug/toggle", tags=["Smart Plug"])
-def plug_power_toggle(printer_id: int, request: Request, current_user: dict = Depends(require_action("printers.plug", scope="write:printers")), db: Session = Depends(get_db)):
+def plug_power_toggle(printer_id: int, request: Request, current_user: dict = Depends(require_action("printers.plug", scope="write:printers")), db: Session = Depends(get_db), body: dict | None = None):
     """Toggle a printer's smart plug."""
-    printer = _require_printer_org_access(printer_id, current_user, db, operate=True)
-    require_hardware(db, printer_id)
-    if printer.plug_type in ('homeassistant', 'mqtt'):
-        # A frontend nonce is accepted, but these protocols cannot prove
-        # command completion and retain legacy process-local behavior.
-        return _power_receipt(smart_plug.power_toggle(printer_id), fenced=False)
-    # Finish the request's read transaction before target-first admission.
-    db.rollback()
-    from modules.printers.power_authority import capture
-    try:
-        authority = capture(db.get_bind(), request, current_user, printer_id, 'manual_toggle')
-    except ValueError as exc:
-        raise HTTPException(422, str(exc))
-    return _manual_power(smart_plug.power_toggle, printer_id, authority)
+    return _manual_cut(printer_id, request, current_user, db, body, toggle=True)
 
 
 @router.get("/printers/{printer_id}/plug/energy", tags=["Smart Plug"])
@@ -295,11 +317,15 @@ async def plug_energy(printer_id: int, current_user: dict = Depends(require_role
 
 
 @router.get("/printers/{printer_id}/plug/state", tags=["Smart Plug"])
-async def plug_state(printer_id: int, current_user: dict = Depends(require_role("viewer", scope="read:printers")), db: Session = Depends(get_db)):
+async def plug_state(printer_id: int, include_status: bool = False, current_user: dict = Depends(require_role("viewer", scope="read:printers")), db: Session = Depends(get_db)):
     """Query current power state from smart plug."""
-    _require_visible_plug_printer(printer_id, current_user, db)
+    printer = _require_visible_plug_printer(printer_id, current_user, db)
     require_hardware(db, printer_id)
+    kind, host, entity = printer.plug_type, printer.plug_host, printer.plug_entity_id
+    db.rollback()
     state = smart_plug.get_power_state(printer_id)
+    if include_status:
+        return {'power_state': state, **plug_safety.status(db, printer_id, kind, host, entity, state, current_user)}
     if state is None:
         raise HTTPException(400, "No smart plug configured or plug unreachable")
     return {"power_state": state}

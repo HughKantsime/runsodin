@@ -185,6 +185,10 @@ def test_manual_selected_request_uses_same_fence_and_nonce_replay(runtime, token
     module, engine, calls, workers = runtime
     client, issue = token_client
     client.app.include_router(routes_smart_plug.router)
+    # Test nonce replay with no active print. Busy retries have a separate confirmation.
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE print_jobs SET status='completed' WHERE id=599"))
+        conn.execute(text("UPDATE printers SET gcode_state='FINISH' WHERE id=599"))
     def command(config, deadline, verb):
         with engine.connect() as conn:
             row = conn.execute(text("SELECT state,auth_kind,request_nonce,physical_job_id FROM power_target_operations WHERE state='command_started'")).one()

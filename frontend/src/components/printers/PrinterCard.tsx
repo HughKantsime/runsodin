@@ -90,7 +90,7 @@ interface PrinterCardProps {
   hasCamera?: boolean
   onCameraClick?: (printer: PrinterLike) => void
   onScanSpool?: () => void
-  onPlugToggle?: (printerId: number) => void
+  onPlugToggle?: (printerId: number, off?: boolean) => void
   plugStates?: Record<number, boolean | undefined>
   plugPending?: boolean
   plugOutcome?: string
@@ -290,6 +290,10 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
       {!foundry && <ActiveHms printer={printer} noticesOnly />}
       {!foundry && <PlateCleared printer={printer} />}
       {printer.plug_type && plugStates?.[printer.id] === undefined && <p className="px-3 text-xs text-[var(--brand-text-muted)]">State unknown</p>}
+      {printer.plug_type && plugStates?.[printer.id] === undefined && onPlugToggle && canControlPlug(printer) && (
+        <Button variant="secondary" size="sm" className="mx-3 mt-1" disabled={plugPending}
+          onClick={() => onPlugToggle(printer.id, true)}>Turn plug off</Button>
+      )}
       {plugOutcome && <p role="status" className="px-3 py-1 text-xs text-[var(--brand-text-secondary)]">{plugOutcome}</p>}
       <PauseCause printer={printer} />
       <ExperimentalOptIn printer={printer} />

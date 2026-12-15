@@ -262,7 +262,7 @@ def _publish(topic_suffix: str, payload: dict, *, job_id: int = None):
 
 
 
-def publish_power_command(topic: str, action: str) -> str:
+def publish_power_command(topic: str, action: str, *, before_publish=None) -> str:
     """Publish exact plug command; ACK confirms broker receipt, not device state."""
     if (not isinstance(topic, str) or not topic or len(topic) > 512
             or topic != topic.strip() or any(ord(char) < 32 or ord(char) == 127 or char in "+#" for char in topic)
@@ -276,6 +276,9 @@ def publish_power_command(topic: str, action: str) -> str:
         # Retirement uses this same lock; bounded ACK wait cannot change clients.
         with _client_lock:
             if _client is not client:
+                return "rejected"
+            # Connection setup and waiting for the publisher can outlast a cooldown check.
+            if before_publish is not None and not before_publish():
                 return "rejected"
             attempted = True
             receipt = client.publish(topic, action, qos=1, retain=False)

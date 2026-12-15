@@ -88,6 +88,7 @@ export interface FilamentSlotUpdate {
 
 export type PrintControlAction = 'pause' | 'resume' | 'stop'
 export interface Printer {
+  plug_type?: string;
   bed_clear_minutes?: number | null;
   wait_for_plate_clear?: boolean;
   telemetry_at?: string | null;
@@ -346,8 +347,14 @@ export interface MaintenanceLogCreate {
 
 // ---- Smart Plug ----
 
+interface PlugWarnings {
+  last_skip?: string | null;
+  cooldown_notice?: string | null;
+  power_mismatch?: boolean;
+}
+
 /** Wire shape of GET/PUT /printers/{id}/plug. Omitted PUT fields keep their stored values. */
-export interface PlugConfig {
+export interface PlugConfig extends PlugWarnings {
   type: 'tasmota' | 'homeassistant' | 'mqtt' | null;
   /** Tasmota IP or Home Assistant URL. */
   host?: string | null;
@@ -371,7 +378,7 @@ export interface PlugEnergyData {
   current_a: number | null;
 }
 
-export interface PlugState {
+export interface PlugState extends PlugWarnings {
   power_state: boolean | null;
 }
 

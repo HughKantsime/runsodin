@@ -371,6 +371,7 @@ class PrinterResponse(PrinterBase):
     tags: List[str] = []
     shared: bool = False
     org_id: Optional[int] = None
+    plug_type: Optional[str] = None
     has_api_key: bool = False  # Safe boolean — never exposes the actual credential
     # NULL is reported as disabled: go2rtc and /cameras only stream TRUE.
     camera_enabled: bool = True
@@ -383,8 +384,10 @@ class PrinterResponse(PrinterBase):
     experimental_send_jobs: bool = False
 
     @model_serializer(mode='wrap')
-    def _optional_sending_setting(self, serialize):
+    def _optional_printer_settings(self, serialize):
         values = serialize(self)
+        if self.plug_type is None:
+            values.pop('plug_type', None)
         if self.api_type != 'elegoo_cc2':
             values.pop('experimental_send_jobs', None)
         return values

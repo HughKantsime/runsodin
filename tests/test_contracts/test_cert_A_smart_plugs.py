@@ -113,10 +113,15 @@ def test_tasmota_plug_on_off_status_and_energy_over_http(plugs):
     configure(plugs, {"type": "tasmota", "host": plugs.device.host, "auto_on": True, "auto_off": True, "cooldown_minutes": 7})
     config = plugs.client.get("/printers/301/plug", headers=plugs.client.roles["viewer"]).json()
     assert config == {"type": "tasmota", "host": plugs.device.host, "entity_id": None, "auto_on": True, "auto_off": True,
-                      "cooldown_minutes": 7, "power_state": None, "energy_kwh": 0, "configured": True}
+                      "cooldown_minutes": 7, "power_state": None, "energy_kwh": 0, "configured": True,
+                      "last_skip": None, "power_mismatch": False}
     on = plugs.client.post("/printers/301/plug/on", headers={**plugs.client.roles["operator"], "X-Power-Request-Nonce": "a"*32})
     assert on.status_code == 200 and on.json() == {"power_state": True}
     assert stored(plugs, "plug_power_state")["plug_power_state"] in (1, True)
+    # These tests certify the plug protocol; the seeded printer must not be judged busy (B236a).
+    plugs.db.execute(text("UPDATE printers SET gcode_state='IDLE',last_seen=:now WHERE id=301"),
+                     {"now": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())})
+    plugs.db.commit()
     off = plugs.client.post("/printers/301/plug/off", headers={**plugs.client.roles["admin"], "X-Power-Request-Nonce": "b"*32})
     assert off.json() == {"power_state": False}
     state = plugs.client.get("/printers/301/plug/state", headers=plugs.client.roles["viewer"])
@@ -139,6 +144,10 @@ def test_home_assistant_plug_uses_rest_api_with_bearer_token(plugs):
     assert (method, path, json.loads(body)) == ("POST", "/api/services/switch/turn_on", {"entity_id": "switch.cert_plug"})
     assert headers["Authorization"] == f"Bearer {token}"
     assert plugs.device.requests[1][:2] == ("GET", "/api/states/switch.cert_plug")
+    # These tests certify the plug protocol; the seeded printer must not be judged busy (B236a).
+    plugs.db.execute(text("UPDATE printers SET gcode_state='IDLE',last_seen=:now WHERE id=301"),
+                     {"now": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())})
+    plugs.db.commit()
     assert plugs.client.post("/printers/301/plug/off", headers=plugs.client.roles["operator"]).json() == {"power_state": False}
     assert plugs.client.get("/printers/301/plug/energy", headers=plugs.client.roles["viewer"]).json()["total_kwh"] == 1.5
     assert "sensor.cert_plug_energy" in plugs.device.requests[-1][1]

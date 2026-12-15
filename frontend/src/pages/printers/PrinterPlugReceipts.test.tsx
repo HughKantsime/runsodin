@@ -134,3 +134,69 @@ it('shows the data folder refusal and preserves the measured plug state', async 
  expect(await screen.findByRole('status')).toHaveTextContent(message)
  expect(screen.getByRole('button', { name: 'Power on plug' })).toBeInTheDocument()
 })
+
+it('asks before cutting power, allows cancellation and sends an explicit confirmation', async () => {
+ state.read.mockResolvedValue({ power_state: true })
+ const busy = { status: 409, detail: { code: 'plug_busy', busy_printers: ['North', 'South'], hidden_count: 1 } }
+ state.off.mockRejectedValueOnce(busy).mockRejectedValueOnce(busy).mockResolvedValue({ power_state: false })
+ page({ plug_type: 'homeassistant' })
+ const off = await screen.findByRole('button', { name: 'Power off plug' })
+ fireEvent.click(off)
+ expect(await screen.findByRole('alertdialog')).toHaveTextContent('North, South and 1 other printer are printing on this plug. Turning it off will cut their power and fail those prints.')
+ fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+ expect(state.off).toHaveBeenCalledOnce()
+ fireEvent.click(off)
+ fireEvent.click(await screen.findByRole('button', { name: 'Turn off anyway' }))
+ expect(state.off).toHaveBeenLastCalledWith(199, undefined, true)
+ expect(await screen.findByRole('button', { name: 'Power on plug' })).toBeInTheDocument()
+})
+
+it('explains where to cut power when a confirmed cut is refused', async () => {
+ state.read.mockResolvedValue({ power_state: true })
+ const message = 'ODIN cannot switch this plug. Cut power at the plug or printer.'
+ state.off.mockRejectedValueOnce({ status: 409, detail: { code: 'plug_busy', busy_printers: ['North'], hidden_count: 0 } })
+   .mockRejectedValueOnce({ status: 409, detail: { code: 'plug_cut_refused', message } })
+ page({ plug_type: 'tasmota' })
+ fireEvent.click(await screen.findByRole('button', { name: 'Power off plug' }))
+ fireEvent.click(await screen.findByRole('button', { name: 'Turn off anyway' }))
+ expect(await screen.findByRole('status')).toHaveTextContent(message)
+ expect(screen.getByRole('button', { name: 'Power off plug' })).toBeInTheDocument()
+})
+
+it('shows why losing contact paused automatic power-off and keeps manual control available', async () => {
+ const notice = 'ODIN lost contact with North while it was printing. Automatic power-off for this plug is paused until that printer reports again. You can switch the plug off manually by confirming the power cut.'
+ state.read.mockResolvedValue({ power_state: true, last_skip: notice })
+ page({ plug_type: 'homeassistant' })
+ expect(await screen.findByText(notice)).toBeInTheDocument()
+ expect(screen.getByRole('button', { name: 'Power off plug' })).toBeEnabled()
+})
+
+it('shows the skipped cooldown and a measured power mismatch on the Printers page', async () => {
+ state.read.mockResolvedValue({ power_state: false, power_mismatch: true, last_skip: 'Automatic power-off skipped at 14:20 UTC: North was busy. ODIN will not switch this plug off automatically for this print.' })
+ page({ plug_type: 'homeassistant' })
+ expect(await screen.findByText(/Automatic power-off skipped/)).toBeInTheDocument()
+ expect(screen.getByText('The plug reports OFF, but ODIN shows a print running. ODIN has changed nothing. Check the printer.')).toBeInTheDocument()
+})
+
+it('offers an explicit off command for an unknown MQTT state and rechecks control permission at confirmation', async () => {
+ state.read.mockResolvedValue({ power_state: null })
+ state.off.mockRejectedValue({ status: 409, detail: { code: 'plug_busy', busy_printers: [], hidden_count: 1 } })
+ page()
+ fireEvent.click(await screen.findByRole('button', { name: 'Turn plug off' }))
+ expect(await screen.findByRole('alertdialog')).toHaveTextContent('1 other printer is printing on this plug.')
+ state.allowed = false
+ fireEvent.click(screen.getByRole('button', { name: 'Turn off anyway' }))
+ expect(state.off).toHaveBeenCalledOnce()
+})
+
+it('drops a power cut confirmation when the operator changes groups', async () => {
+ state.read.mockResolvedValue({ power_state: true })
+ state.off.mockRejectedValue({ status: 409, detail: { code: 'plug_busy', busy_printers: ['North'], hidden_count: 0 } })
+ const view = page()
+ fireEvent.click(await screen.findByRole('button', { name: 'Power off plug' }))
+ await screen.findByRole('alertdialog')
+ state.orgId = 2
+ view.refresh()
+ expect(screen.queryByRole('alertdialog')).toBeNull()
+ expect(state.off).toHaveBeenCalledOnce()
+})

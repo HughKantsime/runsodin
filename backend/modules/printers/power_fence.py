@@ -63,6 +63,12 @@ def _utc(value):
     return stamp.replace(tzinfo=timezone.utc) if stamp.tzinfo is None else stamp.astimezone(timezone.utc)
 
 
+def _db_now(conn):
+    clock = ('SELECT clock_timestamp()' if conn.dialect.name == 'postgresql'
+             else "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')")
+    return _utc(conn.execute(text(clock)).scalar_one())
+
+
 def _snapshot(module, printer_id, purpose, physical_id=None, *, admission=True):
     from modules.printers.dispatch import _get_printer_info, _load_job, _authorize_education_hardware_action
     creds = _get_printer_info(printer_id)
@@ -117,7 +123,7 @@ def _snapshot(module, printer_id, purpose, physical_id=None, *, admission=True):
                 return None
             if admission:
                 telemetry = conn.execute(text('SELECT gcode_state,last_seen FROM printers WHERE id=:pid'), {'pid': printer_id}).first()
-                now = _utc(conn.execute(text('SELECT clock_timestamp()' if conn.dialect.name == 'postgresql' else "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')")).scalar_one())
+                now = _db_now(conn)
                 if not telemetry or not telemetry[1] or not 0 <= (now - _utc(telemetry[1])).total_seconds() <= 90:
                     return None
                 if purpose == 'observed_on':
@@ -149,7 +155,7 @@ def _confirm(engine, owner, facts, state, revision):
         return row is not None and tuple(row) == (*(getattr(facts, n) for n in names), state, revision, owner.owner_nonce)
 
 
-def run(module, printer_id, purpose, *, physical_id=None, expected=None, timer=None, authority=None):
+def run(module, printer_id, purpose, *, physical_id=None, expected=None, timer=None, authority=None, scheduled=None):
     """One owned command. Every ambiguous commit leaves a durable blocking row.
 
     30s covers target/local acquisition, worker/result admission; DB/pool and OS
@@ -230,7 +236,15 @@ def run(module, printer_id, purpose, *, physical_id=None, expected=None, timer=N
             with module.engine.begin() as conn:
                 replay = _lookup_replay(conn, facts)
             if replay is not None:
-                return replay == 'on_observed'
+                return module.ReplayedPower(replay == 'on_observed')
+        # The target lock now excludes dispatch, and every fresh() through
+        # send rechecks this printer and rejects any shared destination.
+        # Check intervening admissions before creating even a preparing row:
+        # a crash during this read must never strand a new power operation.
+        from modules.printers import plug_safety
+        if purpose == 'cooldown_off' and not plug_safety.allow_cooldown(module.engine, printer_id, config, scheduled):
+            return None
+
         def admit_in(conn):
             # Revalidate under the SAME short transaction that stages the CAS.
             # The guard obtains the 027 predicate boundary (SQLite writer/PG

@@ -16,6 +16,7 @@ def auto_power(monkeypatch):
         def start(self):pass
         def cancel(self):self.cancelled=True
         def is_alive(self):return False
+    monkeypatch.setattr(module.plug_safety, 'dispatch_counts', lambda engine: {})
     monkeypatch.setattr(module,'_cooldown_timers',{})
     monkeypatch.setattr(module.threading,'Timer',Timer)
     monkeypatch.setattr(module,'get_plug_config',lambda pid:dict(config))

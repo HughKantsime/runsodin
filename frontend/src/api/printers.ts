@@ -232,13 +232,14 @@ export interface PlugPowerReceipt { accepted?: boolean; power_state: boolean | n
 const pendingPowerNonces = new Map<string, string>()
 const pendingPowerRequests = new Map<string, Promise<PlugPowerReceipt>>()
 const newPowerRequestNonce = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
-const plugCommand = async (printerId: number, action: string, requestNonce?: string): Promise<PlugPowerReceipt> => {
+const plugCommand = async (printerId: number, action: string, requestNonce?: string, confirm = false): Promise<PlugPowerReceipt> => {
   const key = `${printerId}:${action}`
   const pending = pendingPowerRequests.get(key)
   if (pending) return pending
   const nonce = requestNonce || pendingPowerNonces.get(key) || newPowerRequestNonce()
   pendingPowerNonces.set(key, nonce)
-  const operation = fetchAPI<PlugPowerReceipt>(`/printers/${printerId}/plug/${action}`, { method: 'POST', headers: { 'X-Power-Request-Nonce': nonce } })
+  const body = confirm ? JSON.stringify({ confirm_power_cut: true }) : undefined
+  const operation = fetchAPI<PlugPowerReceipt>(`/printers/${printerId}/plug/${action}`, { method: 'POST', headers: { 'X-Power-Request-Nonce': nonce }, body, quiet: true })
     .then(receipt => {
       if (pendingPowerNonces.get(key) === nonce) pendingPowerNonces.delete(key)
       return receipt
@@ -247,10 +248,10 @@ const plugCommand = async (printerId: number, action: string, requestNonce?: str
   return operation
 }
 export const plugPowerOn = (printerId: number, requestNonce?: string): Promise<PlugPowerReceipt> => plugCommand(printerId, 'on', requestNonce)
-export const plugPowerOff = (printerId: number, requestNonce?: string): Promise<PlugPowerReceipt> => plugCommand(printerId, 'off', requestNonce)
-export const plugPowerToggle = (printerId: number, requestNonce?: string): Promise<PlugPowerReceipt> => plugCommand(printerId, 'toggle', requestNonce)
+export const plugPowerOff = (printerId: number, requestNonce?: string, confirm = false): Promise<PlugPowerReceipt> => plugCommand(printerId, 'off', requestNonce, confirm)
+export const plugPowerToggle = (printerId: number, requestNonce?: string, confirm = false): Promise<PlugPowerReceipt> => plugCommand(printerId, 'toggle', requestNonce, confirm)
 export const getPlugEnergy = (printerId: number): Promise<PlugEnergyData> => fetchAPI(`/printers/${printerId}/plug/energy`)
-export const getPlugState = (printerId: number): Promise<PlugState> => fetchAPI(`/printers/${printerId}/plug/state`)
+export const getPlugState = (printerId: number): Promise<PlugState> => fetchAPI(`/printers/${printerId}/plug/state?include_status=true`)
 
 // ---- AMS Environmental Monitoring ----
 export const getAmsEnvironment = (printerId: number, hours = 24, unit: number | null = null): Promise<AmsEnvironmentData> => {

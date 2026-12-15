@@ -20,6 +20,7 @@ import postcss from 'postcss'
 import tailwind from '@tailwindcss/postcss'
 import { CreateJobModal, EditJobModal } from '../components/jobs/JobModals'
 import PowerBlockerCard from '../components/printers/PowerBlockerCard'
+import PowerCutDialog from '../components/printers/PowerCutDialog'
 import PrinterModal from '../components/printers/PrinterModal'
 import FilamentDemand from '../components/inventory/FilamentDemand'
 import LabelDesigner from '../pages/inventory/LabelDesigner'
@@ -195,6 +196,22 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
         nodes.map(node => Math.min(node.getBoundingClientRect().width, node.getBoundingClientRect().height)))
       expect(targets).toHaveLength(9)
       expect(Math.min(...targets)).toBeGreaterThanOrEqual(44)
+    } finally { await page.close() }
+  })
+
+  it('keeps the power cut warning and both choices on screen at phone width', async () => {
+    const view = mount(<PowerCutDialog busy={{ busy_printers: ['North', 'A'.repeat(80)], hidden_count: 1 }} cancel={noop} confirm={noop} />)
+    const page = await browser.newPage({ viewport: { width: 320, height: 640 } })
+    try {
+      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style><body>${view.container.innerHTML}</body>`)
+      const dialog = page.getByRole('alertdialog')
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      for (const name of ['Cancel', 'Turn off anyway']) {
+        const bounds = (await dialog.getByRole('button', { name }).boundingBox())!
+        expect(bounds.x).toBeGreaterThanOrEqual(0)
+        expect(bounds.x + bounds.width).toBeLessThanOrEqual(320)
+        expect(bounds.y + bounds.height).toBeLessThanOrEqual(640)
+      }
     } finally { await page.close() }
   })
 

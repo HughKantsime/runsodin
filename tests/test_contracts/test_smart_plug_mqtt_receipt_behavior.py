@@ -35,7 +35,7 @@ def mqtt_client(control_client,review_db,monkeypatch):
     from modules.printers import routes_smart_plug,smart_plug
     client,issue,calls=control_client
     client.app.include_router(routes_smart_plug.router)
-    review_db.execute(text("UPDATE printers SET plug_type='mqtt',plug_entity_id='synthetic/command',plug_power_state=1 WHERE id=299"));review_db.commit()
+    review_db.execute(text("UPDATE printers SET gcode_state='IDLE',plug_type='mqtt',plug_entity_id='synthetic/command',plug_power_state=1 WHERE id=299"));review_db.commit()
     monkeypatch.setattr(smart_plug,'engine',review_db.get_bind())
     return client,issue,calls
 

@@ -24,7 +24,7 @@ from sqlalchemy import text
 # Resolved at use time: never a stale engine bound at import.
 from core.db import live_engine as engine, concrete_engine
 import core.crypto as crypto
-from modules.printers import plug_http_protocol
+from modules.printers import plug_http_protocol, plug_safety
 
 log = logging.getLogger("smart_plug")
 
@@ -87,9 +87,11 @@ class MqttPowerReceipt:
     power_state: None = None
 
 
-def mqtt_power(topic: str, action: str = "TOGGLE") -> MqttPowerReceipt:
+def mqtt_power(topic: str, action: str = "TOGGLE", *, before_publish=None) -> MqttPowerReceipt:
     """Broker command receipt without inventing a physical power observation."""
     from modules.notifications.mqtt_republish import publish_power_command
+    if before_publish is not None:
+        return MqttPowerReceipt(publish_power_command(topic, action, before_publish=before_publish))
     return MqttPowerReceipt(publish_power_command(topic, action))
 
 
@@ -132,6 +134,12 @@ def get_plug_config(printer_id: int, *, include_storage_identity=False) -> Optio
     return config
 
 
+@dataclass(frozen=True)
+class ReplayedPower:
+    """A previous Tasmota result. No command was sent for this request."""
+    power_state: bool
+
+
 def _explicit_power(printer_id, purpose, authority):
     # A bare printer ID is neither manual authority nor a physical observation.
     from modules.printers.power_authority import ManualPowerAuthority
@@ -148,7 +156,7 @@ def _explicit_power(printer_id, purpose, authority):
     return run(sys.modules[__name__], printer_id, purpose, authority=authority)
 
 
-def power_on(printer_id: int, expected_config=None, *, authority=None) -> Optional[Union[bool, MqttPowerReceipt]]:
+def power_on(printer_id: int, expected_config=None, *, authority=None) -> Optional[Union[bool, MqttPowerReceipt, ReplayedPower]]:
     """Turn on a printer's smart plug."""
     # Low-level legacy helper retained for existing dispatch/protocol callers.
     # Tasmota manual routes supply selected-request authority and automatic
@@ -170,12 +178,12 @@ def power_on(printer_id: int, expected_config=None, *, authority=None) -> Option
         result = mqtt_power(config["entity_id"], "ON")
     
     if type(result) is bool:
-        _update_power_state(printer_id, result)
+        _update_power_state(printer_id, result, config)
     
     return result
 
 
-def power_off(printer_id: int, expected_config=None, *, authority=None) -> Optional[Union[bool, MqttPowerReceipt]]:
+def power_off(printer_id: int, expected_config=None, *, authority=None, scheduled=None) -> Optional[Union[bool, MqttPowerReceipt, ReplayedPower]]:
     """Turn off a printer's smart plug."""
     # Low-level legacy helper retained for existing dispatch/protocol callers.
     # Tasmota manual routes supply selected-request authority and automatic
@@ -189,21 +197,29 @@ def power_off(printer_id: int, expected_config=None, *, authority=None) -> Optio
     if expected_config is not None and (_plug_identity(config) != expected_config or not config["auto_off"]):
         return None
 
+    def allowed():
+        return plug_safety.allow_cooldown(concrete_engine(engine), printer_id, config, scheduled)
+
+    if scheduled is not None and not allowed():
+        return None
     result = None
     if config["type"] == "tasmota":
         result = tasmota_power(config["host"], "OFF")
     elif config["type"] == "homeassistant":
         result = ha_switch(config["host"], config["entity_id"], config["auth_token"], "turn_off")
     elif config["type"] == "mqtt":
-        result = mqtt_power(config["entity_id"], "OFF")
-    
+        if scheduled is not None:
+            result = mqtt_power(config["entity_id"], "OFF", before_publish=allowed)
+        else:
+            result = mqtt_power(config["entity_id"], "OFF")
+
     if type(result) is bool:
-        _update_power_state(printer_id, result)
-    
+        _update_power_state(printer_id, result, config)
+
     return result
 
 
-def power_toggle(printer_id: int, *, authority=None) -> Optional[Union[bool, MqttPowerReceipt]]:
+def power_toggle(printer_id: int, *, authority=None) -> Optional[Union[bool, MqttPowerReceipt, ReplayedPower]]:
     """Toggle a printer's smart plug."""
     # Low-level legacy helper retained for existing dispatch/protocol callers.
     # Tasmota manual routes supply selected-request authority and automatic
@@ -223,7 +239,7 @@ def power_toggle(printer_id: int, *, authority=None) -> Optional[Union[bool, Mqt
         result = mqtt_power(config["entity_id"], "TOGGLE")
     
     if type(result) is bool:
-        _update_power_state(printer_id, result)
+        _update_power_state(printer_id, result, config)
     
     return result
 
@@ -281,17 +297,22 @@ def get_power_state(printer_id: int) -> Optional[bool]:
         result = ha_get_state(config["host"], config["entity_id"], config["auth_token"])
     
     if type(result) is bool:
-        _update_power_state(printer_id, result)
+        _update_power_state(printer_id, result, config)
     
     return result
 
 
-def _update_power_state(printer_id: int, state: bool):
+def _update_power_state(printer_id: int, state: bool, config):
     """Update cached power state in database."""
     try:
         with engine.begin() as conn:
-            conn.execute(text("UPDATE printers SET plug_power_state = :state WHERE id = :pid"),
-                         {"state": state, "pid": printer_id})
+            # A response from a previous destination cannot describe the new plug.
+            conn.execute(text("""
+                UPDATE printers SET plug_power_state=:state
+                WHERE id=:pid AND plug_type=:kind AND plug_host=:host
+                  AND (plug_type='tasmota' OR plug_entity_id=:entity)
+            """), {"state": state, "pid": printer_id, "kind": config["type"],
+                   "host": config["host"], "entity": config["entity_id"]})
     except Exception as e:
         log.error("Failed to update plug power state")
 
@@ -449,9 +470,8 @@ def _auto_off_safe(printer_id):
         stamp = row[1] if isinstance(row[1], datetime) else datetime.fromisoformat(row[1].replace("Z", "+00:00"))
         if stamp.tzinfo is None:
             stamp = stamp.replace(tzinfo=timezone.utc)
-        clock = conn.execute(text('SELECT clock_timestamp()' if conn.dialect.name == 'postgresql' else "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')")).scalar_one()
-        from modules.printers.power_fence import _utc
-        age = (_utc(clock) - stamp).total_seconds()
+        from modules.printers.power_fence import _db_now
+        age = (_db_now(conn) - stamp).total_seconds()
         if not 0 <= age <= 90:
             return False
         active = conn.execute(text("SELECT 1 FROM print_jobs WHERE printer_id=:pid AND status='running' LIMIT 1"), {"pid": printer_id}).first()
@@ -506,6 +526,7 @@ def _unfenced_on_print_complete(printer_id: int, *, print_job_id=None):
             log.warning("Automatic power-off skipped: invalid cooldown")
             return
         identity = _plug_identity(config)
+        scheduled = plug_safety.dispatch_counts(concrete_engine(engine))
 
         def delayed_off():
             with _printer_power_lock(printer_id):
@@ -515,9 +536,12 @@ def _unfenced_on_print_complete(printer_id: int, *, print_job_id=None):
                     current = get_plug_config(printer_id)
                     from core import license_lock
                     if (current and current["auto_off"] and _plug_identity(current) == identity
-                            and _auto_off_safe(printer_id)
                             and license_lock.completion_allowed(concrete_engine(engine), printer_id, print_job_id, 'cooldown_off')):
-                        power_off(printer_id, expected_config=identity)
+                        if _auto_off_safe(printer_id):
+                            power_off(printer_id, expected_config=identity, scheduled=scheduled)
+                        else:
+                            # The existing telemetry gate can also catch a busy printer.
+                            plug_safety.allow_cooldown(concrete_engine(engine), printer_id, current, scheduled)
                 except Exception:
                     log.warning("Automatic power-off could not be completed")
                 finally:
@@ -568,7 +592,9 @@ def on_print_complete(printer_id: int, *, print_job_id=None):
     import sys
     module = sys.modules[__name__]
     # No target acquisition while scheduling under the process lock.
+    scheduled = None
     try:
+        scheduled = plug_safety.dispatch_counts(concrete_engine(engine)) if print_job_id is not None and config else None
         expected = _snapshot(module, printer_id, 'cooldown_off', print_job_id, admission=False) if print_job_id is not None else None
     except Exception:
         expected = None
@@ -586,9 +612,13 @@ def on_print_complete(printer_id: int, *, print_job_id=None):
             return
         def delayed_off():
             try:
-                if expected is not None:
+                if _cooldown_timers.get(printer_id) is not timer or scheduled is None or expected is None:
+                    return
+                current = get_plug_config(printer_id)
+                if (current and current['auto_off'] and _plug_identity(current) == _plug_identity(config)
+                        and plug_safety.allow_cooldown(concrete_engine(engine), printer_id, current, scheduled)):
                     run(module, printer_id, 'cooldown_off', physical_id=print_job_id,
-                        expected=expected, timer=timer)
+                        expected=expected, timer=timer, scheduled=scheduled)
             except Exception:
                 log.warning('Automatic power-off could not be completed')
             finally:
