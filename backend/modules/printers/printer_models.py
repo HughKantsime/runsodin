@@ -244,7 +244,9 @@ def rack_unit_layout(unit_id):
 
 
 def p3c_serial(value):
-    return isinstance(value, str) and value.strip().startswith(BAMBU_MODEL_COVERAGE['identity']['P3C'][3])
+    """A serial or its prefix. Text with spaces is a name somebody typed."""
+    return (isinstance(value, str) and value.strip().isalnum()
+            and value.strip().startswith(BAMBU_MODEL_COVERAGE['identity']['P3C'][3]))
 
 
 def bambu_nozzle_count(machine_type: Optional[str]) -> int:

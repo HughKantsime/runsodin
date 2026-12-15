@@ -58,3 +58,23 @@ def test_base_legacy_sync_refuses_new_h3c(monkeypatch, offline_store, token_clie
     response = client.post('/printers/199/sync-ams', headers=issue(['admin', 'write:printers']))
     assert response.status_code == 409
     assert response.json()['detail'] == 'The printer model changed. Refresh its details and try syncing again.'
+
+
+def test_h3c_product_reply_refreshes_the_rack_before_the_next_report(v2_offline_monitor, offline_store):
+    from modules.printers.monitors.mqtt_status import refresh_ams_remain
+    monitor, _, _ = v2_offline_monitor
+    unit = {'id': '32', 'tray': [{'id': '0', 'remain': 65, 'tag_uid': '1234567890ABCDEF', 'tray_type': 'PLA'}]}
+    monitor._on_status(SimpleNamespace(raw_data={'print': {'ams': {'ams': [unit]}}}, mqtt_retained=False, report_age_seconds=0))
+    monitor._on_product_name('Bambu Lab H3C', monitor._connection_generation)
+    refresh_ams_remain(monitor)
+    assert 65 in monitor._state['_ams_remain'].values()
+
+
+def test_operator_name_starting_like_a_p3c_serial_is_kept(v2_offline_monitor, offline_store):
+    monitor, _, _ = v2_offline_monitor
+    offline_store.execute(text("UPDATE printers SET model='331 Lab P1S' WHERE id=199"))
+    offline_store.commit()
+    monitor._on_product_name('Bambu Lab P1S', monitor._connection_generation)
+    monitor._last_heartbeat = 0
+    monitor._on_status(SimpleNamespace(raw_data={'print': {}}, mqtt_retained=False, report_age_seconds=0))
+    assert tuple(offline_store.execute(text('SELECT model,machine_type FROM printers WHERE id=199')).one()) == ('331 Lab P1S', 'P1S')

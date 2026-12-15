@@ -734,7 +734,7 @@ def test_mounted_target_survives_reconnect_until_new_evidence(monkeypatch, repla
     assert printer.get_status().nozzle_target == 0
 
 
-@pytest.mark.parametrize('first', ['retained', 'nameless', 'timeout', 'no-probe', 'product'])
+@pytest.mark.parametrize('first', ['retained', 'nameless', 'timeout', 'no-probe', 'product', 'unlisted'])
 def test_probe_waits_for_a_live_model(monkeypatch, first):
     from modules.printers.telemetry.bambu import session
     from modules.printers.telemetry.bambu.raw import BambuInfoSection, BambuPrintSection
@@ -762,7 +762,7 @@ def test_probe_waits_for_a_live_model(monkeypatch, first):
 
         def start(self):
             self.emit(ConnectionEvent('synthetic', 0, 'connected'))
-            retained = first != 'nameless'
+            retained = first not in ('nameless', 'unlisted')
             section = BambuPrintSection(printer_type='N1' if retained else None)
             self.emit(BambuReportEvent('synthetic', 1, section, retained))
 
@@ -775,7 +775,7 @@ def test_probe_waits_for_a_live_model(monkeypatch, first):
                 return True
             self.emit(BambuInfoEvent('synthetic', 2, BambuInfoSection(command='get_version', module=[]), False))
             if first != 'timeout':
-                section = BambuPrintSection(printer_type='N10' if first == 'nameless' else 'N11')
+                section = BambuPrintSection(printer_type={'nameless': 'N10', 'unlisted': 'X9Z'}.get(first, 'N11'))
                 late.append(lambda: self.emit(BambuReportEvent('synthetic', 3, section, False)))
             return True
 
@@ -796,7 +796,7 @@ def test_probe_waits_for_a_live_model(monkeypatch, first):
         if first == 'no-probe':
             assert result.view.printer_type == ''
     else:
-        assert result.view.printer_type == ('H3C' if first == 'nameless' else 'P3C')
+        assert result.view.printer_type == {'nameless': 'H3C', 'unlisted': 'X9Z'}.get(first, 'P3C')
         assert result.received_at == 3 and result.mqtt_retained is False
 
 
@@ -809,3 +809,11 @@ def test_product_keeps_an_operator_edit_since_the_last_heartbeat(v2_offline_moni
     offline_store.commit()
     monitor._on_product_name('Bambu Lab A1 mini', monitor._connection_generation)
     assert offline_store.execute(text('SELECT model,machine_type FROM printers WHERE id=199')).one() == ('Bench 2', 'A1 Mini')
+
+
+def test_partial_tool_temperature_keeps_the_last_target(v2_offline_monitor):
+    monitor, _, _ = v2_offline_monitor
+    for packet in ({'printer_type': 'N11', 'device': {'nozzle': {'info': [{'id': 0, 'temp': 220 << 16 | 215}]}}},
+                   {'device': {'nozzle': {'info': [{'id': 0, 'temp': 215.5}]}}}):
+        monitor._on_status(SimpleNamespace(raw_data={'print': packet}, mqtt_retained=False, report_age_seconds=0))
+    assert (monitor._state['nozzle_temper'], monitor._state['nozzle_target_temper']) == (215.5, 220)

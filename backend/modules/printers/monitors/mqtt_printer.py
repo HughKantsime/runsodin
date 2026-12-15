@@ -189,6 +189,7 @@ class PrinterMonitor:
                 ams = self._state.get('ams', {})
                 self._note_ams_report(inventory_report(self._inventory_ams_units, ams.get('tray_exist_bits'), layout=layout))
             if rack:
+                self._rack_layout = layout
                 self._identified_h3c = layout.model == 'H3C'
             elif rack is False:
                 self._unconfirmed_nozzle_report = None

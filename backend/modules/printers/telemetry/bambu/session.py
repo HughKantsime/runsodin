@@ -99,7 +99,7 @@ def read_status_once(
                 from modules.printers.printer_models import BAMBU_MODEL_IDS, normalize_model_name
                 model = normalize_model_name('bambu', item.section.printer_type, serial=config.serial)
                 named_report = model in BAMBU_MODEL_IDS.values()
-                if named_report or report.mqtt_retained is not False:
+                if named_report or report.mqtt_retained is not False or (model and not report.section.printer_type):
                     report = item
                 if named_report:
                     model_ready.set()

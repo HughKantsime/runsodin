@@ -3226,7 +3226,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 276,
+      "line": 277,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3234,7 +3234,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 360,
+      "line": 361,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3242,7 +3242,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 372,
+      "line": 373,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3250,7 +3250,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 393,
+      "line": 394,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3258,7 +3258,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 484,
+      "line": 485,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3266,7 +3266,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 530,
+      "line": 531,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3274,7 +3274,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 763,
+      "line": 764,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3282,7 +3282,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 813,
+      "line": 814,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
@@ -3290,7 +3290,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 865,
+      "line": 866,
       "path": "backend/modules/printers/monitors/mqtt_printer.py",
       "pattern": "qmark-parameter",
       "reason": "Qmark statements execute through the dialect-aware shared DBAPI adapter",
