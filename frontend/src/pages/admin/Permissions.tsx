@@ -65,13 +65,14 @@ const ACTION_GROUPS = [
   { label: 'Models', actions: ['models.plates', 'models.create', 'models.edit', 'models.delete'] },
   { label: 'Spools', actions: ['spools.edit', 'spools.delete'] },
   { label: 'Archives', actions: ['archives.settle_filament'] },
-  { label: 'Orders', actions: ['orders.create', 'orders.edit', 'orders.delete', 'orders.ship'] },
+  { label: 'Orders', actions: ['orders.create', 'orders.edit', 'orders.delete', 'orders.ship', 'orders.shopify_manage'] },
   { label: 'Products', actions: ['products.create', 'products.edit', 'products.delete'] },
   { label: 'Other', actions: ['timeline.move', 'upload.upload', 'upload.schedule', 'upload.delete', 'maintenance.log', 'maintenance.tasks', 'alerts.read', 'settings.edit'] },
 ]
 
 function formatName(key: string) {
   // "jobs.create" → "Create", "printers" → "Printers", "education_reports" → "Education reports"
+  if (key === 'orders.shopify_manage') return 'Manage Shopify orders (admin only)'
   const parts = key.split('.')
   const word = (parts.length > 1 ? parts[1] : parts[0]).replace(/_/g, ' ')
   return word.charAt(0).toUpperCase() + word.slice(1)

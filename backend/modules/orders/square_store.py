@@ -153,6 +153,8 @@ def forget_tenant(db, owner):
     db.execute(delete(recipes).where(recipes.c.owner == owner))
     from modules.orders.assortment import forget_tenant as forget_assortment
     forget_assortment(db,owner)
+    from modules.orders import shopify_store
+    shopify_store.forget_tenant(db, owner)
     db.execute(delete(SystemConfig).where(SystemConfig.key == key(owner)))
 
 
@@ -161,6 +163,8 @@ def forget_product(db, product):
     lock_owner(db, owner)
     from modules.orders.finishing import lock,guard_product
     lock(db,owner)
+    from modules.orders import shopify_store
+    shopify_store.forget_product(db, product)
     own_product(db, owner, product.id, lock=True)
     guard_product(db,product)
     from modules.orders.batch_production import assert_product_deletable

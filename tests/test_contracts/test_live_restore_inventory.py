@@ -160,6 +160,10 @@ POST027_RAW_TABLES = {
     },
     "python:095-ams-reported-units": {},  # ORM-managed printer column.
     "python:096-power-unsent": {},  # Only the power operation guard changes.
+    "python:097-store-orders": {
+        "store_order_lines": frozenset("id owner channel external_order_id external_line_id order_name ordered_at fulfilment_status shipping_method variant_id sku title quantity state order_id created_at".split()),
+        "store_sync_state": frozenset("owner channel last_attempt_at last_success_at last_error_code failures next_attempt_at".split()),
+    },
     "python:084-serial-packing": {},  # Columns on an ORM-managed table.
     "python:080-first-layer-done-alert": {},  # Enum label only.
     "python:070-printer-delete-history": {},  # Columns on existing raw tables.

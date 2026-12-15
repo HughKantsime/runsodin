@@ -78,6 +78,7 @@ RBAC_DEFAULT_ACTION_ACCESS = {
     "upload.delete": ["admin", "operator"],
     "maintenance.log": ["admin", "operator"],
     "maintenance.tasks": ["admin", "operator"],
+    "orders.shopify_manage": ["admin"],
     "orders.create": ["admin", "operator"],
     "orders.edit": ["admin"],
     "orders.delete": ["admin", "operator"],

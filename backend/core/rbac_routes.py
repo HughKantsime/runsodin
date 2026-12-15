@@ -283,7 +283,14 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
         ("POST", "/api/maintenance/tasks"),
         ("PATCH", "/api/maintenance/tasks/{task_id}"),
     ],
+    "orders.shopify_manage": [
+        ("PUT", "/api/store-orders/shopify/connection"),
+        ("DELETE", "/api/store-orders/shopify/connection"),
+        ("PUT", "/api/store-orders/shopify/mapping"),
+        ("DELETE", "/api/store-orders/shopify/mapping"),
+    ],
     "orders.create": [
+        ("POST", "/api/store-orders/shopify/import"),
         ("POST", "/api/orders"),
         ("POST", "/api/orders/{order_id}/items"),
         ("POST", "/api/orders/{order_id}/schedule"),
@@ -337,6 +344,8 @@ ACTION_FALLBACKS: dict[tuple[str, str], str] = {
 
 # Fixed-role reads with side effects, deliberately not delegable via the matrix.
 ROLE_ROUTES: dict[tuple[str, str], str] = {
+    ("GET", "/api/store-orders/shopify/status"): "viewer",
+    ("GET", "/api/store-orders/shopify/lines"): "viewer",
     ("GET", "/api/orders/packing-reference"): "viewer",
     ("GET", "/api/orders/{order_id}/tag"): "viewer",
     ("GET", "/api/orders/{order_id}/owed"): "viewer",

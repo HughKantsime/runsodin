@@ -564,6 +564,8 @@ def create_app() -> FastAPI:
         maintenance_alert_task = asyncio.create_task(maintenance_alerts())
         from modules.inventory.demand_alerts import run as demand_alerts
         demand_alert_task = asyncio.create_task(demand_alerts())
+        from modules.orders.shopify_import import run as poll_shopify
+        shopify_task = asyncio.create_task(poll_shopify())
         from modules.notifications.offline_alerts import run as offline_alerts
         offline_task = asyncio.create_task(offline_alerts())
         from modules.notifications.temperature_alerts import run as temperature_alerts
@@ -590,11 +592,12 @@ def create_app() -> FastAPI:
         audit_task.cancel()
         maintenance_alert_task.cancel()
         demand_alert_task.cancel()
+        shopify_task.cancel()
         offline_task.cancel()
         temperature_task.cancel()
         pause_reminder_task.cancel()
         quiet_dispatch_task.cancel()
-        await asyncio.gather(hook_task, audit_task, maintenance_alert_task, demand_alert_task, offline_task, temperature_task, pause_reminder_task, quiet_dispatch_task, return_exceptions=True)
+        await asyncio.gather(hook_task, audit_task, maintenance_alert_task, demand_alert_task, shopify_task, offline_task, temperature_task, pause_reminder_task, quiet_dispatch_task, return_exceptions=True)
         app.state.branding_assets.close()
 
     # FastAPI instance

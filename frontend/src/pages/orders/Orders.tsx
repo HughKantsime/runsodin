@@ -1,5 +1,6 @@
 import { useMoney } from '../../contexts/DisplayCurrency'
 import PageState from '../../components/ui/PageState'
+import ShopifyOrders from '../../components/orders/ShopifyOrders'
 import ShowCommitments from '../../components/orders/ShowCommitments'
 import {getCurrentUser} from '../../permissions'
 import { useState, useEffect, useRef } from 'react'
@@ -335,6 +336,7 @@ export default function Orders() {
       </div>
 
       <OrderStatsBar orders={allOrders} />
+      <ShopifyOrders products={productList} onImported={() => void loadData()} />
       {['operator','admin'].includes(getCurrentUser()?.role??'')&&<ShowCommitments onOpen={id=>void openDetailModal({id})}/>}
 
       {filteredOrders.length === 0 ? (

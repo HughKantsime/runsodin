@@ -215,6 +215,7 @@ ITAR_FILES = (
     "modules/notifications/alert_dispatcher.py", "modules/notifications/channels.py",
     "modules/notifications/automation_sender.py",
     "modules/notifications/mqtt_republish.py", "modules/notifications/routes/webhooks.py",
+    "modules/orders/shopify_client.py",
     "modules/orders/square_client.py", "modules/orders/square_delivery_client.py",
     "modules/organizations/classroom_service.py", "modules/organizations/education_roster_providers.py",
     "modules/organizations/routes_auth.py", "modules/organizations/routes_users.py",

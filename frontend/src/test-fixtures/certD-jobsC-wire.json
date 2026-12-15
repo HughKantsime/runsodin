@@ -3736,6 +3736,9 @@
     "admin",
     "operator"
    ],
+   "orders.shopify_manage": [
+    "admin"
+   ],
    "printers.add": [
     "admin"
    ],
