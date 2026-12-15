@@ -101,8 +101,10 @@ def _webhooks(db, plan, destination=None):
 # The live sender wrote attempts 0, a replay the attempt it reserved.
 _OWN_ROWS = " WHERE id IN :ids AND boot_id=:boot AND attempts=:attempts AND lease_until=:lease"
 # A lease that has passed is never renewed. The sender still finishes its own copy.
+# nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- joins literals and the module constant _OWN_ROWS at import; every value is bound
 _RENEW = text("UPDATE alert_external_handoffs SET lease_until=:until" + _OWN_ROWS
               + " AND lease_until>:now RETURNING id").bindparams(bindparam("ids", expanding=True))
+# nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- joins literals and the module constant _OWN_ROWS at import; every value is bound
 _FINISH = text("DELETE FROM alert_external_handoffs" + _OWN_ROWS + " RETURNING id").bindparams(
     bindparam("ids", expanding=True))
 

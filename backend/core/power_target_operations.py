@@ -246,11 +246,13 @@ def settle(engine):
                     conn.exec_driver_sql("SET LOCAL lock_timeout='2000ms'")
             now, cutoff = _settlement_times(conn)
             params = dict(now=now, cutoff=cutoff)
+            # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- _CANDIDATES is a module constant; the times are bound
             if not conn.scalar(text("SELECT 1 " + _CANDIDATES + " LIMIT 1"), params):
                 return 0
             _history(conn, settling=True)
             # Select the batch under the lock. An owner advancing during the
             # probe must not consume a slot and prematurely end the startup loop.
+            # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- _CANDIDATES is a module constant; the times and limit are bound
             rows = conn.execute(text("SELECT * " + _CANDIDATES + " ORDER BY changed_at, operation_nonce LIMIT :limit"),
                                 dict(params, limit=_BATCH_SIZE)).all()
             return _settle_rows(conn, rows)

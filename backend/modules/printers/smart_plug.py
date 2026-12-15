@@ -710,6 +710,7 @@ def _sweep_energy(conn):
     recent = ("datetime(COALESCE(j.ended_at, plug_energy_open.started_at)) >= datetime('now', '-10 minutes')"
               if conn.dialect.name == "sqlite" else
               "COALESCE(j.ended_at, plug_energy_open.started_at) >= CURRENT_TIMESTAMP - INTERVAL '10 minutes'")
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- recent is one of two literals above; no other input
     conn.execute(text(f"""
         DELETE FROM plug_energy_open
         WHERE NOT EXISTS (SELECT 1 FROM printers WHERE id=plug_energy_open.printer_id)
@@ -748,6 +749,7 @@ def record_energy_start(printer_id: int, print_job_id: int) -> None:
             conn.execute(text("SELECT pg_advisory_xact_lock(hashtext('plug_energy_open'), :pid)"),
                          {"pid": printer_id})
             lock = " FOR UPDATE"
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- lock is one of two literals above; the printer id is bound
         current = conn.execute(text("""
             SELECT id FROM print_jobs WHERE printer_id=:pid AND status='running'
             ORDER BY started_at DESC, id DESC LIMIT 1
@@ -785,6 +787,7 @@ def _capture_energy_end(printer_id, print_job_id, config):
         recent = ("julianday(j.ended_at) BETWEEN julianday(CURRENT_TIMESTAMP, '-60 seconds') "
                   "AND julianday(CURRENT_TIMESTAMP, '+60 seconds')" if conn.dialect.name == "sqlite" else
                   "ABS(EXTRACT(EPOCH FROM (clock_timestamp() - j.ended_at))) <= 60")
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- recent is one of two literals above and _LATEST_PRINT is a module constant; ids are bound
         row = conn.execute(text(f"""
             UPDATE plug_energy_open SET end_claimed_at=CURRENT_TIMESTAMP
             WHERE printer_id=:pid AND print_job_id=:pj AND end_claimed_at IS NULL
@@ -863,6 +866,7 @@ def _apply_energy(printer_id, print_job_id, reading, consumed, rate, attempts):
                 if exists is None:
                     log.warning("Plug energy measured but no print archive appeared to store it")
                     return None
+                # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- adds only a literal lock clause; the printer id is bound
                 current = conn.execute(text("""
                     SELECT plug_type AS type, plug_host AS host, plug_entity_id AS entity_id
                     FROM printers WHERE id=:pid
@@ -883,6 +887,7 @@ def _apply_energy(printer_id, print_job_id, reading, consumed, rate, attempts):
                         if span:
                             price = average_price(tariffs, farm_zone(db), *span, rate)
                 cost = round(consumed * price, 4) if price is not None else None
+                # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- _LATEST_PRINT is a module constant; every value is bound
                 applied = conn.execute(text(
                     "UPDATE print_archives SET energy_kwh = :kwh, energy_cost = :cost "
                     "WHERE print_job_id = :pj AND energy_kwh IS NULL "

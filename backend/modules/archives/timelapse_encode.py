@@ -64,6 +64,7 @@ class EncodeJournal(FrameJournal):
             if db.get_bind().dialect.name=='postgresql':
                 if db.execute(text(f'SELECT id FROM {table} WHERE id=:id FOR UPDATE NOWAIT'),{'id':identifier}).first() is None:_refuse(MISSING_ROW[table])  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table iterates the literal ('jobs','printers','timelapses') tuple in this function (closed set); values are bound
             elif db.execute(text(f'UPDATE {table} SET id=id WHERE id=:id'),{'id':identifier}).rowcount!=1:_refuse(MISSING_ROW[table])  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table iterates the literal ('jobs','printers','timelapses') tuple in this function (closed set); values are bound
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- now_offset gets the module constant NORMAL_REFUSAL_CUTOFF; the timelapse id is bound
         row=dict(db.execute(text('SELECT printer_id,print_job_id,filename,status,ownership_operation_id,retirement_operation_id,frame_count,duration_seconds,file_size_mb,completed_at, '
             f'created_at < {sql.now_offset(NORMAL_REFUSAL_CUTOFF)} AS overdue '
             'FROM timelapses WHERE id=:id'),{'id':self.tid}).mappings().one())

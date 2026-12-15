@@ -123,6 +123,7 @@ def printer_only_context(connection, archive_id, *, lock_print=False):
     # Confirmation already holds spool locks, while a terminal writer may hold
     # the print lock and need a spool. Never wait in the opposite lock order.
     lock = ' FOR UPDATE OF p NOWAIT' if lock_print and db.dialect.name == 'postgresql' else ''
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- joins module constants and a literal lock clause; the archive id is bound
     row = db.execute(text(
         'SELECT p.id,p.filename,p.job_name,p.scheduled_job_id,a.job_id AS archived_job,j.item_name,'
         'p.spool_snapshot,p.filament_used_g,a.started_at,' + _PRINTER_FEEDS + ' '
@@ -159,6 +160,7 @@ def _link_context(connection, print_id, job_id):
     from core.tenancy_mode import NO_ORGANIZATIONS_SQL
     from core.dispatch_observation_executor import TransactionView
     from sqlalchemy import text
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- joins the module constant _PRINTER_FEEDS; print and job ids are bound
     row = TransactionView(connection).execute(text(
         'SELECT p.spool_snapshot,p.filename,p.job_name,j.item_name,p.status,p.ended_at,'
         "COALESCE(p.economic_birth_nonce,'') AS nonce,d.id AS physical_printer,j.printer_id AS job_printer,"

@@ -204,6 +204,7 @@ def _locked_user(db, user, pg):
     statement = """SELECT id,username,role,group_id,EXISTS (
         SELECT 1 FROM groups WHERE groups.id=users.group_id AND groups.is_org IS NOT TRUE
         ) AS _ordinary_group FROM users WHERE id=:id AND is_active IS TRUE"""
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- a literal statement plus a literal lock clause; the user id is bound
     actor = db.execute(text(statement + (' FOR SHARE' if pg else '')), {'id': user['id']}).mappings().first()
     if (not actor or actor['role'] != 'admin' or actor['group_id'] != user.get('group_id')
             or (not _is_platform_superadmin(actor) and 'admin' not in action_roles(db, 'printers.power_attest'))):
