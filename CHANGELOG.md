@@ -6,7 +6,6 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [2.11.0] - 2026-12-15
 
-<!-- release-date placeholder: set by ops/bump-version.sh -->
 
 <!-- summary: Weekly train release. New: on two-nozzle Bambu printers each AMS slot shows the nozzle it feeds; an alert when the data disk is nearly full; an Export control for spools and the filament library (CSV or JSON, on plans that include export); the filament library can be filtered by custom fields. Changed: a Spoolman deduction that Spoolman does not confirm waits for an administrator; the low-filament alert is called Spool Low everywhere, so automations matching the old titles need updating; on installations without organisations, prints started at the printer can deduct measured filament. Fixed: alerts held in quiet hours always reach the digest; the all-printers live status no longer contacts each printer; Bambu Studio 2.09 plates for the H2D and H2S upload again; maintenance alerts follow the licence; several Bambu Lab H3C fixes for positions fed from outside the AMS (Experimental). Many smaller fixes. Four database migrations run on update; no setting to change. -->
 
