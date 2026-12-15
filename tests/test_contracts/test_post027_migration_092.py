@@ -16,6 +16,7 @@ migration = import_module('core.schema.migrations.092_timelapse_publication_reco
 started = import_module('core.schema.migrations.093_print_started_alert')
 energy = import_module('core.schema.migrations.094_plug_energy_open')
 ams = import_module('core.schema.migrations.095_ams_reported_units')
+power = import_module('core.schema.migrations.096_power_unsent')
 
 
 def references(db):
@@ -32,7 +33,7 @@ def test_upgrade_and_adoption(native_engine, monkeypatch):
     sqlite = engine.dialect.name == 'sqlite'
     with monkeypatch.context() as patch:
         patch.setattr(bootstrap, 'apply_python_migration',
-                      lambda db, name: name not in (started.__name__, energy.__name__, ams.__name__) and apply_python_migration(db, name))
+                      lambda db, name: name not in (started.__name__, energy.__name__, ams.__name__, power.__name__) and apply_python_migration(db, name))
         patch.setattr(bootstrap, 'apply_dedicated_python_migration',
                       lambda target, name: name != migration.__name__ and apply_dedicated_python_migration(target, name))
         patch.setattr(bootstrap, 'RAW_REQUIRED_TABLES', bootstrap.RAW_REQUIRED_TABLES - {'timelapse_leftovers', energy.TABLE})
@@ -49,7 +50,7 @@ def test_upgrade_and_adoption(native_engine, monkeypatch):
             keys = references(db)
         before = db.exec_driver_sql('SELECT * FROM timelapse_publications').one()
     upgraded = bootstrap.bootstrap_database(engine)
-    assert upgraded['applied'] == [migration.MIGRATION_ID, started.MIGRATION_ID, energy.MIGRATION_ID, ams.MIGRATION_ID]
+    assert upgraded['applied'] == [migration.MIGRATION_ID, started.MIGRATION_ID, energy.MIGRATION_ID, ams.MIGRATION_ID, power.MIGRATION_ID]
     with engine.begin() as db:
         assert db.exec_driver_sql('SELECT * FROM timelapse_publications').one() == (*before, None, None)
         if sqlite:
@@ -62,8 +63,8 @@ def test_upgrade_and_adoption(native_engine, monkeypatch):
                            "abandoned_at=CURRENT_TIMESTAMP")
         MIGRATION_TABLE.drop(db)
     adopted = bootstrap.bootstrap_database(engine)
-    assert adopted['applied'][-6:] == [
-        previous.MIGRATION_ID, migration.MIGRATION_ID, started.MIGRATION_ID, energy.MIGRATION_ID, ams.MIGRATION_ID, 'orm-baseline:1',
+    assert adopted['applied'][-7:] == [
+        previous.MIGRATION_ID, migration.MIGRATION_ID, started.MIGRATION_ID, energy.MIGRATION_ID, ams.MIGRATION_ID, power.MIGRATION_ID, 'orm-baseline:1',
     ]
     assert bootstrap.bootstrap_database(engine)['applied'] == []
     with pytest.raises(IntegrityError), engine.begin() as db:

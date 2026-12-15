@@ -78,12 +78,12 @@ def test_dispatch_guard_and_restart_retain_every_active_fence(runtime, phase):
     facts, config = _snapshot(module, 599, 'observed_on', 599)
     with engine.begin() as conn:
         owner = _stage_operation(conn, facts)
-        if phase in ('command_started', 'release_pending'):
+        if phase in ('command_started', 'release_pending', 'cleanup_uncertain'):
             _stage_transition(conn, owner, 0, 'preparing', 'command_started')
         if phase == 'release_pending':
             _stage_transition(conn, owner, 1, 'command_started', 'release_pending', outcome='on_observed')
         if phase == 'cleanup_uncertain':
-            _stage_transition(conn, owner, 0, 'preparing', phase, reason='command_uncertain')
+            _stage_transition(conn, owner, 1, 'command_started', phase, reason='command_uncertain')
     before = rows(engine)
     assert unresolved_target(engine, 599, facts.target_key)
     source = '''from sqlalchemy import create_engine,event
@@ -168,11 +168,13 @@ def test_real_dispatch_refuses_power_fence(review_db, tmp_path, monkeypatch, pha
     with engine.begin() as conn:
         owner = _stage_operation(conn, facts)
         if phase == 'cleanup_uncertain':
-            _stage_transition(conn, owner, 0, 'preparing', phase, reason='command_uncertain')
+            _stage_transition(conn, owner, 0, 'preparing', 'command_started')
+            _stage_transition(conn, owner, 1, 'command_started', phase, reason='command_uncertain')
     uploads = []
     monkeypatch.setattr(dispatch, '_dispatch_moonraker', lambda *a, **kw: (uploads.append(True) or (False, 'unexpected upload')))
     success, reason = dispatch.dispatch_job(59, 53)
-    assert not success and 'unresolved' in reason
+    assert not success
+    assert ('unresolved' if phase == 'preparing' else 'manual plug control for this printer') in reason
     assert uploads == []
     assert rows(engine)[0][0] == phase
 

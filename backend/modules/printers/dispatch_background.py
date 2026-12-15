@@ -36,6 +36,12 @@ def drain(timeout=30):
 
 def startup():
     global _draining
+    from core.db import engine
+    # Supervisor can restart just the API. Only a bootstrap on this engine
+    # has already checked the journal for this start.
+    if not vars(engine).pop('_odin_power_bootstrapped', False):
+        from core.power_target_operations import settle_at_startup
+        settle_at_startup(engine)
     with _workers_lock:
         _draining = False
 

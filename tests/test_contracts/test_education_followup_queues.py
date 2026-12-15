@@ -229,7 +229,7 @@ def test_explicit_dispatch_rechecks_head_under_lock(queued, monkeypatch):
     monkeypatch.setattr(dispatch,'_authorize_education_hardware_action',lambda *a:(True,'approved'))
     monkeypatch.setattr(orchestration,'ownership_refusal',lambda *a:None)
     monkeypatch.setattr(dispatch_claims,'retire_terminal_locked',lambda *a,**k:'clear')
-    monkeypatch.setattr(orchestration,'unresolved_target',lambda *a:False)
+    monkeypatch.setattr(orchestration,'target_blocker',lambda *a:None)
     monkeypatch.setattr(orchestration,'_dispatch_claimed',lambda *a:pytest.fail('reserved a non-head'))
     result=orchestration.dispatch_prepared(job,dispatch._get_printer_info(9),'/inert','inert.3mf','a'*64,(True,'approved'))
     assert not result[0] and 'head must start first' in result[1]

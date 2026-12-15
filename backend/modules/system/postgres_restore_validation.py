@@ -9,6 +9,7 @@ def _validate_current_postgres_restore(
     password_file: str | None = None,
     maintenance_password_file: str | None = None,
     base_dir: service.Path | None = None,
+    pre096: bool = False,
 ) -> dict[str, object]:
     """Restore an allowlisted archive into a disposable database and inspect it."""
     maintenance_password_file = service._require_distinct_maintenance_secret(
@@ -105,7 +106,7 @@ def _validate_current_postgres_restore(
             allowed_structure=allowed_structure)
         canonical_schema = service._schema_sql_evidence(canonical_archive, maintenance_url, maintenance_password_file,
             paths.backups, schema_descriptors=original_structure)
-        validate_schema_sql(original_schema, canonical_schema)
+        validate_schema_sql(original_schema, canonical_schema, pre096=pre096)
         # Only data enters a canonical source-created schema. Archive DDL is never executed.
         service._restore_postgres_archive(archive, validation_url, maintenance_password_file, paths.backups)
         validation_engine = service.create_database_engine(
@@ -192,7 +193,12 @@ def _validate_postgres_restore(archive,target_url,maintenance_url,*,password_fil
     from modules.system import restore_artifacts
     directory=service.postgres_paths(base_dir).backups
     restore_artifacts.sweep_stale(directory,maintenance_url,maintenance_password_file)
+    from modules.system.pre026_restore_stage import POWER_GUARD_PRE096
     contract=identify_contract(archive,target_url,password_file,directory)
+    if contract is POWER_GUARD_PRE096:
+        return service._validate_current_postgres_restore(
+            archive, target_url, maintenance_url, password_file=password_file,
+            maintenance_password_file=maintenance_password_file, base_dir=base_dir, pre096=True)
     if contract is None:
         return service._validate_current_postgres_restore(archive,target_url,maintenance_url,password_file=password_file,maintenance_password_file=maintenance_password_file,base_dir=base_dir)
     original=archive_metadata(archive);era=[]

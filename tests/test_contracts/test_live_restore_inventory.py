@@ -159,6 +159,7 @@ POST027_RAW_TABLES = {
         "plug_energy_open": frozenset("printer_id print_job_id plug_fingerprint meter_epoch start_kwh started_at end_claimed_at end_kwh".split()),
     },
     "python:095-ams-reported-units": {},  # ORM-managed printer column.
+    "python:096-power-unsent": {},  # Only the power operation guard changes.
     "python:084-serial-packing": {},  # Columns on an ORM-managed table.
     "python:080-first-layer-done-alert": {},  # Enum label only.
     "python:070-printer-delete-history": {},  # Columns on existing raw tables.
@@ -286,7 +287,12 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
             assert triggers[table, name] == (ddl, name, 'public', 'O')
             added_triggers[table, name] = ddl
     assert set(functions)-set(accepted['functions']) == set(added_functions)
-    assert json.loads(json.dumps({k:v for k,v in functions.items() if k not in added_functions})) == accepted["functions"]
+    # 096 replaces only the body, retaining the exact 027 function attributes.
+    power = importlib.import_module('core.schema.migrations.096_power_unsent')
+    expected = dict(accepted["functions"])
+    assert expected[power.FUNCTION][0] == power.schema.pg_functions()[power.FUNCTION]
+    expected[power.FUNCTION] = [power.pg_functions()[power.FUNCTION], *expected[power.FUNCTION][1:]]
+    assert json.loads(json.dumps({k:v for k,v in functions.items() if k not in added_functions})) == expected
     assert json.loads(json.dumps([[list(k), list(v)] for k, v in sorted(triggers.items()) if k not in added_triggers])) == accepted["triggers"]
     for key,ddl in retained.pg_triggers().items():assert triggers[key] == (ddl,key[1],'public','O')
 

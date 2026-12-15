@@ -33,7 +33,7 @@ _LATE_TRIGGER_MODULES = (
 )
 
 
-def _canonical_sqlite_triggers(*, retained_print_history=True, serial_packing=True, frame_retirement=True, publication_recovery=True):
+def _canonical_sqlite_triggers(*, retained_print_history=True, serial_packing=True, frame_retirement=True, publication_recovery=True, power_unsent=True):
     from modules.system.backup_service import BackupValidationError
     allowed = {name: ("education_audit_events", definition)
                for name, definition in _ALLOWED_SQLITE_TRIGGERS.items()}
@@ -85,6 +85,8 @@ def _canonical_sqlite_triggers(*, retained_print_history=True, serial_packing=Tr
                     from core import timelapse_frame_retirement, timelapse_publication_recovery
                     contract = timelapse_frame_retirement if frame_retirement else module
                     definitions = (timelapse_publication_recovery if publication_recovery and frame_retirement else contract).sqlite_triggers()
+                elif suffix.startswith('027_') and power_unsent:
+                    definitions = importlib.import_module('core.schema.migrations.096_power_unsent').sqlite_triggers()
                 elif suffix.startswith('024_'):
                     definitions = module.schema.trigger_sql(False)
                 else:

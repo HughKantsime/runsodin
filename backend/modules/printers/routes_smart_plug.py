@@ -212,9 +212,11 @@ def _power_receipt(result, *, fenced=True):
 
 
 def _manual_power(command, printer_id, authority):
-    from modules.printers.power_fence import PowerStorageRefusal
+    from modules.printers.power_fence import PowerStorageRefusal, UnconfirmedPower
     try:
         result = command(printer_id, authority=authority)
+    except UnconfirmedPower as exc:
+        raise HTTPException(409, str(exc)) from exc
     except PowerStorageRefusal as exc:
         raise HTTPException(409, {'storage_reason': exc.reason, 'message': str(exc)}) from exc
     return _power_receipt(result)

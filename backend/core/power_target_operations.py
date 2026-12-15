@@ -44,7 +44,7 @@ class _StorageOwner:
     seal: object = field(repr=False, compare=False)
 
 
-def _history(executor):
+def _history(executor, *, settling=False):
     from importlib import import_module
     migration = import_module('core.schema.migrations.027_power_target_operations')
     migration._source()
@@ -52,7 +52,21 @@ def _history(executor):
     wanted = (hashlib.sha256(path.read_bytes()).hexdigest(), schema.dialect(executor))
     row = schema.one(executor,'SELECT checksum,dialect FROM odin_schema_migrations WHERE migration_id=?',(schema.MIGRATION_ID,))
     if row is None or tuple(row) != wanted: raise PowerStorageError('Recorded power storage required')
-    schema.validate(executor)
+    current = import_module('core.schema.migrations.096_power_unsent')
+    row = schema.one(executor, 'SELECT checksum,dialect FROM odin_schema_migrations WHERE migration_id=?',
+                     (current.MIGRATION_ID,))
+    if row is None:
+        # The isolated 027 storage contract still requires its exact old guard.
+        schema.validate(executor)
+        return
+    if tuple(row) != (hashlib.sha256(Path(current.__file__).read_bytes()).hexdigest(), wanted[1]):
+        raise PowerStorageError('Recorded power guard required')
+    if settling:
+        # Bootstrap checks all retained history. Do not rescan completed rows
+        # under the journal lock for each startup batch.
+        current.validate_boundary(executor)
+    else:
+        current.validate(executor)
 
 
 def _valid(facts):
@@ -79,7 +93,7 @@ def _lookup_replay(executor, facts):
     row = schema.one(executor,'SELECT '+','.join(names)+',state,outcome FROM '+schema.TABLE+' WHERE request_nonce=?',(facts.request_nonce,))
     if row is None: return None
     if tuple(row[:len(names)]) != tuple(getattr(facts,n) for n in names): raise PowerStorageError('Power request nonce conflicts')
-    if row[-2] != 'complete': raise PowerStorageError('Original power operation is not completed')
+    if row[-2] != 'complete' or row[-1] == 'not_sent': raise PowerStorageError('Original power operation is not completed')
     return row[-1]  # Retained reported outcome; no current observation/cache/command.
 
 
@@ -114,3 +128,132 @@ def _stage_transition(executor, owner, expected_revision, expected_state, state,
     result = schema.execute(executor,'UPDATE '+schema.TABLE+' SET '+','.join(assignments)+' WHERE operation_nonce=? AND owner_nonce=? AND revision=? AND state=?',(*values,owner.operation_nonce,owner.owner_nonce,expected_revision,expected_state))
     if result.rowcount!=1: raise PowerStorageError('Original power CAS changed')
     return expected_revision+1
+
+
+def _audit_close(conn, printer_id, state, reason):
+    from core.audit import log_audit
+    from sqlalchemy.orm import Session
+    # The outer connection owns the transaction. A fresh session has no
+    # request actor, even when a user request triggered this system action.
+    # Join an existing savepoint too. The default creates a second savepoint
+    # whose rollback on session close would discard just the audit entry.
+    with Session(bind=conn, join_transaction_mode='rollback_only') as db:
+        log_audit(db, 'power_operation_closed', 'printer', printer_id,
+                  {'actor': 'system', 'from_state': state, 'reason': reason})
+        db.commit()  # rollback_only finishes the session without committing conn.
+
+
+def _finish_unsent(conn, owner, printer_id):
+    revision = _stage_transition(conn, owner, 0, 'preparing', 'release_pending', outcome='not_sent')
+    _stage_transition(conn, owner, revision, 'release_pending', 'complete')
+    _audit_close(conn, printer_id, 'preparing', 'The command ended before anything was sent.')
+
+
+def _settlement_times(conn):
+    from datetime import datetime, timedelta
+    pg = schema.dialect(conn) == 'postgresql'
+    now = schema.one(conn, 'SELECT pg_catalog.clock_timestamp()' if pg else
+                     "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')")[0]
+    cutoff = (now if pg else datetime.fromisoformat(now)) - timedelta(seconds=35)
+    return now, cutoff if pg else cutoff.isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+
+
+def _settle_rows(conn, rows):
+    """Under the validated journal boundary, never adopt another sender's authority."""
+    if not rows:
+        return 0
+    now, cutoff = _settlement_times(conn)
+    closed = 0
+    for row in rows:
+        if row.changed_at > now:
+            continue
+        state = row.state
+        if state in ('preparing', 'release_pending'):
+            entered = row.created_at if state == 'preparing' else row.release_pending_at
+            if entered >= cutoff:
+                continue
+        elif state != 'cleanup_uncertain' or row.command_started_at is not None:
+            continue
+
+        key = (row.operation_nonce, row.owner_nonce, row.revision, state)
+        if state == 'preparing':
+            # Age avoids interrupting a live owner. Winning this CAS is what
+            # prevents that owner from ever committing command_started.
+            result = schema.execute(conn, """
+                UPDATE power_target_operations SET state='release_pending', outcome='not_sent',
+                    revision=revision+1, changed_at=?, release_pending_at=?
+                WHERE operation_nonce=? AND owner_nonce=? AND revision=? AND state=?
+                  AND command_started_at IS NULL""", (now, now, *key))
+            if result.rowcount != 1:
+                continue
+            key = (row.operation_nonce, row.owner_nonce, row.revision + 1, 'release_pending')
+
+        if state == 'cleanup_uncertain':
+            result = schema.execute(conn, """
+                UPDATE power_target_operations SET state='complete', revision=revision+1,
+                    changed_at=?, completed_at=?, release_pending_at=COALESCE(release_pending_at,?),
+                    outcome='not_sent', cleanup_reason=NULL
+                WHERE operation_nonce=? AND owner_nonce=? AND revision=? AND state=?
+                  AND command_started_at IS NULL""", (now, now, now, *key))
+        else:
+            result = schema.execute(conn, """
+                UPDATE power_target_operations SET state='complete', revision=revision+1,
+                    changed_at=?, completed_at=?
+                WHERE operation_nonce=? AND owner_nonce=? AND revision=? AND state=?""", (now, now, *key))
+        if result.rowcount != 1:
+            continue
+        reason = ('The plug reply was already recorded.' if state == 'release_pending' and row.outcome != 'not_sent'
+                  else 'No command was sent to the plug.')
+        _audit_close(conn, row.printer_id, state, reason)
+        closed += 1
+    return closed
+
+
+_BATCH_SIZE = 200
+_STARTUP_WARNING = 'Smart plug history could not be checked at startup.'
+_CANDIDATES = """
+    FROM power_target_operations
+    WHERE state<>'complete' AND changed_at<=:now AND (
+        (state='preparing' AND created_at<:cutoff) OR
+        (state='release_pending' AND release_pending_at<:cutoff) OR
+        (state='cleanup_uncertain' AND command_started_at IS NULL))
+"""
+
+
+def settle(engine):
+    """Close one batch. A competing writer may win before we take the lock."""
+    import logging
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+    try:
+        with engine.begin() as conn:
+            # Bound even the first read if DDL holds an exclusive lock.
+            if conn.dialect.name == 'postgresql':
+                bound = int(conn.exec_driver_sql("SELECT setting FROM pg_settings WHERE name='lock_timeout'").scalar_one())
+                if bound == 0 or bound > 2000:
+                    conn.exec_driver_sql("SET LOCAL lock_timeout='2000ms'")
+            now, cutoff = _settlement_times(conn)
+            params = dict(now=now, cutoff=cutoff)
+            if not conn.scalar(text("SELECT 1 " + _CANDIDATES + " LIMIT 1"), params):
+                return 0
+            _history(conn, settling=True)
+            # Select the batch under the lock. An owner advancing during the
+            # probe must not consume a slot and prematurely end the startup loop.
+            rows = conn.execute(text("SELECT * " + _CANDIDATES + " ORDER BY changed_at, operation_nonce LIMIT :limit"),
+                                dict(params, limit=_BATCH_SIZE)).all()
+            return _settle_rows(conn, rows)
+    except OperationalError as exc:
+        if getattr(exc.orig, 'sqlstate', None) == '55P03':  # PostgreSQL NOWAIT
+            logging.getLogger(__name__).warning(_STARTUP_WARNING)
+            return 0
+        raise
+
+
+def settle_at_startup(engine):
+    """Leave any failed cleanup for the next dispatch or manual command."""
+    import logging
+    try:
+        while settle(engine) == _BATCH_SIZE:
+            pass  # Each call commits and releases the journal lock.
+    except Exception:
+        logging.getLogger(__name__).warning(_STARTUP_WARNING)

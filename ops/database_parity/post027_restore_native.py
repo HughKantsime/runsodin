@@ -242,6 +242,48 @@ def verify_released086_data(connection):
         '2026-12-09 22:00:00', None), reservation
 
 
+def restore_pre096_power_guard(c):
+    from importlib import import_module
+    from sqlalchemy import text
+    migration = import_module('core.schema.migrations.096_power_unsent')
+    c.execute(text('DELETE FROM odin_schema_migrations WHERE migration_id=:id'), {'id': migration.MIGRATION_ID})
+    if c.dialect.name == 'sqlite':
+        c.exec_driver_sql('DROP TRIGGER ptop_update_guard')
+        c.exec_driver_sql(migration.schema.sqlite_triggers()['ptop_update_guard'])
+    else:
+        c.exec_driver_sql('CREATE OR REPLACE FUNCTION public.power_target_operation_guard() RETURNS trigger '
+                          'LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog, public AS $$'
+                          + migration.schema.pg_functions()[migration.FUNCTION] + '$$')
+    migration.legacy.validate(c)
+
+
+def stage_power_operation(c, pid):
+    from core.power_target_operations import PowerFacts, _stage_operation
+    return _stage_operation(c, PowerFacts(pid, f'{pid:064x}', 'a' * 64, f'{pid:064x}', 'manual_on',
+                                         request_nonce=f'{pid:032x}', actor_user_id=1,
+                                         auth_kind='bearer_jwt', authority_key='b' * 64))
+
+
+def stage_power_history(c):
+    from core.power_target_operations import _stage_transition
+    for pid in range(1, 7):
+        owner = stage_power_operation(c, pid)
+        if pid == 1:
+            continue
+        if pid == 2:
+            _stage_transition(c, owner, 0, 'preparing', 'cleanup_uncertain', reason='authority_drift')
+            continue
+        _stage_transition(c, owner, 0, 'preparing', 'command_started')
+        if pid == 3:
+            continue
+        if pid == 4:
+            _stage_transition(c, owner, 1, 'command_started', 'cleanup_uncertain', reason='command_uncertain')
+            continue
+        _stage_transition(c, owner, 1, 'command_started', 'release_pending', outcome='on_observed')
+        if pid == 6:
+            _stage_transition(c, owner, 2, 'release_pending', 'complete')
+
+
 # Run the unmodified isolated runner. Its first journal rename happens after
 # CREATE commits and before the intent becomes a confirmed entry.
 KILL_AT_JOURNAL_CONFIRMATION = """
@@ -696,6 +738,39 @@ def main():
         assert set(ledger056)==set(preserved056.ledger_ids()) and 'python:057-slot-feed-policy' not in ledger056
         def dump_released(database, path):
             b._run_pg_tool(['pg_dump','--format=custom','--schema','public','--no-owner','--no-privileges','--no-comments','--file',str(path),'--dbname',server+'/'+database],maintenance,str(credential),root)
+        # 096 and its predecessor have identical data layouts. Exercise both
+        # dumps through canonical comparison and the real data-only import.
+        if current_era == 96:
+            previous_era = int(post_ids[-2].split(':')[1][:3])
+            for version in (previous_era, current_era):
+                power_source = fresh('post027_power_source')
+                bootstrap_database(power_source)
+                query = text('SELECT * FROM power_target_operations ORDER BY printer_id')
+                with power_source.begin() as c:
+                    if version == previous_era:
+                        restore_pre096_power_guard(c)
+                    stage_power_history(c)
+                    originals = c.execute(query).all()
+                power_source.dispose()
+                archive = root / f'power{version}.dump'
+                dump_released('post027_power_source', archive)
+                assert b.validate_postgres_restore(archive, target, maintenance, **args)['restore_validated']
+                restored = fresh('post027_power_restore')
+                bootstrap_database(restored)
+                b._restore_postgres_archive(archive, server+'/post027_power_restore', str(credential), root)
+                with restored.connect() as c:
+                    validate_executables(c)
+                    rows = c.execute(query).all()
+                    assert len(rows) == len(originals) == 6
+                    for old, new in zip(originals, rows):
+                        assert new.operation_nonce == old.operation_nonce
+                        if old.printer_id == 2:
+                            assert new.state == 'complete' and new.outcome == 'not_sent'
+                        elif old.printer_id in (1, 5) and new.state == 'complete':
+                            assert new.outcome == ('not_sent' if old.printer_id == 1 else 'on_observed')
+                        else:
+                            assert new == old
+                restored.dispose()
         archive056 = root/'released056.dump'
         dump_released('post027_released056', archive056)
         sha056 = b._sha256(archive056)

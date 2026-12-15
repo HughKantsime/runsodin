@@ -156,6 +156,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.093_print_started_alert",
         "core.schema.migrations.094_plug_energy_open",
         "core.schema.migrations.095_ams_reported_units",
+        "core.schema.migrations.096_power_unsent",
         "core.schema.migrations.036_ctec_pilot",
     }
 )
@@ -599,6 +600,8 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
             # Restores may have advanced the enum before recording its ledger entries.
             if started.offline.shape(connection) not in (module.CURRENT, *alert_successors):
                 raise MigrationError('Alert enum labels differ')
+        elif migration_id == 'python:027-power-target-operations':
+            importlib.import_module('core.schema.migrations.096_power_unsent').validate_legacy(connection)
         elif migration_id == 'python:012-dispatch-receipts':
             source = source_path.parents[2] / 'dispatch_receipt_schema.py'
             if _checksum(source) != module.SCHEMA_SOURCE_SHA256:
@@ -663,6 +666,8 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
             pass  # Adopt the pre-applied enum after validation below.
         elif migration_id == 'python:024-audit-actor' and inspect(connection).has_table('audit_chain_state'):
             validate()
+        elif migration_id == 'python:027-power-target-operations' and inspect(connection).has_table('power_target_operations'):
+            importlib.import_module('core.schema.migrations.096_power_unsent').adopt_empty(connection)
         elif migration_id == 'python:012-dispatch-receipts' and inspect(connection).has_table('dispatch_attempt_receipts'):
             validate()
         elif publication_successor:

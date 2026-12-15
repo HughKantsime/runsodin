@@ -6,7 +6,7 @@ import zipfile
 from core import deploy_freeze, dispatch_claims
 from core.dispatch_identity import build_identity,ownership_refusal
 from core.dispatch_target_lock import acquire_target_lock
-from core.dispatch_target_guard import unresolved_target
+from core.dispatch_target_guard import target_blocker
 from modules.printers.dispatch_payload_snapshot import stage_payload,hash_regular_payload,PayloadUnavailable
 from modules.printers.dispatch_admission import admit, deploy_window_refusal, not_before_refusal
 
@@ -82,8 +82,8 @@ def dispatch_prepared(job,creds,source_path,remote_filename,payload_sha256,educa
                 configuration_key=identity.configuration_key,owner_org_id=current_creds.get('org_id'),
                 target_handle=handle,key=key) not in ('clear','retired'):
             result=(False,'An unresolved dispatch claim or database uncertainty blocks dispatch; check diagnostics and reconcile before retrying')
-        elif unresolved_target(engine,job['printer_id'],identity.target_key):
-            result=(False,'An unresolved dispatch claim or sender blocks dispatch; reconcile before retrying')
+        elif blocker := target_blocker(engine,job['printer_id'],identity.target_key):
+            result=(False,blocker)
         else:
             _require_target(handle)
             current_education_decision=dispatch._authorize_education_hardware_action(current_job,current_creds)

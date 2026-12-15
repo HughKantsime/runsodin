@@ -222,7 +222,11 @@ def validate_database(path: Path) -> dict[str, object]:
                     )
             if any(kind == "view" for kind, _, _, _ in objects):
                 raise BackupValidationError("Backup contains unexpected triggers or views")
+            power_unsent = "migration_id" in all_columns.get("odin_schema_migrations", ()) and connection.execute(
+                "SELECT 1 FROM odin_schema_migrations WHERE migration_id='python:096-power-unsent'"
+            ).fetchone() is not None
             allowed_triggers = _canonical_sqlite_triggers(
+                power_unsent=power_unsent,
                 publication_recovery="abandoned_at" in all_columns.get("timelapse_publications", ()),
                 frame_retirement="retiring_reason" in all_columns.get("timelapse_frame_namespaces", ()),
                 serial_packing="packed_order_id" in all_columns.get("piece_serials", ()),

@@ -14,10 +14,14 @@ from urllib.parse import urlsplit
 from sqlalchemy import text
 from core.dispatch_identity import build_identity, ownership_refusal, _host
 from core.dispatch_target_lock import acquire_target_lock, warn_storage_once
-from core.dispatch_target_guard import unresolved_target
-from core.power_target_operations import PowerFacts, _stage_operation, _stage_transition
+from core.dispatch_target_guard import target_blocker, UNCONFIRMED_POWER, UNCONFIRMED_PLUG
+from core.power_target_operations import PowerFacts, _stage_operation, _stage_transition, _finish_unsent
 
 _uncertain_handles = []
+
+
+class UnconfirmedPower(Exception):
+    pass
 
 
 class PowerStorageRefusal(Exception):
@@ -197,13 +201,19 @@ def run(module, printer_id, purpose, *, physical_id=None, expected=None, timer=N
         acquired = lock.acquire(timeout=max(0, deadline - time.monotonic()))
         if not acquired:
             return None
+        def blocked(conn=None):
+            reason = target_blocker(module.engine, printer_id, facts.target_key, include_claims=True,
+                                    power_owner=owner, connection=conn, destination_key=facts.destination_key)
+            if authority is not None and reason in (UNCONFIRMED_POWER, UNCONFIRMED_PLUG):
+                raise UnconfirmedPower(reason)
+            return reason is not None
+
         def fresh():
             return (time.monotonic() < deadline and handle.held() and licensed()
                     and (timer is None or module._cooldown_timers.get(printer_id) is timer)
                     and _snapshot(module, printer_id, purpose, physical_id) == initial
                     and (authority is None or authority.valid())
-                    and not unresolved_target(module.engine, printer_id, facts.target_key,
-                                              include_claims=True, power_owner=owner))
+                    and not blocked())
         if not fresh():
             return None
         if authority is None:
@@ -223,8 +233,7 @@ def run(module, printer_id, purpose, *, physical_id=None, expected=None, timer=N
             # Revalidate under the SAME short transaction that stages the CAS.
             # The guard obtains the 027 predicate boundary (SQLite writer/PG
             # table fence); selected credential locks stay until caller commit.
-            if unresolved_target(module.engine, printer_id, facts.target_key,
-                    include_claims=True, power_owner=owner, connection=conn):
+            if blocked(conn):
                 return False
             return (handle.held() and time.monotonic() < deadline
                     and (timer is None or module._cooldown_timers.get(printer_id) is timer)
@@ -265,7 +274,7 @@ def run(module, printer_id, purpose, *, physical_id=None, expected=None, timer=N
         state, revision = 'release_pending', 2
         release_ready = True
         result = observed
-    except PowerStorageRefusal:
+    except (PowerStorageRefusal, UnconfirmedPower):
         raise
     except Exception:
         # Never log raw configuration, credentials, DB exception parameters or IPC.
@@ -288,7 +297,9 @@ def run(module, printer_id, purpose, *, physical_id=None, expected=None, timer=N
         if owner is not None:
             try:
                 with module.engine.begin() as conn:
-                    if release_ready and released:
+                    if state == 'preparing':
+                        _finish_unsent(conn, owner, printer_id)
+                    elif release_ready and released:
                         _stage_transition(conn, owner, revision, state, 'complete')
                     else:
                         _stage_transition(conn, owner, revision, state, 'cleanup_uncertain',
@@ -296,7 +307,7 @@ def run(module, printer_id, purpose, *, physical_id=None, expected=None, timer=N
                 if not (release_ready and released):
                     result = None
             except Exception:
-                # Ambiguous CAS/commit is NEVER retried or auto-cleared, even
-                # when the remote result was normal. Existing row stays blocking.
+                # Never retry a command after an ambiguous CAS or commit.
+                # Only the durable journal can establish what may be closed.
                 result = None
     return result

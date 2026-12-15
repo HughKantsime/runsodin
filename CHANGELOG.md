@@ -27,6 +27,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- A smart plug command that failed before anything was sent to the plug no longer blocks its printer: ODIN clears it by itself.
 - Bambu printers keep spool assignments when an AMS stops reporting. ODIN shows which slots are missing and blocks printing from them or removing slots that still hold spools.
 - A print’s measured energy and cost now survive an ODIN restart mid-print. If ODIN cannot tell whether a reading belongs to that print, it leaves the figure blank.
 - Interrupted timelapse recordings and edits no longer block deletion after a restart. Administrators can release a recording with missing or changed files and see which files ODIN left on disk.

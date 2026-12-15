@@ -238,7 +238,8 @@ def validate_live_postgres_objects(
             validate_schema(connection)
             import importlib
             importlib.import_module("core.schema.migrations.026_global_order_origins").validate(connection)
-            importlib.import_module("core.schema.migrations.027_power_target_operations").validate(connection)
+            from core.power_target_operations import _history
+            _history(connection)
             inspector = inspect(connection)
             if set(inspector.get_table_names(schema="public")) != set(canonical_tables()):
                 raise BackupValidationError("Live public schema contains noncanonical tables")

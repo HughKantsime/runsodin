@@ -9,15 +9,18 @@ from modules.system.postgres_canonical_executables import canonical_functions, c
 M = importlib.import_module("core.schema.migrations.027_power_target_operations")
 
 
+current = importlib.import_module('core.schema.migrations.096_power_unsent')
+
+
 def test_current_bootstrap_registers_power_storage_and_survives_restart(tmp_path):
     url = "sqlite:///" + str(tmp_path / "registered-power.db")
     engine = create_engine(url)
     try:
         result = bootstrap_database(engine)
-        assert M.MIGRATION_ID in result["applied"]
+        assert M.MIGRATION_ID in result["applied"] and current.MIGRATION_ID in result["applied"]
         assert {x["name"] for x in inspect(engine).get_columns(M.schema.TABLE)} == RAW_REQUIRED_COLUMNS[M.schema.TABLE]
         with engine.begin() as c:
-            M.validate(c)
+            current.validate(c)
             assert c.execute(text("SELECT count(*) FROM odin_schema_migrations WHERE migration_id=:id"), {"id": M.MIGRATION_ID}).scalar_one() == 1
     finally:
         engine.dispose()
@@ -25,7 +28,7 @@ def test_current_bootstrap_registers_power_storage_and_survives_restart(tmp_path
     try:
         assert bootstrap_database(restarted)["applied"] == []
         with restarted.begin() as c:
-            M.validate(c)
+            current.validate(c)
     finally:
         restarted.dispose()
 
@@ -41,7 +44,7 @@ def test_current_canonical_power_guards_are_exact_source_owned_union():
     prints = intervals.print_triggers('postgresql')
     for name in ('maintenance_print_insert', 'maintenance_print_update'):
         assert triggers[('print_jobs', name)] == (prints[name], 'odin_maintenance_completed_print', 'public', 'O')
-    assert set(M.schema.pg_functions()) <= set(functions)
+    assert functions[M.schema.FUNCTION][0] == current.pg_functions()[M.schema.FUNCTION]
     assert all(type(key) is tuple and len(key)==2 for key in triggers)
     assert {(M.schema.TABLE,name) for name in M.schema.pg_triggers()} <= set(triggers)
     for name, definition in M.schema.pg_triggers().items():

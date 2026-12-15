@@ -47,7 +47,8 @@ def canonical_functions(*, _contract=None):
     if _contract is None:
         power=importlib.import_module('core.schema.migrations.027_power_target_operations')
         power._source()
-        for name,source in power.schema.pg_functions().items():
+        current = importlib.import_module('core.schema.migrations.096_power_unsent')
+        for name,source in current.pg_functions().items():
             if name in functions:raise BackupValidationError('Canonical function registry collision')
             functions[name]=(source,['search_path=pg_catalog, public'],False,'v','u','trigger','','plpgsql',False,False,'f',False,0,100.0,0.0,'-')
     if _contract is None:
@@ -313,7 +314,15 @@ def sql_statements(sql):
     return Counter(canonical_table_statement(statement) for statement in sql_statement_sequence(sql))
 
 
-def validate_schema_sql(original,canonical):
+def validate_schema_sql(original,canonical, *, pre096=False):
+    if pre096:
+        # Only the function body changed. Compare with the exact previous body
+        # in the trusted dump, never rewriting or executing archive definitions.
+        power = importlib.import_module('core.schema.migrations.096_power_unsent')
+        body = power.pg_functions()[power.FUNCTION]
+        if canonical.count(body) != 1:
+            raise BackupValidationError('Canonical power guard is missing or duplicated')
+        canonical = canonical.replace(body, power.schema.pg_functions()[power.FUNCTION])
     if sql_statements(original)!=sql_statements(canonical):
         raise BackupValidationError('Archive schema/executables differ from source-pinned canonical schema; unsupported historical/client compatibility')
 
