@@ -19,9 +19,8 @@ def test_once_a_day_is_claimed_for_the_automatic_check_only():
     readme = (ROOT / "README.md").read_text()
     assert readme.count(AUTOMATIC) == 2
     assert "release list at most once a day" not in readme
-    unreleased = (ROOT / "CHANGELOG.md").read_text().split("\n## [")[1]
-    assert unreleased.startswith("Unreleased]")
-    assert AUTOMATIC in unreleased
+    # The sentence stays in the release notes it shipped in: under Unreleased before a cut, under the version after.
+    assert (ROOT / "CHANGELOG.md").read_text().count(AUTOMATIC) == 1
 
 
 def test_the_code_limits_match_the_sentence(monkeypatch):
