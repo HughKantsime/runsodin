@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- Bambu Lab P3C support is Experimental and for monitoring only. We have not tried it on a real P3C yet.
 - The spool details now list the spool's recorded history: prints, weighings and manual changes.
 - Experimental Shopify import brings paid, unfulfilled orders into Orders using your own Shopify app. ODIN only reads from Shopify and stores no customer names, emails, phone numbers or addresses.
 - Turn on Print started in Settings → Notifications to hear when a print begins. Klipper printers that report bed temperature now support Bed cooled alerts after a successful print.

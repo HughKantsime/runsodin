@@ -46,6 +46,8 @@ BAMBU_MODEL_IDS = {
     "N1": "A1 Mini",
     "N2S": "A1",
     "N7": "P2S",
+    "N11": "P3C",
+    "N11-V2": "P3C",
     "N10": "H3C",  # Firmware folder in the printer's calibration file path.
     "O1C2": "H2C",
     "O1D": "H2D",
@@ -65,6 +67,7 @@ BAMBU_PRODUCT_NAMES = {
     "A1": "A1",
     "A1 MINI": "A1 Mini",
     "P2S": "P2S",
+    "P3C": "P3C",
     "H2D": "H2D",
     "H2D PRO": "H2D Pro",
     "H2S": "H2S",
@@ -99,9 +102,9 @@ def _by_model(*groups):
 # The identification tables above define the population independently. Every
 # column below must explicitly account for that population. Groups are fixed
 # tuples, never "all identified models minus the exceptions".
-_BED_256 = ('X1C', 'X1', 'X1E', 'P1P', 'P1S', 'P2S', 'A1')
+_BED_256 = ('X1C', 'X1', 'X1E', 'P1P', 'P1S', 'P2S', 'P3C', 'A1')
 _FIXED_DUAL = ('H2D', 'H2D Pro')
-_SINGLE = ('X1C', 'X1', 'X1E', 'P1P', 'P1S', 'P2S', 'A1 Mini', 'A1', 'H3C', 'H2S')
+_SINGLE = ('X1C', 'X1', 'X1E', 'P1P', 'P1S', 'P2S', 'A1 Mini', 'A1', 'H3C', 'P3C', 'H2S')
 _STANDARD_SLICE = ('X1C', 'X1', 'X1E', 'P1P', 'P1S', 'P2S', 'A1 Mini', 'A1', 'H2S')
 _CHAMBER = ('P1P', 'P1S', 'A1', 'A1 Mini')
 _NONMEASURING = NOT_SUPPORTED(
@@ -112,9 +115,9 @@ _NONMEASURING = NOT_SUPPORTED(
 # chamber streams confirmed 2026-10-26; P1P and A1 Mini use the documented
 # OpenBambuAPI / ha-bambulab chamber protocol.
 _CAMERAS = _by_model(('rtsps', ('X1C', 'X1E', 'H2D', 'P2S', 'H3C')), ('chamber', _CHAMBER),
-                     (UNVERIFIED(None), ('X1', 'H2D Pro', 'H2S', 'H2C')))
+                     (UNVERIFIED(None), ('X1', 'H2D Pro', 'H2S', 'H2C', 'P3C')))
 
-_FILE_MODELS = ('X1C', 'X1', 'X1E', 'P1P', 'P1S', 'P2S', 'A1 Mini', 'A1', 'H2D', 'H2D Pro', 'H2S', 'H2C', 'H3C')
+_FILE_MODELS = ('X1C', 'X1', 'X1E', 'P1P', 'P1S', 'P2S', 'A1 Mini', 'A1', 'H2D', 'H2D Pro', 'H2S', 'H2C', 'H3C', 'P3C')
 
 BAMBU_MODEL_COVERAGE = {
     # ID, OTA product spellings, canonical compatibility key, HMS serial prefix.
@@ -127,6 +130,7 @@ BAMBU_MODEL_COVERAGE = {
         'A1 Mini': ('N1', ('A1 MINI',), 'a1-mini', '030'),
         'A1': ('N2S', ('A1',), 'a1', '039'),
         'P2S': ('N7', ('P2S',), 'p2s', '22E'),
+        'P3C': ('N11', ('P3C',), 'p3c', '331'),
         'H3C': ('N10', ('H3C',), 'h3c', '32X'),
         'H2C': ('O1C2', ('H2C',), 'h2c', '31B'),
         'H2D': ('O1D', ('H2D',), 'h2d', '094'),
@@ -138,32 +142,36 @@ BAMBU_MODEL_COVERAGE = {
     'bed': _by_model(((256, 256), _BED_256), ((180, 180), ('A1 Mini',)),
                      ((350, 320), _FIXED_DUAL), ((330, 320), ('H2C', 'H3C')), ((340, 320), ('H2S',))),
     'nozzles': _by_model((1, _SINGLE), (2, ('H2D', 'H2D Pro', 'H2C'))),
-    'rack_positions': _by_model((range(1, 10), ('H3C',)), (UNVERIFIED(None), ('H2C',)),
+    'rack_positions': _by_model((range(1, 10), ('H3C',)), (range(1, 8), ('P3C',)), (UNVERIFIED(None), ('H2C',)),
                                 (None, _STANDARD_SLICE + _FIXED_DUAL)),
     'ams_weight': _by_model((True, ('X1C', 'X1', 'X1E', 'H2D', 'P2S')), (_NONMEASURING, ('A1',)),
-                            (UNVERIFIED(False), ('P1P', 'P1S', 'A1 Mini', 'H3C', 'H2D Pro', 'H2S', 'H2C'))),
+                            (UNVERIFIED(False), ('P1P', 'P1S', 'A1 Mini', 'H3C', 'H2D Pro', 'H2S', 'H2C', 'P3C'))),
     'reports_tray_grams': _by_model((True, ('H3C',)),
-                                   (UNVERIFIED(False), _STANDARD_SLICE + _FIXED_DUAL + ('H2C',))),
+                                   (UNVERIFIED(False), _STANDARD_SLICE + _FIXED_DUAL + ('H2C', 'P3C'))),
+    # The serial family is known independently of a model-specific fault list.
+    'hms_table': _by_model((True, _STANDARD_SLICE + _FIXED_DUAL + ('H2C', 'H3C')),
+                           (UNVERIFIED(False), ('P3C',))),
     'camera': _CAMERAS,
     # Chamber models and H3C normalize machine IDs and OTA spellings. Other
     # RTSPS models require these exact stored strings (including the Combo).
     'camera_inputs': _by_model(('normalized', _CHAMBER + ('H3C',)),
                                (('X1C', 'X1 Carbon', 'X1 Carbon Combo'), ('X1C',)),
                                (('X1E',), ('X1E',)), (('H2D',), ('H2D',)), (('P2S',), ('P2S',)),
-                               ((), ('X1', 'H2D Pro', 'H2S', 'H2C'))),
+                               ((), ('X1', 'H2D Pro', 'H2S', 'H2C', 'P3C'))),
     'preview_front': _by_model(('bottom', ('P2S',)), (UNVERIFIED(None), (
-        'X1C', 'X1', 'X1E', 'P1P', 'P1S', 'A1 Mini', 'A1', 'H3C', 'H2C', 'H2D', 'H2D Pro', 'H2S'))),
+        'X1C', 'X1', 'X1E', 'P1P', 'P1S', 'A1 Mini', 'A1', 'H3C', 'H2C', 'H2D', 'H2D Pro', 'H2S', 'P3C'))),
     # Distinct slicer layouts retain their original proof rules. Inputs with
     # additional slicer/telemetry evidence can take a more restrictive path.
     'slice_layout': _by_model(('fixed-dual', _FIXED_DUAL), ('switcher', ('H2C',)),
-                              ('onboard-rack', ('H3C',)), ('standard', _STANDARD_SLICE)),
-    'nozzle_reach': _by_model((((0, 325), (25, 350)), _FIXED_DUAL), (UNVERIFIED(None), ('H2C',)),
-                              (None, _SINGLE)),
+                              ('onboard-rack', ('H3C',)), ('standard', _STANDARD_SLICE),
+                              (UNVERIFIED(None), ('P3C',))),
+    'nozzle_reach': _by_model((((0, 325), (25, 350)), _FIXED_DUAL), (UNVERIFIED(None), ('H2C', 'P3C')),
+                              (None, _STANDARD_SLICE + ('H3C',))),
     'correct_320_bed': _by_model((True, _FIXED_DUAL), (False, _SINGLE + ('H2C',))),
-    'gcode_template': _by_model(('Bambu Lab P2S', ('P2S',)), (None, (
+    'gcode_template': _by_model(('Bambu Lab P2S', ('P2S',)), (UNVERIFIED(None), ('P3C',)), (None, (
         'X1C', 'X1', 'X1E', 'P1P', 'P1S', 'A1 Mini', 'A1', 'H3C', 'H2C', 'H2D', 'H2D Pro', 'H2S'))),
     # Legacy import is a substring lookup, distinct from the dispatch bed.
-    'file_bed': _by_model(((256, 256), ('X1C', 'X1', 'X1E', 'P1P', 'P1S', 'A1')),
+    'file_bed': _by_model(((256, 256), ('X1C', 'X1', 'X1E', 'P1P', 'P1S', 'A1', 'P3C')),
                           ((180, 180), ('A1 Mini',)), ((320, 320), _FIXED_DUAL),
                           (UNVERIFIED(None), ('P2S', 'H3C', 'H2C', 'H2S'))),
     'file_api_exact': dict.fromkeys(_FILE_MODELS, True),
@@ -173,7 +181,7 @@ BAMBU_MODEL_COVERAGE = {
     'file_markers': {
         'X1C': ('x1 carbon', 'x1c', 'bl-p001'), 'X1': ('bl-p002',), 'X1E': ('x1e', 'c13'),
         'P1P': ('p1p', 'c11'), 'P1S': ('p1s', 'c12'), 'A1 Mini': ('a1 mini',), 'A1': (),
-        'P2S': (), 'H3C': (), 'H2C': ('h2c',), 'H2D': ('h2d', 'o1d'), 'H2D Pro': (), 'H2S': ('h2s',),
+        'P2S': (), 'P3C': (), 'H3C': (), 'H2C': ('h2c',), 'H2D': ('h2d', 'o1d'), 'H2D Pro': (), 'H2S': ('h2s',),
     },
     # The two form menus share display order. Setup also supplies a label and
     # initial slot count before a connection reports actual slots.
@@ -182,13 +190,15 @@ BAMBU_MODEL_COVERAGE = {
         'P1S': (3, 'P1S', 4), 'P1P': (4, 'P1P', 1), 'P2S': (5, 'P2S', 4),
         'A1': (6, 'A1', 4), 'A1 Mini': (7, 'A1 Mini', 4), 'H2D': (8, 'H2D', 4),
         'H2D Pro': (9, 'H2D Pro', 4), 'H2S': (10, 'H2S', 4), 'H2C': (11, 'H2C', 4), 'H3C': (12, 'H3C', 9),
+        'P3C': (13, 'P3C', 7),
     },
     'modal_bed': _by_model(((256, 256), _BED_256), ((180, 180), ('A1 Mini',)), ((350, 320), _FIXED_DUAL),
                            ((330, 320), ('H2C', 'H3C')), ((340, 320), ('H2S',))),
     'camera_hint': {model: {'rtsps': 'automatic', 'chamber': 'chamber'}.get(transport, 'manual')
                     for model, transport in _CAMERAS.items()},
     'maintenance_filter': _by_model(('X1', ('X1C', 'X1', 'X1E')), ('P1S', ('P1S',)), ('A1', ('A1', 'A1 Mini')),
-                                    (None, ('P1P', 'P2S', 'H2D', 'H2D Pro', 'H2S', 'H2C', 'H3C'))),
+                                    (None, ('P1P', 'P2S', 'H2D', 'H2D Pro', 'H2S', 'H2C', 'H3C')),
+                                    (UNVERIFIED(None), ('P3C',))),
 }
 
 BAMBU_AMS_MEASURING_IDS = frozenset(
@@ -213,6 +223,30 @@ BAMBU_RACK_POSITIONS = {model: slots for model, slots in BAMBU_MODEL_COVERAGE['r
 BAMBU_NOZZLE_COUNTS = {model: count for model, count in BAMBU_MODEL_COVERAGE['nozzles'].items() if isinstance(count, int) and count > 1}
 
 
+@dataclass(frozen=True)
+class RackLayout:
+    model: str
+    unit: int
+    flat_base: int
+
+    @property
+    def positions(self):
+        return BAMBU_RACK_POSITIONS[self.model]
+
+
+# One live extruder on each carriage. Parked tools are counted by position.
+RACK_LAYOUTS = {'H3C': RackLayout('H3C', 32, 28), 'P3C': RackLayout('P3C', 33, 37)}
+P3C_MONITORING = 'ODIN can monitor the P3C but cannot send prints to it yet.'
+
+
+def rack_unit_layout(unit_id):
+    return next((layout for layout in RACK_LAYOUTS.values() if str(layout.unit) == str(unit_id)), None)
+
+
+def p3c_serial(value):
+    return isinstance(value, str) and value.strip().startswith(BAMBU_MODEL_COVERAGE['identity']['P3C'][3])
+
+
 def bambu_nozzle_count(machine_type: Optional[str]) -> int:
     """Nozzle count for a stored machine_type / model code; 1 when unknown."""
     return BAMBU_NOZZLE_COUNTS.get(bambu_model_name(machine_type) or "", 1)
@@ -226,6 +260,8 @@ def bambu_model_name(raw_value: Optional[str]) -> Optional[str]:
     if not isinstance(raw_value, str) or not raw_value.strip():
         return None
     value = raw_value.strip()
+    if p3c_serial(value):
+        return 'P3C'
     upper = value.upper()
     for code, name in BAMBU_MODEL_IDS.items():
         if code.upper() == upper:
@@ -258,30 +294,52 @@ def rack_nozzle_ids(rows):
     return ids if len(ids) >= 3 else set()
 
 
-def rack_model_identity(*values):
-    """True for explicit H3C, False for another known model, None for unidentified."""
+def rack_layout(*values):
     from core.printer_identity import canonical_machine
-    models = {canonical_machine(value) for value in values} - {None}
-    return ('h3c' in models) if models else None
+    models = {canonical_machine(value) for value in values}
+    # A conflicting stored identity must never enable the H3C sender.
+    for model in ('P3C', 'H3C'):
+        if model.lower() in models:
+            return RACK_LAYOUTS[model]
+    return None
+
+
+def rack_model_identity(*values):
+    """True for a rack, False for another known model, None for unidentified."""
+    from core.printer_identity import canonical_machine
+    return bool(rack_layout(*values)) if any(canonical_machine(v) for v in values) else None
 
 
 def bambu_slot_counts(model, machine_type):
     """Configured positions only. AMS HT trays are always reported separately."""
-    return (9,) if rack_model_identity(model, machine_type) is True else (1, 4, 8, 12, 16)
+    layout = rack_layout(model, machine_type)
+    return (len(layout.positions),) if layout else (1, 4, 8, 12, 16)
 
 
-def is_h3c_printer(printer):
+def printer_rack(printer):
+    get = printer.get if isinstance(printer, Mapping) else lambda key: getattr(printer, key, None)
+    if str(get('api_type') or '').strip().lower() in ('', 'bambu'):
+        return rack_layout(get('model'), get('machine_type'), 'P3C' if p3c_serial(get('serial')) else None)
+
+
+def is_p3c(printer):
+    return printer_rack(printer) == RACK_LAYOUTS['P3C']
+
+
+def is_rack_printer(printer):
     get = printer.get if isinstance(printer, Mapping) else lambda key: getattr(printer, key, None)
     if str(get('api_type') or '').strip().lower() not in ('', 'bambu'):
         return False
-    identified = rack_model_identity(get('model'), get('machine_type'))
+    identified = rack_model_identity(get('model'), get('machine_type'), 'P3C' if p3c_serial(get('serial')) else None)
     return identified if identified is not None else bool(rack_nozzle_ids(get('installed_nozzles')))
 
 
+def is_h3c_printer(printer):
+    return is_rack_printer(printer) and not is_p3c(printer)
+
+
 def identified_h3c(printer):
-    get = printer.get if isinstance(printer, Mapping) else lambda key: getattr(printer, key, None)
-    return (str(get('api_type') or '').strip().lower() in ('', 'bambu')
-            and rack_model_identity(get('model'), get('machine_type')) is True)
+    return printer_rack(printer) == RACK_LAYOUTS['H3C']
 
 
 def rack_printer_refusal(printer):
@@ -294,34 +352,45 @@ def rack_printer_refusal(printer):
 _CHECKED_START_REQUIRED = 'Send this job through the checked dispatch path.'
 
 
-def stored_rack_refusal(printer_id, *, host=None, serial=None, payload=None, allow_print_start=False, known_h3c=False):
+def stored_rack_refusal(printer_id, *, host=None, serial=None, payload=None, allow_print_start=False,
+                        known_h3c=False, reported_model=None):
     """Look up the row ID, or match the MQTT topic's serial at a standalone endpoint."""
     print_fields = payload.get('print') if isinstance(payload, dict) else None
-    direct_start = isinstance(print_fields, dict) and print_fields.get('command') == 'project_file' and not allow_print_start
+    start = isinstance(print_fields, dict) and print_fields.get('command') == 'project_file'
+    if start and (p3c_serial(serial) or bambu_model_name(reported_model) == 'P3C'):
+        return P3C_MONITORING
+    direct_start = start and not allow_print_start
     if isinstance(payload, dict) and len(payload) == 1:
         section, fields = next(iter(payload.items()))
         if isinstance(fields, dict):
             command = (section, fields.get('command'))
             if command in (('pushing', 'pushall'), ('info', 'get_version')):
                 return None
-            # Dispatch rechecks the selected model before publishing.
-            if allow_print_start and command == ('print', 'project_file') and not known_h3c:
-                return None
+    if start and allow_print_start and not known_h3c:
+        # The dispatch command context rechecks the stored model immediately
+        # before publishing. Standalone senders must check it here.
+        from modules.printers.maintenance_gate import has_command_context
+        if has_command_context():
+            return None
     if known_h3c and direct_start:
         return _CHECKED_START_REQUIRED
     if printer_id is not None or (host and serial):
         try:
-            return _lookup_rack_refusal(printer_id, host, serial, direct_start, known_h3c)
+            return _lookup_rack_refusal(printer_id, host, serial, direct_start, known_h3c, start)
         except Exception:
             return _CHECKED_START_REQUIRED if direct_start else None
     return _CHECKED_START_REQUIRED if direct_start else None
 
 
-def _lookup_rack_refusal(printer_id, host, serial, direct_start, known_h3c):
+def _lookup_rack_refusal(printer_id, host, serial, direct_start, known_h3c, start):
     from core.db import engine
     from sqlalchemy import text
 
     def refusal(row):
+        if start and is_p3c(row):
+            return P3C_MONITORING
+        if start and not direct_start and not known_h3c:
+            return None
         if known_h3c and str(row['api_type'] or '').strip().lower() in ('', 'bambu'):
             row = {**row, 'model': 'H3C'}
         if direct_start and is_h3c_printer(row):
@@ -381,7 +450,7 @@ _ELEGOO_MODELS = {
 }
 
 
-def normalize_model_name(api_type: str, raw_value: Optional[str]) -> Optional[str]:
+def normalize_model_name(api_type: str, raw_value: Optional[str], *, serial=None) -> Optional[str]:
     """
     Map a raw protocol model code to a friendly display name.
 
@@ -395,6 +464,8 @@ def normalize_model_name(api_type: str, raw_value: Optional[str]) -> Optional[st
         For "moonraker": always returns None (detection handled inline).
         Never raises an exception.
     """
+    if (api_type or "").lower() == "bambu" and p3c_serial(serial):
+        return "P3C"
     if not raw_value or not raw_value.strip():
         return None
 

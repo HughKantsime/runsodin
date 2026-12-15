@@ -116,19 +116,19 @@ class FilamentSlotResponse(FilamentSlotBase):
         spool = data.assigned_spool
         from core.tray_identity import bound_reading, preset_label
         from core.display_json import display_object
-        from modules.printers.printer_models import is_h3c_printer, rack_model_identity
+        from modules.printers.printer_models import is_rack_printer, printer_rack
         observation = display_object(data.tray_observation)
         state = observation or {}
         from modules.printers.bambu_slots import unreported_slots
         values['reported_by_printer'] = data.slot_number not in unreported_slots(data.printer)
-        rack = is_h3c_printer(data.printer)
-        identified = rack and rack_model_identity(data.printer.model, getattr(data.printer, 'machine_type', None))
+        rack = is_rack_printer(data.printer)
+        identified = printer_rack(data.printer)
         if identified:
             reading = (display_object(state.get('rack_filament_sources')) or {}).get('vir_slot', {})
             if isinstance(reading, dict) and (reading.get('type') or reading.get('preset') or
                                               reading.get('color') not in (None, '', '00000000')):
                 values['rack_filament'] = {**reading, 'id': 256 - data.slot_number}
-            if state.get('ams_unit') == 32:
+            if state.get('ams_unit') == identified.unit:
                 values['preset_id'] = (display_object(state.get('observed')) or {}).get('preset') or None
             else:
                 state = {}  # Old fixed-printer confirmations are unrelated to these positions.
@@ -412,12 +412,15 @@ class PrinterResponse(PrinterBase):
     def support_level(self) -> Optional[str]:
         """'supported' | 'experimental' | 'unsupported'; None for a manual printer."""
         from modules.printers.support_levels import support_level as level_of
-        return level_of(self.api_type)
+        from modules.printers.printer_models import is_p3c
+        return 'experimental' if is_p3c(self) else level_of(self.api_type)
 
     @computed_field
     @property
     def support_source(self) -> Optional[str]:
-        from modules.printers.printer_models import identified_h3c
+        from modules.printers.printer_models import identified_h3c, is_p3c, P3C_MONITORING
+        if is_p3c(self):
+            return P3C_MONITORING
         from modules.printers.support_levels import support_source
         return support_source(self.api_type, h3c=self.api_type == 'bambu' and not self.unidentified_rack and identified_h3c(self))
 
@@ -436,17 +439,20 @@ class PrinterResponse(PrinterBase):
             return data
         from modules.printers.camera_urls import get_camera_url, split_url_userinfo
         values = {name: getattr(data, name) for name in cls.model_fields if name != 'camera_source' and hasattr(data, name)}
-        from modules.printers.printer_models import identified_h3c, is_h3c_printer
-        rack = is_h3c_printer(data)
+        from modules.printers.bambu_hms_bundle import credential_prefix
+        from modules.printers.printer_models import printer_rack, is_rack_printer, p3c_serial
+        values['hms_model_prefix'] = credential_prefix(getattr(data, 'api_key', None)) if data.api_type == 'bambu' else ''
+        if p3c_serial(values['hms_model_prefix']):
+            values['model'] = 'P3C'
+        rack = is_rack_printer(values)
         if rack or values.get('installed_nozzles'):
             from modules.printers.nozzle_capability import display_nozzles
             values['installed_nozzles'] = display_nozzles(values.get('installed_nozzles'), rack=rack)
         if rack:
-            values['unidentified_rack'] = not identified_h3c(data)
-            values['model'] = 'H3C'
+            layout = printer_rack(values)
+            values['unidentified_rack'] = not layout
+            values['model'] = layout.model if layout else 'H3C'
         url = get_camera_url(data)
-        from modules.printers.bambu_hms_bundle import credential_prefix
-        values['hms_model_prefix'] = credential_prefix(getattr(data, 'api_key', None)) if data.api_type == 'bambu' else ''
         # Legacy plaintext userinfo can still be shown masked for editing.
         values['camera_url'] = url
         if not url and isinstance(data.camera_url, str) and split_url_userinfo(data.camera_url)[1] is not None:

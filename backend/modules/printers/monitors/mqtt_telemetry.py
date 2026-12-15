@@ -61,7 +61,7 @@ def parse_lights(lights_report: list) -> Optional[bool]:
     return any(l.get('mode') == 'on' for l in lights_report)
 
 
-def parse_ams_env(ams_raw: dict, *, rack=False, h3c=False) -> list:
+def parse_ams_env(ams_raw: dict, *, rack=False, h3c=False, layout=None) -> list:
     """
     Extract AMS unit humidity and temperature from raw AMS payload.
     Returns list of {unit_idx, humidity, humidity_percent, temperature} dicts.
@@ -71,17 +71,23 @@ def parse_ams_env(ams_raw: dict, *, rack=False, h3c=False) -> list:
     ams_units = ams_raw.get('ams', []) if isinstance(ams_raw, dict) else []
     if not isinstance(ams_units, list):
         return []
+    from modules.printers.printer_models import RACK_LAYOUTS
+    layout = RACK_LAYOUTS['H3C'] if h3c else layout
     sensors = []
     for index, unit in enumerate(ams_units):
         if not isinstance(unit, dict):
             continue
-        if h3c:
+        if layout:
+            if str(unit.get('id')) != str(layout.unit):
+                continue
             zones = unit.get('zone_info')
-            if str(unit.get('id')) == '32' and isinstance(zones, list):
+            if isinstance(zones, list) and zones:
                 for zone in zones:
-                    if isinstance(zone, dict) and type(zone.get('zone_id')) is int and 0 <= zone['zone_id'] <= 8:
+                    if isinstance(zone, dict) and type(zone.get('zone_id')) is int and zone['zone_id'] + 1 in layout.positions:
                         sensors.append((zone['zone_id'], zone))
-        elif not (rack and str(unit.get('id')) == '32'):
+            elif layout.model == 'P3C':
+                sensors.append((0, unit))
+        elif not (rack and any(str(unit.get('id')) == str(r.unit) for r in RACK_LAYOUTS.values())):
             sensors.append((index, unit))
     for unit_idx, unit in sensors:
         humidity = unit.get('humidity')
@@ -123,7 +129,7 @@ def parse_ams_env(ams_raw: dict, *, rack=False, h3c=False) -> list:
         if humidity is not None or humidity_percent is not None or temperature is not None:
             results.append({'unit_idx': unit_idx, 'humidity': humidity, 'temperature': temperature,
                             'humidity_percent': humidity_percent})
-            if h3c:
+            if layout:
                 from modules.printers.ams_humidity import zone_label
                 results[-1]['label'] = zone_label(unit)
     return results
@@ -169,6 +175,22 @@ def h2d_extruder_temperatures(print_section: dict) -> dict:
             for ident, packed in _extruder_info(print_section, 'temp', 0xFFFFFFFF).items()}
 
 
+def p3c_temperatures(packet):
+    """Use the live tool in this report. The extruder may still describe the parked tool."""
+    device = packet.get('device')
+    nozzle = device.get('nozzle') if isinstance(device, dict) else None
+    rows = nozzle.get('info') if isinstance(nozzle, dict) else None
+    mounted = [r for r in rows if isinstance(r, dict) and type(r.get('id')) is int
+               and r['id'] == 0] if isinstance(rows, list) else []
+    if len(mounted) == 1:
+        value = mounted[0].get('temp')
+        if type(value) is int and 0 <= value <= 0xFFFFFFFF:
+            return value & 0xFFFF, value >> 16
+        if type(value) is float and 0 <= value <= 300:
+            return value, packet.get('nozzle_target_temper')
+    return h2d_extruder_temperatures(packet).get(0)
+
+
 def feed_sources(print_section) -> dict:
     """Decode print.device.extruder.info[].snow into {extruder_id: source}.
 
@@ -185,7 +207,7 @@ class RackFeed(NamedTuple):
     idle: bool                # every reported source is unit 255 (no source)
 
 
-def rack_feeding_position(print_section) -> Optional[RackFeed]:
+def rack_feeding_position(print_section, layout=None) -> Optional[RackFeed]:
     """What an identified rack printer feeds from now; None when no extruder reports a source.
 
     Read from print.device.extruder.info[].snow, never print.ams.tray_now (which does not
@@ -206,7 +228,7 @@ def rack_feeding_position(print_section) -> Optional[RackFeed]:
     named = [source for source in sources.values() if source >> 8 != 255]
     if not named:
         return RackFeed(None, True)
-    positions = {rack_source_position(source) for source in named}
+    positions = {rack_source_position(source, layout) for source in named}
     return RackFeed(positions.pop() if len(positions) == 1 else None, False)
 
 

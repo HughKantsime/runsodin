@@ -324,8 +324,19 @@ test('Setup lists every declared Bambu option in order with its original label a
   vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ success: true, ams_slots: 4 }) } as Response)
   fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }))
   const connected = await screen.findByText(/^Connected!/)
-  for (const { model, rack } of coverage) {
+  for (const { model, rack, slots } of coverage) {
     fireEvent.change(menu, { target: { value: model } })
-    expect(connected).toHaveTextContent(rack ? '9 rack positions' : '4 AMS slots')
+    expect(connected).toHaveTextContent(rack ? `${slots} rack positions` : '4 AMS slots')
   }
+})
+
+test('recognizes a synthetic P3C in setup and explains monitoring', async () => {
+  mount()
+  await admin()
+  fireEvent.click(screen.getByText('Community (free)'))
+  fireEvent.click(screen.getByRole('button', { name: 'Start with Community' }))
+  const menu = (await screen.findByRole('option', { name: 'P3C' })).closest('select')!
+  fireEvent.change(menu, { target: { value: 'P3C' } })
+  expect(defaultSlotCount('bambu', 'P3C')).toBe(7)
+  expect(screen.getByText(/Experimental.*monitor the P3C.*cannot send prints/)).toBeInTheDocument()
 })

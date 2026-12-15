@@ -13,7 +13,7 @@ import re
 from core.tray_grams import tray_grams
 from core.tray_identity import contradicts_rfid, rfid_fields, same_rfid_roll
 
-from modules.printers.printer_models import BAMBU_RACK_POSITIONS
+from modules.printers.printer_models import RACK_LAYOUTS, rack_unit_layout
 from modules.printers.telemetry.validators import coerce_int_or_raise
 
 AMS_HT_FIRST_UNIT = 128
@@ -21,15 +21,16 @@ AMS_HT_UNIT_COUNT = 8
 AMS_HT_FIRST_SLOT = 17
 
 
-def ams_slot_number(unit_id, tray_id, *, h3c=False):
+def ams_slot_number(unit_id, tray_id, *, h3c=False, layout=None):
     """No array-position fallback; unknown hardware IDs return None."""
+    layout = RACK_LAYOUTS['H3C'] if h3c else layout
     try:
         unit = coerce_int_or_raise(unit_id)
         tray = coerce_int_or_raise(tray_id)
     except ValueError:
         return None
-    if h3c:
-        return tray + 1 if unit == 32 and tray + 1 in BAMBU_RACK_POSITIONS['H3C'] else None
+    if layout:
+        return tray + 1 if unit == layout.unit and tray + 1 in layout.positions else None
     if 0 <= unit <= 3 and 0 <= tray <= 3:
         return unit * 4 + tray + 1
     if AMS_HT_FIRST_UNIT <= unit < AMS_HT_FIRST_UNIT + AMS_HT_UNIT_COUNT and tray == 0:
@@ -37,11 +38,12 @@ def ams_slot_number(unit_id, tray_id, *, h3c=False):
     return None
 
 
-def unit_and_tray(slot, *, h3c=False):
+def unit_and_tray(slot, *, h3c=False, layout=None):
     """Inverse of ams_slot_number for a validated physical slot."""
-    if h3c:
-        if slot in BAMBU_RACK_POSITIONS['H3C']:
-            return 32, slot - 1
+    layout = RACK_LAYOUTS['H3C'] if h3c else layout
+    if layout:
+        if slot in layout.positions:
+            return layout.unit, slot - 1
         raise ValueError('Unknown rack position')
     if 1 <= slot < AMS_HT_FIRST_SLOT:
         return divmod(slot - 1, 4)
@@ -65,17 +67,18 @@ def external_feed_id(value):
     return value if type(value) is int and 240 <= value <= 255 else None
 
 
-def rack_source_position(source):
-    """The H3C rack position a feeding source (``unit << 8 | tray``) names, or None.
+def rack_source_position(source, layout=None):
+    """The rack position a feeding source (``unit << 8 | tray``) names, or None.
 
-    Unit 32 tray t is position t + 1. An external source (external_feed_id, tray 0) is the
+    A built-in unit's tray t is position t + 1. An external source (external_feed_id, tray 0) is the
     externally fed position itself, 256 - unit (captured H3C, Dec 8 2026: 248 is position 8).
     Unit 255 is no source.
     """
+    layout = layout or RACK_LAYOUTS['H3C']
     unit, tray = source >> 8, source & 0xFF
-    position = ams_slot_number(unit, tray, h3c=True)
+    position = ams_slot_number(unit, tray, layout=layout)
     if position is None and tray == 0 and unit != 255 and external_feed_id(unit) is not None \
-            and 256 - unit in BAMBU_RACK_POSITIONS['H3C']:
+            and 256 - unit in layout.positions:
         position = 256 - unit
     return position
 
@@ -117,7 +120,7 @@ def print_mapping_fields(mapping, *, h3c=False, external_feed_ids=None):
             pairs.append({'ams_id': feed, 'slot_id': 0})
             continue
         unit, tray = unit_and_tray(index + 1, h3c=h3c)
-        flat.append(28 + tray if h3c else unit if unit >= AMS_HT_FIRST_UNIT else index)
+        flat.append(RACK_LAYOUTS['H3C'].flat_base + tray if h3c else unit if unit >= AMS_HT_FIRST_UNIT else index)
         pairs.append({'ams_id': unit, 'slot_id': tray})
     if set(external) - used:
         raise ValueError('An external feed id was given for a position the job does not use')
@@ -135,8 +138,9 @@ def is_rfid_tag(tag_uid):
     return isinstance(tag_uid, str) and bool(tag_uid.strip()) and tag_uid.strip().strip('0') != ''
 
 
-def ams_trays_by_slot(units, *, strict=False, h3c=False):
+def ams_trays_by_slot(units, *, strict=False, h3c=False, layout=None):
     """Refuse invalid inventory batches; omit ambiguous display/cache entries."""
+    layout = RACK_LAYOUTS['H3C'] if h3c else layout
     entries = []
     invalid = False
     seen = set()
@@ -148,13 +152,13 @@ def ams_trays_by_slot(units, *, strict=False, h3c=False):
         if not isinstance(unit, dict) or not isinstance(unit.get('tray', []), list):
             invalid = True
             continue
-        if h3c and str(unit.get('id')) != '32':
+        if layout and str(unit.get('id')) != str(layout.unit):
             continue
         for tray in unit.get('tray', []):
             if not isinstance(tray, dict):
                 invalid = True
                 continue
-            number = ams_slot_number(unit.get('id'), tray.get('id'), h3c=h3c)
+            number = ams_slot_number(unit.get('id'), tray.get('id'), layout=layout)
             if number is None:
                 invalid = True
                 continue
@@ -167,13 +171,14 @@ def ams_trays_by_slot(units, *, strict=False, h3c=False):
     return [(number, tray) for number, tray in entries if number not in duplicate]
 
 
-def ams_connection_counts(units, slot_numbers, *, h3c=False):
+def ams_connection_counts(units, slot_numbers, *, h3c=False, layout=None):
+    layout = RACK_LAYOUTS['H3C'] if h3c else layout
     # A listed standard AMS has four slots even when its tray list is incomplete.
     if not isinstance(units, list):
         units = []
-    if h3c:
-        connected = any(isinstance(unit, dict) and str(unit.get('id')) == '32' for unit in units)
-        return {'ams_slots': len(BAMBU_RACK_POSITIONS['H3C']) if connected else 0, 'ams_ht_slots': 0}
+    if layout:
+        connected = any(isinstance(unit, dict) and str(unit.get('id')) == str(layout.unit) for unit in units)
+        return {'ams_slots': len(layout.positions) if connected else 0, 'ams_ht_slots': 0}
     first_slots = {ams_slot_number(unit.get('id'), 0) for unit in units if isinstance(unit, dict)}
     return {"ams_slots": 4 * sum(n is not None and n <= 16 for n in first_slots),
             "ams_ht_slots": sum(17 <= n <= 24 for n in slot_numbers)}
@@ -253,9 +258,10 @@ def slot_color(reported, filament_type, previous_type, previous_color, *, swappe
     return previous_color if filament_type == previous_type else None
 
 
-def tray_exists(bits, slot_number, *, h3c=False):
+def tray_exists(bits, slot_number, *, h3c=False, layout=None):
+    layout = RACK_LAYOUTS['H3C'] if h3c else layout
     try:
-        return bool(int(bits, 16) & (1 << (slot_number - 1 + (28 if h3c else 0)))) if isinstance(bits, str) else None
+        return bool(int(bits, 16) & (1 << (slot_number - 1 + (layout.flat_base if layout else 0)))) if isinstance(bits, str) else None
     except ValueError:
         return None
 
@@ -283,16 +289,20 @@ def merge_rack_trays(previous, incoming, *, received_at=None, fits_stored_roll=N
     """A zone or a single tray may arrive between the full report and the next sync."""
     if not isinstance(previous, list) or not isinstance(incoming, list):
         return incoming
-    old = [u for u in previous if isinstance(u, dict) and str(u.get('id')) == '32']
-    new = [u for u in incoming if isinstance(u, dict) and str(u.get('id')) == '32']
-    if len(new) != 1 or len(incoming) != 1 or len(old) > 1:
+    if len(incoming) != 1 or not isinstance(incoming[0], dict):
+        return incoming
+    unit = str(incoming[0].get('id'))
+    layout = rack_unit_layout(unit)
+    old = [u for u in previous if isinstance(u, dict) and str(u.get('id')) == unit]
+    new = incoming
+    if not layout or len(old) > 1:
         return incoming
     if not old and (received_at is None or not isinstance(new[0].get('tray'), list)
                     or not any(isinstance(t, dict) and 'remain_g' in t for t in new[0]['tray'])):
         return incoming
     try:
-        held = dict(ams_trays_by_slot(old, strict=True, h3c=True))
-        for number, tray in ams_trays_by_slot(incoming, strict=True, h3c=True):
+        held = dict(ams_trays_by_slot(old, strict=True, layout=layout))
+        for number, tray in ams_trays_by_slot(incoming, strict=True, layout=layout):
             previous_tray = held.get(number, {})
             held[number] = _merge_tray_fields(previous_tray, tray)
             if received_at is not None:
@@ -352,18 +362,19 @@ def _queue_gram_sample(number, tray, sample, old, received_at, fits_stored_roll,
             tray['remain_g'] = None
 
 
-def inventory_report(units, bits=None, previous=(), *, h3c=False, bit_only=False, received_at=None, fits_stored_roll=None):
+def inventory_report(units, bits=None, previous=(), *, h3c=False, layout=None, bit_only=False, received_at=None, fits_stored_roll=None):
     """Keep a removal seen between heartbeat writes, including bit-only reports."""
+    layout = RACK_LAYOUTS['H3C'] if h3c else layout
     import copy
     result = copy.deepcopy(units)
     # A malformed earlier report is no prior state, and must not refuse every later packet.
-    prior = dict(ams_trays_by_slot(list(previous) if isinstance(previous, (list, tuple)) else [], h3c=h3c))
-    trays = ams_trays_by_slot(result, h3c=h3c)
+    prior = dict(ams_trays_by_slot(list(previous) if isinstance(previous, (list, tuple)) else [], layout=layout))
+    trays = ams_trays_by_slot(result, layout=layout)
     for number, tray in trays:
         if not bit_only:
             tray.pop('_grams_rfid', None)  # Internal evidence belongs only to a validated queued sample.
-        exists = tray_exists(bits, number, h3c=h3c)
-        if h3c and not bit_only:
+        exists = tray_exists(bits, number, layout=layout)
+        if layout and not bit_only:
             if type(tray.get('state')) is int and tray['state'] == 0 and not tray.get('tray_type'):
                 exists = False
             elif exists is None and tray.get('tray_type'):
@@ -372,8 +383,12 @@ def inventory_report(units, bits=None, previous=(), *, h3c=False, bit_only=False
         tray['_exists'] = exists if exists is not None else old.get('_exists')
         tray['_removed'] = bool(old.get('_removed') or old.get('_exists') is False)
         sample = dict(tray)
-        if h3c:
+        if layout:
             tray.update(_merge_tray_fields(old, tray))
-        if received_at is not None and not bit_only:
-            _queue_gram_sample(number, tray, sample, old, received_at, fits_stored_roll, rack=h3c)
+        if layout and layout.model == 'P3C':
+            # Neither percentage nor gram readings have been verified on AMS 3P.
+            for key in ('remain', 'remain_g', 'tray_weight', '_grams_at', '_grams_rfid'):
+                tray.pop(key, None)
+        elif received_at is not None and not bit_only:
+            _queue_gram_sample(number, tray, sample, old, received_at, fits_stored_roll, rack=bool(layout))
     return result

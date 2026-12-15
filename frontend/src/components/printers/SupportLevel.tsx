@@ -1,14 +1,15 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { isP3C, P3C_MONITORING } from '../../utils/shared'
 import CheckTarget from '../ui/CheckTarget'
 import { getCurrentUser } from '../../permissions'
 import { printerSupport } from '../../api/printerSupport'
 import { experimentalWarning, isMonitorOnlyType, optInApplies, CAPABILITY_COPY, GATED_CAPABILITIES, supportLevelOfPrinter } from '../../utils/supportLevels'
 
-type PrinterSupportFields = { id: number; api_type?: string | null; support_level?: unknown; support_source?: string | null; experimental_actions_enabled?: boolean; experimental_send_jobs?: boolean }
+type PrinterSupportFields = { id: number; model?: string | null; machine_type?: string | null; api_type?: string | null; support_level?: unknown; support_source?: string | null; experimental_actions_enabled?: boolean; experimental_send_jobs?: boolean }
 
 /** "Experimental" badge; nothing for a Supported printer. */
 export function SupportLevelBadge({ printer }: { printer: PrinterSupportFields }) {
-  if (supportLevelOfPrinter(printer) !== 'experimental') return null
+  if (!isP3C(printer) && supportLevelOfPrinter(printer) !== 'experimental') return null
   return (
     <span data-testid="support-badge" title="Experimental: not yet verified on real hardware"
       className="px-1.5 py-0.5 bg-amber-600/20 text-amber-400 text-[10px] rounded-full border border-amber-600/30 font-medium">Experimental</span>
@@ -62,7 +63,8 @@ export function ExperimentalOptIn({ printer, capabilities = false }: { printer: 
     return <>{GATED_CAPABILITIES[(printer.api_type ?? '').trim().toLowerCase()]?.map(capability =>
       <OptInPanel key={capability} printer={printer} capability={capability} />)}</>
   }
-  if (supportLevelOfPrinter(printer) !== 'experimental') return null
+  if (!isP3C(printer) && supportLevelOfPrinter(printer) !== 'experimental') return null
+  if (isP3C(printer)) return <p role="note" className="px-3 py-2 text-sm text-amber-400">{P3C_MONITORING}</p>
   if (isMonitorOnlyType(printer.api_type)) {
     return (
       <div data-testid="experimental-monitor-only" className="px-3 md:px-4 py-2 border-t border-[var(--brand-border)] space-y-1">

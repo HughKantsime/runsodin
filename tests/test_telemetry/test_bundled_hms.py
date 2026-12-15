@@ -205,9 +205,23 @@ def test_release_command_includes_h3c_and_general_tables(tmp_path, monkeypatch):
 
 
 def test_release_ships_valid_tables_for_every_identified_model_and_general_codes():
-    required = {p for family in fetcher.MODEL_PREFIXES.values() for p in family}
+    from modules.printers.printer_models import BAMBU_MODEL_COVERAGE, UNVERIFIED
+    tables = BAMBU_MODEL_COVERAGE['hms_table']
+    assert {m for m, cell in tables.items() if cell is not True} == {'P3C'}
+    assert tables['P3C'] == UNVERIFIED(False)
+    # A missing unverified list uses general descriptions. A shipped file must
+    # always validate, including a 331 list added by a later release fetch.
+    required = {p for model, family in fetcher.MODEL_PREFIXES.items() for p in family
+                if tables[model] is True or (bundle.BUNDLE_DIR / f'{p}.json').exists()}
     missing = sorted(p for p in required | {bundle.GENERAL_TABLE} if not bundle.load_bundle(p))
     assert not missing, f"Release fetch required for missing or invalid Bambu tables: {missing}"
+
+
+def test_synthetic_p3c_without_vendor_table_uses_general_descriptions(lists):
+    general = response([('05010400_00030002', 'Synthetic general instruction')])
+    fetcher.write_bundle(lists, [bundle.GENERAL_TABLE], Opener(json.dumps(general).encode()))
+    assert not bundle.load_bundle('331')
+    assert lookup_hms_code('05010400_00030002', '331') == 'Synthetic general instruction'
 
 
 def test_runtime_missing_corrupt_and_wrong_prefix_fail_plain(lists):

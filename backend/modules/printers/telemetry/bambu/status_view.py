@@ -76,8 +76,14 @@ class BambuV2StatusView:
     view.
     """
 
-    def __init__(self, v2_status: "PrinterStatus"):
+    def __init__(self, v2_status: "PrinterStatus", *, section=None, product=None, serial=None):
+        from modules.printers.printer_models import is_p3c
         self._v2 = v2_status
+        self._p3c = is_p3c(dict(model=product, machine_type=getattr(section, 'printer_type', None), serial=serial))
+        self._temperatures = None
+        if self._p3c and section is not None:
+            from modules.printers.monitors.mqtt_telemetry import p3c_temperatures
+            self._temperatures = p3c_temperatures(section.model_dump(exclude_unset=True))
 
     # ---- Legacy field surface ----
 
@@ -120,10 +126,14 @@ class BambuV2StatusView:
 
     @property
     def nozzle_temp(self) -> float:
+        if self._temperatures:
+            return self._temperatures[0]
         return self._v2.nozzle_temp if self._v2.nozzle_temp is not None else 0.0
 
     @property
     def nozzle_target(self) -> float:
+        if self._temperatures:
+            return self._temperatures[1]
         return self._v2.nozzle_target if self._v2.nozzle_target is not None else 0.0
 
     @property
@@ -152,16 +162,9 @@ class BambuV2StatusView:
 
     @property
     def printer_type(self) -> str:
-        # Legacy read this from the `print` section's `printer_type`
-        # field. V2 pulls it from info.module[].product_name via
-        # firmware_versions. Return empty string if not set.
-        for name, _ in self._v2.firmware_versions:
-            if name == "ota":
-                # ota module's product_name is the printer model.
-                # Not exposed in firmware_versions tuple — would need
-                # separate surfacing. For now, empty.
-                return ""
-        return ""
+        # The status snapshot omits product names. Only the P3C uses the
+        # additional connection evidence here, preserving other model defaults.
+        return 'P3C' if self._p3c else ''
 
     @property
     def raw_data(self) -> dict:
@@ -190,7 +193,7 @@ class BambuV2StatusView:
         return self._v2.firmware_versions
 
 
-def ams_slots_from_section(section, *, h3c=False, received_at=None) -> list[AMSSlotCompat]:
+def ams_slots_from_section(section, *, h3c=False, layout=None, received_at=None) -> list[AMSSlotCompat]:
     """Extract legacy-shaped AMS slot list from a BambuPrintSection.
 
     Routes that read `.ams_slots` on the legacy status can call this
@@ -203,11 +206,13 @@ def ams_slots_from_section(section, *, h3c=False, received_at=None) -> list[AMSS
     from modules.printers.telemetry.bambu.ams_identity import ams_trays_by_slot, tray_exists, is_rfid_tag, reported_color
     from modules.printers.telemetry.bambu.ams_identity import inventory_report
     units = [unit.model_dump(exclude_unset=True) for unit in section.ams.ams]
-    if h3c:
-        units = inventory_report(units, section.ams.tray_exist_bits, h3c=True)
-    for slot_number, raw_tray in ams_trays_by_slot(units, h3c=h3c, strict=h3c):
-        exists = raw_tray.get('_exists') if h3c else tray_exists(section.ams.tray_exist_bits, slot_number)
-        if h3c and exists is not False and raw_tray.get('tray_type') is None:
+    from modules.printers.printer_models import RACK_LAYOUTS
+    layout = RACK_LAYOUTS['H3C'] if h3c else layout
+    if layout:
+        units = inventory_report(units, section.ams.tray_exist_bits, layout=layout)
+    for slot_number, raw_tray in ams_trays_by_slot(units, layout=layout, strict=bool(layout)):
+        exists = raw_tray.get('_exists') if layout else tray_exists(section.ams.tray_exist_bits, slot_number)
+        if layout and exists is not False and raw_tray.get('tray_type') is None:
             continue
         color_hex = (raw_tray.get("tray_color") or "")[:6] if raw_tray.get("tray_color") else ""
         from modules.printers.monitors.ams_inventory import remaining_percent

@@ -318,11 +318,30 @@ export function dualNozzleModelName(machineType: string | null | undefined): str
 export const SLOT_NOT_REPORTED = 'Not reported by the printer'
 
 export function bambuSlotCounts(model?: string | null, machine_type?: string | null) {
-  const rack = isH3C({ model, machine_type })
-  return bambuModels.find(row => row.rack === rack)!.slotCounts
+  const printer = { model, machine_type }
+  const rack = isP3C(printer) ? 'P3C' : isH3C(printer) ? 'H3C' : null
+  return bambuModels.find(row => rack ? row.model === rack : !row.rack)!.slotCounts
 }
 
-export function isH3C(printer: { api_type?: string | null; model?: string | null; machine_type?: string | null }): boolean {
+type BambuIdentity = { api_type?: string | null; model?: string | null; machine_type?: string | null }
+
+export const P3C_MONITORING = 'ODIN can monitor the P3C but cannot send prints to it yet.'
+
+export function isP3CSerial(serial?: string | null): boolean {
+  return !!serial?.trim().startsWith('331')
+}
+
+export function isP3C(printer: BambuIdentity): boolean {
+  return (!printer.api_type || printer.api_type === 'bambu') && [printer.model, printer.machine_type].some(
+    value => isP3CSerial(value) || /^(?:(?:Bambu Lab )?P3C|N11(?:-V2)?)$/i.test(value?.trim() || '')
+  )
+}
+
+export function isRackPrinter(printer: BambuIdentity): boolean {
+  return isP3C(printer) || isH3C(printer)
+}
+
+export function isH3C(printer: BambuIdentity): boolean {
   return (!printer.api_type || printer.api_type === 'bambu') && [printer.model, printer.machine_type].some(
     value => /^(?:(?:Bambu Lab )?H3C|N10)$/i.test(value?.trim() || '')
   )

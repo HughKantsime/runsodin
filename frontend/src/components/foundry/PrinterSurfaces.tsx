@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { isH3C } from '../../utils/shared'
+import { isRackPrinter } from '../../utils/shared'
 import { useQuery } from '@tanstack/react-query'
 import { printJobs, jobs } from '../../api'
 import { canAccessPage } from '../../permissions'
@@ -20,7 +20,7 @@ export function ManagedPrinter({ printer, children, selection }: { printer: Prin
   const { prints, queue } = usePrinterJobs()
   const now = useNow()
   const [editingRack, setEditingRack] = useState(false)
-  const rack = isH3C(printer)
+  const rack = isRackPrinter(printer)
   return <PrinterCard rackSlotsVisible={!editingRack} printer={printer} job={activePrint(printer, prints)} next={nextJob(printer, queue)} now={now} selection={selection} statusDetail={<PauseCause printer={printer} className="f-pause-cause" />}>
     <details className="f-management" onToggle={rack ? e => setEditingRack(e.currentTarget.open) : undefined}><summary>Controls and settings</summary><PauseCauseSuppressed.Provider value={true}>{(!rack || editingRack) && children}</PauseCauseSuppressed.Provider></details>
   </PrinterCard>

@@ -4,7 +4,7 @@ import { User, Lock, Mail, Server, Wifi, CheckCircle2, ChevronRight, ChevronLeft
 import { refreshPermissions } from '../../permissions'
 import MoonrakerDiscovery from '../../components/printers/MoonrakerDiscovery'
 import { useLicense } from '../../LicenseContext'
-import { BAMBU_LAN_NOTE, bambuSlotCounts, connectionFailureMessage } from '../../utils/shared'
+import { BAMBU_LAN_NOTE, bambuSlotCounts, connectionFailureMessage, isP3C, isP3CSerial, isRackPrinter, P3C_MONITORING } from '../../utils/shared'
 
 const STEPS = [
   { id: 'welcome', title: 'Welcome' },
@@ -34,6 +34,7 @@ const PRINTER_MODELS = {
     { value: 'H2S', label: 'H2S', slots: 4 },
     { value: 'H2C', label: 'H2C', slots: 4 },
     { value: 'H3C', label: 'H3C', slots: 9 },
+    { value: 'P3C', label: 'P3C', slots: 7 },
   ],
   moonraker: [
     { value: 'Voron', label: 'Voron', slots: 1 },
@@ -107,7 +108,7 @@ export default function Setup() {
   const [printerApiKey, setPrinterApiKey] = useState('')
   const [reportedSlots, setReportedSlots] = useState<{ host: string, serial: string, count: number } | null>(null)
   const [modelSlotCount, setModelSlotCount] = useState(4)
-  const rack = printerType === 'bambu' && printerModel === 'H3C'
+  const rack = isRackPrinter({ api_type: printerType, model: printerModel })
   const counts = bambuSlotCounts(printerModel)
   const slotCount = printerType !== 'bambu' ? modelSlotCount
     : reportedSlots?.host === printerIp.trim() && reportedSlots.serial === serial.trim() && counts.includes(reportedSlots.count)
@@ -260,6 +261,7 @@ export default function Setup() {
       if (!resp.ok) {
         setTestResult({ success: false, error: errorText(data?.detail) || `The connection test could not run (HTTP ${resp.status})` })
       } else {
+        if (printerType === 'bambu' && data?.success && isP3C({ model: data.model })) setPrinterModel('P3C')
         if (printerType === 'bambu' && data?.success && data.ams_slots > 0) {
           setReportedSlots({ host: printerIp.trim(), serial: serial.trim(), count: data.ams_slots })
         }
@@ -776,6 +778,7 @@ export default function Setup() {
                   <option key={m.value} value={m.value}>{m.label}</option>
                 ))}
               </select>
+              {rack && printerModel === 'P3C' && <p role="note" className="text-sm text-amber-400">Experimental · {P3C_MONITORING}</p>}
             </div>
 
             {/* Name */}
@@ -808,7 +811,10 @@ export default function Setup() {
                   <label className={labelClass}>Serial Number</label>
                   <div className="relative">
                     <Hash size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30" />
-                    <input type="text" value={serial} onChange={e => setSerial(e.target.value)} placeholder="From printer settings or Bambu app" className={inputClass + " pl-10"} />
+                    <input type="text" value={serial} onChange={e => {
+                      setSerial(e.target.value)
+                      if (isP3CSerial(e.target.value)) setPrinterModel('P3C')
+                    }} placeholder="From printer settings or Bambu app" className={inputClass + " pl-10"} />
                   </div>
                 </div>
                 <div>
@@ -843,7 +849,7 @@ export default function Setup() {
                 {testResult.success ? (
                   <div className="flex items-center gap-2">
                     <CheckCircle2 size={16} />
-                    <span>Connected! {testResult.state && `State: ${testResult.state}`} {rack && ' · 9 rack positions'}{!rack && testResult.ams_slots !== undefined && `\u2022 ${testResult.ams_slots} AMS slots`}{!rack && testResult.ams_ht_slots != null && `, ${testResult.ams_ht_slots} AMS HT`}</span>
+                    <span>Connected! {testResult.state && `State: ${testResult.state}`} {rack && ` · ${counts[0]} rack positions`}{!rack && testResult.ams_slots !== undefined && `\u2022 ${testResult.ams_slots} AMS slots`}{!rack && testResult.ams_ht_slots != null && `, ${testResult.ams_ht_slots} AMS HT`}</span>
                   </div>
                 ) : (
                   <div className="flex items-center gap-2">

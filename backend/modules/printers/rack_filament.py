@@ -6,15 +6,16 @@ from core.base import FilamentType, slot_filament_value
 from core.display_json import display_tray_state
 from core.h3c_plate import RackMessage
 from core.material_identity import canonical_reported_material
-from modules.printers.printer_models import BAMBU_RACK_POSITIONS
+from modules.printers.printer_models import RACK_LAYOUTS, rack_unit_layout
 from modules.printers.telemetry.bambu.ams_identity import hex_color, named_filament
 
 
 def external_filament(position, stored_material, observation):
     """Call only for an identified rack. Missing AMS evidence is not an empty tray."""
-    if position not in BAMBU_RACK_POSITIONS['H3C'] or stored_material != FilamentType.EMPTY:
-        return None
     state = display_tray_state(observation)
+    layout = rack_unit_layout(state.get('ams_unit')) or RACK_LAYOUTS['H3C']
+    if position not in layout.positions or stored_material != FilamentType.EMPTY:
+        return None
     sources = state.get('rack_filament_sources')
     if not isinstance(sources, dict):
         return None
@@ -22,7 +23,7 @@ def external_filament(position, stored_material, observation):
     # describe the previous spool even after the printer reports an empty tray.
     observed = state.get('observed')
     if not isinstance(sources.get('ams'), dict) and not (
-            state.get('ams_unit') == 32 and isinstance(observed, dict) and observed.get('exists') is False):
+            state.get('ams_unit') == layout.unit and isinstance(observed, dict) and observed.get('exists') is False):
         return None
     reading = sources.get('vir_slot')
     label = named_filament(reading.get('type')) if isinstance(reading, dict) else None

@@ -26,7 +26,7 @@ import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, Printer, Thermometer, Clock, Wifi, WifiOff, Activity } from 'lucide-react'
 import { printers, printerTelemetry, printJobs } from '../../api'
-import { isActivePrintState, isH3C, isOnline, parseServerDate } from '../../utils/shared'
+import { isActivePrintState, isRackPrinter, isH3C, isP3C, isOnline, parseServerDate } from '../../utils/shared'
 import { PageHeader, Card, StatCard, StatusBadge, Button } from '../../components/ui'
 
 
@@ -106,7 +106,7 @@ export default function PrinterDetail() {
     )
   }
 
-  const rack = isH3C(printer)
+  const rack = isRackPrinter(printer)
   const online = isOnline(printer)
   const activePrint = isActivePrintState(printer)
   // Only a running job has a name; an idle printer shows no Current Job block.
@@ -135,11 +135,11 @@ export default function PrinterDetail() {
 
       {!foundry && <PlateCleared printer={printer} />}
       <ExperimentalOptIn printer={printer} />
-      {rack && !printer.unidentified_rack && printer.support_source && <p className="text-sm">{printer.support_source}</p>}
+      {isH3C(printer) && !printer.unidentified_rack && printer.support_source && <p className="text-sm">{printer.support_source}</p>}
       <PauseCause printer={printer} />
       {!foundry && <ActiveHms printer={printer} />}
       <PrinterDetectionLink printer={printer} />
-      {!printer.unidentified_rack && printer.api_type === 'bambu' && <TraySettings key={`${printer.id}-${rack}`} printerId={printer.id} rack={rack} />}
+      {!isP3C(printer) && !printer.unidentified_rack && printer.api_type === 'bambu' && <TraySettings key={`${printer.id}-${rack}`} printerId={printer.id} rack={rack} />}
       {foundry && <PrinterDetailOverview printer={printer} />}
       {(!foundry || rack) && <div className="mb-6"><FilamentSlotsPanel printer={printer} rackDetail={rack} /></div>}
       {!printer.unidentified_rack && online && controlActivity(printer) && printer.api_type === 'bambu'

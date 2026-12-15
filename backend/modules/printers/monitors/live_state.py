@@ -84,10 +84,10 @@ def stage_mqtt(monitor, status, raw):
         monitor._live_mqtt_state = explicit
     if getattr(monitor, '_live_mqtt_state', None) not in ('RUNNING', 'PAUSE'):
         monitor._feeding_slot = None
-    elif getattr(monitor, '_identified_h3c', False):
+    elif getattr(monitor, '_rack_layout', None) or getattr(monitor, '_identified_h3c', False):
         # A rack's tray_now does not name its source; the extruder's feeding source does.
         from modules.printers.monitors.mqtt_telemetry import rack_feeding_position
-        feed = rack_feeding_position(raw)
+        feed = rack_feeding_position(raw, getattr(monitor, '_rack_layout', None))
         # As below: no source (unit 255) during a runout keeps the last feeder for the pause handler.
         if feed is not None and not feed.idle:
             monitor._feeding_slot = feed.position

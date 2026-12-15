@@ -76,7 +76,7 @@ def start(db, printer, user, data, *, background=False):
                     'message': license_lock.refusal_message(exc)}
     if data.bed_clear_confirmed is not True:
         raise HTTPException(422, 'Confirm the bed is clear before starting')
-    from modules.printers.dispatch_support import is_kobra_s1
+    from modules.printers.dispatch_support import dispatch_unsupported_reason, is_kobra_s1
     kobra_s1 = is_kobra_s1(printer)
     if kobra_s1 and data.attestation is None:
         raise HTTPException(422, 'A Kobra S1 start must say who confirmed the bed is clear')
@@ -86,6 +86,11 @@ def start(db, printer, user, data, *, background=False):
     requested = db.get(Job, data.suggested_job_id)
     if requested is not None and visible(requested):
         require_job_write(user, requested)
+        from modules.printers.printer_models import P3C_MONITORING
+        if dispatch_unsupported_reason(printer) == P3C_MONITORING:
+            return {'success': False, 'state': 'refused', 'job_id': requested.id,
+                    'request_id': str(data.request_id), 'code': 'printer_dispatch_unsupported',
+                    'message': P3C_MONITORING}
         from core.controlled_parts import allowed
         from modules.jobs.services import not_before
         if not_before.blocks(requested.not_before) and allowed(db, 'job', requested.id, user):

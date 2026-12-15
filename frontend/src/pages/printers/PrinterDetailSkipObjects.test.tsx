@@ -189,3 +189,23 @@ it.each(['classic', 'foundry'])('adds no support text to a P1S page in %s', asyn
   expect(screen.queryByText(source)).not.toBeInTheDocument()
   expect(screen.queryByText(/H3C monitoring/)).not.toBeInTheDocument()
 })
+
+it.each(['classic', 'foundry'])('shows the synthetic P3C and its mounted tool in %s', async family => {
+ const synthetic = {
+   id: 9, name: 'Synthetic', model: 'P3C', api_type: 'bambu', support_level: 'experimental',
+   installed_nozzles: Array.from({ length: 7 }, (_, i) => ({
+     side: 'rack', position: i + 1, nozzle_id: i + 16, mounted: i === 3, diameter: 0.4,
+   })),
+   filament_slots: Array.from({ length: 7 }, (_, i) => ({ id: i + 1, slot_number: i + 1, filament_type: 'PETG', color_hex: '112233' })),
+ }
+ const { printers } = await import('../../api')
+ vi.mocked(printers.get).mockResolvedValueOnce(synthetic as Awaited<ReturnType<typeof printers.get>>)
+ document.documentElement.dataset.themeFamily = family
+ mount()
+ const rack = await screen.findByRole('region', { name: 'Nozzle rack' })
+ expect(rack.querySelectorAll('li')).toHaveLength(7)
+ expect(rack.querySelectorAll('li')[3]).toHaveTextContent('In the tool head')
+ expect(screen.getByText('Experimental')).toBeInTheDocument()
+ expect(screen.getByText(/monitor the P3C.*cannot send prints/)).toBeInTheDocument()
+ expect(screen.queryByTestId('experimental-opt-in')).not.toBeInTheDocument()
+})

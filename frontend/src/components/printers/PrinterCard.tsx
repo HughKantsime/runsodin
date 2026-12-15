@@ -29,7 +29,7 @@ import { canDo, getCurrentUser } from '../../permissions'
 import { canControlPlug } from '../../utils/plugControl'
 import PauseCause from './PauseCause'
 import { displayName } from '../../utils/displayName'
-import { isOnline, isActivePrintState, isPausedState, filamentSlotGroup, isH3C, isDualNozzle, dualNozzleModelName } from '../../utils/shared'
+import { isOnline, isActivePrintState, isPausedState, filamentSlotGroup, isRackPrinter, isDualNozzle, dualNozzleModelName } from '../../utils/shared'
 import { Button, SpoolRing } from '../ui'
 import { usePlatePicture } from '../../hooks/usePlatePicture'
 
@@ -149,7 +149,7 @@ async function copyOverlayUrl(printer: { id: number; name: string; nickname?: st
 
 export default function PrinterCard({ printer, allFilaments, spools, onDelete, onToggleActive, onUpdateSlot, onEdit, onSyncAms, isDragging, onDragStart, onDragOver, onDragEnd, hasCamera, onCameraClick, onScanSpool, onPlugToggle, plugStates, plugPending, plugOutcome, showPlatePicture }: PrinterCardProps) {
   const foundry = useFoundry()
-  const rack = isH3C(printer)
+  const rack = isRackPrinter(printer)
   const inlineControls = !foundry && (needsYou(printer)
     ? <FaultActions printer={printer} />
     : controlActivity(printer) && <PrintControls printer={printer} inline />)

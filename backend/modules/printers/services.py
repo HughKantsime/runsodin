@@ -9,7 +9,10 @@ from sqlalchemy.orm import Session
 
 from modules.printers.kobra_s1 import is_ace_slot  # Public printer service used by core AMS mapping.
 from modules.printers.bambu_slots import stored_unreported_slots, unreported_slots
-from modules.printers.printer_models import bambu_slot_counts, BAMBU_AMS_MEASURING_IDS, identified_h3c, is_h3c_printer, rack_model_identity, rack_printer_refusal
+from modules.printers.printer_models import (
+    BAMBU_AMS_MEASURING_IDS, bambu_slot_counts, identified_h3c, is_h3c_printer, is_rack_printer,
+    p3c_serial, rack_layout, rack_model_identity, rack_printer_refusal,
+)
 from modules.printers.rack_filament import external_filament, external_readings, with_external_readings
 from modules.printers.h3c_mapping import rack_preview, material_refusal as rack_material_refusal
 from modules.printers.nozzle_capability import rack_tool_refusal
@@ -310,14 +313,16 @@ def bambu_tray_counts(report, model=None):
     from modules.printers.telemetry.bambu.ams_identity import ams_connection_counts, ams_trays_by_slot
     root = report.get('ams')
     units = root.get('ams') if isinstance(root, dict) else None
-    h3c = rack_model_identity(model) is True
-    return ams_connection_counts(units, (n for n, _ in ams_trays_by_slot(units, h3c=h3c)), h3c=h3c)
+    layout = rack_layout(model)
+    return ams_connection_counts(units, (n for n, _ in ams_trays_by_slot(units, layout=layout)), layout=layout)
 
 
 def validate_bambu_slot_count(count, model=None, machine_type=None):
     counts = bambu_slot_counts(model, machine_type)
     if type(count) is not int or count not in counts:
         from fastapi import HTTPException
+        if counts == (7,):
+            raise HTTPException(422, 'The P3C has seven rack positions.')
         if counts == (9,):
             raise HTTPException(422, 'The H3C has nine rack positions.')
         raise HTTPException(400, 'Choose 1 for an external spool or 4 slots per AMS, up to 16. '
@@ -329,8 +334,12 @@ def prepare_printer_create(values):
         return values
     values = {**values, 'api_type': printer_type_for_write(values['api_type'])}
     if values['api_type'] == 'bambu':
-        if is_h3c_printer(values):
-            values.setdefault('slot_count', 9)
+        from modules.printers.printer_models import is_p3c
+        if is_p3c(values) or p3c_serial(values.get('api_key')):
+            values['model'] = 'P3C'
+        layout = rack_layout(values.get('model'), values.get('machine_type'))
+        if layout:
+            values.setdefault('slot_count', len(layout.positions))
         validate_bambu_slot_count(values.get('slot_count', 4), values.get('model'), values.get('machine_type'))
     return values
 
@@ -338,7 +347,7 @@ def prepare_printer_create(values):
 def prepare_rack_slot_count(printer, update_data):
     fields = ('api_type', 'model', 'machine_type', 'slot_count')
     result = {key: update_data.get(key, getattr(printer, key)) for key in fields}
-    rack = is_h3c_printer(result)
+    rack = is_rack_printer(result)
     model_changed = any((result[k] or '') != (getattr(printer, k) or '') for k in ('model', 'machine_type'))
     if result['api_type'] == 'bambu' and (model_changed or result['api_type'] != printer.api_type
                                          or result['slot_count'] != printer.slot_count):

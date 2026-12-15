@@ -90,6 +90,9 @@ def control_proof(printer, action):
     api_type = normalize(printer.get("api_type") if isinstance(printer, Mapping) else getattr(printer, "api_type", None))
     if rack_printer_refusal(printer) or api_type == "anycubic_lan" or api_type in MONITOR_ONLY:
         return "not_working"
+    from modules.printers.printer_models import is_p3c
+    if is_p3c(printer):
+        return "unproven"
     if identified_h3c(printer) and action not in ("pause", "resume", "stop"):
         return "unproven"
     kind = "kobra_s1" if is_kobra_s1(printer) else None
@@ -223,6 +226,9 @@ def experimental_refusal_for_printer(db, printer_id, *, expected_h3c=None) -> Op
     try:
         row = db.execute(text('SELECT id,api_type,model,machine_type,installed_nozzles FROM printers WHERE id=:id'),
                          {'id': printer_id}).mappings().one()
+        from modules.printers.printer_models import is_p3c, P3C_MONITORING
+        if is_p3c(row):
+            return P3C_MONITORING
         if is_h3c_printer(row):
             reason = rack_printer_refusal(row)
             if reason:

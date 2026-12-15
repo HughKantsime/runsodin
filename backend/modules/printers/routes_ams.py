@@ -189,9 +189,9 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
     if not printer or not check_org_write(current_user, printer.org_id, operate=True):
         raise HTTPException(status_code=404, detail="Printer not found")
     require_hardware(db, printer_id)
-    from modules.printers.printer_models import is_h3c_printer, rack_model_identity
-    rack = is_h3c_printer(printer)
-    h3c = rack and rack_model_identity(printer.model, printer.machine_type) is True
+    from modules.printers.printer_models import is_rack_printer, printer_rack, rack_model_identity
+    rack = is_rack_printer(printer)
+    layout = printer_rack(printer)
     ensure_local_filaments(printer_id)
 
     def authorize_spool(spool):
@@ -391,10 +391,10 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
             raise HTTPException(status_code=503, detail=result.error or "Failed to connect to printer")
 
         try:
-            slots = ams_slots_from_section(result.section, h3c=h3c, received_at=getattr(result, 'received_at', None)) if result.section else []
+            slots = ams_slots_from_section(result.section, layout=layout, received_at=getattr(result, 'received_at', None)) if result.section else []
         except ValueError:
             raise HTTPException(409, "The printer reported conflicting tray positions. Try syncing again.")
-        if not h3c and result.section and getattr(result, 'mqtt_retained', None) is False:
+        if not layout and result.section and getattr(result, 'mqtt_retained', None) is False:
             packet = result.section.model_dump(exclude_unset=True)
             repair_numbers = full_ams_slots(packet)
             received_at = result.received_at
@@ -459,7 +459,7 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
                 "slots_synced": 0, "slots": [], "mismatches": [],
                 "message": "No AMS data received. Printer may not have an AMS or timed out."}
 
-    if not h3c and rack_model_identity(getattr(bambu_status, 'printer_type', None)):
+    if not layout and rack_model_identity(getattr(bambu_status, 'printer_type', None)):
         raise HTTPException(409, "The printer model changed. Refresh its details and try syncing again.")
     # Normalize placeholders before authorization, graph matching or creation.
     trays = [rfid.slot_tray(slot) for slot in bambu_status.ams_slots]
@@ -480,7 +480,7 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
         if complete:
             log.debug("Dropped AMS unit report for printer %s during manual sync", printer_id)
         raise
-    if h3c != (rack_model_identity(printer.model, printer.machine_type) is True):
+    if layout != printer_rack(printer):
         raise HTTPException(409, "The printer model changed. Refresh its details and try syncing again.")
     sealed_rows = locked_rfid.candidates
     known = [rfid.match_id(locked_rfid, tray) for tray in trays if tray['tray_type']]
@@ -496,7 +496,7 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
     states = inventory_moves().observe_slots(db, printer_id,
         [(s.slot_number, s.empty, t['tag_uid']) for s, t in zip(bambu_status.ams_slots, trays)],
         set(known_ids), current_user,
-        trays={s.slot_number: t for s, t in zip(bambu_status.ams_slots, trays)}, h3c=h3c)
+        trays={s.slot_number: t for s, t in zip(bambu_status.ams_slots, trays)}, h3c=bool(layout and layout.model == 'H3C'))
     updated_slots = []
     used_candidates = set()
     for ams_slot, tray in zip(bambu_status.ams_slots, trays):
@@ -652,8 +652,8 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
     db.flush()
     for number, state in states.items():
         db_slot = db.query(FilamentSlot).filter_by(printer_id=printer_id, slot_number=number).one()
-        if h3c:
-            state['ams_unit'] = 32
+        if layout:
+            state['ams_unit'] = layout.unit
         observe(sqlalchemy_runner(db), db_slot.id, state, db_slot.assigned_spool_id)
         db.refresh(db_slot)
 

@@ -15,7 +15,8 @@ import type { Printer, PrintJob, Job } from '../../types'
 import { PrinterStatusBadge } from '../ui/StatusBadge'
 import SlotTile, { slotLabel } from './SlotTile'
 import { displayName } from '../../utils/displayName'
-import { isActivePrintState, isDualNozzle, isH3C, isPrintingState } from '../../utils/shared'
+import { ExperimentalOptIn, SupportLevelBadge } from '../printers/SupportLevel'
+import { isP3C, isActivePrintState, isDualNozzle, isRackPrinter, isPrintingState } from '../../utils/shared'
 import { needsYou, number, utc } from './data'
 
 export function PrintTelemetry({ job, now = Date.now(), printing = false }: { job?: PrintJob; now?: number; printing?: boolean }) {
@@ -42,7 +43,7 @@ export function Temperatures({ printer }: { printer: Printer }) {
   </div>
 }
 function feed(printer: Printer) {
-  if (isH3C(printer)) return ''
+  if (isRackPrinter(printer)) return ''
   const slots = (printer.filament_slots || []).filter(slot => slot.reported_by_printer !== false)
   if (printer.api_type === 'bambu') {
     const units = new Set(slots.filter(s => s.slot_number <= 16).map(s => Math.floor((s.slot_number - 1) / 4))).size
@@ -52,11 +53,12 @@ function feed(printer: Printer) {
 }
 export default function PrinterCard({ printer, alertMessage, job, next, now, children, selection, statusDetail, slots, rackSlotsVisible = true, slotVariant = 'compact' }: { printer: Printer; alertMessage?: string | null; job?: PrintJob; next?: Job; now?: number; children?: ReactNode; selection?: ReactNode; statusDetail?: ReactNode; slots?: ReactNode; rackSlotsVisible?: boolean; slotVariant?: 'full' | 'compact' }) {
   const [filamentsOpen, setFilamentsOpen] = useState(false)
-  const rack = isH3C(printer)
+  const rack = isRackPrinter(printer)
   const hasFault = needsYou(printer)
   const controls = usePrintControls()
   return <article className="f-card" aria-label={printer.nickname || printer.name}>
     <div className="f-row"><div className="f-printer-heading">{selection}<div><h2><Link to={`/printers/${printer.id}`}>{printer.nickname || printer.name}</Link></h2><p className="f-secondary">{[printer.model, feed(printer)].filter(Boolean).join(' · ')}</p></div></div><PrinterStatusBadge printer={printer} /></div>
+    {slotVariant === 'compact' && isP3C(printer) && <><SupportLevelBadge printer={printer} /><ExperimentalOptIn printer={printer} /></>}
     {statusDetail}
     <ActiveHms printer={printer} noticesOnly={slotVariant === 'compact'} faultsShownWithActions={hasFault && faultActionsOnline(printer, controls?.printers)} />
     {job && <p className="f-job">{displayName(job)}</p>}

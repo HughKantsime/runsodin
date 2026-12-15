@@ -19,7 +19,7 @@ MODEL_PREFIXES = {
     'P1P': ('01S',), 'P1S': ('01P',), 'P2S': ('22E',),
     'A1 Mini': ('030',), 'A1': ('039',),
     'H2D': ('094',), 'H2D Pro': ('239',), 'H2S': ('093',), 'H2C': ('31B',),
-    'H3C': ('32X',),
+    'H3C': ('32X',), 'P3C': ('331',),
 }
 # Includes H3C (32X) and the additional Studio families X2D and A2L.
 PREFIXES = tuple(p for family in MODEL_PREFIXES.values() for p in family) + ('20P', '26A')

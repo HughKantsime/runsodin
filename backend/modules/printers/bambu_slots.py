@@ -11,7 +11,7 @@ from sqlalchemy import text
 
 from core.db_compat import as_utc_datetime
 from core.tray_grams import receipt_time
-from modules.printers.printer_models import bambu_slot_counts, is_h3c_printer
+from modules.printers.printer_models import bambu_slot_counts, is_rack_printer
 from modules.printers.telemetry.bambu.ams_identity import ams_slot_number, ams_trays_by_slot, unit_and_tray
 
 
@@ -85,7 +85,7 @@ def reported_units_change(run, printer_id, units, complete, received_at, *, for_
     row = run(query + (" FOR UPDATE" if for_update else ""), params).fetchone()
     if not row or row[0] != 'bambu' or not units:
         return
-    if is_h3c_printer(dict(model=row[1], machine_type=row[2], installed_nozzles=row[4])):
+    if is_rack_printer(dict(model=row[1], machine_type=row[2], installed_nozzles=row[4])):
         return
     stamp = receipt_time(received_at)
     removes = False
@@ -125,7 +125,7 @@ def unreported_slots(printer):
     """No complete report yet means no exclusions. Slot one can be the external spool."""
     get = printer.get if isinstance(printer, Mapping) else lambda key: getattr(printer, key, None)
     fact = get('ams_reported_units')
-    if not fact or get('api_type') != 'bambu' or is_h3c_printer(printer):
+    if not fact or get('api_type') != 'bambu' or is_rack_printer(printer):
         return set()
     units = json.loads(fact)['units']
     first = 2 if get('slot_count') == 1 else 1

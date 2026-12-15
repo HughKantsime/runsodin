@@ -56,7 +56,10 @@ def refresh_ams_remain(self):
         ams_remain = {}
         from modules.printers.telemetry.bambu.ams_identity import ams_trays_by_slot, is_rfid_tag
         from modules.printers.monitors.ams_inventory import remaining_percent
-        for slot_idx, tray in ams_trays_by_slot(ams_units, h3c=getattr(self, '_identified_h3c', False)):
+        layout = getattr(self, '_rack_layout', None)
+        if layout and layout.model == 'P3C':
+            return
+        for slot_idx, tray in ams_trays_by_slot(ams_units, layout=layout):
             known_remaining = remaining_percent(tray.get('remain'))
             if known_remaining is not None and (is_rfid_tag(tray.get('tag_uid')) or is_rfid_tag(tray.get('tray_uuid'))):
                 ams_remain[slot_idx] = known_remaining
@@ -203,18 +206,25 @@ def handle_status(self, status, generation, runtime):
         self._pending_right_nozzle = pending_nozzles
         incoming_ams_report = raw.get('ams')
         reported_units = numbers = None
-        h3c = getattr(self, '_identified_h3c', False)
+        layout = getattr(self, '_rack_layout', None)
+        if layout and layout.model == 'P3C':
+            from modules.printers.monitors.mqtt_telemetry import p3c_temperatures
+            temperatures = p3c_temperatures(raw)
+            if temperatures:
+                raw = {**raw, 'nozzle_temper': temperatures[0], 'nozzle_target_temper': temperatures[1]}
         if isinstance(incoming_ams_report, dict) and 'ams' in incoming_ams_report:
             # get_version may identify the rack after a partial zone update.
             from modules.printers.monitors.mqtt_telemetry import parse_ams_env
             zones = getattr(self, '_ams_zones', {})
-            for sample in parse_ams_env(incoming_ams_report, h3c=True):
-                zones[sample['unit_idx']] = (runtime.time.time(), sample)
+            from modules.printers.printer_models import RACK_LAYOUTS
+            for candidate in (layout,) if layout else RACK_LAYOUTS.values():
+                for sample in parse_ams_env(incoming_ams_report, layout=candidate):
+                    zones[sample['unit_idx']] = (runtime.time.time(), sample)
             self._ams_zones = zones
 
         cached = getattr(self, '_inventory_ams_units', [])
         if isinstance(incoming_ams_report, dict) and (
-                'ams' in incoming_ams_report or ('tray_exist_bits' in incoming_ams_report and (not h3c or cached))):
+                'ams' in incoming_ams_report or ('tray_exist_bits' in incoming_ams_report and (not layout or cached))):
             # Held until the next heartbeat write: Bambu sends the AMS list
             # only on change/pushall, usually between heartbeats.
             from modules.printers.telemetry.bambu.ams_identity import inventory_report, merge_rack_trays
@@ -226,23 +236,28 @@ def handle_status(self, status, generation, runtime):
             def fits_stored_roll(number, tray):
                 return _fits_stored_roll(runtime, self.printer_id, number, tray)
             report = inventory_report(units, incoming_ams_report.get('tray_exist_bits'),
-                                      cached if h3c else pending or cached,
-                                      h3c=h3c, bit_only='ams' not in incoming_ams_report,
+                                      cached if layout else pending or cached,
+                                      layout=layout, bit_only='ams' not in incoming_ams_report,
                                       received_at=receipt, fits_stored_roll=fits_stored_roll)
             # Keep rack fields for a later get_version even before they can update inventory.
             self._inventory_ams_units = deepcopy(merge_rack_trays(
-                cached, report, received_at=receipt if not h3c and 'ams' in incoming_ams_report else None,
+                cached, report, received_at=receipt if not layout and 'ams' in incoming_ams_report else None,
                 fits_stored_roll=fits_stored_roll))
-            if h3c:
+            if layout:
                 report = merge_rack_trays(pending, report)
             from modules.printers.telemetry.bambu.ams_identity import ams_trays_by_slot
-            for _, tray in ams_trays_by_slot(self._inventory_ams_units, h3c=h3c):
+            for _, tray in ams_trays_by_slot(self._inventory_ams_units, layout=layout):
                 tray.pop('_removed', None)
-            self._note_ams_report(report)
+            from modules.printers.printer_models import rack_unit_layout
+            # A built-in rack is not a standard AMS. Hold its roster until identification.
+            built_in = (isinstance(units, list) and len(units) == 1 and isinstance(units[0], dict)
+                        and rack_unit_layout(units[0].get('id')))
+            if layout or not built_in:
+                self._note_ams_report(report)
             # Bind repair evidence to this exact inventory batch, including across a throttled heartbeat.
             from modules.printers.bambu_slots import full_ams_slots, named_units
             self._phantom_slot_evidence = None
-            if (not h3c and getattr(status, 'mqtt_retained', None) is False and received_at is not None
+            if (not layout and getattr(status, 'mqtt_retained', None) is False and received_at is not None
                     and fresh_report(False, runtime.time.time() - received_at)):
                 numbers = full_ams_slots(raw)
                 reported_units = named_units(raw)
@@ -349,7 +364,10 @@ def handle_status(self, status, generation, runtime):
                 self._tray_attempt_id = self._current_job_id
                 self._recorded_attempt_trays = set()
                 self._pending_attempt_trays = set()
-            if h3c:
+            if layout and layout.model == 'P3C':
+                # A stale extruder is not evidence for charging a spool.
+                observed = set()
+            elif layout:
                 # A rack names the source it feeds from only in extruder.info (tray_now read "255",
                 # then "0", while it fed from an external source). A replayed report is not observed.
                 from modules.printers.rack_feed_check import attempt_trays
@@ -600,6 +618,9 @@ def handle_status(self, status, generation, runtime):
                     # from the get_version reply (what real printers send).
                     raw_pt = (self._state.get('printer_type', '') or getattr(status, 'printer_type', '')
                               or getattr(self, '_reported_model', '') or '')
+                    from modules.printers.printer_models import p3c_serial
+                    if p3c_serial(getattr(self, 'serial', None)):
+                        raw_pt = 'P3C'
                     if not isinstance(raw_pt, str):
                         raw_pt = ''
                     from modules.printers.printer_models import bambu_model_name
@@ -665,8 +686,9 @@ def handle_status(self, status, generation, runtime):
                             conn.rollback()
                             runtime.log.debug(f"[{self.name}] Telemetry insert: {e}")
 
-                    from modules.printers.printer_models import rack_model_identity
-                    identity = rack_model_identity(raw_pt, getattr(self, '_reported_model', None), *self._stored_models)
+                    from modules.printers.printer_models import rack_layout, rack_model_identity
+                    models = (raw_pt, getattr(self, '_reported_model', None), *self._stored_models)
+                    identity = rack_model_identity(*models)
                     rack = identity if identity is not None else getattr(self, '_rack_rows_stored', False)
 
                     # ---- AMS Environmental Data Capture ----
@@ -720,7 +742,7 @@ def handle_status(self, status, generation, runtime):
                             from core.inventory_events import monitor_inventory_commit
                             with monitor_inventory_commit(), notify_after_spool_commit():
                                 if identity:
-                                    sync_ams_inventory(conn, self.printer_id, pending_ams, h3c=True)
+                                    sync_ams_inventory(conn, self.printer_id, pending_ams, layout=rack_layout(*models))
                                 else:
                                     sync_ams_inventory(conn, self.printer_id, pending_ams)
                                 evidence = getattr(self, '_phantom_slot_evidence', None)

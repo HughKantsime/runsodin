@@ -35,6 +35,7 @@ from modules.printers.telemetry.bambu.commands import BambuCommandAdapter
 from modules.printers.telemetry.bambu.raw import BambuPrintSection
 from modules.printers.telemetry.bambu.status_view import BambuV2StatusView
 from modules.printers.telemetry.events import (
+    BambuInfoEvent,
     BambuReportEvent,
     ConnectionEvent,
 )
@@ -75,13 +76,17 @@ def read_status_once(
         return StatusReadResult(success=False, error="Invalid status timeout")
     deadline = time.monotonic() + timeout
     report: Optional[BambuReportEvent] = None
+    product = None
     connected = threading.Event()
     had_report = threading.Event()
 
     def emitter(item) -> None:
-        nonlocal report
+        nonlocal report, product
         if isinstance(item, ConnectionEvent) and item.kind == "connected":
             connected.set()
+        elif isinstance(item, BambuInfoEvent):
+            from modules.printers.monitors.mqtt_telemetry import ota_product_name
+            product = ota_product_name(item.section.model_dump()) or product
         elif isinstance(item, BambuReportEvent):
             report = item
             had_report.set()
@@ -105,10 +110,11 @@ def read_status_once(
         had_report.wait(timeout=remaining)
         status = adapter.status()
         received = report
+        section = received.section if received else None
         return StatusReadResult(
             success=True,
-            view=BambuV2StatusView(status),
-            section=received.section if received else None,
+            view=BambuV2StatusView(status, section=section, product=product, serial=getattr(config, 'serial', None)),
+            section=section,
             received_at=received.ts if received else None,
             mqtt_retained=received.mqtt_retained if received else None,
         )

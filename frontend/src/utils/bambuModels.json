@@ -277,5 +277,22 @@
       9
     ],
     "slots": 9
+  },
+  {
+    "bed": [
+      256,
+      256
+    ],
+    "cameraInputs": [],
+    "code": "N11",
+    "dual": false,
+    "hint": "manual",
+    "label": "P3C",
+    "model": "P3C",
+    "rack": true,
+    "slotCounts": [
+      7
+    ],
+    "slots": 7
   }
 ]

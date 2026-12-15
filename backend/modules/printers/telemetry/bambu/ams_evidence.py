@@ -37,7 +37,7 @@ def _real_id(value) -> bool:
     return isinstance(value, str) and value.strip().isdigit()
 
 
-def parse_raw_ams_facts(print_packet, *, h3c=False) -> tuple[RawTrayFact, ...]:
+def parse_raw_ams_facts(print_packet, *, h3c=False, layout=None) -> tuple[RawTrayFact, ...]:
     """Parse only explicitly reported tray fields; no cache or snapshot claims.
 
     Missing AMS data produces no facts. Invalid batch identity is refused as a
@@ -46,6 +46,8 @@ def parse_raw_ams_facts(print_packet, *, h3c=False) -> tuple[RawTrayFact, ...]:
     """
     if not isinstance(print_packet, dict):
         raise ValueError('AMS packet shape unavailable')
+    from modules.printers.printer_models import RACK_LAYOUTS
+    layout = RACK_LAYOUTS['H3C'] if h3c else layout
     if 'ams' not in print_packet:
         return ()
     root = print_packet['ams']
@@ -54,30 +56,30 @@ def parse_raw_ams_facts(print_packet, *, h3c=False) -> tuple[RawTrayFact, ...]:
     if len(root['ams']) > 4 + AMS_HT_UNIT_COUNT:
         raise ValueError('AMS packet identity unavailable')
     if any(not isinstance(unit, dict) or not isinstance(unit.get('tray'), list)
-           or len(unit['tray']) > (9 if h3c else 4) for unit in root['ams']):
+           or len(unit['tray']) > (len(layout.positions) if layout else 4) for unit in root['ams']):
         raise ValueError('AMS packet identity unavailable')
     unit_ids = []
     for unit in root['ams']:
-        identity = ams_slot_number(unit.get('id'), 0, h3c=h3c)
+        identity = ams_slot_number(unit.get('id'), 0, layout=layout)
         # Four-tray units 0-3 and AMS HT units 128-135 are both known hardware;
         # an H2D reports its AMS HT in every AMS packet. Unknown ids refuse.
         if identity is None or identity in unit_ids:
             raise ValueError('AMS packet identity unavailable')
         unit_ids.append(identity)
     try:
-        entries = ams_trays_by_slot(root['ams'], strict=True, h3c=h3c)
+        entries = ams_trays_by_slot(root['ams'], strict=True, layout=layout)
     except ValueError:
         raise ValueError('AMS packet identity unavailable') from None
     # BambuStudio DevFilaSystemParser::ParseAmsInfo: info bits 8-11 are
     # the bound physical extruder. Missing info and switcher bindings are unknown.
     bindings = {}
     for unit in root['ams']:
-        info = None if h3c else unit.get('info')  # A rack position is not a dual-nozzle binding.
+        info = None if layout else unit.get('info')  # A rack position is not a dual-nozzle binding.
         extruder = (int(info, 16) >> 8) & 0xf if type(info) is str and re.fullmatch('[0-9a-fA-F]{1,8}', info) else None
         bindings[int(unit['id'])] = extruder if extruder in (0, 1) else None
     virtual = print_packet.get('vir_slot')
     external = {}
-    if h3c and isinstance(virtual, list):
+    if layout and isinstance(virtual, list):
         # A reading is tied to a rack position by its id alone (256 - position). One without
         # a usable id belongs to no position: it is dropped here and the position stays empty.
         external = {str(reading['id']).strip(): reading for reading in virtual
@@ -85,12 +87,12 @@ def parse_raw_ams_facts(print_packet, *, h3c=False) -> tuple[RawTrayFact, ...]:
                     and named_filament(reading.get('tray_type'))}
     result = []
     for slot, tray in entries:
-        unit, tray_id = unit_and_tray(slot, h3c=h3c)
+        unit, tray_id = unit_and_tray(slot, layout=layout)
         value = tray.get('tray_type')
         material = canonical_reported_material(value)
-        rack_empty = h3c and type(tray.get('state')) is int and tray['state'] == 0 and not value
-        has_mask = h3c or slot >= AMS_HT_FIRST_SLOT
-        if rack_empty or (has_mask and tray_exists(root.get('tray_exist_bits'), slot, h3c=h3c) is False):
+        rack_empty = bool(layout) and type(tray.get('state')) is int and tray['state'] == 0 and not value
+        has_mask = bool(layout) or slot >= AMS_HT_FIRST_SLOT
+        if rack_empty or (has_mask and tray_exists(root.get('tray_exist_bits'), slot, layout=layout) is False):
             material, state = None, 'explicit_empty'
         elif 'tray_type' not in tray:
             state = 'unknown'
@@ -104,10 +106,10 @@ def parse_raw_ams_facts(print_packet, *, h3c=False) -> tuple[RawTrayFact, ...]:
             state = 'unknown'
         else:
             state = 'invalid'
-        raw_id = rack_slot_id(slot) if h3c and state == 'explicit_empty' else None
+        raw_id = rack_slot_id(slot) if layout and state == 'explicit_empty' else None
         reading = external.get(str(raw_id)) if _real_id(raw_id) else None
         result.append(RawTrayFact(slot, unit, tray_id, material, state, extruder=bindings.get(unit),
-                                  color_hex=hex_color(tray.get('tray_color')) if h3c else None,
+                                  color_hex=hex_color(tray.get('tray_color')) if layout else None,
                                   externally_fed=reading is not None,
                                   external_material=named_filament(reading.get('tray_type')) if reading else None,
                                   external_color_hex=hex_color(reading.get('tray_color')) if reading else None,

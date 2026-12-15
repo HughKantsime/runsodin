@@ -5,11 +5,12 @@ from core.base import slot_filament_value
 from core.display_json import display_tray_state
 from core.monitor_observations import fresh_report
 from modules.printers.nozzle_capability import installed_nozzles, rack_rows_with_mounted_tool, rack_slot_id
-from modules.printers.printer_models import bambu_model_name, bambu_nozzle_count, rack_model_identity, rack_nozzle_ids
+from modules.printers.printer_models import (
+    RACK_LAYOUTS, bambu_model_name, bambu_nozzle_count, p3c_serial, rack_layout, rack_model_identity, rack_nozzle_ids,
+)
 
 
-_RACK_SLOT_IDS = {str(i) for i in range(247, 256)}
-_RACK_TRAY_IDS = {str(i) for i in range(9)}
+_RACK_UNITS = {str(layout.unit) for layout in RACK_LAYOUTS.values()}
 
 
 def _key(row):
@@ -76,8 +77,11 @@ def observe(monitor, packet, status, runtime):
     stored_rack = getattr(monitor, '_rack_rows_stored', False)
     ams = packet.get('ams')
     units = ams.get('ams') if isinstance(ams, dict) else None
-    rack_unit = isinstance(units, list) and any(isinstance(u, dict) and str(u.get('id')) == '32' for u in units)
-    if stored_models is None and (rack_only_mask or stored_rack or rack_unit):
+    rack_unit = isinstance(units, list) and any(isinstance(u, dict) and str(u.get('id')) in _RACK_UNITS for u in units)
+    # A P3C can report parked tools without a presence mask. Never use an
+    # invalid mask as evidence or infer the model from the tools alone.
+    parked = mask is None and rack_rows and all(i - 15 in RACK_LAYOUTS['P3C'].positions for i in rack_rows)
+    if stored_models is None and (rack_only_mask or stored_rack or rack_unit or parked):
         # Before the first heartbeat even get_version may not have supplied a model.
         try:
             with runtime.get_db() as conn:
@@ -89,11 +93,16 @@ def observe(monitor, packet, status, runtime):
     if stored_models is None:
         stored_models = ('H3C',) if getattr(monitor, '_configured_h3c', False) else ()
     model_code = packet.get('printer_type') or monitor._state.get('printer_type')
-    identity = rack_model_identity(model, model_code, getattr(status, 'printer_type', None), *stored_models)
-    monitor._identified_h3c = identity is True
+    if p3c_serial(getattr(monitor, 'serial', None)):
+        model = 'P3C'
+    models = (model, model_code, getattr(status, 'printer_type', None), *stored_models)
+    identity = rack_model_identity(*models)
+    layout = monitor._rack_layout = rack_layout(*models)
+    monitor._identified_h3c = layout == RACK_LAYOUTS['H3C']
     fixed_report = fresh and isinstance(info, list) and any(
         isinstance(r, dict) and type(r.get('id')) is int and r['id'] < 16 for r in info)
-    if identity is False and ids and not getattr(monitor, '_reported_model', None):
+    unconfirmed = (identity is False and ids) or (not identity and rack_rows and rack_unit)
+    if unconfirmed and not getattr(monitor, '_reported_model', None):
         # get_version may correct an operator-entered model. Keep this fresh reading
         # for that explicit identification, without applying it to the fixed printer.
         monitor._unconfirmed_nozzle_report = ({'device': {'nozzle': nozzle}, 'vir_slot': packet.get('vir_slot'),
@@ -117,7 +126,7 @@ def observe(monitor, packet, status, runtime):
     if fresh and rack:
         readings = getattr(monitor, '_pending_rack_filaments', {})
         stamp = datetime.fromtimestamp(now - (age or 0), timezone.utc).isoformat()
-        for (slot_id, source), fields in _rack_filament_fields(packet).items():
+        for (slot_id, source), fields in _rack_filament_fields(packet, layout).items():
             if not fields:
                 continue
             sources = readings.setdefault(slot_id, {})
@@ -129,7 +138,7 @@ def observe(monitor, packet, status, runtime):
         monitor._pending_rack_filaments = readings
     dual = bambu_nozzle_count(model) == 2 or any(
         row.get('side') in ('left', 'right') for row in pending.values())
-    for nozzle in installed_nozzles(packet, dual=dual, include_rack=bool(fresh and rack)):
+    for nozzle in installed_nozzles(packet, dual=dual, include_rack=bool(fresh and rack), layout=layout):
         key = _key(nozzle)
         if nozzle['side'] == 'rack':
             pending[key] = _merge(pending.get(key, {}), nozzle)
@@ -163,8 +172,9 @@ def persist(conn, monitor, *, first_rack=None):
         stored = json.loads(row[0]) if isinstance(row[0], str) else row[0]
     except ValueError:
         stored = None
-    identified = rack_model_identity(getattr(monitor, '_reported_model', None), monitor._state.get('printer_type'),
-                                     row[1], row[2])
+    models = (getattr(monitor, '_reported_model', None), monitor._state.get('printer_type'), row[1], row[2],
+              'P3C' if p3c_serial(getattr(monitor, 'serial', None)) else None)
+    identified = rack_model_identity(*models)
     if identified is False:
         first_rack = None
     stored_rack = bool(rack_nozzle_ids(stored)) and not any(
@@ -192,22 +202,22 @@ def persist(conn, monitor, *, first_rack=None):
         for identifier in sorted(first_rack):
             merged.setdefault(identifier, {'side': 'rack', 'nozzle_id': identifier})
     if identified and not first_rack:
-        _persist_filaments(conn, monitor.printer_id, row[3], readings)
+        _persist_filaments(conn, monitor.printer_id, row[3], readings, rack_layout(*models).positions)
     if not rack or list(merged.values()) != (stored or []):
         conn.execute('UPDATE printers SET installed_nozzles=? WHERE id=?',
                      (json.dumps(list(merged.values())), monitor.printer_id))
     return readings if rack and not identified else {}
 
 
-def _persist_filaments(conn, printer_id, count, readings):
-    if count == 9 and not readings:
+def _persist_filaments(conn, printer_id, count, readings, positions):
+    if count == len(positions) and not readings:
         return
-    if count != 9:
-        conn.execute('UPDATE printers SET slot_count=9 WHERE id=?', (printer_id,))
+    if count != len(positions):
+        conn.execute('UPDATE printers SET slot_count=? WHERE id=?', (len(positions), printer_id))
     rows = conn.execute('SELECT slot_number,id,tray_observation FROM filament_slots WHERE printer_id=?',
                         (printer_id,)).fetchall()
     slots = {number: (slot_id, prior) for number, slot_id, prior in rows}
-    for position in range(1, 10):
+    for position in positions:
         if position not in slots:
             slot_id = conn.execute("INSERT INTO filament_slots(printer_id,filament_type,slot_number) "
                                    "VALUES(?,?,?) RETURNING id", (printer_id, slot_filament_value('empty'), position)).fetchone()[0]
@@ -249,7 +259,10 @@ def _has_filament(fields):
             or fields.get('color', '').strip() not in ('', '00000000'))
 
 
-def _rack_filament_fields(packet):
+def _rack_filament_fields(packet, layout):
+    layout = layout or RACK_LAYOUTS['H3C']
+    slot_ids = {str(rack_slot_id(position)) for position in layout.positions}
+    tray_ids = {str(position - 1) for position in layout.positions}
     def fields(tray):
         return {field: tray[key] for key, field in (
             ('tray_type', 'type'), ('tray_info_idx', 'preset'), ('tray_color', 'color'))
@@ -259,17 +272,17 @@ def _rack_filament_fields(packet):
     readings = {}
     if isinstance(slots, list):
         for tray in slots:
-            if isinstance(tray, dict) and str(tray.get('id')) in _RACK_SLOT_IDS:
+            if isinstance(tray, dict) and str(tray.get('id')) in slot_ids:
                 readings.setdefault((int(tray['id']), 'vir_slot'), {}).update(fields(tray))
     ams = packet.get('ams')
     units = ams.get('ams') if isinstance(ams, dict) else None
     if not isinstance(units, list):
         return readings
     for unit in units:
-        if not isinstance(unit, dict) or str(unit.get('id')) != '32' or not isinstance(unit.get('tray'), list):
+        if not isinstance(unit, dict) or str(unit.get('id')) != str(layout.unit) or not isinstance(unit.get('tray'), list):
             continue
         for tray in unit['tray']:
-            if not isinstance(tray, dict) or str(tray.get('id')) not in _RACK_TRAY_IDS:
+            if not isinstance(tray, dict) or str(tray.get('id')) not in tray_ids:
                 continue
             slot_id = rack_slot_id(int(tray['id']) + 1)
             reported = fields(tray)

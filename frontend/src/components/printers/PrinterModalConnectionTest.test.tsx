@@ -209,6 +209,18 @@ it.each([[5, 4], [9, 4], [8, 8]])('switching to Bambu with %i slots submits %i',
   expect(slots).toHaveValue(String(expected))
 })
 
+it('uses the seven P3C positions and bed for a synthetic N11-V2 probe', async () => {
+  const submit = fillNewBambu()
+  const menu = screen.getByRole('option', { name: 'P1S' }).closest('select')!
+  fireEvent.change(menu, { target: { value: 'P1S' } })
+  api.testConnection.mockResolvedValue({ success: true, model: 'N11-V2', ams_slots: 7 })
+  test()
+  expect(await screen.findByText(/^Connected!/)).toHaveTextContent('7 rack positions')
+  expect(screen.getByText(/^Experimental · ODIN can monitor the P3C/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Add Printer' }))
+  expect(submit.mock.calls[0][0]).toMatchObject({ model: 'P3C', slot_count: 7, bed_x_mm: 256, bed_y_mm: 256 })
+})
+
 it('offers H3C when adding a Bambu printer', () => {
   const submit = fillNewBambu()
   const select = screen.getByRole('option', { name: 'H3C' }).closest('select')!
@@ -263,11 +275,11 @@ it('keeps both dual-nozzle maps aligned with all identified models and firmware 
   expect(DUAL_NOZZLE_MODELS).toEqual(new Set(Object.keys(names)))
   expect(DUAL_NOZZLE_NAMES).toEqual(names)
   expect(DUAL_NOZZLE_MODELS).toEqual(new Set(['H2D', 'H2D PRO', 'H2C', 'O1D', 'O1E', 'O1C2']))
-  for (const { model, code, dual, rack } of coverage) {
+  for (const { model, code, dual } of coverage) {
     for (const spelling of [model, code, 'Bambu Lab ' + model]) {
       expect(isDualNozzle(spelling)).toBe(dual)
       expect(dualNozzleModelName(spelling)).toBe(dual ? model : spelling)
-      expect(isH3C({ machine_type: spelling })).toBe(rack)
+      expect(isH3C({ machine_type: spelling })).toBe(model === 'H3C')
     }
   }
 })
@@ -345,7 +357,7 @@ it.each(coverage)('matches the declared Add Printer options and defaults for $mo
   fireEvent.change(menu, { target: { value: row.model } })
   expect(screen.getByPlaceholderText('X mm')).toHaveValue(row.bed?.[0] ?? null)
   expect(screen.getByPlaceholderText('Y mm')).toHaveValue(row.bed?.[1] ?? null)
-  expect(Boolean(screen.queryByText('9 rack positions'))).toBe(row.rack)
+  expect(Boolean(screen.queryByText(`${row.slots} rack positions`))).toBe(row.rack)
   const hints = {
     chamber: /Leave blank to auto-detect the built-in camera on P1P/,
     automatic: 'Leave blank to use the printer’s built-in camera. For a separate camera, enter its rtsp:// or rtsps:// address.',
@@ -371,6 +383,7 @@ it('pins the Bambu menu and model defaults independently of the declaration', ()
     ['H2S', 'O1S', 'H2S', 4, [340, 320], 'manual', false, false],
     ['H2C', 'O1C2', 'H2C', 4, [330, 320], 'manual', true, false],
     ['H3C', 'N10', 'H3C', 9, [330, 320], 'automatic', false, true],
+    ['P3C', 'N11', 'P3C', 7, [256, 256], 'manual', false, true],
   ])
 })
 
@@ -380,7 +393,7 @@ it('preserves the exact ordered bed aliases, including entries that overlap', ()
     ['x1 carbon', bed('X1C')], ['x1c', bed('X1C')], ['x1e', bed('X1E')], ['x1', bed('X1')],
     ['p1s', bed('P1S')], ['p1p', bed('P1P')], ['a1 mini', bed('A1 Mini')], ['a1', bed('A1')],
     ['h2d pro', bed('H2D Pro')], ['h2d', bed('H2D')], ['h2s', bed('H2S')], ['h2c', bed('H2C')], ['h3c', bed('H3C')],
-    ['p2s', bed('P2S')], ['mk4', [250, 210]], ['mk3', [250, 210]], ['mini', [180, 180]],
+    ['p2s', bed('P2S')], ['p3c', bed('P3C')], ['mk4', [250, 210]], ['mk3', [250, 210]], ['mini', [180, 180]],
     ['ender 3', [220, 220]], ['ender-3', [220, 220]], ['voron', [300, 300]],
   ])
 })
@@ -392,4 +405,9 @@ it.each([
 ])('matches camera setup to the stored model spelling %s', (model, hint) => {
   render(<PrinterModal isOpen printer={{ ...saved, model }} onClose={vi.fn()} onSubmit={vi.fn()} />)
   expect(screen.getByText(new RegExp('^' + hint))).toBeInTheDocument()
+})
+
+it.each(['N11', 'N11-V2', 'Bambu Lab P3C', '331SYNTHETIC'])('recognizes synthetic P3C identity %s', async value => {
+  const { bambuSlotCounts } = await import('../../utils/shared')
+  expect(bambuSlotCounts(value)).toEqual([7])
 })

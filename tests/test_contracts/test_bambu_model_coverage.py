@@ -16,7 +16,7 @@ from tests.test_contracts.cert_D_capture import publish
 
 
 CAPABILITIES = (
-    'identity', 'bed', 'nozzles', 'rack_positions', 'ams_weight', 'reports_tray_grams', 'camera', 'camera_inputs',
+    'identity', 'bed', 'nozzles', 'rack_positions', 'ams_weight', 'reports_tray_grams', 'hms_table', 'camera', 'camera_inputs',
     'preview_front', 'slice_layout', 'nozzle_reach', 'correct_320_bed', 'gcode_template',
     'file_bed', 'file_api_exact', 'file_markers', 'variant_suffix', 'menu', 'modal_bed', 'camera_hint', 'maintenance_filter',
 )
@@ -44,6 +44,13 @@ def models_with(capability, *values):
 
 def test_every_identified_model_has_every_capability():
     check_coverage(BAMBU_MODEL_IDS, BAMBU_PRODUCT_NAMES, COVERAGE)
+
+
+def test_p3c_unverified_capabilities_have_safe_defaults():
+    for name in ('camera', 'slice_layout', 'nozzle_reach', 'preview_front', 'gcode_template', 'maintenance_filter'):
+        assert COVERAGE[name]['P3C'] == UNVERIFIED(None), name
+    for name in ('ams_weight', 'reports_tray_grams', 'hms_table'):
+        assert COVERAGE[name]['P3C'] == UNVERIFIED(False), name
 
 
 def test_only_fixture_verified_models_claim_tray_grams():
@@ -74,31 +81,31 @@ def test_pre_guard_literals():
 
     assert BAMBU_MODEL_IDS == {
         'BL-P001': 'X1C', 'BL-P002': 'X1', 'C13': 'X1E', 'C11': 'P1P', 'C12': 'P1S',
-        'N1': 'A1 Mini', 'N2S': 'A1', 'N7': 'P2S', 'N10': 'H3C', 'O1C2': 'H2C',
+        'N1': 'A1 Mini', 'N2S': 'A1', 'N7': 'P2S', 'N11': 'P3C', 'N11-V2': 'P3C', 'N10': 'H3C', 'O1C2': 'H2C',
         'O1D': 'H2D', 'O1E': 'H2D Pro', 'O1S': 'H2S',
     }
     assert BAMBU_PRODUCT_NAMES == {
         'X1 CARBON': 'X1C', 'X1C': 'X1C', 'X1': 'X1', 'X1E': 'X1E', 'P1P': 'P1P', 'P1S': 'P1S',
         'A1': 'A1', 'A1 MINI': 'A1 Mini', 'P2S': 'P2S', 'H2D': 'H2D', 'H2D PRO': 'H2D Pro',
-        'H2S': 'H2S', 'H2C': 'H2C', 'H3C': 'H3C',
+        'H2S': 'H2S', 'H2C': 'H2C', 'H3C': 'H3C', 'P3C': 'P3C',
     }
     assert BAMBU_AMS_MEASURING_IDS == {
         'BLP001', 'BLP002', 'C13', 'O1D', 'N7', 'X1CARBON', 'X1C', 'X1', 'X1E', 'H2D', 'P2S',
     }
     assert BAMBU_BEDS == {
         'X1C': (256, 256), 'X1': (256, 256), 'X1E': (256, 256), 'P1P': (256, 256), 'P1S': (256, 256),
-        'P2S': (256, 256), 'A1': (256, 256), 'A1 Mini': (180, 180), 'H2D': (350, 320),
+        'P2S': (256, 256), 'P3C': (256, 256), 'A1': (256, 256), 'A1 Mini': (180, 180), 'H2D': (350, 320),
         'H2D Pro': (350, 320), 'H2C': (330, 320), 'H3C': (330, 320), 'H2S': (340, 320),
     }
     assert BAMBU_NOZZLE_COUNTS == {'H2D': 2, 'H2D Pro': 2, 'H2C': 2}
-    assert BAMBU_RACK_POSITIONS == {'H3C': range(1, 10)}
+    assert BAMBU_RACK_POSITIONS == {'H3C': range(1, 10), 'P3C': range(1, 8)}
     assert BAMBU_CHAMBER_CAMERA_MODELS == {'P1P', 'P1S', 'A1', 'A1 Mini'}
     assert BAMBU_RTSPS_CAMERA_MODELS == {'X1C', 'X1 Carbon', 'X1E', 'X1 Carbon Combo', 'H2D', 'P2S', 'H3C'}
     assert BOTTOM_FRONT_MODELS == {'P2S'}
     assert MODEL_PREFIXES == {
         'X1C': ('00M',), 'X1': ('00W',), 'X1E': ('03W',), 'P1P': ('01S',), 'P1S': ('01P',),
         'P2S': ('22E',), 'A1 Mini': ('030',), 'A1': ('039',), 'H2D': ('094',), 'H2D Pro': ('239',),
-        'H2S': ('093',), 'H2C': ('31B',), 'H3C': ('32X',),
+        'H2S': ('093',), 'H2C': ('31B',), 'H3C': ('32X',), 'P3C': ('331',),
     }
 
 
@@ -115,6 +122,8 @@ def test_identity_and_fault_tables():
             products[name] = model
             folded = name.lower().replace(' ', '')
             aliases[folded] = aliases['bambulab' + folded] = canonical
+    ids['N11-V2'] = 'P3C'
+    aliases['n11v2'] = 'p3c'
     assert ids == BAMBU_MODEL_IDS
     assert products == BAMBU_PRODUCT_NAMES
     assert _MACHINE_ALIASES == {**aliases, 'k1': 'k1', 'crealityk1': 'k1'}
@@ -124,6 +133,7 @@ def test_identity_and_fault_tables():
         'h2d': 'h2d', 'bambulabh2d': 'h2d', 'h2s': 'h2s', 'bambulabh2s': 'h2s',
         'h3c': 'h3c', 'bambulabh3c': 'h3c', 'h2c': 'h2c', 'bambulabh2c': 'h2c',
         'a1': 'a1', 'bambulaba1': 'a1', 'a1mini': 'a1-mini', 'bambulaba1mini': 'a1-mini',
+        'p3c': 'p3c', 'bambulabp3c': 'p3c', 'n11': 'p3c', 'n11v2': 'p3c',
         'p2s': 'p2s', 'bambulabp2s': 'p2s', 'h2dpro': 'h2d-pro', 'bambulabh2dpro': 'h2d-pro',
         'x1': 'x1', 'bambulabx1': 'x1', 'x1e': 'x1e', 'bambulabx1e': 'x1e',
         'k1': 'k1', 'crealityk1': 'k1', 'blp001': 'x1c', 'blp002': 'x1', 'c13': 'x1e',
@@ -159,7 +169,7 @@ def test_ams_weight_exclusions_distinguish_evidence_from_fallback():
     weights = COVERAGE['ams_weight']
     assert isinstance(weights['A1'], NOT_SUPPORTED)
     assert 'A1' in weights['A1'].source
-    for model in ('P1P', 'P1S', 'A1 Mini', 'H3C', 'H2D Pro', 'H2S', 'H2C'):
+    for model in ('P1P', 'P1S', 'A1 Mini', 'P3C', 'H3C', 'H2D Pro', 'H2S', 'H2C'):
         assert weights[model] == UNVERIFIED(False), model
 
 
@@ -203,7 +213,7 @@ def test_camera_and_rack_spellings(model, monkeypatch):
         transport = effective(COVERAGE['camera'][model]) if inputs == 'normalized' or spelling in inputs else None
         urls = {None: None, 'chamber': SOURCE, 'rtsps': 'rtsps://bblp:fixture@example.invalid:322/streaming/live/1'}
         assert camera_urls.get_camera_url(printer) == urls[transport], (model, spelling)
-        assert rack_model_identity(spelling) == (COVERAGE['slice_layout'][model] == 'onboard-rack')
+        assert rack_model_identity(spelling) == (model in BAMBU_RACK_POSITIONS)
 
 
 def literal_groups(function):
@@ -237,7 +247,7 @@ def test_dispatch_and_slicer_lists():
     assert literal_groups(ams.PlateExtruders.__init__) == [slice_names(racks), slice_names(fixed)]
     assert literal_groups(ams.inspect_ams_sources) == [slice_names(switcher), slice_names(onboard)]
     assert literal_groups(RackPlate.finish) == [slice_names(onboard)]
-    assert {v for v in COVERAGE['gcode_template'].values() if v} == {ams._P2S_MODEL}
+    assert {effective(v) for v in COVERAGE['gcode_template'].values() if effective(v)} == {ams._P2S_MODEL}
     assert models_with('gcode_template', ams._P2S_MODEL) == {ams._P2S_MODEL.removeprefix('Bambu Lab ')}
     assert literal_groups(payload._verified_extruders) == [fixed]
     assert literal_groups(payload.inspect_payload) == [racks]
@@ -285,7 +295,7 @@ def test_import_lists(monkeypatch):
     # Exact literals also preserve lookup precedence and the old unknown-id markers.
     assert list(meta.KNOWN_PRINTER_BEDS.items()) == [
         ('x1 carbon', (256, 256)), ('x1c', (256, 256)), ('x1e', (256, 256)), ('x1', (256, 256)),
-        ('p1s', (256, 256)), ('p1p', (256, 256)), ('a1 mini', (180, 180)), ('a1', (256, 256)),
+        ('p1s', (256, 256)), ('p1p', (256, 256)), ('p3c', (256, 256)), ('a1 mini', (180, 180)), ('a1', (256, 256)),
         ('h2d', (320, 320)), ('mk4', (250, 210)), ('mk3', (250, 210)), ('mini', (180, 180)),
         ('ender 3', (220, 220)), ('ender-3', (220, 220)), ('voron', (300, 300)),
     ]
@@ -325,7 +335,7 @@ def test_seeded_maintenance_filters():
     for model, expected in COVERAGE['maintenance_filter'].items():
         matching = {f for f in filters if _applies(SimpleNamespace(applies_to=None, printer_model_filter=f),
                                                   SimpleNamespace(model=model))}
-        assert matching == ({expected} if expected else set())
+        assert matching == ({effective(expected)} if effective(expected) else set())
 
 
 def test_web_model_fixture():
@@ -335,11 +345,11 @@ def test_web_model_fixture():
         rows.append(dict(model=model, code=COVERAGE['identity'][model][0], label=label, slots=slots,
                          bed=effective(COVERAGE['modal_bed'][model]), hint=COVERAGE['camera_hint'][model],
                          cameraInputs=COVERAGE['camera_inputs'][model], slotCounts=bambu_slot_counts(model, None),
-                         dual=COVERAGE['nozzles'][model] == 2, rack=COVERAGE['slice_layout'][model] == 'onboard-rack'))
+                         dual=COVERAGE['nozzles'][model] == 2, rack=model in BAMBU_RACK_POSITIONS))
     assert [(row['model'], row['label'], row['slots']) for row in rows] == [
         ('X1C', 'X1 Carbon', 4), ('X1E', 'X1E', 4), ('X1', 'X1', 4), ('P1S', 'P1S', 4),
         ('P1P', 'P1P', 1), ('P2S', 'P2S', 4), ('A1', 'A1', 4), ('A1 Mini', 'A1 Mini', 4),
         ('H2D', 'H2D', 4), ('H2D Pro', 'H2D Pro', 4), ('H2S', 'H2S', 4), ('H2C', 'H2C', 4),
-        ('H3C', 'H3C', 9),
+        ('H3C', 'H3C', 9), ('P3C', 'P3C', 7),
     ]
     publish('frontend/src/utils/bambuModels.json', rows)

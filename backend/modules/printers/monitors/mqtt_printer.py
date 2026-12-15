@@ -158,21 +158,23 @@ class PrinterMonitor:
             return False
 
     def _on_product_name(self, product, generation):
-        from modules.printers.printer_models import bambu_model_name, rack_model_identity
+        from modules.printers.printer_models import bambu_model_name, rack_model_identity, rack_layout
         if not product:
             return
         with self._lock:
             if generation != self._connection_generation or self._connection_retired:
                 return
-            newly_identified = not getattr(self, '_identified_h3c', False)
+            layout = rack_layout(product)
+            newly_identified = layout != getattr(self, '_rack_layout', None)
             self._reported_model = product
             rack = rack_model_identity(product)
             if rack and newly_identified and getattr(self, '_inventory_ams_units', None):
                 from modules.printers.telemetry.bambu.ams_identity import inventory_report
                 ams = self._state.get('ams', {})
-                self._note_ams_report(inventory_report(self._inventory_ams_units, ams.get('tray_exist_bits'), h3c=True))
+                self._note_ams_report(inventory_report(self._inventory_ams_units, ams.get('tray_exist_bits'), layout=layout))
             if rack:
-                self._identified_h3c = True
+                self._rack_layout = layout
+                self._identified_h3c = layout.model == 'H3C'
             elif rack is False:
                 self._unconfirmed_nozzle_report = None
             if rack or (rack is False and (self._rack_rows_stored or getattr(self, '_pending_rack_ids', None))):
@@ -185,6 +187,11 @@ class PrinterMonitor:
                         from types import SimpleNamespace
                         packet, received = held
                         observe(self, packet, SimpleNamespace(mqtt_received_at=received), sys.modules[__name__])
+                        if layout.model == 'P3C':
+                            from modules.printers.monitors.mqtt_telemetry import p3c_temperatures
+                            temperatures = p3c_temperatures(packet)
+                            if temperatures:
+                                self._state['nozzle_temper'], self._state['nozzle_target_temper'] = temperatures
                     with get_db() as conn:
                         observe_printer_identity(conn, self.printer_id, 'machine_type', bambu_model_name(product))
                         unconfirmed_filaments = persist(conn, self, first_rack=None if rack else set())
@@ -531,7 +538,7 @@ class PrinterMonitor:
             # A held AMS list belongs to the previous connection; the printer
             # re-reports it after pushall.
             self._reset_pending_ams()
-            if getattr(self, '_identified_h3c', False):
+            if getattr(self, '_rack_layout', None):
                 self._inventory_ams_units = []
             self._ams_zones = {}
             return self._connection_generation

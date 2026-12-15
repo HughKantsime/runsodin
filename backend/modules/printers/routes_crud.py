@@ -521,7 +521,7 @@ def test_printer_connection(request: TestConnectionRequest, current_user: dict =
             section = result.section
             try:
                 from modules.printers.printer_models import normalize_model_name
-                detected_model = normalize_model_name("bambu", view.printer_type)
+                detected_model = normalize_model_name("bambu", view.printer_type, serial=request.serial)
             except Exception:
                 detected_model = None
             return {
@@ -544,7 +544,7 @@ def test_printer_connection(request: TestConnectionRequest, current_user: dict =
                 bambu.disconnect()  # never leave the test session holding a printer MQTT slot
             try:
                 from modules.printers.printer_models import normalize_model_name
-                detected_model = normalize_model_name("bambu", bambu_status.printer_type)
+                detected_model = normalize_model_name("bambu", bambu_status.printer_type, serial=request.serial)
             except Exception:
                 detected_model = None
             return {

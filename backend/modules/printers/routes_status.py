@@ -100,6 +100,7 @@ def _fetch_live_status_v2(printer_id, printer, serial, access_code) -> dict:
         return {"error": "Timeout waiting for status"}
 
     s = result.section
+    temperatures = _live_temperatures(printer, s.model_dump(exclude_unset=True))
     return {
         "printer_id": printer_id,
         "printer_name": printer.name,
@@ -111,10 +112,20 @@ def _fetch_live_status_v2(printer_id, printer, serial, access_code) -> dict:
         "time_remaining": s.mc_remaining_time,
         "bed_temp": s.bed_temper,
         "bed_target": s.bed_target_temper,
-        "nozzle_temp": s.nozzle_temper,
-        "nozzle_target": s.nozzle_target_temper,
+        "nozzle_temp": temperatures[0],
+        "nozzle_target": temperatures[1],
         "wifi_signal": s.wifi_signal,
     }
+
+
+def _live_temperatures(printer, packet):
+    from modules.printers.printer_models import is_p3c
+    from modules.printers.monitors.mqtt_telemetry import p3c_temperatures
+    if is_p3c(printer):
+        temperatures = p3c_temperatures(packet)
+        if temperatures:
+            return temperatures
+    return packet.get('nozzle_temper'), packet.get('nozzle_target_temper')
 
 
 def _fetch_live_status_legacy(printer_id, printer, serial, access_code) -> dict:
@@ -143,6 +154,7 @@ def _fetch_live_status_legacy(printer_id, printer, serial, access_code) -> dict:
                 bp.disconnect()
 
             if status_data:
+                temperatures = _live_temperatures(printer, status_data)
                 return {
                     "printer_id": printer_id,
                     "printer_name": printer.name,
@@ -154,8 +166,8 @@ def _fetch_live_status_legacy(printer_id, printer, serial, access_code) -> dict:
                     "time_remaining": status_data.get('mc_remaining_time'),
                     "bed_temp": status_data.get('bed_temper'),
                     "bed_target": status_data.get('bed_target_temper'),
-                    "nozzle_temp": status_data.get('nozzle_temper'),
-                    "nozzle_target": status_data.get('nozzle_target_temper'),
+                    "nozzle_temp": temperatures[0],
+                    "nozzle_target": temperatures[1],
                     "wifi_signal": status_data.get('wifi_signal'),
                 }
             else:
@@ -230,9 +242,9 @@ def get_nozzle_status(printer_id: int, current_user: dict = Depends(require_role
     """Get live nozzle temperature status. Dual-nozzle models (H2D, H2D Pro, H2C) return both nozzles."""
     printer = _visible_printer(printer_id, db, current_user)
 
-    from modules.printers.printer_models import bambu_nozzle_count, is_h3c_printer
+    from modules.printers.printer_models import bambu_nozzle_count, is_rack_printer
     from modules.printers.nozzle_capability import display_nozzles
-    nozzles = display_nozzles(printer.installed_nozzles, rack=is_h3c_printer(printer))
+    nozzles = display_nozzles(printer.installed_nozzles, rack=is_rack_printer(printer))
     observed = {item['extruder']: item for item in nozzles if 'extruder' in item}
     nozzle_0 = {
         "temp": printer.nozzle_temp,

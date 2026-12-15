@@ -215,8 +215,9 @@ def _dispatch_bambu_v2(job_id: int, stored_path: str, remote_filename: str, cred
     from modules.printers.telemetry.bambu.ftp_upload import upload_file, wait_notice
     from modules.printers.telemetry.bambu.session import run_command
 
-    from modules.printers.printer_models import identified_h3c, rack_printer_refusal
-    reason = rack_printer_refusal(creds)
+    from modules.printers.printer_models import identified_h3c
+    from modules.printers.dispatch_support import dispatch_unsupported_reason
+    reason = dispatch_unsupported_reason(creds)
     if reason:
         return _rack_no_start(before_start, reason)
     if identified_h3c(creds):
@@ -298,8 +299,9 @@ def _dispatch_bambu_legacy(job_id: int, stored_path: str, remote_filename: str, 
     """Legacy transport with an explicit post-upload gate for mapped starts."""
     from modules.printers.adapters.bambu import BambuPrinter
 
-    from modules.printers.printer_models import identified_h3c, rack_printer_refusal
-    reason = rack_printer_refusal(creds)
+    from modules.printers.printer_models import identified_h3c
+    from modules.printers.dispatch_support import dispatch_unsupported_reason
+    reason = dispatch_unsupported_reason(creds)
     if reason:
         return _rack_no_start(before_start, reason)
     if identified_h3c(creds):

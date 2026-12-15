@@ -96,11 +96,11 @@ def observe(monitor, packet, *, retained=False):
     def put(key, value):
         facts[key] = {'value': value, 'at': now}
     ams = packet.get('ams')
-    rack = getattr(monitor, '_identified_h3c', False)
+    rack = getattr(monitor, '_rack_layout', None) or getattr(monitor, '_identified_h3c', False)
     if rack:
         # A rack's tray_now does not name its source; the extruder's feeding source does.
         from modules.printers.monitors.mqtt_telemetry import rack_feeding_position
-        feed = rack_feeding_position(packet)
+        feed = rack_feeding_position(packet, getattr(monitor, '_rack_layout', None))
         if feed is not None:
             put('feeding_slot', feed.position)
     if isinstance(ams, dict):
@@ -109,7 +109,7 @@ def observe(monitor, packet, *, retained=False):
         if 'ams' in ams:
             from modules.printers.telemetry.bambu.ams_evidence import parse_raw_ams_facts
             try:
-                trays = parse_raw_ams_facts({'ams': ams}, h3c=rack)
+                trays = parse_raw_ams_facts({'ams': ams}, h3c=rack is True, layout=getattr(monitor, '_rack_layout', None))
                 ht = dict(facts.get('ht_trays', {}).get('value', {}))
                 for tray in trays:
                     if tray.slot_number >= 17:

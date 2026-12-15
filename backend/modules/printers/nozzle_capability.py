@@ -36,9 +36,9 @@ def rack_slot_id(position):
     return 256 - position
 
 
-def rack_rows_with_mounted_tool(rows):
+def rack_rows_with_mounted_tool(rows, *, size=9, allow_single=False):
     """Map the head's ID 0 back to the missing rack ID in a rack-only report."""
-    if not isinstance(rows, list) or len(rows) < 2:
+    if not isinstance(rows, list) or (not allow_single and len(rows) < 2):
         return rows, None
     parked = set()
     mounted = None
@@ -46,11 +46,11 @@ def rack_rows_with_mounted_tool(rows):
         identifier = row.get('id') if isinstance(row, dict) else None
         if type(identifier) is not int:
             return rows, None
-        if 16 <= identifier <= 24:
+        if 16 <= identifier < 16 + size:
             parked.add(identifier)
         elif identifier == 0 and mounted is None:
             address = row.get('addr_id')
-            if type(address) is not int or not 0 <= address <= 8:
+            if type(address) is not int or not 0 <= address < size:
                 return rows, None
             mounted = 16 + address
         else:
@@ -60,7 +60,7 @@ def rack_rows_with_mounted_tool(rows):
     return [dict(row, id=mounted) if row['id'] == 0 else row for row in rows], mounted
 
 
-def installed_nozzles(packet, *, dual=False, include_rack=False, observed_at=None):
+def installed_nozzles(packet, *, dual=False, include_rack=False, observed_at=None, layout=None):
     """Parse one packet, never copy top-level primary data to a second nozzle."""
     stamp = observed_at or datetime.now(timezone.utc).isoformat()
     device = packet.get('device')
@@ -73,14 +73,16 @@ def installed_nozzles(packet, *, dual=False, include_rack=False, observed_at=Non
                 if not dual and ('nozzle_type' in packet or 'nozzle_diameter' in packet) else [])
     dual = dual or any(isinstance(row, dict) and row.get('id') == 1 for row in rows)
     source = nozzle.get('src_id') if include_rack and isinstance(nozzle, dict) else None
-    rows, mounted = rack_rows_with_mounted_tool(rows) if include_rack else (rows, None)
+    size = len(layout.positions) if layout else 9
+    p3c = layout is not None and layout.model == 'P3C'
+    rows, mounted = rack_rows_with_mounted_tool(rows, size=size, allow_single=p3c) if include_rack else (rows, None)
     if mounted is not None:
         source = mounted
     if type(exist) is int or type(source) is int:
         ids = {row.get('id') for row in rows if isinstance(row, dict) and type(row.get('id')) is int}
         expected = list(range(2 if dual else 1)) if type(exist) is int and mounted is None else []
         if include_rack:
-            expected.extend(range(16, 25))
+            expected.extend(range(16, 16 + size))
         rows = rows + [{'id': index} for index in expected if index not in ids]
     result = []
     for row in rows:
@@ -90,10 +92,10 @@ def installed_nozzles(packet, *, dual=False, include_rack=False, observed_at=Non
         if identifier in (0, 1):
             side = ('right' if identifier == 0 else 'left') if dual else 'single'
             identity = {'extruder': identifier, 'side': side}
-        elif include_rack and 16 <= identifier <= 24:
-            address = row.get('addr_id')
+        elif include_rack and 16 <= identifier < 16 + size:
+            address = identifier - 16 if p3c else row.get('addr_id')
             identity = {'nozzle_id': identifier, 'side': 'rack',
-                        'position': address + 1 if type(address) is int and 0 <= address < 9 else None,
+                        'position': address + 1 if type(address) is int and 0 <= address < size else None,
                         'stat': row.get('stat') if type(row.get('stat')) is int else None}
             if identity['position'] is not None:
                 identity['virtual_slot_id'] = rack_slot_id(identity['position'])

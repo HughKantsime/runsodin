@@ -8,7 +8,7 @@ import type { PlugConfig } from '../../types'
 import { canDo } from '../../permissions'
 import { PRINTER_TYPE_OPTIONS, printerTypeLabel, supportLevelOfType, experimentalWarning } from '../../utils/supportLevels'
 import { Modal } from '../ui'
-import { BAMBU_LAN_NOTE, connectionFailureMessage, isH3C, bambuSlotCounts } from '../../utils/shared'
+import { BAMBU_LAN_NOTE, connectionFailureMessage, isRackPrinter, isP3C, isP3CSerial, P3C_MONITORING, bambuSlotCounts } from '../../utils/shared'
 import bambuModels from '../../utils/bambuModels.json'
 import MoonrakerDiscovery from './MoonrakerDiscovery'
 
@@ -107,6 +107,7 @@ export const KNOWN_PRINTER_BEDS: Record<string, [number, number]> = {
   'h2c': [330, 320],
   'h3c': [330, 320],
   'p2s': [256, 256],
+  'p3c': [256, 256],
   'mk4': [250, 210],
   'mk3': [250, 210],
   'mini': [180, 180],
@@ -367,14 +368,16 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
         setVerifiedConnection(tested)
         setTestStatus('success')
         const detail = (result as unknown as { detail?: string }).detail
-        const rack = isH3C({ ...formData, model: formData.model || result.model })
-        setTestMessage(rack ? 'Connected! 9 rack positions' : detail ? `Connected! ${detail}` : `Connected! State: ${result.state}, Bed: ${result.bed_temp}\u00B0C, ${result.ams_slots || 0} AMS slots${result.ams_ht_slots != null ? `, ${result.ams_ht_slots} AMS HT` : ''}`)
+        const detectedP3C = isP3C({ api_type: formData.api_type, model: result.model })
+        const model = detectedP3C ? 'P3C' : formData.model || result.model
+        const rack = isRackPrinter({ ...formData, model })
+        setTestMessage(rack ? `Connected! ${bambuSlotCounts(model)[0]} rack positions` : detail ? `Connected! ${detail}` : `Connected! State: ${result.state}, Bed: ${result.bed_temp}\u00B0C, ${result.ams_slots || 0} AMS slots${result.ams_ht_slots != null ? `, ${result.ams_ht_slots} AMS HT` : ''}`)
         if (!printer && !rack && result.ams_slots != null && result.ams_slots > 0 &&
             (formData.api_type !== 'bambu' || bambuSlotCounts(formData.model || result.model).includes(result.ams_slots))) {
           setFormData(prev => ({ ...prev, slot_count: result.ams_slots }))
         }
-        if (result.model && result.model !== 'Unknown' && !formData.model) {
-          setFormData(prev => ({ ...prev, model: result.model }))
+        if (detectedP3C || (result.model && result.model !== 'Unknown' && !formData.model)) {
+          setFormData(prev => ({ ...prev, model }))
         }
       } else {
         setVerifiedConnection(null)
@@ -396,7 +399,8 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
   // Older Bambu type spellings have the same address limits, but no built-in camera lookup.
   const legacyBambuCamera = formData.api_type !== 'bambu' && formData.api_type.trim().toLowerCase() === 'bambu'
   const savedCamera = foundCamera ?? (printer?.camera_source === 'auto' ? '' : printer?.camera_url || '')
-  const rack = isH3C({ ...formData, machine_type: printer?.machine_type })
+  const identity = { ...formData, machine_type: printer?.machine_type }
+  const rack = isRackPrinter(identity)
   const counts = formData.api_type === 'bambu' || rack ? bambuSlotCounts(formData.model, printer?.machine_type) : [1, 4, 5, 8, 9, 12, 16]
   const legacy = printer && printer.api_type === 'bambu' && formData.api_type === 'bambu' &&
     formData.model === (printer.model || '') && !counts.includes(printer.slot_count)
@@ -406,7 +410,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
     {needsCount && <option value="" disabled>Choose a slot count</option>}
     {legacy && <option value={printer.slot_count}>{printer.slot_count} {printer.slot_count === 1 ? 'slot' : 'slots'} (current)</option>}
     {counts.map(n => <option key={n} value={n}>{n === 1 ? '1 slot (no AMS)' : n === 5 ? '5 slots (AMS + HT slot)'
-      : n === 9 ? (rack ? '9 rack positions' : '9 slots (2x AMS + HT slot)') : `${n} slots (${n / 4}x AMS)`}</option>)}
+      : rack ? `${n} rack positions` : n === 9 ? '9 slots (2x AMS + HT slot)' : `${n} slots (${n / 4}x AMS)`}</option>)}
   </>
 
   const handleSubmit = (e: FormEvent) => {
@@ -517,7 +521,8 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
             <input type="text" value={formData.model} onChange={(e) => setFormData(prev => ({ ...prev, model: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g., Prusa MK4, Ender 3" />
           </div>
         )}
-        {rack && !legacy ? <p>9 rack positions</p> : isEditing && !needsCount && !rack && detectedCount ? (
+        {isP3C(identity) && <p role="note" className="text-sm text-amber-400">Experimental · {P3C_MONITORING}</p>}
+        {rack && !legacy ? <p>{counts[0]} rack positions</p> : isEditing && !needsCount && !rack && detectedCount ? (
           <div>
             <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Filament Slots</label>
             <div className="flex items-center gap-2">
@@ -650,7 +655,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
             {formData.api_type === 'bambu' && (
             <div>
               <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Serial Number</label>
-              <input type="text" value={formData.serial} onChange={(e) => setFormData(prev => ({ ...prev, serial: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 font-mono text-sm" placeholder="e.g., 00M09A380700000" />
+              <input type="text" value={formData.serial} onChange={(e) => setFormData(prev => ({ ...prev, serial: e.target.value, model: isP3CSerial(e.target.value) ? 'P3C' : prev.model }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 font-mono text-sm" placeholder="e.g., 00M09A380700000" />
               <p className="text-xs text-[var(--brand-text-muted)] mt-1">Find this on the printer: Settings &rarr; Device Info</p>
             </div>
             )}

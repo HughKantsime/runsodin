@@ -105,7 +105,7 @@ def _graph(conn, printer_id, tags, uuids=(), trays=()):
              **{'uuid:' + row[2]: row[0] for row in matches if row[2]}}, repairs, candidates)
 
 
-def sync_ams_inventory(conn, printer_id, units, *, h3c=False):
+def sync_ams_inventory(conn, printer_id, units, *, h3c=False, layout=None):
     """No commit: caller rolls back failure and advances throttle after commit.
 
     Existing rows are locked and rechecked; late absent RFID matches are never
@@ -114,7 +114,9 @@ def sync_ams_inventory(conn, printer_id, units, *, h3c=False):
     """
     rfid = rfid_identity()
     from modules.printers.telemetry.bambu.ams_identity import ams_trays_by_slot, is_rfid_tag, reported_color
-    identified = ams_trays_by_slot(units, strict=True, h3c=h3c)
+    from modules.printers.printer_models import RACK_LAYOUTS
+    layout = RACK_LAYOUTS['H3C'] if h3c else layout
+    identified = ams_trays_by_slot(units, strict=True, layout=layout)
     from core.tray_identity import reconcile_partial_reading
     for number, tray in identified:
         if (tray.get('tray_type') is None and tray.get('_exists') is not False
@@ -205,7 +207,7 @@ def sync_ams_inventory(conn, printer_id, units, *, h3c=False):
     from core.tray_identity import advance, observe
     states = moves.observed_departures(conn, printer_id,
         [(number, tray.get('tray_type') or '', tray.get('tag_uid')) for number, tray in identified],
-        {value for value in destinations.values() if value is not None}, trays=dict(identified), h3c=h3c)
+        {value for value in destinations.values() if value is not None}, trays=dict(identified), h3c=layout == RACK_LAYOUTS['H3C'])
     for number, spool_id in destinations.items():
         if spool_id is None:
             continue
@@ -263,8 +265,8 @@ def sync_ams_inventory(conn, printer_id, units, *, h3c=False):
     for number, tray in identified:
         identifier, assigned = conn.execute('SELECT id,assigned_spool_id FROM filament_slots WHERE printer_id=? AND slot_number=?', (printer_id, number)).fetchone()
         state = states[number] if number in states else advance({}, tray)[0]
-        if h3c:
-            state['ams_unit'] = 32
+        if layout:
+            state['ams_unit'] = layout.unit
         state['reported_color_hex'] = reported_color(tray)
         observe(qmark_runner(conn), identifier, state, assigned)
     _collect_changes(conn, original, spools)

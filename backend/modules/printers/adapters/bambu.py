@@ -655,6 +655,13 @@ class BambuPrinter:
             if raw_pt:
                 self._status.printer_type = raw_pt
 
+            from modules.printers.printer_models import is_p3c
+            if is_p3c(dict(model=self._status.printer_type, serial=self.serial)):
+                from modules.printers.monitors.mqtt_telemetry import p3c_temperatures
+                temperatures = p3c_temperatures(print_data)
+                if temperatures:
+                    self._status.nozzle_temp, self._status.nozzle_target = temperatures
+
             # Parse AMS state
             ams_data = print_data.get("ams", {})
             if ams_data:
@@ -680,11 +687,12 @@ class BambuPrinter:
         
         from modules.printers.telemetry.validators import coerce_int_or_raise
 
-        from modules.printers.printer_models import rack_model_identity
-        h3c = rack_model_identity(self._status.printer_type) is True
-        for slot_num, tray in ams_trays_by_slot(ams_units, h3c=h3c):
+        from modules.printers.printer_models import rack_layout
+        layout = rack_layout(self._status.printer_type, getattr(self, 'serial', None))
+        read_weight = not layout or layout.model != 'P3C'
+        for slot_num, tray in ams_trays_by_slot(ams_units, layout=layout):
             remaining = None
-            if tray.get("remain") is not None:
+            if read_weight and tray.get("remain") is not None:
                 try:
                     remaining = coerce_int_or_raise(tray["remain"])
                 except ValueError:
@@ -692,8 +700,8 @@ class BambuPrinter:
                     remaining = None
             if not (is_rfid_tag(tray.get('tag_uid')) or is_rfid_tag(tray.get('tray_uuid'))) or remaining is None or not 0 <= remaining <= 100:
                 remaining = None
-            exists = tray_exists(ams_data.get("tray_exist_bits"), slot_num, h3c=h3c)
-            grams, nominal = tray_grams(tray) if exists is not False else (None, None)
+            exists = tray_exists(ams_data.get("tray_exist_bits"), slot_num, layout=layout)
+            grams, nominal = tray_grams(tray) if read_weight and exists is not False else (None, None)
             slot = AMSSlot(
                 slot_number=slot_num,
                 filament_type=tray.get("tray_type", ""),
@@ -713,7 +721,7 @@ class BambuPrinter:
             )
             self._status.ams_slots.append(slot)
         self._status.ams_counts = ams_connection_counts(
-            ams_units, (slot.slot_number for slot in self._status.ams_slots), h3c=h3c)
+            ams_units, (slot.slot_number for slot in self._status.ams_slots), layout=layout)
 
     def _send_gcode(self, gcode: str) -> bool:
         """Send G-code command to printer."""
@@ -736,7 +744,8 @@ class BambuPrinter:
         try:
             from modules.printers.printer_models import rack_model_identity, stored_rack_refusal
             known_h3c = self._configured_h3c or rack_model_identity(self._status.printer_type) is True
-            if stored_rack_refusal(self.printer_id, host=self.ip, serial=self.serial, known_h3c=known_h3c, payload=payload):
+            if stored_rack_refusal(self.printer_id, host=self.ip, serial=self.serial, known_h3c=known_h3c,
+                                   reported_model=self._status.printer_type, payload=payload):
                 return False
             result = self._client.publish(self._topic_request, json.dumps(payload))
         except Exception:
@@ -755,7 +764,8 @@ class BambuPrinter:
         try:
             from modules.printers.printer_models import rack_model_identity, stored_rack_refusal
             known_h3c = self._configured_h3c or rack_model_identity(self._status.printer_type) is True
-            if stored_rack_refusal(self.printer_id, host=self.ip, serial=self.serial, known_h3c=known_h3c, payload=payload, allow_print_start=self._allow_print_start):
+            if stored_rack_refusal(self.printer_id, host=self.ip, serial=self.serial, known_h3c=known_h3c,
+                                   reported_model=self._status.printer_type, payload=payload, allow_print_start=self._allow_print_start):
                 return False
             result = self._client.publish(
                 self._topic_request,

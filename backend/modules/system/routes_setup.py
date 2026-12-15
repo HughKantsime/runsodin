@@ -261,7 +261,7 @@ def _test_bambu_legacy(request) -> dict:
             bambu.disconnect()  # never leave the test session holding a printer MQTT slot
         try:
             from modules.printers.printer_models import normalize_model_name
-            detected_model = normalize_model_name("bambu", bambu_status.printer_type)
+            detected_model = normalize_model_name("bambu", bambu_status.printer_type, serial=request.serial)
         except Exception:
             detected_model = None
         return {
@@ -304,7 +304,7 @@ def _test_bambu_v2(request) -> dict:
     # Model detection: V2 exposes printer_type via info events; may be empty here.
     try:
         from modules.printers.printer_models import normalize_model_name
-        detected_model = normalize_model_name("bambu", view.printer_type)
+        detected_model = normalize_model_name("bambu", view.printer_type, serial=request.serial)
     except Exception:
         detected_model = None
     return {
