@@ -81,6 +81,11 @@
   "GET /api/setup/status": {
     "needs_setup": false
   },
+  "GET /api/spoolman/deliveries": {
+    "count": 0,
+    "spools": {},
+    "can_review_unassigned": false
+  },
   "GET /api/stats": {},
   "POST /api/auth/ws-token": {
     "$body": {
