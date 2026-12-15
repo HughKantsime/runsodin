@@ -50,12 +50,15 @@ it('renders every recorded kind in server order, local time and whole grams', as
   const rows = await screen.findAllByRole('listitem')
   const labels = ['Printer reported a runout', 'AMS reading 401 g', 'Print used 13 g', 'Recorded use 4 g',
     'Weighed, balance decreased by 7 g', 'Balance decreased by 8 g', 'Manual use 5 g',
+    'The AMS reading replaced the set weight of 812 g with 640 g.',
     'RFID assignment undone', 'RFID spool records merged']
   expect(rows).toHaveLength(labels.length)
   rows.forEach((row, index) => {
     expect(row).toHaveTextContent(labels[index])
     expect(row.querySelector('time')).toHaveTextContent(formatDate(wire.rows[index].at))
   })
+  expect(rows[7]).toHaveTextContent('The AMS reading differed by more than 10 g and replaced the weight set by the operator.')
+  expect(screen.queryByText('Recorded use 0 g')).toBeNull()
   expect(screen.getByRole('link', { name: 'Bracket' })).toHaveAttribute('href', '/jobs?job=51')
   expect(screen.getAllByRole('link', { name: 'P1S-09' })[0]).toHaveAttribute('href', '/printers/9')
   fireEvent.click(screen.getByRole('button', { name: 'Show older' }))

@@ -3,7 +3,8 @@ from datetime import datetime
 
 from fastapi import HTTPException
 from sqlalchemy import (
-    and_, bindparam, case, column, false, func, literal, literal_column, or_, select, table, text, tuple_, union_all,
+    Float, and_, bindparam, case, cast, column, false, func, literal, literal_column,
+    or_, select, table, text, tuple_, union_all,
 )
 
 from core.db_compat import as_utc_datetime, sqlite_utc_timestamp
@@ -18,7 +19,12 @@ from modules.jobs.services import visible_job_names
 
 PAGE_SIZE = 50
 USAGE_ACTIONS = {'use': 'manual', 'spool.balance_edited': 'edit'}
-RFID_ACTIONS = {'inventory.rfid_merged': 'rfid_merge', 'inventory.rfid_binding_undone': 'rfid_undo'}
+AUDIT_ACTIONS = {'inventory.rfid_merged': 'rfid_merge', 'inventory.rfid_binding_undone': 'rfid_undo',
+                 'spool.ams_override': 'ams_override'}
+# record_ams_measurement formats the threshold with :g, including scientific notation.
+AMS_BAND = r'-?[0-9]+([.][0-9]+)?(e[+-][0-9]+)?'
+AMS_OVERRIDE_NOTE = (f'^The AMS reading differed by more than {AMS_BAND} g '
+                     'and replaced the weight set by the operator[.]$')
 READINGS = table('spool_weight_readings', *(column(c) for c in
                  ('id', 'spool_id', 'recorded_at', 'kind', 'grams', 'printer_id')))
 
@@ -64,19 +70,23 @@ def _events(db, spool):
     after = AuditLog.details['after_g'].as_float()
     # Decreases already have usage rows. Increases and first balances are
     # recorded only in the balance-edit audit.
-    audit_kind = case(RFID_ACTIONS, value=AuditLog.action, else_='edit')
+    audit_kind = case(AUDIT_ACTIONS, value=AuditLog.action, else_='edit')
     balance_set = and_(AuditLog.action == 'spool.balance_edited', after.is_not(None),
                        or_(before.is_(None), before < after))
+    # The scoped audit is the correction. Omit its zero-gram ledger marker
+    # before paging, including older markers without a usage_id.
+    keep_usage = or_(usage.weight_used_g != 0, usage.notes.is_(None), ~usage.notes.regexp_match(AMS_OVERRIDE_NOTE))
     events = union_all(
         select(usage.used_at.label('at'), literal('usage').label('source'), usage.id,
                usage.weight_used_g.label('grams'), usage.notes, usage.job_id,
                literal_column('spool_usage.charged_printer_id').label('printer_id'),
-               literal(None).label('actor')).where(usage.spool_id == spool.id),
+               literal(None).label('actor'), cast(None, Float).label('before_g')).where(
+            usage.spool_id == spool.id, keep_usage),
         select(reading.recorded_at, reading.kind, reading.id, reading.grams, None, None,
-               reading.printer_id, None).where(reading.spool_id == spool.id),
-        select(AuditLog.timestamp, audit_kind, AuditLog.id, after, None, None,
-               AuditLog.details['printer_id'].as_integer(), literal_column('audit_logs.actor_username')).where(
-            *_audit_scope(spool), or_(balance_set, AuditLog.action.in_(RFID_ACTIONS))),
+               reading.printer_id, None, None).where(reading.spool_id == spool.id),
+        select(AuditLog.timestamp, audit_kind, AuditLog.id, after, AuditLog.details['reason'].as_string(), None,
+               AuditLog.details['printer_id'].as_integer(), literal_column('audit_logs.actor_username'), before).where(
+            *_audit_scope(spool), or_(balance_set, AuditLog.action.in_(AUDIT_ACTIONS))),
     ).subquery('events')
     at = events.c.at
     missing = datetime.min
@@ -90,7 +100,7 @@ def _cursor(value, sqlite):
     try:
         at, source, identity = value.split('|')
         instant = datetime.fromisoformat(at)
-        if (instant.tzinfo or source not in ('usage', 'ams', 'runout', 'edit', *RFID_ACTIONS.values())
+        if (instant.tzinfo or source not in ('usage', 'ams', 'runout', 'edit', *AUDIT_ACTIONS.values())
                 or not 0 < int(identity) <= 2147483647):
             raise ValueError
         return (instant.isoformat(' ', timespec='microseconds') if sqlite else instant, source, int(identity))
@@ -133,20 +143,23 @@ def history_page(db, spool, user, cursor):
     rows = []
     for e in page:
         kind = e.source
-        balance = e.grams if e.source in ('ams', 'edit') else None
+        balance = e.grams if e.source in ('ams', 'ams_override', 'edit') else None
         actor = e.actor
         if e.source == 'usage':
             if e.id in audits:
                 kind, balance, actor = audits[e.id]
             else:
                 kind = _kind(e.notes)
-        rows.append(dict(
+        row = dict(
             id=f'{e.source}-{e.id}', at=as_utc_datetime(e.at) if e.at else None,
-            kind=kind, grams=e.grams, balance_g=balance,
+            kind=kind, grams=None if kind == 'ams_override' else e.grams, balance_g=balance,
             job_id=e.job_id if e.job_id in jobs else None, job_name=jobs.get(e.job_id),
             printer_id=e.printer_id if e.printer_id in printers else None, printer_name=printers.get(e.printer_id),
             actor=settlements.get(e.id) if kind == 'print' else (actor if can_audit else None),
-        ))
+        )
+        if kind == 'ams_override':
+            row.update(before_g=e.before_g, after_g=balance, reason=e.notes)
+        rows.append(row)
     next_cursor = None
     if len(records) > PAGE_SIZE:
         last = page[-1]

@@ -251,6 +251,9 @@ export interface SpoolHistoryRow {
   kind: string
   grams: number | null
   balance_g: number | null
+  before_g?: number | null
+  after_g?: number | null
+  reason?: string | null
   job_id: number | null
   job_name: string | null
   printer_id: number | null

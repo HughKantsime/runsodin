@@ -87,6 +87,21 @@
     },
     {
       "actor": null,
+      "after_g": 640,
+      "at": "2026-01-01T09:30:00+00:00",
+      "balance_g": 640,
+      "before_g": 812,
+      "grams": null,
+      "id": "ams_override-4",
+      "job_id": null,
+      "job_name": null,
+      "kind": "ams_override",
+      "printer_id": 9,
+      "printer_name": "P1S-09",
+      "reason": "The AMS reading differed by more than 10 g and replaced the weight set by the operator."
+    },
+    {
+      "actor": null,
       "at": "2026-01-01T09:00:00+00:00",
       "balance_g": null,
       "grams": null,

@@ -15,6 +15,10 @@ function description(row: SpoolHistoryRow) {
     case 'weigh': return `Weighed, balance decreased by${amount}`
     case 'edit': return row.balance_g == null ? `Balance decreased by${amount}` : `Balance set to ${row.balance_g.toFixed(0)} g`
     case 'ams': return `AMS reading${amount}`
+    case 'ams_override':
+      return row.before_g == null || row.after_g == null
+        ? 'The AMS reading replaced the set weight.'
+        : `The AMS reading replaced the set weight of ${row.before_g.toFixed(0)} g with ${row.after_g.toFixed(0)} g.`
     case 'rfid_merge': return 'RFID spool records merged'
     case 'rfid_undo': return 'RFID assignment undone'
     case 'runout': return 'Printer reported a runout'
@@ -38,6 +42,7 @@ function Changes({ spoolId }: { spoolId: number }) {
     {rows && rows.length > 0 && <ol>
       {rows.map(row => <li key={row.id} className="border-t border-[var(--brand-card-border)] py-2">
         <div className="font-medium">{description(row)}</div>
+        {row.reason && <div className="text-xs text-[var(--brand-text-muted)]">{row.reason}</div>}
         <time className="block text-xs text-[var(--brand-text-muted)]" dateTime={row.at ?? undefined}>
           {row.at ? formatDate(row.at) : 'Time unavailable'}
         </time>

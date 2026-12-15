@@ -1,4 +1,5 @@
-"""Spool history through the real inventory router and SQLite schema."""
+"""Spool history through the real inventory router on SQLite and PostgreSQL."""
+import json
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,10 @@ from tests.test_contracts.cert_D_capture import publish
 from tests.test_contracts.test_archive_filament_settlement import archive_case, post, settlement_case  # noqa: F401
 from tests.test_contracts.test_education_review_workflow import _principal, review_db  # noqa: F401
 from tests.test_contracts.test_inventory_claim_acceptance import inventory_client  # noqa: F401
+from tests.test_contracts.test_settlement_review_postgresql import settlement_client
+from tests.test_contracts.test_spool_rfid_identity import identity_engine, postgres_server  # noqa: F401
+
+OVERRIDE_REASON = 'The AMS reading differed by more than 10 g and replaced the weight set by the operator.'
 
 
 @pytest.fixture(autouse=True)
@@ -45,14 +50,53 @@ def test_balance_writers(inventory_client, review_db):
     assert len(client.get(path).json()['usage_history']) == 3
 
 
+def test_ams_override_replaces_zero_gram_usage(identity_engine, monkeypatch):
+    from core.filament_ledger import record_ams_measurement
+    from core.print_attempts import sqlalchemy_runner
+
+    with settlement_client(identity_engine, monkeypatch) as (client, engine, _, _):
+        path = '/spools/991240'
+        assert client.patch(path, json={'remaining_weight_g': 812}).is_success
+        with engine.begin() as db:
+            assert record_ams_measurement(sqlalchemy_runner(db), 991240, 640, 991240, step_g=10)
+        rows = history(client, path)['rows']
+        override, = [r for r in rows if r['kind'] == 'ams_override']
+        assert (override['before_g'], override['after_g'], override['balance_g']) == (812, 640, 640)
+        assert override['grams'] is None
+        assert override['reason'] == OVERRIDE_REASON
+        assert (override['printer_id'], override['printer_name']) == (991240, 'Settlement test')
+        assert sorted(r['kind'] for r in rows) == ['ams', 'ams_override', 'edit']
+
+
+def test_legacy_ams_override_on_its_own_page(inventory_client, review_db, monkeypatch):
+    sid, path = create(inventory_client)
+    details = dict(before_g=812, after_g=640, printer_id=9, reason=OVERRIDE_REASON)
+    review_db.execute(text("""INSERT INTO spool_usage(spool_id,weight_used_g,notes,used_at)
+        VALUES(:sid,0,:reason,CURRENT_TIMESTAMP),(:sid,0,NULL,'2026-01-01 12:00:00'),
+              (:sid,0,:other,'2026-01-01 12:00:00'),(:sid,4,:reason,'2026-01-01 12:00:00')"""),
+        dict(sid=sid, reason=OVERRIDE_REASON, other=OVERRIDE_REASON + ' Extra notes.'))
+    review_db.execute(text("""INSERT INTO audit_logs(entity_type,entity_id,action,details)
+        VALUES('spool',:sid,'spool.ams_override',:details)"""), dict(sid=sid, details=json.dumps(details)))
+    review_db.commit()
+    monkeypatch.setattr('modules.inventory.spool_history.PAGE_SIZE', 1)
+    page = history(inventory_client, path)
+    override, = page['rows']
+    assert (override['kind'], override['reason']) == ('ams_override', OVERRIDE_REASON)
+    monkeypatch.setattr('modules.inventory.spool_history.PAGE_SIZE', 50)
+    older = history(inventory_client, path, cursor=page['next_cursor'])
+    assert [(r['kind'], r['grams']) for r in older['rows']] == [('usage', 4), ('usage', 0), ('usage', 0)]
+
+
 def test_history_wire_and_audience(inventory_client, review_db):
     client, db = inventory_client, review_db
     sid, path = create(client)
     db.execute(text("UPDATE spools SET created_at='2025-12-31 00:00:00' WHERE id=:sid"), {'sid': sid})
     db.execute(text("""INSERT INTO audit_logs(entity_type,entity_id,action,timestamp,details)
         VALUES('spool',:sid,'inventory.rfid_merged','2026-01-01 08:00:00',:merged),
-              ('spool',:sid,'inventory.rfid_binding_undone','2026-01-01 09:00:00',:undone)"""),
-        {'sid': sid, 'merged': '{"printer_id":9,"source_spool_id":18}', 'undone': '{"opened_spool_id":19}'})
+              ('spool',:sid,'inventory.rfid_binding_undone','2026-01-01 09:00:00',:undone),
+              ('spool',:sid,'spool.ams_override','2026-01-01 09:30:00',:override)"""),
+        {'sid': sid, 'merged': '{"printer_id":9,"source_spool_id":18}', 'undone': '{"opened_spool_id":19}',
+         'override': json.dumps(dict(before_g=812, after_g=640, printer_id=9, reason=OVERRIDE_REASON))})
     db.execute(text("INSERT INTO jobs(id,item_name,status,charged_to_org_id) VALUES(51,'Bracket','completed',1)"))
     db.execute(text("""INSERT INTO spool_usage(spool_id,job_id,charged_printer_id,weight_used_g,used_at,notes)
         VALUES(:sid,51,9,12.6,'2026-01-01T14:00:00Z','auto:archive: private notes'),
@@ -67,7 +111,7 @@ def test_history_wire_and_audience(inventory_client, review_db):
     client.app.dependency_overrides[get_current_user] = lambda: viewer
     page = history(client, path)
     assert [r['kind'] for r in page['rows']] == [
-        'runout', 'ams', 'print', 'usage', 'weigh', 'edit', 'manual', 'rfid_undo', 'rfid_merge']
+        'runout', 'ams', 'print', 'usage', 'weigh', 'edit', 'manual', 'ams_override', 'rfid_undo', 'rfid_merge']
     assert page['rows'][-1]['printer_name'] == 'P1S-09'
     assert all(r['balance_g'] is None and r['grams'] is None for r in page['rows'][-2:])
     row = page['rows'][2]
@@ -82,6 +126,7 @@ def test_history_wire_and_audience(inventory_client, review_db):
     db.commit()
     restricted = history(client, path)
     assert 'Bracket' not in str(restricted) and 'P1S-09' not in str(restricted)
+    assert restricted['rows'][7]['printer_id'] is None
     db.delete(restrictions)
     db.commit()
     viewer.update(_auth_kind='user_api_token', _token_scopes=['read:spools'])
