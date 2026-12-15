@@ -128,9 +128,9 @@ else:
         os.waitpid(int(worker), os.WNOHANG)
     deadline = time.monotonic() + 2
     while time.monotonic() < deadline:
-        try:
-            os.kill(int(child), 0)
-        except ProcessLookupError:
+        # A container's first process may not reap orphans: a stopped child can stay listed as a zombie.
+        state = subprocess.run(['ps', '-o', 'stat=', '-p', child], capture_output=True, text=True).stdout.strip()
+        if not state or state.startswith('Z'):
             break
         time.sleep(.02)
     else:

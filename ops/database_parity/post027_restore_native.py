@@ -474,7 +474,7 @@ def main(root, timings, unit=None):
         assert make_url(raw).username == jobs.owner(unit)
         # Preserved supervisors snapshot pre-existing names before launching a
         # child. The role boundary also prevents a foreign drop on collision.
-        restore_artifacts.existing_databases = lambda *args: jobs.validation_databases(admin, unit)
+        restore_artifacts.existing_databases = lambda *args, **kwargs: jobs.validation_databases(admin, unit)
         if unit != jobs.PREVIOUS:
             timings.start(unit, 'create target database')
             engine = fresh(target_name)
@@ -1160,6 +1160,9 @@ def main(root, timings, unit=None):
 
     if unit is not None:
         assert leftover() == 0, unit
+        # Each unit has its own backups folder, so each must show that its validators removed their working copies.
+        kept = sorted(path.name for pattern in ('.odin-upgraded029-*', '.odin-preserved*-*') for path in backups.glob(pattern))
+        assert not kept, f'{unit} left {kept}'
         admin.dispose()
         return
 
