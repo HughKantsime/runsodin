@@ -60,13 +60,15 @@ def folder(root, expected, *, pending=False):
             raise ArchiveError('Choose an archive folder outside ODIN’s data and timelapse folders.')
     fd = os.open('/', DIRECTORY)
     try:
+        walked = []
         for part in path.parts[1:]:
             parent, fd = fd, os.open(part, DIRECTORY, dir_fd=fd)
             os.close(parent)
-        identity = os.fstat(fd)
+            walked.append(os.fstat(fd))
         for primary in primaries:
             with suppress(FileNotFoundError):
-                if os.path.samestat(identity, primary.stat()):
+                inside = primary.stat()  # A second mount of it may be any folder on the way.
+                if any(os.path.samestat(identity, inside) for identity in walked):
                     raise ArchiveError('Choose an archive folder outside ODIN’s data and timelapse folders.')
         yield fd, check_marker(fd, expected, pending=pending)
     finally:
@@ -108,8 +110,8 @@ def small_file(fd, data):
 
 def write_marker(fd, marker):
     # A crash must never leave a partial ID at the permanent name.
-    with small_file(fd, marker.encode()) as temp:
-        move(fd, temp, MARKER)
+    with small_file(fd, marker.encode()) as temp, suppress(FileExistsError):
+        move(fd, temp, MARKER)  # Another request may have written the same marker. Checked below.
     sync_directory(fd)
     check_marker(fd, marker)
 

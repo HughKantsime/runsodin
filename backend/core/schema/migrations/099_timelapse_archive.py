@@ -66,3 +66,6 @@ def after_restore(connection):
     # distinguish a possible final file from a claim that never wrote anything.
     connection.execute(copies.update().where(copies.c.phase == 'verified').values(
         phase='claimed', next_attempt_at=None))
+    # The copy of an open claim may have finished after the backup was taken.
+    connection.execute(copies.update().where(copies.c.phase.in_(('claimed', 'copying', 'failed')),
+        copies.c.verified_at.is_(None)).values(verified_at=copies.c.created_at))

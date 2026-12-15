@@ -35,7 +35,16 @@ def policy(db):
     return saved.get('enabled') is True, saved.get('days', 14), saved.get('marker')
 
 
+_configuring = threading.Lock()
+
+
 def configure(db, root, enabled, days, *, same_disk=False):
+    with _configuring:  # SQLite runs one web process; PostgreSQL also locks in the database below.
+        _configure(db, root, enabled, days, same_disk)
+
+
+def _configure(db, root, enabled, days, same_disk):
+    db.rollback()
     saved = read_config_mapping(db, SETTING)
     marker = saved.get('marker')
     pending = saved.get('pending', False)
@@ -43,11 +52,17 @@ def configure(db, root, enabled, days, *, same_disk=False):
         db.rollback()
         try:
             with storage.folder(root, marker, pending=pending) as (fd, present):
-                storage.probe(fd, root, first=not present, same_disk=same_disk)
+                if not present or not saved.get('enabled'):  # A full archive in use still accepts a new age.
+                    storage.probe(fd, root, first=not present, same_disk=same_disk)
                 if not marker:
-                    marker = uuid.uuid4().hex
-                    write_config_text(db, SETTING, json.dumps(dict(
-                        enabled=False, days=saved.get('days', 14), marker=marker, pending=True)))
+                    # Enterprise runs several web processes. The first one to get here chooses the marker.
+                    if db.get_bind().dialect.name == 'postgresql':
+                        db.execute(text('SELECT pg_advisory_xact_lock(1330071888, 206)'))
+                    marker = read_config_mapping(db, SETTING).get('marker')
+                    if not marker:
+                        marker = uuid.uuid4().hex
+                        write_config_text(db, SETTING, json.dumps(dict(
+                            enabled=False, days=saved.get('days', 14), marker=marker, pending=True)))
                     db.commit()
                 if not present:
                     storage.write_marker(fd, marker)
@@ -145,6 +160,7 @@ def status(db, root):
             count(CASE WHEN NOT active AND NOT (""" + _EMPTY + """) THEN 1 END) AS delete_pending,
             count(reason) AS failed FROM queue c"""
     result.update(db.execute(text(counts), {**_params, 'cutoff': cutoff(db, days)}).mappings().one())
+    result['bytes'] = int(result['bytes'])  # PostgreSQL sums a BIGINT as a decimal.
     if result['failed']:
         result['reasons'] = list(db.scalars(select(copies.c.reason).where(
             copies.c.phase != 'deleted', copies.c.reason.is_not(None)).distinct()))

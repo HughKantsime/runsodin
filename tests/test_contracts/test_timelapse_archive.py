@@ -342,8 +342,11 @@ def test_archive_without_native_rename_or_folder_sync(archive, monkeypatch, link
     monkeypatch.setattr(os, 'fsync', file_sync)
     if not link_supported:
         monkeypatch.setattr(os, 'link', no_link)
-        with Session(engine) as db, pytest.raises(ValueError, match='safely'):
-            worker.configure(db, root, True, 0)
+        with Session(engine) as db:
+            worker.configure(db, root, False, 0)
+            db.commit()
+            with pytest.raises(ValueError, match='safely'):
+                worker.configure(db, root, True, 0)
         assert list(folder.iterdir()) == [folder / '.odin-archive']
         worker.run_once(engine, root)
         assert not list(folder.glob('*/*.mp4'))
@@ -674,3 +677,75 @@ def test_published_copy_is_remembered_after_a_crash_and_turning_off(archive, mon
     for _ in range(2):
         worker.run_once(engine, root)
     assert not list(folder.glob('*/*.mp4'))
+
+
+def test_claim_restored_from_a_backup_still_finds_its_copy(archive):
+    from importlib import import_module
+    worker, folder, engine, root, *_ = archive
+    worker.run_once(engine, root)
+    with engine.begin() as connection:  # The backup was taken after the claim and before the copy.
+        connection.execute(worker.copies.update().values(phase='claimed', temporary_name=None, verified_at=None))
+        import_module('core.schema.migrations.099_timelapse_archive').after_restore(connection)
+        connection.execute(text("UPDATE timelapses SET status='failed'"))
+    worker._next_review.clear()
+    for _ in range(2):
+        worker.run_once(engine, root)
+    assert not list(folder.glob('*/*.mp4'))
+
+
+@pytest.mark.parametrize('processes', ['one', 'several'])
+def test_two_first_enables_agree_on_one_marker(unconfigured, monkeypatch, processes):
+    from contextlib import nullcontext
+    worker, folder, engine, root, *_ = unconfigured
+    if processes == 'several':
+        if engine.dialect.name != 'postgresql':
+            return  # Only Enterprise runs several web processes, on PostgreSQL.
+        monkeypatch.setattr(worker, '_configuring', nullcontext())
+    probe, both = worker.storage.probe, threading.Barrier(2)
+
+    def together(*args, **kwargs):
+        try:
+            both.wait(1)
+        except threading.BrokenBarrierError:
+            pass
+        return probe(*args, **kwargs)
+
+    monkeypatch.setattr(worker.storage, 'probe', together)
+    errors = []
+
+    def enable():
+        try:
+            with Session(engine) as db:
+                worker.configure(db, root, True, 0, same_disk=True)
+                db.commit()
+        except Exception as error:
+            errors.append(error)
+
+    threads = [threading.Thread(target=enable) for _ in range(2)]
+    [t.start() for t in threads]
+    [t.join(20) for t in threads]
+    assert not errors
+    with Session(engine) as db:
+        assert worker.policy(db)[2] == (folder / '.odin-archive').read_text()
+
+
+def test_full_archive_accepts_a_new_age(archive, monkeypatch):
+    worker, _, engine, root, *_ = archive
+    monkeypatch.setattr(worker.storage, 'probe', lambda *a, **k: pytest.fail('Probed an archive already in use'))
+    with Session(engine) as db:
+        worker.configure(db, root, True, 90)
+        db.commit()
+        assert worker.policy(db)[:2] == (True, 90)
+
+
+def test_folder_below_a_second_mount_of_primary_is_refused(unconfigured, monkeypatch):
+    worker, folder, engine, root, *_ = unconfigured
+    child = folder / 'sub'
+    child.mkdir()
+    monkeypatch.setenv('ODIN_TIMELAPSE_ARCHIVE_DIR', str(child))
+    same = os.path.samestat
+    above, primary = folder.stat().st_ino, root.stat().st_ino
+    monkeypatch.setattr(worker.storage.os.path, 'samestat',
+                        lambda a, b: {a.st_ino, b.st_ino} == {above, primary} or same(a, b))
+    with Session(engine) as db, pytest.raises(ValueError, match='outside'):
+        worker.configure(db, root, True, 0, same_disk=True)
