@@ -1,3 +1,4 @@
+import SpoolHistory from './SpoolHistory'
 import { SpoolDeliveries } from './SpoolmanDeliveries'
 import PrinterGramReading from './PrinterGramReading'
 import { SpoolMatchNotice } from './RfidMatchNotice'
@@ -175,6 +176,7 @@ export default function SpoolCard({ deliveryCount, spool, onLoad, onUnload, onUs
 
       <SpoolMatchNotice spool={spool} />
       <PurchaseEvidenceAction spool={spool} />
+      <SpoolHistory key={spool.id} spoolId={spool.id} />
 
       {/* Actions */}
       {!orgWriteAllowed && (canEdit || canArchive) && (

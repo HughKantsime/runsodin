@@ -28,7 +28,8 @@ def test_patch_balance_decrease_writes_manual_usage_and_audit(inventory_client, 
     assert inventory_client.get(f'/api/spools/{sid}').json()['remaining_weight_g'] == 900
     assert review_db.execute(text('SELECT weight_used_g,notes,job_id,print_job_id FROM spool_usage WHERE spool_id=:id'),
                              {'id': sid}).all() == [(100, 'manual: balance edit', None, None)]
-    assert audit(review_db, sid) == [{'before_g': 1000, 'after_g': 900}]
+    usage_id = review_db.execute(text('SELECT id FROM spool_usage WHERE spool_id=:id'), {'id': sid}).scalar_one()
+    assert audit(review_db, sid) == [{'before_g': 1000, 'after_g': 900, 'usage_id': usage_id}]
     marker = review_db.execute(text('SELECT value FROM system_config WHERE key=:key'),
                                {'key': f'filament_balance_edited:{sid}'}).scalar_one()
     assert isinstance(json.loads(marker), str)

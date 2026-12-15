@@ -183,6 +183,16 @@ def test_postgresql_patch_balance_marker_usage_and_preview(pg_settlement, before
     assert result.json()['manual_usage'] == []
 
 
+def test_postgresql_spool_history_reads_usage_ids(pg_settlement):
+    client = pg_settlement[0]
+    path = '/spools/991240'
+    assert client.post(path + '/use', json={'weight_used_g': 10, 'notes': 'purge line'}).is_success
+    assert client.patch(path, json={'remaining_weight_g': 980}).is_success
+    result = client.get(path + '/history')
+    assert result.status_code == 200, result.text
+    assert [(r['kind'], r['balance_g']) for r in result.json()['rows']] == [('edit', 980), ('manual', 990)]
+
+
 def test_postgresql_patch_balance_reads_after_waiting_for_spool_lock(pg_settlement):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
@@ -205,7 +215,9 @@ def test_postgresql_patch_balance_reads_after_waiting_for_spool_lock(pg_settleme
         with engine.connect() as db:
             assert db.execute(text('SELECT weight_used_g FROM spool_usage')).all() == [(50,)]
             details = db.execute(text("SELECT details FROM audit_logs WHERE action='spool.balance_edited'")).scalar_one()
-            assert (json.loads(details) if isinstance(details, str) else details) == {'before_g': 950, 'after_g': 900}
+            usage_id = db.execute(text('SELECT id FROM spool_usage')).scalar_one()
+            assert (json.loads(details) if isinstance(details, str) else details) == {
+                'before_g': 950, 'after_g': 900, 'usage_id': usage_id}
     finally:
         event.remove(engine, 'before_cursor_execute', observe)
 

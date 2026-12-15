@@ -245,7 +245,22 @@ function spoolParams(filters: SpoolListFilters) {
   return params
 }
 
+export interface SpoolHistoryRow {
+  id: string
+  at: string | null
+  kind: string
+  grams: number | null
+  balance_g: number | null
+  job_id: number | null
+  job_name: string | null
+  printer_id: number | null
+  printer_name: string | null
+  actor: string | null
+}
+
 export const spools = {
+  history: (id: number, cursor: string | null): Promise<{ rows: SpoolHistoryRow[]; next_cursor: string | null }> =>
+    fetchAPI(`/spools/${id}/history` + (cursor ? `?cursor=${encodeURIComponent(cursor)}` : '')),
   groups: (by: string, filters: SpoolListFilters): Promise<{ key: string | null; count: number }[]> =>
     fetchAPI(`/spools/groups?by=${encodeURIComponent(by)}&${spoolParams(filters)}`),
   locations: (org_id?: number): Promise<{ name: string; count: number }[]> =>

@@ -1,3 +1,4 @@
+import SpoolHistory from './SpoolHistory'
 import OpenCatalogueSearch from './OpenCatalogueSearch'
 import { usedLengthText } from './spoolLength'
 import type { AddedCatalogueFilament } from '../../api/inventory'
@@ -122,6 +123,7 @@ export function EditSpoolModal({ spool, filaments = [], onClose, onSave }: { spo
 
       <PrinterGramReading reading={spool.printer_reading} balance={spool.remaining_weight_g} />
       <SpoolMatchNotice spool={spool} onResolved={onClose} />
+      <SpoolHistory key={spool.id} spoolId={spool.id} />
       <form onSubmit={handleSubmit} className="space-y-4">
         {filaments.length > 0 && <>
           <CataloguePicker filaments={choices} value={form.filament_id} onChange={filament_id => setForm({ ...form, filament_id })} />

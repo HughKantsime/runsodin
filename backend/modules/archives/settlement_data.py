@@ -208,3 +208,29 @@ def annotate_settled(db, payload, user):
         item.pop('settled_by_token_id', None)
     payload.pop('consumption_json', None)
     return payload
+
+
+def settlement_actors(db, user, usage_ids):
+    """Names already visible in archive detail for these specific deductions."""
+    from sqlalchemy import bindparam
+    from core.rbac import is_scoped_token, token_scope_granted
+    from .access import archive_visibility
+
+    if not usage_ids or (is_scoped_token(user) and not token_scope_granted(user.get('_token_scopes', []), 'read:jobs')):
+        return {}
+    visible, params = archive_visibility(user)
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- fixed archive audience predicate and bound IDs
+    query = text("""SELECT u.id,u.spool_id,u.weight_used_g,u.notes,a.id AS archive_id,a.consumption_json
+        FROM spool_usage u JOIN print_archives a ON a.print_job_id=u.print_job_id
+        WHERE u.id IN :usage_ids AND (""" + visible + ")").bindparams(bindparam('usage_ids', expanding=True))
+    result = {}
+    for row in db.execute(query, dict(params, usage_ids=usage_ids)):
+        if row.notes != f'auto:settlement: archive {row.archive_id}':
+            continue
+        entries = [item for item in decoded(row.consumption_json, []) if isinstance(item, dict)
+                   and item.get('spool_id') == row.spool_id and item.get('deducted_now_g') == row.weight_used_g]
+        payload = {'consumption': entries}
+        annotate_settled(db, payload, user)
+        if payload['accounting_settled']:
+            result[row.id] = payload['accounting_settled']['by']
+    return result

@@ -224,3 +224,20 @@ def last_print_outcomes(db, printers, user):
 def annotate_print_failures(db, rows, *, archive=False, user=None):
     from .print_failure import annotate
     return annotate(db, rows, archive=archive, user=user)
+
+
+def visible_job_names(db, user, job_ids):
+    """Apply queue visibility and the submission audience before naming shared spool usage."""
+    from core.display_names import display_names
+    from core.education_archive_audience import _BASE_SELECT, _SUBMISSION_AUDIENCE
+    from core.rbac import _is_platform_superadmin
+    from modules.jobs.list_query import visible_jobs_query
+    from modules.jobs.models import Job
+    ids = visible_jobs_query(db, user).with_entities(Job.id).filter(Job.id.in_(job_ids))
+    if not _is_platform_superadmin(user):
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- constant Education projection and audience, bound principal
+        ids = ids.filter(text(
+            "(NOT EXISTS (SELECT 1 FROM education_submissions es WHERE es.job_id=jobs.id) OR EXISTS ("
+            + _BASE_SELECT + " WHERE s.job_id=jobs.id AND s.org_id=:org_id AND (" + _SUBMISSION_AUDIENCE + ")))"
+        )).params(org_id=user.get('group_id'), user_id=user.get('id'), is_admin=int(user.get('role') == 'admin'))
+    return display_names(db, 'job', [row.id for row in ids], user, visibility_checked=True)

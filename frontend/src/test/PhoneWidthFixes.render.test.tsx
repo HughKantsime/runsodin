@@ -42,6 +42,7 @@ import * as apiModule from '../api'
 import * as permissions from '../permissions'
 import { SpoolCustomFieldFilters, useSpoolCustomFilters } from '../components/inventory/CustomFieldsInputs'
 import { UseSpoolModal } from '../components/inventory/SpoolModals'
+import historyWire from '../test-fixtures/spool-history-wire.json'
 import SpoolCard from '../components/inventory/SpoolCard'
 import AmsMappingEditor from '../components/shared/AmsMappingEditor'
 import { FilamentSlotsPanel } from '../components/printers/PrinterPanels'
@@ -895,6 +896,27 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       expect(await page.getByLabel('Left (mm)').inputValue()).toBe('2.5')
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
     } finally { view.unmount(); vi.unstubAllGlobals(); await page.close() }
+  })
+
+  it.each(['classic', 'foundry'])('%s: spool history wraps long names at 390px', async family => {
+    document.documentElement.dataset.themeFamily = family
+    const longName = 'Bracket'.repeat(22)
+    vi.spyOn(apiModule.spools, 'history').mockResolvedValue({ ...historyWire,
+      rows: historyWire.rows.map(row => row.job_id ? { ...row, job_name: longName, actor: longName } : row) })
+    const view = mount(<SpoolCard spool={{ id: 7, status: 'active', filament_name: 'Blue' } as any}
+      onLoad={noop} onUnload={noop} onUse={noop} onArchive={noop} onEdit={noop} onDry={noop} />, new QueryClient())
+    fireEvent.click(screen.getByRole('button', { name: 'History' }))
+    await screen.findByText(longName)
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><html data-theme-family="${family}"><style>${css}</style><main class="p-4" data-foundry-page="/spools">${view.container.innerHTML}</main></html>`)
+      expect(await page.getByRole('listitem').count()).toBe(historyWire.rows.length)
+      expect(await page.getByRole('link', { name: longName }).isVisible()).toBe(true)
+      expect(await page.getByText('By ' + longName).isVisible()).toBe(true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      expect(await page.getByRole('list').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    } finally { await page.close() }
   })
 
   it('keeps the spool filters, location columns and move menu within a 390px phone screen', async () => {

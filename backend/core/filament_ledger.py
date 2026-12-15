@@ -692,10 +692,11 @@ def record_manual_usage(run, spool_id, grams, *, job_id=None, notes=None):
     entry = _deduct(run, items[0][0], items[0][1], job_id=job_id, print_job_id=None, source='manual',
                     notes=f'manual: {notes}' if notes else 'manual:')
     if entry:
-        uid = entry.pop('_usage_id'); entry.pop('_used_at')
+        entry['usage_id'] = entry.pop('_usage_id')
+        entry.pop('_used_at')
         if job_id is not None:
             for pid in _current_prints(run, job_id):
-                note_candidates(run, pid, [uid], kind='manual', source='manual_use')
+                note_candidates(run, pid, [entry['usage_id']], kind='manual', source='manual_use')
     return entry
 
 
@@ -719,6 +720,7 @@ def _record_balance(run, spool_id, net_weight_g, notes):
     row = run("SELECT remaining_weight_g, spoolman_spool_id FROM spools WHERE id = :id", {"id": int(spool_id)}).fetchone()
     before = float(row[0]) if row and row[0] is not None else None
     run("UPDATE spools SET remaining_weight_g = :w WHERE id = :id", {"w": value, "id": int(spool_id)})
+    result = {"spool_id": int(spool_id), "old_weight_g": before, "remaining_g": value}
     if before is not None and value != before:
         at = _now()
         uid = None
@@ -726,11 +728,12 @@ def _record_balance(run, spool_id, net_weight_g, notes):
             uid = run("INSERT INTO spool_usage (spool_id, job_id, print_job_id, weight_used_g, used_at, notes) "
                       "VALUES (:spool, NULL, NULL, :g, :at, :notes) RETURNING id",
                       {"spool": int(spool_id), "g": before - value, "at": at, "notes": notes}).fetchone()[0]
+            result['usage_id'] = uid
             break_spool_seal(run, spool_id)
         queue_spoolman_usage(run, int(spool_id), row[1], before - value, uid, at, manual=True)
     weight_changed(spool_id, before, value)
     record_balance_set(run, spool_id, edited=notes == 'manual: balance edit')
-    return {"spool_id": int(spool_id), "old_weight_g": before, "remaining_g": value}
+    return result
 
 
 def record_balance_set(run, spool_id, *, edited=False):

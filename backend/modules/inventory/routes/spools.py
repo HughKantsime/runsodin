@@ -356,8 +356,10 @@ def update_spool(spool_id: int, updates: SpoolUpdate, current_user: dict = Depen
             db.refresh(spool)
             if remaining <= 10:
                 update_data['status'] = SpoolStatus.EMPTY
-            log_audit(db, 'spool.balance_edited', 'spool', spool_id,
-                      {'before_g': balance['old_weight_g'], 'after_g': balance['remaining_g']})
+            details = {'before_g': balance['old_weight_g'], 'after_g': balance['remaining_g']}
+            if 'usage_id' in balance:
+                details['usage_id'] = balance['usage_id']
+            log_audit(db, 'spool.balance_edited', 'spool', spool_id, details)
 
     for field, value in update_data.items():
         setattr(spool, field, value)
@@ -521,11 +523,14 @@ def use_spool(
     from core.print_attempts import sqlalchemy_runner
     db.flush()
     stage(db, "spool", spool.id, spool.org_id, "updated", ["remaining_weight_g"])
-    record_manual_usage(sqlalchemy_runner(db), spool.id, grams, job_id=body.job_id, notes=body.notes)
+    usage = record_manual_usage(sqlalchemy_runner(db), spool.id, grams, job_id=body.job_id, notes=body.notes)
     db.refresh(spool)
     if will_deplete:
         spool.status = SpoolStatus.EMPTY
-    log_audit(db, "use", "spool", spool_id, {"weight_used_g": grams, "remaining": spool.remaining_weight_g, **(length_meta or {})})
+    details = {"weight_used_g": grams, "remaining": spool.remaining_weight_g, **(length_meta or {})}
+    if usage is not None and usage.get("usage_id") is not None:
+        details["usage_id"] = usage["usage_id"]
+    log_audit(db, "use", "spool", spool_id, details)
     db.commit()
     return {
         "success": True,
@@ -650,3 +655,15 @@ def get_drying_history(spool_id: int, current_user: dict = Depends(require_role(
         }
         for l in logs
     ]
+
+
+@router.get("/{spool_id}/history")
+def get_spool_history(spool_id: int, cursor: Optional[str] = None,
+                      current_user: dict = Depends(require_role("viewer", scope="read:spools")),
+                      db: Session = Depends(get_db)):
+    from modules.inventory.spool_history import history_page
+
+    spool = db.get(Spool, spool_id)
+    if not spool or not check_org_access(current_user, spool.org_id):
+        raise HTTPException(status_code=404, detail="Spool not found")
+    return history_page(db, spool, current_user, cursor)

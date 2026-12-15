@@ -1,0 +1,113 @@
+{
+  "next_cursor": null,
+  "rows": [
+    {
+      "actor": null,
+      "at": "2026-01-01T16:00:00+00:00",
+      "balance_g": null,
+      "grams": null,
+      "id": "runout-2",
+      "job_id": null,
+      "job_name": null,
+      "kind": "runout",
+      "printer_id": 9,
+      "printer_name": "P1S-09"
+    },
+    {
+      "actor": null,
+      "at": "2026-01-01T15:00:00+00:00",
+      "balance_g": 401.0,
+      "grams": 401.0,
+      "id": "ams-1",
+      "job_id": null,
+      "job_name": null,
+      "kind": "ams",
+      "printer_id": 9,
+      "printer_name": "P1S-09"
+    },
+    {
+      "actor": null,
+      "at": "2026-01-01T14:00:00+00:00",
+      "balance_g": null,
+      "grams": 12.6,
+      "id": "usage-1",
+      "job_id": 51,
+      "job_name": "Bracket",
+      "kind": "print",
+      "printer_id": 9,
+      "printer_name": "P1S-09"
+    },
+    {
+      "actor": null,
+      "at": "2026-01-01T13:00:00+00:00",
+      "balance_g": null,
+      "grams": 4.0,
+      "id": "usage-2",
+      "job_id": null,
+      "job_name": null,
+      "kind": "usage",
+      "printer_id": null,
+      "printer_name": null
+    },
+    {
+      "actor": null,
+      "at": "2026-01-01T12:00:00+00:00",
+      "balance_g": null,
+      "grams": 7.0,
+      "id": "usage-3",
+      "job_id": null,
+      "job_name": null,
+      "kind": "weigh",
+      "printer_id": null,
+      "printer_name": null
+    },
+    {
+      "actor": null,
+      "at": "2026-01-01T11:00:00+00:00",
+      "balance_g": null,
+      "grams": 8.0,
+      "id": "usage-4",
+      "job_id": null,
+      "job_name": null,
+      "kind": "edit",
+      "printer_id": null,
+      "printer_name": null
+    },
+    {
+      "actor": null,
+      "at": "2026-01-01T10:00:00+00:00",
+      "balance_g": null,
+      "grams": 5.0,
+      "id": "usage-5",
+      "job_id": null,
+      "job_name": null,
+      "kind": "manual",
+      "printer_id": null,
+      "printer_name": null
+    },
+    {
+      "actor": null,
+      "at": "2026-01-01T09:00:00+00:00",
+      "balance_g": null,
+      "grams": null,
+      "id": "rfid_undo-3",
+      "job_id": null,
+      "job_name": null,
+      "kind": "rfid_undo",
+      "printer_id": null,
+      "printer_name": null
+    },
+    {
+      "actor": null,
+      "at": "2026-01-01T08:00:00+00:00",
+      "balance_g": null,
+      "grams": null,
+      "id": "rfid_merge-2",
+      "job_id": null,
+      "job_name": null,
+      "kind": "rfid_merge",
+      "printer_id": 9,
+      "printer_name": "P1S-09"
+    }
+  ]
+}
