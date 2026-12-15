@@ -127,6 +127,13 @@ def education_reorder_request(user):
     group=next(g for g in listing.json()['printers'] if g['printer_id']==pid)
     return ("patch",f"/api/education/queues/jobs/{pid}/order",{"json":{"revision":group['revision'],"job_ids":[jid]}})
 
+def power_attest_request(user):
+    pid = plug_printer()
+    # Use an already finished command to exercise authorization without aging a live row.
+    assert SUPER.post(f"/api/printers/{pid}/plug/on").status_code == 200
+    [[operation, revision]] = sql("SELECT operation_nonce,revision FROM power_target_operations WHERE printer_id=:pid", pid=pid)
+    return ("post", f"/api/printers/{pid}/plug/blockers/{operation}/attest", {"json": {"confirm": "CHECKED", "revision": revision}})
+
 def recovery_request(user):
     pid = printer()
     jid = job(status="scheduled", printer_id=pid)
@@ -193,6 +200,7 @@ CASES = {
     "education.training_manage": lambda u: training_request(u, 'manage'),
     "education.training_take": lambda u: training_request(u, 'take'),
     "printers.dispatch_recovery": recovery_request,
+    "printers.power_attest": power_attest_request,
     "printers.answer_restart_question": restart_question_request,
     "users.restore_superadmin": restore_request,
     "education.reorder": education_reorder_request,
@@ -415,7 +423,8 @@ def test_widening_the_key_admits_the_previously_refused_role(matrix, key):
     r = matrix["results"][key]
     if key == "education.roster_manage":
         assert r["widened_refused"]["status"] == 403, r
-    elif key in {"users.restore_superadmin", "printers.dispatch_recovery", "printers.answer_restart_question"}:
+    elif key in {"users.restore_superadmin", "printers.dispatch_recovery", "printers.answer_restart_question",
+                 "printers.power_attest"}:
         # Recovery retains its independent admin floor. Widening the matrix must not bypass the independent Super Admin guard.
         assert _denied(r["widened_refused"]), r
     else:

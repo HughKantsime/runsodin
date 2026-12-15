@@ -1549,6 +1549,9 @@
         "admin",
         "operator"
       ],
+      "printers.power_attest": [
+        "admin"
+      ],
       "printers.reorder": [
         "admin",
         "operator"

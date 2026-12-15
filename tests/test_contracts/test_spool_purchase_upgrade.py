@@ -17,7 +17,7 @@ def test_legacy024_upgrade_preserves_raw_prices_without_purchase_adoption(tmp_pa
             patch.setattr(bootstrap,'RAW_REQUIRED_TABLES',bootstrap.RAW_REQUIRED_TABLES-{'spool_purchase_evidence'})
             maps=dict(bootstrap.RAW_REQUIRED_COLUMNS);maps.pop('spool_purchase_evidence');maps['spools']=maps['spools']-{'purchase_revision','purchase_evidence_nonce'}
             patch.setattr(bootstrap,'RAW_REQUIRED_COLUMNS',maps)
-            bootstrap.bootstrap_database(engine)
+            assert 'python:098-power-attested' in bootstrap.bootstrap_database(engine)['applied']
         with Session(engine) as db:
             db.execute(text("INSERT INTO filament_library(id,brand,name,material) VALUES(80,'Owned','Fixture','PLA')"))
             known=_create_spool(db,{'filament_id':80,'org_id':1,'price':0,'initial_weight_g':1000,'status':'active'},owner_org_id=1)

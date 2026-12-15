@@ -178,10 +178,11 @@ def _variants(tmp_path, archive, monkeypatch, current, check_released=True):
                 assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED065
             elif frozenset(base + prefix) == __import__('core.schema.preserved066', fromlist=['ledger_ids']).ledger_ids():
                 assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED066
-            elif (base_name == '027' and current[-1] == 'python:096-power-unsent'
-                  and prefix == current[:-1]):
-                from modules.system.pre026_restore_stage import POWER_GUARD_PRE096
-                assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is POWER_GUARD_PRE096
+            elif (base_name == '027' and current[-1] == 'python:098-power-attested'
+                  and prefix in (current[:-3], current[:-2], current[:-1])):
+                from modules.system.pre026_restore_stage import POWER_ERAS
+                contract = identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path)
+                assert POWER_ERAS[contract] == int(prefix[-1].split(':')[1][:3])
             elif frozenset(base + prefix) == __import__('core.schema.preserved086', fromlist=['ledger_ids']).ledger_ids():
                 assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED086
             elif frozenset(base + prefix) == __import__('core.schema.preserved057', fromlist=['ledger_ids']).ledger_ids():

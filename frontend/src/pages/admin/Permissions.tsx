@@ -61,7 +61,7 @@ const ACTION_GROUPS = [
   { label: 'Sublab operations', actions: ['products.square_manage', 'products.square_send', 'products.square_settle', 'products.recipes', 'products.inspections', 'products.outside_prints', 'products.operations', 'products.materials_manage', 'products.materials_preview', 'products.materials_receive', 'products.finishing', 'products.assortment', 'products.assortment_preview'] },
   { label: 'Jobs', actions: ['jobs.submit', 'jobs.create', 'jobs.edit', 'jobs.cancel', 'jobs.delete', 'jobs.start', 'jobs.complete'] },
   { label: 'Approval', actions: ['jobs.approve', 'jobs.reject', 'jobs.resubmit'] },
-  { label: 'Printers', actions: ['printers.answer_restart_question', 'printers.dispatch_recovery', 'printers.add', 'printers.edit', 'printers.delete', 'printers.slots', 'printers.reorder', 'printers.plug'] },
+  { label: 'Printers', actions: ['printers.answer_restart_question', 'printers.dispatch_recovery', 'printers.power_attest', 'printers.add', 'printers.edit', 'printers.delete', 'printers.slots', 'printers.reorder', 'printers.plug'] },
   { label: 'Models', actions: ['models.plates', 'models.create', 'models.edit', 'models.delete'] },
   { label: 'Spools', actions: ['spools.edit', 'spools.delete'] },
   { label: 'Archives', actions: ['archives.settle_filament'] },
@@ -71,6 +71,7 @@ const ACTION_GROUPS = [
 ]
 
 function formatName(key: string) {
+  if (key === 'printers.power_attest') return 'Clear smart plug blocks'
   // "jobs.create" → "Create", "printers" → "Printers", "education_reports" → "Education reports"
   if (key === 'orders.shopify_manage') return 'Manage Shopify orders (admin only)'
   const parts = key.split('.')
@@ -144,7 +145,7 @@ function MatrixTable({ title, groups, access, type, onToggle, saving, lockedPage
                           <div className="flex justify-center">
                             <Toggle
                               checked={isChecked}
-                              disabled={saving || !!lockedPages[item]}
+                              disabled={saving || !!lockedPages[item] || (item === 'printers.power_attest' && role !== 'admin')}
                               label={`${role}: ${item}`}
                               onChange={() => onToggle(type, item, role, !isChecked)}
                             />

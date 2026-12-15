@@ -8,8 +8,8 @@ from core.dispatch_claim_schema import PrinterDispatchClaim
 from core.dispatch_sender_schema import DispatchSenderRegistration
 
 _UNKNOWN = "The outcome of an earlier smart plug command is unknown. "
-UNCONFIRMED_POWER = _UNKNOWN + "Print starts and manual plug control for this printer are paused until this is resolved."
-UNCONFIRMED_PLUG = _UNKNOWN + "Manual control of this plug is paused until this is resolved."
+UNCONFIRMED_POWER = _UNKNOWN + "Print starts and manual plug control for this printer are paused until this is resolved. An administrator can clear it on the printer's page."
+UNCONFIRMED_PLUG = _UNKNOWN + "Manual control of this plug is paused until this is resolved. An administrator can clear it on the printer's page."
 _BUSY = 'An unresolved dispatch claim or sender blocks dispatch; reconcile before retrying'
 
 

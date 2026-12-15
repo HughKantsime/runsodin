@@ -34,6 +34,12 @@ def test_each_registered_migration_validates_on_the_booted_schema(tmp_path):
         bootstrap_database(engine)
         with engine.connect() as connection:
             for _migration_id, module_name in POST027_MIGRATIONS:
-                importlib.import_module(module_name).validate(connection)
+                if _migration_id == 'python:096-power-unsent':
+                    # 098 supersedes the exact 096 table and guard. Exercise
+                    # the recorded predecessor through its bootstrap validator.
+                    from core.schema.migrator import apply_python_migration
+                    assert apply_python_migration(connection, module_name) is False
+                else:
+                    importlib.import_module(module_name).validate(connection)
     finally:
         engine.dispose()

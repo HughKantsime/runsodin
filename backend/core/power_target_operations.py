@@ -12,7 +12,7 @@ import re
 from uuid import uuid4
 from core import power_target_operation_schema as schema
 from core.schema.migrator import MigrationError
-
+from core.power_sender_deadline import SenderDeadline
 
 class PowerStorageError(RuntimeError): pass
 
@@ -42,6 +42,7 @@ class _StorageOwner:
     owner_nonce: str = field(repr=False)
     process_id: int = field(repr=False)
     seal: object = field(repr=False, compare=False)
+    deadline: SenderDeadline | None = None
 
 
 def _history(executor, *, settling=False):
@@ -61,12 +62,20 @@ def _history(executor, *, settling=False):
         return
     if tuple(row) != (hashlib.sha256(Path(current.__file__).read_bytes()).hexdigest(), wanted[1]):
         raise PowerStorageError('Recorded power guard required')
+    attested = import_module('core.schema.migrations.098_power_attested')
+    row = schema.one(executor, 'SELECT checksum,dialect FROM odin_schema_migrations WHERE migration_id=?',
+                     (attested.MIGRATION_ID,))
+    if row is not None:
+        if tuple(row) != (hashlib.sha256(Path(attested.__file__).read_bytes()).hexdigest(), wanted[1]):
+            raise PowerStorageError('Recorded power guard required')
+        current = attested
     if settling:
         # Bootstrap checks all retained history. Do not rescan completed rows
         # under the journal lock for each startup batch.
         current.validate_boundary(executor)
     else:
         current.validate(executor)
+    return current is attested
 
 
 def _valid(facts):
@@ -87,17 +96,20 @@ def _valid(facts):
 
 def _lookup_replay(executor, facts):
     """Storage comparison only; caller must revalidate selected credential first."""
-    _valid(facts); _history(executor)
+    _valid(facts)
+    has_attestation = _history(executor)
     if facts.request_nonce is None: return None
     names = tuple(PowerFacts.__dataclass_fields__)
-    row = schema.one(executor,'SELECT '+','.join(names)+',state,outcome FROM '+schema.TABLE+' WHERE request_nonce=?',(facts.request_nonce,))
+    marker = 'attested_at' if has_attestation else 'NULL'
+    row = schema.one(executor,'SELECT '+','.join(names)+',state,outcome,'+marker+' FROM '+schema.TABLE+' WHERE request_nonce=?',(facts.request_nonce,))
     if row is None: return None
     if tuple(row[:len(names)]) != tuple(getattr(facts,n) for n in names): raise PowerStorageError('Power request nonce conflicts')
-    if row[-2] != 'complete' or row[-1] == 'not_sent': raise PowerStorageError('Original power operation is not completed')
-    return row[-1]  # Retained reported outcome; no current observation/cache/command.
+    if row[-1] is not None: raise PowerStorageError('A cleared command cannot be replayed')
+    if row[-3] != 'complete' or row[-2] == 'not_sent': raise PowerStorageError('Original power operation is not completed')
+    return row[-2]  # Retained reported outcome; no current observation/cache/command.
 
 
-def _stage_operation(executor, facts):
+def _stage_operation(executor, facts, *, deadline=None):
     _valid(facts); _history(executor)
     if facts.request_nonce is not None and schema.one(executor,'SELECT 1 FROM '+schema.TABLE+' WHERE request_nonce=?',(facts.request_nonce,)):
         raise PowerStorageError('Power request nonce already retained')
@@ -105,7 +117,7 @@ def _stage_operation(executor, facts):
     names = ('operation_nonce','owner_nonce',*PowerFacts.__dataclass_fields__,'state','revision')
     values = (operation,owner,*(getattr(facts,n) for n in PowerFacts.__dataclass_fields__),'preparing',0)
     schema.execute(executor,'INSERT INTO '+schema.TABLE+'('+','.join(names)+') VALUES('+','.join('?' for _ in names)+')',values)
-    return _StorageOwner(operation,owner,os.getpid(),_SEAL)
+    return _StorageOwner(operation,owner,os.getpid(),_SEAL,deadline)
 
 
 def _stage_transition(executor, owner, expected_revision, expected_state, state, *, outcome=None, reason=None):

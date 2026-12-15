@@ -225,7 +225,13 @@ def validate_database(path: Path) -> dict[str, object]:
             power_unsent = "migration_id" in all_columns.get("odin_schema_migrations", ()) and connection.execute(
                 "SELECT 1 FROM odin_schema_migrations WHERE migration_id='python:096-power-unsent'"
             ).fetchone() is not None
+            power_attested = "migration_id" in all_columns.get("odin_schema_migrations", ()) and connection.execute(
+                "SELECT 1 FROM odin_schema_migrations WHERE migration_id='python:098-power-attested'"
+            ).fetchone() is not None
+            if power_attested and not power_unsent:
+                raise BackupValidationError("Backup is missing a smart plug update")
             allowed_triggers = _canonical_sqlite_triggers(
+                power_attested=power_attested,
                 power_unsent=power_unsent,
                 publication_recovery="abandoned_at" in all_columns.get("timelapse_publications", ()),
                 frame_retirement="retiring_reason" in all_columns.get("timelapse_frame_namespaces", ()),
@@ -242,7 +248,7 @@ def validate_database(path: Path) -> dict[str, object]:
                         "Backup contains unexpected triggers or views"
                     )
             present_guards = {name for kind, name, _, _ in objects if kind == 'trigger'}
-            required_guards = _required_sqlite_guards(all_columns, allowed_triggers, present_guards)
+            required_guards = _required_sqlite_guards(all_columns, allowed_triggers, present_guards, power_attested=power_attested)
             if required_guards - present_guards:
                 raise BackupValidationError('Backup is missing required canonical trigger guards')
         finally:

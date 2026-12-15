@@ -10,7 +10,7 @@ def valid_power_topic(topic):
             and not any(ord(char) < 32 or ord(char) == 127 or char in '+#' for char in topic))
 
 
-def send_owned_mqtt_on(snapshot, topic, deadline):
+def send_owned_mqtt_on(snapshot, topic, deadline, *, before_write=None):
     """One explicit ON publication; acknowledgment is not a power observation.
 
     No reconnect or application retry. MQTT QoS1 is at-least-once delivery,
@@ -31,6 +31,14 @@ def send_owned_mqtt_on(snapshot, topic, deadline):
         # ITAR mode: one lookup, public refused, connected to the checked address.
         client = mqtt_client(snapshot.host, snapshot.port, mqtt.CallbackAPIVersion.VERSION2,
                              protocol=mqtt.MQTTv311, reconnect_on_failure=False)
+        if before_write is not None:
+            # publish() can just enqueue. Guard each actual write by the
+            # owned Paho loop too, including partial packets and retries.
+            send = client._sock_send
+            def guarded_send(buf):
+                before_write()
+                return send(buf)
+            client._sock_send = guarded_send
         def on_connect(client, userdata, flags, reason_code, properties=None):
             code = getattr(reason_code, 'value', reason_code)
             if type(code) is not int or code != 0:
@@ -56,6 +64,8 @@ def send_owned_mqtt_on(snapshot, topic, deadline):
             return 'refused'
         attempted = True
         outcome = 'uncertain'
+        if before_write is not None:
+            before_write()
         receipt = client.publish(topic, 'ON', qos=1, retain=False)
         if not isinstance(receipt.rc, int) or isinstance(receipt.rc, bool) or receipt.rc != 0:
             return 'uncertain'

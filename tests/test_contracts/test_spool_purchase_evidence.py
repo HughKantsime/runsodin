@@ -29,6 +29,7 @@ def prior024_standalone_fixture(monkeypatch):
 def purchase_db(review_db):
     review_db.commit()
     with review_db.get_bind().begin() as c:
+        assert c.scalar(text("SELECT 1 FROM odin_schema_migrations WHERE migration_id='python:098-power-attested'"))
         c.exec_driver_sql('BEGIN IMMEDIATE');M.apply(c)
         c.execute(text("INSERT INTO filament_library(id,brand,name,material) VALUES(80,'Owned','Fixture','PLA')"))
     return review_db

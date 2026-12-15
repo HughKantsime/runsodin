@@ -27,7 +27,7 @@ const blockers: Record<string, string> = {
   authority_unavailable: 'Job authority is unavailable in your scope.',
 }
 
-export default function DispatchRecoveryPanel({ printerId }: { printerId: number }) {
+export default function DispatchRecoveryPanel({ printerId, suppressQuiet }: { printerId: number; suppressQuiet?: boolean }) {
   const client = useQueryClient()
   const submitting = useRef(false)
   const refreshButton = useRef<HTMLButtonElement>(null)
@@ -89,6 +89,7 @@ export default function DispatchRecoveryPanel({ printerId }: { printerId: number
   // not a block of warnings at the top of every printer page.
   const quiet = !data?.restart_question && !notice && !query.isError && !query.isPending && !!data
     && (data.state === 'no_retained_claim' || (data.state === 'investigation_required' && (data.blockers || []).every(code => code === 'evidence_authority_unavailable')))
+  if (quiet && suppressQuiet) return null
   if (quiet) return <details className="mb-6 text-sm text-[var(--brand-text-muted)]" data-testid="dispatch-recovery-quiet">
     <summary className="cursor-pointer">Dispatch recovery: nothing to recover</summary>
     <p className="mt-2">{data.state === 'no_retained_claim'

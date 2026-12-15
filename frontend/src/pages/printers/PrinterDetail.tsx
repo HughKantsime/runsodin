@@ -17,7 +17,7 @@ import { PrinterDetailOverview } from '../../components/foundry/PrinterSurfaces'
 import { displayName } from '../../utils/displayName'
 import MaintenanceBanner from '../../components/printers/MaintenanceBanner'
 import InstalledNozzles from '../../components/printers/InstalledNozzles'
-import DispatchRecoveryPanel from '../../components/printers/DispatchRecoveryPanel'
+import PowerBlockerCard from '../../components/printers/PowerBlockerCard'
 import TraySettings from '../../components/printers/TraySettings'
 import PauseCause from '../../components/printers/PauseCause'
 import { SupportLevelBadge, ExperimentalOptIn } from '../../components/printers/SupportLevel'
@@ -178,7 +178,7 @@ export default function PrinterDetail() {
       </div>
 
       <MaintenanceBanner printerId={Number(id)} editable />
-      <DispatchRecoveryPanel printerId={Number(id)} />
+      <PowerBlockerCard key={id} printerId={Number(id)} />
 
       {/* Current Job */}
       <Card className="mb-6">

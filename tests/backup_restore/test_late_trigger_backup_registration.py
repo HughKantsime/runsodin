@@ -19,15 +19,17 @@ def _columns(path):
 def test_current_union_and_every_missing_guard_refused(review_db, tmp_path):
     path = Path(review_db.get_bind().url.database)
     allowed = service._canonical_sqlite_triggers()
-    # 107 pre-070 guards, two printer existence triggers, two serial packing triggers (migration 084).
-    assert len(allowed) == 111
+    # 107 pre-070, two printer, two packing and three attempt evidence guards.
+    # Three timelapse guards and one to clear observations when a power operation closes.
+    assert len(allowed) == 118
     with sqlite3.connect(path) as db:
         actual = {name: (table, service._normalized_schema_sql(sql)) for name, table, sql in db.execute(
             "SELECT name,tbl_name,sql FROM sqlite_master WHERE type='trigger'")}
     assert actual == allowed
     assert service.validate_database(path)['table_count'] > 30
     # Admission requires the supported dependency families present in this DB.
-    required = service._required_sqlite_guards(_columns(path), allowed)
+    required = service._required_sqlite_guards(_columns(path), allowed, power_attested=True)
+    assert {'ptop_insert_guard', 'ptop_update_guard', 'ptop_delete_guard', 'ptop_clear_observations'} <= required
     assert {'print_jobs_printer_exists_insert', 'print_jobs_printer_exists_update'} <= required
     assert {'maintenance_print_insert', 'maintenance_print_update'} <= required
     measured = importlib.import_module('core.schema.migrations.039_measured_filament')
@@ -49,6 +51,10 @@ def test_every_dependency_column_and_table_is_required(review_db, tmp_path):
     columns = _columns(path)
     allowed = service._canonical_sqlite_triggers()
     service._required_sqlite_guards(columns, allowed)
+    for name in ('host_boot_id', 'operation_nonce', 'first_seen_boottime_ns'):
+        incomplete = {**columns, 'power_operation_observations': set(columns['power_operation_observations']) - {name}}
+        with pytest.raises(service.BackupValidationError, match='incomplete supported trigger dependencies'):
+            service._required_sqlite_guards(incomplete, allowed, power_attested=True)
     maps = [service._COST_COLUMNS, service._SOURCE_COLUMNS, service._MEMBERSHIP_COLUMNS,
             service._PURCHASE_COLUMNS, service._ORIGIN_COLUMNS,
             {'power_target_operations': service._POWER_COLUMNS,
@@ -67,7 +73,7 @@ def test_every_dependency_column_and_table_is_required(review_db, tmp_path):
                 with pytest.raises(service.BackupValidationError, match='incomplete supported trigger dependencies'):
                     service._required_sqlite_guards(changed, allowed)
     # Actual owned SQLite copies refuse removed dependency tables before restore.
-    for table in ('cost_identities','cost_job_bindings','cost_source_lifetimes',
+    for table in ('power_operation_observations','cost_identities','cost_job_bindings','cost_source_lifetimes',
                   'timelapse_media_versions','audit_actor_erasures','cost_global_origin_exclusions','job_id_high_water'):
         candidate = tmp_path / 'dependency.sqlite'
         with sqlite3.connect(path) as original, sqlite3.connect(candidate) as copy:
@@ -100,7 +106,7 @@ def test_late_packaged_integrity_failure_closed(review_db,monkeypatch,suffix):
     module = importlib.import_module('core.schema.migrations.'+suffix)
     def unavailable():
         raise RuntimeError('synthetic source mismatch')
-    monkeypatch.setattr(module,'job_id_triggers' if suffix.startswith('055_') else 'sqlite_triggers' if suffix.startswith(('037_', '038_', '039_', '040_', '049_', '056_', '061_')) else '_source',unavailable)
+    monkeypatch.setattr(module,'job_id_triggers' if suffix.startswith('055_') else 'sqlite_triggers' if suffix.startswith(('037_', '038_', '039_', '040_', '049_', '056_', '061_', '089_')) else '_source',unavailable)
     with pytest.raises(service.BackupValidationError, match='Packaged backup trigger contract is unavailable'):
         service.validate_database(Path(review_db.get_bind().url.database))
 

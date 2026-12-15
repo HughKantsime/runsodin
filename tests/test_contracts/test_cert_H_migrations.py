@@ -30,6 +30,8 @@ from tests.fixtures.database_legacy import FIXTURE_NAMES, build_fixture  # noqa:
 CLAIMED_TABLES = ("api_tokens", "active_sessions", "token_blacklist", "quota_usage",
                   "model_revisions", "report_schedules", "timelapses")
 CLAIMED_COLUMNS = {
+    "power_operation_observations": ("operation_nonce", "host_boot_id", "first_seen_boottime_ns"),
+    "power_target_operations": ("attested_at", "attested_by", "attested_by_name"),
     "users": ("mfa_enabled", "mfa_secret", "quota_grams", "quota_hours", "quota_jobs", "quota_period"),
     "jobs": ("charged_to_user_id", "charged_to_org_id"),
     "groups": ("is_org", "branding_json", "settings_json"),

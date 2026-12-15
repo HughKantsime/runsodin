@@ -1,6 +1,6 @@
 """B235. Exercise the 027 journal through the fence, never by seeding its rows."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import json
 from threading import Barrier
 from datetime import datetime, timedelta
@@ -12,7 +12,7 @@ import socket
 import time
 from unittest.mock import Mock
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import create_engine, event, text
@@ -29,9 +29,9 @@ PLUG = '192.0.2.13'
 ON_REPLY = b'HTTP/1.1 200 OK\r\nContent-Length: 14\r\n\r\n{"POWER":"ON"}'
 POWER_REFUSAL = 'Power command was refused or its outcome is uncertain; reconcile before retrying.'
 UNCONFIRMED = ("The outcome of an earlier smart plug command is unknown. "
-               "Print starts and manual plug control for this printer are paused until this is resolved.")
+               "Print starts and manual plug control for this printer are paused until this is resolved. An administrator can clear it on the printer's page.")
 PLUG_ONLY = ("The outcome of an earlier smart plug command is unknown. "
-             "Manual control of this plug is paused until this is resolved.")
+             "Manual control of this plug is paused until this is resolved. An administrator can clear it on the printer's page.")
 
 
 def _client(engine):
@@ -40,11 +40,16 @@ def _client(engine):
     from modules.jobs.routes import dispatch_status, jobs_lifecycle
     from modules.printers import routes_crud, routes_dispatch_recovery, routes_smart_plug
 
-    def database():
+    from core.audit_actor import register_request_session
+    from core.middleware.audit_actor import AuditActorMiddleware
+
+    def database(request: Request):
         with Session(engine) as db:
+            register_request_session(db, request)
             yield db
 
     app = FastAPI()
+    app.add_middleware(AuditActorMiddleware)
     register_error_handlers(app)
     app.dependency_overrides[get_db] = database
     for module in (routes_smart_plug, routes_dispatch_recovery, routes_crud, jobs_lifecycle, dispatch_status):
@@ -63,13 +68,13 @@ def _child_engine(url):
     return engine
 
 
-def _worker(channel, sender, config, deadline):
+def _worker(channel, sender, config, deadline, *, parent_pid):
     # Only substitute the connection. The real spawned HTTP worker writes the
     # request and reads the reply through urllib, without opening a TCP socket.
     from http.client import HTTPConnection
     from modules.printers.plug_power_acquisition import _http_power_worker
     HTTPConnection.connect = lambda connection: setattr(connection, 'sock', channel)
-    _http_power_worker(sender, config, deadline)
+    _http_power_worker(sender, config, deadline, parent_pid=parent_pid)
 
 
 def _owner(url, fault, channel):
@@ -243,8 +248,57 @@ def _recovery(client, engine):
         assert conn.scalar(text('SELECT count(*) FROM dispatch_recovery_history')) == 0
 
 
+BOOT = 'a' * 32
+SECOND = 1_000_000_000
+
+
+def test_linux_boot_sample_removes_time_namespace_offset(monkeypatch):
+    from modules.printers import power_blockers
+    monkeypatch.setattr(power_blockers, 'sys', Mock(platform='linux'))
+    clock = Mock(CLOCK_BOOTTIME=7)
+    clock.clock_gettime_ns.return_value = 377 * SECOND + 42
+    monkeypatch.setattr(power_blockers, 'time', clock)
+    files = {
+        '/proc/sys/kernel/random/boot_id': 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\n',
+        '/proc/self/timens_offsets': 'monotonic 0 0\nboottime 360 42\n',
+    }
+    paths = Mock(side_effect=lambda path: Mock(read_text=lambda **kw: files[path]))
+    monkeypatch.setattr(power_blockers, 'Path', paths)
+    assert power_blockers._boot_sample() == (BOOT, 17 * SECOND)
+    clock.clock_gettime_ns.assert_called_once_with(clock.CLOCK_BOOTTIME)
+    files['/proc/sys/kernel/random/boot_id'] = ''
+    assert power_blockers._boot_sample() is None
+
+
+def test_darwin_boot_sample_uses_sleep_counting_clock(monkeypatch):
+    import ctypes
+    from modules.printers import power_blockers
+    monkeypatch.setattr(power_blockers, 'sys', Mock(platform='darwin'))
+    clock = Mock(CLOCK_MONOTONIC=6)
+    clock.clock_gettime_ns.return_value = 17 * SECOND
+    monkeypatch.setattr(power_blockers, 'time', clock)
+    def read(name, value, *args):
+        assert name == b'kern.bootsessionuuid'
+        value.value = b'AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA'
+        return 0
+    kernel = Mock(sysctlbyname=read)
+    monkeypatch.setattr(ctypes, 'CDLL', lambda lib: kernel)
+    assert power_blockers._boot_sample() == (BOOT, 17 * SECOND)
+    clock.clock_gettime_ns.assert_called_once_with(clock.CLOCK_MONOTONIC)
+    kernel.sysctlbyname = lambda *args: -1
+    assert power_blockers._boot_sample() is None
+
+
 @pytest.fixture
-def configured(native_engine, tmp_path, monkeypatch):
+def boot_clock(monkeypatch):
+    from modules.printers import power_blockers
+    sample = Mock(return_value=(BOOT, 17 * SECOND))
+    monkeypatch.setattr(power_blockers, '_boot_sample', sample)
+    return sample
+
+
+@pytest.fixture
+def configured(native_engine, tmp_path, monkeypatch, boot_clock):
     from core import auth, db_compat
     from modules.printers.services import configured_identity
 
@@ -291,7 +345,8 @@ def test_retained_power_operation(configured, monkeypatch, fault, state, revisio
     adapter = Mock(return_value=(True, 'Synthetic accepted'))
     monkeypatch.setattr(dispatch, '_dispatch_moonraker', adapter)
     device, channel = socket.socketpair()
-    with device, channel, _week_later(engine), _client(engine) as client:
+    with device, channel, ExitStack() as clocks, _client(engine) as client:
+        clocks.enter_context(_week_later(engine))
         device.settimeout(5)
         channel.settimeout(5)
         monkeypatch.setattr(workers, '_http_power_worker', partial(_worker, channel))
@@ -343,6 +398,9 @@ def test_retained_power_operation(configured, monkeypatch, fault, state, revisio
         power.assert_not_called()
         adapter.assert_not_called()
 
+        # Spawned children see real host clocks. Restore the parent's clocks
+        # before authorizing a new command with a shared absolute deadline.
+        clocks.close()
         # Dispatch uses a separate automatic ON path that does not stage a 027 row.
         device.sendall(ON_REPLY)
         response = client.post('/jobs/54/dispatch?wait=true')
@@ -540,3 +598,438 @@ def test_two_workers_close_only_once(configured):
         assert sorted(worker.result() for worker in workers) == [0, 1]
     assert _journal(engine)['outcome'] == 'on_observed'
     _audit(engine, 'release_pending')
+
+
+BLOCKERS = '/printers/59/plug/blockers'
+
+
+def _attest(client, operation, path=BLOCKERS, *, revision=1):
+    return client.post(f'{path}/{operation}/attest', json={'confirm': 'CHECKED', 'revision': revision})
+
+
+def _historical(engine):
+    from ops.database_parity.post027_restore_native import historical_power_rows
+    with engine.begin() as c:
+        historical_power_rows(c)
+
+
+@pytest.mark.parametrize('fault', ['after_reply', 'lost_reply'])
+def test_attest_and_resume(configured, monkeypatch, fault, boot_clock):
+    engine, _ = configured
+    _reproduce(engine, fault)
+    row = _journal(engine)
+    adapter, power = _inert_commands(monkeypatch)
+    with _client(engine) as client:
+        _refused_dispatch(client)
+        _refused_power(client, 59, 'on')
+        listed = client.get(BLOCKERS)
+        assert listed.status_code == 200, listed.text
+        item, = listed.json()
+        assert item['operation'] == row['operation_nonce'] and item['command'] == 'ON'
+        assert item['automatic'] is False and 0 < item['seconds_remaining'] <= 300
+        too_soon = _attest(client, item['operation'], revision=item['revision'])
+        assert too_soon.status_code == 409
+        assert 0 < too_soon.json()['detail']['seconds_remaining'] <= 300
+        _historical(engine)
+        boot_clock.return_value = (BOOT, 317 * SECOND)
+        assert _attest(client, item['operation'], revision=item['revision']).json()['status'] == 'cleared'
+        assert client.get(BLOCKERS).json() == []
+        assert _journal(engine)['outcome'] == 'operator_attested'
+        replay = client.post('/printers/59/plug/on', headers={'X-Power-Request-Nonce': row['request_nonce']})
+        assert replay.status_code == 409
+        power.assert_not_called()
+        assert client.post('/printers/59/plug/on').status_code == 200
+        assert client.post('/jobs/53/dispatch?wait=true').status_code == 200
+        adapter.assert_called_once()
+        assert power.call_count == 2
+
+
+def _stage(engine, pid=59, *, destination=None, target=None, start=True):
+    from core.power_target_operations import _stage_operation, _stage_transition, PowerFacts
+    from modules.printers.power_fence import _destination
+    with engine.begin() as c:
+        owner = _stage_operation(c, PowerFacts(pid, target or f'{pid:064x}', 'a'*64,
+            destination or (_destination(dict(type='tasmota', host=PLUG)) if pid == 59 else f'{pid:064x}'),
+            'manual_off', request_nonce=f'{pid:032x}', actor_user_id=3,
+            auth_kind='bearer_jwt', authority_key='b'*64))
+        if start:
+            _stage_transition(c, owner, 0, 'preparing', 'command_started')
+        return owner
+
+
+def _observations(engine):
+    with engine.connect() as c:
+        return c.execute(text("SELECT operation_nonce,host_boot_id,first_seen_boottime_ns "
+                              "FROM power_operation_observations ORDER BY operation_nonce,host_boot_id")).all()
+
+
+def _wait(response, seconds):
+    assert response.status_code == 409, response.text
+    detail = response.json()['detail']
+    assert detail['code'] == 'too_young' and detail['seconds_remaining'] == seconds
+    return detail['message']
+
+
+def _ready(engine, boot_clock):
+    _historical(engine)
+    with _client(engine) as client:
+        assert client.get(BLOCKERS).json()[0]['seconds_remaining'] == 300
+    boot_clock.return_value = (BOOT, 317 * SECOND)
+
+
+def _observe_in_worker(url):
+    from core.schema.bootstrap import configure_orm
+    from modules.printers import power_blockers
+    engine = _child_engine(url)
+    configure_orm()
+    power_blockers._boot_sample = lambda: (BOOT, 17 * SECOND)
+    with _client(engine) as client:
+        assert client.get(BLOCKERS).json()[0]['seconds_remaining'] == 300
+    engine.dispose()
+
+
+def test_observation_survives_worker_recycling(configured, boot_clock):
+    engine, _ = configured
+    op = _stage(engine).operation_nonce
+    _historical(engine)
+    worker = multiprocessing.get_context('spawn').Process(target=_observe_in_worker, args=(engine.url,))
+    worker.start()
+    worker.join(90)
+    if worker.is_alive():
+        worker.kill()
+        worker.join()
+    assert worker.exitcode == 0
+    assert _observations(engine) == [(op, BOOT, 17 * SECOND)]
+    with _client(engine) as client:
+        boot_clock.return_value = (BOOT, 317 * SECOND - 1)
+        _wait(_attest(client, op), 1)
+        boot_clock.return_value = (BOOT, 317 * SECOND)
+        assert _attest(client, op).json()['status'] == 'cleared'
+    assert _observations(engine) == []
+
+
+def test_first_attest_persists_observation_and_second_writer_keeps_it(configured, boot_clock):
+    engine, _ = configured
+    op = _stage(engine).operation_nonce
+    _historical(engine)
+    before = _journal(engine)
+    with _client(engine) as first:
+        _wait(_attest(first, op), 300)
+    boot_clock.return_value = (BOOT, 118 * SECOND)
+    with _client(engine) as second:
+        item, = second.get(BLOCKERS).json()
+        assert item['revision'] == 1 and item['seconds_remaining'] == 199
+        _wait(_attest(second, op), 199)
+    assert _observations(engine) == [(op, BOOT, 17 * SECOND)]
+    assert _journal(engine) == before
+
+
+def test_six_minute_wall_step_cannot_shorten_wait(configured, boot_clock, monkeypatch):
+    engine, _ = configured
+    op = _stage(engine).operation_nonce
+    # Make the real SQL age guard eligible, so it cannot mask an early API clearance.
+    _historical(engine)
+    wall = time.time
+    with _client(engine) as client:
+        assert client.get(BLOCKERS).json()[0]['seconds_remaining'] == 300
+        monkeypatch.setattr(time, 'time', lambda: wall() + 360)
+        with _advance_database(engine, 360):
+            item, = client.get(BLOCKERS).json()
+            assert item['seconds_remaining'] == 300
+            assert _wait(_attest(client, op), 300) == item['wait_message']
+            boot_clock.return_value = (BOOT, 316 * SECOND)
+            _wait(_attest(client, op), 1)
+    assert _journal(engine)['state'] == 'command_started'
+
+
+def test_hosts_wait_independently_and_close_removes_all_observations(configured, boot_clock):
+    engine, _ = configured
+    op = _stage(engine).operation_nonce
+    _ready(engine, boot_clock)
+    with _client(engine) as client:
+        boot_clock.return_value = ('b' * 32, 5000 * SECOND)
+        _wait(_attest(client, op), 300)
+        boot_clock.return_value = ('b' * 32, 5030 * SECOND)
+        assert client.get(BLOCKERS).json()[0]['seconds_remaining'] == 270
+        assert len(_observations(engine)) == 2
+        boot_clock.return_value = (BOOT, 347 * SECOND)
+        assert _attest(client, op).json()['status'] == 'cleared'
+    assert _observations(engine) == []
+
+
+def test_reboot_restarts_wait(configured, boot_clock):
+    engine, _ = configured
+    op = _stage(engine).operation_nonce
+    _ready(engine, boot_clock)
+    with _client(engine) as client:
+        boot_clock.return_value = ('c' * 32, SECOND)
+        assert client.get(BLOCKERS).json()[0]['seconds_remaining'] == 300
+        boot_clock.return_value = ('c' * 32, 300 * SECOND)
+        _wait(_attest(client, op), 1)
+        boot_clock.return_value = ('c' * 32, 301 * SECOND)
+        assert _attest(client, op).json()['status'] == 'cleared'
+
+
+def test_unreadable_boot_refuses_without_countdown_or_observation(configured, boot_clock):
+    engine, _ = configured
+    op = _stage(engine).operation_nonce
+    _historical(engine)
+    boot_clock.return_value = None
+    with _client(engine) as client:
+        item, = client.get(BLOCKERS).json()
+        assert item['seconds_remaining'] is None
+        refusal = _attest(client, op)
+        assert refusal.status_code == 409
+        detail = refusal.json()['detail']
+        assert detail['code'] == 'clock_unavailable' and 'seconds_remaining' not in detail
+        assert detail['message'] == item['wait_message'] and 'cannot' in detail['message']
+        assert _observations(engine) == []
+        boot_clock.return_value = (BOOT, 1000 * SECOND)
+        _wait(_attest(client, op), 300)
+
+
+def test_wait_uses_larger_of_database_age_and_host_wait(configured, boot_clock, monkeypatch):
+    from modules.printers import power_blockers
+    from modules.printers.power_fence import _utc
+    engine, _ = configured
+    op = _stage(engine).operation_nonce
+    with _client(engine) as client:
+        _wait(_attest(client, op), 300)
+        boot_clock.return_value = (BOOT, 400 * SECOND)
+        now = _utc(_journal(engine)['command_started_at']) + timedelta(seconds=282, milliseconds=900)
+        monkeypatch.setattr(power_blockers, '_settlement_times', lambda conn: (now, None))
+        assert client.get(BLOCKERS).json()[0]['seconds_remaining'] == 18
+        _wait(_attest(client, op), 18)
+
+
+def test_listing_does_not_disrupt_sender_or_observe_unrelated_printer(configured):
+    from core.power_target_operations import _stage_transition
+    engine, _ = configured
+    owner = _stage(engine)
+    _stage(engine, 61)
+    with _client(engine) as client:
+        assert client.get(BLOCKERS).json()[0]['operation'] == owner.operation_nonce
+        assert _observations(engine) == [(owner.operation_nonce, BOOT, 17 * SECOND)]
+        with engine.begin() as c:
+            _stage_transition(c, owner, 1, 'command_started', 'release_pending', outcome='off_observed')
+            _stage_transition(c, owner, 2, 'release_pending', 'complete')
+        assert _observations(engine) == []
+        assert client.get(BLOCKERS).json() == []
+
+
+def test_attest_requires_the_listed_revision(configured, monkeypatch, boot_clock):
+    from core.power_target_operations import _stage_transition
+    engine, _ = configured
+    owner = _stage(engine)
+    op = owner.operation_nonce
+    _ready(engine, boot_clock)
+    with _client(engine) as client:
+        row, = client.get(BLOCKERS).json()
+        assert row['revision'] == 1
+        with engine.begin() as c:
+            _stage_transition(c, owner, 1, 'command_started', 'cleanup_uncertain', reason='command_uncertain')
+        assert client.post(f'{BLOCKERS}/{op}/attest', json={'confirm': 'CHECKED'}).status_code == 422
+        stale = _attest(client, op, revision=row['revision'])
+        assert stale.status_code == 409 and stale.json()['detail']['code'] == 'changed'
+        assert _journal(engine)['state'] == 'cleanup_uncertain'
+        assert _attest(client, op, revision=2).json()['status'] == 'cleared'
+
+
+def test_attest_concurrent_and_audit(configured, monkeypatch, boot_clock):
+    engine, _ = configured
+    operation = _stage(engine).operation_nonce
+    _ready(engine, boot_clock)
+    ready = Barrier(2)
+
+    def clear(_):
+        with _client(engine) as client:
+            ready.wait(timeout=10)
+            return _attest(client, operation).json()
+
+    with ThreadPoolExecutor(2) as pool:
+        results = sorted(pool.map(clear, range(2)), key=lambda r: r['status'])
+    assert [r['status'] for r in results] == ['already_cleared', 'cleared']
+    assert results[0]['attested_by_name'] == 'admin' and results[0]['attested_at']
+    with engine.connect() as c:
+        audit = c.execute(text("SELECT actor_user_id,details FROM audit_logs WHERE action='power_operation_attested'")).one()
+        assert audit.actor_user_id == 3
+        details = json.loads(audit.details) if isinstance(audit.details, str) else audit.details
+        assert details['operation'] == operation and details['age'] >= 300
+
+
+def test_attest_authority_and_three_matches(configured, monkeypatch, boot_clock):
+    from core.dependencies import get_current_user
+    from modules.printers.power_fence import _destination
+    engine, target = configured
+    with engine.begin() as c:
+        c.execute(text("INSERT INTO printers(id,name,is_active,org_id) VALUES "
+                       "(61,'Same',TRUE,1),(62,'Other',TRUE,2),(63,'Unrelated',TRUE,1)"))
+    a = _stage(engine, destination='d'*64).operation_nonce
+    b = _stage(engine, 61, target=target).operation_nonce
+    c = _stage(engine, 62, destination=_destination(dict(type='tasmota', host=PLUG))).operation_nonce
+    d = _stage(engine, 63).operation_nonce
+    _historical(engine)
+    with _client(engine) as client:
+        for op in (c, d, 'f'*32):
+            assert _attest(client, op).status_code == 404
+            assert client.get(f'{BLOCKERS}/{op}/plug-state').status_code == 404
+        hidden = '/printers/62/plug/blockers'
+        assert client.get(hidden).status_code == 404
+        assert client.get(f'{hidden}/{c}/plug-state').status_code == 404
+        assert _attest(client, c, hidden).status_code == 404
+        assert client.post(f'{BLOCKERS}/{a}/attest', json={'confirm':'checked', 'revision': 1}).status_code == 422
+        for role, kind in [('admin', 'user_api_token'), ('operator', 'session_jwt')]:
+            user = dict(id=3, username='admin', role=role, group_id=1, _auth_kind=kind)
+            client.app.dependency_overrides[get_current_user] = lambda: user
+            assert _attest(client, a).status_code == 403
+            assert client.get(f'{BLOCKERS}/{a}/plug-state').status_code == 403
+            assert _observations(engine) == []
+            if role == 'operator':
+                assert a in [r.get('operation') for r in client.get(BLOCKERS).json()]
+        del client.app.dependency_overrides[get_current_user]
+        listing = client.get(BLOCKERS).json()
+        assert len(listing) == 3 and {'redacted': True, 'reason': 'other_organisation'} in listing
+        assert {row.operation_nonce for row in _observations(engine)} == {a, b}
+        boot_clock.return_value = (BOOT, 317 * SECOND)
+        for count, op in [(2, a), (1, b)]:
+            assert _attest(client, op).status_code == 200
+            assert len(client.get(BLOCKERS).json()) == count
+        with engine.begin() as conn:
+            conn.execute(text('DELETE FROM printers WHERE id=62'))
+        assert client.get(BLOCKERS).json() == [{'redacted': True, 'reason': 'deleted_printer'}]
+        assert _attest(client, c).status_code == 404
+        assert _observations(engine) == []
+        with engine.begin() as conn:
+            conn.execute(text('UPDATE users SET group_id=NULL WHERE id=3'))
+        assert client.get(BLOCKERS).json()[0]['operation'] == c
+        assert client.get(f'{BLOCKERS}/{c}/plug-state').json()['state'] == 'unreadable'
+        _wait(_attest(client, c), 300)
+        boot_clock.return_value = (BOOT, 617 * SECOND)
+        assert _attest(client, c).status_code == 200
+        assert client.get(BLOCKERS).json() == []
+
+
+def test_attest_rereads_state_and_elapsed_time(configured, monkeypatch):
+    from core.power_target_operations import _stage_transition
+    engine, _ = configured
+    owner = _stage(engine, start=False)
+    op = owner.operation_nonce
+    with _client(engine) as client:
+        assert _attest(client, op).json()['detail']['code'] == 'nothing_sent'
+        with engine.begin() as c:
+            _stage_transition(c, owner, 0, 'preparing', 'command_started')
+        assert client.get(BLOCKERS).json()[0]['operation'] == op
+        with _advance_database(engine, 600):
+            _wait(_attest(client, op), 300)
+        with engine.begin() as c:
+            _stage_transition(c, owner, 1, 'command_started', 'release_pending', outcome='off_observed')
+        assert _attest(client, op).json()['detail']['code'] == 'release_pending'
+        with engine.begin() as c:
+            _stage_transition(c, owner, 2, 'release_pending', 'complete')
+        assert _attest(client, op).json()['status'] == 'finished_by_odin'
+
+
+@pytest.mark.parametrize('kind,state', [('mqtt','settings_changed'), ('changed','settings_changed'),
+                                        ('failed','unreadable'), ('off','off'), ('on','on')])
+def test_attest_optional_read(configured, monkeypatch, boot_clock, kind, state):
+    from modules.printers import plug_power_acquisition as workers
+    engine, _ = configured
+    op = _stage(engine).operation_nonce
+    _ready(engine, boot_clock)
+    if kind in ('mqtt','changed'):
+        with engine.begin() as c:
+            c.execute(text("UPDATE printers SET plug_type=:kind,plug_host='192.0.2.99' WHERE id=59"),
+                      dict(kind='mqtt' if kind=='mqtt' else 'tasmota'))
+    def read(config, deadline, *, _action):
+        assert config['host'] == PLUG and _action == 'STATUS' and 0 < deadline-time.monotonic() <= 5
+        with engine.begin() as c:
+            c.execute(text("UPDATE printers SET name=name WHERE id=59"))
+        return workers.PowerAttempt('uncertain' if kind=='failed' else 'accepted', kind=='on', True, True, True)
+    worker = Mock(side_effect=read)
+    monkeypatch.setattr(workers, 'bounded_power_on', worker)
+    with _client(engine) as client:
+        assert client.get(f'{BLOCKERS}/{op}/plug-state').json()['state'] == state
+        assert worker.call_count == int(kind not in ('mqtt','changed'))
+        assert _attest(client, op).json()['status'] == 'cleared'
+
+
+def test_attest_db_guard_recheck_and_late_owner(configured, boot_clock):
+    engine, _ = configured
+    owner = _stage(engine)
+    op = owner.operation_nonce
+    with _client(engine) as client:
+        assert client.get(BLOCKERS).json()[0]['seconds_remaining'] > 0
+        # The host wait elapsed and the database read jumps, but the trigger sees the real age.
+        boot_clock.return_value = (BOOT, 317 * SECOND)
+        with _advance_database(engine, 601):
+            assert _attest(client, op).status_code == 409
+        assert _journal(engine)['state'] == 'command_started'
+        _historical(engine)
+        assert _attest(client, op).json()['status'] == 'cleared'
+        from core.power_target_operations import PowerStorageError, _stage_transition
+        with engine.begin() as c, pytest.raises(PowerStorageError, match='CAS changed'):
+            _stage_transition(c, owner, 1, 'command_started', 'release_pending', outcome='off_observed')
+
+
+def test_blocked_plug_read_checks_hardware_access(configured, monkeypatch):
+    from fastapi import HTTPException
+    from modules.printers import power_blockers, plug_power_acquisition
+    engine, _ = configured
+    op = _stage(engine).operation_nonce
+    check = Mock(side_effect=HTTPException(403, 'Locked'))
+    worker = Mock()
+    monkeypatch.setattr(power_blockers, 'require_hardware', check)
+    monkeypatch.setattr(plug_power_acquisition, 'bounded_http_power_action', worker)
+    with _client(engine) as client:
+        assert client.get(f'{BLOCKERS}/{op}/plug-state').status_code == 403
+    assert check.call_args.args[1] == 59
+    worker.assert_not_called()
+
+
+def test_attest_real_status_worker_uses_query_only(configured, monkeypatch):
+    from modules.printers import plug_power_acquisition as workers
+    engine, _ = configured
+    op = _stage(engine).operation_nonce
+    device, channel = socket.socketpair()
+    with device, channel, _client(engine) as client:
+        device.settimeout(5)
+        device.sendall(ON_REPLY)
+        monkeypatch.setattr(workers, '_http_power_worker', partial(_worker, channel))
+        assert client.get(f'{BLOCKERS}/{op}/plug-state').json()['state'] == 'on'
+        assert device.recv(4096).startswith(b'GET /cm?cmnd=Power%20 HTTP/1.1\r\n')
+    assert _journal(engine)['state'] == 'command_started'
+
+
+def test_attest_audit_failure_rolls_back(configured, monkeypatch, boot_clock):
+    from modules.printers import power_blockers
+    engine, _ = configured
+    op = _stage(engine).operation_nonce
+    _ready(engine, boot_clock)
+    monkeypatch.setattr(power_blockers, 'log_audit', Mock(side_effect=RuntimeError('audit unavailable')))
+    with _client(engine) as client, pytest.raises(RuntimeError, match='audit unavailable'):
+        _attest(client, op)
+    assert _journal(engine)['state'] == 'command_started'
+    assert _observations(engine) == [(op, BOOT, 17 * SECOND)]
+
+
+@pytest.mark.parametrize('changed', [59, 61])
+def test_attest_rechecks_both_organisations(configured, monkeypatch, changed):
+    from modules.printers import power_blockers
+    engine, target = configured
+    with engine.begin() as c:
+        c.execute(text("INSERT INTO printers(id,name,is_active,org_id) VALUES (61,'Same',TRUE,1)"))
+    op = _stage(engine, 61, target=target).operation_nonce
+    _historical(engine)
+    original = power_blockers.attest
+
+    def reassign(db, *args):
+        db.rollback()
+        with engine.begin() as c:
+            c.execute(text('UPDATE printers SET org_id=2 WHERE id=:id'), dict(id=changed))
+        return original(db, *args)
+
+    monkeypatch.setattr(power_blockers, 'attest', reassign)
+    with _client(engine) as client:
+        assert client.get(BLOCKERS).json()[0]['operation'] == op
+        assert _attest(client, op).status_code == 404
+    assert _journal(engine)['state'] == 'command_started'

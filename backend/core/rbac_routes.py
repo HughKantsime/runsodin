@@ -44,6 +44,7 @@ ACTION_ROUTES: dict[str, list[tuple[str, str]]] = {
     "jobs.deliver": [("POST", "/api/jobs/{job_id}/deliver")],
     "jobs.inspection_policy": [("POST", "/api/serials/labels/designs"), ("PUT", "/api/serials/labels/designs/{design_id}"), ("DELETE", "/api/serials/labels/designs/{design_id}"), ("POST", "/api/serials/labels/preview"), ("GET", "/api/serial-sequences"), ("POST", "/api/serial-sequences"), ("PUT", "/api/serial-sequences/{sequence_id}"), ("POST", "/api/serial-sequences/preview"), ("GET", "/api/jobs/traceability/policies"), ("PUT", "/api/jobs/traceability/policies")],
     "printers.answer_restart_question": [("POST", "/api/printers/{printer_id}/dispatch-recovery/restart-question")],
+    "printers.power_attest": [("POST", "/api/printers/{printer_id}/plug/blockers/{operation}/attest")],
     "printers.dispatch_recovery": [("POST", "/api/printers/{printer_id}/dispatch-recovery/" + action) for action in ("hold", "reconcile-retain", "release")],
     "users.restore_superadmin": [("POST", "/api/users/{user_id}/restore-superadmin")],
     "education.reorder": [("PATCH", "/api/education/queues/jobs/{printer_id}/order")],
@@ -414,6 +415,8 @@ _EDU = "Education workflow: governed by cost-center grants (Education principals
 _ADMIN = "user and organization administration: admin role, no matrix key"
 
 WRITE_EXEMPTIONS: dict[tuple[str, str], str] = {
+    ("GET", "/api/printers/{printer_id}/plug/blockers"): "Viewer reads visible smart plug blocks",
+    ("GET", "/api/printers/{printer_id}/plug/blockers/{operation}/plug-state"): "Interactive administrators only",
     ("GET", "/api/printers/reservations"): "Viewer reads visible printer calendars",
     ("POST", "/api/printers/{printer_id}/reservations"): "Operator reserves for self or own organisation; administrators may choose a holder",
     ("DELETE", "/api/printers/reservations/{reservation_id}"): "Reservation creator or administrator",

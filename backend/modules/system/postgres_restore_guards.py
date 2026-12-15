@@ -189,10 +189,10 @@ def _assert_no_external_dependencies(connection) -> None:
         )
 
 
-def _schema_sql_evidence(archive, database_url, password_file, directory, *, allowed_structure=None, schema_descriptors=None, _contract=None):
+def _schema_sql_evidence(archive, database_url, password_file, directory, *, allowed_structure=None, schema_descriptors=None, power_era=None, _contract=None):
     listing = service._validated_restore_list(archive, database_url, password_file, directory,
         allowed_structure=allowed_structure, trusted_prevalidated=True, phase='schema-evidence',
-        schema_descriptors=schema_descriptors,_contract=_contract)
+        schema_descriptors=schema_descriptors,power_era=power_era,_contract=_contract)
     try:
         # No --dbname: emitted SQL is evidence only, including untrusted executable definitions.
         return service._run_pg_tool(['pg_restore', '--schema-only', '--no-owner', '--no-privileges',

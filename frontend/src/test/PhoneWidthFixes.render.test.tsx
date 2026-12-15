@@ -19,6 +19,7 @@ import { chromium, type Browser, type Page } from '@playwright/test'
 import postcss from 'postcss'
 import tailwind from '@tailwindcss/postcss'
 import { CreateJobModal, EditJobModal } from '../components/jobs/JobModals'
+import PowerBlockerCard from '../components/printers/PowerBlockerCard'
 import PrinterModal from '../components/printers/PrinterModal'
 import FilamentDemand from '../components/inventory/FilamentDemand'
 import LabelDesigner from '../pages/inventory/LabelDesigner'
@@ -635,6 +636,30 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       expect(price!.y).toBeGreaterThanOrEqual(end!.y + end!.height)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
     } finally { await page.close() }
+  })
+
+  it('shows smart plug guidance without a clear button at 390px', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 639px)' }))
+    vi.spyOn(apiModule.printers, 'powerBlockers').mockResolvedValue([{
+      redacted: false, operation: 'a', command: 'OFF', automatic: true, seconds_remaining: 0,
+      command_started_at: '2026-12-14T14:02:00Z', revision: 1,
+      can_attest: true, blocks_dispatch: true,
+    }])
+    vi.spyOn(apiModule.printers, 'blockedPlugState').mockResolvedValue({ state: 'on' })
+    vi.spyOn(apiModule.printers, 'dispatchRecovery').mockResolvedValue({ state: 'no_retained_claim', release_available: false })
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      mount(<PowerBlockerCard printerId={7} />, new QueryClient())
+      await screen.findByText(/on a computer/)
+      await page.route('**/*', route => route.abort())
+      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>${css}</style>${document.body.innerHTML}`)
+      expect(await page.getByText(/on a computer/).isVisible()).toBe(true)
+      expect(await page.getByRole('button', { name: 'Clear this block' }).count()).toBe(0)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    } finally {
+      vi.unstubAllGlobals()
+      await page.close()
+    }
   })
 
   it('fits Find camera again at 375px', async () => {

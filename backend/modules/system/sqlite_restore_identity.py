@@ -32,6 +32,9 @@ def preserve_job_identity(database, floor, *, clear_send_claims=False):
             connection.exec_driver_sql('INSERT INTO job_id_high_water(singleton,high_water) VALUES(1,?) '
                 'ON CONFLICT(singleton) DO UPDATE SET high_water=max(high_water,excluded.high_water)', (floor,))
             history.initialize_job_ids(connection)
+            # A restored command must be observed afresh, even on the same boot.
+            if inspect(connection).has_table('power_operation_observations'):
+                connection.exec_driver_sql('DELETE FROM power_operation_observations')
             if clear_send_claims and inspect(connection).has_table('alert_send_claims'):
                 connection.exec_driver_sql('DELETE FROM alert_send_claims')
     finally:

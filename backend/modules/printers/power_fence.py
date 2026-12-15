@@ -15,6 +15,7 @@ from sqlalchemy import text
 from core.dispatch_identity import build_identity, ownership_refusal, _host
 from core.dispatch_target_lock import acquire_target_lock, warn_storage_once
 from core.dispatch_target_guard import target_blocker, UNCONFIRMED_POWER, UNCONFIRMED_PLUG
+from core.power_sender_deadline import SenderDeadline
 from core.power_target_operations import PowerFacts, _stage_operation, _stage_transition, _finish_unsent
 
 _uncertain_handles = []
@@ -155,6 +156,7 @@ def run(module, printer_id, purpose, *, physical_id=None, expected=None, timer=N
     waits keep their configured bounds. Cleanup may add two fixed one-second joins.
     """
     deadline = time.monotonic() + 30
+    sender_deadline = SenderDeadline.capture(deadline)
     handle = lock = owner = None
     acquired = False
     state, revision = 'preparing', 0
@@ -247,7 +249,7 @@ def run(module, printer_id, purpose, *, physical_id=None, expected=None, timer=N
                 conn.execute(text('LOCK TABLE power_target_operations,printers IN SHARE ROW EXCLUSIVE MODE NOWAIT'))
             if not admit_in(conn):
                 return None
-            owner = _stage_operation(conn, facts)
+            owner = _stage_operation(conn, facts, deadline=sender_deadline)
         if not _confirm(module.engine, owner, facts, state, revision) or not fresh():
             return None
         with module.engine.begin() as conn:
@@ -259,7 +261,7 @@ def run(module, printer_id, purpose, *, physical_id=None, expected=None, timer=N
             return None
         from modules.printers.plug_power_acquisition import bounded_http_power_action, _OwnedHttpResult
         action = 'TOGGLE' if purpose == 'manual_toggle' else 'OFF' if purpose in ('cooldown_off', 'manual_off') else 'ON'
-        receipt = bounded_http_power_action(config, deadline, action)
+        receipt = bounded_http_power_action(config, owner.deadline, action)
         observed = receipt.attempt.power_state if type(receipt) is _OwnedHttpResult else None
         expected_state = observed if action == 'TOGGLE' else action == 'ON'
         retain_handle = type(receipt) is _OwnedHttpResult and not receipt.attempt.reaped

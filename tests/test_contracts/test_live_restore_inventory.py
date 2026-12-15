@@ -164,6 +164,9 @@ POST027_RAW_TABLES = {
         "store_order_lines": frozenset("id owner channel external_order_id external_line_id order_name ordered_at fulfilment_status shipping_method variant_id sku title quantity state order_id created_at".split()),
         "store_sync_state": frozenset("owner channel last_attempt_at last_success_at last_error_code failures next_attempt_at".split()),
     },
+    "python:098-power-attested": {
+        "power_operation_observations": frozenset("operation_nonce host_boot_id first_seen_boottime_ns".split()),
+    },
     "python:084-serial-packing": {},  # Columns on an ORM-managed table.
     "python:080-first-layer-done-alert": {},  # Enum label only.
     "python:070-printer-delete-history": {},  # Columns on existing raw tables.
@@ -234,6 +237,8 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
     expected_columns["api_tokens"] = sorted([*expected_columns["api_tokens"], "arrival", "printer_id", "cost_center_id"])
     expected_columns["timelapse_frame_namespaces"] = sorted([*expected_columns["timelapse_frame_namespaces"], "retiring_reason"])
     expected_columns["timelapse_publications"] = sorted([*expected_columns["timelapse_publications"], "abandoned_at", "abandoned_reason"])
+    expected_columns["power_target_operations"] = sorted([*expected_columns["power_target_operations"],
+                                                         "attested_at", "attested_by", "attested_by_name"])
     assert live_columns == expected_columns
     # Registered migrations add exactly their source-owned functions and triggers.
     import importlib
@@ -291,8 +296,8 @@ def test_live_inventory_is_preserved027_plus_exactly_the_registered_post027_tabl
             assert triggers[table, name] == (ddl, name, 'public', 'O')
             added_triggers[table, name] = ddl
     assert set(functions)-set(accepted['functions']) == set(added_functions)
-    # 096 replaces only the body, retaining the exact 027 function attributes.
-    power = importlib.import_module('core.schema.migrations.096_power_unsent')
+    # 098 replaces only the body, retaining the exact 027 function attributes.
+    power = importlib.import_module('core.schema.migrations.098_power_attested')
     expected = dict(accepted["functions"])
     assert expected[power.FUNCTION][0] == power.schema.pg_functions()[power.FUNCTION]
     expected[power.FUNCTION] = [power.pg_functions()[power.FUNCTION], *expected[power.FUNCTION][1:]]

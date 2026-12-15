@@ -47,7 +47,7 @@ def canonical_functions(*, _contract=None):
     if _contract is None:
         power=importlib.import_module('core.schema.migrations.027_power_target_operations')
         power._source()
-        current = importlib.import_module('core.schema.migrations.096_power_unsent')
+        current = importlib.import_module('core.schema.migrations.098_power_attested')
         for name,source in current.pg_functions().items():
             if name in functions:raise BackupValidationError('Canonical function registry collision')
             functions[name]=(source,['search_path=pg_catalog, public'],False,'v','u','trigger','','plpgsql',False,False,'f',False,0,100.0,0.0,'-')
@@ -314,16 +314,33 @@ def sql_statements(sql):
     return Counter(canonical_table_statement(statement) for statement in sql_statement_sequence(sql))
 
 
-def validate_schema_sql(original,canonical, *, pre096=False):
-    if pre096:
-        # Only the function body changed. Compare with the exact previous body
-        # in the trusted dump, never rewriting or executing archive definitions.
-        power = importlib.import_module('core.schema.migrations.096_power_unsent')
+def _pre098_table(statement):
+    # Only project the source-created dump. The archive must match every
+    # remaining definition exactly, including the older outcome constraint.
+    if not statement.startswith('CREATE TABLE public.power_target_operations ('):
+        return statement
+    match = _CREATE_TABLE.fullmatch(statement)
+    fields = _table_elements(match.group(2))
+    omit = {'attested_by bigint', 'attested_by_name text', 'attested_at timestamp with time zone'}
+    omit.update(f for f in fields if f.startswith('CONSTRAINT ptop_attestation CHECK '))
+    addition = ", 'operator_attested'::text"
+    if len(omit) != 4 or not omit.issubset(fields) or statement.count(addition) != 1:
+        raise BackupValidationError('Canonical power table differs')
+    return match.group(1) + ', '.join(f.replace(addition, '') for f in fields if f not in omit) + ')'
+
+
+def validate_schema_sql(original, canonical, *, pre096=False, pre098=False):
+    if pre096 or pre098:
+        power = importlib.import_module('core.schema.migrations.098_power_attested')
         body = power.pg_functions()[power.FUNCTION]
         if canonical.count(body) != 1:
             raise BackupValidationError('Canonical power guard is missing or duplicated')
-        canonical = canonical.replace(body, power.schema.pg_functions()[power.FUNCTION])
-    if sql_statements(original)!=sql_statements(canonical):
+        older = power.schema if pre096 else power.previous
+        canonical = canonical.replace(body, older.pg_functions()[power.FUNCTION])
+        expected = Counter(canonical_table_statement(_pre098_table(s)) for s in sql_statement_sequence(canonical))
+    else:
+        expected = sql_statements(canonical)
+    if sql_statements(original) != expected:
         raise BackupValidationError('Archive schema/executables differ from source-pinned canonical schema; unsupported historical/client compatibility')
 
 

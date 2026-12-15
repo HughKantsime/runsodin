@@ -9,7 +9,7 @@ def _validate_current_postgres_restore(
     password_file: str | None = None,
     maintenance_password_file: str | None = None,
     base_dir: service.Path | None = None,
-    pre096: bool = False,
+    power_era: int | None = None,
 ) -> dict[str, object]:
     """Restore an allowlisted archive into a disposable database and inspect it."""
     maintenance_password_file = service._require_distinct_maintenance_secret(
@@ -22,6 +22,7 @@ def _validate_current_postgres_restore(
         password_file=password_file,
         work_dir=paths.backups,
         trusted_prevalidated=True,
+        power_era=power_era,
     )
     validation_database = "odin_validate_" + service.uuid.uuid4().hex[:20]
     if not service._SAFE_DATABASE_NAME.fullmatch(validation_database):
@@ -92,21 +93,36 @@ def _validate_current_postgres_restore(
         )
         service.validate_archive_toc(canonical_toc, allow_unresolved_structure=True)
         allowed_structure = service._toc_inventory(canonical_toc).structure
+        if power_era is not None:
+            allowed_structure = allowed_structure - {
+                'TABLE public power_operation_observations',
+                'CONSTRAINT public power_operation_observations power_observation_pk',
+            }
+        if power_era in (95, 96):
+            allowed_structure = allowed_structure - {
+                'TABLE public store_order_lines', 'TABLE public store_sync_state',
+                'SEQUENCE public store_order_lines_id_seq',
+                'SEQUENCE OWNED BY public store_order_lines_id_seq',
+                'DEFAULT public store_order_lines id',
+                'CONSTRAINT public store_order_lines store_order_lines_pkey',
+                'CONSTRAINT public store_order_lines uq_store_line',
+                'CONSTRAINT public store_sync_state store_sync_state_pkey',
+            }
         metadata = service.inspect_postgres_archive(
             archive,
             target_url,
             password_file=password_file,
             work_dir=paths.backups,
-            allowed_structure=allowed_structure,
+            allowed_structure=allowed_structure, power_era=power_era,
         )
         from modules.system.postgres_canonical_executables import validate_schema_sql
         original_toc = service._run_pg_tool(['pg_restore', '--list', str(archive)], target_url, password_file, paths.backups)
         original_structure = service._toc_inventory(original_toc).structure
         original_schema = service._schema_sql_evidence(archive, target_url, password_file, paths.backups,
-            allowed_structure=allowed_structure)
+            allowed_structure=allowed_structure, power_era=power_era)
         canonical_schema = service._schema_sql_evidence(canonical_archive, maintenance_url, maintenance_password_file,
             paths.backups, schema_descriptors=original_structure)
-        validate_schema_sql(original_schema, canonical_schema, pre096=pre096)
+        validate_schema_sql(original_schema, canonical_schema, pre096=power_era == 95, pre098=power_era is not None)
         # Only data enters a canonical source-created schema. Archive DDL is never executed.
         service._restore_postgres_archive(archive, validation_url, maintenance_password_file, paths.backups)
         validation_engine = service.create_database_engine(
@@ -193,12 +209,13 @@ def _validate_postgres_restore(archive,target_url,maintenance_url,*,password_fil
     from modules.system import restore_artifacts
     directory=service.postgres_paths(base_dir).backups
     restore_artifacts.sweep_stale(directory,maintenance_url,maintenance_password_file)
-    from modules.system.pre026_restore_stage import POWER_GUARD_PRE096
+    from modules.system.pre026_restore_stage import POWER_ERAS
     contract=identify_contract(archive,target_url,password_file,directory)
-    if contract is POWER_GUARD_PRE096:
+    if contract in POWER_ERAS:
         return service._validate_current_postgres_restore(
             archive, target_url, maintenance_url, password_file=password_file,
-            maintenance_password_file=maintenance_password_file, base_dir=base_dir, pre096=True)
+            maintenance_password_file=maintenance_password_file, base_dir=base_dir,
+            power_era=POWER_ERAS[contract])
     if contract is None:
         return service._validate_current_postgres_restore(archive,target_url,maintenance_url,password_file=password_file,maintenance_password_file=maintenance_password_file,base_dir=base_dir)
     original=archive_metadata(archive);era=[]

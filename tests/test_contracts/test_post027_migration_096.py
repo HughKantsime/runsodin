@@ -16,6 +16,7 @@ from tests.test_contracts.test_power_operation_stuck_states import _advance_data
 
 
 migration = import_module('core.schema.migrations.096_power_unsent')
+current_guard = import_module('core.schema.migrations.098_power_attested')
 
 
 def _history(c):
@@ -24,7 +25,7 @@ def _history(c):
 
 def _check_restored(engine, before):
     with engine.begin() as c:
-        migration.validate(c)
+        current_guard.validate(c)
         after = _history(c)
         assert len(after) == 6
         for old, new in zip(before, after):
@@ -33,7 +34,7 @@ def _check_restored(engine, before):
                 assert new.state == 'complete' and new.outcome == 'not_sent'
                 assert new.command_started_at is None and new.cleanup_reason is None
             else:
-                assert new == old
+                assert new[:len(old)] == old
         assert c.scalar(text("SELECT count(*) FROM audit_logs WHERE action='power_operation_closed'")) == 1
 
 
@@ -58,7 +59,7 @@ def test_ledger_upgrade_keeps_every_row_and_refuses_sent_exit(native_engine):
                     completed_at=changed_at, release_pending_at=changed_at, cleanup_reason=NULL,
                     outcome='not_sent' WHERE printer_id=:pid"""), {'pid': pid})
         assert _history(c) == before
-    assert bootstrap_database(engine)['applied'] == []
+    assert bootstrap_database(engine)['applied'] == [current_guard.MIGRATION_ID]
     _check_restored(engine, before)
     assert bootstrap_database(engine)['applied'] == []
     _check_restored(engine, before)
@@ -348,7 +349,7 @@ def test_sqlite_backup_and_restore_every_state(tmp_path, previous):
     backup.stage_restore(candidate, url)
     backup.apply_pending_restore(url, pid_file=None)
     result = bootstrap_database(engine)
-    assert result['applied'] == ([migration.MIGRATION_ID] if previous else [])
+    assert result['applied'] == ([migration.MIGRATION_ID, current_guard.MIGRATION_ID] if previous else [])
     _check_restored(engine, before)
     engine.dispose()
     assert backup.finalize_pending_restore(url, pid_file=None)['status'] == 'restored'
@@ -358,8 +359,8 @@ def test_postgres_archive_accepts_only_the_matching_guard():
     from modules.system.backup_service import BackupValidationError
     from modules.system.postgres_canonical_executables import validate_schema_sql
     current = 'CREATE FUNCTION public.power_target_operation_guard() RETURNS trigger AS $$' + (
-        migration.pg_functions()[migration.FUNCTION] + '$$ LANGUAGE plpgsql;')
-    previous = current.replace(migration.pg_functions()[migration.FUNCTION],
+        current_guard.pg_functions()[migration.FUNCTION] + '$$ LANGUAGE plpgsql;')
+    previous = current.replace(current_guard.pg_functions()[migration.FUNCTION],
                                migration.schema.pg_functions()[migration.FUNCTION])
     validate_schema_sql(previous, current, pre096=True)
     validate_schema_sql(current, current)

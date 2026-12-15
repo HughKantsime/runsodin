@@ -35,6 +35,23 @@ export interface RestartQuestion {
   reported_name: string | null
 }
 
+export type PowerBlocker = { redacted: true; reason: 'other_organisation' | 'deleted_printer' } | {
+  redacted: false
+  operation: string
+  command: 'ON' | 'OFF' | 'TOGGLE'
+  automatic: boolean
+  seconds_remaining: number | null
+  wait_message?: string | null
+  command_started_at: string
+  revision: number
+  can_attest: boolean
+  blocks_dispatch: boolean
+}
+
+type BlockedPlugState = 'on' | 'off' | 'settings_changed' | 'not_readable_mqtt' | 'unreadable'
+type PowerDecision = { status: 'cleared' | 'finished_by_odin' }
+  | { status: 'already_cleared'; attested_by_name: string; attested_at: string }
+
 export interface DispatchRecoveryInspection {
   restart_question?: RestartQuestion | null
   answer_restart_question?: boolean
@@ -105,6 +122,14 @@ export const printers = {
   plateCleared: (id: number, expected: { expected_release_job_id: number | null } | { expected_has_waiting_job: boolean }) => fetchAPI<{ success: boolean; message: string; plate_clear_confirmed_at?: string }>(`/printers/${id}/plate-cleared`, { method: 'POST', body: JSON.stringify(expected), quiet: true }),
   recoverDispatch: (id: number, action: DispatchRecoveryAction, body: Record<string, unknown>): Promise<DispatchRecoveryDecision> => fetchAPI(`/printers/${id}/dispatch-recovery/${action}`, { method: 'POST', body: JSON.stringify(body) }),
   answerRestartQuestion: (id: number, question_id: string, answer: 'same' | 'new'): Promise<{ outcome: string; print_job_id: number }> => fetchAPI(`/printers/${id}/dispatch-recovery/restart-question`, { method: 'POST', body: JSON.stringify({ question_id, answer }) }),
+  powerBlockers: (id: number): Promise<PowerBlocker[]> =>
+    fetchAPI(`/printers/${id}/plug/blockers`, { quiet: true }),
+  blockedPlugState: (id: number, operation: string): Promise<{ state: BlockedPlugState }> =>
+    fetchAPI(`/printers/${id}/plug/blockers/${encodeURIComponent(operation)}/plug-state`, { quiet: true }),
+  attestPower: (id: number, operation: string, revision: number, confirm: string): Promise<PowerDecision> =>
+    fetchAPI(`/printers/${id}/plug/blockers/${encodeURIComponent(operation)}/attest`, {
+      method: 'POST', body: JSON.stringify({ confirm, revision }), quiet: true,
+    }),
   dispatchRecovery: (id: number): Promise<DispatchRecoveryInspection> => fetchAPI(`/printers/${id}/dispatch-recovery`),
   list: (activeOnly = false, tag = '', orgId: number | null = null): Promise<Printer[]> => fetchAPI('/printers?active_only=' + activeOnly + (tag ? '&tag=' + encodeURIComponent(tag) : '') + (orgId != null ? '&org_id=' + orgId : '')),
   allTags: (): Promise<string[]> => fetchAPI('/printers/tags'),

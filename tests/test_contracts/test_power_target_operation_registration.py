@@ -9,7 +9,7 @@ from modules.system.postgres_canonical_executables import canonical_functions, c
 M = importlib.import_module("core.schema.migrations.027_power_target_operations")
 
 
-current = importlib.import_module('core.schema.migrations.096_power_unsent')
+current = importlib.import_module('core.schema.migrations.098_power_attested')
 
 
 def test_current_bootstrap_registers_power_storage_and_survives_restart(tmp_path):

@@ -36,6 +36,7 @@ RBAC_DEFAULT_ACTION_ACCESS = {
     "jobs.inspect": ["admin", "operator"],
     "jobs.deliver": ["admin", "operator"],
     "jobs.inspection_policy": ["admin"],
+    "printers.power_attest": ["admin"],
     "printers.dispatch_recovery": ["admin"],
     "printers.answer_restart_question": ["admin", "operator"],
     "settings.edit": ["admin"],

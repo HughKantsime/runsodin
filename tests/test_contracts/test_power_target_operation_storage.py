@@ -6,6 +6,7 @@ import sqlite3
 import pytest
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 from core import power_target_operation_schema as S
 from core.power_target_operations import PowerFacts, PowerStorageError, _stage_operation, _stage_transition, _lookup_replay
 from core.schema.migrator import MigrationError, ensure_ledger, apply_python_migration
@@ -238,3 +239,25 @@ def test_unreachable_uncertain_phase_check_and_retained_validation(power_engine)
         with pytest.raises(MigrationError):
             S.validate_retained(c)
         S.execute(c, 'PRAGMA ignore_check_constraints=OFF')
+
+
+def test_attestation_insert_and_early_close_are_refused(power_engine):
+    with power_engine.begin() as c:
+        for module in ('core.schema.migrations.096_power_unsent', 'core.schema.migrations.098_power_attested'):
+            assert apply_python_migration(c, module)
+        owner = _stage_operation(c, manual())
+        with pytest.raises(IntegrityError, match='power operation must be fresh'), c.begin_nested():
+            c.execute(text("""INSERT INTO power_target_operations
+                (operation_nonce,owner_nonce,request_nonce,printer_id,target_key,config_key,destination_key,
+                 purpose,actor_user_id,auth_kind,authority_key,state,revision,attested_by)
+                SELECT :nonce,owner_nonce,:nonce,2,:target,config_key,:target,purpose,actor_user_id,
+                       auth_kind,authority_key,state,revision,3 FROM power_target_operations"""),
+                dict(nonce='e'*32, target='e'*64))
+        _stage_transition(c, owner, 0, 'preparing', 'command_started')
+        # A future attestation timestamp satisfies the elapsed-time CHECK but
+        # cannot advance the database clock used by the transition guard.
+        with pytest.raises(IntegrityError, match='power operation transition differs'), c.begin_nested():
+            c.execute(text("""UPDATE power_target_operations SET state='complete',revision=revision+1,
+                outcome='operator_attested',attested_by=3,attested_by_name='admin',attested_at=:future,
+                changed_at=:future,release_pending_at=:future,completed_at=:future"""),
+                {'future': '2099-01-01T00:00:00.000Z'})

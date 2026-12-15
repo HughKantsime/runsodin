@@ -31,5 +31,6 @@ def test_current_power_operations_can_be_imported_in_a_fresh_process():
 def test_current_literal_power_inventory_matches_reviewed_schema_exactly():
     from core.schema.bootstrap import POWER_OPERATION_COLUMNS, RAW_REQUIRED_COLUMNS
     from core.power_target_operation_schema import COLUMNS, TABLE
-    assert POWER_OPERATION_COLUMNS == COLUMNS
-    assert RAW_REQUIRED_COLUMNS[TABLE] == frozenset(COLUMNS)
+    expected = (*COLUMNS, 'attested_by', 'attested_by_name', 'attested_at')
+    assert POWER_OPERATION_COLUMNS == expected
+    assert RAW_REQUIRED_COLUMNS[TABLE] == frozenset(expected)

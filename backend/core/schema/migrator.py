@@ -158,6 +158,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.095_ams_reported_units",
         "core.schema.migrations.096_power_unsent",
         "core.schema.migrations.097_store_orders",
+        "core.schema.migrations.098_power_attested",
         "core.schema.migrations.036_ctec_pilot",
     }
 )
@@ -590,6 +591,10 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
             # The recorded successor validates the live enum later in this bootstrap.
             return False
         alert_successors = tuple(successor.CURRENT for successor in successors)
+    if migration_id == 'python:096-power-unsent':
+        attested = importlib.import_module('core.schema.migrations.098_power_attested')
+        if attested.current(connection):
+            table_successor = attested
     context_token = _ACTIVE_PYTHON_MIGRATION.set(migration_id)
 
     def validate():
@@ -602,7 +607,7 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
             if started.offline.shape(connection) not in (module.CURRENT, *alert_successors):
                 raise MigrationError('Alert enum labels differ')
         elif migration_id == 'python:027-power-target-operations':
-            importlib.import_module('core.schema.migrations.096_power_unsent').validate_legacy(connection)
+            importlib.import_module('core.schema.migrations.098_power_attested').validate_legacy(connection)
         elif migration_id == 'python:012-dispatch-receipts':
             source = source_path.parents[2] / 'dispatch_receipt_schema.py'
             if _checksum(source) != module.SCHEMA_SOURCE_SHA256:
@@ -668,7 +673,7 @@ def apply_python_migration(connection: Connection, module_name: str, *, _publica
         elif migration_id == 'python:024-audit-actor' and inspect(connection).has_table('audit_chain_state'):
             validate()
         elif migration_id == 'python:027-power-target-operations' and inspect(connection).has_table('power_target_operations'):
-            importlib.import_module('core.schema.migrations.096_power_unsent').adopt_empty(connection)
+            importlib.import_module('core.schema.migrations.098_power_attested').adopt_empty(connection)
         elif migration_id == 'python:012-dispatch-receipts' and inspect(connection).has_table('dispatch_attempt_receipts'):
             validate()
         elif publication_successor:

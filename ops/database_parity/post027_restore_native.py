@@ -242,7 +242,43 @@ def verify_released086_data(connection):
         '2026-12-09 22:00:00', None), reservation
 
 
+def restore_pre098_power_guard(c):
+    """Recreate the empty predecessor for native archive and upgrade tests."""
+    from importlib import import_module
+    from sqlalchemy import text
+    migration = import_module('core.schema.migrations.096_power_unsent')
+    schema = migration.schema
+    assert not c.scalar(text('SELECT count(*) FROM power_target_operations'))
+    c.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id='python:098-power-attested'"))
+    pg = c.dialect.name == 'postgresql'
+    c.exec_driver_sql('DROP TABLE power_operation_observations')
+    c.exec_driver_sql('DROP TABLE power_target_operations')
+    if pg:
+        c.exec_driver_sql('DROP FUNCTION public.power_target_operation_guard()')
+    schema.apply(c)
+    migration.apply(c)
+    migration.validate(c)
+
+
+def historical_power_rows(c):
+    """Load a historical fixture before installing and validating the live guards."""
+    from importlib import import_module
+    migration = import_module('core.schema.migrations.098_power_attested')
+    if c.dialect.name == 'sqlite':
+        c.exec_driver_sql('DROP TRIGGER ptop_update_guard')
+        stamp = "strftime('%Y-%m-%dT%H:%M:%fZ',{},'-10 minutes')"
+    else:
+        c.exec_driver_sql('DROP TRIGGER power_target_operations_row_guard ON power_target_operations')
+        stamp = "{} - interval '10 minutes'"
+    assignments = ','.join(name+'='+stamp.format(name) for name in migration.schema.TIMES)
+    c.exec_driver_sql('UPDATE power_target_operations SET ' + assignments)
+    c.exec_driver_sql(migration.sqlite_triggers()['ptop_update_guard'] if c.dialect.name == 'sqlite'
+                      else migration.schema.pg_triggers()['power_target_operations_row_guard'])
+    migration.validate(c)
+
+
 def restore_pre096_power_guard(c):
+    restore_pre098_power_guard(c)
     from importlib import import_module
     from sqlalchemy import text
     migration = import_module('core.schema.migrations.096_power_unsent')
@@ -738,18 +774,32 @@ def main():
         assert set(ledger056)==set(preserved056.ledger_ids()) and 'python:057-slot-feed-policy' not in ledger056
         def dump_released(database, path):
             b._run_pg_tool(['pg_dump','--format=custom','--schema','public','--no-owner','--no-privileges','--no-comments','--file',str(path),'--dbname',server+'/'+database],maintenance,str(credential),root)
-        # 096 and its predecessor have identical data layouts. Exercise both
-        # dumps through canonical comparison and the real data-only import.
-        if current_era == 96:
-            previous_era = int(post_ids[-2].split(':')[1][:3])
-            for version in (previous_era, current_era):
+        # Exercise both historical guards and attested rows via real data-only import.
+        if current_era == 98:
+            for version in (95, 96, 97, 98):
                 power_source = fresh('post027_power_source')
                 bootstrap_database(power_source)
                 query = text('SELECT * FROM power_target_operations ORDER BY printer_id')
                 with power_source.begin() as c:
-                    if version == previous_era:
+                    if version == 95:
                         restore_pre096_power_guard(c)
+                    elif version in (96, 97):
+                        restore_pre098_power_guard(c)
+                    if version < 97:
+                        c.exec_driver_sql('DROP TABLE store_order_lines, store_sync_state')
+                        c.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id='python:097-store-orders'"))
                     stage_power_history(c)
+                    if version == 98:
+                        historical_power_rows(c)
+                        c.execute(text("""INSERT INTO power_operation_observations
+                            (operation_nonce,host_boot_id,first_seen_boottime_ns)
+                            SELECT operation_nonce,:boot,1234567890123 FROM power_target_operations
+                            WHERE printer_id IN (3,4)"""), dict(boot='a'*32))
+                        c.execute(text("""UPDATE power_target_operations SET state='complete',revision=revision+1,
+                            outcome='operator_attested',attested_by=3,attested_by_name='admin',
+                            attested_at=now(),changed_at=now(),completed_at=now(),release_pending_at=now()
+                            WHERE printer_id=3"""))
+                        assert c.scalar(text('SELECT count(*) FROM power_operation_observations')) == 1
                     originals = c.execute(query).all()
                 power_source.dispose()
                 archive = root / f'power{version}.dump'
@@ -769,7 +819,18 @@ def main():
                         elif old.printer_id in (1, 5) and new.state == 'complete':
                             assert new.outcome == ('not_sent' if old.printer_id == 1 else 'on_observed')
                         else:
-                            assert new == old
+                            assert new[:len(old)] == old
+                    if version == 98:
+                        from core.power_target_operations import _lookup_replay, PowerFacts, PowerStorageError
+                        row = rows[2]
+                        assert row.attested_by_name == 'admin' and row.attested_at == row.completed_at
+                        assert not c.scalar(text('SELECT count(*) FROM power_operation_observations'))
+                        try:
+                            _lookup_replay(c, PowerFacts(**{k: getattr(row, k) for k in PowerFacts.__dataclass_fields__}))
+                        except PowerStorageError as error:
+                            assert 'cannot be replayed' in str(error)
+                        else:
+                            raise AssertionError('Restored power command allowed replay')
                 restored.dispose()
         archive056 = root/'released056.dump'
         dump_released('post027_released056', archive056)

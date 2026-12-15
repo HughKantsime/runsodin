@@ -2,6 +2,10 @@
 
 import logging
 import math
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, StrictInt
+from modules.printers import power_blockers
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
@@ -372,3 +376,33 @@ async def set_energy_tariff(request: Request, current_user: dict = Depends(requi
     result = await get_energy_tariff(current_user, db)
     db.commit()
     return result
+
+
+@router.get("/printers/{printer_id}/plug/blockers", tags=["Smart Plug"])
+def list_power_blockers(printer_id: int, current_user: dict = Depends(require_role("viewer", scope="read:printers")),
+                        db: Session = Depends(get_db)):
+    printer = _require_printer_org_access(printer_id, current_user, db)
+    return power_blockers.list_blockers(db, printer, current_user)
+
+
+@router.get("/printers/{printer_id}/plug/blockers/{operation}/plug-state", tags=["Smart Plug"])
+def read_blocked_plug(printer_id: int, operation: str,
+                      current_user: dict = Depends(require_role("admin", scope="read:printers")),
+                      db: Session = Depends(get_db)):
+    printer = _require_printer_org_access(printer_id, current_user, db)
+    return {"state": power_blockers.plug_state(db, printer, operation, current_user)}
+
+
+class PowerConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirm: Literal["CHECKED"]
+    revision: StrictInt
+
+
+@router.post("/printers/{printer_id}/plug/blockers/{operation}/attest", tags=["Smart Plug"],
+             dependencies=[Depends(require_action("printers.power_attest", scope="write:printers"))])
+def attest_power_blocker(printer_id: int, operation: str, body: PowerConfirmation,
+                         current_user: dict = Depends(require_role("admin", scope="write:printers")),
+                         db: Session = Depends(get_db)):
+    _require_printer_org_access(printer_id, current_user, db, operate=False)
+    return power_blockers.attest(db, printer_id, operation, current_user, body.revision)

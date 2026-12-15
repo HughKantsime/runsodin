@@ -10,7 +10,7 @@ log = logging.getLogger("smart_plug")
 
 
 def http_request(url: str, method: str = "GET", headers: dict = None,
-                  data: str = None, timeout: int = 5) -> Tuple[int, str]:
+                  data: str = None, timeout: int = 5, *, before_write=None) -> Tuple[int, str]:
     """Simple HTTP request using urllib (no external deps).
 
     Direct configured destination only: no redirects or environment proxies.
@@ -38,7 +38,46 @@ def http_request(url: str, method: str = "GET", headers: dict = None,
                 req.add_header(k, v)
         if data:
             req.data = data.encode("utf-8")
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        handlers = [urllib.request.ProxyHandler({}), NoRedirect()]
+        if before_write is not None:
+            # urllib connects lazily inside send(). Check after DNS, connect
+            # and TLS, and again for every part of a header or body.
+            import http.client
+            class CheckedWrites:
+                def send(self, data):
+                    if self.sock is None:
+                        self.connect()
+                    pending = memoryview(data)
+                    # A timeout socket can poll *after* our check. Refuse
+                    # backpressure instead of waiting inside the write.
+                    timeout = self.sock.gettimeout()
+                    self.sock.settimeout(0)
+                    try:
+                        while pending:
+                            before_write()
+                            count = self.sock.send(pending)
+                            if not count:
+                                raise ConnectionError()
+                            pending = pending[count:]
+                    finally:
+                        self.sock.settimeout(timeout)
+
+            class HTTP(CheckedWrites, http.client.HTTPConnection):
+                pass
+
+            class HTTPS(CheckedWrites, http.client.HTTPSConnection):
+                pass
+
+            class HttpHandler(urllib.request.HTTPHandler):
+                def http_open(self, request):
+                    return self.do_open(HTTP, request)
+
+            class HttpsHandler(urllib.request.HTTPSHandler):
+                def https_open(self, request):
+                    return self.do_open(HTTPS, request, context=self._context)
+
+            handlers.extend((HttpHandler(), HttpsHandler()))
+        opener = urllib.request.build_opener(*handlers)
         from core.webhook_utils import DeviceDestinationBlocked, pinned_device_destination
         try:
             pin = pinned_device_destination(url)

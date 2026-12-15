@@ -47,15 +47,25 @@ def _toc_inventory(toc: str) -> service.PostgreSQLTOCInventory:
     )
 
 
+def _archive_tables(contract, power_era):
+    tables = service.canonical_tables() if contract is None else service.canonical_tables(_contract=contract)
+    if power_era in (95, 96, 97):
+        tables = tables - {'power_operation_observations'}
+    if power_era in (95, 96):
+        tables = tables - {'store_order_lines', 'store_sync_state'}
+    return tables
+
+
 def validate_archive_toc(
     toc: str,
     *,
     allowed_structure: frozenset[str] | None = None,
     allow_unresolved_structure: bool = False,
+    power_era: int | None = None,
     _contract=None,
 ) -> dict[str, object]:
     """Reject archive objects outside the canonical ODIN public-schema set."""
-    tables = (service.canonical_tables() if _contract is None else service.canonical_tables(_contract=_contract))
+    tables = _archive_tables(_contract, power_era)
     archive_tables: set[str] = set()
     for raw_line in toc.splitlines():
         line = raw_line.strip()
@@ -200,6 +210,7 @@ def _validated_restore_list(
     *,
     allowed_structure: frozenset[str] | None = None,
     trusted_prevalidated: bool = False,
+    power_era: int | None = None,
     phase: str = 'data',
     schema_descriptors: frozenset[str] | None = None,
     data_connection=None,
@@ -208,15 +219,24 @@ def _validated_restore_list(
     toc = service._run_pg_tool(
         ["pg_restore", "--list", str(archive)], database_url, password_file, directory
     )
+    # Data loads also run outside validation (apply and rollback). Only the three
+    # verified predecessor ledgers may lack the observation table on this path.
+    if (phase == 'data' and trusted_prevalidated and _contract is None
+            and 'power_operation_observations' in service.canonical_tables()
+            and 'TABLE public power_operation_observations' not in service._toc_inventory(toc).structure):
+        from modules.system.pre026_restore_stage import identify_contract, POWER_ERAS
+        power_era = POWER_ERAS.get(identify_contract(archive, database_url, password_file, directory))
     service.validate_archive_toc(
         toc,
         allowed_structure=allowed_structure,
         allow_unresolved_structure=trusted_prevalidated,
+        power_era=power_era,
         _contract=_contract,
     )
     if phase=='data' and data_connection is None:
         raise service.BackupValidationError('Restore data requires validated canonical target metadata')
     selected=[]
+    observations = None
     descriptor, filename = service.tempfile.mkstemp(prefix=".odin-restore-list-", dir=directory)
     path = service.Path(filename)
     try:
@@ -235,13 +255,19 @@ def _validated_restore_list(
                 descriptor = match.group(1).rpartition(' ')[0]
                 kind = service._toc_kind(descriptor)
                 if phase == 'data':
+                    if descriptor == 'TABLE DATA public power_operation_observations':
+                        observations = line
                     if kind not in ('TABLE DATA', 'SEQUENCE SET'):
                         continue
                 elif kind in ('TABLE DATA', 'SEQUENCE SET') or (schema_descriptors is not None and descriptor not in schema_descriptors):
                     continue
                 selected.append(line)
             if phase=='data':
-                selected=service._ordered_restore_data(selected,(service.canonical_tables() if _contract is None else service.canonical_tables(_contract=_contract)),service._trusted_restore_foreign_keys(data_connection))
+                tables = _archive_tables(_contract, power_era)
+                selected = service._ordered_restore_data(selected, tables, service._trusted_restore_foreign_keys(data_connection))
+                # Check the complete archive before omitting boot-local data.
+                if observations is not None:
+                    selected.remove(observations)
             handle.write(''.join(line+'\n' for line in selected))
             handle.flush()
             service.os.fsync(handle.fileno())
@@ -260,6 +286,7 @@ def inspect_postgres_archive(
     work_dir: service.Path | None = None,
     allowed_structure: frozenset[str] | None = None,
     trusted_prevalidated: bool = False,
+    power_era: int | None = None,
     _contract=None,
 ) -> dict[str, object]:
     if not archive.is_file():
@@ -275,6 +302,7 @@ def inspect_postgres_archive(
         toc,
         allowed_structure=allowed_structure,
         allow_unresolved_structure=trusted_prevalidated,
+        power_era=power_era,
         _contract=_contract,
     )
     return {"size_bytes": size, "sha256": service._sha256(archive), **metadata}

@@ -154,8 +154,8 @@ BASELINE = {
     'resume': (6, 200, {'success': True, 'message': 'Print resumed', 'state': 'RUNNING', 'printer_id': 10, 'next_actions': [{'tool': 'get_printer', 'args': {'printer_id': 10}, 'reason': 'confirm running state'}, {'tool': 'pause_printer', 'args': {'printer_id': 10}, 'reason': 'if intervention needed'}]}, ['control']),
     'stop': (6, 200, {'success': True, 'message': 'Print stopped'}, ['control']),
     'camera/rediscover': (5, 200, {'found': False, 'camera_url': None, 'camera_enabled': False, 'reason': 'missing'}, ['camera']),
-    # The dispatch guard also checks the recorded checksum for migration 096.
-    '/profiles/101/apply': (47, 200, {'applied': True, 'outcome': 'applied', 'commands_sent': 2, 'commands_failed': 0}, ['profile', 'profile']),
+    # The dispatch guard also checks the 096 and 098 checksums and the observation table shape.
+    '/profiles/101/apply': (51, 200, {'applied': True, 'outcome': 'applied', 'commands_sent': 2, 'commands_failed': 0}, ['profile', 'profile']),
 }
 
 
@@ -176,9 +176,9 @@ def test_t1_disabled_baseline(review_db, monkeypatch, tier_license):
     tier_license('enterprise', max_printers=1)
     db = review_db
     client, calls, actor = setup_routes(db, monkeypatch)
-    assert POST027_MIGRATIONS[-1][0] == 'python:097-store-orders'
+    assert POST027_MIGRATIONS[-1][0] == 'python:098-power-attested'
     fingerprint = schema_fingerprint(db.connection())
-    assert fingerprint == 'dacbe6a307c3a3f9f34400e02b3b1caf982010c24f818f056584c6c2d68c4c41'
+    assert fingerprint == '3c9401a845f794f090cf5f504837f29085b16d8a86821369a9d87a2107c71e63'
     db.rollback()
     for name in (*READS, 'plate-cleared', *COMMANDS):
         if name == 'camera/rediscover':

@@ -19,17 +19,20 @@ migration = import_module('core.schema.migrations.091_timelapse_frame_retirement
 
 @pytest.fixture(autouse=True)
 def through_091(monkeypatch):
-    later = {'core.schema.migrations.093_print_started_alert', 'core.schema.migrations.094_plug_energy_open', 'core.schema.migrations.095_ams_reported_units', 'core.schema.migrations.096_power_unsent', 'core.schema.migrations.097_store_orders'}
+    later = {'core.schema.migrations.093_print_started_alert', 'core.schema.migrations.094_plug_energy_open', 'core.schema.migrations.095_ams_reported_units', 'core.schema.migrations.096_power_unsent', 'core.schema.migrations.097_store_orders', 'core.schema.migrations.098_power_attested'}
     monkeypatch.setattr(bootstrap, 'apply_python_migration',
                         lambda db, name: name not in later and apply_python_migration(db, name))
     monkeypatch.setattr(bootstrap, 'apply_dedicated_python_migration',
                         lambda target, name: name != 'core.schema.migrations.092_timelapse_publication_recovery' and apply_dedicated_python_migration(target, name))
-    monkeypatch.setattr(bootstrap, 'RAW_REQUIRED_TABLES', bootstrap.RAW_REQUIRED_TABLES - {'timelapse_leftovers', 'plug_energy_open', 'store_order_lines', 'store_sync_state'})
+    monkeypatch.setattr(bootstrap, 'RAW_REQUIRED_TABLES', bootstrap.RAW_REQUIRED_TABLES - {'timelapse_leftovers', 'plug_energy_open', 'store_order_lines', 'store_sync_state', 'power_operation_observations'})
     monkeypatch.setattr(bootstrap, 'RAW_REQUIRED_COLUMNS', dict(bootstrap.RAW_REQUIRED_COLUMNS))
     monkeypatch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, 'timelapse_leftovers')
     monkeypatch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, 'plug_energy_open')
     monkeypatch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, 'store_order_lines')
     monkeypatch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, 'store_sync_state')
+    monkeypatch.delitem(bootstrap.RAW_REQUIRED_COLUMNS, 'power_operation_observations')
+    monkeypatch.setitem(bootstrap.RAW_REQUIRED_COLUMNS, 'power_target_operations',
+                        bootstrap.RAW_REQUIRED_COLUMNS['power_target_operations'] - {'attested_by', 'attested_by_name', 'attested_at'})
     monkeypatch.setitem(bootstrap.RAW_REQUIRED_COLUMNS, 'timelapse_publications',
                         bootstrap.RAW_REQUIRED_COLUMNS['timelapse_publications'] - {'abandoned_at', 'abandoned_reason'})
 

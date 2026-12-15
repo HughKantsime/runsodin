@@ -858,7 +858,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 53,
+      "line": 54,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -866,7 +866,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 56,
+      "line": 57,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -874,15 +874,23 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 93,
+      "line": 66,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
-      "source": "row = schema.one(executor,'SELECT '+','.join(names)+',state,outcome FROM '+schema.TABLE+' WHERE request_nonce=?',(facts.request_nonce,))"
+      "source": "row = schema.one(executor, 'SELECT checksum,dialect FROM odin_schema_migrations WHERE migration_id=?',"
     },
     {
       "classification": "dialect-neutral",
-      "line": 102,
+      "line": 104,
+      "path": "backend/core/power_target_operations.py",
+      "pattern": "qmark-parameter",
+      "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
+      "source": "row = schema.one(executor,'SELECT '+','.join(names)+',state,outcome,'+marker+' FROM '+schema.TABLE+' WHERE request_nonce=?',(facts.request_nonce,))"
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 114,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -890,7 +898,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 123,
+      "line": 135,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -898,7 +906,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 125,
+      "line": 137,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -906,7 +914,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 126,
+      "line": 138,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -914,7 +922,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 127,
+      "line": 139,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -922,7 +930,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 128,
+      "line": 140,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -930,7 +938,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 182,
+      "line": 194,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -938,7 +946,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 192,
+      "line": 204,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -946,7 +954,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 199,
+      "line": 211,
       "path": "backend/core/power_target_operations.py",
       "pattern": "qmark-parameter",
       "reason": "Closed operation templates use the shared power schema executor for provider-specific qmark binding and timestamps; this storage helper does not authorize device commands.",
@@ -1570,7 +1578,159 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 309,
+      "line": 112,
+      "path": "backend/core/schema/migrations/098_power_attested.py",
+      "pattern": "qmark-parameter",
+      "reason": "SQLite journal rebuild and trigger checks are dialect guarded. PostgreSQL uses native function and catalog checks.",
+      "source": "if one(c, 'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (MIGRATION_ID,)):"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 119,
+      "path": "backend/core/schema/migrations/098_power_attested.py",
+      "pattern": "PRAGMA",
+      "reason": "SQLite journal rebuild and trigger checks are dialect guarded. PostgreSQL uses native function and catalog checks.",
+      "source": "return any(row[1] == 'attested_at' for row in rows(c, 'PRAGMA table_info(power_target_operations)'))"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 159,
+      "path": "backend/core/schema/migrations/098_power_attested.py",
+      "pattern": "PRAGMA",
+      "reason": "SQLite journal rebuild and trigger checks are dialect guarded. PostgreSQL uses native function and catalog checks.",
+      "source": "setting = one(c, 'PRAGMA legacy_alter_table')[0]"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 161,
+      "path": "backend/core/schema/migrations/098_power_attested.py",
+      "pattern": "PRAGMA",
+      "reason": "SQLite journal rebuild and trigger checks are dialect guarded. PostgreSQL uses native function and catalog checks.",
+      "source": "execute(c, 'PRAGMA legacy_alter_table=ON')"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 174,
+      "path": "backend/core/schema/migrations/098_power_attested.py",
+      "pattern": "PRAGMA",
+      "reason": "SQLite journal rebuild and trigger checks are dialect guarded. PostgreSQL uses native function and catalog checks.",
+      "source": "execute(c, 'PRAGMA legacy_alter_table=' + str(int(setting)))"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 186,
+      "path": "backend/core/schema/migrations/098_power_attested.py",
+      "pattern": "qmark-parameter",
+      "reason": "SQLite journal rebuild and trigger checks are dialect guarded. PostgreSQL uses native function and catalog checks.",
+      "source": "stored = one(c, \"SELECT sql FROM sqlite_master WHERE type='table' AND name=?\", (OBSERVATIONS,))"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 188,
+      "path": "backend/core/schema/migrations/098_power_attested.py",
+      "pattern": "qmark-parameter",
+      "reason": "SQLite journal rebuild and trigger checks are dialect guarded. PostgreSQL uses native function and catalog checks.",
+      "source": "or one(c, 'SELECT 1 FROM sqlite_temp_master WHERE name=?', (OBSERVATIONS,))"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 189,
+      "path": "backend/core/schema/migrations/098_power_attested.py",
+      "pattern": "qmark-parameter",
+      "reason": "SQLite journal rebuild and trigger checks are dialect guarded. PostgreSQL uses native function and catalog checks.",
+      "source": "or one(c, \"SELECT 1 FROM sqlite_master WHERE tbl_name=? AND type='trigger'\", (OBSERVATIONS,))):"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 192,
+      "path": "backend/core/schema/migrations/098_power_attested.py",
+      "pattern": "qmark-parameter",
+      "reason": "SQLite journal rebuild and trigger checks are dialect guarded. PostgreSQL uses native function and catalog checks.",
+      "source": "objects = rows(c, \"SELECT n.nspname,p.relkind,p.relpersistence FROM pg_class p \""
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 194,
+      "path": "backend/core/schema/migrations/098_power_attested.py",
+      "pattern": "qmark-parameter",
+      "reason": "SQLite journal rebuild and trigger checks are dialect guarded. PostgreSQL uses native function and catalog checks.",
+      "source": "if objects != [('public', 'r', 'p')] or one(c, 'SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass(?)',"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 208,
+      "path": "backend/core/schema/migrations/098_power_attested.py",
+      "pattern": "qmark-parameter",
+      "reason": "SQLite journal rebuild and trigger checks are dialect guarded. PostgreSQL uses native function and catalog checks.",
+      "source": "stored=one(c,\"SELECT sql FROM sqlite_master WHERE type='table' AND name=?\",(TABLE,))"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 210,
+      "path": "backend/core/schema/migrations/098_power_attested.py",
+      "pattern": "qmark-parameter",
+      "reason": "SQLite journal rebuild and trigger checks are dialect guarded. PostgreSQL uses native function and catalog checks.",
+      "source": "extra = rows(c,\"SELECT name FROM sqlite_master WHERE name LIKE 'ptop_%' AND tbl_name<>?\",(TABLE,))"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 213,
+      "path": "backend/core/schema/migrations/098_power_attested.py",
+      "pattern": "qmark-parameter",
+      "reason": "SQLite journal rebuild and trigger checks are dialect guarded. PostgreSQL uses native function and catalog checks.",
+      "source": "actual={n:sql for n,sql in rows(c,\"SELECT name,sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL\",(TABLE,))}"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 217,
+      "path": "backend/core/schema/migrations/098_power_attested.py",
+      "pattern": "PRAGMA",
+      "reason": "SQLite journal rebuild and trigger checks are dialect guarded. PostgreSQL uses native function and catalog checks.",
+      "source": "for row in rows(c,'PRAGMA index_list('+TABLE+')'):"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 219,
+      "path": "backend/core/schema/migrations/098_power_attested.py",
+      "pattern": "PRAGMA",
+      "reason": "SQLite journal rebuild and trigger checks are dialect guarded. PostgreSQL uses native function and catalog checks.",
+      "source": "auto.append((row[2],row[3],tuple(x[2] for x in rows(c,'PRAGMA index_info('+row[1]+')'))))"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 221,
+      "path": "backend/core/schema/migrations/098_power_attested.py",
+      "pattern": "qmark-parameter",
+      "reason": "SQLite journal rebuild and trigger checks are dialect guarded. PostgreSQL uses native function and catalog checks.",
+      "source": "expected=sqlite_triggers(); actual=dict(rows(c,\"SELECT name,sql FROM sqlite_master WHERE type='trigger' AND (tbl_name=? OR name LIKE 'ptop_%')\",(TABLE,)))"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 230,
+      "path": "backend/core/schema/migrations/098_power_attested.py",
+      "pattern": "qmark-parameter",
+      "reason": "SQLite journal rebuild and trigger checks are dialect guarded. PostgreSQL uses native function and catalog checks.",
+      "source": "index_names={r[0] for r in rows(c,'SELECT k.relname FROM pg_index i JOIN pg_class k ON k.oid=i.indexrelid WHERE i.indrelid=to_regclass(?)',('public.'+TABLE,))}"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 232,
+      "path": "backend/core/schema/migrations/098_power_attested.py",
+      "pattern": "qmark-parameter",
+      "reason": "SQLite journal rebuild and trigger checks are dialect guarded. PostgreSQL uses native function and catalog checks.",
+      "source": "functions=rows(c,\"SELECT p.oid,n.nspname,p.prosrc,p.prosecdef,l.lanname,p.pronargs,p.prorettype::regtype::text,p.proconfig,p.provolatile,p.proisstrict,p.proleakproof,p.proparallel,p.prokind,p.proargdefaults,p.proacl,p.pronargdefaults,p.prov"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 237,
+      "path": "backend/core/schema/migrations/098_power_attested.py",
+      "pattern": "qmark-parameter",
+      "reason": "SQLite journal rebuild and trigger checks are dialect guarded. PostgreSQL uses native function and catalog checks.",
+      "source": "triggers=rows(c,\"SELECT t.tgname,n.nspname,k.relname,t.tgfoid,t.tgtype,t.tgenabled,t.tgisinternal,t.tgconstraint,t.tgdeferrable,t.tginitdeferred,t.tgnargs,t.tgargs,t.tgqual::text,t.tgoldtable,t.tgnewtable FROM pg_trigger t JOIN pg_class k O"
+    },
+    {
+      "classification": "sqlite-provider-only",
+      "line": 310,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1578,7 +1738,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 692,
+      "line": 697,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1586,7 +1746,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 718,
+      "line": 723,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1594,7 +1754,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 720,
+      "line": 725,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1602,7 +1762,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 730,
+      "line": 735,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1610,7 +1770,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 745,
+      "line": 750,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -1618,7 +1778,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 747,
+      "line": 752,
       "path": "backend/core/schema/migrator.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite branches use PRAGMA for schema inspection, migration FK toggling, and pre-commit integrity verification",
@@ -3386,7 +3546,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 287,
+      "line": 293,
       "path": "backend/modules/system/backup_service.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite backup, validation, and offline restore provider",
@@ -3394,7 +3554,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 288,
+      "line": 294,
       "path": "backend/modules/system/backup_service.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite backup, validation, and offline restore provider",
@@ -3402,7 +3562,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 289,
+      "line": 295,
       "path": "backend/modules/system/backup_service.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite backup, validation, and offline restore provider",
@@ -3410,7 +3570,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 297,
+      "line": 303,
       "path": "backend/modules/system/backup_service.py",
       "pattern": "qmark-parameter",
       "reason": "Dedicated SQLite backup, validation, and offline restore provider",
@@ -3418,7 +3578,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 543,
+      "line": 549,
       "path": "backend/modules/system/backup_service.py",
       "pattern": "PRAGMA",
       "reason": "Dedicated SQLite backup, validation, and offline restore provider",
@@ -3458,7 +3618,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 96,
+      "line": 98,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -3466,7 +3626,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 97,
+      "line": 99,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -3474,7 +3634,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 304,
+      "line": 309,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",
@@ -3482,7 +3642,7 @@
     },
     {
       "classification": "sqlite-provider-only",
-      "line": 308,
+      "line": 313,
       "path": "backend/modules/system/sqlite_backup_guards.py",
       "pattern": "qmark-parameter",
       "reason": "Closed packaged SQLite trigger definitions and dependency checks for backup admission; no archive SQL is executed.",

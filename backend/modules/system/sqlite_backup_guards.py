@@ -33,7 +33,7 @@ _LATE_TRIGGER_MODULES = (
 )
 
 
-def _canonical_sqlite_triggers(*, retained_print_history=True, serial_packing=True, frame_retirement=True, publication_recovery=True, power_unsent=True):
+def _canonical_sqlite_triggers(*, retained_print_history=True, serial_packing=True, frame_retirement=True, publication_recovery=True, power_unsent=True, power_attested=True):
     from modules.system.backup_service import BackupValidationError
     allowed = {name: ("education_audit_events", definition)
                for name, definition in _ALLOWED_SQLITE_TRIGGERS.items()}
@@ -85,6 +85,8 @@ def _canonical_sqlite_triggers(*, retained_print_history=True, serial_packing=Tr
                     from core import timelapse_frame_retirement, timelapse_publication_recovery
                     contract = timelapse_frame_retirement if frame_retirement else module
                     definitions = (timelapse_publication_recovery if publication_recovery and frame_retirement else contract).sqlite_triggers()
+                elif suffix.startswith('027_') and power_attested:
+                    definitions = importlib.import_module('core.schema.migrations.098_power_attested').sqlite_triggers()
                 elif suffix.startswith('027_') and power_unsent:
                     definitions = importlib.import_module('core.schema.migrations.096_power_unsent').sqlite_triggers()
                 elif suffix.startswith('024_'):
@@ -168,7 +170,7 @@ _ORIGIN_COLUMNS = {
 _POWER_COLUMNS = 'operation_nonce request_nonce owner_nonce printer_id target_key config_key destination_key purpose physical_job_id scheduled_job_id observation_key actor_user_id auth_kind authority_key state revision created_at changed_at command_started_at release_pending_at completed_at outcome cleanup_reason'
 
 
-def _required_sqlite_guards(columns, allowed, present=()):
+def _required_sqlite_guards(columns, allowed, present=(), *, power_attested=False):
     from modules.system.backup_service import BackupValidationError
     required_tables = set()
     def require(table, names):
@@ -228,6 +230,9 @@ def _required_sqlite_guards(columns, allowed, present=()):
         source('orders')
         for table, names in _ORIGIN_COLUMNS.items():
             require(table, names)
+    if power_attested:
+        require('power_target_operations', 'attested_by attested_by_name attested_at')
+        require('power_operation_observations', 'operation_nonce host_boot_id first_seen_boottime_ns')
     if 'power_target_operations' in columns:
         require('power_target_operations', _POWER_COLUMNS)
     if 'education_assessment_revisions' in columns:
