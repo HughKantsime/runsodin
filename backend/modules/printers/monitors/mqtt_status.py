@@ -155,7 +155,7 @@ def handle_status(self, status, generation, runtime):
         if age is None and getattr(status, 'mqtt_received_at', None) is not None:
             age = runtime.time.time() - status.mqtt_received_at
         live = getattr(status, 'mqtt_retained', None) is False and fresh_report(False, age)
-        override = p3c_identity(self, runtime=runtime, fresh_name=raw.get('printer_type') if live else None)
+        override = p3c_identity(self, fresh_name=raw.get('printer_type') if live else None)
         if override:
             self._rack_layout = rack_layout(override)  # Suppress an unverified feeder before pause handling.
         previous_live = getattr(self, '_live_mqtt_state', None)

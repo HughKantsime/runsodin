@@ -75,10 +75,12 @@ class MQTTMonitorDaemon:
                     decrypted = crypto.decrypt(row['api_key'])
                     parts = decrypted.split('|')
                     if len(parts) == 2:
-                        from modules.printers.printer_models import is_h3c_printer, rack_nozzle_ids
+                        from modules.printers.printer_models import is_h3c_printer, is_p3c, rack_nozzle_ids
                         rack = {}
                         if is_h3c_printer({'model': row['model'], 'machine_type': row['machine_type']}):
                             rack['configured_h3c'] = True
+                        if is_p3c({'model': row['model'], 'machine_type': row['machine_type']}):
+                            rack['configured_p3c'] = True
                         if rack_nozzle_ids(row['installed_nozzles']):
                             rack['stored_rack'] = True
                         printers.append({

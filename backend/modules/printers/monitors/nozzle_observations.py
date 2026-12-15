@@ -10,7 +10,14 @@ from modules.printers.printer_models import (
 )
 
 
-def p3c_identity(monitor, stored=None, *, runtime=None, fresh_name=None):
+def _configured_models(monitor):
+    """The rack model in the record the monitor was started with."""
+    if getattr(monitor, '_configured_p3c', False):
+        return ('P3C',)
+    return ('H3C',) if getattr(monitor, '_configured_h3c', False) else ()
+
+
+def p3c_identity(monitor, stored=None, *, fresh_name=None):
     """Return a P3C or its confirmed replacement. Other printers keep their normal evidence order."""
     current = getattr(monitor, '_fresh_model', None)
     if current == 'P3C' or is_p3c(monitor, fresh_name):
@@ -19,13 +26,8 @@ def p3c_identity(monitor, stored=None, *, runtime=None, fresh_name=None):
     if stored is None:
         stored = getattr(monitor, '_stored_models', None)
     if stored is None:
-        # A partial packet can arrive before the first heartbeat or version reply.
-        try:
-            with runtime.get_db() as conn:
-                row = conn.execute('SELECT model,machine_type FROM printers WHERE id=?', (monitor.printer_id,)).fetchone()
-            monitor._stored_models = stored = tuple(row or ())
-        except Exception:
-            stored = ()
+        # Before the first heartbeat, use the record the monitor was started with. No read per report.
+        stored = _configured_models(monitor)
     if rack_layout(*stored) == RACK_LAYOUTS['P3C']:
         name = bambu_model_name(fresh_name)
         if name in BAMBU_MODEL_IDS.values():
@@ -108,7 +110,7 @@ def observe(monitor, packet, status, runtime):
         except Exception:
             ids = set()  # The stored identity could not be verified for this report.
     if stored_models is None:
-        stored_models = ('H3C',) if getattr(monitor, '_configured_h3c', False) else ()
+        stored_models = _configured_models(monitor)
     override = p3c_identity(monitor, stored_models)
     model_code = packet.get('printer_type') or monitor._state.get('printer_type')
     models = (override,) if override else (model, model_code, getattr(status, 'printer_type', None), *stored_models)

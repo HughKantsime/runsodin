@@ -27,6 +27,11 @@ def test_synthetic_identity(value):
         assert created.model == 'P3C' and created.slot_count == 7
 
 
+def started_as_p3c(monitor, value=True):
+    """As load_printers starts a monitor from the stored record, before its first heartbeat."""
+    monitor._configured_p3c, monitor._stored_models = value, None
+
+
 def synthetic_report():
     return {
         'printer_type': 'N11-V2', 'nozzle_temper': 80,
@@ -502,6 +507,7 @@ def test_synthetic_first_partial_packet_cannot_save_a_runout_slot(v2_offline_mon
     monitor, _, _ = v2_offline_monitor
     offline_store.execute(text("UPDATE printers SET model='N11' WHERE id=199"))
     offline_store.commit()
+    started_as_p3c(monitor)
     monitor._feeding_slot = 2
     monitor._on_status(SimpleNamespace(raw_data={'print': {
         'gcode_state': 'PAUSE', 'stg_cur': 6, 'ams': {'tray_now': '3'}}}))
@@ -666,6 +672,7 @@ def test_unverified_code_cannot_change_rack(v2_offline_monitor, offline_store, r
     monitor, _, _ = v2_offline_monitor
     offline_store.execute(text('UPDATE printers SET model=:name,machine_type=:name WHERE id=199'), {'name': stored})
     offline_store.commit()
+    started_as_p3c(monitor, stored == 'P3C')
     for packet in ({'printer_type': reported}, {'bed_temper': 55}):
         monitor._last_heartbeat = 0
         monitor._on_status(SimpleNamespace(raw_data={'print': packet}, mqtt_retained=retained if 'printer_type' in packet else False,
@@ -704,6 +711,7 @@ def test_replacing_p3c_machine_type_keeps_non_p3c_model(v2_offline_monitor, offl
     monitor, _, _ = v2_offline_monitor
     offline_store.execute(text("UPDATE printers SET model=:model,machine_type='N11' WHERE id=199"), {'model': model})
     offline_store.commit()
+    started_as_p3c(monitor)
     if source == 'product':
         monitor._on_product_name('Bambu Lab A1 mini', monitor._connection_generation)
     else:
@@ -817,3 +825,17 @@ def test_partial_tool_temperature_keeps_the_last_target(v2_offline_monitor):
                    {'device': {'nozzle': {'info': [{'id': 0, 'temp': 215.5}]}}}):
         monitor._on_status(SimpleNamespace(raw_data={'print': packet}, mqtt_retained=False, report_age_seconds=0))
     assert (monitor._state['nozzle_temper'], monitor._state['nozzle_target_temper']) == (215.5, 220)
+
+
+@pytest.mark.parametrize('model,machine_type,expected', [
+    ('P3C', None, True), ('Bench 2', 'N11', True), ('P1S', 'C12', False), ('H3C', 'H3C', False), (None, None, False)])
+def test_monitor_learns_a_stored_p3c_when_it_starts(offline_store, monkeypatch, model, machine_type, expected):
+    from modules.printers.monitors import mqtt_monitor
+    offline_store.execute(text("UPDATE printers SET api_host='192.0.2.1',api_key='synthetic',model=:m,machine_type=:t WHERE id=199"),
+                          {'m': model, 't': machine_type})
+    offline_store.commit()
+    monkeypatch.setenv('ENCRYPTION_KEY', 'synthetic')
+    monkeypatch.setattr(mqtt_monitor.crypto, 'decrypt', lambda _: 'SYNTHETIC|synthetic')
+    rows = mqtt_monitor.MQTTMonitorDaemon.load_printers(SimpleNamespace(), bind=offline_store.get_bind())
+    row, = [r for r in rows if r['id'] == 199]
+    assert row.get('rack', {}).get('configured_p3c', False) is expected

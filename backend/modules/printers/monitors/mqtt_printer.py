@@ -79,9 +79,10 @@ def _ams_report_digest(report) -> str:
 class PrinterMonitor:
     """Monitors a single printer's MQTT stream."""
 
-    def __init__(self, printer_id: int, name: str, ip: str, serial: str, access_code: str, *, configured_h3c=False, stored_rack=False):
+    def __init__(self, printer_id: int, name: str, ip: str, serial: str, access_code: str, *, configured_h3c=False, configured_p3c=False, stored_rack=False):
         self._monitor_started_at = MONITOR_STARTED_AT
         self._configured_h3c = configured_h3c
+        self._configured_p3c = configured_p3c
         self._rack_rows_stored = stored_rack
         self.printer_id = printer_id
         self.name = name
@@ -165,7 +166,7 @@ class PrinterMonitor:
         with self._lock:
             if generation != self._connection_generation or self._connection_retired:
                 return
-            override = p3c_identity(self, runtime=sys.modules[__name__], fresh_name=product if retained is False else None)
+            override = p3c_identity(self, fresh_name=product if retained is False else None)
             if retained is not False and (override or rack_layout(product) == RACK_LAYOUTS['P3C']):
                 return
             if override and not getattr(self, '_fresh_model', None):
@@ -217,6 +218,8 @@ class PrinterMonitor:
                             replace_p3c_model(conn, self.printer_id, override)
                         unconfirmed_filaments = persist(conn, self, first_rack=None if rack else set())
                         conn.commit()
+                        if override:  # A reconnect can come before the next heartbeat reads the record again.
+                            self._stored_models = (override,)
                     self._unconfirmed_nozzle_report = None
                     if not rack:
                         self._rack_rows_stored = False
@@ -554,7 +557,7 @@ class PrinterMonitor:
         with self._lock:
             self._connection_generation += 1
             self._connection_retired = False
-            self._fresh_model = self._stored_models = None
+            self._fresh_model = None
             from modules.printers.monitors.live_state import reset_mqtt
             reset_mqtt(self, sys.modules[__name__])
             # A held AMS list belongs to the previous connection; the printer
@@ -570,7 +573,7 @@ class PrinterMonitor:
         with self._lock:
             if generation != self._connection_generation or self._connection_retired:
                 return False
-            self._fresh_model = self._stored_models = None
+            self._fresh_model = None
             from modules.printers.monitors.live_state import reset_mqtt
             reset_mqtt(self, sys.modules[__name__])
             return True
