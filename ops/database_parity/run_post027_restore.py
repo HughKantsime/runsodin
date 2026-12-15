@@ -162,7 +162,11 @@ def prove(root, staging, source, name, prefix, baseline, receipt, started):
     receipt['runtime_image'] = run('docker', 'image', 'inspect', '--format', '{{.Id}}', runtime_ref).strip()
     run('docker', 'network', 'create', '--label', label, '--internal', name)
     run('docker', 'run', '-d', '--label', label, '--name', database, '--network', name, '--network-alias', 'pg',
-        '--tmpfs', '/var/lib/postgresql/data:rw,size=1024m', '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', IMAGE)
+        '--tmpfs', '/var/lib/postgresql/data:rw,size=1024m', '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', IMAGE,
+        # Each proof unit has its own ordinary login. PostgreSQL refuses DROP DATABASE ... WITH (FORCE) from one while
+        # autovacuum is in that database, and the frozen validators for the oldest eras have no fallback. The current
+        # code's fallback is proved by test_drop_database_autovacuum_postgres.py.
+        '-c', 'autovacuum=off')
     deadline = time.monotonic() + 60
     # TCP readiness: the image's init-time server listens on the socket only and then restarts.
     while subprocess.run(['docker', 'exec', database, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres'], capture_output=True, timeout=10).returncode:
