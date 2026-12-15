@@ -368,3 +368,22 @@ test('setup follows the synthetic serial and replaces an inferred P3C on a new p
   const created = vi.mocked(fetch).mock.calls.find(([url]) => url === '/api/setup/printer')!
   expect(JSON.parse(String(created[1]?.body))).toMatchObject({ model: 'H3C', slot_count: 9 })
 })
+
+test('setup restores a chosen model and its slot default after a temporary rack serial', async () => {
+  mount()
+  await admin()
+  fireEvent.click(screen.getByText('Community (free)'))
+  fireEvent.click(screen.getByRole('button', { name: 'Start with Community' }))
+  const menu = screen.getByRole('combobox')
+  const serial = screen.getByPlaceholderText('From printer settings or Bambu app')
+  fireEvent.change(menu, { target: { value: 'P1P' } })
+  fireEvent.change(screen.getByPlaceholderText('192.168.1.100'), { target: { value: '192.0.2.45' } })
+  fireEvent.change(screen.getByPlaceholderText('8-digit code from printer'), { target: { value: 'fixture' } })
+  fireEvent.change(serial, { target: { value: '331SYNTHETIC' } })
+  fireEvent.change(serial, { target: { value: 'SYNTHETIC' } })
+  expect(menu).toHaveValue('P1P')
+  fireEvent.click(screen.getByRole('button', { name: 'Add Printer' }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/setup/printer', expect.anything()))
+  const created = vi.mocked(fetch).mock.calls.find(([url]) => url === '/api/setup/printer')!
+  expect(JSON.parse(String(created[1]?.body))).toMatchObject({ model: 'P1P', slot_count: 1 })
+})

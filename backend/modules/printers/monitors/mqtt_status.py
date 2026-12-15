@@ -616,32 +616,19 @@ def handle_status(self, status, generation, runtime):
                         conn.rollback()
                         runtime.log.debug(f"[{self.name}] Display facts cache write failed: {e}")
 
-                    # Auto-detect printer model from MQTT — write once, never overwrite a user-set value.
-                    # print.printer_type when present, else the ota product_name
-                    # from the get_version reply (what real printers send).
-                    raw_pt = (self._state.get('printer_type', '') or getattr(status, 'printer_type', '')
-                              or getattr(self, '_reported_model', '') or '')
-                    from modules.printers.printer_models import is_p3c
-                    if is_p3c(dict(serial=getattr(self, 'serial', None), reported_model=getattr(self, '_reported_model', None)),
-                              raw_pt, getattr(status, 'printer_type', None)):
-                        raw_pt = 'P3C'
-                    if not isinstance(raw_pt, str):
-                        raw_pt = ''
-                    from modules.printers.printer_models import bambu_model_name
-                    if raw_pt:
+                    # Keep operator names unless they would pin a reused record to the P3C.
+                    from modules.printers.printer_models import BAMBU_BEDS, RACK_LAYOUTS, rack_layout, rack_model_identity
+                    detected_type = self._reported_model
+                    if not detected_type and rack_layout(*self._stored_models) != RACK_LAYOUTS['P3C']:
+                        # A model ODIN does not list yet is still shown as the printer names it.
+                        unlisted = self._state.get('printer_type') or getattr(self, '_unlisted_model', None)
+                        detected_type = unlisted if isinstance(unlisted, str) else None
+                    if detected_type:
                         try:
-                            friendly = bambu_model_name(raw_pt) or raw_pt
-                            observe_printer_identity(conn, self.printer_id, 'model', friendly, only_unset=True)
-                            conn.commit()
-                        except Exception as e:
-                            runtime.log.debug(f"[{self.name}] Model auto-detect failed: {e}")
-
-                    # Auto-detect machine_type (H2D, X1C, P1S, etc.) — always update
-                    if raw_pt:
-                        try:
-                            detected_type = bambu_model_name(raw_pt) or raw_pt
+                            replace = detected_type != 'P3C' and rack_layout(*self._stored_models) == RACK_LAYOUTS['P3C']
+                            observe_printer_identity(conn, self.printer_id, 'model', detected_type, only_unset=not replace)
                             observe_printer_identity(conn, self.printer_id, 'machine_type', detected_type)
-                            from modules.printers.printer_models import BAMBU_BEDS
+                            conn.commit()
                             if detected_type in BAMBU_BEDS:
                                 try:
                                     conn.execute('SAVEPOINT observed_bed')
@@ -650,10 +637,10 @@ def handle_status(self, status, generation, runtime):
                                 except Exception:
                                     # A failed SAVEPOINT can itself abort a PostgreSQL transaction.
                                     conn.rollback()
-                                    observe_printer_identity(conn, self.printer_id, 'machine_type', detected_type)
                                     runtime.log.warning("Could not update bed size for printer %s", self.printer_id)
                             conn.commit()
                         except Exception as e:
+                            conn.rollback()
                             runtime.log.debug(f"[{self.name}] machine_type detect failed: {e}")
 
                     # Republish telemetry to external broker
@@ -690,8 +677,7 @@ def handle_status(self, status, generation, runtime):
                             conn.rollback()
                             runtime.log.debug(f"[{self.name}] Telemetry insert: {e}")
 
-                    from modules.printers.printer_models import rack_layout, rack_model_identity
-                    models = (raw_pt, getattr(self, '_reported_model', None), *self._stored_models)
+                    models = (self._reported_model,) if self._reported_model else self._stored_models
                     identity = rack_model_identity(*models)
                     rack = identity if identity is not None else getattr(self, '_rack_rows_stored', False)
 

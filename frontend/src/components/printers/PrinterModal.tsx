@@ -56,8 +56,8 @@ interface FormData {
   name: string
   nickname?: string
   model: string
-  inferredModel?: boolean
-  slot_count: number
+  selectedModel?: string
+  slot_count?: number
   api_type: string
   api_host: string
   serial: string
@@ -171,8 +171,9 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
   const bedClearHintId = useId()
   const [formData, setFormData] = useState<FormData>({
     name: '',
+    nickname: '',
+    camera_url: '',
     model: '',
-    slot_count: 4,
     api_type: '',
     api_host: '',
     serial: '',
@@ -255,33 +256,26 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
   const [testStatus, setTestStatus] = useState<TestStatus>(null)
   const [testMessage, setTestMessage] = useState('')
   // Connection details known to work: the saved ones when editing, or the last ones that passed a test.
-  const [verifiedConnection, setVerifiedConnection] = useState<string | null>(null)
+  const [verifiedConnection, setVerifiedConnection] = useState<{ key: string, model?: string, slots?: number } | null>(null)
   const [confirmSave, setConfirmSave] = useState(false)
   const [modelOverride, setModelOverride] = useState(false)
   const [slotOverride, setSlotOverride] = useState(false)
+  const [savedSerial, savedCode] = printer?.api_key?.includes('|') ? printer.api_key.split('|') : ['', '']
+  const savedModel = printer?.api_type === 'bambu' && isP3C({ ...printer, serial: savedSerial })
+    ? 'P3C' : printer?.model || ''
 
   useEffect(() => {
     setSubmitError(null)
     if (printer) {
-      let serial = ''
-      let access_code = ''
-      if (printer.api_key && printer.api_key.includes('|')) {
-        const parts = printer.api_key.split('|')
-        serial = parts[0] || ''
-        access_code = parts[1] || ''
+      const savedConnection = {
+        api_type: printer.api_type || '', api_host: printer.api_host || '', serial: savedSerial, access_code: savedCode,
       }
-      const p3c = printer.api_type === 'bambu' && isP3C({ serial, model: printer.model, machine_type: printer.machine_type })
-      setVerifiedConnection(connectionKey({ api_type: printer.api_type || '', api_host: printer.api_host || '', serial, access_code }))
+      setVerifiedConnection({ key: connectionKey(savedConnection) })
       setFormData({
+        ...savedConnection,
         name: printer.name || '',
         nickname: printer.nickname || '',
-        model: p3c ? 'P3C' : printer.model || '',
-        inferredModel: p3c,
-        slot_count: printer.slot_count || 4,
-        api_type: printer.api_type || '',
-        api_host: printer.api_host || '',
-        serial: serial,
-        access_code: access_code,
+        model: savedModel,
         camera_url: printer.camera_source === 'auto' ? '' : printer.camera_url || '',
         plug_type: printer.plug_type || '',
         plug_host: printer.plug_host || '',
@@ -293,12 +287,10 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
         shared: printer.shared || false,
         wait_for_plate_clear: printer.wait_for_plate_clear ?? false,
         bed_clear_minutes: printer.bed_clear_minutes ?? '',
-        bed_x_mm: printer.bed_x_mm != null ? String(printer.bed_x_mm) : '',
-        bed_y_mm: printer.bed_y_mm != null ? String(printer.bed_y_mm) : '',
       })
     } else {
       setVerifiedConnection(null)
-      setFormData({ name: '', nickname: '', model: '', slot_count: 4, api_type: '', api_host: '', serial: '', access_code: '', camera_url: '', plug_type: '', plug_host: '', plug_topic: '', plug_entity: '', plug_token: '', tags: [], timelapse_enabled: false, shared: false })
+      setFormData({ name: '', nickname: '', model: '', api_type: '', api_host: '', serial: '', access_code: '', camera_url: '', plug_type: '', plug_host: '', plug_topic: '', plug_entity: '', plug_token: '', tags: [], timelapse_enabled: false, shared: false })
     }
     setPlugBaseline(EMPTY_PLUG)
     setConfirmSave(false)
@@ -306,7 +298,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
     setTestMessage('')
     setModelOverride(false)
     setSlotOverride(false)
-  }, [printer, isOpen])
+  }, [printer, isOpen, savedModel, savedSerial, savedCode])
 
   // The printer list does not carry plug settings; load them for editing.
   useEffect(() => {
@@ -322,8 +314,8 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
   }, [printer?.id, isOpen])
 
   // Each axis follows the model until the user edits it, including an explicit clear.
-  const changedModel = formData.model !== (printer?.model || '')
-  const defaultBed = printer && !changedModel ? null : lookupBedSize(formData.model)
+  const changedModel = formData.model !== savedModel
+  const defaultBed = printer && !changedModel ? [printer.bed_x_mm, printer.bed_y_mm] : lookupBedSize(formData.model)
   const bed = {
     bed_x_mm: formData.bed_x_mm ?? defaultBed?.[0] ?? '',
     bed_y_mm: formData.bed_y_mm ?? defaultBed?.[1] ?? '',
@@ -342,16 +334,13 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
 
   function selectModel(selected: string) {
     const inferred = detectedBambuModel(formData.serial)
-    setFormData(prev => ({ ...prev, model: inferred || selected, inferredModel: !!inferred }))
+    setFormData(prev => ({ ...prev, model: inferred || selected, selectedModel: selected }))
   }
 
   function changeSerial(serial: string) {
-    setFormData(prev => {
-      const inferred = detectedBambuModel(serial)
-      const model = inferred || (prev.inferredModel ? '' : prev.model)
-      return { ...prev, serial, model, inferredModel: !!inferred,
-        ...(model !== prev.model && { bed_x_mm: undefined, bed_y_mm: undefined, slot_count: 4 }) }
-    })
+    setFormData(prev => ({
+      ...prev, serial, model: detectedBambuModel(serial) || (prev.selectedModel ?? savedModel),
+    }))
   }
 
   const handleTestConnection = async () => {
@@ -392,26 +381,14 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
 
       if (tested !== currentConnection.current) return
       if (result.success) {
-        setVerifiedConnection(tested)
         setTestStatus('success')
         const detail = (result as unknown as { detail?: string }).detail
         const detected = formData.api_type === 'bambu' ? detectedBambuModel(formData.serial, result.model) : undefined
         const model = detected || formData.model || (result.model !== 'Unknown' && result.model) || ''
         const rack = isRackPrinter({ ...formData, model })
         setTestMessage(rack ? `Connected! ${bambuSlotCounts(model)[0]} rack positions` : detail ? `Connected! ${detail}` : `Connected! State: ${result.state}, Bed: ${result.bed_temp}\u00B0C, ${result.ams_slots || 0} AMS slots${result.ams_ht_slots != null ? `, ${result.ams_ht_slots} AMS HT` : ''}`)
-        const replacingRack = detected && model !== formData.model && isRackPrinter(identity)
-        if (!rack && (!printer || replacingRack)) {
-          const count = result.ams_slots
-          if (count != null && count > 0 && (formData.api_type !== 'bambu' || bambuSlotCounts(model).includes(count))) {
-            setFormData(prev => ({ ...prev, slot_count: count }))
-          } else if (replacingRack) {
-            setFormData(prev => ({ ...prev, slot_count: 4 }))
-          }
-        }
-        if (model && model !== formData.model) {
-          setFormData(prev => ({ ...prev, model, inferredModel: !!detected,
-            ...(detected && { bed_x_mm: undefined, bed_y_mm: undefined }) }))
-        }
+        setVerifiedConnection({ key: tested, model: detected, slots: result.ams_slots })
+        if (model && model !== formData.model) setFormData(prev => ({ ...prev, model }))
       } else {
         setVerifiedConnection(null)
         setTestStatus('error')
@@ -427,7 +404,8 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
 
   // A printer with connection details that have not passed a test (failed, never run, or
   // changed since) is saved only after the user confirms.
-  const connectionUnverified = !!formData.api_type && connectionKey(formData) !== verifiedConnection
+  const verified = verifiedConnection?.key === connection ? verifiedConnection : null
+  const connectionUnverified = !!formData.api_type && !verified
 
   const cameraHint = formData.api_type === 'bambu' ? bambuCameraHint(formData.model) : undefined
   // Older Bambu type spellings have the same address limits, but no built-in camera lookup.
@@ -437,8 +415,12 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
   const rack = isRackPrinter(identity)
   const counts = formData.api_type === 'bambu' || rack ? bambuSlotCounts(formData.model, identity.machine_type) : [1, 4, 5, 8, 9, 12, 16]
   const legacy = printer && printer.api_type === 'bambu' && formData.api_type === 'bambu' &&
-    formData.model === (printer.model || '') && !counts.includes(printer.slot_count)
-  const slotCount = rack && !legacy ? counts[0] : formData.slot_count
+    !changedModel && !counts.includes(printer.slot_count)
+  const savedCount = printer && (!changedModel || (!isRackPrinter(printer) && !counts.includes(printer.slot_count)))
+    ? printer.slot_count : undefined
+  const reportedCount = verified?.slots && counts.includes(verified.slots) ? verified.slots : undefined
+  const defaultCount = formData.api_type === 'bambu' ? bambuModels.find(row => row.model === formData.model)?.slots : undefined
+  const slotCount = rack && !legacy ? counts[0] : formData.slot_count ?? savedCount ?? reportedCount ?? defaultCount ?? 4
   const needsCount = formData.api_type === 'bambu' && !legacy && !counts.includes(slotCount)
   const slotOptions = <>
     {needsCount && <option value="" disabled>Choose a slot count</option>}
@@ -469,14 +451,14 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
       wait_for_plate_clear: formData.wait_for_plate_clear ?? false,
       bed_clear_minutes: formData.bed_clear_minutes == null || formData.bed_clear_minutes === '' ? null : Number(formData.bed_clear_minutes),
       nickname: formData.nickname || null,
-      ...(!printer || modelOverride || formData.model !== (printer.model || '') ? { model: formData.model } : {}),
+      ...(!printer || modelOverride || changedModel ? { model: formData.model } : {}),
       ...(!printer || slotCount !== printer.slot_count ? { slot_count: slotCount } : {}),
       tags: formData.tags || [],
       timelapse_enabled: formData.timelapse_enabled || false,
       shared: formData.shared || false,
     }
 
-    if (printer?.machine_type && changedModel && formData.inferredModel && verifiedConnection === connection) {
+    if (printer && changedModel && verified?.model === formData.model) {
       submitData.machine_type = formData.model
     }
     for (const axis of ['bed_x_mm', 'bed_y_mm'] as const) {
@@ -573,7 +555,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
                 {slotOptions}
               </select>
             )}
-            {slotOverride && formData.slot_count !== printer.slot_count && (
+            {slotOverride && slotCount !== printer.slot_count && (
               <p className="text-xs text-amber-400 mt-1">Note: Changing slot count will reset filament colors</p>
             )}
           </div>
@@ -583,7 +565,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
             <select value={needsCount ? '' : slotCount} onChange={(e) => setFormData(prev => ({ ...prev, slot_count: Number(e.target.value) }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">
               {slotOptions}
             </select>
-            {isEditing && formData.slot_count !== printer?.slot_count && (
+            {isEditing && slotCount !== printer?.slot_count && (
               <p className="text-xs text-amber-400 mt-1">Note: Changing slot count will reset filament colors</p>
             )}
           </div>
@@ -647,7 +629,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
             setFormData(prev => ({
               ...prev, api_type,
               ...((cc2 || api_type === 'elegoo_cc2') && { serial: '', access_code: '', api_key_field: '' }),
-              slot_count: !isEditing && api_type === 'bambu' && !bambuSlotCounts(prev.model).includes(prev.slot_count)
+              slot_count: !isEditing && api_type === 'bambu' && prev.slot_count && !bambuSlotCounts(prev.model).includes(prev.slot_count)
                 ? 4 : prev.slot_count,
             }))
           }} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">

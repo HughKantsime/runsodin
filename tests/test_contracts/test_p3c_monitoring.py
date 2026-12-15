@@ -442,7 +442,7 @@ def test_synthetic_p3c_is_not_known_h3c(monkeypatch, method):
     assert guard.call_args.kwargs['known_h3c'] is False
 
 
-@pytest.mark.parametrize('code,expected_wait', [('C12', 0), (None, 3), ('Unknown', 3)])
+@pytest.mark.parametrize('code,expected_wait', [('C12', 0), ('N10', 0), ('late', 0), (None, 3), ('Unknown', 3)])
 def test_synthetic_probe_version_uses_remaining_time(monkeypatch, code, expected_wait):
     from modules.printers.telemetry.bambu import session
     from modules.printers.telemetry.bambu.raw import BambuPrintSection
@@ -473,6 +473,10 @@ def test_synthetic_probe_version_uses_remaining_time(monkeypatch, code, expected
             self.emit(BambuReportEvent('synthetic', 5, BambuPrintSection(printer_type=code, bed_temper=55)))
 
         def request_version(self):
+            assert code not in ('C12', 'N10')
+            if code == 'late':
+                for model in ('C12', 'N10'):
+                    self.emit(BambuReportEvent('synthetic', 6, BambuPrintSection(printer_type=model, bed_temper=56)))
             return True
 
         def status(self):
@@ -487,8 +491,10 @@ def test_synthetic_probe_version_uses_remaining_time(monkeypatch, code, expected
     result = session.read_status_once(session.BambuAdapterConfig('synthetic', 'SYNTHETIC', '192.0.2.1', '',
                                                                  probe_model=True), timeout=8)
     assert clock[0] == 5 + expected_wait
-    assert result.success and result.section.bed_temper == 55
-    if code == 'C12':
+    assert result.success and result.section.bed_temper == (56 if code == 'late' else 55)
+    if code == 'N10':
+        assert result.view.printer_type == 'H3C'
+    if code in ('C12', 'late'):
         assert result.view.printer_type == 'P1S'
 
 
@@ -522,3 +528,133 @@ def test_synthetic_serial_overrides_conflicting_version(v2_offline_monitor, offl
     assert monitor._rack_layout.model == 'P3C' and not monitor._identified_h3c
     assert monitor._feeding_slot is None
     assert offline_store.execute(text("SELECT machine_type FROM printers WHERE id=199")).scalar_one() == 'P3C'
+
+
+@pytest.mark.parametrize('source', ['product', 'report'])
+@pytest.mark.parametrize('serial,expected', [('SYNTHETIC', 'A1 Mini'), ('331SYNTHETIC', 'P3C')])
+def test_reused_p3c_identity(v2_offline_monitor, offline_store, source, serial, expected):
+    from modules.printers.dispatch_support import dispatch_unsupported_reason
+    monitor, _, _ = v2_offline_monitor
+    monitor.serial = serial
+    offline_store.execute(text("UPDATE printers SET model='P3C',machine_type='N11' WHERE id=199"))
+    offline_store.commit()
+    monitor._on_status(SimpleNamespace(raw_data={'print': {'bed_temper': 55}}, mqtt_retained=False))
+    def stored():
+        return offline_store.execute(text('SELECT model,machine_type,api_type FROM printers WHERE id=199')).mappings().one()
+    assert dispatch_unsupported_reason(stored()) == MESSAGE
+    if source == 'product':
+        monitor._on_product_name('Bambu Lab A1 mini', monitor._connection_generation)
+    monitor._last_heartbeat = 0
+    packet = {'printer_type': 'N1'} if source == 'report' else {'bed_temper': 56}
+    monitor._on_status(SimpleNamespace(raw_data={'print': packet}, mqtt_retained=False))
+    row = stored()
+    assert (row['model'], row['machine_type']) == (expected, expected)
+    assert dispatch_unsupported_reason(row) == (MESSAGE if expected == 'P3C' else None)
+    assert (monitor._rack_layout is not None) == (expected == 'P3C')
+
+
+@pytest.mark.parametrize('code,retained', [('Unknown', False), ('N1', True), (None, False)])
+def test_inconclusive_identity_keeps_p3c(v2_offline_monitor, offline_store, code, retained):
+    monitor, _, _ = v2_offline_monitor
+    offline_store.execute(text("UPDATE printers SET model=NULL,machine_type='N11' WHERE id=199"))
+    offline_store.commit()
+    monitor._on_status(SimpleNamespace(raw_data={'print': {'printer_type': code}}, mqtt_retained=retained))
+    monitor._last_heartbeat = 0
+    monitor._on_status(SimpleNamespace(raw_data={'print': {'bed_temper': 55}}, mqtt_retained=False))
+    assert offline_store.execute(text('SELECT machine_type FROM printers WHERE id=199')).scalar_one() in ('N11', 'P3C')
+
+
+def test_only_live_product_can_replace_p3c_on_reconnect(v2_offline_monitor, offline_store):
+    from modules.printers.telemetry.bambu.raw import BambuInfoSection
+    from modules.printers.telemetry.events import BambuInfoEvent, ConnectionEvent
+    monitor, emit, _ = v2_offline_monitor
+    monitor._on_product_name('Bambu Lab P3C', monitor._connection_generation)
+    emit[0](ConnectionEvent('monitor-199', 2001, 'connected'))
+    info = BambuInfoSection(command='get_version', module=[
+        dict(name='ota', sw_ver='synthetic', product_name='Bambu Lab A1 mini')])
+    for retained, expected in [(True, 'P3C'), (False, 'A1 Mini')]:
+        emit[0](BambuInfoEvent('monitor-199', 2002, info, retained))
+        assert offline_store.execute(text('SELECT machine_type FROM printers WHERE id=199')).scalar_one() == expected
+
+
+def test_patch_confirmed_bambu_model(offline_store, token_client):
+    from modules.printers import routes_crud
+    offline_store.execute(text("UPDATE printers SET model='P3C',machine_type='N11',slot_count=7 WHERE id=199"))
+    offline_store.commit()
+    client, issue = token_client
+    client.app.include_router(routes_crud.router)
+    response = client.patch('/printers/199', headers=issue(['admin', 'write:printers']), json={
+        'api_type': 'bambu', 'model': 'A1 Mini', 'machine_type': 'A1 Mini', 'slot_count': 4})
+    assert response.status_code == 200
+    assert offline_store.execute(text('SELECT model,machine_type,slot_count FROM printers WHERE id=199')).one() == (
+        'A1 Mini', 'A1 Mini', 4)
+
+
+@pytest.mark.parametrize('retained,delta', [(True, None), (None, None), (True, 'bed'), (True, 'ams'), (False, None)])
+def test_legacy_rack_sync_requires_fresh_report(monkeypatch, offline_store, token_client, retained, delta):
+    from core.crypto import encrypt
+    from cryptography.fernet import Fernet
+    from modules.printers import routes_ams
+    from modules.printers.adapters import bambu
+    from modules.printers.telemetry import feature_flag
+    monkeypatch.setenv('ENCRYPTION_KEY', Fernet.generate_key().decode())
+    offline_store.execute(text("UPDATE printers SET api_host='192.0.2.1',api_key=:key,model='P1S',machine_type='C12' WHERE id=199"),
+                          {'key': encrypt('SYNTHETIC|synthetic')})
+    offline_store.commit()
+    device = bambu.BambuPrinter('192.0.2.1', 'SYNTHETIC', '')
+    packet = synthetic_report()
+    if delta == 'ams':
+        device._parse_status({'print': {'printer_type': packet.pop('printer_type')}}, mqtt_retained=retained)
+        device._parse_status({'print': packet}, mqtt_retained=False)
+    else:
+        device._parse_status({'print': packet}, mqtt_retained=retained)
+    if delta == 'bed':
+        device._parse_status({'print': {'bed_temper': 55}}, mqtt_retained=False)
+    monkeypatch.setattr(feature_flag, 'is_v2_enabled', lambda: False)
+    monkeypatch.setattr(routes_ams.time, 'sleep', lambda _: None)
+    monkeypatch.setattr(bambu, 'BambuPrinter', lambda **kw: SimpleNamespace(
+        connect=lambda: True, get_status=device.get_status, disconnect=lambda: None))
+    client, issue = token_client
+    client.app.include_router(routes_ams.router)
+    response = client.post('/printers/199/sync-ams', headers=issue(['admin', 'write:printers']))
+    if retained is False:
+        assert response.status_code == 200 and response.json()['slots_synced'] == 7
+    else:
+        assert response.status_code == 409
+        assert response.json()['detail'] == 'The printer model changed. Refresh its details and try syncing again.'
+        assert offline_store.execute(text('SELECT count(*) FROM filament_slots WHERE printer_id=199')).scalar_one() == 0
+    assert offline_store.execute(text('SELECT machine_type FROM printers WHERE id=199')).scalar_one() == (
+        'P3C' if retained is False else 'C12')
+
+
+@pytest.mark.parametrize('packet', [{'bed_temper': 50}, {'nozzle_target_temper': 110}])
+def test_unrelated_delta_preserves_mounted_target(packet):
+    from modules.printers.adapters.bambu import BambuPrinter
+    printer = BambuPrinter('192.0.2.1', 'SYNTHETIC', '')
+    printer._parse_status({'print': synthetic_report()})
+    printer._parse_status({'print': packet})
+    assert printer.get_status().nozzle_target == 220
+
+
+def test_h3c_report_wins_over_product():
+    from modules.printers.telemetry.bambu.raw import BambuPrintSection
+    from modules.printers.telemetry.bambu.status_view import BambuV2StatusView
+    view = BambuV2StatusView(SimpleNamespace(), section=BambuPrintSection(printer_type='N10'), product='Bambu Lab A1')
+    assert view.printer_type == 'H3C'
+
+
+@pytest.mark.parametrize('source', ['report', 'product'])
+@pytest.mark.parametrize('stored,expected', [((None, None), ('X9Z', 'X9Z')), (('P3C', 'N11'), ('P3C', 'N11'))])
+def test_synthetic_unlisted_model_is_recorded_but_never_replaces_a_p3c(v2_offline_monitor, offline_store, source, stored, expected):
+    monitor, _, _ = v2_offline_monitor
+    offline_store.execute(text('UPDATE printers SET model=:m,machine_type=:t WHERE id=199'), dict(m=stored[0], t=stored[1]))
+    offline_store.commit()
+    packet = {'gcode_state': 'IDLE'}
+    if source == 'product':
+        monitor._on_product_name('X9Z', monitor._connection_generation)
+    else:
+        packet['printer_type'] = 'X9Z'
+    monitor._last_heartbeat = 0
+    monitor._on_status(SimpleNamespace(raw_data={'print': packet}))
+    row = offline_store.execute(text('SELECT model,machine_type FROM printers WHERE id=199')).one()
+    assert tuple(row) == expected

@@ -402,7 +402,6 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
             received_at = result.received_at
         bambu_status = SimpleNamespace(ams_slots=slots)
     else:
-        # Legacy path
         try:
             from modules.printers.adapters.bambu import BambuPrinter
 
@@ -421,15 +420,17 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
                 # An exception mid-poll must not leave an MQTT session holding a printer slot.
                 bambu.disconnect()
             layout = printer_rack(printer, getattr(bambu_status, 'printer_type', None), serial=serial)
-            if not layout and getattr(bambu_status, 'mqtt_retained', None) is False:
+            retained = getattr(bambu_status, 'mqtt_retained', None)
+            if not layout and retained is False:
                 packet = (bambu_status.raw_data or {}).get('print', {})
                 received_at = bambu_status.mqtt_received_at
-
         except ImportError:
             raise HTTPException(status_code=500, detail="bambu_adapter not installed")
         except Exception as e:
             log.error(f"Printer connection error (Bambu sync): {e}")
             raise HTTPException(status_code=503, detail="Printer connection error. Check printer IP and credentials.")
+        if layout != stored_layout and (retained is not False or not getattr(bambu_status, 'ams_model_fresh', True)):
+            raise HTTPException(409, "The printer model changed. Refresh its details and try syncing again.")
 
     units = named_units(packet)
     complete = bool(full_ams_slots(packet))

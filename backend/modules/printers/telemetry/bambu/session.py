@@ -79,18 +79,26 @@ def read_status_once(
     product = None
     connected = threading.Event()
     had_report = threading.Event()
-    version = threading.Event()
+    model_ready = threading.Event()
+    named_report = False
     probe = getattr(config, 'probe_model', False)
 
     def emitter(item) -> None:
-        nonlocal report, product
+        nonlocal report, product, named_report
         if isinstance(item, ConnectionEvent) and item.kind == "connected":
             connected.set()
         elif isinstance(item, BambuInfoEvent):
             from modules.printers.monitors.mqtt_telemetry import ota_product_name
             product = ota_product_name(item.section.model_dump()) or product
-            version.set()
+            model_ready.set()
         elif isinstance(item, BambuReportEvent):
+            if probe and not named_report:
+                from modules.printers.printer_models import BAMBU_MODEL_IDS, normalize_model_name
+                model = normalize_model_name('bambu', item.section.printer_type, serial=config.serial)
+                named_report = model in BAMBU_MODEL_IDS.values()
+                if named_report:
+                    report = item
+                    model_ready.set()
             if not probe or report is None:
                 report = item
             had_report.set()
@@ -112,12 +120,9 @@ def read_status_once(
         # Both waits consume the same monotonic budget, including startup.
         remaining = max(0.0, deadline - time.monotonic())
         had_report.wait(timeout=remaining)
-        if probe and report is not None and not version.is_set():
-            from modules.printers.printer_models import BAMBU_MODEL_IDS, normalize_model_name
-            model = normalize_model_name('bambu', report.section.printer_type, serial=config.serial)
-            if model not in BAMBU_MODEL_IDS.values() and time.monotonic() < deadline:
-                if adapter.request_version():
-                    version.wait(timeout=max(0.0, deadline - time.monotonic()))
+        if probe and report is not None and not model_ready.is_set() and time.monotonic() < deadline:
+            if adapter.request_version():
+                model_ready.wait(timeout=max(0.0, deadline - time.monotonic()))
         status = adapter.status()
         received = report
         section = received.section if received else None

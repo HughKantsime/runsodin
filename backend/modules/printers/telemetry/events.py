@@ -35,6 +35,7 @@ class BambuInfoEvent:
     printer_id: str
     ts: float
     section: BambuInfoSection
+    mqtt_retained: bool | None = None
 
 
 @dataclass(frozen=True)

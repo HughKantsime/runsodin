@@ -101,7 +101,7 @@ export default function Setup() {
   // Printer form
   const [printerType, setPrinterType] = useState('bambu')
   const [printerModel, setPrinterModel] = useState('')
-  const inferredModel = useRef(false)
+  const selectedModel = useRef('')
   const suggestedName = useRef('')
   const [printerName, setPrinterName] = useState('')
   const [printerIp, setPrinterIp] = useState('')
@@ -162,14 +162,14 @@ export default function Setup() {
   useEffect(() => {
     const models = PRINTER_MODELS[printerType] || []
     const found = models.find(m => m.value === printerModel)
-    if (found) setModelSlotCount(found.slots)
+    if (found || printerType === 'bambu') setModelSlotCount(defaultSlotCount(printerType, printerModel))
     if (!printerName || printerName === suggestedName.current) setPrinterName(found?.label || '')
     suggestedName.current = found?.label || ''
   }, [printerModel, printerType])
 
   // Reset printer fields when type changes
   useEffect(() => {
-    inferredModel.current = false
+    selectedModel.current = ''
     setPrinterModel('')
     setPrinterName('')
     setSerial('')
@@ -270,7 +270,6 @@ export default function Setup() {
         if (printerType === 'bambu' && data?.success) {
           const detected = detectedBambuModel(serial, data.model)
           if (detected && detected !== printerModel) {
-            inferredModel.current = true
             setPrinterModel(detected)
           }
         }
@@ -329,7 +328,7 @@ export default function Setup() {
     setPrinterApiKey('')
     setSerial('')
     setAccessCode('')
-    inferredModel.current = false
+    selectedModel.current = ''
     setPrinterModel('')
     setTestResult(null)
     setPrinterAdded(false)
@@ -788,7 +787,7 @@ export default function Setup() {
               <label className={labelClass}>Model</label>
               <select value={printerModel} onChange={e => {
                 const detected = printerType === 'bambu' && detectedBambuModel(serial)
-                inferredModel.current = !!detected
+                selectedModel.current = e.target.value
                 setPrinterModel(detected || e.target.value)
               }} className={inputClass}>
                 <option value="">Select model...</option>
@@ -834,8 +833,7 @@ export default function Setup() {
                       setSerial(e.target.value)
                       setTestResult(null)
                       setReportedSlots(null)
-                      if (detected || inferredModel.current) setPrinterModel(detected || '')
-                      inferredModel.current = !!detected
+                      setPrinterModel(detected || selectedModel.current)
                     }} placeholder="From printer settings or Bambu app" className={inputClass + " pl-10"} />
                   </div>
                 </div>

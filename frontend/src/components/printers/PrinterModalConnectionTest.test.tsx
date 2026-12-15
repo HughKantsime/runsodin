@@ -115,7 +115,7 @@ it.each([4, 8, 0, 5, 9])('shows both tray counts and submits the standard count 
   const submit = fillNewBambu()
   const slots = screen.getByRole('option', { name: '12 slots (3x AMS)' }).closest('select')!
   expect(Array.from(slots.options, o => Number(o.value))).toEqual([1, 4, 8, 12, 16])
-  fireEvent.change(slots, { target: { value: '12' } })
+  if (![4, 8].includes(standard)) fireEvent.change(slots, { target: { value: '12' } })
   api.testConnection.mockResolvedValue({ success: true, state: 'idle', bed_temp: 0, ams_slots: standard, ams_ht_slots: 1 })
   test()
   expect(await screen.findByText(/^Connected!/)).toHaveTextContent(`${standard} AMS slots, 1 AMS HT`)
@@ -452,4 +452,80 @@ it('replaces the saved synthetic P3C bed and count when a probe identifies a fix
   expect(screen.queryByText(/monitor the P3C/)).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
   expect(submit.mock.calls[0][0]).toMatchObject({ model: 'A1 Mini', slot_count: 4, bed_x_mm: 180, bed_y_mm: 180 })
+})
+
+it.each([true, false])('sends the confirmed replacement model with manual selection %s', async manual => {
+  const submit = vi.fn()
+  render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={submit}
+    printer={{ ...saved, model: 'P3C', machine_type: 'N11', slot_count: 7 }} />)
+  if (manual) fireEvent.change(screen.getByRole('option', { name: 'A1 Mini' }).closest('select')!, { target: { value: 'A1 Mini' } })
+  api.testConnection.mockResolvedValueOnce({ success: true, model: 'A1 Mini', ams_slots: 4 })
+  test()
+  await screen.findByText(/^Connected!/)
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(submit.mock.calls[0][0]).toMatchObject({ model: 'A1 Mini', machine_type: 'A1 Mini', slot_count: 4 })
+})
+
+it('does not submit an unconfirmed machine type after changing the tested model', async () => {
+  const submit = vi.fn()
+  render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={submit} printer={saved} />)
+  api.testConnection.mockResolvedValueOnce({ success: true, model: 'A1 Mini' })
+  test()
+  await screen.findByText(/^Connected!/)
+  fireEvent.change(screen.getByRole('option', { name: 'A1' }).closest('select')!, { target: { value: 'A1' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(submit.mock.calls[0][0]).not.toHaveProperty('machine_type')
+})
+
+it.each([false, true])('keeps a typed width and chosen slot count through a probe with serial changes %s', async changeSerial => {
+  const submit = fillNewBambu()
+  const serial = screen.getByPlaceholderText('e.g., 00M09A380700000')
+  const width = screen.getByPlaceholderText('X mm')
+  fireEvent.change(width, { target: { value: '173' } })
+  fireEvent.change(screen.getByRole('option', { name: '8 slots (2x AMS)' }).closest('select')!, { target: { value: '8' } })
+  if (changeSerial) {
+    fireEvent.change(serial, { target: { value: '331SYNTHETIC' } })
+    expect(width).toHaveValue(173)
+    fireEvent.change(serial, { target: { value: SERIAL } })
+  }
+  api.testConnection.mockResolvedValueOnce({ success: true, model: 'A1 Mini', ams_slots: 4 })
+  test()
+  await screen.findByText(/^Connected!/)
+  fireEvent.click(screen.getByRole('button', { name: 'Add Printer' }))
+  expect(submit.mock.calls[0][0]).toMatchObject({ bed_x_mm: 173, bed_y_mm: 180, slot_count: 8 })
+})
+
+it('restores the saved bed and slots when returning to the original serial', () => {
+  const submit = vi.fn()
+  render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={submit}
+    printer={{ ...saved, bed_x_mm: 245, bed_y_mm: 249, slot_count: 8 }} />)
+  const serial = screen.getByPlaceholderText('e.g., 00M09A380700000')
+  fireEvent.change(serial, { target: { value: '331SYNTHETIC' } })
+  expect(screen.getByPlaceholderText('X mm')).toHaveValue(256)
+  expect(screen.getByText('7 rack positions')).toBeInTheDocument()
+  fireEvent.change(serial, { target: { value: SERIAL } })
+  expect(screen.getByPlaceholderText('X mm')).toHaveValue(245)
+  expect(screen.getByPlaceholderText('Y mm')).toHaveValue(249)
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  for (const field of ['model', 'bed_x_mm', 'bed_y_mm', 'slot_count']) expect(submit.mock.calls[0][0]).not.toHaveProperty(field)
+})
+
+it('leaves a saved bed and count alone when the saved serial identifies a P3C', () => {
+  const submit = vi.fn()
+  render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={submit}
+    printer={{ ...saved, api_key: `331SYNTHETIC|${CODE}`, bed_x_mm: 238, bed_y_mm: 244, slot_count: 7 }} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  for (const field of ['bed_x_mm', 'bed_y_mm', 'slot_count']) expect(submit.mock.calls[0][0]).not.toHaveProperty(field)
+})
+
+it('does not submit a machine type confirmed at a different address', async () => {
+  const submit = vi.fn()
+  render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={submit} printer={{ ...saved, machine_type: 'C12' }} />)
+  api.testConnection.mockResolvedValueOnce({ success: true, model: 'A1 Mini' })
+  test()
+  await screen.findByText(/^Connected!/)
+  fireEvent.change(screen.getByPlaceholderText('e.g., 192.168.1.100'), { target: { value: '192.0.2.78' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save anyway' }))
+  expect(submit.mock.calls[0][0]).not.toHaveProperty('machine_type')
 })

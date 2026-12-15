@@ -120,6 +120,8 @@ class PrinterStatus:
     mqtt_retained: Optional[bool] = None
     printer_type: str = ""  # e.g. "X1C", "BL-P001" — raw value from MQTT printer_type field
     mqtt_received_at: Optional[float] = None
+    # The latest packet may be unrelated to the cached trays or their model.
+    ams_model_fresh: bool = False
     # Unit capacity survives intervening status deltas, including units with no tray details.
     ams_counts: dict = field(default_factory=lambda: {"ams_slots": 0, "ams_ht_slots": 0})
 
@@ -178,6 +180,7 @@ class BambuPrinter:
         # Why the last connect() failed (modules.printers.connection_reasons), or None.
         self.connect_failure: Optional[str] = None
         self._status = PrinterStatus()
+        self._model_fresh = False
         self._lock = threading.Lock()
         
         # MQTT topics for this printer
@@ -565,6 +568,7 @@ class BambuPrinter:
             return  # an abandoned client's late CONNACK
         if rc == 0:
             self._status.printer_type = ""  # Model evidence belongs to this MQTT connection.
+            self._model_fresh = self._status.ams_model_fresh = False
             self._connected = True
             if self.on_connection_change:
                 self.on_connection_change()
@@ -612,7 +616,8 @@ class BambuPrinter:
             product = ota_product_name(payload.get("info"))
             if product:
                 self._status.printer_type = product
-                if self.on_product_name:
+                self._model_fresh = self._status.mqtt_retained is False
+                if self.on_product_name and mqtt_retained is not True:
                     self.on_product_name(product)
 
             # Get the print section if present
@@ -645,8 +650,6 @@ class BambuPrinter:
             self._status.bed_temp = print_data.get("bed_temper", 0.0)
             self._status.bed_target = print_data.get("bed_target_temper", 0.0)
             self._status.nozzle_temp = print_data.get("nozzle_temper", 0.0)
-            previous_target = self._status.nozzle_target
-            self._status.nozzle_target = print_data.get("nozzle_target_temper", 0.0)
             
             # Parse fan
             self._status.fan_speed = print_data.get("cooling_fan_speed", 0)
@@ -655,6 +658,7 @@ class BambuPrinter:
             raw_pt = print_data.get("printer_type", "")
             if raw_pt:
                 self._status.printer_type = raw_pt
+                self._model_fresh = self._status.mqtt_retained is False
 
             from modules.printers.printer_models import is_p3c
             if is_p3c(dict(model=self._status.printer_type, serial=self.serial)):
@@ -662,11 +666,15 @@ class BambuPrinter:
                 temperatures = p3c_temperatures(print_data)
                 if temperatures:
                     self._status.nozzle_temp, target = temperatures
-                    self._status.nozzle_target = previous_target if target is None else target
+                    if target is not None:
+                        self._status.nozzle_target = target
+            else:
+                self._status.nozzle_target = print_data.get("nozzle_target_temper", 0.0)
 
             # Parse AMS state
             ams_data = print_data.get("ams", {})
             if ams_data:
+                self._status.ams_model_fresh = self._model_fresh and self._status.mqtt_retained is False
                 self._parse_ams(ams_data)
 
             # Check for errors

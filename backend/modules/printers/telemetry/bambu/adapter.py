@@ -302,6 +302,7 @@ class BambuTelemetryAdapter:
                 printer_id=self._config.printer_id,
                 ts=ts,
                 section=report.info,
+                mqtt_retained=(msg.retain if type(getattr(msg, "retain", None)) is bool else None),
             ))
 
     # ---- State machine integration ----

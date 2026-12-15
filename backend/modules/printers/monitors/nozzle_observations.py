@@ -6,11 +6,20 @@ from core.display_json import display_tray_state
 from core.monitor_observations import fresh_report
 from modules.printers.nozzle_capability import installed_nozzles, rack_rows_with_mounted_tool, rack_slot_id
 from modules.printers.printer_models import (
-    RACK_LAYOUTS, bambu_model_name, bambu_nozzle_count, p3c_serial, rack_layout, rack_model_identity, rack_nozzle_ids,
+    BAMBU_MODEL_IDS, RACK_LAYOUTS, bambu_model_name, bambu_nozzle_count, is_p3c, rack_layout, rack_model_identity, rack_nozzle_ids,
 )
 
 
 _RACK_UNITS = {str(layout.unit) for layout in RACK_LAYOUTS.values()}
+
+
+def live_model(monitor, value):
+    """Only identity from this connection can supersede the configured rack."""
+    previous = getattr(monitor, '_reported_model', None)
+    if is_p3c(monitor, previous, value):
+        return 'P3C'
+    model = bambu_model_name(value)
+    return model if model in BAMBU_MODEL_IDS.values() else previous
 
 
 def _key(row):
@@ -61,7 +70,7 @@ def observe(monitor, packet, status, runtime):
         age = now - received_at
     fresh = fresh_report(getattr(status, 'mqtt_retained', False), age)
     pending = getattr(monitor, '_pending_installed_nozzles', {})
-    model = bambu_model_name(getattr(monitor, '_reported_model', None))
+    model = monitor._reported_model = live_model(monitor, packet.get('printer_type') if fresh else None)
     device = packet.get('device')
     nozzle = device.get('nozzle') if isinstance(device, dict) else None
     info = nozzle.get('info') if isinstance(nozzle, dict) else None
@@ -82,7 +91,8 @@ def observe(monitor, packet, status, runtime):
     # invalid mask as evidence or infer the model from the tools alone.
     parked = mask is None and rack_rows and all(i - 15 in RACK_LAYOUTS['P3C'].positions for i in rack_rows)
     # A partial feed or temperature report can precede the first inventory.
-    partial = (isinstance(ams, dict) and 'tray_now' in ams) or packet.get('stg_cur') == 6 or nozzle is not None
+    partial = ((isinstance(ams, dict) and 'tray_now' in ams) or packet.get('stg_cur') == 6
+               or (isinstance(nozzle, dict) and mask is None))
     if stored_models is None and (rack_only_mask or stored_rack or rack_unit or parked or partial):
         # Before the first heartbeat even get_version may not have supplied a model.
         try:
@@ -94,10 +104,7 @@ def observe(monitor, packet, status, runtime):
             ids = set()  # The stored identity could not be verified for this report.
     if stored_models is None:
         stored_models = ('H3C',) if getattr(monitor, '_configured_h3c', False) else ()
-    model_code = packet.get('printer_type') or monitor._state.get('printer_type')
-    if p3c_serial(getattr(monitor, 'serial', None)):
-        model = 'P3C'
-    models = (model, model_code, getattr(status, 'printer_type', None), *stored_models)
+    models = (model,) if model else stored_models
     identity = rack_model_identity(*models)
     layout = monitor._rack_layout = rack_layout(*models)
     monitor._identified_h3c = layout == RACK_LAYOUTS['H3C']
@@ -174,8 +181,8 @@ def persist(conn, monitor, *, first_rack=None):
         stored = json.loads(row[0]) if isinstance(row[0], str) else row[0]
     except ValueError:
         stored = None
-    models = (getattr(monitor, '_reported_model', None), monitor._state.get('printer_type'), row[1], row[2],
-              'P3C' if p3c_serial(getattr(monitor, 'serial', None)) else None)
+    model = getattr(monitor, '_reported_model', None)
+    models = (model,) if model else (row[1], row[2])
     identified = rack_model_identity(*models)
     if identified is False:
         first_rack = None
