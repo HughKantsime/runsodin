@@ -476,6 +476,57 @@ r.main()
     assert receipt['status'] == 'fail' and receipt['passed'] is False
 
 
+def test_substep_timings_leave_native_facts_and_step_count_unchanged(tmp_path, capsys, monkeypatch):
+    from ops.database_parity import post027_restore_native as native
+
+    ticks = iter([0, 1.25, 2, 2.5, 5, 8])
+    monkeypatch.setattr(native, 'time', SimpleNamespace(monotonic=lambda: next(ticks)))
+    with native.SubstepTimings() as timings:
+        timings.start('released060', 'validate')
+        timings.start('released060', 'stage')
+        timings.finish()
+        timings.start('released056', 'validate')
+        timings.finish()
+    details = capsys.readouterr().out
+    assert details.splitlines() == [
+        'restore-substep [1.250s] released060 validate',
+        'restore-substep [0.500s] released060 stage',
+        'restore-substep [3.000s] released056 validate',
+        'block | sub-step | seconds',
+        'released056 | validate | 3.000',
+        'released060 | validate | 1.250',
+        'released060 | stage | 0.500',
+        'total | stage | 0.500',
+        'total | validate | 4.250',
+    ]
+    plain = output('native')
+    steps, last = plain.rsplit('\n', 1)
+    command = [sys.executable, '-c', 'import sys; print(sys.argv[1])', steps + '\n' + details + last]
+    log = tmp_path / 'proof.log'
+    code, stdout = runner.run_proof_steps(command, 'native', time.monotonic(), log)
+    assert code == 0
+    assert support.validate_facts(stdout, 'native') == support.validate_facts(plain, 'native')
+    assert details in log.read_text()
+    assert sum(line.startswith('[') for line in log.read_text().splitlines()) == 37
+
+
+def test_failed_substep_reports_time_and_propagates_failure(capsys, monkeypatch):
+    from ops.database_parity import post027_restore_native as native
+
+    ticks = iter([10, 12.5])
+    monkeypatch.setattr(native, 'time', SimpleNamespace(monotonic=lambda: next(ticks)))
+    with pytest.raises(RuntimeError, match='restore failed'):
+        with native.SubstepTimings() as timings:
+            timings.start('era25', 'apply')
+            raise RuntimeError('restore failed')
+    assert capsys.readouterr().out.splitlines() == [
+        'restore-substep [2.500s] era25 apply failed',
+        'block | sub-step | seconds',
+        'era25 | apply | 2.500',
+        'total | apply | 2.500',
+    ]
+
+
 def test_proof_log_timestamps_each_step_from_proof_start(tmp_path):
     lines = ['ordinary output', 'post027-native-first-pass', 'post027-native-pass']
     command = [sys.executable, '-c', 'import sys; sys.stdout.buffer.write(sys.argv[1].encode())',

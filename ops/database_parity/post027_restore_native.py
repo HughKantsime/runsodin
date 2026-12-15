@@ -340,8 +340,44 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 """
 
 
+class SubstepTimings:
+    """Time consecutive parts of a block without emitting post027-native facts."""
+
+    def __enter__(self):
+        self.rows = []
+        self.active = None
+        return self
+
+    def start(self, block, step):
+        self.finish()
+        self.active = block, step, time.monotonic()
+
+    def finish(self, failed=False):
+        if self.active is None:
+            return
+        block, step, started = self.active
+        self.active = None
+        seconds = time.monotonic() - started
+        self.rows.append((block, step, seconds))
+        status = ' failed' if failed else ''
+        print(f'restore-substep [{seconds:.3f}s] {block} {step}{status}', flush=True)
+
+    def __exit__(self, exc_type, exc, traceback):
+        self.finish(failed=exc_type is not None)
+        if not self.rows:
+            return
+        totals = {}
+        print('block | sub-step | seconds')
+        for block, step, seconds in sorted(self.rows, key=lambda row: row[0]):
+            print(f'{block} | {step} | {seconds:.3f}')
+            totals[step] = totals.get(step, 0) + seconds
+        for step, seconds in sorted(totals.items()):
+            print(f'total | {step} | {seconds:.3f}')
+        sys.stdout.flush()
+
+
 def main():
-    with tempfile.TemporaryDirectory(prefix='post027-owned-') as folder:
+    with tempfile.TemporaryDirectory(prefix='post027-owned-') as folder, SubstepTimings() as timings:
         root = Path(folder); root.chmod(0o700)
         credential = root / 'credential'; credential.write_text(secrets.token_urlsafe(48)); credential.chmod(0o600)
         maintenance_credential = root / 'maintenance'; maintenance_credential.write_text(secrets.token_urlsafe(48)); maintenance_credential.chmod(0o600)
@@ -404,8 +440,12 @@ def main():
         print('post027-native-preserved-sources-wrote-real-025-026-027-archives-pass', flush=True)
 
         # 3. Target at the current schema, then validate, stage and apply each historical archive.
-        engine = fresh('post027_target'); bootstrap_database(engine)
+        timings.start('era25-27-shared', 'create target database')
+        engine = fresh('post027_target')
+        timings.start('era25-27-shared', 'target bootstrap')
+        bootstrap_database(engine)
         with engine.begin() as c:c.execute(text("INSERT INTO system_config(key,value) VALUES('historical_marker','\"target\"')"))
+        timings.finish()
 
         def marker():
             # system_config.value is a JSON column: the driver returns the decoded string.
@@ -434,24 +474,32 @@ def main():
 
         if os.environ.get('POST027_CURRENT_ONLY') != '1':
             for era in (25, 26, 27):
+                block = f'era{era}'
+                timings.start(block, 'validate')
                 archive = Path(facts[era]['archive'])
                 before = marker()
                 metadata = b.validate_postgres_restore(archive, target, maintenance, **args)
                 assert metadata['sha256'] == facts[era]['sha256'] and metadata['source_schema_version'] == era
                 assert metadata['prepared_schema_version'] == int(post_ids[-1].split(':')[1][:3]) and metadata['prepared_sha256'] != facts[era]['sha256']
                 assert marker() == before and b._sha256(archive) == facts[era]['sha256'] and leftover() == 0
+                timings.start(block, 'stage')
                 staged = b.stage_postgres_restore(archive, target, maintenance, **args)
                 assert staged['candidate_sha256'] == facts[era]['sha256']
+                timings.start(block, 'release sessions')
                 release_sessions(engine)
+                timings.start(block, 'apply')
                 result = b.apply_pending_postgres_restore(target, maintenance, acknowledgement=facts[era]['sha256'], **args)
                 assert result['status'] == 'restored' and marker() == f'source{era}'
+                timings.start(block, 'verify restored data')
                 with engine.connect() as c:
                     ids = {row[0] for row in c.execute(text('SELECT migration_id FROM odin_schema_migrations'))}
                     assert set(facts[era]['ledger']) <= ids and set(post_ids) <= ids
                     assert c.execute(text('SELECT count(*) FROM filament_library WHERE id IN (80,81)')).scalar_one() == 2
                     validate_executables(c)
+                timings.start(block, 'check leftovers')
                 assert has_index(engine) and leftover() == 0
                 assert not list(b.postgres_paths(root).backups.glob('.odin-upgraded029-*'))
+                timings.finish()
                 print(f'post027-native-era{era}-archive-preserved029-stage-live-upgrade-validated-staged-applied-data-ledger-032-sslmode-query-pass', flush=True)
 
             # 4. Refusals: a changed 027-era ledger and an extra table are refused, target untouched.
@@ -499,15 +547,22 @@ def main():
         from core.schema import bootstrap, preserved060
         from modules.system import pre026_restore_stage as stage
         released060 = os.environ['POST027_RELEASED060_SOURCE']
+        block = 'released060'
+        timings.start(block, 'create source database')
         old060 = fresh('post027_released060'); old060.dispose()
         env060 = {**os.environ, 'DATABASE_URL':server+'/post027_released060', 'PYTHONPATH':released060, 'PYTHONDONTWRITEBYTECODE':'1'}
+        timings.start(block, 'released-source bootstrap')
         made060 = subprocess.run([sys.executable,'-c',RELEASED060_ARCHIVE_SOURCE,released060],cwd=root,env=env060,capture_output=True,text=True,timeout=600)
         assert made060.returncode==0, made060.stderr[-4000:]
+        timings.start(block, 'verify source ledger')
         ledger060 = json.loads(made060.stdout.strip().splitlines()[-1])
         assert set(ledger060)==set(preserved060.ledger_ids()) and 'python:060-print-files-stored-path-index' in ledger060
         archive060 = root/'released060.dump'
+        timings.start(block, 'pg_dump')
         b._run_pg_tool(['pg_dump','--format=custom','--schema','public','--no-owner','--no-privileges','--no-comments','--file',str(archive060),'--dbname',server+'/post027_released060'],maintenance,str(credential),root)
+        timings.start(block, 'hash archive')
         sha060 = b._sha256(archive060)
+        timings.start(block, 'identify archive')
         identify = stage.identify_contract
         def identify_future(*a):
             registry = bootstrap.POST027_MIGRATIONS + (('python:099-future-synthetic', 'core.schema.migrations.099_future'),)
@@ -517,14 +572,19 @@ def main():
         with routing:
             assert stage.identify_contract(archive060,target,str(credential),root) is stage.PRESERVED060
             before = marker()
+            timings.start(block, 'validate')
             metadata060 = b.validate_postgres_restore(archive060,target,maintenance,**args)
             assert metadata060['sha256']==sha060 and metadata060['source_schema_version']==60
             assert metadata060['prepared_schema_version']==current_era and marker()==before
+            timings.start(block, 'stage')
             staged060 = b.stage_postgres_restore(archive060,target,maintenance,**args)
             assert staged060['candidate_sha256']==sha060
+            timings.start(block, 'release sessions')
             release_sessions(engine)
+            timings.start(block, 'apply')
             result = b.apply_pending_postgres_restore(target,maintenance,acknowledgement=sha060,**args)
             assert result['status']=='restored' and marker()=='source60'
+        timings.start(block, 'verify restored data')
         with engine.connect() as c:
             ids = {row[0] for row in c.execute(text('SELECT migration_id FROM odin_schema_migrations'))}
             assert ids==set(ledger060)|set(post_ids)
@@ -540,41 +600,58 @@ def main():
             assert c.execute(text('SELECT id,stored_path FROM print_files ORDER BY id')).all()==[(990600,'/owned/shared'),(990601,'/owned/shared')]
             importlib.import_module('core.schema.migrations.058_filament_catalogue').validate(c)
             validate_executables(c)
+        timings.start(block, 'repeat bootstrap 1')
         again060 = bootstrap_database(engine)
-        assert again060['applied']==[] and bootstrap_database(engine)['schema_fingerprint']==again060['schema_fingerprint']
+        assert again060['applied']==[]
+        timings.start(block, 'repeat bootstrap 2')
+        assert bootstrap_database(engine)['schema_fingerprint']==again060['schema_fingerprint']
+        timings.start(block, 'check leftovers')
         backups = b.postgres_paths(root).backups
         assert b._sha256(archive060)==sha060 and leftover()==0 and has_index(engine)
         assert not list(backups.glob('.odin-preserved060-*')) and not list(backups.glob('.odin-upgraded029-*'))
         assert not list(restore_artifacts.journal_dir(backups).glob('.odin-preserved060-*'))
+        timings.finish()
         print('post027-native-released060-independent-archive-frozen-stage-validated-staged-applied-catalogue-materials-files-preserved-no-leftovers-pass',flush=True)
 
         # Build the 2.4.0 archive independently of the bundle that must read it.
         from core.schema import preserved062
         released062 = os.environ['POST027_RELEASED062_SOURCE']
+        block = 'released062'
+        timings.start(block, 'create source database')
         fresh('post027_released062').dispose()
         db062 = server + '/post027_released062'
         env062 = {**os.environ, 'DATABASE_URL': db062, 'PYTHONPATH': released062, 'PYTHONDONTWRITEBYTECODE': '1'}
+        timings.start(block, 'released-source bootstrap')
         made062 = subprocess.run([sys.executable, '-c', RELEASED062_ARCHIVE_SOURCE, released062],
                                  cwd=root, env=env062, capture_output=True, text=True, timeout=600)
         assert made062.returncode == 0, made062.stderr[-4000:]
+        timings.start(block, 'verify source ledger')
         ledger062 = set(json.loads(made062.stdout.strip().splitlines()[-1]))
         assert ledger062 == preserved062.ledger_ids()
         archive062 = root / 'released062.dump'
+        timings.start(block, 'pg_dump')
         b._run_pg_tool(['pg_dump', '--format=custom', '--schema', 'public', '--no-owner', '--no-privileges',
                         '--no-comments', '--file', str(archive062), '--dbname', db062], maintenance, str(credential), root)
+        timings.start(block, 'hash archive')
         sha062 = b._sha256(archive062)
+        timings.start(block, 'identify archive')
         routing = patch.object(stage, 'identify_contract', identify_future) if ledger062 >= set(post_ids) else nullcontext()
         with routing:
             assert stage.identify_contract(archive062, target, str(credential), root) is stage.PRESERVED062
             before = marker()
+            timings.start(block, 'validate')
             metadata = b.validate_postgres_restore(archive062, target, maintenance, **args)
             assert metadata['sha256'] == sha062 and metadata['source_schema_version'] == 62
             assert metadata['prepared_schema_version'] == current_era and marker() == before
+            timings.start(block, 'stage')
             staged = b.stage_postgres_restore(archive062, target, maintenance, **args)
             assert staged['candidate_sha256'] == sha062
+            timings.start(block, 'release sessions')
             release_sessions(engine)
+            timings.start(block, 'apply')
             result = b.apply_pending_postgres_restore(target, maintenance, acknowledgement=sha062, **args)
             assert result['status'] == 'restored' and marker() == 'source62'
+        timings.start(block, 'verify restored data')
         with engine.connect() as c:
             assert set(c.execute(text('SELECT migration_id FROM odin_schema_migrations')).scalars()) == ledger062 | set(post_ids)
             assert c.execute(text('SELECT print_birth_nonce,kind,claim,source,spool_id,grams FROM print_filament_evidence WHERE print_job_id=481')).one() == ('a'*32,'usage',1,'backfill',51,12.75)
@@ -582,131 +659,187 @@ def main():
             for name in ('061_print_filament_evidence','062_ams_humidity_percent'):
                 importlib.import_module('core.schema.migrations.'+name).validate(c)
             validate_executables(c)
+        timings.start(block, 'repeat bootstrap 1')
         again062 = bootstrap_database(engine)
-        assert again062['applied'] == [] and bootstrap_database(engine)['schema_fingerprint'] == again062['schema_fingerprint']
+        assert again062['applied'] == []
+        timings.start(block, 'repeat bootstrap 2')
+        assert bootstrap_database(engine)['schema_fingerprint'] == again062['schema_fingerprint']
+        timings.start(block, 'check leftovers')
         assert b._sha256(archive062) == sha062 and leftover() == 0
         assert not list(backups.glob('.odin-preserved062-*')) and not list(backups.glob('.odin-upgraded029-*'))
         assert not list(restore_artifacts.journal_dir(backups).glob('.odin-preserved062-*'))
+        timings.finish()
         print('post027-native-released062-independent-archive-frozen-stage-validated-staged-applied-filament-evidence-and-humidity-preserved-no-leftovers-pass', flush=True)
 
         # Build the 2.7.0 archive independently of the bundle that must read it.
         from core.schema import preserved065
         released065 = os.environ['POST027_RELEASED065_SOURCE']
+        block = 'released065'
+        timings.start(block, 'create source database')
         fresh('post027_released065').dispose()
         db065 = server + '/post027_released065'
         env065 = {**os.environ, 'DATABASE_URL': db065, 'PYTHONPATH': released065, 'PYTHONDONTWRITEBYTECODE': '1'}
+        timings.start(block, 'released-source bootstrap')
         made065 = subprocess.run([sys.executable, '-c', RELEASED065_ARCHIVE_SOURCE, released065],
                                  cwd=root, env=env065, capture_output=True, text=True, timeout=600)
         assert made065.returncode == 0, made065.stderr[-4000:]
+        timings.start(block, 'verify source ledger')
         ledger065 = set(json.loads(made065.stdout.strip().splitlines()[-1]))
         assert ledger065 == preserved065.ledger_ids()
         archive065 = root / 'released065.dump'
+        timings.start(block, 'pg_dump')
         b._run_pg_tool(['pg_dump', '--format=custom', '--schema', 'public', '--no-owner', '--no-privileges',
                         '--no-comments', '--file', str(archive065), '--dbname', db065], maintenance, str(credential), root)
+        timings.start(block, 'hash archive')
         sha065 = b._sha256(archive065)
+        timings.start(block, 'identify archive')
         routing = patch.object(stage, 'identify_contract', identify_future) if ledger065 >= set(post_ids) else nullcontext()
         with routing:
             assert stage.identify_contract(archive065, target, str(credential), root) is stage.PRESERVED065
             before = marker()
+            timings.start(block, 'validate')
             metadata = b.validate_postgres_restore(archive065, target, maintenance, **args)
             assert metadata['sha256'] == sha065 and metadata['source_schema_version'] == 65
             assert metadata['prepared_schema_version'] == current_era and marker() == before
+            timings.start(block, 'stage')
             staged = b.stage_postgres_restore(archive065, target, maintenance, **args)
             assert staged['candidate_sha256'] == sha065
+            timings.start(block, 'release sessions')
             release_sessions(engine)
+            timings.start(block, 'apply')
             result = b.apply_pending_postgres_restore(target, maintenance, acknowledgement=sha065, **args)
             assert result['status'] == 'restored' and marker() == 'source65'
+        timings.start(block, 'verify restored data')
         with engine.connect() as c:
             assert set(c.execute(text('SELECT migration_id FROM odin_schema_migrations')).scalars()) == ledger065 | set(post_ids)
             verify_released065_data(c)
             for name in ('063_mfa_recovery_codes', '064_mfa_code_attempts', '065_mfa_last_totp_step'):
                 importlib.import_module('core.schema.migrations.'+name).validate(c)
             validate_executables(c)
+        timings.start(block, 'repeat bootstrap 1')
         again065 = bootstrap_database(engine)
-        assert again065['applied'] == [] and bootstrap_database(engine)['schema_fingerprint'] == again065['schema_fingerprint']
+        assert again065['applied'] == []
+        timings.start(block, 'repeat bootstrap 2')
+        assert bootstrap_database(engine)['schema_fingerprint'] == again065['schema_fingerprint']
+        timings.start(block, 'check leftovers')
         assert b._sha256(archive065) == sha065 and leftover() == 0
         assert not list(backups.glob('.odin-preserved065-*')) and not list(backups.glob('.odin-upgraded029-*'))
         assert not list(restore_artifacts.journal_dir(backups).glob('.odin-preserved065-*'))
+        timings.finish()
         print('post027-native-released065-independent-archive-frozen-stage-validated-staged-applied-mfa-data-preserved-no-leftovers-pass', flush=True)
 
         # Build the 2.9.0 archive independently of the bundle that must read it.
         from core.schema import preserved066
         released066 = os.environ['POST027_RELEASED066_SOURCE']
+        block = 'released066'
+        timings.start(block, 'create source database')
         fresh('post027_released066').dispose()
         db066 = server + '/post027_released066'
         env066 = {**os.environ, 'DATABASE_URL': db066, 'PYTHONPATH': released066, 'PYTHONDONTWRITEBYTECODE': '1'}
+        timings.start(block, 'released-source bootstrap')
         made066 = subprocess.run([sys.executable, '-c', RELEASED066_ARCHIVE_SOURCE, released066],
                                  cwd=root, env=env066, capture_output=True, text=True, timeout=600)
         assert made066.returncode == 0, made066.stderr[-4000:]
+        timings.start(block, 'verify source ledger')
         ledger066 = set(json.loads(made066.stdout.strip().splitlines()[-1]))
         assert ledger066 == preserved066.ledger_ids()
         archive066 = root / 'released066.dump'
+        timings.start(block, 'pg_dump')
         b._run_pg_tool(['pg_dump', '--format=custom', '--schema', 'public', '--no-owner', '--no-privileges',
                         '--no-comments', '--file', str(archive066), '--dbname', db066], maintenance, str(credential), root)
+        timings.start(block, 'hash archive')
         sha066 = b._sha256(archive066)
+        timings.start(block, 'identify archive')
         routing = patch.object(stage, 'identify_contract', identify_future) if ledger066 >= set(post_ids) else nullcontext()
         with routing:
             assert stage.identify_contract(archive066, target, str(credential), root) is stage.PRESERVED066
             before = marker()
+            timings.start(block, 'validate')
             metadata = b.validate_postgres_restore(archive066, target, maintenance, **args)
             assert metadata['sha256'] == sha066 and metadata['source_schema_version'] == 66
             assert metadata['prepared_schema_version'] == current_era and marker() == before
+            timings.start(block, 'stage')
             staged = b.stage_postgres_restore(archive066, target, maintenance, **args)
             assert staged['candidate_sha256'] == sha066
+            timings.start(block, 'release sessions')
             release_sessions(engine)
+            timings.start(block, 'apply')
             result = b.apply_pending_postgres_restore(target, maintenance, acknowledgement=sha066, **args)
             assert result['status'] == 'restored' and marker() == 'source66'
+        timings.start(block, 'verify restored data')
         with engine.connect() as c:
             assert set(c.execute(text('SELECT migration_id FROM odin_schema_migrations')).scalars()) == ledger066 | set(post_ids)
             verify_released066_data(c)
             assert c.execute(text("SELECT count(*) FROM alert_send_claims")).scalar_one() == 0
             importlib.import_module('core.schema.migrations.066_maintenance_task_targets').validate(c)
             validate_executables(c)
+        timings.start(block, 'repeat bootstrap 1')
         again066 = bootstrap_database(engine)
-        assert again066['applied'] == [] and bootstrap_database(engine)['schema_fingerprint'] == again066['schema_fingerprint']
+        assert again066['applied'] == []
+        timings.start(block, 'repeat bootstrap 2')
+        assert bootstrap_database(engine)['schema_fingerprint'] == again066['schema_fingerprint']
+        timings.start(block, 'check leftovers')
         assert b._sha256(archive066) == sha066 and leftover() == 0
         assert not list(backups.glob('.odin-preserved066-*')) and not list(backups.glob('.odin-upgraded029-*'))
         assert not list(restore_artifacts.journal_dir(backups).glob('.odin-preserved066-*'))
+        timings.finish()
         print('post027-native-released066-independent-archive-frozen-stage-validated-staged-applied-maintenance-targets-preserved-no-leftovers-pass', flush=True)
 
         # Build the 2.10.0 archive independently of the bundle that must read it.
         from core.schema import preserved086
         released086 = os.environ['POST027_RELEASED086_SOURCE']
+        block = 'released086'
+        timings.start(block, 'create source database')
         fresh('post027_released086').dispose()
         db086 = server + '/post027_released086'
         env086 = {**os.environ, 'DATABASE_URL': db086, 'PYTHONPATH': released086, 'PYTHONDONTWRITEBYTECODE': '1'}
+        timings.start(block, 'released-source bootstrap')
         made086 = subprocess.run([sys.executable, '-c', RELEASED086_ARCHIVE_SOURCE, released086],
                                  cwd=root, env=env086, capture_output=True, text=True, timeout=600)
         assert made086.returncode == 0, made086.stderr[-4000:]
+        timings.start(block, 'verify source ledger')
         ledger086 = set(json.loads(made086.stdout.strip().splitlines()[-1]))
         assert ledger086 == preserved086.ledger_ids()
         archive086 = root / 'released086.dump'
+        timings.start(block, 'pg_dump')
         b._run_pg_tool(['pg_dump', '--format=custom', '--schema', 'public', '--no-owner', '--no-privileges',
                         '--no-comments', '--file', str(archive086), '--dbname', db086], maintenance, str(credential), root)
+        timings.start(block, 'hash archive')
         sha086 = b._sha256(archive086)
+        timings.start(block, 'identify archive')
         routing = patch.object(stage, 'identify_contract', identify_future) if ledger086 >= set(post_ids) else nullcontext()
         with routing:
             assert stage.identify_contract(archive086, target, str(credential), root) is stage.PRESERVED086
             before = marker()
+            timings.start(block, 'validate')
             metadata = b.validate_postgres_restore(archive086, target, maintenance, **args)
             assert metadata['sha256'] == sha086 and metadata['source_schema_version'] == 86
             assert metadata['prepared_schema_version'] == current_era and marker() == before
+            timings.start(block, 'stage')
             staged = b.stage_postgres_restore(archive086, target, maintenance, **args)
             assert staged['candidate_sha256'] == sha086
+            timings.start(block, 'release sessions')
             release_sessions(engine)
+            timings.start(block, 'apply')
             result = b.apply_pending_postgres_restore(target, maintenance, acknowledgement=sha086, **args)
             assert result['status'] == 'restored' and marker() == 'source86'
+        timings.start(block, 'verify restored data')
         with engine.connect() as c:
             assert set(c.execute(text('SELECT migration_id FROM odin_schema_migrations')).scalars()) == ledger086 | set(post_ids)
             verify_released086_data(c)
             for name in ('078_job_not_before_printer_bed_clear', '085_printer_reservations', '086_plate_clear_gate'):
                 importlib.import_module('core.schema.migrations.'+name).validate(c)
             validate_executables(c)
+        timings.start(block, 'repeat bootstrap 1')
         again086 = bootstrap_database(engine)
-        assert again086['applied'] == [] and bootstrap_database(engine)['schema_fingerprint'] == again086['schema_fingerprint']
+        assert again086['applied'] == []
+        timings.start(block, 'repeat bootstrap 2')
+        assert bootstrap_database(engine)['schema_fingerprint'] == again086['schema_fingerprint']
+        timings.start(block, 'check leftovers')
         assert b._sha256(archive086) == sha086 and leftover() == 0
         assert not list(backups.glob('.odin-preserved086-*')) and not list(backups.glob('.odin-upgraded029-*'))
         assert not list(restore_artifacts.journal_dir(backups).glob('.odin-preserved086-*'))
+        timings.finish()
         print('post027-native-released086-independent-archive-frozen-stage-validated-staged-applied-plate-clear-and-reservations-preserved-no-leftovers-pass', flush=True)
 
         # Release 2.2.0 writes an independent archive, then exercises the frozen 057 stage.
@@ -717,15 +850,22 @@ def main():
         from core.schema import bootstrap, preserved057
         from modules.system import pre026_restore_stage as stage
         released057 = os.environ['POST027_RELEASED057_SOURCE']
+        block = 'released057'
+        timings.start(block, 'create source database')
         old057 = fresh('post027_released057'); old057.dispose()
         env057 = {**os.environ, 'DATABASE_URL':server+'/post027_released057', 'PYTHONPATH':released057, 'PYTHONDONTWRITEBYTECODE':'1'}
+        timings.start(block, 'released-source bootstrap')
         made057 = subprocess.run([sys.executable,'-c',RELEASED057_ARCHIVE_SOURCE,released057],cwd=root,env=env057,capture_output=True,text=True,timeout=600)
         assert made057.returncode==0, made057.stderr[-4000:]
+        timings.start(block, 'verify source ledger')
         ledger057 = json.loads(made057.stdout.strip().splitlines()[-1])
         assert set(ledger057)==set(preserved057.ledger_ids()) and 'python:057-slot-feed-policy' in ledger057
         archive057 = root/'released057.dump'
+        timings.start(block, 'pg_dump')
         b._run_pg_tool(['pg_dump','--format=custom','--schema','public','--no-owner','--no-privileges','--no-comments','--file',str(archive057),'--dbname',server+'/post027_released057'],maintenance,str(credential),root)
+        timings.start(block, 'hash archive')
         sha057 = b._sha256(archive057)
+        timings.start(block, 'identify archive')
         identify = stage.identify_contract
         def identify_future(*a):
             registry = bootstrap.POST027_MIGRATIONS + (('python:099-future-synthetic', 'core.schema.migrations.099_future'),)
@@ -735,14 +875,19 @@ def main():
         with routing:
             assert stage.identify_contract(archive057,target,str(credential),root) is stage.PRESERVED057
             before = marker()
+            timings.start(block, 'validate')
             metadata057 = b.validate_postgres_restore(archive057,target,maintenance,**args)
             assert metadata057['sha256']==sha057 and metadata057['source_schema_version']==57
             assert metadata057['prepared_schema_version']==current_era and marker()==before
+            timings.start(block, 'stage')
             staged057 = b.stage_postgres_restore(archive057,target,maintenance,**args)
             assert staged057['candidate_sha256']==sha057
+            timings.start(block, 'release sessions')
             release_sessions(engine)
+            timings.start(block, 'apply')
             result = b.apply_pending_postgres_restore(target,maintenance,acknowledgement=sha057,**args)
             assert result['status']=='restored' and marker()=='source57'
+        timings.start(block, 'verify restored data')
         with engine.connect() as c:
             ids = {row[0] for row in c.execute(text('SELECT migration_id FROM odin_schema_migrations'))}
             assert ids==set(ledger057)|set(post_ids)
@@ -754,31 +899,44 @@ def main():
             assert c.execute(text('SELECT slot_id,decision,spool_id FROM tray_confirmations WHERE state_id=:state'),{'state':'7'*32}).one()==(990570,'same',990570)
             assert c.execute(text('SELECT ace_status FROM printers WHERE id=990570')).scalar_one()=='ready'
             validate_executables(c)
+        timings.start(block, 'repeat bootstrap 1')
         again057 = bootstrap_database(engine)
-        assert again057['applied']==[] and bootstrap_database(engine)['schema_fingerprint']==again057['schema_fingerprint']
+        assert again057['applied']==[]
+        timings.start(block, 'repeat bootstrap 2')
+        assert bootstrap_database(engine)['schema_fingerprint']==again057['schema_fingerprint']
+        timings.start(block, 'check leftovers')
         backups = b.postgres_paths(root).backups
         assert b._sha256(archive057)==sha057 and leftover()==0 and has_index(engine)
         assert not list(backups.glob('.odin-preserved057-*')) and not list(backups.glob('.odin-upgraded029-*'))
         assert not list(restore_artifacts.journal_dir(backups).glob('.odin-preserved057-*'))
+        timings.finish()
         print('post027-native-released057-independent-archive-frozen-stage-validated-staged-applied-feed-policy-relationships-preserved-no-leftovers-pass',flush=True)
 
         # Released 056: the decisive proof that preserved056 runs. The archive is written by
         # the released commit's own sources, independent of the bundle being proved.
         from core.schema import preserved056
         released056 = os.environ['POST027_RELEASED056_SOURCE']
+        block = 'released056'
+        timings.start(block, 'create source database')
         old056 = fresh('post027_released056'); old056.dispose()
         env056 = {**os.environ, 'DATABASE_URL':server+'/post027_released056', 'PYTHONPATH':released056, 'PYTHONDONTWRITEBYTECODE':'1'}
+        timings.start(block, 'released-source bootstrap')
         made056 = subprocess.run([sys.executable,'-c',RELEASED056_ARCHIVE_SOURCE,released056],cwd=root,env=env056,capture_output=True,text=True,timeout=600)
         assert made056.returncode==0, made056.stderr[-4000:]
+        timings.start(block, 'verify source ledger')
         ledger056 = json.loads(made056.stdout.strip().splitlines()[-1])
         assert set(ledger056)==set(preserved056.ledger_ids()) and 'python:057-slot-feed-policy' not in ledger056
+        timings.finish()
         def dump_released(database, path):
             b._run_pg_tool(['pg_dump','--format=custom','--schema','public','--no-owner','--no-privileges','--no-comments','--file',str(path),'--dbname',server+'/'+database],maintenance,str(credential),root)
         # Exercise both historical guards and attested rows via real data-only import.
         if current_era == 98:
             for version in (95, 96, 97, 98):
+                power_block = f'released056-power{version}'
+                timings.start(power_block, 'source bootstrap')
                 power_source = fresh('post027_power_source')
                 bootstrap_database(power_source)
+                timings.start(power_block, 'seed power history')
                 query = text('SELECT * FROM power_target_operations ORDER BY printer_id')
                 with power_source.begin() as c:
                     if version == 95:
@@ -803,11 +961,16 @@ def main():
                     originals = c.execute(query).all()
                 power_source.dispose()
                 archive = root / f'power{version}.dump'
+                timings.start(power_block, 'pg_dump')
                 dump_released('post027_power_source', archive)
+                timings.start(power_block, 'validate')
                 assert b.validate_postgres_restore(archive, target, maintenance, **args)['restore_validated']
+                timings.start(power_block, 'target bootstrap')
                 restored = fresh('post027_power_restore')
                 bootstrap_database(restored)
+                timings.start(power_block, 'restore archive')
                 b._restore_postgres_archive(archive, server+'/post027_power_restore', str(credential), root)
+                timings.start(power_block, 'verify restored data')
                 with restored.connect() as c:
                     validate_executables(c)
                     rows = c.execute(query).all()
@@ -832,9 +995,14 @@ def main():
                         else:
                             raise AssertionError('Restored power command allowed replay')
                 restored.dispose()
+                timings.finish()
+
         archive056 = root/'released056.dump'
+        timings.start(block, 'pg_dump')
         dump_released('post027_released056', archive056)
+        timings.start(block, 'hash archive')
         sha056 = b._sha256(archive056)
+        timings.finish()
         print('post027-native-released056-archive-written-by-independent-source-pass',flush=True)
 
         def owned_files():
@@ -842,17 +1010,23 @@ def main():
             return (list(backups.glob('.odin-preserved056-*')) + list(backups.glob('.odin-upgraded029-*'))
                     + list(restore_artifacts.journal_dir(backups).glob('.odin-preserved056-*')))
 
+        timings.start(block, 'validate')
         before = marker()
         metadata056 = b.validate_postgres_restore(archive056,target,maintenance,**args)
         assert metadata056['sha256']==sha056 and metadata056['source_schema_version']==56
         assert metadata056['prepared_schema_version']==current_era and metadata056['prepared_sha256']!=sha056
         assert marker()==before and b._sha256(archive056)==sha056 and leftover()==0 and not owned_files()
+        timings.finish()
         print('post027-native-released056-validated-source-era-56-prepared-current-era-target-untouched-pass',flush=True)
+        timings.start(block, 'stage')
         staged056 = b.stage_postgres_restore(archive056,target,maintenance,**args)
         assert staged056['candidate_sha256']==sha056
+        timings.start(block, 'release sessions')
         release_sessions(engine)
+        timings.start(block, 'apply')
         result = b.apply_pending_postgres_restore(target,maintenance,acknowledgement=sha056,**args)
         assert result['status']=='restored' and marker()=='source56'
+        timings.start(block, 'verify restored data')
         with engine.connect() as c:
             ids = {row[0] for row in c.execute(text('SELECT migration_id FROM odin_schema_migrations'))}
             assert ids==set(ledger056)|set(post_ids)  # 057 and every later migration
@@ -864,9 +1038,14 @@ def main():
             assert c.execute(text('SELECT slot_id,decision,spool_id FROM tray_confirmations WHERE state_id=:state'),{'state':'7'*32}).one()==(990560,'same',990560)
             assert c.execute(text('SELECT ace_status FROM printers WHERE id=990560')).scalar_one() is None
             validate_executables(c)
+        timings.start(block, 'repeat bootstrap 1')
         again056 = bootstrap_database(engine)
-        assert again056['applied']==[] and bootstrap_database(engine)['schema_fingerprint']==again056['schema_fingerprint']
+        assert again056['applied']==[]
+        timings.start(block, 'repeat bootstrap 2')
+        assert bootstrap_database(engine)['schema_fingerprint']==again056['schema_fingerprint']
+        timings.start(block, 'check leftovers')
         assert b._sha256(archive056)==sha056 and leftover()==0 and not owned_files() and has_index(engine)
+        timings.finish()
         print('post027-native-released056-staged-applied-rows-relationships-057-defaults-repeat-bootstrap-no-owned-leftovers-pass',flush=True)
 
         # Refusals: each keeps the target untouched and is judged, never an environment failure.
@@ -876,6 +1055,8 @@ def main():
                 ('extra-table', 'CREATE TABLE public.unqualified_extra(id integer)', ''),
                 ('missing-column', 'ALTER TABLE tray_confirmations DROP COLUMN previous_spool_id', ''),
                 ('future-column', 'ALTER TABLE filament_slots ADD COLUMN do_not_feed boolean', '')):
+            refusal = f'released056-{label}'
+            timings.start(refusal, 'prepare tampered database')
             with admin.connect() as c:
                 c.exec_driver_sql('DROP DATABASE IF EXISTS post027_tamper056 WITH (FORCE)')
                 c.exec_driver_sql('CREATE DATABASE post027_tamper056 TEMPLATE post027_released056')
@@ -883,7 +1064,9 @@ def main():
             with tampered.begin() as c:c.exec_driver_sql(tamper)
             tampered.dispose()
             path = root/('released056-'+label+'.dump')
+            timings.start(refusal, 'pg_dump')
             dump_released('post027_tamper056',path)
+            timings.start(refusal, 'verify refusal')
             before = marker()
             try:b.validate_postgres_restore(path,target,maintenance,**args)
             except BackupValidationError as error:
@@ -892,7 +1075,9 @@ def main():
             else:raise AssertionError('Tampered released056 archive admitted: '+label)
             assert marker()==before and leftover()==0 and not owned_files(),label
             path.unlink()
+        timings.start(block, 'drop tampered database')
         with admin.connect() as c:c.exec_driver_sql('DROP DATABASE IF EXISTS post027_tamper056 WITH (FORCE)')
+        timings.finish()
         print('post027-native-released056-checksum-ledger-and-schema-refusals-target-untouched-pass',flush=True)
 
         from core.audit_integrity import verify
@@ -1216,11 +1401,16 @@ def main():
         # The recorded previous release produced this native backup with its own
         # installed service. Restore it with candidate code, then compare the ledger
         # with the live registry; the expected destination era is never a constant.
+        block = 'previous-release'
+        timings.start(block, 'create target database')
         baseline_target = server + '/post027_baseline_target'
         baseline_engine = fresh('post027_baseline_target')
+        timings.start(block, 'target bootstrap')
         bootstrap_database(baseline_engine)
+        timings.start(block, 'hash archive')
         baseline_archive = Path('/source/baseline.dump')
         baseline_sha = b._sha256(baseline_archive)
+        timings.start(block, 'validate')
         baseline_metadata = b.validate_postgres_restore(baseline_archive, baseline_target, maintenance, **args)
         baseline_era = int(os.environ['POST027_BASELINE_ERA'])
         if baseline_era == current_era:
@@ -1228,18 +1418,26 @@ def main():
         else:
             assert baseline_metadata['source_schema_version'] == baseline_era
             assert baseline_metadata['prepared_schema_version'] == current_era
+        timings.start(block, 'stage')
         b.stage_postgres_restore(baseline_archive, baseline_target, maintenance, **args)
+        timings.start(block, 'release sessions')
         release_sessions(baseline_engine)
+        timings.start(block, 'apply')
         restored = b.apply_pending_postgres_restore(baseline_target, maintenance, acknowledgement=baseline_sha, **args)
         assert restored['status'] == 'restored'
+        timings.start(block, 'verify restored data')
         with baseline_engine.connect() as c:
             assert c.execute(text("SELECT value FROM system_config WHERE key='historical_marker'")).scalar_one() == 'previous-release'
             restored_ids = {row[0] for row in c.execute(text('SELECT migration_id FROM odin_schema_migrations'))}
             assert {migration_id for migration_id in restored_ids if migration_id.startswith('python:') and migration_id not in set(facts[27]['ledger'])} == set(post_ids)
             validate_executables(c)
-        assert bootstrap_database(baseline_engine)['applied'] == [] and leftover() == 0
+        timings.start(block, 'repeat bootstrap 1')
+        assert bootstrap_database(baseline_engine)['applied'] == []
+        timings.start(block, 'check leftovers')
+        assert leftover() == 0
         assert b._sha256(baseline_archive) == baseline_sha
         baseline_engine.dispose()
+        timings.finish()
         print('post027-native-previous-release-backup-restored-current-registry-data-pass', flush=True)
 
         preserved029.integrity.check_package()
