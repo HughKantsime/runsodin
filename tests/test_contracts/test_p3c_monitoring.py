@@ -839,3 +839,19 @@ def test_monitor_learns_a_stored_p3c_when_it_starts(offline_store, monkeypatch, 
     rows = mqtt_monitor.MQTTMonitorDaemon.load_printers(SimpleNamespace(), bind=offline_store.get_bind())
     row, = [r for r in rows if r['id'] == 199]
     assert row.get('rack', {}).get('configured_p3c', False) is expected
+
+
+def test_p3c_learned_from_a_report_survives_a_reconnect(v2_offline_monitor, offline_store):
+    monitor, _, _ = v2_offline_monitor
+    offline_store.execute(text('UPDATE printers SET model=NULL,machine_type=NULL WHERE id=199'))
+    offline_store.commit()
+    monitor._on_status(SimpleNamespace(raw_data={'print': {'printer_type': 'N11'}}, mqtt_retained=False))
+    assert offline_store.execute(text('SELECT machine_type FROM printers WHERE id=199')).scalar_one() in ('N11', 'P3C')
+    assert monitor._reset_live_connection(monitor._connection_generation)
+    # A replayed product name arrives before the next heartbeat reads the record again.
+    monitor._on_product_name('Bambu Lab P1S', monitor._connection_generation, retained=True)
+    assert offline_store.execute(text('SELECT machine_type FROM printers WHERE id=199')).scalar_one() in ('N11', 'P3C')
+    monitor._feeding_slot = 2
+    monitor._on_status(SimpleNamespace(raw_data={'print': {
+        'gcode_state': 'PAUSE', 'stg_cur': 6, 'ams': {'tray_now': '3'}}}))
+    assert monitor._feeding_slot is None

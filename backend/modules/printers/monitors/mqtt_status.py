@@ -666,6 +666,8 @@ def handle_status(self, status, generation, runtime):
                             if replacing_p3c:
                                 replace_p3c_model(conn, self.printer_id, override)
                             conn.commit()
+                            if override:  # Keep it across a reconnect before the next heartbeat.
+                                self._stored_models = (override,)
                         except Exception as e:
                             runtime.log.debug(f"[{self.name}] machine_type detect failed: {e}")
 
