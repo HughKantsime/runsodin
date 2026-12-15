@@ -28,7 +28,7 @@ def _future_registry(monkeypatch):
     from core.schema import bootstrap
     if bootstrap.POST027_MIGRATIONS[-1][0] == 'python:086-plate-clear-gate':
         monkeypatch.setattr(bootstrap, 'POST027_MIGRATIONS', bootstrap.POST027_MIGRATIONS +
-                            (('python:099-future-synthetic', 'core.schema.migrations.099_future'),))
+                            (('python:999-future-synthetic', 'core.schema.migrations.999_future'),))
 
 
 def test_released_2100_exact_ledger_and_twenty_migrations():

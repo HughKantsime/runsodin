@@ -214,16 +214,30 @@ def main_loop():
     TIMELAPSE_DIR.mkdir(parents=True, exist_ok=True)
     log.info("Timelapse capture daemon started")
 
-    # Track active captures: {(printer_id, job_id): timelapse_id}
-    active = {}
-    tick = 0
     from modules.archives.controlled_retention import start_worker
     from modules.archives.timelapse_frame_cleanup import recover_removals
     from modules.archives.timelapse_recovery import recover_publications
     recover_removals(SessionLocal, TIMELAPSE_DIR)
     recover_publications(SessionLocal, TIMELAPSE_DIR)
     start_worker(engine, TIMELAPSE_DIR)
+    archive_stop = None
+    if os.getenv('ODIN_TIMELAPSE_ARCHIVE_DIR'):
+        try:
+            from modules.archives.timelapse_archive import start_worker as start_archive
+            archive_stop = start_archive(engine, TIMELAPSE_DIR)
+        except Exception:
+            log.warning('Could not start the timelapse archive worker')
 
+    try:
+        _capture_loop()
+    finally:
+        if archive_stop is not None:
+            archive_stop.set()
+
+
+def _capture_loop():
+    active = {}
+    tick = 0
     while True:
         session = None
         try:

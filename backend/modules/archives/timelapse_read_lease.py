@@ -18,6 +18,10 @@ def _snapshot(db,evidence,tid,*,lock=False):
     media=db.get(Timelapse,tid)
     if media is None:_refuse('unknown_authority')
     assert_timelapse_access(db,media,principal,mutation=evidence.purpose=='edit')
+    return _publication_snapshot(db,media,lock=lock)
+
+def _publication_snapshot(db,media,*,lock=False):
+    tid=media.id
     if media.status!='ready' or media.retirement_operation_id is not None or not media.ownership_operation_id:_refuse('writer_active')
     nonce=media.ownership_operation_id
     anchor=db.execute(text("SELECT timelapse_id,printer_id,filename,scheduled_job_id FROM timelapse_ownership_anchors WHERE operation_id=:n"),{"n":nonce}).first()
@@ -40,14 +44,14 @@ def _missing():
     from fastapi import HTTPException
     raise HTTPException(404,'Timelapse not found') from None
 
-def admitted_response(engine,root,tid,evidence,*,range_header=None,head=False,filename=None,expected_nonce=None):
-    if evidence.purpose!='read':_refuse('unknown_authority')
+def _admitted_file(engine,root,tid,snapshot,expected_nonce):
+    """Check authority on both sides of hashing. Transfer the fd only after releasing the guard."""
     budget=VerificationBudget();fd=None
     try:
         with acquire_media_guard(root,tid) as guard,ExitStack() as stack:
             root_fd,identity=stack.enter_context(_root(root))
             with Session(engine) as db:
-                fence_authorization(db);before=_snapshot(db,evidence,tid)
+                fence_authorization(db);before=snapshot(db)
                 if expected_nonce is not None and before['media'][4]!=expected_nonce:
                     from fastapi import HTTPException
                     raise HTTPException(412,'Recording version changed')
@@ -89,7 +93,7 @@ def admitted_response(engine,root,tid,evidence,*,range_header=None,head=False,fi
             if digest.hexdigest()!=output['digest_sha256']:_refuse('object_changed')
             with Session(engine) as db:
                 fence_authorization(db)
-                if _snapshot(db,evidence,tid,lock=True)!=before:_refuse('ownership_changed')
+                if snapshot(db,lock=True)!=before:_refuse('ownership_changed')
                 budget.check();guard.assert_root_identity(identity)
                 if _facts(path,os.fstat(fd))!=value or _facts(path,os.stat(name,dir_fd=parent,follow_symlinks=False))!=value:_refuse('object_changed')
                 # Rewalk the original chain while authorization fences are held.
@@ -97,14 +101,21 @@ def admitted_response(engine,root,tid,evidence,*,range_header=None,head=False,fi
                     if _facts(path,os.stat(check_name,dir_fd=check_parent,follow_symlinks=False))!=value:_refuse('object_changed')
                 db.rollback()
         owned,fd=fd,None
-        from core.license_lock import enabled, authorize_user
-        authorize = None
-        if enabled():
-            user_id = evidence.user_id
-            def authorize():
-                with Session(engine) as current:
-                    authorize_user(current, user_id)
-        response=AdmittedFDResponse(owned,size=value.byte_count,range_header=range_header,head=head,filename=filename,authorize=authorize)
-        return response
+        return owned,value.byte_count
     finally:
         if fd is not None:os.close(fd)
+
+def admitted_response(engine,root,tid,evidence,*,range_header=None,head=False,filename=None,expected_nonce=None):
+    if evidence.purpose!='read':_refuse('unknown_authority')
+    def snapshot(db,*,lock=False):
+        return _snapshot(db,evidence,tid,lock=lock)
+    owned,size=_admitted_file(engine,root,tid,snapshot,expected_nonce)
+    from core.license_lock import enabled, authorize_user
+    authorize = None
+    if enabled():
+        user_id = evidence.user_id
+        def authorize():
+            with Session(engine) as current:
+                authorize_user(current, user_id)
+    response=AdmittedFDResponse(owned,size=size,range_header=range_header,head=head,filename=filename,authorize=authorize)
+    return response

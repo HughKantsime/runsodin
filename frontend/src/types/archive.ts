@@ -166,6 +166,7 @@ export interface TimelapseList {
 }
 
 export interface Timelapse {
+  archived_at?: string;
   needs_attention?: boolean;
   attention_reason?: string;
   leftovers?: { relative_path: string; reason: string; byte_count: number | null }[];

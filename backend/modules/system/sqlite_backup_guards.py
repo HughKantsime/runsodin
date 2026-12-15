@@ -300,6 +300,25 @@ def _required_sqlite_guards(columns, allowed, present=(), *, power_attested=Fals
 
 
 
+def validate_archive_copies(connection, columns):
+    from modules.system.backup_service import BackupValidationError
+    from sqlalchemy.dialects.sqlite import dialect
+    from sqlalchemy.schema import CreateIndex, CreateTable
+    migration = importlib.import_module('core.schema.migrations.099_timelapse_archive')
+    name = migration.copies.name
+    recorded = 'migration_id' in columns.get('odin_schema_migrations', ()) and connection.execute(
+        'SELECT 1 FROM odin_schema_migrations WHERE migration_id=?', (migration.MIGRATION_ID,)).fetchone()
+    if recorded or name in columns:
+        expected = str(CreateTable(migration.copies).compile(dialect=dialect()))
+        actual = connection.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()
+        if not actual or _normalized_schema_sql(actual[0]) != _normalized_schema_sql(expected):
+            raise BackupValidationError('Backup has an incomplete timelapse archive table')
+        expected = str(CreateIndex(migration.queue).compile(dialect=dialect()))
+        actual = connection.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name=?", (migration.queue.name,)).fetchone()
+        if not actual or _normalized_schema_sql(actual[0]) != _normalized_schema_sql(expected):
+            raise BackupValidationError('Backup has an incomplete timelapse archive index')
+
+
 def validate_delivery_queue(connection, columns):
     """Recognize the 090 backup without requiring its shape from older releases."""
     from modules.system.backup_service import BackupValidationError

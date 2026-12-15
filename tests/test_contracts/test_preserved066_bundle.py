@@ -32,7 +32,7 @@ def test_released_290_exact_ledger_and_routing(tmp_path, monkeypatch):
     if bootstrap.POST027_MIGRATIONS[-1][0] == 'python:066-maintenance-task-targets':
         assert stage.identify_contract(archive, 'unused', None, tmp_path) is None
         monkeypatch.setattr(bootstrap, 'POST027_MIGRATIONS', bootstrap.POST027_MIGRATIONS +
-                            (('python:099-future-synthetic', 'core.schema.migrations.099_future'),))
+                            (('python:999-future-synthetic', 'core.schema.migrations.999_future'),))
     assert stage.identify_contract(archive, 'unused', None, tmp_path) is stage.PRESERVED066
     monkeypatch.setattr(stage, 'archive_ledger_ids', lambda *a: through065)
     assert stage.identify_contract(archive, 'unused', None, tmp_path) is stage.PRESERVED065

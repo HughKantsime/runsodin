@@ -233,6 +233,27 @@ export type FrameStorage = Record<'ready' | 'capturing' | 'failed' | 'attention'
   issues: { id: number; reason: string }[]
 }
 
+type ArchiveSettings = { enabled: boolean; days: number; same_disk?: boolean }
+type ArchiveStatus = ArchiveSettings & {
+  folder: 'not_set' | 'offline' | 'ready'
+  message?: string
+  verified: number
+  bytes: number
+  waiting: number
+  failed: number
+  reasons: string[]
+  kept: number
+  delete_pending: number
+  last_run: string | null
+}
+
+export const timelapseArchive = {
+  get: (): Promise<ArchiveStatus> => fetchAPI('/config/timelapse-archive'),
+  set: (settings: ArchiveSettings): Promise<ArchiveStatus> => fetchAPI('/config/timelapse-archive', {
+    quiet: true, method: 'PUT', body: JSON.stringify(settings),
+  }),
+}
+
 export const timelapseFrames = {
   get: (): Promise<{ remove_frames: boolean }> => fetchAPI('/config/timelapse-frames'),
   set: (remove_frames: boolean): Promise<{ remove_frames: boolean }> => fetchAPI('/config/timelapse-frames', {

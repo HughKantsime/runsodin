@@ -267,6 +267,7 @@ POLICY_INVENTORY = (
     _entry("notifications.routes.webhooks", "webhook routes/worker", "Education event", "external-sink", "none for Education", ("webhook",), "test_education_notification_privacy.py", "batch2_required"),
     _entry("archives.order_measured_costs", "read_order_measured_costs", "order/attempt/file", "private-read", "verified financial reader, parent locks, graph and content visibility", ("private measured cost response",), "test_measured_filament.py", "guarded"),
     _entry("archives.first_start_valuation", "freeze_unit_valuation", "attempt/job/file/material", "capture", "sealed admitted StartPlan and material fence", ("attempt accounting",), "test_first_start_callback_order_ownership.py", "guarded"),
+    _entry("archives.timelapse_archive", "recordings", "job/print/file/recording", "copy to archive", "only known, private captures without Education links, active edits, attention or controlled retention", ("archive folder",), "test_timelapse_archive.py", "guarded"),
     _entry("archives.timelapse_encode", "EncodeJournal", "job/printer/media lifetime", "encode/publication", "current capture graph and guarded recorded namespace", ("media worker", "media reads"), "test_timelapse_encoder_publication.py", "guarded"),
     _entry("archives.timelapse_frame_capture", "capture frame", "job/printer/file/media lifetime", "capture", "fenced capture owner and camera graph", ("FrameJournal",), "test_timelapse_capture_ownership.py", "guarded"),
     _entry("archives.timelapse_frame_namespace", "bind_or_open_namespace", "media lifetime/ownership anchor", "namespace", "caller transaction and exact media guard", ("frame capture", "encode"), "test_timelapse_frame_namespace.py", "guarded"),
@@ -292,6 +293,7 @@ _EXPLICIT_SURFACE_PATHS = (
     "modules/printers/routes_print_objects.py",
     "core/filament_evidence_backfill.py",
     "core/schema/migrations/068_maintenance_intervals.py",
+    "modules/archives/timelapse_archive.py",  # Includes job policies via shared visibility SQL.
     "modules/archives/filament_settlement.py",
     "modules/archives/settlement_data.py",
     "modules/archives/routes/filament_settlement.py",
