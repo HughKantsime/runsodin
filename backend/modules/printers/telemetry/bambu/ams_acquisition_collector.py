@@ -99,6 +99,10 @@ class RawAMSAcquisitionCollector:
                 or (self._last_receipt is not None and now < self._last_receipt)):
                 self.retire();return False
             from modules.printers.dispatch_readiness import raw_status_is_idle
+            from modules.printers.printer_models import is_p3c
+            if isinstance(packet, dict) and is_p3c({'printer_type': packet.get('printer_type')}):
+                self.retire()
+                return False
             idle_without_error = raw_status_is_idle('bambu', packet)
             diagnostics = safe_status_fields(packet)
             if self._snapshot is not None:

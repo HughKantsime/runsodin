@@ -211,8 +211,9 @@ it.each([[5, 4], [9, 4], [8, 8]])('switching to Bambu with %i slots submits %i',
 
 it('uses the seven P3C positions and bed for a synthetic N11-V2 probe', async () => {
   const submit = fillNewBambu()
-  const menu = screen.getByRole('option', { name: 'P1S' }).closest('select')!
-  fireEvent.change(menu, { target: { value: 'P1S' } })
+  const menu = screen.getByRole('option', { name: 'A1 Mini' }).closest('select')!
+  fireEvent.change(menu, { target: { value: 'A1 Mini' } })
+  expect(screen.getByPlaceholderText('X mm')).toHaveValue(180)
   api.testConnection.mockResolvedValue({ success: true, model: 'N11-V2', ams_slots: 7 })
   test()
   expect(await screen.findByText(/^Connected!/)).toHaveTextContent('7 rack positions')
@@ -410,4 +411,45 @@ it.each([
 it.each(['N11', 'N11-V2', 'Bambu Lab P3C', '331SYNTHETIC'])('recognizes synthetic P3C identity %s', async value => {
   const { bambuSlotCounts } = await import('../../utils/shared')
   expect(bambuSlotCounts(value)).toEqual([7])
+})
+
+it('uses the synthetic serial even when the stored model disagrees', async () => {
+  const { isP3C } = await import('../../utils/shared')
+  expect(isP3C({ api_type: 'bambu', serial: '331SYNTHETIC', model: 'P1S' })).toBe(true)
+  expect(isP3C({ api_type: 'moonraker', serial: '331SYNTHETIC' })).toBe(false)
+})
+
+it('replaces an inferred synthetic rack, preserves manual choices and follows a new probe', async () => {
+  const submit = fillNewBambu()
+  const menu = screen.getByRole('option', { name: 'P3C' }).closest('select')!
+  const serial = screen.getByPlaceholderText('e.g., 00M09A380700000')
+  fireEvent.change(menu, { target: { value: 'A1 Mini' } })
+  fireEvent.change(serial, { target: { value: 'SYNTHETIC' } })
+  expect(menu).toHaveValue('A1 Mini')
+  fireEvent.change(serial, { target: { value: '331SYNTHETIC' } })
+  expect(menu).toHaveValue('P3C')
+  expect(screen.getByPlaceholderText('X mm')).toHaveValue(256)
+  fireEvent.change(serial, { target: { value: 'SYNTHETIC2' } })
+  expect(screen.queryByText('7 rack positions')).toBeNull()
+  api.testConnection.mockResolvedValueOnce({ success: true, model: 'P3C', ams_slots: 7 })
+  test()
+  await screen.findByText(/^Connected! 7 rack positions/)
+  api.testConnection.mockResolvedValueOnce({ success: true, model: 'H3C', ams_slots: 9 })
+  fireEvent.click(screen.getByRole('button', { name: 'Connected' }))
+  await screen.findByText(/^Connected! 9 rack positions/)
+  expect(menu).toHaveValue('H3C')
+  fireEvent.click(screen.getByRole('button', { name: 'Add Printer' }))
+  expect(submit.mock.calls[0][0]).toMatchObject({ model: 'H3C', slot_count: 9, bed_x_mm: 330, bed_y_mm: 320 })
+})
+
+it('replaces the saved synthetic P3C bed and count when a probe identifies a fixed printer', async () => {
+  const submit = vi.fn()
+  render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={submit}
+    printer={{ ...saved, model: 'P3C', machine_type: 'N11', slot_count: 7, bed_x_mm: 256, bed_y_mm: 256 }} />)
+  api.testConnection.mockResolvedValueOnce({ success: true, model: 'A1 Mini', ams_slots: 4 })
+  test()
+  await screen.findByText(/^Connected!/)
+  expect(screen.queryByText(/monitor the P3C/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(submit.mock.calls[0][0]).toMatchObject({ model: 'A1 Mini', slot_count: 4, bed_x_mm: 180, bed_y_mm: 180 })
 })

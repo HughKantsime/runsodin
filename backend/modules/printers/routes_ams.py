@@ -8,6 +8,7 @@ from core.interfaces.rfid_identity import rfid_identity
 from datetime import datetime, timezone
 from typing import List, Optional
 import logging
+from types import SimpleNamespace
 import time
 
 import httpx
@@ -189,9 +190,8 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
     if not printer or not check_org_write(current_user, printer.org_id, operate=True):
         raise HTTPException(status_code=404, detail="Printer not found")
     require_hardware(db, printer_id)
-    from modules.printers.printer_models import is_rack_printer, printer_rack, rack_model_identity
-    rack = is_rack_printer(printer)
-    layout = printer_rack(printer)
+    from modules.printers.printer_models import is_rack_printer, printer_rack
+    stored_layout = layout = printer_rack(printer)
     ensure_local_filaments(printer_id)
 
     def authorize_spool(spool):
@@ -363,7 +363,7 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
     repair_numbers = None
     received_at = None
     # The one-shot V2 reader only subscribes. The legacy connector requests status on connect.
-    if rack or is_v2_enabled():
+    if is_rack_printer(printer) or is_v2_enabled():
         from modules.printers.telemetry.bambu.adapter import BambuAdapterConfig
         from modules.printers.telemetry.bambu.broker_policy import resolve_bambu_broker_config
         from modules.printers.telemetry.bambu.session import read_status_once
@@ -380,7 +380,6 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
             use_tls=endpoint.use_tls,
             access_code=access_code,
         )
-        # Printers take 5-10s to emit their first MQTT report.
         try:
             result = read_status_once(config, timeout=20.0)
         except Exception as e:
@@ -391,6 +390,9 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
             raise HTTPException(status_code=503, detail=result.error or "Failed to connect to printer")
 
         try:
+            if result.section and getattr(result, 'mqtt_retained', None) is not True:
+                layout = printer_rack(printer, getattr(result.section, 'printer_type', None),
+                                      getattr(getattr(result, 'view', None), 'printer_type', None), serial=serial)
             slots = ams_slots_from_section(result.section, layout=layout, received_at=getattr(result, 'received_at', None)) if result.section else []
         except ValueError:
             raise HTTPException(409, "The printer reported conflicting tray positions. Try syncing again.")
@@ -398,12 +400,7 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
             packet = result.section.model_dump(exclude_unset=True)
             repair_numbers = full_ams_slots(packet)
             received_at = result.received_at
-        # Downstream code only reads .ams_slots on the status.
-        class _StatusShim:
-            def __init__(self, slots):
-                self.ams_slots = slots
-        bambu_status = _StatusShim(slots)
-
+        bambu_status = SimpleNamespace(ams_slots=slots)
     else:
         # Legacy path
         try:
@@ -423,7 +420,8 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
             finally:
                 # An exception mid-poll must not leave an MQTT session holding a printer slot.
                 bambu.disconnect()
-            if getattr(bambu_status, 'mqtt_retained', None) is False:
+            layout = printer_rack(printer, getattr(bambu_status, 'printer_type', None), serial=serial)
+            if not layout and getattr(bambu_status, 'mqtt_retained', None) is False:
                 packet = (bambu_status.raw_data or {}).get('print', {})
                 received_at = bambu_status.mqtt_received_at
 
@@ -459,8 +457,6 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
                 "slots_synced": 0, "slots": [], "mismatches": [],
                 "message": "No AMS data received. Printer may not have an AMS or timed out."}
 
-    if not layout and rack_model_identity(getattr(bambu_status, 'printer_type', None)):
-        raise HTTPException(409, "The printer model changed. Refresh its details and try syncing again.")
     # Normalize placeholders before authorization, graph matching or creation.
     trays = [rfid.slot_tray(slot) for slot in bambu_status.ams_slots]
     tags = [t['tag_uid'] for t in trays if t['tag_uid'] and t['tray_type']]
@@ -480,8 +476,12 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
         if complete:
             log.debug("Dropped AMS unit report for printer %s during manual sync", printer_id)
         raise
-    if layout != printer_rack(printer):
+    if stored_layout != printer_rack(printer):
         raise HTTPException(409, "The printer model changed. Refresh its details and try syncing again.")
+    if layout != stored_layout:
+        from core.printer_identity_audit import observe_printer_identity
+        observe_printer_identity(db.connection(), printer_id, 'machine_type', layout.model)
+        db.refresh(printer)
     sealed_rows = locked_rfid.candidates
     known = [rfid.match_id(locked_rfid, tray) for tray in trays if tray['tray_type']]
     known_ids = [spool.id for spool in known if spool is not None]

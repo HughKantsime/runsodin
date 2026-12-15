@@ -322,7 +322,7 @@ export default function PrinterCard({ printer, allFilaments, spools, onDelete, o
         </div>
         {externallyManagedFilament && printer.filament_source_status === 'unavailable' && <p role="status" className="text-xs text-yellow-400 mb-3">Filament Ledger is unavailable. Spool information could not be read.</p>}
         {externallyManagedFilament && printer.filament_source_status === 'partial' && <p role="status" className="text-xs text-yellow-400 mb-3">Some slots could not be matched or read from Filament Ledger.</p>}
-        {rack ? <InstalledNozzles rack feedingSlot={isActivePrintState(printer) ? printer.feeding_slot : null}
+        {rack ? <InstalledNozzles rack humidity={printer.ams_humidity} feedingSlot={isActivePrintState(printer) ? printer.feeding_slot : null}
           nozzles={printer.installed_nozzles} slots={printer.filament_slots} renderSlot={renderSlot} /> : (() => {
           const slots = printer.filament_slots || []
           // Keep ACE box grouping aligned with the common filament-slot numbering.

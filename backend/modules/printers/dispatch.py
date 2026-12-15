@@ -208,6 +208,17 @@ def _rack_no_start(gate, reason):
     return False, NoStartMessage(reason)
 
 
+def _bambu_upload_refusal(creds):
+    from modules.printers.dispatch_support import dispatch_unsupported_reason
+    reason = dispatch_unsupported_reason(creds)
+    if reason or creds.get('api_type') != 'bambu' or creds.get('printer_id') is None:
+        return reason
+    # The monitor may have learned the model since dispatch loaded this snapshot.
+    from core.db import engine
+    from modules.printers.maintenance_gate import experimental_refusal
+    return experimental_refusal(engine, creds['printer_id'])
+
+
 def _dispatch_bambu_v2(job_id: int, stored_path: str, remote_filename: str, creds: dict, *, before_start=None, **print_options) -> tuple[bool, str]:
     """V2 dispatch: ftp_upload helper + BambuCommandAdapter.start_print via session."""
     from modules.printers.telemetry.bambu.adapter import BambuAdapterConfig
@@ -216,8 +227,7 @@ def _dispatch_bambu_v2(job_id: int, stored_path: str, remote_filename: str, cred
     from modules.printers.telemetry.bambu.session import run_command
 
     from modules.printers.printer_models import identified_h3c
-    from modules.printers.dispatch_support import dispatch_unsupported_reason
-    reason = dispatch_unsupported_reason(creds)
+    reason = _bambu_upload_refusal(creds)
     if reason:
         return _rack_no_start(before_start, reason)
     if identified_h3c(creds):
@@ -300,8 +310,7 @@ def _dispatch_bambu_legacy(job_id: int, stored_path: str, remote_filename: str, 
     from modules.printers.adapters.bambu import BambuPrinter
 
     from modules.printers.printer_models import identified_h3c
-    from modules.printers.dispatch_support import dispatch_unsupported_reason
-    reason = dispatch_unsupported_reason(creds)
+    reason = _bambu_upload_refusal(creds)
     if reason:
         return _rack_no_start(before_start, reason)
     if identified_h3c(creds):

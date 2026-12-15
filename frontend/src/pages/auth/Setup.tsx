@@ -4,7 +4,7 @@ import { User, Lock, Mail, Server, Wifi, CheckCircle2, ChevronRight, ChevronLeft
 import { refreshPermissions } from '../../permissions'
 import MoonrakerDiscovery from '../../components/printers/MoonrakerDiscovery'
 import { useLicense } from '../../LicenseContext'
-import { BAMBU_LAN_NOTE, bambuSlotCounts, connectionFailureMessage, isP3C, isP3CSerial, isRackPrinter, P3C_MONITORING } from '../../utils/shared'
+import { BAMBU_LAN_NOTE, bambuSlotCounts, connectionFailureMessage, detectedBambuModel, isRackPrinter, P3C_MONITORING } from '../../utils/shared'
 
 const STEPS = [
   { id: 'welcome', title: 'Welcome' },
@@ -101,6 +101,8 @@ export default function Setup() {
   // Printer form
   const [printerType, setPrinterType] = useState('bambu')
   const [printerModel, setPrinterModel] = useState('')
+  const inferredModel = useRef(false)
+  const suggestedName = useRef('')
   const [printerName, setPrinterName] = useState('')
   const [printerIp, setPrinterIp] = useState('')
   const [serial, setSerial] = useState('')
@@ -108,7 +110,9 @@ export default function Setup() {
   const [printerApiKey, setPrinterApiKey] = useState('')
   const [reportedSlots, setReportedSlots] = useState<{ host: string, serial: string, count: number } | null>(null)
   const [modelSlotCount, setModelSlotCount] = useState(4)
-  const rack = isRackPrinter({ api_type: printerType, model: printerModel })
+  const connection = useRef('')
+  connection.current = [printerType, printerIp, serial, accessCode].join('\n')
+  const rack = isRackPrinter({ api_type: printerType, model: printerModel, serial })
   const counts = bambuSlotCounts(printerModel)
   const slotCount = printerType !== 'bambu' ? modelSlotCount
     : reportedSlots?.host === printerIp.trim() && reportedSlots.serial === serial.trim() && counts.includes(reportedSlots.count)
@@ -158,14 +162,14 @@ export default function Setup() {
   useEffect(() => {
     const models = PRINTER_MODELS[printerType] || []
     const found = models.find(m => m.value === printerModel)
-    if (found) {
-      setModelSlotCount(found.slots)
-      if (!printerName) setPrinterName(found.label)
-    }
+    if (found) setModelSlotCount(found.slots)
+    if (!printerName || printerName === suggestedName.current) setPrinterName(found?.label || '')
+    suggestedName.current = found?.label || ''
   }, [printerModel, printerType])
 
   // Reset printer fields when type changes
   useEffect(() => {
+    inferredModel.current = false
     setPrinterModel('')
     setPrinterName('')
     setSerial('')
@@ -242,6 +246,7 @@ export default function Setup() {
       return setError('Serial number and access code are required for Bambu printers')
     }
 
+    const tested = connection.current
     setTestLoading(true)
     try {
       // The admin account already exists at this step, so /api/setup/test-printer (open only
@@ -258,16 +263,24 @@ export default function Setup() {
         }),
       })
       const data = await resp.json().catch(() => null)
+      if (tested !== connection.current) return
       if (!resp.ok) {
         setTestResult({ success: false, error: errorText(data?.detail) || `The connection test could not run (HTTP ${resp.status})` })
       } else {
-        if (printerType === 'bambu' && data?.success && isP3C({ model: data.model })) setPrinterModel('P3C')
+        if (printerType === 'bambu' && data?.success) {
+          const detected = detectedBambuModel(serial, data.model)
+          if (detected && detected !== printerModel) {
+            inferredModel.current = true
+            setPrinterModel(detected)
+          }
+        }
         if (printerType === 'bambu' && data?.success && data.ams_slots > 0) {
           setReportedSlots({ host: printerIp.trim(), serial: serial.trim(), count: data.ams_slots })
         }
         setTestResult(data && typeof data === 'object' ? data : { success: false, error: 'Connection failed' })
       }
     } catch (err: any) {
+      if (tested !== connection.current) return
       setTestResult({ success: false, error: errorText(err?.message) || 'Connection failed' })
     } finally {
       setTestLoading(false)
@@ -316,6 +329,7 @@ export default function Setup() {
     setPrinterApiKey('')
     setSerial('')
     setAccessCode('')
+    inferredModel.current = false
     setPrinterModel('')
     setTestResult(null)
     setPrinterAdded(false)
@@ -772,7 +786,11 @@ export default function Setup() {
             {/* Model selector */}
             <div>
               <label className={labelClass}>Model</label>
-              <select value={printerModel} onChange={e => setPrinterModel(e.target.value)} className={inputClass}>
+              <select value={printerModel} onChange={e => {
+                const detected = printerType === 'bambu' && detectedBambuModel(serial)
+                inferredModel.current = !!detected
+                setPrinterModel(detected || e.target.value)
+              }} className={inputClass}>
                 <option value="">Select model...</option>
                 {(PRINTER_MODELS[printerType] || []).map(m => (
                   <option key={m.value} value={m.value}>{m.label}</option>
@@ -812,8 +830,12 @@ export default function Setup() {
                   <div className="relative">
                     <Hash size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/30" />
                     <input type="text" value={serial} onChange={e => {
+                      const detected = detectedBambuModel(e.target.value)
                       setSerial(e.target.value)
-                      if (isP3CSerial(e.target.value)) setPrinterModel('P3C')
+                      setTestResult(null)
+                      setReportedSlots(null)
+                      if (detected || inferredModel.current) setPrinterModel(detected || '')
+                      inferredModel.current = !!detected
                     }} placeholder="From printer settings or Bambu app" className={inputClass + " pl-10"} />
                   </div>
                 </div>

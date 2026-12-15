@@ -79,6 +79,8 @@ def read_status_once(
     product = None
     connected = threading.Event()
     had_report = threading.Event()
+    version = threading.Event()
+    probe = getattr(config, 'probe_model', False)
 
     def emitter(item) -> None:
         nonlocal report, product
@@ -87,8 +89,10 @@ def read_status_once(
         elif isinstance(item, BambuInfoEvent):
             from modules.printers.monitors.mqtt_telemetry import ota_product_name
             product = ota_product_name(item.section.model_dump()) or product
+            version.set()
         elif isinstance(item, BambuReportEvent):
-            report = item
+            if not probe or report is None:
+                report = item
             had_report.set()
 
     adapter = BambuTelemetryAdapter(config, emitter=emitter)
@@ -108,12 +112,19 @@ def read_status_once(
         # Both waits consume the same monotonic budget, including startup.
         remaining = max(0.0, deadline - time.monotonic())
         had_report.wait(timeout=remaining)
+        if probe and report is not None and not version.is_set():
+            from modules.printers.printer_models import BAMBU_MODEL_IDS, normalize_model_name
+            model = normalize_model_name('bambu', report.section.printer_type, serial=config.serial)
+            if model not in BAMBU_MODEL_IDS.values() and time.monotonic() < deadline:
+                if adapter.request_version():
+                    version.wait(timeout=max(0.0, deadline - time.monotonic()))
         status = adapter.status()
         received = report
         section = received.section if received else None
         return StatusReadResult(
             success=True,
-            view=BambuV2StatusView(status, section=section, product=product, serial=getattr(config, 'serial', None)),
+            view=BambuV2StatusView(status, section=section, product=product, serial=getattr(config, 'serial', None))
+                 if section or product else BambuV2StatusView(status),
             section=section,
             received_at=received.ts if received else None,
             mqtt_retained=received.mqtt_retained if received else None,

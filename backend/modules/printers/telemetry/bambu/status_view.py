@@ -77,9 +77,11 @@ class BambuV2StatusView:
     """
 
     def __init__(self, v2_status: "PrinterStatus", *, section=None, product=None, serial=None):
-        from modules.printers.printer_models import is_p3c
+        from modules.printers.printer_models import is_p3c, bambu_model_name, BAMBU_MODEL_IDS
         self._v2 = v2_status
         self._p3c = is_p3c(dict(model=product, machine_type=getattr(section, 'printer_type', None), serial=serial))
+        model = bambu_model_name(getattr(section, 'printer_type', None))
+        self._model = model if model in BAMBU_MODEL_IDS.values() else product or model
         self._temperatures = None
         if self._p3c and section is not None:
             from modules.printers.monitors.mqtt_telemetry import p3c_temperatures
@@ -132,7 +134,7 @@ class BambuV2StatusView:
 
     @property
     def nozzle_target(self) -> float:
-        if self._temperatures:
+        if self._temperatures and self._temperatures[1] is not None:
             return self._temperatures[1]
         return self._v2.nozzle_target if self._v2.nozzle_target is not None else 0.0
 
@@ -162,9 +164,7 @@ class BambuV2StatusView:
 
     @property
     def printer_type(self) -> str:
-        # The status snapshot omits product names. Only the P3C uses the
-        # additional connection evidence here, preserving other model defaults.
-        return 'P3C' if self._p3c else ''
+        return 'P3C' if self._p3c else self._model or ''
 
     @property
     def raw_data(self) -> dict:

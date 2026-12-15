@@ -645,6 +645,7 @@ class BambuPrinter:
             self._status.bed_temp = print_data.get("bed_temper", 0.0)
             self._status.bed_target = print_data.get("bed_target_temper", 0.0)
             self._status.nozzle_temp = print_data.get("nozzle_temper", 0.0)
+            previous_target = self._status.nozzle_target
             self._status.nozzle_target = print_data.get("nozzle_target_temper", 0.0)
             
             # Parse fan
@@ -660,7 +661,8 @@ class BambuPrinter:
                 from modules.printers.monitors.mqtt_telemetry import p3c_temperatures
                 temperatures = p3c_temperatures(print_data)
                 if temperatures:
-                    self._status.nozzle_temp, self._status.nozzle_target = temperatures
+                    self._status.nozzle_temp, target = temperatures
+                    self._status.nozzle_target = previous_target if target is None else target
 
             # Parse AMS state
             ams_data = print_data.get("ams", {})
@@ -737,13 +739,18 @@ class BambuPrinter:
         }
         return self._publish(payload)
     
+    def _known_h3c(self):
+        from modules.printers.printer_models import identified_h3c
+        return identified_h3c(dict(model='H3C' if self._configured_h3c else None,
+                                   reported_model=self._status.printer_type, serial=self.serial))
+
     def _publish_nowait(self, payload: Dict) -> bool:
         """Queue a publish without waiting for the broker (safe in paho callbacks)."""
         if not self._client or not self._connected:
             return False
         try:
-            from modules.printers.printer_models import rack_model_identity, stored_rack_refusal
-            known_h3c = self._configured_h3c or rack_model_identity(self._status.printer_type) is True
+            from modules.printers.printer_models import stored_rack_refusal
+            known_h3c = self._known_h3c()
             if stored_rack_refusal(self.printer_id, host=self.ip, serial=self.serial, known_h3c=known_h3c,
                                    reported_model=self._status.printer_type, payload=payload):
                 return False
@@ -762,8 +769,8 @@ class BambuPrinter:
             return False
 
         try:
-            from modules.printers.printer_models import rack_model_identity, stored_rack_refusal
-            known_h3c = self._configured_h3c or rack_model_identity(self._status.printer_type) is True
+            from modules.printers.printer_models import stored_rack_refusal
+            known_h3c = self._known_h3c()
             if stored_rack_refusal(self.printer_id, host=self.ip, serial=self.serial, known_h3c=known_h3c,
                                    reported_model=self._status.printer_type, payload=payload, allow_print_start=self._allow_print_start):
                 return False

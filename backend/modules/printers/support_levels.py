@@ -224,7 +224,7 @@ def experimental_refusal(db, printer_id, api_type) -> Optional[str]:
 def experimental_refusal_for_printer(db, printer_id, *, expected_h3c=None) -> Optional[str]:
     """Same, loading the type from the printer row. An unreadable row refuses."""
     try:
-        row = db.execute(text('SELECT id,api_type,model,machine_type,installed_nozzles FROM printers WHERE id=:id'),
+        row = db.execute(text('SELECT id,api_type,model,machine_type,installed_nozzles,api_key FROM printers WHERE id=:id'),
                          {'id': printer_id}).mappings().one()
         from modules.printers.printer_models import is_p3c, P3C_MONITORING
         if is_p3c(row):

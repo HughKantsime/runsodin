@@ -67,6 +67,10 @@ def fresh_bambu_status_is_idle(creds: dict, deadline: float, *, return_report=Fa
                 if section is None or section.command != 'push_status':
                     return
                 packet = section.model_dump(mode='json', exclude_unset=True)
+                from modules.printers.printer_models import is_p3c
+                if is_p3c(creds, section.printer_type):
+                    fail()
+                    return
                 if 'gcode_state' not in packet or 'print_error' not in packet:
                     return
                 if return_report:

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import SlotLabel from './SlotLabel'
 import PrinterNumber from '../ui/PrinterNumber'
-import type { FilamentSlot, InstalledNozzle } from '../../types/printer'
+import type { FilamentSlot, InstalledNozzle, Printer } from '../../types/printer'
 import { materialLabel, parseServerDate } from '../../utils/shared'
 
 const rackToolNames: Record<string, string> = { HS01: 'Standard (1.75 mm)', HT01: 'TPU 2.85 mm' }
@@ -13,10 +13,11 @@ export function RackFilamentReading({ slot, rawId }: { slot?: FilamentSlot; rawI
   return reported ? <div>{reading?.source === 'printer' ? 'Printer reports' : 'Hand-fed at the tool'}: {reported} <small>ID {rawId}</small></div> : null
 }
 
-export default function InstalledNozzles({ nozzles, rack = false, slots, renderSlot, feedingSlot }: {
+export default function InstalledNozzles({ nozzles, rack = false, slots, renderSlot, feedingSlot, humidity }: {
   nozzles?: InstalledNozzle[] | null
   slots?: FilamentSlot[]
   feedingSlot?: number | null
+  humidity?: Printer['ams_humidity']
   renderSlot?: (slot: FilamentSlot) => ReactNode
   rack?: boolean
 }) {
@@ -26,6 +27,10 @@ export default function InstalledNozzles({ nozzles, rack = false, slots, renderS
     const positions = [...new Set([...tools.keys(), ...inventory.keys()])].sort((a, b) => a - b)
     return <section aria-label="Nozzle rack" className="rounded-lg border border-[var(--brand-card-border)] p-3">
       <h2 className="font-medium">Nozzle rack</h2>
+      {humidity && <p className="text-sm">
+        {humidity.level == null ? 'Humidity' : `Humidity level ${humidity.level}`}
+        {humidity.percent != null && ` · ${humidity.percent}%`}
+      </p>}
       {!tools.size && <p>No rack report received.</p>}
       <ul className="mt-2 grid gap-1 text-sm sm:grid-cols-2">
         {positions.map(position => {

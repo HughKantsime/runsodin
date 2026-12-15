@@ -148,6 +148,9 @@ def handle_status(self, status, generation, runtime):
         warn_missing_fault_table(getattr(self, 'serial', ''), raw)
         # Keep the live delta seed across a refused commit. Publish only after persistence or throttling.
         from modules.printers.monitors.live_state import stage_mqtt
+        from modules.printers.monitors.nozzle_observations import observe
+        previous_layout = getattr(self, '_rack_layout', None)
+        observe(self, raw, status, runtime)
         previous_live = getattr(self, '_live_mqtt_state', None)
         fresh = stage_mqtt(self, status, raw)
         if fresh and raw.get('gcode_state') == 'PREPARE':
@@ -163,8 +166,6 @@ def handle_status(self, status, generation, runtime):
         observe_pause(self, raw)
         if getattr(status, 'mqtt_retained', None) is True:
             log_retained_report(self, raw, runtime)
-        from modules.printers.monitors.nozzle_observations import observe
-        observe(self, raw, status, runtime)
         from core.printer_display_facts import observe as observe_display_facts, restore_ht
         if not hasattr(self, '_display_facts'):
             try:
@@ -506,7 +507,9 @@ def handle_status(self, status, generation, runtime):
         error = getattr(self, '_display_print_error', None) if not self._state_retained else None
         attention = (gstate == 'FAILED', error)
         regular_heartbeat_due = self._transport_offline or runtime.time.time() - getattr(self, '_last_heartbeat', 0) >= HEARTBEAT_INTERVAL
-        heartbeat_due = regular_heartbeat_due or attention != getattr(self, '_heartbeat_attention', (False, None))
+        # Publish a new P3C identity before another process can dispatch on stale settings.
+        new_p3c = fresh and layout and layout.model == 'P3C' and layout != previous_layout
+        heartbeat_due = new_p3c or regular_heartbeat_due or attention != getattr(self, '_heartbeat_attention', (False, None))
         staged = _stage_units(self, reported_units, bool(numbers), received_at) if reported_units else None
         retry_through = getattr(self, '_unit_retry_through', None)
         if not heartbeat_due and staged and retry_through is None:
@@ -618,8 +621,9 @@ def handle_status(self, status, generation, runtime):
                     # from the get_version reply (what real printers send).
                     raw_pt = (self._state.get('printer_type', '') or getattr(status, 'printer_type', '')
                               or getattr(self, '_reported_model', '') or '')
-                    from modules.printers.printer_models import p3c_serial
-                    if p3c_serial(getattr(self, 'serial', None)):
+                    from modules.printers.printer_models import is_p3c
+                    if is_p3c(dict(serial=getattr(self, 'serial', None), reported_model=getattr(self, '_reported_model', None)),
+                              raw_pt, getattr(status, 'printer_type', None)):
                         raw_pt = 'P3C'
                     if not isinstance(raw_pt, str):
                         raw_pt = ''

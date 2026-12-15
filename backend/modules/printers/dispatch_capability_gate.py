@@ -74,6 +74,9 @@ def create_capability_gate(*, job, creds, staged_path, plate_number, target_hand
                 read_ms = round((time.monotonic() - acquired_at) * 1000)
                 if packet is None:
                     return refuse('nozzle_read_failed', 'Fresh printer report could not be verified')
+                from modules.printers.printer_models import is_p3c, P3C_MONITORING
+                if is_p3c(creds, packet.get('printer_type')):
+                    return record_refusal(checked, 'printer_dispatch_unsupported', P3C_MONITORING)
                 installed = installed_nozzles(packet, dual=dual, include_rack=h3c)
                 if read_tray_bindings:
                     from modules.printers.telemetry.bambu.ams_evidence import parse_raw_ams_facts

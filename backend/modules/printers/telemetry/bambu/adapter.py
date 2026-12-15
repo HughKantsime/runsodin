@@ -82,6 +82,7 @@ class BambuAdapterConfig:
     allow_print_start: bool = False  # Dispatch checked the target at admission.
 
     h3c: bool = False
+    probe_model: bool = False
 
     @property
     def topic_report(self) -> str:

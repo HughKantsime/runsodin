@@ -20,6 +20,8 @@ EXPECTED = {
     'C13': 'X1E',          # Bambu Lab X1E
     'C11': 'P1P',          # Bambu Lab P1P
     'C12': 'P1S',          # Bambu Lab P1S
+    'N11': 'P3C',
+    'N11-V2': 'P3C',
     'N7': 'P2S',           # Bambu Lab P2S
     'N1': 'A1 Mini',       # Bambu Lab A1 mini
     'N2S': 'A1',           # Bambu Lab A1 (also the owned A1 3MF fixture's printer_model_id)
@@ -62,8 +64,11 @@ def _assert_profiles_agree(profiles):
             code = data['model_id']
             assert code not in found or found[code] == name, f'Conflicting vendor model id: {code}'
             found[code] = name
-    assert set(EXPECTED) <= set(found), f'Missing supported vendor ids: {sorted(set(EXPECTED) - set(found))}'
-    assert {code: found[code] for code in EXPECTED} == EXPECTED
+    # Older installations predate P3C. Check either new id when installed.
+    required = set(EXPECTED) - {'N11', 'N11-V2'}
+    assert required <= set(found), f'Missing supported vendor ids: {sorted(required - set(found))}'
+    for code in set(EXPECTED) & set(found):
+        assert found[code] == EXPECTED[code]
     if 'N10' in found:
         assert found['N10'] == 'H3C'
     for code in set(found) - set(EXPECTED) - {'N10'}:

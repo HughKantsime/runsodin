@@ -207,3 +207,9 @@ def test_selected_plate_uses_only_its_filaments(tmp_path):
     # No slice-info evidence for plate 2 must not inherit plate 1's left nozzle.
     facts=inspect_payload(path,2,'H2D')
     assert facts['requirements'] == [] and compare_nozzles(facts['requirements'],installed_nozzles(REPORT))[1]
+
+
+def test_synthetic_live_p3c_refused_before_upload(tmp_path, monkeypatch):
+    checked = gate(tmp_path, monkeypatch, 'High Flow', dict(REPORT, printer_type='N11-V2'))
+    assert checked.prepare() is False
+    assert 'cannot send prints' in checked.refusal.detail

@@ -215,6 +215,9 @@ def rack_feeding_position(print_section, layout=None) -> Optional[RackFeed]:
     one extruder; with several, one position only when every extruder that names a source
     names the same one.
     """
+    # Only H3C has verified source evidence. Explicitly clear a previous feeder.
+    if layout and layout.model == 'P3C':
+        return RackFeed(None, False)
     from modules.printers.telemetry.bambu.ams_identity import rack_source_position
     device = print_section.get('device') if isinstance(print_section, dict) else None
     extruder = device.get('extruder') if isinstance(device, dict) else None

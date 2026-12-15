@@ -220,3 +220,11 @@ def test_h2d_report_with_ams_ht_acquires_the_selected_tray(owned):
     assert report(c,packet)
     assert not c.retired
     assert [t.slot_number for t in snap(c).trays]==[1] and snap(c).trays[0].material=='PLA'
+
+
+def test_synthetic_p3c_report_cannot_authorize_a_mapped_start(owned):
+    collector, _ = owned
+    ready(collector)
+    assert report(collector)
+    assert not report(collector, {'printer_type': 'N11'})
+    assert snap(collector) is None

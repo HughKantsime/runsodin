@@ -32,11 +32,6 @@ def dispatch_unsupported_reason(printer, *, check_rack=True):
     from modules.printers.printer_models import is_p3c, P3C_MONITORING, rack_printer_refusal
     if is_p3c(printer):
         return P3C_MONITORING
-    if api_type == 'bambu' and field('api_key'):
-        from modules.printers.bambu_hms_bundle import credential_prefix
-        from modules.printers.printer_models import p3c_serial
-        if p3c_serial(credential_prefix(field('api_key'))):
-            return P3C_MONITORING
     if check_rack:
         rack_reason = rack_printer_refusal(printer)
         if rack_reason:

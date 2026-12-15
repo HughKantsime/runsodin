@@ -11,7 +11,7 @@ from modules.printers.kobra_s1 import is_ace_slot  # Public printer service used
 from modules.printers.bambu_slots import stored_unreported_slots, unreported_slots
 from modules.printers.printer_models import (
     BAMBU_AMS_MEASURING_IDS, bambu_slot_counts, identified_h3c, is_h3c_printer, is_rack_printer,
-    p3c_serial, rack_layout, rack_model_identity, rack_printer_refusal,
+    rack_layout, rack_model_identity, rack_printer_refusal,
 )
 from modules.printers.rack_filament import external_filament, external_readings, with_external_readings
 from modules.printers.h3c_mapping import rack_preview, material_refusal as rack_material_refusal
@@ -335,7 +335,7 @@ def prepare_printer_create(values):
     values = {**values, 'api_type': printer_type_for_write(values['api_type'])}
     if values['api_type'] == 'bambu':
         from modules.printers.printer_models import is_p3c
-        if is_p3c(values) or p3c_serial(values.get('api_key')):
+        if is_p3c(values):
             values['model'] = 'P3C'
         layout = rack_layout(values.get('model'), values.get('machine_type'))
         if layout:

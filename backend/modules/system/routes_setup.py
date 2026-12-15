@@ -283,7 +283,7 @@ def _test_bambu_v2(request) -> dict:
 
     endpoint = resolve_bambu_broker_config(request.api_host, printer_id="setup-test")
     config = BambuAdapterConfig(
-        printer_id="setup-test",
+        printer_id="setup-test", probe_model=True,
         serial=request.serial,
         host=endpoint.host,
         port=endpoint.port,

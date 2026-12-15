@@ -348,6 +348,7 @@ class PrinterResponse(PrinterBase):
             return '[]' if self.api_type == 'bambu' else value
 
     feeding_slot: Optional[int] = None
+    ams_humidity: Optional[dict[str, int | None]] = None
     chamber_temp: Optional[float] = None
     plate_clear_confirmed_at: Optional[datetime] = None
     last_print_outcome: Optional[LastPrintOutcome] = None
@@ -386,6 +387,8 @@ class PrinterResponse(PrinterBase):
     @model_serializer(mode='wrap')
     def _optional_printer_settings(self, serialize):
         values = serialize(self)
+        if self.ams_humidity is None:
+            values.pop('ams_humidity', None)
         if self.plug_type is None:
             values.pop('plug_type', None)
         if self.api_type != 'elegoo_cc2':
@@ -428,6 +431,9 @@ class PrinterResponse(PrinterBase):
     @classmethod
     def _printer_facts(cls, data):
         if isinstance(data, Mapping):
+            from modules.printers.printer_models import is_p3c
+            if is_p3c(data):
+                data = {**data, 'model': 'P3C', 'feeding_slot': None}
             state = data.get('gcode_state')
             if (data.get('api_type') == 'bambu' and isinstance(state, str) and state.upper() == 'FAILED'
                     and 'state_needs_attention' not in data):
@@ -439,20 +445,20 @@ class PrinterResponse(PrinterBase):
             return data
         from modules.printers.camera_urls import get_camera_url, split_url_userinfo
         values = {name: getattr(data, name) for name in cls.model_fields if name != 'camera_source' and hasattr(data, name)}
-        from modules.printers.bambu_hms_bundle import credential_prefix
-        from modules.printers.printer_models import printer_rack, is_rack_printer, p3c_serial
-        values['hms_model_prefix'] = credential_prefix(getattr(data, 'api_key', None)) if data.api_type == 'bambu' else ''
-        if p3c_serial(values['hms_model_prefix']):
-            values['model'] = 'P3C'
-        rack = is_rack_printer(values)
+        from modules.printers.printer_models import BAMBU_MODEL_COVERAGE, printer_rack, printer_prefix, is_rack_printer
+        layout = printer_rack(data)
+        if layout and layout.model == 'P3C':
+            values.update(feeding_slot=None, hms_model_prefix=BAMBU_MODEL_COVERAGE['identity'][layout.model][3])
+        elif data.api_type == 'bambu':
+            values['hms_model_prefix'] = printer_prefix(data)
+        rack = bool(layout) or is_rack_printer(data)
         if rack or values.get('installed_nozzles'):
             from modules.printers.nozzle_capability import display_nozzles
             values['installed_nozzles'] = display_nozzles(values.get('installed_nozzles'), rack=rack)
         if rack:
-            layout = printer_rack(values)
             values['unidentified_rack'] = not layout
             values['model'] = layout.model if layout else 'H3C'
-        url = get_camera_url(data)
+        url = None if layout and layout.model == 'P3C' and not data.camera_url else get_camera_url(data)
         # Legacy plaintext userinfo can still be shown masked for editing.
         values['camera_url'] = url
         if not url and isinstance(data.camera_url, str) and split_url_userinfo(data.camera_url)[1] is not None:

@@ -105,7 +105,7 @@ function RackSlotEditors({ printer }: { printer: PrinterLike }) {
   return <section aria-label="Filament" className="mb-6">
     <h2 className="font-medium">ODIN filament slots</h2>
     {save.isError && <p role="alert">{save.error.message}</p>}
-    <InstalledNozzles rack nozzles={printer.installed_nozzles} slots={printer.filament_slots}
+    <InstalledNozzles rack humidity={printer.ams_humidity} nozzles={printer.installed_nozzles} slots={printer.filament_slots}
       feedingSlot={isActivePrintState(printer) ? printer.feeding_slot : null}
       renderSlot={slot => <FilamentSlotEditor printerId={printer.id} apiType={printer.api_type} slot={slot} rack
         allFilaments={materials.data} spools={inventory.data}
@@ -118,7 +118,7 @@ export function FilamentSlotsPanel({ printer, rackDetail = false }: { printer: P
   const slots = printer.filament_slots || []
   if (rackDetail) {
     if (printer.filament_source !== 'filament-ledger') return <RackSlotEditors printer={printer} />
-    return <InstalledNozzles rack slots={slots} nozzles={printer.installed_nozzles}
+    return <InstalledNozzles rack humidity={printer.ams_humidity} slots={slots} nozzles={printer.installed_nozzles}
       feedingSlot={isActivePrintState(printer) ? printer.feeding_slot : null}
       renderSlot={slot => <SlotTile slot={slot} label={`Position ${slot.slot_number}`} />} />
   }

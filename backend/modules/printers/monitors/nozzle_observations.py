@@ -81,7 +81,9 @@ def observe(monitor, packet, status, runtime):
     # A P3C can report parked tools without a presence mask. Never use an
     # invalid mask as evidence or infer the model from the tools alone.
     parked = mask is None and rack_rows and all(i - 15 in RACK_LAYOUTS['P3C'].positions for i in rack_rows)
-    if stored_models is None and (rack_only_mask or stored_rack or rack_unit or parked):
+    # A partial feed or temperature report can precede the first inventory.
+    partial = (isinstance(ams, dict) and 'tray_now' in ams) or packet.get('stg_cur') == 6 or nozzle is not None
+    if stored_models is None and (rack_only_mask or stored_rack or rack_unit or parked or partial):
         # Before the first heartbeat even get_version may not have supplied a model.
         try:
             with runtime.get_db() as conn:

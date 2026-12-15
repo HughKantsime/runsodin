@@ -158,12 +158,14 @@ class PrinterMonitor:
             return False
 
     def _on_product_name(self, product, generation):
-        from modules.printers.printer_models import bambu_model_name, rack_model_identity, rack_layout
+        from modules.printers.printer_models import bambu_model_name, rack_model_identity, rack_layout, is_p3c
         if not product:
             return
         with self._lock:
             if generation != self._connection_generation or self._connection_retired:
                 return
+            if is_p3c(self, product, self._state.get('printer_type'), *(getattr(self, '_stored_models', None) or ())):
+                product = 'P3C'
             layout = rack_layout(product)
             newly_identified = layout != getattr(self, '_rack_layout', None)
             self._reported_model = product
@@ -175,6 +177,9 @@ class PrinterMonitor:
             if rack:
                 self._rack_layout = layout
                 self._identified_h3c = layout.model == 'H3C'
+                if layout.model == 'P3C':
+                    self._feeding_slot = None
+                    getattr(self, '_display_facts', {}).pop('feeding_slot', None)
             elif rack is False:
                 self._unconfirmed_nozzle_report = None
             if rack or (rack is False and (self._rack_rows_stored or getattr(self, '_pending_rack_ids', None))):
@@ -191,7 +196,9 @@ class PrinterMonitor:
                             from modules.printers.monitors.mqtt_telemetry import p3c_temperatures
                             temperatures = p3c_temperatures(packet)
                             if temperatures:
-                                self._state['nozzle_temper'], self._state['nozzle_target_temper'] = temperatures
+                                self._state['nozzle_temper'] = temperatures[0]
+                                if temperatures[1] is not None:
+                                    self._state['nozzle_target_temper'] = temperatures[1]
                     with get_db() as conn:
                         observe_printer_identity(conn, self.printer_id, 'machine_type', bambu_model_name(product))
                         unconfirmed_filaments = persist(conn, self, first_rack=None if rack else set())

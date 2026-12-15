@@ -10,7 +10,7 @@ from core.printer_utils import is_idle_state
 from modules.printers.integration_floor import iso, ordered_filament_slots, running_prints, to_utc
 from modules.printers.layer_support import LAYER_SUPPORT
 from modules.printers.support_levels import normalize
-from modules.printers.printer_models import rack_model_identity
+from modules.printers.printer_models import printer_rack
 from modules.printers.schemas import FilamentSlotResponse
 
 
@@ -48,7 +48,7 @@ def stored_fleet_status(db, printers, actor):
     jobs = running_prints(db, [p.id for p in tracked if not is_idle_state(p.gcode_state)])
     readings = {p.id: _online_values(p, jobs.get(p.id, {})) for p in online}
 
-    racks = [p for p in tracked if _protocol(p) == 'bambu' and rack_model_identity(p.model, p.machine_type)]
+    racks = [p for p in tracked if _protocol(p) == 'bambu' and printer_rack(p)]
     facts = read_facts(db, racks, protocol='bambu')
     for p in racks:
         readings[p.id]['filament_slots'] = []

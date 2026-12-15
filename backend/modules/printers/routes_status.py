@@ -61,8 +61,8 @@ def _fetch_printer_live_status(printer_id: int, db: Session) -> dict:
     from modules.printers.telemetry.feature_flag import is_v2_enabled
     fetch = _fetch_live_status_v2 if is_v2_enabled() else _fetch_live_status_legacy
     status = fetch(printer_id, printer, serial, access_code)
-    from modules.printers.printer_models import rack_model_identity
-    if 'error' not in status and printer.api_type == 'bambu' and rack_model_identity(printer.model, printer.machine_type):
+    from modules.printers.printer_models import printer_rack
+    if 'error' not in status and printer.api_type == 'bambu' and printer_rack(printer, serial=serial):
         from modules.printers.schemas import FilamentSlotResponse
         from core.printer_display_facts import read_facts
         status['filament_slots'] = [FilamentSlotResponse.model_validate(slot).model_dump(mode='json')
@@ -100,7 +100,8 @@ def _fetch_live_status_v2(printer_id, printer, serial, access_code) -> dict:
         return {"error": "Timeout waiting for status"}
 
     s = result.section
-    temperatures = _live_temperatures(printer, s.model_dump(exclude_unset=True))
+    printer.reported_model = getattr(getattr(result, 'view', None), 'printer_type', None) or getattr(s, 'printer_type', None)
+    temperatures = _live_temperatures(printer, s.model_dump(exclude_unset=True), serial)
     return {
         "printer_id": printer_id,
         "printer_name": printer.name,
@@ -118,13 +119,17 @@ def _fetch_live_status_v2(printer_id, printer, serial, access_code) -> dict:
     }
 
 
-def _live_temperatures(printer, packet):
+def _live_temperatures(printer, packet, serial=None):
     from modules.printers.printer_models import is_p3c
     from modules.printers.monitors.mqtt_telemetry import p3c_temperatures
-    if is_p3c(printer):
+    if is_p3c(printer, packet.get('printer_type'), serial=serial):
         temperatures = p3c_temperatures(packet)
         if temperatures:
-            return temperatures
+            current, target = temperatures
+            if target is None:
+                from collections.abc import Mapping
+                target = printer.get('nozzle_target_temp') if isinstance(printer, Mapping) else getattr(printer, 'nozzle_target_temp', None)
+            return current, target
     return packet.get('nozzle_temper'), packet.get('nozzle_target_temper')
 
 
@@ -136,6 +141,7 @@ def _fetch_live_status_legacy(printer_id, printer, serial, access_code) -> dict:
     def on_status(s):
         nonlocal status_data
         status_data = s.raw_data.get('print', {})
+        printer.reported_model = getattr(s, 'printer_type', None) or status_data.get('printer_type')
 
     try:
         bp = BambuPrinter(
@@ -154,7 +160,7 @@ def _fetch_live_status_legacy(printer_id, printer, serial, access_code) -> dict:
                 bp.disconnect()
 
             if status_data:
-                temperatures = _live_temperatures(printer, status_data)
+                temperatures = _live_temperatures(printer, status_data, serial)
                 return {
                     "printer_id": printer_id,
                     "printer_name": printer.name,

@@ -181,15 +181,24 @@ it('shows all nine synced Foundry positions before a nozzle report', () => {
 it.each(['classic', 'foundry'])('shows the synthetic P3C and its mounted tool in %s', family => {
  const synthetic = {
    id: 9, name: 'Synthetic', model: 'P3C', api_type: 'bambu', support_level: 'experimental',
+   ams_humidity: { level: 2, percent: 36 },
    installed_nozzles: Array.from({ length: 7 }, (_, i) => ({
      side: 'rack', position: i + 1, nozzle_id: i + 16, mounted: i === 3, diameter: 0.4,
    })),
-   filament_slots: Array.from({ length: 7 }, (_, i) => ({ id: i + 1, slot_number: i + 1, filament_type: 'PETG', color_hex: '112233' })),
+   filament_slots: Array.from({ length: 7 }, (_, i) => ({ id: i + 1, slot_number: i + 1, filament_type: i % 2 ? 'PLA' : 'PETG', color_hex: `11223${i}` })),
  }
  const rackPrinter = { ...printer, ...synthetic }
  render(family === 'classic' ? <PrinterCard printer={rackPrinter} {...props} /> : <MemoryRouter><FoundryPrinterCard printer={rackPrinter as Printer} /></MemoryRouter>)
  const rack = screen.getByRole('region', { name: 'Nozzle rack' })
- expect(rack.querySelectorAll('li')).toHaveLength(7)
+ const rows = rack.querySelectorAll('li')
+ expect(rows).toHaveLength(7)
+ rows.forEach((row, i) => {
+   expect(row).toHaveTextContent(`Position ${i + 1}`)
+   expect(row).toHaveTextContent(i % 2 ? 'PLA' : 'PETG')
+   if (family === 'classic') expect(row.querySelector(`circle[stroke="#11223${i}"]`)).toBeInTheDocument()
+   else expect(row).toHaveTextContent(`#11223${i}`)
+ })
+ expect(rack).toHaveTextContent('Humidity level 2 · 36%')
  expect(rack.querySelectorAll('li')[3]).toHaveTextContent('In the tool head')
  expect(screen.getByText('Experimental')).toBeInTheDocument()
  expect(screen.getByText(/monitor the P3C.*cannot send prints/)).toBeInTheDocument()

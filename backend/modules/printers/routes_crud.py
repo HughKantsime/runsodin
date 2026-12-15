@@ -503,7 +503,7 @@ def test_printer_connection(request: TestConnectionRequest, current_user: dict =
 
             endpoint = resolve_bambu_broker_config(request.api_host, printer_id="crud-test")
             config = BambuAdapterConfig(
-                printer_id="crud-test",
+                printer_id="crud-test", probe_model=True,
                 serial=request.serial,
                 host=endpoint.host,
                 port=endpoint.port,

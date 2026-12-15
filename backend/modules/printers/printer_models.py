@@ -316,22 +316,50 @@ def bambu_slot_counts(model, machine_type):
     return (len(layout.positions),) if layout else (1, 4, 8, 12, 16)
 
 
-def printer_rack(printer):
+def printer_prefix(printer):
+    """Reuse only the non-secret prefix across a printer and its nested slot responses."""
+    from modules.printers.bambu_hms_bundle import credential_prefix
+    if isinstance(printer, Mapping):
+        return credential_prefix(printer['api_key']) if printer.get('api_key') else printer.get('hms_model_prefix', '')
+    # Fleet status deliberately defers credentials. Do not trigger a lazy
+    # SELECT per printer while serializing a monitor-only projection.
+    from sqlalchemy import inspect
+    state = inspect(printer, raiseerr=False)
+    if (state is not None and 'api_key' in state.unloaded) or not hasattr(printer, 'api_key'):
+        return getattr(printer, 'hms_model_prefix', '')
+    credential = printer.api_key
+    cached = getattr(printer, '_bambu_prefix', None)
+    if cached and cached[0] == hash(credential):
+        return cached[1]
+    prefix = credential_prefix(credential)
+    if hasattr(printer, '__dict__'):
+        vars(printer)['_bambu_prefix'] = (hash(credential), prefix)
+    return prefix
+
+
+def printer_rack(printer, *reported_models, serial=None):
+    """Resolve one Bambu row, including any identity supplied by the current report."""
     get = printer.get if isinstance(printer, Mapping) else lambda key: getattr(printer, key, None)
-    if str(get('api_type') or '').strip().lower() in ('', 'bambu'):
-        return rack_layout(get('model'), get('machine_type'), 'P3C' if p3c_serial(get('serial')) else None)
+    if str(get('api_type') or '').strip().lower() not in ('', 'bambu'):
+        return None
+    layout = rack_layout(get('model'), get('machine_type'), get('reported_model'), get('printer_type'),
+                         *reported_models, 'P3C' if p3c_serial(serial) or p3c_serial(get('serial')) else None)
+    if layout == RACK_LAYOUTS['P3C'] or p3c_serial(printer_prefix(printer)):
+        return RACK_LAYOUTS['P3C']
+    return layout
 
 
-def is_p3c(printer):
-    return printer_rack(printer) == RACK_LAYOUTS['P3C']
+def is_p3c(printer, *reported_models, serial=None):
+    return printer_rack(printer, *reported_models, serial=serial) == RACK_LAYOUTS['P3C']
 
 
 def is_rack_printer(printer):
+    if printer_rack(printer):
+        return True
     get = printer.get if isinstance(printer, Mapping) else lambda key: getattr(printer, key, None)
-    if str(get('api_type') or '').strip().lower() not in ('', 'bambu'):
-        return False
-    identified = rack_model_identity(get('model'), get('machine_type'), 'P3C' if p3c_serial(get('serial')) else None)
-    return identified if identified is not None else bool(rack_nozzle_ids(get('installed_nozzles')))
+    return (str(get('api_type') or '').strip().lower() in ('', 'bambu')
+            and rack_model_identity(get('model'), get('machine_type')) is None
+            and bool(rack_nozzle_ids(get('installed_nozzles'))))
 
 
 def is_h3c_printer(printer):
@@ -357,7 +385,7 @@ def stored_rack_refusal(printer_id, *, host=None, serial=None, payload=None, all
     """Look up the row ID, or match the MQTT topic's serial at a standalone endpoint."""
     print_fields = payload.get('print') if isinstance(payload, dict) else None
     start = isinstance(print_fields, dict) and print_fields.get('command') == 'project_file'
-    if start and (p3c_serial(serial) or bambu_model_name(reported_model) == 'P3C'):
+    if start and is_p3c(dict(serial=serial, reported_model=reported_model)):
         return P3C_MONITORING
     direct_start = start and not allow_print_start
     if isinstance(payload, dict) and len(payload) == 1:
@@ -366,12 +394,11 @@ def stored_rack_refusal(printer_id, *, host=None, serial=None, payload=None, all
             command = (section, fields.get('command'))
             if command in (('pushing', 'pushall'), ('info', 'get_version')):
                 return None
-    if start and allow_print_start and not known_h3c:
-        # The dispatch command context rechecks the stored model immediately
-        # before publishing. Standalone senders must check it here.
-        from modules.printers.maintenance_gate import has_command_context
-        if has_command_context():
-            return None
+            if allow_print_start and command == ('print', 'project_file') and not known_h3c:
+                # Dispatch rechecks the stored identity immediately before publishing.
+                from modules.printers.maintenance_gate import has_command_context
+                if has_command_context():
+                    return None
     if known_h3c and direct_start:
         return _CHECKED_START_REQUIRED
     if printer_id is not None or (host and serial):
@@ -399,7 +426,7 @@ def _lookup_rack_refusal(printer_id, host, serial, direct_start, known_h3c, star
 
     with engine.connect() as conn:
         if printer_id is not None:
-            row = conn.execute(text('SELECT id,api_type,model,machine_type,installed_nozzles FROM printers WHERE id=:id'),
+            row = conn.execute(text('SELECT id,api_type,model,machine_type,installed_nozzles,api_key FROM printers WHERE id=:id'),
                                {'id': printer_id}).mappings().first()
             return refusal(row) if row else None
         from core.crypto import decrypt

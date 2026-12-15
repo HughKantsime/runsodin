@@ -104,6 +104,17 @@ def observe(monitor, packet, *, retained=False):
         if feed is not None:
             put('feeding_slot', feed.position)
     if isinstance(ams, dict):
+        # The unit reading can arrive before the model. Only read_facts may
+        # expose it, and only once the printer is identified as a P3C.
+        from modules.printers.printer_models import RACK_LAYOUTS
+        if not rack or rack == RACK_LAYOUTS['P3C']:
+            from modules.printers.monitors.mqtt_telemetry import parse_ams_env
+            from modules.printers.ams_humidity import reported_percent
+            samples = parse_ams_env(ams, layout=RACK_LAYOUTS['P3C'])
+            if len(samples) == 1:
+                sample = samples[0]
+                if sample['humidity'] is not None or sample['humidity_percent'] is not None:
+                    put('ams_humidity', {'level': sample['humidity'], 'percent': reported_percent(sample['humidity_percent'])})
         if 'tray_now' in ams and not rack:
             put('feeding_slot', feeding_slot(ams['tray_now']))
         if 'ams' in ams:
@@ -244,6 +255,11 @@ def read_facts(db, printers, *, protocol=None):
                 continue
             result[printer.id] = {key: fact['value'] for key, fact in entry.get('facts', {}).items()
                                   if 0 <= now - fact['at'] <= MAX_AGE_SECONDS}
+            from modules.printers.printer_models import is_p3c
+            if is_p3c(printer):
+                result[printer.id].pop('feeding_slot', None)
+            else:
+                result[printer.id].pop('ams_humidity', None)
         except (ValueError, TypeError, AttributeError, KeyError):
             continue
     return result
@@ -312,9 +328,9 @@ def nozzle_side(extruder):
 
 
 def has_slot_nozzles(printer):
-    from modules.printers.printer_models import bambu_nozzle_count, is_h3c_printer
+    from modules.printers.printer_models import bambu_nozzle_count, is_rack_printer
     return (printer.api_type == 'bambu' and bambu_nozzle_count(printer.machine_type or printer.model) == 2
-            and not is_h3c_printer(printer))
+            and not is_rack_printer(printer))
 
 
 def slot_nozzles(observed):
@@ -340,6 +356,7 @@ def enrich_printer_facts(db, printers, actor):
         observed = facts.get(printer.id, {})
         printer.slot_nozzles = slot_nozzles(observed) if has_slot_nozzles(printer) else {}
         printer.feeding_slot = observed.get('feeding_slot')
+        printer.ams_humidity = observed.get('ams_humidity')
         printer.chamber_temp = observed.get('chamber_temp')
         printer.plate_clear_confirmed_at = cleared.get(printer.id)
     return printers

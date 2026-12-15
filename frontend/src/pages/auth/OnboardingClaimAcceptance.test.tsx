@@ -340,3 +340,31 @@ test('recognizes a synthetic P3C in setup and explains monitoring', async () => 
   expect(defaultSlotCount('bambu', 'P3C')).toBe(7)
   expect(screen.getByText(/Experimental.*monitor the P3C.*cannot send prints/)).toBeInTheDocument()
 })
+
+test('setup follows the synthetic serial and replaces an inferred P3C on a new probe', async () => {
+  mount()
+  await admin()
+  fireEvent.click(screen.getByText('Community (free)'))
+  fireEvent.click(screen.getByRole('button', { name: 'Start with Community' }))
+  const menu = screen.getByRole('combobox')
+  const serial = screen.getByPlaceholderText('From printer settings or Bambu app')
+  fireEvent.change(screen.getByPlaceholderText('192.168.1.100'), { target: { value: '192.0.2.45' } })
+  fireEvent.change(screen.getByPlaceholderText('8-digit code from printer'), { target: { value: 'fixture' } })
+  fireEvent.change(menu, { target: { value: 'A1 Mini' } })
+  fireEvent.change(serial, { target: { value: 'SYNTHETIC' } })
+  expect(menu).toHaveValue('A1 Mini')
+  fireEvent.change(serial, { target: { value: '331SYNTHETIC' } })
+  expect(menu).toHaveValue('P3C')
+  fireEvent.change(serial, { target: { value: 'SYNTHETIC2' } })
+  expect(screen.queryByText(/monitor the P3C/)).toBeNull()
+  for (const [model, ams_slots] of [['P3C', 7], ['H3C', 9]] as const) {
+    vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ success: true, model, ams_slots }) } as Response)
+    fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }))
+    expect(await screen.findByText(/^Connected!/)).toHaveTextContent(`${ams_slots} rack positions`)
+    expect(menu).toHaveValue(model)
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Add Printer' }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/setup/printer', expect.anything()))
+  const created = vi.mocked(fetch).mock.calls.find(([url]) => url === '/api/setup/printer')!
+  expect(JSON.parse(String(created[1]?.body))).toMatchObject({ model: 'H3C', slot_count: 9 })
+})

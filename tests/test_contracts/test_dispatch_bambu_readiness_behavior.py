@@ -16,7 +16,7 @@ def _loopback_device_peers(monkeypatch):
 from modules.printers import dispatch_bambu_readiness as module
 
 
-@pytest.mark.parametrize('mode', ['idle','finished','partial_then_idle','retained','other_topic','busy','malformed','oversize','bad_connect','bad_subscribe','bad_publish','disconnect_after_idle','cleanup_disconnect_error','cleanup_busy'])
+@pytest.mark.parametrize('mode', ['idle','finished','synthetic_p3c','partial_then_idle','retained','other_topic','busy','malformed','oversize','bad_connect','bad_subscribe','bad_publish','disconnect_after_idle','cleanup_disconnect_error','cleanup_busy'])
 def test_session_requires_ack_topic_fresh_report_and_normal_cleanup(monkeypatch,mode):
     calls = []
     class Client:
@@ -31,6 +31,7 @@ def test_session_requires_ack_topic_fresh_report_and_normal_cleanup(monkeypatch,
             self.on_connect(self,None,None,5 if mode=='bad_connect' else 0)
             self.on_subscribe(self,None,7,[128 if mode=='bad_subscribe' else 0])
             payload = {'print':{'command':'push_status','gcode_state':'FINISH' if mode=='finished' else 'IDLE','print_error':0}}
+            if mode=='synthetic_p3c':payload['print']['printer_type']='N11'
             if mode=='busy':payload['print']['gcode_state']='RUNNING'
             if mode=='malformed':payload['print']['print_error']=False
             raw = b'x'*65537 if mode=='oversize' else json.dumps(payload).encode()
