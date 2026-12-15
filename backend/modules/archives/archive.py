@@ -275,6 +275,7 @@ def deliver_filament_outbox(limit: int = 100, *, stop_event=None, include_legacy
                 break
             cur = conn.cursor()
             server = spoolman_server_id(base)
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- target is one of two literals above and EARLIER_DELIVERY is a module constant; every value is bound
             cur.execute(f"""UPDATE filament_delivery_outbox SET state='in_flight', attempts=attempts+1,
                     attempt_started_at=CURRENT_TIMESTAMP, next_attempt_at=NULL, upstream_used_before=NULL,
                     outcome_reason=?, updated_at=CURRENT_TIMESTAMP
@@ -318,6 +319,7 @@ def deliver_filament_outbox(limit: int = 100, *, stop_event=None, include_legacy
                         delivery_state, delivery_reason = "failed", "unlinked"
                 if delivery_state == "pending":
                     seconds = min(3600, max(retry_after, 60 * 2 ** min(attempts - 1, 6)))
+                    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- seconds is a number this function computes and caps at 3600; no text reaches the statement
                     cur.execute("SELECT " + sql.now_offset(f"+{seconds} seconds"))
                     next_attempt = cur.fetchone()[0]
             cur.execute("UPDATE filament_delivery_outbox SET state=?, outcome_reason=?, next_attempt_at=?, updated_at=CURRENT_TIMESTAMP "

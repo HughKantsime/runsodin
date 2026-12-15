@@ -172,6 +172,7 @@ def delivery_summary(current_user: dict = Depends(require_role("viewer", scope="
                      db: Session = Depends(get_db)):
     """One badge query for the whole roster. Only Settings gets an installation total."""
     server = spoolman_server_id(get_spoolman_url(db))
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- _DELIVERY_OWNER is a module constant; the server values are bound
     rows = db.execute(text(f"""SELECT d.spool_id, s.id, s.org_id, d.state, COUNT(*)
         FROM filament_delivery_outbox d LEFT JOIN spools s ON {_DELIVERY_OWNER}
         WHERE d.grams_used<>0 AND (d.state IN ('failed','outcome_unknown')
@@ -211,6 +212,7 @@ def _delivery_spool(db, user, spool_id, *, write=False):
 def _delivery_rows(db, server, spool_id=None, nonce=None):
     # Check the same lifetime that was authorized, even if the id has since been reused.
     where = "s.id IS NULL" if spool_id is None else "s.id=:id AND s.economic_birth_nonce=:nonce"
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- where is one of two literals above, the other fragments are module constants; id and nonce are bound
     rows = db.execute(text(f"""SELECT d.id,d.spoolman_spool_id,d.grams_used,d.state,d.created_at,d.attempts,
         d.legacy,d.legacy_hold,d.upstream_used_before,d.server_id,
         CASE WHEN d.state<>'in_flight' THEN d.outcome_reason END AS reason,
@@ -275,6 +277,7 @@ def _decide(db, current_user, delivery_id, body, spool_id=None):
         spool = _delivery_spool(db, current_user, spool_id, write=True)
     where = "s.id IS NULL" if unassigned else "s.id=:spool"
     params = {"delivery": delivery_id, "spool": spool_id, "state": body.state, "attempts": body.attempts}
+    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- where is one of two literals above, the other fragments are module constants; every request value is bound
     row = db.execute(text(f"""SELECT d.state,d.legacy,d.legacy_hold,d.spoolman_spool_id,d.outcome_reason,
         d.server_id,{EARLIER_DELIVERY} AS waiting
         FROM filament_delivery_outbox d LEFT JOIN spools s ON {_DELIVERY_OWNER}
