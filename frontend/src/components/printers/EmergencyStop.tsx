@@ -32,7 +32,7 @@ export default function EmergencyStop() {
         ) : (
           <>
             <StopCircle size={20} />
-            <span className="font-medium">{activePrinting} Active</span>
+            <span className="font-medium">{activePrinting}<span className="emergency-controls-label"> Active</span></span>
           </>
         )}
       </button>

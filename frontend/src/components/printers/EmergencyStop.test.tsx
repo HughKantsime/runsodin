@@ -12,6 +12,13 @@ beforeEach(() => {
  state.error.mockReset()
  state.fetch.mockImplementation(async (path: string) => path === '/printers' ? [{ id: 199, name: 'Synthetic active printer', gcode_state: 'RUNNING', last_seen: new Date().toISOString() }] : { success: true })
 })
+it('keeps the count and accessible name on the compact phone button', async () => {
+ render(<EmergencyStop />)
+ const button = await screen.findByRole('button', { name: 'Emergency controls, 1 active prints' })
+ expect(button).toHaveClass('emergency-controls-toggle')
+ expect(screen.getByText('1')).toBeInTheDocument()
+ expect(screen.getByText('Active')).toHaveClass('emergency-controls-label')
+})
 it.each(['unmount', 'account'])('ignores a delayed command failure after %s', async change => {
  let reject!: (error: Error) => void
  state.fetch.mockImplementation(async (path: string) => path === '/printers' ? [{ id: 199, name: 'Synthetic active printer', gcode_state: 'RUNNING', last_seen: new Date().toISOString() }] : new Promise((_, failed) => { reject = failed }))

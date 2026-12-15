@@ -28,6 +28,8 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- In Foundry on phones, the emergency controls button and panel sit higher above the bottom navigation bar.
+- On a phone, the emergency controls button is smaller and no longer hides the end of a page.
 - ODIN no longer switches a smart plug off automatically while any printer on that plug is busy, asks before a manual power-off would cut a running print, and warns when a plug reports off during a print.
 - A smart plug command that failed before anything was sent to the plug no longer blocks its printer: ODIN clears it by itself.
 - A smart plug command that never got an answer no longer blocks a printer for ever: after five minutes an administrator can check the plug and clear it from the printer's page.

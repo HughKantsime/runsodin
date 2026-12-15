@@ -552,6 +552,26 @@ html.light .setup-wizard textarea {
 .mobile-header .theme-settings { position: static; }
 .mobile-header .theme-settings-panel { right: 1rem; }
 
+@media (max-width: 639px) {
+  :root { --emergency-toggle-height: max(44px, 2.75rem); }
+  .emergency-controls-toggle {
+    right: 12px;
+    height: var(--emergency-toggle-height);
+    min-width: 44px;
+    gap: 0.25rem;
+    padding: 0.5rem;
+  }
+  .emergency-controls-label { display: none; }
+  .emergency-controls-panel {
+    right: 12px;
+    width: min(20rem, 100vw - 1.5rem);
+  }
+  /* The wrapper already clears the bottom bar and safe area. Leave half a rem above the button. */
+  #main-content:has(> .emergency-controls-toggle) {
+    padding-bottom: calc(var(--emergency-toggle-height) + 0.75rem + 0.5rem + var(--emergency-extra-offset, 0px));
+  }
+}
+
 /* Classic on a phone: every control in the page, a pop-up or a stand-alone page (setup, TV, password
    reset) is at least 44 px to the finger. Ordinary buttons grow (inline text links are unaffected:
    min-height does not apply to inline boxes; buttons placed inside a field with `.field-action` span

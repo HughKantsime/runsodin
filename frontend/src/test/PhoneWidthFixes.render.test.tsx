@@ -50,6 +50,7 @@ import PrinterCard from '../components/foundry/PrinterCard'
 import ManualRun from '../components/jobs/ManualRun'
 import type { Job } from '../types'
 import ClassicPrinterCard from '../components/printers/PrinterCard'
+import App from '../App'
 import { PrintControlsProvider } from '../components/printers/PrintControls'
 import PrintFailureControl from '../components/jobs/PrintFailureControl'
 import PrintLog from '../pages/analytics/PrintLog'
@@ -59,7 +60,14 @@ import OrgManager from '../components/admin/OrgManager'
 import SearchInput from '../components/ui/SearchInput'
 import { inspectFoundryLayout } from '../../../tests/foundry_browser/layout_checks.mjs'
 
-vi.mock('../permissions', () => ({ canDo: () => true, getCurrentUser: () => ({ role: 'admin', group_id: null }) }))
+vi.mock('../permissions', () => ({ canDo: () => true, canAccessPage: () => true, getCurrentUser: () => ({ role: 'admin', group_id: null }) }))
+vi.mock('../hooks/useWebSocket', () => ({ default: () => null }))
+vi.mock('../components/auth/ProtectedRoute', () => ({ default: ({ children }: React.PropsWithChildren) => children }))
+vi.mock('../components/layout/Sidebar', () => ({ default: () => null }))
+vi.mock('../components/layout/ThemeToggle', () => ({ default: () => null }))
+vi.mock('../pages/dashboard/Dashboard', () => ({
+  default: () => <>{Array.from({ length: 60 }, (_, i) => <p key={i}>Print {i + 1}</p>)}<p>Last row</p></>,
+}))
 vi.mock('../components/inventory/PurchaseEvidenceModal', () => ({ default: () => null }))
 vi.mock('../LicenseContext', () => ({ useLicense: () => ({ isPro: true, hasFeature: () => true }) }))
 vi.mock('../hooks/usePushNotifications', () => ({
@@ -73,6 +81,67 @@ let css: string
 function mount(children: React.ReactNode, client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })) {
   return render(<QueryClientProvider client={client}><MemoryRouter>{children}</MemoryRouter></QueryClientProvider>)
 }
+
+const src = join(process.cwd(), 'src')
+async function mediaRules(file: string, query: string) {
+  const rules: Record<string, Record<string, string>> = {}
+  postcss.parse(await readFile(join(src, file), 'utf8')).walkAtRules('media', media => {
+    if (media.params !== query) return
+    media.walkRules(rule => {
+      rule.walkDecls(decl => { (rules[rule.selector] ??= {})[decl.prop] = decl.value })
+    })
+  })
+  return rules
+}
+it('keeps the Foundry bottom offsets through 767px, including phones', async () => {
+  const mobile = await mediaRules('foundry.css', '(max-width: 767px)')
+  expect(mobile['.emergency-controls-toggle'].bottom).toBe('calc(80px + env(safe-area-inset-bottom, 0px))')
+  expect(mobile['.emergency-controls-panel'].bottom).toBe('calc(140px + env(safe-area-inset-bottom, 0px))')
+})
+it('uses the compact emergency controls only through 639px', async () => {
+  const phone = await mediaRules('index.css', '(max-width: 639px)')
+  expect(phone['.emergency-controls-label'].display).toBe('none')
+  expect(phone['.emergency-controls-toggle']).toMatchObject({ 'min-width': '44px', right: '12px' })
+  expect(phone['.emergency-controls-panel']).toMatchObject({ width: 'min(20rem, 100vw - 1.5rem)', right: '12px' })
+})
+it('reserves the scalable button height, gap and clearance only with the phone toggle', async () => {
+  const phone = await mediaRules('index.css', '(max-width: 639px)')
+  expect(phone[':root']['--emergency-toggle-height']).toBe('max(44px, 2.75rem)')
+  expect(phone['.emergency-controls-toggle'].height).toBe('var(--emergency-toggle-height)')
+  expect(phone['#main-content:has(> .emergency-controls-toggle)']['padding-bottom'])
+    .toBe('calc(var(--emergency-toggle-height) + 0.75rem + 0.5rem + var(--emergency-extra-offset, 0px))')
+  const foundry = await mediaRules('foundry.css', '(max-width: 639px)')
+  expect(foundry['#main-content']['--emergency-extra-offset']).toBe('12px')
+})
+
+async function renderEmergencyLayout(family: string) {
+  document.documentElement.dataset.themeFamily = family
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 639px)' }))
+  vi.spyOn(apiModule.setup, 'status').mockResolvedValue({ needs_setup: false, has_users: true, is_complete: true })
+  vi.spyOn(apiModule.alerts, 'unreadCount').mockResolvedValue({ unread_count: 0 })
+  vi.spyOn(apiModule, 'fetchAPI').mockResolvedValue([1, 2].map(id => ({
+    id, name: `Printer ${id}`, gcode_state: 'RUNNING', last_seen: new Date().toISOString(),
+  })))
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+  const view = render(<App />, { wrapper: ({ children }) =>
+    <QueryClientProvider client={client}><MemoryRouter>{children}</MemoryRouter></QueryClientProvider> })
+  const name = 'Emergency controls, 2 active prints'
+  const toggle = await screen.findByRole('button', { name })
+  return { view, name, toggle }
+}
+
+it.each(['classic', 'fjord', 'foundry'])('%s renders emergency controls in the app scroller alongside the mobile navigation', async family => {
+  try {
+    const { view, toggle } = await renderEmergencyLayout(family)
+    expect(screen.getByRole('main')).toBe(toggle.parentElement)
+    expect(screen.getByRole('navigation')).toContainElement(screen.getByRole('button', { name: 'More' }))
+    fireEvent.click(toggle)
+    expect(screen.getByRole('region', { name: 'Emergency printer controls' })).toBeInTheDocument()
+    vi.spyOn(permissions, 'getCurrentUser').mockReturnValue({ role: 'viewer', username: 'Viewer' })
+    view.rerender(<App />)
+    expect(toggle).not.toBeInTheDocument()
+  } finally { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); delete document.documentElement.dataset.themeFamily }
+})
 
 // Keep React mounted in Chromium for lane measurement, focus and real booking clicks.
 let timelineScript: string
@@ -95,7 +164,7 @@ async function openTimeline(page: Page, family = 'classic', mode = 'dark') {
 // setContent rather than a server, and refuses all browser network requests.
 describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered layout', () => {
   beforeAll(async () => {
-    const from = join(process.cwd(), 'src/index.css')
+    const from = join(src, 'index.css')
     css = (await postcss([tailwind()]).process(await readFile(from, 'utf8'), { from })).css
     const { build } = await import('vite')
     // Under Vitest the build would use the development JSX runtime, which production React lacks.
@@ -551,6 +620,62 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
       vi.unstubAllGlobals()
       await page.close()
     }
+  })
+
+  it.each(['classic', 'fjord', 'foundry'])('%s: emergency controls leave the last row clear on phones', async family => {
+    const { view, name, toggle } = await renderEmergencyLayout(family)
+    const page = await browser.newPage({ viewport: { width: 375, height: 667 } })
+    try {
+      const themeCss = family === 'fjord'
+        ? css + await readFile(join(src, 'fjord-tokens.css'), 'utf8') + await readFile(join(src, 'fjord.css'), 'utf8')
+        : css
+      const show = async (width: number, fontSize = 16) => {
+        await page.setViewportSize({ width, height: 667 })
+        await page.setContent(`<!doctype html><html data-theme-family="${family}" style="font-size:${fontSize}px">
+          <head><style>${themeCss}</style></head><body><div id="root">${view.container.innerHTML}</div></body></html>`)
+      }
+      await page.route('**/*', route => route.abort())
+      const button = page.getByRole('button', { name, exact: true })
+      const main = page.getByRole('main')
+      const padding = () => main.evaluate(el => parseFloat(getComputedStyle(el).paddingBottom))
+      for (const [width, rem] of [[375, 16], [375, 14], [375, 20], [639, 16]]) {
+        await show(width, rem)
+        expect((await button.innerText()).trim()).toBe('2')
+        expect(await button.locator('svg').isVisible()).toBe(true)
+        const box = (await button.boundingBox())!
+        const bar = (await page.getByRole('navigation').boundingBox())!
+        expect(box.width).toBeGreaterThanOrEqual(44)
+        expect(box.height).toBe(Math.max(44, 2.75 * rem))
+        expect(box.x + box.width).toBe(width - 12)
+        expect(box.y + box.height).toBeLessThan(bar.y)
+        if (family === 'foundry') expect(box.y + box.height).toBe(667 - 80)
+        expect(await padding()).toBe(box.height + 1.25 * rem + (family === 'foundry' ? 12 : 0))
+        expect(await main.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop })).toBeGreaterThan(0)
+        const row = (await page.getByText('Last row').boundingBox())!
+        expect(row.y + row.height).toBeLessThan(box.y)
+      }
+
+      await show(640)
+      expect((await button.innerText()).trim()).toBe('2 Active')
+      expect(await padding()).toBe(0)
+      const wide = (await button.boundingBox())!
+      expect(wide.x + wide.width).toBe(640 - (family === 'foundry' ? 16 : 24))
+
+      fireEvent.click(toggle)
+      for (const width of [320, 375]) {
+        await show(width)
+        const panel = (await page.getByRole('region', { name: 'Emergency printer controls' }).boundingBox())!
+        expect(panel.x + panel.width).toBe(width - 12)
+        expect(panel.width).toBe(Math.min(320, width - 24))
+        if (family === 'foundry') expect(panel.y + panel.height).toBe(667 - 140)
+      }
+
+      vi.spyOn(permissions, 'getCurrentUser').mockReturnValue({ role: 'viewer', username: 'Viewer' })
+      view.rerender(<App />)
+      await show(375)
+      expect(await page.locator('.emergency-controls-toggle').count()).toBe(0)
+      expect(await padding()).toBe(0)
+    } finally { vi.unstubAllGlobals(); await page.close() }
   })
 
   it.each(['classic', 'fjord', 'foundry'])('%s: fault reason and print actions fit on phones', async family => {

@@ -206,8 +206,15 @@ html[data-theme-family="foundry"]:not(.light):not(.high-contrast) {
   .sidebar-nav a:hover { background: #24231f; }
   @media (max-width: 1100px) { .f-floor-lower { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 767px) {
-    .emergency-controls-toggle { bottom: calc(80px + env(safe-area-inset-bottom, 0px)); right: 16px; }
-    .emergency-controls-panel { bottom: calc(140px + env(safe-area-inset-bottom, 0px)); right: 16px; max-width: calc(100vw - 32px); }
+    .emergency-controls-toggle { bottom: calc(80px + env(safe-area-inset-bottom, 0px)); }
+    .emergency-controls-panel { bottom: calc(140px + env(safe-area-inset-bottom, 0px)); }
+  }
+  @media (min-width: 640px) and (max-width: 767px) {
+    .emergency-controls-toggle { right: 16px; }
+    .emergency-controls-panel { right: 16px; max-width: calc(100vw - 32px); }
+  }
+  @media (max-width: 639px) {
+    #main-content { --emergency-extra-offset: 12px; }
   }
   @media (max-width: 600px) {
     .f-page .f-schedule { padding: 8px; }
