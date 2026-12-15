@@ -143,5 +143,6 @@
       "state": "ok",
       "note": ""
     }
-  }
+  },
+  "GET /api/printers/1/plug/blockers": []
 }
