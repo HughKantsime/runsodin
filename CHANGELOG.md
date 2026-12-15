@@ -4,6 +4,12 @@ All notable changes to O.D.I.N. are documented here.
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-15
+
+<!-- release-date placeholder: set by ops/bump-version.sh -->
+
+<!-- summary: Weekly train release. New: on two-nozzle Bambu printers each AMS slot shows the nozzle it feeds; an alert when the data disk is nearly full; an Export control for spools and the filament library (CSV or JSON, on plans that include export); the filament library can be filtered by custom fields. Changed: a Spoolman deduction that Spoolman does not confirm waits for an administrator; the low-filament alert is called Spool Low everywhere, so automations matching the old titles need updating; on installations without organisations, prints started at the printer can deduct measured filament. Fixed: alerts held in quiet hours always reach the digest; the all-printers live status no longer contacts each printer; Bambu Studio 2.09 plates for the H2D and H2S upload again; maintenance alerts follow the licence; several Bambu Lab H3C fixes for positions fed from outside the AMS (Experimental). Many smaller fixes. Four database migrations run on update; no setting to change. -->
+
 ### Added
 
 - Two-nozzle Bambu printers: each AMS slot shows which nozzle it feeds, in the web app and the API.
@@ -27,8 +33,7 @@ All notable changes to O.D.I.N. are documented here.
 - The camera address hint in the printer form now names every address type ODIN accepts for that printer.
 - On the Jobs page, a printing job now links to its printer, where you can confirm Stop. Cancel is still available for queued jobs.
 - Printer cards now say when Pause, Resume and Stop are hidden because of your role, or because ODIN cannot reach the server. The emergency panel also identifies commands a printer model does not support.
-- If you turn off a quiet-hours digest while it is being sent, ODIN skips the remaining deliveries. It also skips alerts that pass the 48-hour limit between sends. Digest history records a delivery paused by quiet hours when ODIN actually attempts it.
-- Email, browser push and webhook alerts held during quiet hours now go into the digest even if you change the time zone, edit the hours or switch quiet hours off. ODIN checks every minute and sends when the applicable quiet hours have ended. Turning the digest off discards held deliveries. Alerts held for more than 48 hours expire. Alerts held by the previous version during the quiet hours that are open while you update stay in the app, but recipients who see alerts in the app do not get them in that one email or push digest. Recipients without in-app alerts still get their digest.
+- Email, browser push and webhook alerts held during quiet hours now go into the digest even if you change the time zone, edit the hours or switch quiet hours off. ODIN checks every minute and sends when the applicable quiet hours have ended. Turning the digest off discards held deliveries, including the rest of a digest that is being sent. Alerts held for more than 48 hours expire, also between sends. Digest history records a delivery paused by quiet hours when ODIN actually attempts it. Alerts held by the previous version during the quiet hours that are open while you update stay in the app, but recipients who see alerts in the app do not get them in that one email or push digest. Recipients without in-app alerts still get their digest.
 - The all-printers live status in the API uses the latest readings from ODIN’s monitors. Polling the fleet no longer opens a connection to each printer or waits for printers to respond. Each entry includes the time ODIN last heard from that printer. A printer’s job name appears only while a print is running.
 - A printer added through the API with a differently capitalised type, such as “Moonraker”, is now monitored.
 - Plates sliced with Bambu Studio 2.09 for the H2D and H2S are no longer refused at upload.
