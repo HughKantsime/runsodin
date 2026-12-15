@@ -65,8 +65,8 @@ def test_stale_unlinked_location_self_heals_once_with_audit(graph, unplug_ht):
         assert conn.execute('SELECT location_printer_id,location_slot FROM spools WHERE id=199').fetchone() == (None, None)
         assert conn.execute('SELECT COUNT(*) FROM inventory_repairs').fetchone() == (1,)
         if unplug_ht:
-            assert conn.execute('SELECT assigned_spool_id,filament_type FROM filament_slots WHERE printer_id=9 AND slot_number=17').fetchone() == (None, 'empty')
-            assert conn.execute('SELECT location_printer_id,location_slot FROM spools WHERE id=200').fetchone() == (None, None)
+            assert conn.execute('SELECT assigned_spool_id,filament_type FROM filament_slots WHERE printer_id=9 AND slot_number=17').fetchone() == (200, 'PLA')
+            assert conn.execute('SELECT location_printer_id,location_slot FROM spools WHERE id=200').fetchone() == (9, 17)
         sync_ams_inventory(conn, 9, report); conn.commit()
         assert conn.execute('SELECT COUNT(*) FROM inventory_repairs').fetchone() == (1,)
     finally:
@@ -161,11 +161,11 @@ def test_explicit_inventory_resolution_is_audited_and_tenant_bound(graph):
     assert error.value.status_code == 404
 
 
-@pytest.mark.parametrize("units, assigned, location", [
-    ([], None, None),
-    ([{"id": "128", "tray": [{"id": "0", "tray_color": "123ABCFF"}]}], 199, 17),
+@pytest.mark.parametrize("units", [
+    [],
+    [{"id": "128", "tray": [{"id": "0", "tray_color": "123ABCFF"}]}],
 ])
-def test_ht_removal_clears_but_partial_material_delta_preserves_assignment(graph, units, assigned, location):
+def test_empty_and_partial_reports_preserve_ht_assignment(graph, units):
     from modules.printers.monitors.ams_inventory import sync_ams_inventory
     graph.execute(text('UPDATE filament_slots SET slot_number=17 WHERE printer_id=9'))
     graph.execute(text('UPDATE spools SET location_slot=17 WHERE id=199')); graph.commit()
@@ -173,8 +173,8 @@ def test_ht_removal_clears_but_partial_material_delta_preserves_assignment(graph
     try:
         assert sync_ams_inventory(conn, 9, units) == 0
         conn.commit()
-        assert conn.execute('SELECT assigned_spool_id FROM filament_slots WHERE printer_id=9 AND slot_number=17').fetchone() == (assigned,)
-        assert conn.execute('SELECT location_slot FROM spools WHERE id=199').fetchone() == (location,)
+        assert conn.execute('SELECT assigned_spool_id FROM filament_slots WHERE printer_id=9 AND slot_number=17').fetchone() == (199,)
+        assert conn.execute('SELECT location_slot FROM spools WHERE id=199').fetchone() == (17,)
     finally:
         conn.close()
 

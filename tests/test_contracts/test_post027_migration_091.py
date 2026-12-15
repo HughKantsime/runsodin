@@ -19,7 +19,7 @@ migration = import_module('core.schema.migrations.091_timelapse_frame_retirement
 
 @pytest.fixture(autouse=True)
 def through_091(monkeypatch):
-    later = {'core.schema.migrations.093_print_started_alert', 'core.schema.migrations.094_plug_energy_open'}
+    later = {'core.schema.migrations.093_print_started_alert', 'core.schema.migrations.094_plug_energy_open', 'core.schema.migrations.095_ams_reported_units'}
     monkeypatch.setattr(bootstrap, 'apply_python_migration',
                         lambda db, name: name not in later and apply_python_migration(db, name))
     monkeypatch.setattr(bootstrap, 'apply_dedicated_python_migration',

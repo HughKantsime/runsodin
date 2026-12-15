@@ -4,7 +4,7 @@ import { User, Lock, Mail, Server, Wifi, CheckCircle2, ChevronRight, ChevronLeft
 import { refreshPermissions } from '../../permissions'
 import MoonrakerDiscovery from '../../components/printers/MoonrakerDiscovery'
 import { useLicense } from '../../LicenseContext'
-import { BAMBU_LAN_NOTE, connectionFailureMessage } from '../../utils/shared'
+import { BAMBU_LAN_NOTE, bambuSlotCounts, connectionFailureMessage } from '../../utils/shared'
 
 const STEPS = [
   { id: 'welcome', title: 'Welcome' },
@@ -108,8 +108,10 @@ export default function Setup() {
   const [reportedSlots, setReportedSlots] = useState<{ host: string, serial: string, count: number } | null>(null)
   const [modelSlotCount, setModelSlotCount] = useState(4)
   const rack = printerType === 'bambu' && printerModel === 'H3C'
-  const slotCount = rack ? 9 : printerType === 'bambu' && reportedSlots?.host === printerIp.trim() && reportedSlots.serial === serial.trim()
-    ? reportedSlots.count : modelSlotCount
+  const counts = bambuSlotCounts(printerModel)
+  const slotCount = printerType !== 'bambu' ? modelSlotCount
+    : reportedSlots?.host === printerIp.trim() && reportedSlots.serial === serial.trim() && counts.includes(reportedSlots.count)
+      ? reportedSlots.count : counts.includes(modelSlotCount) ? modelSlotCount : defaultSlotCount('bambu', printerModel)
   const [testResult, setTestResult] = useState(null)
   const [testLoading, setTestLoading] = useState(false)
   const [printerAdded, setPrinterAdded] = useState(false)

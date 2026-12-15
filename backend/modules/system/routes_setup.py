@@ -109,6 +109,7 @@ class SetupAdminRequest(PydanticBaseModel):
 
 class SetupPrinterRequest(PydanticBaseModel):
     _prepare_create = model_validator(mode='before')(prepare_printer_create)
+    machine_type: Optional[str] = None
 
     name: str
     model: Optional[str] = None
@@ -473,6 +474,7 @@ def setup_create_printer(
     from modules.printers.services import create_printer_record
     db_printer = create_printer_record(db,
         name=request.name, model=request.model, slot_count=request.slot_count,
+        machine_type=request.machine_type if request.api_type == 'bambu' else None,
         is_active=request.is_active, api_type=request.api_type,
         api_host=request.api_host, api_key=encrypted_api_key,
     )

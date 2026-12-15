@@ -1,7 +1,7 @@
 import OpenCatalogueSearch from './OpenCatalogueSearch'
 import { usedLengthText } from './spoolLength'
 import type { AddedCatalogueFilament } from '../../api/inventory'
-import { materialLabel, spoolSlotNumbers } from '../../utils/shared'
+import { materialLabel, spoolSlotNumbers, SLOT_NOT_REPORTED } from '../../utils/shared'
 import CataloguePicker from './CataloguePicker'
 import { useFoundry } from '../../hooks/themePreferences'
 import SlotTile from '../foundry/SlotTile'
@@ -238,7 +238,7 @@ export function LoadSpoolModal({ spool, printers, onClose, onLoad }: { spool: an
                 const slot = selectedPrinter.filament_slots?.find(s => s.slot_number === n)
                 return (
                   <option key={n} value={n}>
-                    Slot {n} {slot?.color ? `(${slot.color})` : '(empty)'}
+                    Slot {n} {slot?.color ? `(${slot.color})` : '(empty)'}{slot?.reported_by_printer === false && ` · ${SLOT_NOT_REPORTED}`}
                   </option>
                 )
               })}

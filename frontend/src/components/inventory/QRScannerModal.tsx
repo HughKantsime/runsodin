@@ -1,6 +1,6 @@
 import { CustomFieldsDisplay, useCustomFieldDefinitions } from './CustomFieldsInputs'
 import { usedLengthText } from './spoolLength'
-import { materialLabel, spoolSlotNumbers } from '../../utils/shared'
+import { materialLabel, spoolSlotNumbers, SLOT_NOT_REPORTED } from '../../utils/shared'
 import { useFoundry } from '../../hooks/themePreferences'
 import SlotTile from '../foundry/SlotTile'
 import CodeScanner from '../ui/CodeScanner'
@@ -202,6 +202,8 @@ export default function QRScannerModal({ isOpen, onClose, onAssigned, preselecte
                       }`}
                     >
                       {n}
+                      {selectedPrinterData.filament_slots?.find(s => s.slot_number === n)?.reported_by_printer === false &&
+                        <span className="block text-xs [overflow-wrap:anywhere]">{SLOT_NOT_REPORTED}</span>}
                     </button>
                   )))}
                 </div>

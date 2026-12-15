@@ -15,6 +15,13 @@
     "label": "X1 Carbon",
     "model": "X1C",
     "rack": false,
+    "slotCounts": [
+      1,
+      4,
+      8,
+      12,
+      16
+    ],
     "slots": 4
   },
   {
@@ -31,6 +38,13 @@
     "label": "X1E",
     "model": "X1E",
     "rack": false,
+    "slotCounts": [
+      1,
+      4,
+      8,
+      12,
+      16
+    ],
     "slots": 4
   },
   {
@@ -45,6 +59,13 @@
     "label": "X1",
     "model": "X1",
     "rack": false,
+    "slotCounts": [
+      1,
+      4,
+      8,
+      12,
+      16
+    ],
     "slots": 4
   },
   {
@@ -59,6 +80,13 @@
     "label": "P1S",
     "model": "P1S",
     "rack": false,
+    "slotCounts": [
+      1,
+      4,
+      8,
+      12,
+      16
+    ],
     "slots": 4
   },
   {
@@ -73,6 +101,13 @@
     "label": "P1P",
     "model": "P1P",
     "rack": false,
+    "slotCounts": [
+      1,
+      4,
+      8,
+      12,
+      16
+    ],
     "slots": 1
   },
   {
@@ -89,6 +124,13 @@
     "label": "P2S",
     "model": "P2S",
     "rack": false,
+    "slotCounts": [
+      1,
+      4,
+      8,
+      12,
+      16
+    ],
     "slots": 4
   },
   {
@@ -103,6 +145,13 @@
     "label": "A1",
     "model": "A1",
     "rack": false,
+    "slotCounts": [
+      1,
+      4,
+      8,
+      12,
+      16
+    ],
     "slots": 4
   },
   {
@@ -117,6 +166,13 @@
     "label": "A1 Mini",
     "model": "A1 Mini",
     "rack": false,
+    "slotCounts": [
+      1,
+      4,
+      8,
+      12,
+      16
+    ],
     "slots": 4
   },
   {
@@ -133,6 +189,13 @@
     "label": "H2D",
     "model": "H2D",
     "rack": false,
+    "slotCounts": [
+      1,
+      4,
+      8,
+      12,
+      16
+    ],
     "slots": 4
   },
   {
@@ -147,6 +210,13 @@
     "label": "H2D Pro",
     "model": "H2D Pro",
     "rack": false,
+    "slotCounts": [
+      1,
+      4,
+      8,
+      12,
+      16
+    ],
     "slots": 4
   },
   {
@@ -161,6 +231,13 @@
     "label": "H2S",
     "model": "H2S",
     "rack": false,
+    "slotCounts": [
+      1,
+      4,
+      8,
+      12,
+      16
+    ],
     "slots": 4
   },
   {
@@ -175,6 +252,13 @@
     "label": "H2C",
     "model": "H2C",
     "rack": false,
+    "slotCounts": [
+      1,
+      4,
+      8,
+      12,
+      16
+    ],
     "slots": 4
   },
   {
@@ -189,6 +273,9 @@
     "label": "H3C",
     "model": "H3C",
     "rack": true,
+    "slotCounts": [
+      9
+    ],
     "slots": 9
   }
 ]

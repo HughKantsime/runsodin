@@ -241,10 +241,12 @@ def test_slot_count_shrink_keeps_ams_ht_slots(cert_app, review_db):
     review_db.execute(text("UPDATE printers SET slot_count=4 WHERE id=301"))
     review_db.commit()
     response = cert_app.patch("/printers/301", headers=cert_app.roles["operator"], json={"slot_count": 2})
+    assert response.status_code == 400
+    response = cert_app.patch("/printers/301", headers=cert_app.roles["operator"], json={"slot_count": 1})
     assert response.status_code == 200, response.text
     review_db.expire_all()
     assert [r[0] for r in review_db.execute(text(
-        "SELECT slot_number FROM filament_slots WHERE printer_id=301 ORDER BY slot_number"))] == [1, 2, 17]
+        "SELECT slot_number FROM filament_slots WHERE printer_id=301 ORDER BY slot_number"))] == [1, 17]
     grow = cert_app.patch("/printers/301", headers=cert_app.roles["operator"], json={"slot_count": 4})
     assert grow.status_code == 200
     review_db.expire_all()

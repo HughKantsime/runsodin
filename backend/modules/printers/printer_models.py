@@ -265,6 +265,11 @@ def rack_model_identity(*values):
     return ('h3c' in models) if models else None
 
 
+def bambu_slot_counts(model, machine_type):
+    """Configured positions only. AMS HT trays are always reported separately."""
+    return (9,) if rack_model_identity(model, machine_type) is True else (1, 4, 8, 12, 16)
+
+
 def is_h3c_printer(printer):
     get = printer.get if isinstance(printer, Mapping) else lambda key: getattr(printer, key, None)
     if str(get('api_type') or '').strip().lower() not in ('', 'bambu'):

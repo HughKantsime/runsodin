@@ -69,7 +69,7 @@ def test_new_report_without_ht_invalidates_prior_fresh_ht_read(captured_ams):
     assert not observe(captured_ams)
     assert snapshot() is None
     printer_display_facts.observe(monitor, {'ams': captured_ams})
-    assert monitor._display_facts['ht_trays']['value'] == {}
+    assert monitor._display_facts['ht_trays']['value'] == topology['value']
 
 
 @pytest.mark.parametrize('skip_objects', [False, True])

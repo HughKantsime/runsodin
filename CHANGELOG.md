@@ -27,6 +27,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Fixed
 
+- Bambu printers keep spool assignments when an AMS stops reporting. ODIN shows which slots are missing and blocks printing from them or removing slots that still hold spools.
 - A print’s measured energy and cost now survive an ODIN restart mid-print. If ODIN cannot tell whether a reading belongs to that print, it leaves the figure blank.
 - Interrupted timelapse recordings and edits no longer block deletion after a restart. Administrators can release a recording with missing or changed files and see which files ODIN left on disk.
 - A spool you weigh keeps that weight when the printer’s next AMS reading agrees with it, instead of being rounded to the AMS percentage.

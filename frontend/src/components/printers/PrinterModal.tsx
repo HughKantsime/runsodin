@@ -8,7 +8,7 @@ import type { PlugConfig } from '../../types'
 import { canDo } from '../../permissions'
 import { PRINTER_TYPE_OPTIONS, printerTypeLabel, supportLevelOfType, experimentalWarning } from '../../utils/supportLevels'
 import { Modal } from '../ui'
-import { BAMBU_LAN_NOTE, connectionFailureMessage, isH3C } from '../../utils/shared'
+import { BAMBU_LAN_NOTE, connectionFailureMessage, isH3C, bambuSlotCounts } from '../../utils/shared'
 import bambuModels from '../../utils/bambuModels.json'
 import MoonrakerDiscovery from './MoonrakerDiscovery'
 
@@ -369,7 +369,8 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
         const detail = (result as unknown as { detail?: string }).detail
         const rack = isH3C({ ...formData, model: formData.model || result.model })
         setTestMessage(rack ? 'Connected! 9 rack positions' : detail ? `Connected! ${detail}` : `Connected! State: ${result.state}, Bed: ${result.bed_temp}\u00B0C, ${result.ams_slots || 0} AMS slots${result.ams_ht_slots != null ? `, ${result.ams_ht_slots} AMS HT` : ''}`)
-        if (!printer && !rack && result.ams_slots != null && result.ams_slots > 0) {
+        if (!printer && !rack && result.ams_slots != null && result.ams_slots > 0 &&
+            (formData.api_type !== 'bambu' || bambuSlotCounts(formData.model || result.model).includes(result.ams_slots))) {
           setFormData(prev => ({ ...prev, slot_count: result.ams_slots }))
         }
         if (result.model && result.model !== 'Unknown' && !formData.model) {
@@ -396,10 +397,24 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
   const legacyBambuCamera = formData.api_type !== 'bambu' && formData.api_type.trim().toLowerCase() === 'bambu'
   const savedCamera = foundCamera ?? (printer?.camera_source === 'auto' ? '' : printer?.camera_url || '')
   const rack = isH3C({ ...formData, machine_type: printer?.machine_type })
-  const slotCount = rack ? 9 : formData.slot_count
+  const counts = formData.api_type === 'bambu' || rack ? bambuSlotCounts(formData.model, printer?.machine_type) : [1, 4, 5, 8, 9, 12, 16]
+  const legacy = printer && printer.api_type === 'bambu' && formData.api_type === 'bambu' &&
+    formData.model === (printer.model || '') && !counts.includes(printer.slot_count)
+  const slotCount = rack && !legacy ? counts[0] : formData.slot_count
+  const needsCount = formData.api_type === 'bambu' && !legacy && !counts.includes(slotCount)
+  const slotOptions = <>
+    {needsCount && <option value="" disabled>Choose a slot count</option>}
+    {legacy && <option value={printer.slot_count}>{printer.slot_count} {printer.slot_count === 1 ? 'slot' : 'slots'} (current)</option>}
+    {counts.map(n => <option key={n} value={n}>{n === 1 ? '1 slot (no AMS)' : n === 5 ? '5 slots (AMS + HT slot)'
+      : n === 9 ? (rack ? '9 rack positions' : '9 slots (2x AMS + HT slot)') : `${n} slots (${n / 4}x AMS)`}</option>)}
+  </>
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
+    if (needsCount) {
+      setSubmitError('Choose a slot count for this printer model.')
+      return
+    }
     setSubmitError(null)
     const cameraUrl = formData.camera_url || ''
     const cameraChanged = cameraUrl !== savedCamera
@@ -455,6 +470,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
 
   const isEditing = !!printer
   const showBambuFields = formData.api_type === 'bambu'
+  const detectedCount = showBambuFields && printer?.last_seen && (legacy || counts.includes(printer.slot_count))
   const showConnectionFields = !!formData.api_type && formData.api_type !== ''
 
   return (
@@ -501,24 +517,18 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
             <input type="text" value={formData.model} onChange={(e) => setFormData(prev => ({ ...prev, model: e.target.value }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm" placeholder="e.g., Prusa MK4, Ender 3" />
           </div>
         )}
-        {rack ? <p>9 rack positions</p> : isEditing && showBambuFields && printer?.last_seen ? (
+        {rack && !legacy ? <p>9 rack positions</p> : isEditing && !needsCount && !rack && detectedCount ? (
           <div>
             <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Filament Slots</label>
             <div className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm text-[var(--brand-text-primary)]">{formData.slot_count} slots</span>
+              <span className="min-w-0 flex-1 bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm text-[var(--brand-text-primary)]">{slotCount} slots{legacy && slotCount === printer.slot_count ? ' (current)' : ''}</span>
               <span className="text-xs text-green-400 flex items-center gap-1 whitespace-nowrap"><Lock size={11} /> Auto-detected</span>
             </div>
             {!slotOverride ? (
               <button type="button" onClick={() => setSlotOverride(true)} className="text-xs text-[var(--brand-text-muted)] hover:text-[var(--brand-text-primary)] mt-1">Override</button>
             ) : (
-              <select value={formData.slot_count} onChange={(e) => setFormData(prev => ({ ...prev, slot_count: Number(e.target.value) }))} className="w-full bg-[var(--brand-card-bg)] border border-amber-600 rounded-md px-3 py-2 text-sm mt-2">
-                <option value={1}>1 slot (no AMS)</option>
-                <option value={4}>4 slots (1x AMS)</option>
-                <option value={5}>5 slots (AMS + HT slot)</option>
-                <option value={8}>8 slots (2x AMS)</option>
-                <option value={9}>9 slots (2x AMS + HT slot)</option>
-                <option value={12}>12 slots (3x AMS)</option>
-                <option value={16}>16 slots (4x AMS)</option>
+              <select value={slotCount} onChange={(e) => setFormData(prev => ({ ...prev, slot_count: Number(e.target.value) }))} className="w-full bg-[var(--brand-card-bg)] border border-amber-600 rounded-md px-3 py-2 text-sm mt-2">
+                {slotOptions}
               </select>
             )}
             {slotOverride && formData.slot_count !== printer.slot_count && (
@@ -528,14 +538,8 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
         ) : (
           <div>
             <label className="block text-sm text-[var(--brand-text-secondary)] mb-1">Filament Slots</label>
-            <select value={formData.slot_count} onChange={(e) => setFormData(prev => ({ ...prev, slot_count: Number(e.target.value) }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">
-              <option value={1}>1 slot (no AMS)</option>
-              <option value={4}>4 slots (1x AMS)</option>
-              {(isEditing || !showBambuFields) && <option value={5}>5 slots (AMS + HT slot)</option>}
-              <option value={8}>8 slots (2x AMS)</option>
-              {(isEditing || !showBambuFields) && <option value={9}>9 slots (2x AMS + HT slot)</option>}
-              <option value={12}>12 slots (3x AMS)</option>
-              <option value={16}>16 slots (4x AMS)</option>
+            <select value={needsCount ? '' : slotCount} onChange={(e) => setFormData(prev => ({ ...prev, slot_count: Number(e.target.value) }))} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">
+              {slotOptions}
             </select>
             {isEditing && formData.slot_count !== printer?.slot_count && (
               <p className="text-xs text-amber-400 mt-1">Note: Changing slot count will reset filament colors</p>
@@ -601,7 +605,7 @@ export default function PrinterModal({ isOpen, onClose, onSubmit, printer, onSyn
             setFormData(prev => ({
               ...prev, api_type,
               ...((cc2 || api_type === 'elegoo_cc2') && { serial: '', access_code: '', api_key_field: '' }),
-              slot_count: !isEditing && api_type === 'bambu' && ![1, 4, 8, 12, 16].includes(prev.slot_count)
+              slot_count: !isEditing && api_type === 'bambu' && !bambuSlotCounts(prev.model).includes(prev.slot_count)
                 ? 4 : prev.slot_count,
             }))
           }} className="w-full bg-[var(--brand-card-bg)] border border-[var(--brand-card-border)] rounded-md px-3 py-2 text-sm">

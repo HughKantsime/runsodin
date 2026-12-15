@@ -144,11 +144,11 @@ def test_legacy_connection_counts_survive_temperature_delta(monkeypatch, route):
 
 
 @pytest.mark.parametrize('setup', [False, True], ids=['api', 'setup'])
-@pytest.mark.parametrize('api_type,number', [('bambu', n) for n in (1, 4, 5, 8, 12, 16, 17)] + [('moonraker', 5)])
+@pytest.mark.parametrize('api_type,number', [('bambu', n) for n in (1, 4, 5, 8, 9, 12, 16, 17)] + [('moonraker', 5)])
 def test_creation_counts_and_model_bed(cert_app, review_db, setup, api_type, number):
     from modules.system.routes_setup import setup_create_printer, SetupPrinterRequest
     fields = dict(name='Fixture printer', api_type=api_type, model='H2D Pro', slot_count=number)
-    invalid = api_type == 'bambu' and number in (5, 17)
+    invalid = api_type == 'bambu' and number in (5, 9, 17)
     if setup:
         if invalid:
             with pytest.raises(HTTPException) as exc:
@@ -179,6 +179,7 @@ def test_monitor_repairs_once_and_keeps_real_trays(wire_monitor, review_db, stan
     assert slots(review_db, 301) == [*range(1, standard + 1), 17]
     assert review_db.execute(text('SELECT slot_count FROM printers WHERE id=301')).scalar_one() == standard
     assert count_changes(review_db, 301) == [empty_repair(standard)]
+    assert reported(review_db, 301)['units'] == [*range(standard // 4), 128]
 
 
 @pytest.mark.parametrize('case', ['no-ht', 'delta', 'retained', 'mask-disagrees', 'no-mask', 'partial', 'equal',
@@ -209,6 +210,8 @@ def test_report_cannot_authorize_repair(wire_monitor, review_db, case):
     assert 5 in slots(review_db, 301)
     assert review_db.execute(text('SELECT slot_count FROM printers WHERE id=301')).scalar_one() == count
     assert not count_changes(review_db, 301)
+    if case in ('delta', 'retained', 'mask-disagrees', 'no-mask', 'partial', 'non-bambu'):
+        assert reported(review_db, 301) is None
 
 
 @pytest.mark.parametrize('v2,case', [(False, 'full'), (False, 'retained')] + [
@@ -240,7 +243,7 @@ def test_manual_sync_requires_fresh_full_v2_section(sync_client, review_db, monk
         monkeypatch.setattr(session, 'read_status_once', lambda *a, **kw: response)
     else:
         printer = bambu.BambuPrinter(ip='192.0.2.1', serial='test', access_code='test')
-        printer._parse_status(packet, mqtt_retained=retained)
+        printer._parse_status(packet, mqtt_retained=retained, received_at=received)
         monkeypatch.setattr(bambu, 'BambuPrinter', lambda **kw: SimpleNamespace(
             connect=lambda: True, get_status=printer.get_status, disconnect=lambda: None))
         monkeypatch.setattr(time, 'sleep', lambda _: None)
@@ -249,6 +252,40 @@ def test_manual_sync_requires_fresh_full_v2_section(sync_client, review_db, monk
     repaired = v2 and case == 'full'
     assert 17 in slots(review_db, 199) and (9 not in slots(review_db, 199)) == repaired
     assert count_changes(review_db, 199) == ([empty_repair(8)] if repaired else [])
+    if case == 'full':
+        assert reported(review_db, 199)['units'] == [0, 1, 128]
+    else:
+        assert reported(review_db, 199) is None
+
+
+def test_unit_only_sync_handles_deleted_printer(sync_client, review_db, monkeypatch):
+    from modules.printers.telemetry.bambu import session
+    from modules.printers.telemetry.bambu.raw import BambuPrintSection
+    client, headers, _ = sync_client
+
+    def acquire(*args, **kwargs):
+        review_db.execute(text("DELETE FROM printers WHERE id=199"))
+        review_db.commit()
+        section = BambuPrintSection.model_validate({'ams': {'ams': [{'id': '128'}]}})
+        return session.StatusReadResult(True, section=section, mqtt_retained=False, received_at=time.time())
+
+    monkeypatch.setattr(session, 'read_status_once', acquire)
+    assert client.post('/printers/199/sync-ams', headers=headers).status_code == 404
+
+
+def test_legacy_sync_without_raw_data(sync_client, review_db, monkeypatch):
+    from modules.printers.adapters import bambu
+    from modules.printers.telemetry import feature_flag
+    client, headers, _ = sync_client
+    status = SimpleNamespace(ams_slots=[], mqtt_retained=False, raw_data=None, mqtt_received_at=time.time())
+    monkeypatch.setattr(feature_flag, 'is_v2_enabled', lambda: False)
+    monkeypatch.setattr(bambu, 'BambuPrinter', lambda **kw: SimpleNamespace(
+        connect=lambda: True, get_status=lambda: status, disconnect=lambda: None))
+    monkeypatch.setattr(time, 'sleep', lambda _: None)
+    response = client.post('/printers/199/sync-ams', headers=headers)
+    assert response.status_code == 200
+    assert response.json()['slots_synced'] == 0
+    assert reported(review_db, 199) is None
 
 
 def test_removed_stored_mapping_names_slot_before_upload(review_db, tmp_path, monkeypatch):
@@ -745,3 +782,655 @@ def test_api_stores_suggested_prusa_bed(cert_app, review_db):
     assert response.status_code == 201, response.text
     assert review_db.execute(text('SELECT bed_x_mm,bed_y_mm FROM printers WHERE id=:id'),
                              {'id': response.json()['id']}).one() == (250, 210)
+
+
+def reported(db, pid):
+    value = db.execute(text('SELECT ams_reported_units FROM printers WHERE id=:id'), {'id': pid}).scalar_one()
+    return json.loads(value) if value else None
+
+
+def standard_report():
+    return {'ams': {'ams_exist_bits': '1', 'ams': [
+        {'id': '0', 'tray': [{'id': str(n), 'tray_type': 'PLA'} for n in range(4)]}]}}
+
+
+@pytest.mark.parametrize('initial,packet', [
+    (standard_report(), standard_report()),
+    (standard_report(), {'msg': 1, 'ams': {'ams': [{'id': '0'}]}}),
+    ({'bed_temper': 20}, {'msg': 1, 'ams': {'ams': [{'id': '128'}]}}),
+], ids=['complete', 'delta', 'unknown'])
+def test_repeated_units_do_not_start_writes(wire_monitor, review_db, initial, packet):
+    _, sock, clock, _ = wire_monitor
+    sock.deliver({'print': initial})
+    before = reported(review_db, 301)
+    review_db.commit()
+    transactions, updates = [], []
+
+    def trace(statement):
+        if statement.startswith('BEGIN'):
+            transactions.append(statement)
+        if statement.startswith('UPDATE printers'):
+            updates.append(statement)
+
+    @event.listens_for(review_db.get_bind(), 'checkout')
+    def watch(connection, *_):
+        connection.set_trace_callback(trace)
+
+    for _ in range(100):
+        clock[0] += 0.05
+        sock.deliver({'print': packet})
+    assert (len(transactions), len(updates)) == (0, 0)
+    assert reported(review_db, 301) == before
+
+
+@both_databases
+def test_unchanged_receipt_blocks_older_report(wire_monitor, review_db):
+    _, sock, clock, _ = wire_monitor
+    sock.deliver({'print': standard_report()})
+    first = reported(review_db, 301)
+    clock[0] += 2
+    sock.deliver({'print': standard_report()})
+    clock[0] -= 1
+    sock.deliver({'print': {'msg': 1, 'ams': {'ams': [{'id': '128'}]}}})
+    assert reported(review_db, 301) == first
+    clock[0] += 2
+    sock.deliver({'print': {'msg': 1, 'ams': {'ams': [{'id': '128'}]}}})
+    assert reported(review_db, 301)['units'] == [0, 128]
+
+
+def deliver_while_busy(monkeypatch, sock, packet, blocked='BEGIN IMMEDIATE'):
+    import sqlite3
+    from core.db_utils import _ConnectionAdapter
+    execute = _ConnectionAdapter.execute
+
+    def busy(conn, sql, *args):
+        if sql.startswith(blocked):
+            raise sqlite3.OperationalError('database is locked')
+        return execute(conn, sql, *args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_ConnectionAdapter, 'execute', busy)
+        sock.deliver({'print': packet})
+
+
+def assert_both_reporting(db, at):
+    from core.tray_grams import receipt_time
+    from modules.printers.bambu_slots import stored_unreported_slots
+    assert stored_unreported_slots(db, 301).isdisjoint(range(1, 9))
+    assert db.execute(text("SELECT f.assigned_spool_id,s.location_printer_id,s.location_slot "
+                           "FROM filament_slots f JOIN spools s ON f.assigned_spool_id=s.id "
+                           "WHERE f.printer_id=301 AND f.slot_number=5")).one() == (199, 301, 5)
+    assert reported(db, 301) == {'at': receipt_time(at).isoformat(timespec='microseconds'), 'units': [0, 1]}
+
+
+@pytest.fixture
+def two_units(wire_monitor, sync_client, review_db):
+    _, sock, clock, _ = wire_monitor
+    both = standard_report()
+    both['ams']['ams_exist_bits'] = '3'
+    both['ams']['ams'].append(dict(standard_report()['ams']['ams'][0], id='1'))
+    review_db.execute(text("UPDATE printers SET slot_count=8,api_key=:placeholder WHERE id=301"),
+                      {'placeholder': 'synthetic-noncredential'})
+    review_db.commit()
+    sock.deliver({'print': both})
+    review_db.execute(text("UPDATE filament_slots SET assigned_spool_id=199 WHERE printer_id=301 AND slot_number=5"))
+    review_db.execute(text("UPDATE spools SET location_printer_id=301,location_slot=5 WHERE id=199"))
+    review_db.commit()
+    assert_both_reporting(review_db, clock[0])
+    return both
+
+
+def adding_report(two_units):
+    extra = dict(standard_report()['ams']['ams'][0], id='2')
+    return {'ams': {'ams_exist_bits': '7', 'ams': [*two_units['ams']['ams'], extra]}}
+
+
+@pytest.fixture
+def missed_unit_report(two_units, wire_monitor, monkeypatch):
+    monitor, sock, clock, _ = wire_monitor
+    clock[0] += 1
+    # Use a missed addition for the existing retry ordering checks.
+    deliver_while_busy(monkeypatch, sock, adding_report(two_units))
+    assert monitor._pending_unit_reports
+    return clock[0]
+
+
+def separate_monitor_process(monkeypatch):
+    """Load an independent monitor and receipt cache against the same database."""
+    import importlib.util
+    import sys
+    from modules.printers import bambu_slots
+    from modules.printers.monitors import mqtt_printer, mqtt_status
+
+    with monkeypatch.context() as patch:
+        slots = importlib.util.module_from_spec(bambu_slots.__spec__)
+        bambu_slots.__spec__.loader.exec_module(slots)
+        patch.setitem(sys.modules, bambu_slots.__name__, slots)
+        status = importlib.util.module_from_spec(mqtt_status.__spec__)
+        mqtt_status.__spec__.loader.exec_module(status)
+
+    def deliver(monitor, packet, at):
+        message = SimpleNamespace(raw_data={'print': packet}, mqtt_received_at=at, mqtt_retained=False)
+        status.handle_status(monitor, message, None, mqtt_printer)
+
+    return deliver
+
+
+def test_busy_removal_cannot_beat_other_process_heartbeat(wire_monitor, review_db, two_units, monkeypatch):
+    from modules.printers.bambu_slots import latest_complete
+    from modules.printers.monitors import mqtt_printer
+    monitor, sock, clock, _ = wire_monitor
+    start = clock[0]
+    clock[0] += 6
+    deliver_while_busy(monkeypatch, sock, standard_report())
+    assert not monitor._pending_unit_reports
+    first_receipt = latest_complete(301)
+    deliver = separate_monitor_process(monkeypatch)
+    other = mqtt_printer.PrinterMonitor(301, monitor.name, monitor.ip, monitor.serial, monitor.access_code)
+    other._last_heartbeat = start + 5
+    clock[0] = start + 7
+    deliver(other, two_units, clock[0])
+    assert latest_complete(301) == first_receipt
+    assert_both_reporting(review_db, start)
+    # A's heartbeat cannot see B's uncommitted receipt.
+    clock[0] = start + 10
+    sock.deliver({'print': {'bed_temper': 20}})
+    assert_both_reporting(review_db, start)
+    clock[0] = start + 15
+    deliver(other, {'bed_temper': 20}, clock[0])
+    assert_both_reporting(review_db, start + 7)
+
+
+@pytest.mark.parametrize('delay,blocked', [
+    (1, 'SELECT api_type,model,machine_type,ams_reported_units'),
+    (1, 'BEGIN IMMEDIATE'), (10, 'UPDATE printers SET ams_reported_units'),
+])
+def test_busy_removal_waits_for_fresh_report(wire_monitor, review_db, two_units, monkeypatch, caplog, delay, blocked):
+    from core.tray_grams import receipt_time
+    monitor, sock, clock, _ = wire_monitor
+    start = clock[0]
+    clock[0] += delay
+    with caplog.at_level('DEBUG'):
+        deliver_while_busy(monkeypatch, sock, standard_report(), blocked)
+    assert sum(r.levelname == 'DEBUG' and 'Dropped AMS unit report' in r.getMessage() for r in caplog.records) == 1
+    assert not monitor._pending_unit_reports
+    clock[0] += 10
+    sock.deliver({'print': {'bed_temper': 20}})
+    assert_both_reporting(review_db, start)
+    clock[0] += 1
+    sock.deliver({'print': standard_report()})
+    assert reported(review_db, 301) == {'units': [0], 'at': receipt_time(clock[0]).isoformat(timespec='microseconds')}
+
+
+def test_busy_complete_addition_still_retries(wire_monitor, review_db, missed_unit_report):
+    from core.tray_grams import receipt_time
+    _, sock, clock, _ = wire_monitor
+    clock[0] += 10
+    sock.deliver({'print': {'bed_temper': 20}})
+    assert reported(review_db, 301) == {'units': [0, 1, 2],
+                                       'at': receipt_time(missed_unit_report).isoformat(timespec='microseconds')}
+
+
+def test_deferred_receipt_cannot_remove_newly_stored_unit(wire_monitor, review_db, two_units):
+    from core.tray_grams import receipt_time
+    _, sock, clock, _ = wire_monitor
+    clock[0] += 2
+    sock.deliver({'print': two_units})
+    # An overlapping writer commits an addition after the read, before the heartbeat.
+    fact = {'at': receipt_time(clock[0] - 1).isoformat(timespec='microseconds'), 'units': [0, 1, 2]}
+    review_db.execute(text("UPDATE printers SET ams_reported_units=:fact WHERE id=301"), {'fact': json.dumps(fact)})
+    review_db.commit()
+    clock[0] += 10
+    sock.deliver({'print': {'bed_temper': 20}})
+    assert reported(review_db, 301) == fact
+
+
+def test_locked_read_reclassifies_busy_addition_as_removal(wire_monitor, review_db, two_units, monkeypatch):
+    from core.db_utils import _ConnectionAdapter
+    from core.tray_grams import receipt_time
+    monitor, sock, clock, _ = wire_monitor
+    clock[0] += 2
+    # The first read sees an addition. Another writer adds a different unit before the lock.
+    fact = {'at': receipt_time(clock[0] - 1).isoformat(timespec='microseconds'), 'units': [0, 1, 3]}
+    execute = _ConnectionAdapter.execute
+
+    def add_before_lock(conn, sql, *args):
+        if sql == 'BEGIN IMMEDIATE':
+            review_db.execute(text("UPDATE printers SET ams_reported_units=:fact WHERE id=301"), {'fact': json.dumps(fact)})
+            review_db.commit()
+        return execute(conn, sql, *args)
+
+    monkeypatch.setattr(_ConnectionAdapter, 'execute', add_before_lock)
+    deliver_while_busy(monkeypatch, sock, adding_report(two_units), 'UPDATE printers SET ams_reported_units')
+    assert reported(review_db, 301) == fact
+    assert not monitor._pending_unit_reports
+
+
+@pytest.mark.parametrize('case', ['equal', 'overtaken', 'during-write', 'fresh'])
+def test_manual_removal_requires_newer_receipt(wire_monitor, review_db, two_units, sync_client, monkeypatch, case):
+    from modules.printers import routes_ams
+    from modules.printers.monitors import mqtt_printer
+    from modules.printers.telemetry.bambu import session
+    from modules.printers.telemetry.bambu.raw import BambuPrintSection
+    _, sock, clock, _ = wire_monitor
+    client, headers, _ = sync_client
+    start = clock[0]
+    if case != 'equal':
+        clock[0] += 1
+
+    def acquire(*args, **kwargs):
+        result = session.StatusReadResult(True, section=BambuPrintSection.model_validate(standard_report()),
+                                          mqtt_retained=False, received_at=clock[0])
+        if case == 'overtaken':
+            clock[0] += 1
+            sock.deliver({'print': two_units})
+        return result
+
+    monkeypatch.setattr(session, 'read_status_once', acquire)
+    monkeypatch.setattr(routes_ams, 'time', mqtt_printer.time)
+    if case == 'during-write':
+        audit = routes_ams.log_audit
+
+        def confirm_while_syncing(*args, **kwargs):
+            clock[0] += 1
+            sock.deliver({'print': two_units})
+            return audit(*args, **kwargs)
+
+        monkeypatch.setattr(routes_ams, 'log_audit', confirm_while_syncing)
+    response = client.post('/printers/301/sync-ams', headers=headers)
+    assert response.status_code == 200, response.text
+    if case == 'fresh':
+        assert reported(review_db, 301)['units'] == [0]
+    else:
+        assert_both_reporting(review_db, start)
+
+
+@pytest.mark.parametrize('retry_first', [False, True], ids=['after-heartbeat', 'before-heartbeat'])
+def test_other_monitor_confirms_both_units(wire_monitor, review_db, two_units, missed_unit_report, retry_first):
+    from modules.printers.monitors import mqtt_printer
+    monitor, sock, clock, _ = wire_monitor
+    other = mqtt_printer.PrinterMonitor(301, monitor.name, monitor.ip, monitor.serial, monitor.access_code)
+    clock[0] += 1
+    newer = clock[0]
+    other._last_heartbeat = newer
+    other._on_status(SimpleNamespace(raw_data={'print': two_units}, mqtt_received_at=newer, mqtt_retained=False))
+    assert_both_reporting(review_db, missed_unit_report - 1)
+    clock[0] += 10
+    if retry_first:
+        sock.deliver({'print': {'bed_temper': 20}})
+        assert_both_reporting(review_db, missed_unit_report - 1)
+    other._on_status(SimpleNamespace(raw_data={'print': {'bed_temper': 20}}))
+    if not retry_first:
+        sock.deliver({'print': {'bed_temper': 20}})
+    assert not monitor._pending_unit_reports
+    assert_both_reporting(review_db, newer)
+
+
+def test_unchanged_receipt_survives_restart(wire_monitor, review_db, two_units, monkeypatch):
+    from modules.printers.monitors import mqtt_printer
+    monitor, sock, clock, _ = wire_monitor
+    clock[0] += 2
+    newer = clock[0]
+    sock.deliver({'print': two_units})
+    clock[0] += 10
+    sock.deliver({'print': {'bed_temper': 20}})
+    assert_both_reporting(review_db, newer)
+    monitor.disconnect()
+    # A new process has only the committed row for ordering.
+    deliver = separate_monitor_process(monkeypatch)
+    restarted = mqtt_printer.PrinterMonitor(301, monitor.name, monitor.ip, monitor.serial, monitor.access_code)
+    deliver(restarted, standard_report(), newer - 1)
+    assert_both_reporting(review_db, newer)
+    deliver(restarted, standard_report(), clock[0])
+    assert reported(review_db, 301)['units'] == [0]
+
+
+def test_manual_confirmation_blocks_retry(wire_monitor, review_db, two_units, missed_unit_report, sync_client, monkeypatch):
+    from modules.printers import routes_ams
+    from modules.printers.monitors import mqtt_printer
+    from modules.printers.telemetry.bambu import session
+    from modules.printers.telemetry.bambu.raw import BambuPrintSection
+    monitor, sock, clock, _ = wire_monitor
+    client, headers, _ = sync_client
+    clock[0] += 1
+    newer = clock[0]
+    result = session.StatusReadResult(True, section=BambuPrintSection.model_validate(two_units),
+                                      mqtt_retained=False, received_at=newer)
+    monkeypatch.setattr(session, 'read_status_once', lambda *a, **kw: result)
+    monkeypatch.setattr(routes_ams, 'time', mqtt_printer.time)
+    response = client.post('/printers/301/sync-ams', headers=headers)
+    assert response.status_code == 200, response.text
+    assert_both_reporting(review_db, newer)
+    clock[0] += 10
+    sock.deliver({'print': {'bed_temper': 20}})
+    assert not monitor._pending_unit_reports
+    assert_both_reporting(review_db, newer)
+
+
+@pytest.mark.parametrize('case', ['equal', 'expired', 'out-of-order'])
+def test_stale_unit_retry_discarded(wire_monitor, review_db, two_units, missed_unit_report, case):
+    from core.tray_grams import receipt_time
+    monitor, sock, clock, _ = wire_monitor
+    expected = missed_unit_report - 1
+    if case == 'equal':
+        expected = missed_unit_report
+        fact = dict(reported(review_db, 301), at=receipt_time(expected).isoformat(timespec='microseconds'))
+        review_db.execute(text("UPDATE printers SET ams_reported_units=:fact WHERE id=301"), {'fact': json.dumps(fact)})
+        review_db.commit()
+    elif case == 'out-of-order':
+        # A delta arrived first, but the late complete report still supersedes the failed one.
+        clock[0] += 2
+        sock.deliver({'print': {'msg': 1, 'ams': {'ams': [{'id': '0'}]}}})
+        monitor._on_status(SimpleNamespace(raw_data={'print': two_units},
+                                           mqtt_received_at=clock[0] - 1, mqtt_retained=False))
+    clock[0] += 21 if case == 'expired' else 10
+    sock.deliver({'print': {'bed_temper': 20}})
+    assert not monitor._pending_unit_reports
+    assert_both_reporting(review_db, expected)
+
+
+@pytest.mark.parametrize('intervening_sync', [False, True])
+def test_busy_unit_update_retried_at_heartbeat(wire_monitor, review_db, monkeypatch, intervening_sync):
+    from core.tray_grams import receipt_time
+    from modules.printers.bambu_slots import record_reported_units
+    _, sock, clock, _ = wire_monitor
+    sock.deliver({'print': standard_report()})
+    clock[0] += 1
+    stamp = receipt_time(clock[0]).isoformat(timespec='microseconds')
+    deliver_while_busy(monkeypatch, sock, {'msg': 1, 'ams': {'ams': [{'id': '128'}]}})
+    assert reported(review_db, 301)['units'] == [0]
+    expected = [0, 128]
+    if intervening_sync:
+        # The missed delta predates this manual sync. Only the later delta may add a unit.
+        clock[0] += 1
+        record_reported_units(sqlalchemy_runner(review_db), 301, {1}, True, clock[0], postgres=False)
+        review_db.commit()
+        clock[0] += 1
+        sock.deliver({'print': {'msg': 1, 'ams': {'ams': [{'id': '2'}]}}})
+        stamp = receipt_time(clock[0]).isoformat(timespec='microseconds')
+        expected = [1, 2]
+    clock[0] += 10
+    sock.deliver({'print': {'bed_temper': 20}})
+    assert reported(review_db, 301) == {'at': stamp, 'units': expected}
+
+
+@both_databases
+def test_report_order_and_positive_unit_evidence(wire_monitor, review_db):
+    from datetime import datetime, timezone
+    _, sock, clock, _ = wire_monitor
+    delta = {'msg': 1, 'ams': {'ams': [{'id': '128'}]}}
+    empty = {'ams': {'ams_exist_bits': '0', 'ams': []}}
+    for packet in (delta, empty):
+        sock.deliver({'print': packet})
+        assert reported(review_db, 301) is None
+    sock.deliver({'print': standard_report()})
+    first = reported(review_db, 301)
+    assert first['units'] == [0]
+    clock[0] += 0.123456
+    sock.deliver({'print': delta})
+    stamp = datetime.fromtimestamp(clock[0], timezone.utc).isoformat(timespec='microseconds')
+    assert reported(review_db, 301) == {'at': stamp, 'units': [0, 128]}
+    clock[0] += 1
+    mismatch = standard_report()
+    mismatch['ams']['ams'][0]['id'] = '1'
+    sock.deliver({'print': mismatch})
+    latest = reported(review_db, 301)
+    assert latest['units'] == [0, 1, 128] and latest['at'] > stamp
+    clock[0] += 1
+    sock.deliver({'print': standard_report()}, retain=True)
+    for packet in (empty, {'ams': {'ams_exist_bits': '1'}}, {'bed_temper': 20}):
+        sock.deliver({'print': packet})
+    clock[0] -= 1.5
+    sock.deliver({'print': standard_report()})
+    assert reported(review_db, 301) == latest
+    clock[0] += 2
+    sock.deliver({'print': standard_report()})
+    assert reported(review_db, 301)['units'] == [0]
+
+
+@pytest.mark.parametrize('manual', [False, True], ids=['monitor', 'manual'])
+def test_absence_preserves_ht_spool(request, manual, review_db, monkeypatch):
+    from modules.printers.telemetry.bambu import session
+    from modules.printers.telemetry.bambu.raw import BambuPrintSection
+    if manual:
+        client, headers, _ = request.getfixturevalue('sync_client')
+        pid = 199
+    else:
+        _, sock, clock, _ = request.getfixturevalue('wire_monitor')
+        pid = 301
+        review_db.execute(text("INSERT INTO filament_library(id,brand,name,material) VALUES(199,'Test','Roll','PLA')"))
+        review_db.execute(text("INSERT INTO spools(id,filament_id,org_id) VALUES(199,199,1)"))
+    review_db.execute(text("UPDATE spools SET location_printer_id=:id,location_slot=17 WHERE id=199"), {'id': pid})
+    review_db.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type,assigned_spool_id) "
+                           "VALUES(:id,17,'PLA',199)"), {'id': pid})
+    review_db.commit()
+    packets = [{'ams': {'ams': [], 'ams_exist_bits': '0'}},
+               {'msg': 1, 'ams': {'ams': [{'id': '0', 'tray': [{'id': '0', 'tray_type': 'PLA'}]}]}},
+               standard_report(), {'msg': 1, 'ams': {'ams': [{'id': '128'}]}}]
+    for packet in packets:
+        if manual:
+            result = session.StatusReadResult(True, section=BambuPrintSection.model_validate(packet),
+                                              mqtt_retained=False, received_at=time.time())
+            monkeypatch.setattr(session, 'read_status_once', lambda *a, **kw: result)
+            response = client.post(f'/printers/{pid}/sync-ams', headers=headers)
+            assert response.status_code == 200, response.text
+        else:
+            clock[0] += 61
+            sock.deliver({'print': packet})
+        assert review_db.execute(text("SELECT f.assigned_spool_id,s.location_printer_id,s.location_slot "
+                                      "FROM filament_slots f JOIN spools s ON f.assigned_spool_id=s.id "
+                                      "WHERE f.printer_id=:id AND f.slot_number=17"), {'id': pid}).one() == (199, pid, 17)
+        if packet == standard_report():
+            assert reported(review_db, pid)['units'] == [0]
+    assert reported(review_db, pid)['units'] == [0, 128]
+    if manual:
+        latest = reported(review_db, pid)
+        result = session.StatusReadResult(True, section=BambuPrintSection.model_validate(standard_report()),
+                                          mqtt_retained=False, received_at=time.time() - 30)
+        assert client.post(f'/printers/{pid}/sync-ams', headers=headers).status_code == 200
+        assert reported(review_db, pid) == latest
+
+
+def test_ht_labels_survive_monitor_restart(wire_monitor, review_db):
+    from core.printer_display_facts import reported_ht_slots
+    monitor, sock, clock, _ = wire_monitor
+    sock.deliver({'print': {'ams': {'ams': [{'id': '128', 'tray': [{'id': '0', 'tray_type': 'PLA'}]}]}}})
+    assert reported_ht_slots(review_db, 301) == {17: 'PLA'}
+    del monitor._display_facts
+    clock[0] += 61
+    sock.deliver({'print': {'ams': {'ams': [{'id': '128', 'tray': [{'id': '0'}]}]}}})
+    assert reported_ht_slots(review_db, 301) == {17: 'PLA'}
+
+
+def test_ht_labels_merge_and_only_explicit_empty_clears():
+    from core.printer_display_facts import observe
+    monitor = SimpleNamespace()
+    def update(*units):
+        observe(monitor, {'ams': {'ams': list(units)}})
+        return monitor._display_facts['ht_trays']['value']
+    def unit(n, **tray):
+        return {'id': n, 'tray': [{'id': 0, **tray}]}
+    both = {'17': 'PLA', '18': 'PETG'}
+    assert update(unit(128, tray_type='PLA'), unit(129, tray_type='PETG')) == both
+    assert update(unit(128)) == both
+    assert update(unit(129, tray_type=42)) == both
+    assert update(unit(128), unit(128)) == both
+    assert update(unit(128, tray_type='ABS')) == {'17': 'ABS', '18': 'PETG'}
+    assert update(unit(129, tray_type='')) == {'17': 'ABS', '18': None}
+
+
+@both_databases
+def test_unreported_slots_are_kept_but_unavailable(wire_monitor, review_db):
+    from core.ams_mapping import mapping_materials, selectable_slots
+    from modules.jobs.scheduler_materials import MaterialPlan
+    from modules.printers.models import Printer
+    from modules.printers.schemas import FilamentSlotResponse
+    from modules.printers.slot_feed_policy import flagged_mapping_reason
+    _, sock, _, _ = wire_monitor
+    db = review_db
+    db.execute(text("UPDATE printers SET slot_count=8 WHERE id=301"))
+    db.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type,color) "
+                    "VALUES(301,5,'PETG','Blue'),(301,17,'PLA','Red')"))
+    db.commit()
+    assert mapping_materials(db, 301, 'bambu') == {5: 'PETG'}
+    assert flagged_mapping_reason(db, 301, [4]) is None
+    sock.deliver({'print': standard_report()})
+    db.expire_all()
+    printer = db.get(Printer, 301)
+    assert {s.slot_number for s in printer.filament_slots
+            if not FilamentSlotResponse.model_validate(s).reported_by_printer} == {5, 17}
+    assert not printer.loaded_colors
+    assert set(mapping_materials(db, 301, 'bambu')) == {1, 2, 3, 4}
+    assert selectable_slots(db, 301, 'bambu', [{'slot': n} for n in (1, 5, 17)]) == [{'slot': 1}]
+    plan = MaterialPlan.load(db, [301])
+    assert plan.loaded[301] == ('PLA',)
+    for n in (5, 17):
+        assert flagged_mapping_reason(db, 301, [0, -1, n-1]) == f'AMS slot {n} is not reported by the printer'
+    printer.ams_reported_units = json.dumps({'units': [2]})
+    db.flush()
+    plan = MaterialPlan.load(db, [301])
+    plan.needed[1] = ('PETG',)
+    assert plan.loaded[301] is None and not plan.excludes(1, 301)
+    assert flagged_mapping_reason(db, 301, [0])
+    printer.slot_count = 1
+    db.flush()
+    assert flagged_mapping_reason(db, 301, [0]) is None
+    assert mapping_materials(db, 301, 'bambu') == {1: 'PLA'}
+    printer.model = 'H3C'
+    db.flush()
+    assert flagged_mapping_reason(db, 301, [4]) is None
+    assert 'blue' in printer.loaded_colors
+    printer.model = None
+    printer.installed_nozzles = [{'id': i} for i in (16, 17, 18)]
+    db.flush()
+    assert flagged_mapping_reason(db, 301, [4]) is None
+    assert 'blue' in printer.loaded_colors
+
+
+@pytest.mark.parametrize('stored,sent', [(None, ''), ('', None)])
+def test_blank_model_edit_preserves_legacy_count(cert_app, review_db, stored, sent):
+    seed_extra(review_db, 301, 5)
+    review_db.execute(text("UPDATE printers SET model=:value,machine_type=:value WHERE id=301"), {'value': stored})
+    review_db.commit()
+    response = cert_app.patch('/printers/301', headers=cert_app.roles['admin'],
+                              json=dict(nickname='Renamed', model=sent, machine_type=sent))
+    assert response.status_code == 200
+    assert response.json()['slot_count'] == 5
+    assert response.json()['nickname'] == 'Renamed'
+
+
+def test_edit_validates_changed_model_and_preserves_legacy_count(cert_app, review_db):
+    from modules.printers.schemas import PrinterCreate
+    from modules.system.routes_setup import SetupPrinterRequest
+    headers = cert_app.roles['admin']
+    fields = dict(name='Rack', api_type='bambu', model='H3C')
+    for request in (PrinterCreate, SetupPrinterRequest):
+        assert request(**fields).slot_count == 9
+        for count in (1, 4, 5, 8, 12, 16):
+            with pytest.raises(HTTPException, match='nine rack positions'):
+                request(**fields, slot_count=count)
+    def edit(**changes):
+        return cert_app.patch('/printers/301', headers=headers, json=changes)
+    for count in (5, 9):
+        assert edit(slot_count=count).status_code == 400
+    seed_extra(review_db, 301, 5)
+    assert edit(nickname='Renamed').json()['slot_count'] == 5
+    assert edit(slot_count=5).status_code == 200
+    review_db.execute(text("UPDATE printers SET ams_reported_units=:fact WHERE id=301"), {'fact': '{"units":[0]}'})
+    review_db.commit()
+    response = cert_app.get('/printers/301', headers=headers)
+    assert {s['slot_number'] for s in response.json()['filament_slots'] if not s['reported_by_printer']} == {5}
+    assert edit(model='H2D').status_code == 400
+    assert edit(machine_type='N10').status_code == 422
+    assert edit(model='H3C', slot_count=9).status_code == 200
+    assert edit(slot_count=8).status_code == 422
+    assert edit(model='H2D Pro').status_code == 400
+    assert edit(model='H2D Pro', slot_count=8).status_code == 200
+    review_db.execute(text("UPDATE printers SET slot_count=20 WHERE id=301"))
+    review_db.commit()
+    assert edit(nickname='Still here').json()['slot_count'] == 20
+
+
+def seed_reduction(db):
+    db.execute(text("INSERT INTO printers(id,name,org_id,slot_count,api_type) VALUES(910,'Test printer',1,8,'bambu')"))
+    db.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type) VALUES(910,:n,'empty')"),
+               [{'n': n} for n in range(1, 9)])
+    db.execute(text("INSERT INTO filament_library(id,brand,name,material) VALUES(910,'Test','Roll','PLA')"))
+    db.execute(text("INSERT INTO spools(id,filament_id,org_id) VALUES(910,910,1),(911,910,1)"))
+    db.commit()
+
+
+def reduce_count(db):
+    from modules.printers.routes_crud import update_printer
+    from modules.printers.schemas import PrinterUpdate
+    with pytest.raises(HTTPException) as exc:
+        update_printer(910, PrinterUpdate(slot_count=4), current_user={'id': 3, 'role': 'admin', 'group_id': 1}, db=db)
+    assert exc.value.status_code == 409
+    return exc.value.detail
+
+
+@both_databases
+def test_count_reduction_lists_all_blockers(review_db):
+    db = review_db
+    seed_reduction(db)
+    db.execute(text("UPDATE filament_slots SET assigned_spool_id=910 WHERE printer_id=910 AND slot_number=5"))
+    db.execute(text("UPDATE filament_slots SET spoolman_spool_id=311 WHERE printer_id=910 AND slot_number=6"))
+    db.execute(text("UPDATE spools SET location_printer_id=910,location_slot=7 WHERE id=911"))
+    db.execute(text("UPDATE filament_slots SET do_not_feed=TRUE WHERE printer_id=910 AND slot_number=8"))
+    db.commit()
+    detail = reduce_count(db)
+    assert 'Slots 5, 6 and 7 still hold spools' in detail and 'Slot 8 is marked do not feed' in detail
+    assert slots(db, 910) == list(range(1, 9))
+    db.execute(text("UPDATE printers SET api_type='moonraker' WHERE id=910"))
+    db.commit()
+    assert reduce_count(db) == 'Slot 8 is marked do not feed; an admin must clear it before the slot count is reduced'
+
+
+@pytest.mark.postgresql
+def test_reduction_waits_for_concurrent_assignment(pg_review_db):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from sqlalchemy.orm import Session
+    from modules.inventory.services import assign_slot
+    from modules.printers.models import FilamentSlot
+    db = pg_review_db
+    seed_reduction(db)
+    engine = db.get_bind()
+    locked = Event()
+    def reduce():
+        with Session(engine) as other:
+            def before(conn, cursor, sql, *args):
+                if 'FROM printers' in sql and 'FOR UPDATE' in sql:
+                    locked.set()
+            event.listen(other.connection(), 'before_cursor_execute', before)
+            return reduce_count(other)
+    slot = db.query(FilamentSlot).filter_by(printer_id=910, slot_number=7).one()
+    assign_slot(db, slot, 910)
+    db.flush()
+    with ThreadPoolExecutor(1) as executor:
+        result = executor.submit(reduce)
+        try:
+            assert locked.wait(10) and not result.done()
+        finally:
+            db.commit()
+        assert 'Slot 7 still holds a spool' in result.result(timeout=10)
+    assert slot.assigned_spool_id == 910
+
+
+@pytest.mark.parametrize('after_upload', [False, True])
+def test_unreported_standard_slot_stops_dispatch(review_db, tmp_path, monkeypatch, after_upload):
+    from modules.printers import dispatch
+    from tests.test_contracts.test_multi_source_ams_dispatch import owned_read, setup_multi, transport
+    engine, path, report = setup_multi(review_db, tmp_path, monkeypatch, mapping=[4], ids=(0,), materials=('PLA',), change_commands=False)
+    def missing():
+        review_db.execute(text("UPDATE printers SET ams_reported_units=:fact WHERE id=59"),
+                          {'fact': json.dumps({'at': '2026-01-01T00:00:00.000000+00:00', 'units': [0]})})
+        review_db.commit()
+    if not after_upload:
+        missing()
+    events = []
+    sent = transport(monkeypatch, path, 'legacy', events, after_upload=missing)
+    owned_read(monkeypatch, engine, report, events, slots=(5,))
+    ok, message = dispatch.dispatch_job(59, 53)
+    assert not ok and 'AMS slot 5 is not reported by the printer' in message
+    assert not sent and events == (['upload'] if after_upload else [])

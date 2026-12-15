@@ -4,7 +4,7 @@ import { useFoundry } from '../../hooks/themePreferences'
 import SlotTile from '../foundry/SlotTile'
 import { displayName } from '../../utils/displayName'
 import { Thermometer, Wind, Activity } from 'lucide-react'
-import { classicSlotAppearance, slotFullName, nozzleLabel, isOnline, isActivePrintState, fanSpeedDisplay } from '../../utils/shared'
+import { classicSlotAppearance, slotFullName, nozzleLabel, isOnline, isActivePrintState, fanSpeedDisplay, SLOT_NOT_REPORTED } from '../../utils/shared'
 import { SpoolRing } from '../ui'
 import PrintProgress from './PrintProgress'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -133,9 +133,10 @@ export function FilamentSlotsPanel({ printer, rackDetail = false }: { printer: P
           const appearance = classicSlotAppearance(slot)
           const name = slotFullName(slot) === 'Empty' && !appearance.empty ? 'Material unknown' : slotFullName(slot)
           return (
-          <div key={idx} className={slot.printer_reading || slot.nozzle ? "flex flex-wrap items-center gap-3" : "flex items-center gap-3"}>
+          <div key={idx} className={slot.printer_reading || slot.nozzle || slot.reported_by_printer === false ? "flex flex-wrap items-center gap-3" : "flex items-center gap-3"}>
             <SpoolRing color={appearance.color} material={slot.material_type || slot.type} level={slot.remaining ?? null} empty={appearance.empty} size={20} />
             <span title={name} className="text-sm text-[var(--brand-text-secondary)] flex-1 min-w-0 break-words">{name}</span>
+            {slot.reported_by_printer === false && <span className="basis-full text-xs">Slot {slot.slot_number} · {SLOT_NOT_REPORTED}</span>}
             {slot.nozzle && <span className="text-xs">{nozzleLabel(slot.nozzle)}</span>}
             {slot.printer_reading && slot.remaining_weight == null && <span className="text-xs">ODIN balance unknown</span>}
             {!slot.printer_reading && slot.remaining == null && <span className="text-xs text-[var(--brand-text-muted)]">{slot.assigned_spool_id != null && slot.remaining_weight == null ? 'Not measured on this printer model' : 'Remaining unknown'}</span>}

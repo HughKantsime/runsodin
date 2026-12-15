@@ -50,7 +50,8 @@ _NEEDED_SQL = text(
     "LEFT JOIN print_files pf ON pf.id = (" + SELECTED_PRINT_FILE_ID_SQL + ") "
     "WHERE j.status = 'pending' AND j.hold IS FALSE")
 _LOADED_SQL = text(
-    "SELECT fs.printer_id, fs.slot_number, fs.filament_type, fs.tray_observation, p.api_type, p.model, p.machine_type "
+    "SELECT fs.printer_id, fs.slot_number, fs.filament_type, fs.tray_observation, p.api_type, p.model, p.machine_type, "
+    "p.installed_nozzles, p.slot_count, p.ams_reported_units "
     "FROM filament_slots fs JOIN printers p ON p.id=fs.printer_id WHERE fs.printer_id IN :ids "
     "ORDER BY fs.printer_id, fs.slot_number"
 ).bindparams(bindparam("ids", expanding=True))
@@ -140,11 +141,14 @@ def refusal_text(missing: Tuple[str, ...], pinned_name: Optional[str] = None, to
 
 def filament_compatibility_warning(printer, slots, filament_type: str) -> Optional[str]:
     """Material advisory for job creation when the printer has recorded slots."""
-    from modules.printers.services import external_filament, identified_h3c
+    from modules.printers.services import external_filament, identified_h3c, unreported_slots
 
     rack = identified_h3c(printer)
+    missing = unreported_slots(printer)
     loaded_types, external_types = set(), set()
     for slot in slots:
+        if missing and slot.slot_number in missing:
+            continue
         kind = slot.filament_type.value if slot.filament_type else None
         # An externally fed rack position holds what the printer reads there. A reading whose
         # label is not recognised names no material: the position stays empty.
@@ -184,9 +188,16 @@ class MaterialPlan:
             return plan
         ids = set(printer_ids)
         by_printer: Dict[int, list] = {}
-        from modules.printers.services import identified_h3c, external_filament
+        from modules.printers.services import identified_h3c, external_filament, unreported_slots
+        previous = None
         for row in db.execute(_LOADED_SQL, {'ids': sorted(ids)}).mappings():
             pid, kind = row['printer_id'], row['filament_type']
+            if pid != previous:
+                previous = pid
+                missing = unreported_slots(row)
+                by_printer[pid] = []
+            if row['slot_number'] in missing:
+                continue
             if kind == 'empty' and row['tray_observation'] and identified_h3c(row):
                 # An externally fed rack position counts as loaded with the printer's reading.
                 # A reading whose label is not recognised names no material: for routing the
@@ -194,7 +205,7 @@ class MaterialPlan:
                 external = external_filament(row['slot_number'], kind, row['tray_observation'])
                 if external and print_payload.canonical_loaded_material(external['filament_type']) is not None:
                     kind = external['filament_type']
-            by_printer.setdefault(pid, []).append(kind)
+            by_printer[pid].append(kind)
         plan.loaded = {pid: loaded_materials(types) for pid, types in by_printer.items()}
         needed, params = _NEEDED_SQL, {}
         if job_ids is not None:

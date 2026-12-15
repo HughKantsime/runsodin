@@ -129,6 +129,7 @@ class Printer(Base):
 
     bed_clear_minutes = Column(Integer, nullable=True)
     wait_for_plate_clear = Column(Boolean, nullable=False, server_default=false())
+    ams_reported_units = Column(Text)
 
     filament_slots = relationship("FilamentSlot", back_populates="printer", cascade="all, delete-orphan", order_by="FilamentSlot.slot_number")
     jobs = relationship("Job", back_populates="printer", passive_deletes=True)
@@ -148,7 +149,10 @@ class Printer(Base):
     @property
     def loaded_colors(self) -> List[str]:
         """Get list of currently loaded colors."""
-        return [slot.color.lower() for slot in self.filament_slots if slot.color and not slot.do_not_feed]
+        from modules.printers.bambu_slots import unreported_slots
+        missing = unreported_slots(self)
+        return [slot.color.lower() for slot in self.filament_slots
+                if slot.color and not slot.do_not_feed and slot.slot_number not in missing]
 
     def __repr__(self):
         return f"<Printer {self.name}>"

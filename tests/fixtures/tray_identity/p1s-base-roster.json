@@ -1,6 +1,6 @@
 {
   "report_hashes": [
-    "baaa8afde85f87e229ab8097b8ce7e58df76089740db5220014ad079f0370199"
+    "4282ab8a657aba6110c06e4468fc4b39a306a9b37433893a3815858dd761235c"
   ],
   "final": {
     "observations": [
@@ -15,6 +15,7 @@
         "spoolman_spool_id": null,
         "assigned_spool_id": 1,
         "spool_confirmed": true,
+        "reported_by_printer": true,
         "catalogue_name": null,
         "catalogue_choices": [],
         "do_not_feed": false,

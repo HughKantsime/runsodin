@@ -72,6 +72,7 @@ class PrinterTrayReading(BaseModel):
 
 
 class FilamentSlotResponse(FilamentSlotBase):
+    reported_by_printer: bool = True
     catalogue_name: Optional[str] = None
     catalogue_choices: list[dict] = Field(default_factory=list)
     do_not_feed: bool = False
@@ -118,6 +119,8 @@ class FilamentSlotResponse(FilamentSlotBase):
         from modules.printers.printer_models import is_h3c_printer, rack_model_identity
         observation = display_object(data.tray_observation)
         state = observation or {}
+        from modules.printers.bambu_slots import unreported_slots
+        values['reported_by_printer'] = data.slot_number not in unreported_slots(data.printer)
         rack = is_h3c_printer(data.printer)
         identified = rack and rack_model_identity(data.printer.model, getattr(data.printer, 'machine_type', None))
         if identified:
@@ -240,6 +243,7 @@ class PrinterUpdate(BaseModel):
 
     name: Optional[str] = None
     model: Optional[str] = None
+    machine_type: Optional[str] = Field(default=None, max_length=20)
     slot_count: Optional[int] = Field(default=None, ge=1, le=256)
     is_active: Optional[bool] = None
     api_type: Optional[str] = None
@@ -297,6 +301,8 @@ class PendingControl(BaseModel):
 
 
 class PrinterResponse(PrinterBase):
+    # Older edits accepted counts above the creation limit.
+    slot_count: int = 4
     _legacy_defaults = field_validator('tags', 'timelapse_enabled', 'shared', mode='before')(read_null_as_default)
 
     @computed_field

@@ -1,14 +1,34 @@
-"""Repair only the extra rows created by counting AMS HT trays as standard trays."""
+"""Reported AMS units and conservative repair of extra standard slots."""
+from collections.abc import Mapping
 import json
 import logging
 import re
+from threading import Lock
+from typing import NamedTuple
+from weakref import WeakKeyDictionary
+
+from sqlalchemy import text
 
 from core.db_compat import as_utc_datetime
-from modules.printers.telemetry.bambu.ams_identity import ams_slot_number, ams_trays_by_slot
+from core.tray_grams import receipt_time
+from modules.printers.printer_models import bambu_slot_counts, is_h3c_printer
+from modules.printers.telemetry.bambu.ams_identity import ams_slot_number, ams_trays_by_slot, unit_and_tray
 
 
-VALID_BAMBU_COUNTS = (1, 4, 8, 12, 16)
+VALID_BAMBU_COUNTS = bambu_slot_counts(None, None)
 _repair_warning_claims = {}
+_complete_receipts = WeakKeyDictionary()
+_receipt_lock = Lock()
+
+
+def latest_complete(printer_id, stamp=None):
+    """Manual syncs and monitors can overlap before either transaction commits."""
+    from core.db import current_engine
+    with _receipt_lock:
+        receipts = _complete_receipts.setdefault(current_engine(), {})
+        if stamp is not None:
+            receipts[printer_id] = max(stamp, receipts.get(printer_id, stamp))
+        return receipts.get(printer_id)
 
 
 def full_ams_slots(packet):
@@ -37,6 +57,85 @@ def full_ams_slots(packet):
     if not isinstance(mask, str) or not re.fullmatch('[0-9a-fA-F]{1,8}', mask) or int(mask, 16) != unit_bits:
         return None
     return numbers if numbers == expected else None
+
+
+def named_units(packet):
+    root = packet.get('ams') if isinstance(packet, dict) else None
+    units = root.get('ams') if isinstance(root, dict) else None
+    if not isinstance(units, list):
+        return set()
+    return {int(unit['id']) for unit in units
+            if isinstance(unit, dict) and ams_slot_number(unit.get('id'), 0) is not None}
+
+
+class _UnitChange(NamedTuple):
+    fact: str | None
+    removes: bool
+
+    def write(self, run, printer_id):
+        if self.fact is not None:
+            run("UPDATE printers SET ams_reported_units=:fact WHERE id=:id", {'id': printer_id, 'fact': self.fact})
+
+
+def reported_units_change(run, printer_id, units, complete, received_at, *, for_update=False,
+                          include_receipt=False, retry=False):
+    """Compare with the current row, including changes from a separate manual sync."""
+    params = {'id': printer_id}
+    query = "SELECT api_type,model,machine_type,ams_reported_units,installed_nozzles FROM printers WHERE id=:id"
+    row = run(query + (" FOR UPDATE" if for_update else ""), params).fetchone()
+    if not row or row[0] != 'bambu' or not units:
+        return
+    if is_h3c_printer(dict(model=row[1], machine_type=row[2], installed_nozzles=row[4])):
+        return
+    stamp = receipt_time(received_at)
+    removes = False
+    if row[3] is None:
+        if not complete:
+            return
+    else:
+        prior = json.loads(row[3])
+        previous = as_utc_datetime(prior['at'])
+        stored = set(prior['units'])
+        removes = complete and not stored.issubset(units)
+        latest = latest_complete(printer_id) if removes else None
+        if removes and (retry or stamp <= previous or (latest and stamp < latest)):
+            logging.getLogger(__name__).debug("Dropped outdated AMS unit removal for printer %s", printer_id)
+            return
+        if stamp < previous or (retry and stamp == previous):
+            return
+        if not complete:
+            units = units.union(stored)
+        if units == stored:
+            if not complete or stamp == previous:
+                return
+            if not include_receipt:
+                return _UnitChange(None, False)
+    return _UnitChange(json.dumps({'at': stamp.isoformat(timespec='microseconds'), 'units': sorted(units)}), removes)
+
+
+def record_reported_units(run, printer_id, units, complete, received_at, *, postgres, retry=False):
+    """Always recheck under the printer lock. SQLite callers hold the writer transaction."""
+    change = reported_units_change(run, printer_id, units, complete, received_at, for_update=postgres,
+                                   include_receipt=True, retry=retry)
+    if change is not None:
+        change.write(run, printer_id)
+
+
+def unreported_slots(printer):
+    """No complete report yet means no exclusions. Slot one can be the external spool."""
+    get = printer.get if isinstance(printer, Mapping) else lambda key: getattr(printer, key, None)
+    fact = get('ams_reported_units')
+    if not fact or get('api_type') != 'bambu' or is_h3c_printer(printer):
+        return set()
+    units = json.loads(fact)['units']
+    first = 2 if get('slot_count') == 1 else 1
+    return {n for n in range(first, 25) if unit_and_tray(n)[0] not in units}
+
+
+def stored_unreported_slots(db, printer_id):
+    row = db.execute(text("SELECT api_type,model,machine_type,installed_nozzles,slot_count,ams_reported_units "
+                          "FROM printers WHERE id=:id"), {'id': printer_id}).mappings().first()
+    return unreported_slots(row)
 
 
 def _has_repair_history(run, printer_id, rows):

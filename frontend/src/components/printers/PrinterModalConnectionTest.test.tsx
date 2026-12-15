@@ -111,15 +111,16 @@ it('editing a saved printer asks only when its connection details changed or its
   expect(screen.getByTestId('save-anyway-prompt')).toHaveTextContent(/last connection test failed/)
 })
 
-it.each([4, 8, 0])('shows both tray counts and submits the standard count when the printer reports %i', async standard => {
+it.each([4, 8, 0, 5, 9])('shows both tray counts and submits the standard count when the printer reports %i', async standard => {
   const submit = fillNewBambu()
   const slots = screen.getByRole('option', { name: '12 slots (3x AMS)' }).closest('select')!
+  expect(Array.from(slots.options, o => Number(o.value))).toEqual([1, 4, 8, 12, 16])
   fireEvent.change(slots, { target: { value: '12' } })
   api.testConnection.mockResolvedValue({ success: true, state: 'idle', bed_temp: 0, ams_slots: standard, ams_ht_slots: 1 })
   test()
   expect(await screen.findByText(/^Connected!/)).toHaveTextContent(`${standard} AMS slots, 1 AMS HT`)
   fireEvent.click(screen.getByRole('button', { name: 'Add Printer' }))
-  expect(submit.mock.calls[0][0].slot_count).toBe(standard || 12)
+  expect(submit.mock.calls[0][0].slot_count).toBe([4, 8].includes(standard) ? standard : 12)
 })
 
 it('renames a printer with no stored bed and submits only the bed axis the owner later edits', () => {
@@ -139,9 +140,44 @@ it('renames a printer with no stored bed and submits only the bed axis the owner
 it('retesting a saved printer leaves its slot count for Sync AMS to repair safely', async () => {
   const submit = vi.fn()
   render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={submit} printer={{ ...saved, slot_count: 5 }} />)
+  expect(screen.getByRole('option', { name: '5 slots (current)' }).closest('select')).toHaveValue('5')
   api.testConnection.mockResolvedValue({ success: true, state: 'idle', bed_temp: 0, ams_slots: 4, ams_ht_slots: 1 })
   test()
   expect(await screen.findByText(/^Connected!/)).toHaveTextContent('4 AMS slots, 1 AMS HT')
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(submit.mock.calls[0][0]).not.toHaveProperty('slot_count')
+})
+
+it('asks for a valid count when changing a legacy Bambu model', () => {
+  const submit = vi.fn()
+  render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={submit} printer={{ ...saved, slot_count: 5 }} />)
+  fireEvent.change(screen.getByRole('option', { name: 'H2D' }).closest('select')!, { target: { value: 'H2D' } })
+  const slots = screen.getByRole('option', { name: 'Choose a slot count' }).closest('select')!
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(submit).not.toHaveBeenCalled()
+  fireEvent.change(slots, { target: { value: '8' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(submit.mock.calls[0][0].slot_count).toBe(8)
+})
+
+it('keeps the replacement count editable after overriding a detected legacy model', () => {
+  const submit = vi.fn()
+  render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={submit}
+    printer={{ ...saved, slot_count: 5, last_seen: '2026-11-21T19:57:00Z' }} />)
+  fireEvent.click(screen.getAllByRole('button', { name: 'Override' })[0])
+  fireEvent.change(screen.getByRole('option', { name: 'H2D' }).closest('select')!, { target: { value: 'H2D' } })
+  const slots = screen.getByRole('option', { name: 'Choose a slot count' }).closest('select')!
+  fireEvent.change(slots, { target: { value: '8' } })
+  expect(slots).toBeInTheDocument()
+  expect(slots).toHaveValue('8')
+  fireEvent.change(slots, { target: { value: '4' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(submit.mock.calls[0][0]).toMatchObject({ model: 'H2D', slot_count: 4 })
+})
+
+it('leaves a non-Bambu count outside the menu unchanged', () => {
+  const submit = vi.fn()
+  render(<PrinterModal isOpen onClose={vi.fn()} onSubmit={submit} printer={{ ...saved, model: 'Custom', api_type: 'moonraker', slot_count: 3 }} />)
   fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
   expect(submit.mock.calls[0][0]).not.toHaveProperty('slot_count')
 })
@@ -189,7 +225,7 @@ it('keeps the nine H3C positions fixed when editing a previously configured prin
   render(<PrinterModal isOpen printer={{ ...saved, machine_type: 'Bambu Lab H3C', slot_count: 1,
     last_seen: '2026-11-21T19:57:00Z' }} onClose={vi.fn()} onSubmit={vi.fn()} />)
   expect(screen.getByText('9 rack positions')).toBeInTheDocument()
-  expect(screen.queryByText('1 slots')).not.toBeInTheDocument()
+  expect(screen.getByRole('option', { name: '1 slot (current)' })).toBeInTheDocument()
   // The detected model still has its own Override button.
   expect(screen.getAllByRole('button', { name: 'Override' })).toHaveLength(1)
 })

@@ -10,7 +10,7 @@ import pytest
 from modules.printers.printer_models import (
     BAMBU_AMS_MEASURING_IDS, BAMBU_BEDS, BAMBU_MODEL_COVERAGE as COVERAGE,
     BAMBU_MODEL_IDS, BAMBU_NOZZLE_COUNTS, BAMBU_PRODUCT_NAMES, BAMBU_RACK_POSITIONS,
-    NOT_SUPPORTED, UNVERIFIED,
+    NOT_SUPPORTED, UNVERIFIED, bambu_slot_counts,
 )
 from tests.test_contracts.cert_D_capture import publish
 
@@ -334,7 +334,7 @@ def test_web_model_fixture():
     for model, (_, label, slots) in sorted(COVERAGE['menu'].items(), key=lambda entry: entry[1][0]):
         rows.append(dict(model=model, code=COVERAGE['identity'][model][0], label=label, slots=slots,
                          bed=effective(COVERAGE['modal_bed'][model]), hint=COVERAGE['camera_hint'][model],
-                         cameraInputs=COVERAGE['camera_inputs'][model],
+                         cameraInputs=COVERAGE['camera_inputs'][model], slotCounts=bambu_slot_counts(model, None),
                          dual=COVERAGE['nozzles'][model] == 2, rack=COVERAGE['slice_layout'][model] == 'onboard-rack'))
     assert [(row['model'], row['label'], row['slots']) for row in rows] == [
         ('X1C', 'X1 Carbon', 4), ('X1E', 'X1E', 4), ('X1', 'X1', 4), ('P1S', 'P1S', 4),

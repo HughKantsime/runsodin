@@ -113,7 +113,7 @@ def create_printer(
     from modules.printers.services import create_printer_record
     db_printer = create_printer_record(db,
         name=printer.name,
-        model=printer.model,
+        model=printer.model, machine_type=printer.machine_type if printer.api_type == 'bambu' else None,
         slot_count=printer.slot_count,
         is_active=printer.is_active,
         bed_clear_minutes=printer.bed_clear_minutes,
@@ -243,6 +243,8 @@ def update_printer(
     update_data = updates.model_dump(exclude_unset=True)
     if 'api_type' in update_data:
         update_data['api_type'] = printer_type_for_write(update_data['api_type'], current=printer.api_type)
+    if update_data.get('api_type', printer.api_type) != 'bambu':
+        update_data.pop('machine_type', None)
     rack = prepare_rack_slot_count(printer, update_data)
     if 'slot_count' in update_data and update_data['slot_count'] != printer.slot_count:
         ensure_local_filaments(printer_id)
@@ -294,8 +296,13 @@ def update_printer(
         current_slots = {s.slot_number: s for s in printer.filament_slots if s.slot_number < AMS_HT_FIRST_SLOT}
         current_count = len(current_slots)
 
+        bambu = 'bambu' in (printer.api_type, update_data.get('api_type'))
+        if new_count < current_count or (bambu and new_count < (printer.slot_count or 0)):
+            for slot in slots_removable_by_count(db, printer.id, new_count, AMS_HT_FIRST_SLOT,
+                                                 new_api_type=update_data.get('api_type')):
+                db.delete(slot)
         if rack or new_count > current_count:
-            for i in range(1 if rack else current_count + 1, new_count + 1):
+            for i in range(1 if rack or bambu else current_count + 1, new_count + 1):
                 if i not in current_slots:
                     slot = FilamentSlot(
                         printer_id=printer.id,
@@ -303,9 +310,6 @@ def update_printer(
                         filament_type=FilamentType(slot_filament_value(FilamentType.EMPTY)),
                     )
                     db.add(slot)
-        elif new_count < current_count:
-            for slot in slots_removable_by_count(db, printer.id, new_count, AMS_HT_FIRST_SLOT):
-                db.delete(slot)
 
     from modules.organizations.services import printer_edit_warnings
     training_warnings = printer_edit_warnings(db, printer, update_data)

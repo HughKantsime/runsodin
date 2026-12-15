@@ -158,6 +158,7 @@ POST027_RAW_TABLES = {
     "python:094-plug-energy-open": {
         "plug_energy_open": frozenset("printer_id print_job_id plug_fingerprint meter_epoch start_kwh started_at end_claimed_at end_kwh".split()),
     },
+    "python:095-ams-reported-units": {},  # ORM-managed printer column.
     "python:084-serial-packing": {},  # Columns on an ORM-managed table.
     "python:080-first-layer-done-alert": {},  # Enum label only.
     "python:070-printer-delete-history": {},  # Columns on existing raw tables.

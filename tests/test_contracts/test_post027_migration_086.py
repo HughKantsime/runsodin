@@ -21,11 +21,13 @@ def test_upgrade_restart_and_wrong_shape(native_engine, monkeypatch):
     assert migration.MIGRATION_ID in fresh["applied"]
     forget = text("DELETE FROM odin_schema_migrations WHERE migration_id=:id")
     with engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE printers DROP COLUMN ams_reported_units")
+        conn.execute(forget, {"id": "python:095-ams-reported-units"})
         conn.exec_driver_sql("ALTER TABLE printers DROP COLUMN wait_for_plate_clear")
         conn.exec_driver_sql("INSERT INTO printers(id,name) VALUES(955,'Workshop')")
         conn.execute(forget, {"id": migration.MIGRATION_ID})
     upgraded = bootstrap_database(engine)
-    assert upgraded["applied"] == [migration.MIGRATION_ID]
+    assert upgraded["applied"] == [migration.MIGRATION_ID, "python:095-ams-reported-units"]
     assert upgraded["schema_fingerprint"] == fresh["schema_fingerprint"]
     with engine.begin() as conn:
         assert conn.exec_driver_sql("SELECT name,wait_for_plate_clear FROM printers WHERE id=955").one() == ("Workshop", False)

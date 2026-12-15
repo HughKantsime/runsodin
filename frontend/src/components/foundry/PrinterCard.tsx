@@ -43,7 +43,7 @@ export function Temperatures({ printer }: { printer: Printer }) {
 }
 function feed(printer: Printer) {
   if (isH3C(printer)) return ''
-  const slots = printer.filament_slots || []
+  const slots = (printer.filament_slots || []).filter(slot => slot.reported_by_printer !== false)
   if (printer.api_type === 'bambu') {
     const units = new Set(slots.filter(s => s.slot_number <= 16).map(s => Math.floor((s.slot_number - 1) / 4))).size
     return [units ? (units === 1 ? 'AMS' : `${units} AMS`) : '', slots.some(s => s.slot_number >= 17 && s.slot_number <= 24) ? 'AMS HT' : ''].filter(Boolean).join(' + ')

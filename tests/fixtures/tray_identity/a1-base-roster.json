@@ -1,8 +1,8 @@
 {
   "report_hashes": [
-    "5a68f7ccef2cef422ff6317578b8ac4d48182bea3d438bc6f6a0bb80ae2a4f4d",
-    "76a6dc694fb0a2da4f2790e7d35abe30d406ae415f5886527c3b4b795359ee0c",
-    "771eb5d5fa6c69e11ba980a5881995c9981dead9eb86fc908a5284731d3d7fdf"
+    "20cdcdac792b609d55413b7b24c392ea3e25b4166fb1d19f1fd2871c66ddf49f",
+    "3ff3bb417b375ea765888bda7c89849475781d7ac0bb531f8f2bd2b0dcc7139e",
+    "e746ae221b947e812121c803af2e5b3cc57b4ecb8ca732bad0bb3a6461f360cb"
   ],
   "final": {
     "observations": [
@@ -20,6 +20,7 @@
         "spoolman_spool_id": null,
         "assigned_spool_id": 1,
         "spool_confirmed": true,
+        "reported_by_printer": true,
         "catalogue_name": null,
         "catalogue_choices": [],
         "do_not_feed": false,
@@ -48,6 +49,7 @@
         "spoolman_spool_id": null,
         "assigned_spool_id": 2,
         "spool_confirmed": true,
+        "reported_by_printer": true,
         "catalogue_name": null,
         "catalogue_choices": [],
         "do_not_feed": false,
@@ -76,6 +78,7 @@
         "spoolman_spool_id": null,
         "assigned_spool_id": null,
         "spool_confirmed": null,
+        "reported_by_printer": true,
         "catalogue_name": null,
         "catalogue_choices": [],
         "do_not_feed": false,
@@ -104,6 +107,7 @@
         "spoolman_spool_id": null,
         "assigned_spool_id": null,
         "spool_confirmed": null,
+        "reported_by_printer": true,
         "catalogue_name": null,
         "catalogue_choices": [],
         "do_not_feed": false,

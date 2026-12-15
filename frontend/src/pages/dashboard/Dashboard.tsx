@@ -45,7 +45,7 @@ import PrintNextCard from '../../components/orders/PrintNextCard'
 import { stats, jobs, printers, printJobs, alerts as alertsApi, maintenance, fetchAPI } from '../../api'
 import { browserTimeZone, farmDayNote } from '../../utils/farmTime'
 import { canDo } from '../../permissions'
-import { getShortName, slotFullName, formatHours, formatTime, formatDuration, isOnline, isActivePrintState } from '../../utils/shared'
+import { getShortName, slotFullName, formatHours, formatTime, formatDuration, isOnline, isActivePrintState, SLOT_NOT_REPORTED } from '../../utils/shared'
 
 export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onClick }: { printer: any; hasCamera: boolean; onCameraClick: (id: number) => void; activeJob?: any; onClick: () => void }) {
   const foundry = useFoundry()
@@ -130,6 +130,7 @@ export function PrinterCard({ printer, hasCamera, onCameraClick, activeJob, onCl
                 size={20}
               />
               <span title={slotFullName(slot)} className="text-[10px] leading-tight tracking-tight text-[var(--brand-text-muted)] line-clamp-2 [overflow-wrap:anywhere] w-full min-w-0">{slot.catalogue_name || getShortName(slot)}</span>
+              {slot.reported_by_printer === false && <span className="text-xs [overflow-wrap:anywhere]">{SLOT_NOT_REPORTED}</span>}
             </div>
           ))}
         </div>

@@ -46,3 +46,14 @@ it('renders the printer count, age and disagreement on the Foundry SlotTile', ()
   expect(screen.getByText('7 minutes ago')).toBeVisible()
   expect(screen.getByText('Counts differ. ODIN shows 40 g and the printer reports 963 g.')).toBeVisible()
 })
+
+it.each(['classic', 'foundry', 'fjord'])('labels a saved slot the printer no longer reports in %s', family => {
+  document.documentElement.dataset.themeFamily = family
+  const slot = { ...wire.slot, reported_by_printer: false }
+  render(<>
+    <FilamentSlotEditor slot={slot} printerId={1} allFilaments={[]} spools={[]} onSave={() => {}} />
+    <SlotTile slot={slot} variant="compact" />
+  </>)
+  expect(screen.getAllByText('Not reported by the printer')).toHaveLength(2)
+  expect(screen.queryByText('Loaded')).toBeNull()
+})

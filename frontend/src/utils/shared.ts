@@ -1,3 +1,4 @@
+import bambuModels from './bambuModels.json'
 import type { Printer, FilamentSlot, FilamentType } from '../types'
 
 export const ONLINE_THRESHOLD_MS = 90_000
@@ -312,6 +313,13 @@ export const DUAL_NOZZLE_NAMES: Record<string, string> = {
 export function dualNozzleModelName(machineType: string | null | undefined): string {
   const raw = (machineType || '').trim()
   return DUAL_NOZZLE_NAMES[raw.toUpperCase().replace(/^BAMBU LAB /, '')] || raw
+}
+
+export const SLOT_NOT_REPORTED = 'Not reported by the printer'
+
+export function bambuSlotCounts(model?: string | null, machine_type?: string | null) {
+  const rack = isH3C({ model, machine_type })
+  return bambuModels.find(row => row.rack === rack)!.slotCounts
 }
 
 export function isH3C(printer: { api_type?: string | null; model?: string | null; machine_type?: string | null }): boolean {

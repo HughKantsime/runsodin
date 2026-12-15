@@ -131,28 +131,12 @@ def sync_ams_inventory(conn, printer_id, units, *, h3c=False):
         value = tray.get('tray_type')
         return value == '' or canonical_reported_material(value) is not None
 
-    material_incomplete = any(not material_reported(tray) for _, tray in identified)
-    reported_slots = {number for number, _ in identified}
-    had_trays = bool(identified)
     # Unknown material is a delta, not evidence of an empty tray. Skipping the
     # whole tray also preserves association and loaded_at freshness.
     identified = [(number, tray) for number, tray in identified
                   if material_reported(tray)]
     trays = [tray for _, tray in identified]
-    if not trays and had_trays:
-        return 0
-    if not trays and h3c:
-        return 0
     if not trays:
-        # An empty AMS list still means every HT unit is unplugged.
-        if not getattr(conn, '_postgres', False):
-            conn.execute('UPDATE printers SET name=name WHERE id=?', (printer_id,))
-        else:
-            _rows(conn, 'printers', {printer_id}, 'id', lock=True)
-        ids = {r[0] for r in conn.execute('SELECT id FROM spools WHERE location_printer_id=? AND location_slot>=17', (printer_id,)).fetchall()}
-        original = _change_snapshot(conn, ids)
-        _clear_unplugged_ht(conn, printer_id, set())
-        _collect_changes(conn, original, ids)
         return 0
     reported_tags = [tray.get('tag_uid') for tray in trays if tray.get('tag_uid') and tray.get('tray_type')]
     if len(reported_tags) != len(set(reported_tags)):
@@ -283,34 +267,8 @@ def sync_ams_inventory(conn, printer_id, units, *, h3c=False):
             state['ams_unit'] = 32
         state['reported_color_hex'] = reported_color(tray)
         observe(qmark_runner(conn), identifier, state, assigned)
-    if not material_incomplete and not h3c:
-        _clear_unplugged_ht(conn, printer_id, reported_slots)
     _collect_changes(conn, original, spools)
     return len(trays)
-
-
-def _clear_unplugged_ht(conn, printer_id, reported):
-    """Clear AMS HT slots (17+) whose unit is absent from the reported AMS list.
-
-    HT slots exist only through this sync, so an absent unit was unplugged.
-    Runs against the POST-sync state: a spool moved out of the HT slot in the
-    same report has already been reassigned, and only a spool still located
-    in that HT slot loses its location. Slots 1-16 are left alone because
-    they double as user-configured slots (slot_count) without an AMS.
-    """
-    from modules.printers.telemetry.bambu.ams_identity import AMS_HT_FIRST_SLOT
-    suffix = ' FOR UPDATE' if getattr(conn, '_postgres', False) else ''
-    rows = conn.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query -- constant fragment: lock suffix selected from the closed set {'', ' FOR UPDATE'}; values are bound
-        f'SELECT id,assigned_spool_id,slot_number FROM filament_slots WHERE printer_id=? AND slot_number>=? ORDER BY id{suffix}',
-        (printer_id, AMS_HT_FIRST_SLOT)).fetchall()
-    for slot_id, assigned, number in rows:
-        if number in reported:
-            continue
-        conn.execute('UPDATE filament_slots SET filament_type=?,color_hex=NULL,color=NULL,assigned_spool_id=NULL,spool_confirmed=? WHERE id=?',
-                     (slot_filament_value('empty'), False, slot_id))
-        if assigned is not None:
-            conn.execute('UPDATE spools SET location_printer_id=NULL,location_slot=NULL'
-                         ' WHERE id=? AND location_printer_id=? AND location_slot=?', (assigned, printer_id, number))
 
 
 def sync_ace_inventory(conn, printer_id, ace):

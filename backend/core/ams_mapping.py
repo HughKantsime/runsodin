@@ -99,9 +99,11 @@ def mapping_materials(db, printer_id, api_type):
                             {'id': printer_id}).all())
     if api_type == 'bambu':
         # An externally fed rack position holds what the printer reads there.
-        from modules.printers.services import external_readings
+        from modules.printers.services import external_readings, stored_unreported_slots
         for position, reading in external_readings(db, printer_id).items():
             slots[position] = reading['filament_type']
+        for number in stored_unreported_slots(db, printer_id):
+            slots.pop(number, None)
     if any(n >= 17 for n in slots):
         from core.printer_display_facts import reported_ht_slots
         # The inventory enum collapses some nylon and support materials.
@@ -112,7 +114,12 @@ def mapping_materials(db, printer_id, api_type):
 
 
 def selectable_slots(db, printer_id, api_type, available):
-    if api_type != 'bambu' or not any(s['slot'] >= 17 for s in available):
+    if api_type != 'bambu':
+        return available
+    from modules.printers.services import stored_unreported_slots
+    missing = stored_unreported_slots(db, printer_id)
+    available = [s for s in available if s['slot'] not in missing]
+    if not any(s['slot'] >= 17 for s in available):
         return available
     from core.printer_display_facts import reported_ht_slots
     ht = reported_ht_slots(db, printer_id)

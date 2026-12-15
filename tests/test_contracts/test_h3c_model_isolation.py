@@ -545,6 +545,7 @@ def test_fixed_inventory_route_matches_base(model, fixture, expected, offline_st
     sides = {1: 'left', 2: 'left', 3: 'left', 4: 'left', 5: 'right',
              6: 'right', 7: 'right', 8: 'right', 17: 'left'} if model == 'H2D' else {}
     for slot in slots:
+        assert slot.pop('reported_by_printer') is True
         assert slot.pop('externally_fed') is False
         assert slot.pop('nozzle') == sides.get(slot['slot_number'])
         for key in ('loaded_at', 'observed_state'):

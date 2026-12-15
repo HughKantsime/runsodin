@@ -121,7 +121,7 @@ BASELINE = {
                                'nozzle_0': {'temp': None, 'target': None, 'type': None, 'diameter': 0.6},
                                'nozzle_1': None}, []),
     'slots': (3, 200, [{'slot_number': 1, 'filament_type': 'PLA', 'color': None, 'color_hex': None,
-                        'spoolman_spool_id': None, 'assigned_spool_id': None, 'spool_confirmed': None,
+                        'spoolman_spool_id': None, 'assigned_spool_id': None, 'spool_confirmed': None, 'reported_by_printer': True,
                         'catalogue_name': None, 'catalogue_choices': [], 'do_not_feed': False, 'do_not_feed_note': None,
                         'id': 2, 'printer_id': 10, 'loaded_at': 'now', 'remaining': None, 'remaining_weight': None,
                         'spool_change_pending': False, 'observed_state': None, 'externally_fed': False,
@@ -175,9 +175,9 @@ def test_t1_disabled_baseline(review_db, monkeypatch, tier_license):
     tier_license('enterprise', max_printers=1)
     db = review_db
     client, calls, actor = setup_routes(db, monkeypatch)
-    assert POST027_MIGRATIONS[-1][0] == 'python:094-plug-energy-open'
+    assert POST027_MIGRATIONS[-1][0] == 'python:095-ams-reported-units'
     fingerprint = schema_fingerprint(db.connection())
-    assert fingerprint == 'ceaaa779327c9ac1c1034581c96b012ce5e3065a2d76cad68e20bec75d227d83'
+    assert fingerprint == '722f4c02b709933a7870febcd543db29d9aec971cd1e1ae3217028088bd2a9d6'
     db.rollback()
     for name in (*READS, 'plate-cleared', *COMMANDS):
         if name == 'camera/rediscover':

@@ -1,7 +1,7 @@
 import FaultActions from './FaultActions'
 import ActiveHms from './ActiveHms'
 import PlateCleared from './PlateCleared'
-import { materialLabel, nozzleLabel } from '../../utils/shared'
+import { materialLabel, nozzleLabel, SLOT_NOT_REPORTED } from '../../utils/shared'
 import PrinterNumber from '../ui/PrinterNumber'
 import { useFoundry } from '../../hooks/themePreferences'
 import { controlActivity } from '../../utils/printControl'
@@ -108,6 +108,7 @@ function LedgerFilamentSlot({ slot }: { slot: any }) {
   return (
     <div data-testid="filament-slot" aria-label={label} className="bg-[var(--brand-input-bg)] rounded-md p-2 min-w-0 overflow-hidden text-center flex flex-col items-center gap-1">
       <SlotLabel text={label} />
+      {slot.reported_by_printer === false && <span className="text-xs [overflow-wrap:anywhere]">{SLOT_NOT_REPORTED}</span>}
       {slot.nozzle && <SlotLabel text={nozzleLabel(slot.nozzle)} />}
       {mapped ? <>
         {remaining !== null ? <SpoolRing color={color} level={remaining} size={20} /> : <span aria-label="Spool color" className="inline-block w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: color }} />}

@@ -380,7 +380,10 @@ def _to_printer_dto(row: Any, ledger_printer: dict[str, Any] | None, available: 
                     color_hex=reading.color_hex, color=None, preset_id=reading.preset_id, remaining=None,
                     rack_filament=reading.rack_filament)
 
+    from modules.printers.bambu_slots import unreported_slots
+    missing = unreported_slots(row)
     for slot in slots.values():
+        slot["reported_by_printer"] = slot["slot_number"] not in missing
         slot["printer_id"] = printer_id
         slot["nozzle"] = getattr(row, "slot_nozzles", {}).get(slot["slot_number"])
     status = "fresh" if tools else "unavailable"

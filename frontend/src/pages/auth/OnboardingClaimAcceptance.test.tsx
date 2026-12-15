@@ -158,7 +158,7 @@ test('wizard packs Bambu credentials for creation and keeps separate probe crede
  expect(JSON.parse(String(created[1]?.body))).toMatchObject({api_type:'bambu',api_host:'192.0.2.45',api_key:'FIXTURE-SERIAL|fixture-code',serial:'FIXTURE-SERIAL',access_code:'fixture-code'})
 })
 
-test.each([4, 8, 0])('wizard shows both tray counts and saves the standard count when it reports %i', async standard => {
+test.each([4, 8, 0, 5, 9])('wizard shows both tray counts and saves the standard count when it reports %i', async standard => {
  mount(); await admin()
  fireEvent.click(screen.getByText('Community (free)'))
  fireEvent.click(screen.getByRole('button',{name:'Start with Community'}))
@@ -176,7 +176,7 @@ test.each([4, 8, 0])('wizard shows both tray counts and saves the standard count
  fireEvent.click(screen.getByRole('button',{name:'Add Printer',exact:true}))
  await waitFor(()=>expect(fetch).toHaveBeenCalledWith('/api/setup/printer',expect.objectContaining({body:expect.any(String)})))
  const created=vi.mocked(fetch).mock.calls.find(([url])=>url==='/api/setup/printer')!
- expect(JSON.parse(String(created[1]?.body)).slot_count).toBe(standard || 4)
+ expect(JSON.parse(String(created[1]?.body)).slot_count).toBe(standard === 8 ? 8 : 4)
 })
 
 test('a failed connection test shows its sentence and never renders the error object', async () => {

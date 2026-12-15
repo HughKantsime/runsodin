@@ -353,7 +353,7 @@ def test_failed_ams_sync_keeps_report_and_retries_on_next_heartbeat(wire_monitor
     assert review_db.execute(text("SELECT COUNT(*) FROM filament_slots WHERE printer_id=301")).scalar_one() > 0
 
 
-def test_unplugged_ams_ht_unit_slot_is_cleared(wire_monitor, review_db):
+def test_omitted_ams_ht_unit_slot_is_kept(wire_monitor, review_db):
     import copy
     monitor, sock, clock, events = wire_monitor
     frames = frames_until("bambu-h2d-failure-arc", lambda p: isinstance(p.get("ams"), dict) and p["ams"].get("ams"))
@@ -369,7 +369,7 @@ def test_unplugged_ams_ht_unit_slot_is_cleared(wire_monitor, review_db):
     clock[0] += 61
     sock.deliver(unplugged)
     review_db.expire_all()
-    assert str(slot17()).split(".")[-1].lower() == "empty"
+    assert str(slot17()).split(".")[-1].upper() == "PLA_SUPPORT"
     # Four-tray units still reported keep their slots.
     assert review_db.execute(text("SELECT COUNT(*) FROM filament_slots WHERE printer_id=301 AND slot_number<=8 "
                                   "AND filament_type<>'empty'")).scalar_one() >= 7
@@ -485,7 +485,7 @@ def test_spool_moved_out_of_unplugged_ht_keeps_its_new_location(wire_monitor, re
     assert review_db.execute(text("SELECT assigned_spool_id,filament_type FROM filament_slots WHERE printer_id=301 AND slot_number=17")).one()[0] is None
 
 
-def test_empty_ams_list_clears_unplugged_ht_slots(wire_monitor, review_db):
+def test_empty_ams_list_keeps_ht_slots(wire_monitor, review_db):
     import copy
     monitor, sock, clock, events = wire_monitor
     report = _h2d_first_ams_report(sock, clock)
@@ -496,7 +496,7 @@ def test_empty_ams_list_clears_unplugged_ht_slots(wire_monitor, review_db):
     sock.deliver(empty)
     review_db.expire_all()
     assert str(review_db.execute(text(
-        "SELECT filament_type FROM filament_slots WHERE printer_id=301 AND slot_number=17")).scalar_one()).split(".")[-1].lower() == "empty"
+        "SELECT filament_type FROM filament_slots WHERE printer_id=301 AND slot_number=17")).scalar_one()).split(".")[-1].upper() == "PLA_SUPPORT"
 
 
 @pytest.mark.parametrize("expected_error", [False, True])

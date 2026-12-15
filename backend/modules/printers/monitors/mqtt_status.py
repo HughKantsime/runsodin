@@ -1,5 +1,6 @@
 """MQTT status ingestion; dependencies resolved from the owning monitor at call time."""
 
+import logging
 from time import monotonic
 
 from core.printer_presence import bed_reading, record_online_heartbeat
@@ -7,9 +8,11 @@ from core.hms_state import is_notice
 from core.monitor_observations import fresh_report
 from core.tray_grams import receipt_time
 from core.printer_identity_audit import observe_printer_identity
+from modules.printers.bambu_slots import latest_complete, reported_units_change
 
 RETAINED_REPORT_LOG_SECONDS = 3600
 AMS_ENV_INTERVAL = 300
+HEARTBEAT_INTERVAL = 10
 # Reconnecting can replace the monitor object for the same printer.
 _attention_warning_after = {}
 
@@ -60,6 +63,73 @@ def refresh_ams_remain(self):
         self._state['_ams_remain'] = ams_remain
 
 
+def _stage_units(self, units, complete, received_at):
+    """A complete report supersedes the queue, but must qualify before it can join it."""
+    stamp = receipt_time(received_at)
+    # Even a report overtaken by a delta rules out older retries.
+    latest = latest_complete(self.printer_id, stamp if complete else None)
+    if stamp < getattr(self, '_last_unit_receipt', stamp) or (latest and stamp < latest):
+        if complete:
+            logging.getLogger(__name__).debug("Dropped older AMS report for printer %s", self.printer_id)
+        return
+    self._last_unit_receipt = stamp
+    report = (units, complete, received_at)
+    if complete:
+        self._pending_unit_reports = []
+        self._unit_retry_through = None
+        return report
+    pending = getattr(self, '_pending_unit_reports', [])
+    # A later delta supersedes only the units it names. Keep the original
+    # times so a manual sync between receipts still wins over older evidence.
+    self._pending_unit_reports = [
+        (prior if full else prior - units, full, at)
+        for prior, full, at in pending if full or prior - units
+    ]
+    self._pending_unit_reports.append(report)
+    return report
+
+
+def _check_units(self, conn, report, *, heartbeat=False):
+    """Only queue a complete report after a read proves it removes no unit."""
+    from core.print_attempts import qmark_runner
+    units, complete, at = report
+    change = reported_units_change(qmark_runner(conn), self.printer_id, units, complete, at,
+                                   include_receipt=heartbeat)
+    if change is None:
+        if not complete:
+            self._pending_unit_reports.pop()
+        return False
+    if complete and not change.removes:
+        self._pending_unit_reports.append(report)
+    return change.fact is not None
+
+
+def _write_units(self, conn, now, current, retry_through=None):
+    from core.print_attempts import qmark_runner
+    # A fresh complete report stands alone. A deferred receipt must never
+    # remove units, even if another process changed the row since our read.
+    run = qmark_runner(conn)
+    fresh_complete = current is not None and current[1]
+    reports = [current] if fresh_complete else getattr(self, '_pending_unit_reports', ())
+    for units, complete, at in reports:
+        retry = retry_through is not None and at <= retry_through
+        latest = latest_complete(self.printer_id)
+        if (latest and receipt_time(at) < latest) or (retry and now - at > 2 * HEARTBEAT_INTERVAL):
+            if complete:
+                logging.getLogger(__name__).debug("Dropped older AMS report for printer %s", self.printer_id)
+            continue
+        change = reported_units_change(run, self.printer_id, units, complete, at,
+                                       for_update=getattr(conn, '_postgres', False), include_receipt=True,
+                                       retry=retry or (complete and not fresh_complete))
+        if fresh_complete and (change is None or change.removes):
+            # The locked read can turn an apparent addition into a removal.
+            # Drop its retry before either the update or the commit can fail.
+            self._pending_unit_reports = []
+            self._unit_retry_through = None
+        if change is not None:
+            change.write(run, self.printer_id)
+
+
 def handle_status(self, status, generation, runtime):
     """Handle incoming MQTT status update."""
     import modules.notifications.event_dispatcher as printer_events
@@ -92,7 +162,13 @@ def handle_status(self, status, generation, runtime):
             log_retained_report(self, raw, runtime)
         from modules.printers.monitors.nozzle_observations import observe
         observe(self, raw, status, runtime)
-        from core.printer_display_facts import observe as observe_display_facts
+        from core.printer_display_facts import observe as observe_display_facts, restore_ht
+        if not hasattr(self, '_display_facts'):
+            try:
+                with runtime.get_db() as conn:
+                    restore_ht(conn, self)
+            except Exception:
+                runtime.log.warning("Could not restore AMS HT labels for printer %s", self.printer_id)
         observe_display_facts(self, raw, retained=getattr(status, 'mqtt_retained', None) is True)
         noz_dia = raw.get('nozzle_diameter')
         if isinstance(noz_dia, bool) or not isinstance(noz_dia, (int, float, str)):
@@ -126,6 +202,7 @@ def handle_status(self, status, generation, runtime):
             pending_nozzles['nozzle_1_target_temp'] = (second_extruder[1], 'nozzle_1_target_observed_at', observed)
         self._pending_right_nozzle = pending_nozzles
         incoming_ams_report = raw.get('ams')
+        reported_units = numbers = None
         h3c = getattr(self, '_identified_h3c', False)
         if isinstance(incoming_ams_report, dict) and 'ams' in incoming_ams_report:
             # get_version may identify the rack after a partial zone update.
@@ -163,11 +240,12 @@ def handle_status(self, status, generation, runtime):
                 tray.pop('_removed', None)
             self._note_ams_report(report)
             # Bind repair evidence to this exact inventory batch, including across a throttled heartbeat.
-            from modules.printers.bambu_slots import full_ams_slots
+            from modules.printers.bambu_slots import full_ams_slots, named_units
             self._phantom_slot_evidence = None
             if (not h3c and getattr(status, 'mqtt_retained', None) is False and received_at is not None
                     and fresh_report(False, runtime.time.time() - received_at)):
                 numbers = full_ams_slots(raw)
+                reported_units = named_units(raw)
                 if numbers:
                     self._phantom_slot_evidence = (report, numbers, received_at)
 
@@ -409,12 +487,37 @@ def handle_status(self, status, generation, runtime):
         gstate = self._state.get('gcode_state')
         error = getattr(self, '_display_print_error', None) if not self._state_retained else None
         attention = (gstate == 'FAILED', error)
-        regular_heartbeat_due = self._transport_offline or runtime.time.time() - getattr(self, '_last_heartbeat', 0) >= 10
+        regular_heartbeat_due = self._transport_offline or runtime.time.time() - getattr(self, '_last_heartbeat', 0) >= HEARTBEAT_INTERVAL
         heartbeat_due = regular_heartbeat_due or attention != getattr(self, '_heartbeat_attention', (False, None))
-        if heartbeat_due:
-            live_state_allowed = False
+        staged = _stage_units(self, reported_units, bool(numbers), received_at) if reported_units else None
+        retry_through = getattr(self, '_unit_retry_through', None)
+        if not heartbeat_due and staged and retry_through is None:
+            # Check without taking SQLite's writer lock, then recheck under lock.
             try:
                 with runtime.get_db() as conn:
+                    if _check_units(self, conn, staged):
+                        if not getattr(conn, '_postgres', False):
+                            conn.execute('BEGIN IMMEDIATE')
+                        _write_units(self, conn, runtime.time.time(), staged)
+                        conn.commit()
+                        self._pending_unit_reports = []
+            except Exception:
+                if self._pending_unit_reports:
+                    self._unit_retry_through = received_at
+                    runtime.log.warning("Will retry reported AMS units at heartbeat for printer %s", self.printer_id)
+                else:
+                    runtime.log.debug("Dropped AMS unit report for printer %s", self.printer_id)
+        if heartbeat_due:
+            live_state_allowed = False
+            if getattr(self, '_pending_unit_reports', None):
+                self._unit_retry_through = self._pending_unit_reports[-1][2]
+            try:
+                with runtime.get_db() as conn:
+                    if staged and numbers:
+                        if not _check_units(self, conn, staged, heartbeat=True):
+                            staged = None
+                        elif self._pending_unit_reports:
+                            self._unit_retry_through = received_at
                     bed_t = self._state.get('bed_temper')
                     bed_tt = self._state.get('bed_target_temper')
                     noz_t = self._state.get('nozzle_temper')
@@ -471,7 +574,10 @@ def handle_status(self, status, generation, runtime):
                         # The attention warning below is logged at most once a minute per printer.
                         conn.rollback()
                         raise AttentionUpdateFailed from exc
+                    _write_units(self, conn, runtime.time.time(), staged, retry_through)
                     conn.commit()
+                    self._pending_unit_reports = []
+                    self._unit_retry_through = None
                     self._heartbeat_attention = attention
                     live_state_allowed = True
                     self._pending_nozzle_diameter = None
@@ -694,6 +800,8 @@ def handle_status(self, status, generation, runtime):
                     runtime.log.warning("[%s] attention evidence could not be updated; status write retried", self.name)
             except Exception as e:
                 runtime.log.warning(f"Failed to update telemetry for printer {self.printer_id}: {e}")
+            if not live_state_allowed and staged and numbers and not self._pending_unit_reports:
+                runtime.log.debug("Dropped AMS unit report for printer %s", self.printer_id)
 
         # History follows activations, including a pause or a clear between heartbeats.
         if raw.get('hms') == []:

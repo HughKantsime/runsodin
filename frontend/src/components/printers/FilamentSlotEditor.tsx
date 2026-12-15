@@ -1,5 +1,5 @@
 import PrinterGramReading from '../inventory/PrinterGramReading'
-import { classicSlotAppearance, materialLabel, nozzleLabel } from '../../utils/shared'
+import { classicSlotAppearance, materialLabel, nozzleLabel, SLOT_NOT_REPORTED } from '../../utils/shared'
 import PageState from '../ui/PageState'
 import { useFoundry } from '../../hooks/themePreferences'
 import SlotTile from '../foundry/SlotTile'
@@ -17,6 +17,7 @@ import TrayIdentityConfirm from './TrayIdentityConfirm'
 
 // TODO: type these properly when the filament/spool API types are finalized
 interface FilamentSlotLike {
+  reported_by_printer?: boolean
   id: number
   slot_number: number
   color_hex: string | null
@@ -179,6 +180,7 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
         />
         {label && <SlotLabel text={label} />}
         <SlotLabel text={material} />
+        {slot.reported_by_printer === false && <span className="text-xs [overflow-wrap:anywhere]">{SLOT_NOT_REPORTED}</span>}
         {slot.nozzle && <SlotLabel text={nozzleLabel(slot.nozzle)} />}
         {slot.externally_fed && <SlotLabel text="External feed" />}
         {showType && <SlotLabel text={type} />}
@@ -202,6 +204,7 @@ export default function FilamentSlotEditor({ slot, allFilaments, spools, printer
           />
           <div className="relative bg-[var(--brand-card-bg)] rounded-t-xl sm:rounded-md p-4 w-full sm:w-80 shadow-xl border border-[var(--brand-border)] max-h-[80vh] flex flex-col max-sm:h-full max-sm:max-h-none max-sm:rounded-none">
             <div className="text-sm font-medium text-[var(--brand-text-primary)] mb-3">Slot {slot.slot_number} - Select Filament</div>
+            {slot.reported_by_printer === false && <span className="text-xs [overflow-wrap:anywhere]">{SLOT_NOT_REPORTED}</span>}
             {admin && <div className="mb-3 space-y-2 text-sm text-[var(--brand-text-primary)]">
               <label className="block">Feed restriction note
                 <input aria-label="Feed restriction note" maxLength={200} value={feedNote} onChange={e => setFeedNote(e.target.value)}

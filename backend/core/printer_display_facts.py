@@ -67,6 +67,26 @@ def feeding_slot(tray):
     return None
 
 
+def _saved_ht(row):
+    if row:
+        try:
+            entry = json.loads(row[1]) if isinstance(row[1], str) else row[1]
+            ht = entry['facts']['ht_trays']
+            if str(row[0]) == entry['printer_created_at'] and isinstance(ht['value'], dict):
+                return ht
+        except (ValueError, TypeError, KeyError):
+            pass
+    return None
+
+
+def restore_ht(conn, monitor):
+    """Seed only HT labels on restart, before the first delta can overwrite them."""
+    row = conn.execute("SELECT p.created_at,c.value FROM printers p JOIN system_config c ON c.key=? "
+                       "WHERE p.id=? AND p.api_type='bambu'", (cache_key(monitor.printer_id), monitor.printer_id)).fetchone()
+    ht = _saved_ht(row)
+    monitor._display_facts = {'ht_trays': ht} if ht else {}
+
+
 def observe(monitor, packet, *, retained=False):
     """Merge individual observations, so partial reports cannot refresh old facts."""
     if retained:
@@ -90,10 +110,16 @@ def observe(monitor, packet, *, retained=False):
             from modules.printers.telemetry.bambu.ams_evidence import parse_raw_ams_facts
             try:
                 trays = parse_raw_ams_facts({'ams': ams}, h3c=rack)
-                put('ht_trays', {str(t.slot_number): t.material for t in trays if t.slot_number >= 17})
+                ht = dict(facts.get('ht_trays', {}).get('value', {}))
+                for tray in trays:
+                    if tray.slot_number >= 17:
+                        key = str(tray.slot_number)
+                        if key not in ht or tray.material is not None or tray.material_state == 'explicit_empty':
+                            ht[key] = tray.material
+                if ht and ht != facts.get('ht_trays', {}).get('value'):
+                    put('ht_trays', ht)
                 put('slot_extruders', {str(t.slot_number): t.extruder for t in trays if t.extruder is not None})
             except (ValueError, TypeError, KeyError):
-                put('ht_trays', {})
                 put('slot_extruders', {})
     chamber = packet.get('chamber_temper')
     device = packet.get('device')
@@ -191,16 +217,11 @@ def reported_ht_slots(db, printer_id):
     row = db.execute(text("SELECT p.created_at,c.value FROM printers p JOIN system_config c ON c.key=:key "
                           "WHERE p.id=:id AND p.api_type='bambu'"),
                      {'key': cache_key(printer_id), 'id': printer_id}).first()
-    if not row:
-        return {}
-    try:
-        entry = json.loads(row.value) if isinstance(row.value, str) else row.value
-        slots = entry['facts']['ht_trays']['value']
-        if str(row.created_at) == entry['printer_created_at'] and isinstance(slots, dict):
-            from core.material_identity import canonical_reported_material
-            return {n: canonical_reported_material(slots[str(n)]) for n in range(17, 25) if str(n) in slots}
-    except (ValueError, TypeError, KeyError):
-        pass
+    ht = _saved_ht(row)
+    if ht:
+        from core.material_identity import canonical_reported_material
+        slots = ht['value']
+        return {n: canonical_reported_material(slots[str(n)]) for n in range(17, 25) if str(n) in slots}
     return {}
 
 

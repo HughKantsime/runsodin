@@ -356,7 +356,10 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
     from modules.printers.telemetry.feature_flag import is_v2_enabled
 
     from core.monitor_observations import fresh_report
-    from modules.printers.bambu_slots import full_ams_slots, repair_phantom_slots
+    from core.print_attempts import sqlalchemy_runner
+    from core.tray_grams import receipt_time
+    from modules.printers.bambu_slots import full_ams_slots, latest_complete, named_units, record_reported_units, repair_phantom_slots
+    packet = {}
     repair_numbers = None
     received_at = None
     # The one-shot V2 reader only subscribes. The legacy connector requests status on connect.
@@ -392,16 +395,10 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
         except ValueError:
             raise HTTPException(409, "The printer reported conflicting tray positions. Try syncing again.")
         if not h3c and result.section and getattr(result, 'mqtt_retained', None) is False:
-            repair_numbers = full_ams_slots(result.section.model_dump(exclude_unset=True))
+            packet = result.section.model_dump(exclude_unset=True)
+            repair_numbers = full_ams_slots(packet)
             received_at = result.received_at
-        if not slots:
-            return {"success": True, "printer_id": printer_id, "printer_name": printer.name,
-                    "slots_synced": 0, "slots": [], "mismatches": [],
-                    "message": "No AMS data received. Printer may not have an AMS or timed out."}
-
-        # Construct a minimal status-like object with .ams_slots for the
-        # downstream code to iterate. Everything else that code reads is
-        # on the slot, not the status.
+        # Downstream code only reads .ams_slots on the status.
         class _StatusShim:
             def __init__(self, slots):
                 self.ams_slots = slots
@@ -426,10 +423,9 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
             finally:
                 # An exception mid-poll must not leave an MQTT session holding a printer slot.
                 bambu.disconnect()
-            if not bambu_status or not bambu_status.ams_slots:
-                return {"success": True, "printer_id": printer_id, "printer_name": printer.name,
-                        "slots_synced": 0, "slots": [], "mismatches": [],
-                        "message": "No AMS data received. Printer may not have an AMS or timed out."}
+            if getattr(bambu_status, 'mqtt_retained', None) is False:
+                packet = (bambu_status.raw_data or {}).get('print', {})
+                received_at = bambu_status.mqtt_received_at
 
         except ImportError:
             raise HTTPException(status_code=500, detail="bambu_adapter not installed")
@@ -437,6 +433,31 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
             log.error(f"Printer connection error (Bambu sync): {e}")
             raise HTTPException(status_code=503, detail="Printer connection error. Check printer IP and credentials.")
 
+    units = named_units(packet)
+    complete = bool(full_ams_slots(packet))
+    if complete and received_at is not None and fresh_report(False, time.time() - received_at):
+        latest_complete(printer_id, receipt_time(received_at))
+
+    def write_units():
+        if units and received_at is not None and fresh_report(False, time.time() - received_at):
+            record_reported_units(sqlalchemy_runner(db), printer_id, units, complete,
+                                  received_at, postgres=db.get_bind().dialect.name == 'postgresql')
+
+    if not bambu_status or not bambu_status.ams_slots:
+        # A unit-only delta can restore a position without any tray mutations.
+        if units:
+            lock_slot_graph(db)
+            printer = db.get(Printer, printer_id, with_for_update=True, populate_existing=True)
+            if printer is None:
+                raise HTTPException(404, "Printer not found")
+            if (not check_org_write(current_user, printer.org_id, operate=True)
+                    or (printer.api_type, printer.api_host, printer.api_key) != acquired_connection):
+                raise HTTPException(409, "Printer settings changed. Try syncing again.")
+            write_units()
+            db.commit()
+        return {"success": True, "printer_id": printer_id, "printer_name": printer.name,
+                "slots_synced": 0, "slots": [], "mismatches": [],
+                "message": "No AMS data received. Printer may not have an AMS or timed out."}
 
     if not h3c and rack_model_identity(getattr(bambu_status, 'printer_type', None)):
         raise HTTPException(409, "The printer model changed. Refresh its details and try syncing again.")
@@ -452,8 +473,13 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
         if tray['tag_uid']:
             authorize_spool(db.query(Spool).filter(Spool.rfid_tag == tray['tag_uid']).first())
 
-    printer, locked_rfid = _lock_ams_mutation(
-        db, printer_id, current_user, tags, acquired_connection, uuids, trays)
+    try:
+        printer, locked_rfid = _lock_ams_mutation(
+            db, printer_id, current_user, tags, acquired_connection, uuids, trays)
+    except HTTPException:
+        if complete:
+            log.debug("Dropped AMS unit report for printer %s during manual sync", printer_id)
+        raise
     if h3c != (rack_model_identity(printer.model, printer.machine_type) is True):
         raise HTTPException(409, "The printer model changed. Refresh its details and try syncing again.")
     sealed_rows = locked_rfid.candidates
@@ -463,7 +489,6 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
         raise HTTPException(409, "AMS identities are ambiguous; retry synchronization")
     from core.interfaces.inventory_moves import inventory_moves
     from core.tray_identity import advance, observe, preset_label
-    from core.print_attempts import sqlalchemy_runner
     from modules.printers.telemetry.bambu.ams_identity import stored_observation
     # Each slot's spool and observation before departures below clear or replace them.
     previous_slots = {slot.slot_number: (slot.assigned_spool_id, stored_observation(slot.tray_observation))
@@ -664,6 +689,8 @@ def sync_ams_state(printer_id: int, current_user: dict = Depends(require_action(
     if repair_numbers and received_at is not None and fresh_report(False, time.time() - received_at):
         db.flush()
         repair_phantom_slots(sqlalchemy_runner(db), printer_id, repair_numbers)
+    # A newer complete receipt can arrive while this sync updates the trays.
+    write_units()
     db.commit()
     return {
         "success": True, "printer_id": printer_id, "printer_name": printer.name,
