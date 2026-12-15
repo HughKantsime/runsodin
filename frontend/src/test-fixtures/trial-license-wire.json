@@ -33,6 +33,7 @@
       "rbac",
       "sso",
       "usage_reports",
+      "visit_list",
       "webhooks",
       "white_label"
     ],

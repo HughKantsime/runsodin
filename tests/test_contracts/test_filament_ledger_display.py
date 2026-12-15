@@ -384,12 +384,19 @@ def test_local_filament_mutation_routes_reject_configured_printer(db, fake):
         lambda: asyncio.run(
             manual_slot_assignment(9, 1, ManualSlotAssignment(color="changed"), user, db)
         ),
-        lambda: update_printer(9, PrinterUpdate(slot_count=5), user, db),
+        lambda: update_printer(9, PrinterUpdate(slot_count=8), user, db),
     ):
         with pytest.raises(HTTPException) as err:
             action()
         assert err.value.status_code == 409
     db.rollback()
+
+
+def test_invalid_bambu_count_is_rejected_before_ledger_mutation(db, fake):
+    with pytest.raises(HTTPException) as err:
+        update_printer(9, PrinterUpdate(slot_count=5), {"role": "admin", "group_id": None}, db)
+    assert err.value.status_code == 400
+    assert 'AMS HT' in err.value.detail
 
 
 def test_local_mutations_remain_available_for_unconfigured_printer(db, fake):

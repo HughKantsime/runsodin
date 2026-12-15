@@ -147,8 +147,10 @@ event_bus._bus=InMemoryEventBus()
 bootstrap_monitor_authority()
 bootstrap_monitor_authority()
 assert registry.get_provider("OrderFulfillmentProvider") is provider
-assert len(event_bus._bus._handlers[events.JOB_STARTED])==1
-assert len(event_bus._bus._handlers[events.JOB_COMPLETED])==1
+from modules.notifications.print_started import on_job_started
+from modules.printers import smart_plug
+assert event_bus._bus._handlers[events.JOB_STARTED]==[smart_plug._on_job_started_event, on_job_started]
+assert event_bus._bus._handlers[events.JOB_COMPLETED]==[smart_plug._on_job_completed_event]
 ''')
 
 
@@ -209,12 +211,13 @@ assert not any(event_bus._bus._handlers.values())
 @pytest.mark.parametrize('kind,class_name', [('moonraker','MoonrakerMonitor'),('prusalink','PrusaLinkMonitorThread'),('elegoo','ElegooMonitorThread')])
 def test_real_production_provider_precedes_owned_daemon_discovery(tmp_path,kind,class_name):
     _run_owned_process(tmp_path, f'''from unittest.mock import patch
-from sqlalchemy import event, text
+from sqlalchemy import event
 from modules.printers.monitors import {kind}_monitor as monitor
 from modules.orders.production import OrderFulfillmentService
 from core.registry import registry
-with monitor.engine.begin() as connection:
-    connection.execute(text("CREATE TABLE printers(id INTEGER PRIMARY KEY,name TEXT,api_host TEXT,api_key TEXT,api_type TEXT,is_active BOOLEAN)"))
+from core.db import engine
+from core.schema import bootstrap_database
+bootstrap_database(engine)
 registry._providers={{}}
 seen=[]
 def before_query(connection,cursor,statement,parameters,context,executemany):
@@ -225,7 +228,9 @@ with patch.object(monitor,"{class_name}") as transport:
     result=monitor.start_{kind}_monitors()
     assert result==[]
     transport.assert_not_called()
-assert len(seen)==1 and "FROM printers" in seen[0]
+sweep, discovery = seen
+assert sweep.strip().startswith("DELETE FROM plug_energy_open")
+assert discovery.startswith("SELECT ") and "FROM printers WHERE api_type='{kind}'" in discovery
 ''')
 
 

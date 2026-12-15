@@ -421,6 +421,8 @@ def test_reconnect_bit_removal_matches_base(inventory, v2_offline_monitor, offli
             assert slot.pop('externally_fed') is False
             # Added after the base capture (B232); this telemetry names no nozzle.
             assert slot.pop('nozzle') is None
+            # B71a: without a complete unit roster neither slot is excluded.
+            assert slot.pop('reported_by_printer') is True
         normalized = [dict(s, loaded_at=bool(s['loaded_at']), observed_state=bool(s['observed_state'])) for s in slots]
         return rows, sha256(json.dumps(normalized, sort_keys=True).encode()).hexdigest()
 
@@ -444,7 +446,7 @@ def test_reconnect_bit_removal_matches_base(inventory, v2_offline_monitor, offli
 
 
 @pytest.mark.parametrize('model', ['P1S', 'H2D'])
-def test_first_bits_without_a_roster_matches_base(inventory, offline_store, model):
+def test_first_bits_without_a_roster_preserve_ht_contents(inventory, offline_store, model):
     send, view, _ = inventory
     offline_store.execute(text('UPDATE printers SET model=:model WHERE id=199'), {'model': model})
     offline_store.execute(text("INSERT INTO filament_slots(printer_id,slot_number,filament_type,color_hex) "
@@ -452,7 +454,8 @@ def test_first_bits_without_a_roster_matches_base(inventory, offline_store, mode
     offline_store.commit()
     send({'ams': {'tray_exist_bits': '0'}})
     ht, = view()['filament_slots']
-    assert (ht['slot_number'], ht['filament_type'], ht['color_hex'], ht['assigned_spool_id']) == (17, 'empty', None, None)
+    # B71a: bits without a known tray roster cannot prove an HT tray is empty.
+    assert (ht['slot_number'], ht['filament_type'], ht['color_hex'], ht['assigned_spool_id']) == (17, 'PETG', '123456', None)
 
 
 @pytest.mark.parametrize('field,value', [('tray_color', '12AB34FF'), ('tray_type', 'PETG'), ('tray_info_idx', 'GFA99')])

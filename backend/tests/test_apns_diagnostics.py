@@ -145,6 +145,7 @@ def test_startup_warning(review_db, monkeypatch, caplog, registered, configured,
 def test_safe_copy_and_all_category_mappings():
     from modules.push.policy import CATEGORIES, safe_copy
     assert CATEGORIES == {
+        'print_started': 'PRINT_STARTED',
         'print_complete': 'PRINT_COMPLETE', 'print_failed': 'PRINT_FAILED',
         'print_paused': 'PRINT_PAUSED', 'print_cancelled': 'PRINT_CANCELLED',
         'printer_error': 'HMS_ERROR', 'spaghetti_detected': 'SPAGHETTI_DETECTED',

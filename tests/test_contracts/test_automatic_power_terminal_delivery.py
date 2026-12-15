@@ -49,10 +49,12 @@ def terminal_environment(review_db, auto_power, monkeypatch):
 def test_real_monitor_bootstrap_installs_power_subscribers_once(terminal_environment):
     from core import events
     from core.monitor_bootstrap import bootstrap_monitor_authority
+    from modules.notifications.print_started import on_job_started
+    from modules.printers import smart_plug
     _,bus,_,_,_,_ = terminal_environment
     bootstrap_monitor_authority()
-    assert len(bus._handlers[events.JOB_STARTED]) == 1
-    assert len(bus._handlers[events.JOB_COMPLETED]) == 1
+    assert bus._handlers[events.JOB_STARTED] == [smart_plug._on_job_started_event, on_job_started]
+    assert bus._handlers[events.JOB_COMPLETED] == [smart_plug._on_job_completed_event]
 
 
 @pytest.mark.parametrize('source', ['mqtt', 'moonraker'])

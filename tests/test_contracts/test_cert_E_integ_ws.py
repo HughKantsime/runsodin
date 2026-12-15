@@ -74,15 +74,18 @@ with TestClient(app) as client:
         from core.db import engine
         from sqlalchemy import text as _t
         with engine.connect() as c:
-            from core.db import engine
-        from sqlalchemy import text as _t
-        with engine.connect() as c:
-            expected = c.execute(_t("SELECT COUNT(*) FROM ws_events")).scalar_one()
-        STAGE.append("replayed, expecting %d frames" % expected)
-        while len(out["frames"]) < expected:
+            events = [json.loads(data) for data in c.execute(_t("SELECT data FROM ws_events ORDER BY id")).scalars()]
+        # Start alerts are opt-in. The job start itself still reaches the viewer.
+        alert, = [event for event in events if event["type"] == "alert_new"]
+        assert alert["data"]["alert_type"] == "print_started"
+        assert alert["_audience"] == {"user_ids": []}
+        expected = [event["type"] for event in events if event is not alert]
+        STAGE.append("replayed, expecting %d frames" % len(expected))
+        while len(out["frames"]) < len(expected):
             msg = ws.receive_json()
             if msg.get("type") == "ping":
                 continue
+            assert msg["type"] == expected[len(out["frames"])]
             out["frames"].append(msg)
             STAGE.append("got %d" % len(out["frames"]))
     after = client.get("/api/v1/printers/9001", headers=bearer)

@@ -279,7 +279,10 @@ def test_no_claim_packet_outcomes_match_57329df9_byte_for_byte(case, monkeypatch
         traces.append(calls[:])
     snapshot.close()
     assert results[0] == results[1]
-    assert traces[0] == traces[1]
+    # B71a restores saved HT labels once before processing the first delta.
+    restore = ["CONNECT", "SELECT p.created_at,c.value FROM printers p JOIN system_config c ON c.key=? "
+                          "WHERE p.id=? AND p.api_type='bambu'"]
+    assert traces[1] == restore + traces[0]
 
 
 def test_recovery_retain_cannot_bind_receipt_to_pending_row(case):

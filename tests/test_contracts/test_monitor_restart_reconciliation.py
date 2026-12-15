@@ -412,8 +412,11 @@ def test_failing_recovery_backs_off_instead_of_retrying_every_report(manual_bamb
     case = manual_bambu
     monitor = case.monitor()
     monitor._state['gcode_state'] = 'IDLE'
-    # Publish the independent evidence cache before the outage. Freeze only its
-    # refresh clock so these counts measure recovery attempts, not cache retries.
+    # Prime both independent caches before the outage so the connection count
+    # measures recovery alone, including on the first status packet.
+    from core.printer_display_facts import restore_ht
+    with mqtt_printer.get_db() as conn:
+        restore_ht(conn, monitor)
     stamp = time.time()
     monkeypatch.setattr(monitor_observations, 'time', SimpleNamespace(time=lambda: stamp))
     observe_mqtt(monitor, SimpleNamespace(mqtt_retained=False), {'gcode_state': 'IDLE'}, mqtt_printer)

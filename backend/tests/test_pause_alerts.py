@@ -120,7 +120,10 @@ def test_bambu_pause_transition_including_preprint(monkeypatch, previous):
     monitor.name = 'H2D'
     monitor._current_job_id = None
     monitor._state = {'hms': [{'attr': 0x07007000, 'code': 0x00020002}], 'layer_num': 0}
-    def started():
+    monitor._start_witnessed = previous == 'PREPARE'
+    starts = []
+    def started(*, witnessed):
+        starts.append(witnessed)
         monitor._current_job_id = 42
     monitor._job_started = started
     calls = []
@@ -129,6 +132,7 @@ def test_bambu_pause_transition_including_preprint(monkeypatch, previous):
         calls.append((args, kwargs))
     monkeypatch.setattr(job_timeline, 'for_printer', observed)
     monitor._on_state_change(previous, 'PAUSE')
+    assert starts == ([] if previous == 'RUNNING' else [previous == 'PREPARE'])
     assert len(calls) == (0 if previous == 'PAUSE' else 1)
     if calls:
         assert calls[0][0] == (9, 'paused')

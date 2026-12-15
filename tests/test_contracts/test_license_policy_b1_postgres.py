@@ -111,7 +111,8 @@ def test_postgres_exempt_attempt_capture_and_retire(native_pg, tier_license, mon
         initial = policy.reconcile(db); db.commit()
     assert initial['printers'] == [1]
     with Session(native_pg) as db:
-        p = policy.replace_selection(db, printers=[2], users=[1], expected_revision=initial['revision'], actor=1)
+        p = policy.replace_selection(db, printers=[2], users=[1], expected_revision=initial['revision'], actor=1,
+                                     confirmed_printers=[1])
         db.commit()
     assert p['exempt_attempts']['1']['kind'] == 'observed'
     with Session(native_pg) as db:

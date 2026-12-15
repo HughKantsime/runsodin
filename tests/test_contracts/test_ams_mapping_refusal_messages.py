@@ -176,7 +176,8 @@ def test_vector_entries_refusals_name_filament_id():
 def test_slot_feed_policy_names_unreported_ht_slot():
     engine = create_engine('sqlite:///:memory:')
     with engine.connect() as conn:
-        conn.execute(text('CREATE TABLE printers (id INTEGER PRIMARY KEY, api_type TEXT, created_at TEXT)'))
+        conn.execute(text('CREATE TABLE printers (id INTEGER PRIMARY KEY, api_type TEXT, created_at TEXT, '
+                          'model TEXT, machine_type TEXT, installed_nozzles TEXT, slot_count INTEGER, ams_reported_units TEXT)'))
         conn.execute(text('CREATE TABLE system_config (key TEXT PRIMARY KEY, value TEXT)'))
         conn.execute(text('CREATE TABLE filament_slots (printer_id INTEGER, slot_number INTEGER, do_not_feed BOOLEAN, do_not_feed_note TEXT)'))
         conn.execute(text("INSERT INTO printers (id, api_type, created_at) VALUES (9, 'bambu', '2026-01-01')"))
