@@ -159,6 +159,7 @@ _ALLOWED_PYTHON_MIGRATIONS = frozenset(
         "core.schema.migrations.096_power_unsent",
         "core.schema.migrations.097_store_orders",
         "core.schema.migrations.098_power_attested",
+        "core.schema.migrations.099_timelapse_archive",
         "core.schema.migrations.036_ctec_pilot",
     }
 )

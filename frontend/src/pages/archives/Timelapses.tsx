@@ -110,6 +110,7 @@ export default function Timelapses() {
     {!rows.isLoading && !rows.isError && !items.length && <p>No recordings match these filters.</p>}
     <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">{items.map(row => <article key={row.id} className="border rounded-lg p-4 space-y-2"><h2>{row.printer_name || `Printer ${row.printer_id}`}</h2><p>Recording {row.id}: {row.status}, {row.frame_count} frames</p>
       {row.needs_attention && <p className="text-sm [overflow-wrap:anywhere]"><strong>Needs attention.</strong> {row.attention_reason}</p>}
+      {row.archived_at && <p className="text-sm font-medium">Copied to archive · {parseServerDate(row.archived_at).toLocaleDateString()}</p>}
       {row.created_at && <p>{parseServerDate(row.created_at).toLocaleString()}</p>}
       {durationLabel(row.duration_seconds) !== null && <p>{durationLabel(row.duration_seconds)}</p>}
       {Number.isInteger(row.print_job_id) && (row.print_job_id ?? 0) > 0 && (row.print_name ? <p className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{row.print_name}<span className="block text-sm text-[var(--brand-text-muted)]">Job #{row.print_job_id}</span></p> : <p>Job #{row.print_job_id}</p>)}

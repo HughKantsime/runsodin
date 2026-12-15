@@ -122,6 +122,7 @@ and browser reachability check. Cellular and native-device validation is owner-r
 - Exit with Escape or X button
 
 ### 2.7 Timelapse Management (v1.2.0)
+- Optional [timelapse archive](docs/BACKUP_RESTORE_RUNBOOK.md#timelapse-archive) in Settings → System. ODIN keeps originals and verifies each copy by size and SHA-256. Timelapses shows the copy date. Database backups do not include videos.
 - Supervisord daemon (`timelapse_capture.py`) polls go2rtc every 30 seconds
 - Captures JPEG frames for printers with `timelapse_enabled=True` while printing
 - Stitches frames to MP4 via ffmpeg when print completes

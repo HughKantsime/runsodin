@@ -164,6 +164,9 @@ POST027_RAW_TABLES = {
         "store_order_lines": frozenset("id owner channel external_order_id external_line_id order_name ordered_at fulfilment_status shipping_method variant_id sku title quantity state order_id created_at".split()),
         "store_sync_state": frozenset("owner channel last_attempt_at last_success_at last_error_code failures next_attempt_at".split()),
     },
+    "python:099-timelapse-archive": {
+        "timelapse_archive_copies": frozenset("nonce timelapse_id digest byte_count relative_name temporary_name phase reason attempts next_attempt_at created_at updated_at verified_at".split()),
+    },
     "python:098-power-attested": {
         "power_operation_observations": frozenset("operation_nonce host_boot_id first_seen_boottime_ns".split()),
     },

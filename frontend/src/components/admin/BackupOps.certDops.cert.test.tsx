@@ -21,6 +21,7 @@ vi.mock('../../permissions', () => ({ clearSensitiveBrowserState: vi.fn() }))
 vi.mock('./TroubleshootingPanel', () => ({ default: () => null }))
 vi.mock('./DataRetentionSettings', () => ({ default: () => null }))
 vi.mock('./TimelapseFrames', () => ({ default: () => null }))
+vi.mock('./TimelapseArchive', () => ({ default: () => null }))
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }))
 
 const transport = vi.fn()

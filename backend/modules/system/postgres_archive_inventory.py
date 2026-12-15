@@ -49,6 +49,8 @@ def _toc_inventory(toc: str) -> service.PostgreSQLTOCInventory:
 
 def _archive_tables(contract, power_era):
     tables = service.canonical_tables() if contract is None else service.canonical_tables(_contract=contract)
+    if power_era is not None and power_era < 99:
+        tables = tables - {'timelapse_archive_copies'}
     if power_era in (95, 96, 97):
         tables = tables - {'power_operation_observations'}
     if power_era in (95, 96):
@@ -219,11 +221,11 @@ def _validated_restore_list(
     toc = service._run_pg_tool(
         ["pg_restore", "--list", str(archive)], database_url, password_file, directory
     )
-    # Data loads also run outside validation (apply and rollback). Only the three
-    # verified predecessor ledgers may lack the observation table on this path.
+    # Apply and rollback must independently identify the exact predecessor ledger.
     if (phase == 'data' and trusted_prevalidated and _contract is None
-            and 'power_operation_observations' in service.canonical_tables()
-            and 'TABLE public power_operation_observations' not in service._toc_inventory(toc).structure):
+            and any(name in service.canonical_tables() and
+                    'TABLE public ' + name not in service._toc_inventory(toc).structure
+                    for name in ('power_operation_observations', 'timelapse_archive_copies'))):
         from modules.system.pre026_restore_stage import identify_contract, POWER_ERAS
         power_era = POWER_ERAS.get(identify_contract(archive, database_url, password_file, directory))
     service.validate_archive_toc(

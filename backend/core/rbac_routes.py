@@ -451,6 +451,7 @@ WRITE_EXEMPTIONS: dict[tuple[str, str], str] = {
         ("PUT", "/api/config"), ("PUT", "/api/config/ip-allowlist"), ("PUT", "/api/config/mqtt-republish"),
         ("GET", "/api/config/timelapse-frames"), ("PUT", "/api/config/timelapse-frames"),
         ("GET", "/api/config/timelapse-frames/storage"),
+        ("GET", "/api/config/timelapse-archive"), ("PUT", "/api/config/timelapse-archive"),
         ("PUT", "/api/config/filament-check"),  # pre-dispatch filament check mode and margin, audited
         ("POST", "/api/config/mqtt-republish/test"), ("PUT", "/api/config/quiet-hours"), ("PUT", "/api/config/retention"),
         ("PUT", "/api/config/temperature-alerts"), ("PUT", "/api/config/printer-offline"),

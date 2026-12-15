@@ -93,7 +93,12 @@ def _validate_current_postgres_restore(
         )
         service.validate_archive_toc(canonical_toc, allow_unresolved_structure=True)
         allowed_structure = service._toc_inventory(canonical_toc).structure
-        if power_era is not None:
+        if power_era is not None and power_era < 99:
+            allowed_structure = allowed_structure - {
+                'TABLE public timelapse_archive_copies',
+                'CONSTRAINT public timelapse_archive_copies timelapse_archive_copies_pkey',
+            }
+        if power_era in (95, 96, 97):
             allowed_structure = allowed_structure - {
                 'TABLE public power_operation_observations',
                 'CONSTRAINT public power_operation_observations power_observation_pk',
@@ -122,7 +127,7 @@ def _validate_current_postgres_restore(
             allowed_structure=allowed_structure, power_era=power_era)
         canonical_schema = service._schema_sql_evidence(canonical_archive, maintenance_url, maintenance_password_file,
             paths.backups, schema_descriptors=original_structure)
-        validate_schema_sql(original_schema, canonical_schema, pre096=power_era == 95, pre098=power_era is not None)
+        validate_schema_sql(original_schema, canonical_schema, pre096=power_era == 95, pre098=power_era in (95, 96, 97))
         # Only data enters a canonical source-created schema. Archive DDL is never executed.
         service._restore_postgres_archive(archive, validation_url, maintenance_password_file, paths.backups)
         validation_engine = service.create_database_engine(

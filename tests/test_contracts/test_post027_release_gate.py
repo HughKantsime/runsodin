@@ -71,7 +71,7 @@ def test_every_recorded_release_ledger_is_current_or_routed_by_a_bundle(fake_pg_
     from core.schema import bootstrap
     registry = POST027_MIGRATIONS
     if future:
-        registry += (("python:099-future-synthetic", "core.schema.migrations.099_future"),)
+        registry += (("python:999-future-synthetic", "core.schema.migrations.999_future"),)
     monkeypatch.setattr(bootstrap, 'POST027_MIGRATIONS', registry)
     current = [migration_id for migration_id, _ in registry]
     releases = _releases()
@@ -130,11 +130,11 @@ def test_every_ledger_variant_an_archive_can_record_is_routed_or_refused_by_name
     from modules.system.pre026_restore_stage import identify_contract, PRESERVED029, PRESERVED034, PRESERVED035, PRESERVED036, PRESERVED037, PRESERVED038, PRESERVED039, PRESERVED040, PRESERVED043, PRESERVED044, PRESERVED045, PRESERVED046, PRESERVED053, PRESERVED055, PRESERVED056, PRESERVED057, PRESERVED060, PRESERVED062, PRESERVED065, PRESERVED066, PRESERVED086
     tmp_path, archive = fake_pg_restore
     from core.schema import bootstrap
-    # The synthetic 099 registry is a future build: under it a released ledger such as 2.0.0's
+    # The synthetic 999 registry is a future build: under it a released ledger such as 2.0.0's
     # is an intermediate prefix by construction (that release's archives would then need a
     # preservedNNN bundle), so the stranding check applies to the real registry only.
     registries = [(POST027_MIGRATIONS, True),
-                  (POST027_MIGRATIONS + (("python:099-future-synthetic", "core.schema.migrations.099_future"),), False)]
+                  (POST027_MIGRATIONS + (("python:999-future-synthetic", "core.schema.migrations.999_future"),), False)]
     for registry, real in registries:
         monkeypatch.setattr(bootstrap, "POST027_MIGRATIONS", registry)
         _variants(tmp_path, archive, monkeypatch, [migration_id for migration_id, _ in registry], check_released=real)
@@ -178,8 +178,9 @@ def _variants(tmp_path, archive, monkeypatch, current, check_released=True):
                 assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED065
             elif frozenset(base + prefix) == __import__('core.schema.preserved066', fromlist=['ledger_ids']).ledger_ids():
                 assert identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path) is PRESERVED066
-            elif (base_name == '027' and current[-1] == 'python:098-power-attested'
-                  and prefix in (current[:-3], current[:-2], current[:-1])):
+            elif (base_name == '027' and prefix and prefix[-1] in (
+                    'python:095-ams-reported-units', 'python:096-power-unsent',
+                    'python:097-store-orders', 'python:098-power-attested')):
                 from modules.system.pre026_restore_stage import POWER_ERAS
                 contract = identify_contract(archive, 'postgresql://o@pg/odin', None, tmp_path)
                 assert POWER_ERAS[contract] == int(prefix[-1].split(':')[1][:3])

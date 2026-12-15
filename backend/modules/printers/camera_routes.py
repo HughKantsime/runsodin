@@ -86,6 +86,8 @@ def list_timelapses(
     items = q.offset(offset).limit(limit).all()
     names = _timelapse_print_names(db, items, current_user)
     attention = timelapse_leftovers.attention(db, items, current_user)
+    from modules.archives.services import timelapse_archive_badges
+    archived = timelapse_archive_badges(db, items)
     return {
         "total": total,
         "offset": offset,
@@ -103,6 +105,7 @@ def list_timelapses(
                 "file_size_mb": t.file_size_mb,
                 "status": t.status,
                 **attention.get(t.ownership_operation_id, {}),
+                **archived.get(t.ownership_operation_id, {}),
                 "created_at": t.created_at.isoformat() if t.created_at else None,
                 "completed_at": t.completed_at.isoformat() if t.completed_at else None,
             }

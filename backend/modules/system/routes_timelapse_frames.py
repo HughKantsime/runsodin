@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy.orm import Session
 
 from core.audit import log_audit
@@ -12,7 +12,7 @@ from core.system_config_values import write_config_text
 from core.timelapse_frame_retirement import SETTING, enabled
 from core.timelapse_manifest import ManifestUnavailable
 from core.timelapse_media_lock import MediaGuardUnavailable
-from modules.archives.services import timelapse_frame_storage
+from modules.archives.services import timelapse_frame_storage, archive_status, configure_archive
 
 router = APIRouter()
 TIMELAPSE_ROOT = Path('/data/timelapses')
@@ -41,3 +41,26 @@ def storage(current_user: dict = Depends(require_superadmin()), db: Session = De
         return timelapse_frame_storage(db, TIMELAPSE_ROOT)
     except (MediaGuardUnavailable, ManifestUnavailable, OSError):
         raise HTTPException(503, 'Timelapse storage is unavailable. Try again shortly.') from None
+
+
+class ArchiveSetting(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    enabled: StrictBool
+    days: int = Field(strict=True, ge=0, le=3650)
+
+
+@router.get('/config/timelapse-archive', tags=['Config'])
+def get_archive(current_user: dict = Depends(require_superadmin()), db: Session = Depends(get_db)):
+    return archive_status(db, TIMELAPSE_ROOT)
+
+
+@router.put('/config/timelapse-archive', tags=['Config'])
+def set_archive(body: ArchiveSetting, current_user: dict = Depends(require_superadmin()), db: Session = Depends(get_db)):
+    try:
+        configure_archive(db, TIMELAPSE_ROOT, body.enabled, body.days)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from None
+    log_audit(db, 'config.updated', 'system', details={
+        'keys': ['timelapse_archive'], 'timelapse_archive': body.model_dump()})
+    db.commit()
+    return archive_status(db, TIMELAPSE_ROOT)

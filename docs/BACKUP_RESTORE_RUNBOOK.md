@@ -22,6 +22,33 @@ Older ODIN releases do not enforce paid device binding. Roll out the new ODIN ve
 - Record start/end timestamps, archive size/hash, operator, outcome, recovery action, and approved expiry. Do not copy row contents into the record.
 - RPO and RTO are measured drill results, not promises. Run `make test-database-parity CANDIDATE_PYTHON=python3.11` and retain its HTML report.
 
+## Timelapse archive
+
+ODIN keeps the original videos in this version. Archiving is off by default.
+Database backups contain the copy records, **not the videos**. Back up your video folders separately.
+
+1. Mount a dedicated, writable folder on the host. If you use a network drive, confirm that it is mounted before you start ODIN or turn on archiving. Keep it separate from the data and timelapse folders.
+2. Mount that folder in the container and set `ODIN_TIMELAPSE_ARCHIVE_DIR` to the path **inside** the container. For Enterprise, add the same mount and setting to both the backend and vision containers. For example, add these entries to each service in your Compose file, keeping its other settings.
+
+   ```yaml
+   volumes:
+     - type: bind
+       source: /mnt/video-archive
+       target: /archive
+       bind:
+         create_host_path: false
+   environment:
+     ODIN_TIMELAPSE_ARCHIVE_DIR: /archive
+   ```
+
+3. Recreate the containers. As a platform administrator, open **Settings → System → Timelapse archive**. Choose an age from 0 to 3650 days and turn on copying. The default is 14 days. Zero includes newly finished videos.
+4. Keep the hidden `.odin-archive` file in place. It identifies this installation. If the folder goes offline, check the mount and restore the original marker. ODIN never creates the archive folder or replaces a missing marker.
+
+ODIN checks each copy before showing **Copied to archive** on the Timelapses page.
+Controlled, Education and shared recordings stay in ODIN, as do recordings that need attention, are being edited or cannot be verified.
+Deleting a recording also queues its archive copy for deletion. The same applies if a recording becomes restricted. Turning off new copies does not cancel these deletions. Keep the mount and setting available until the queue is empty.
+After a database restore, ODIN checks saved copies again. If the name or contents differ, it leaves the file alone and reports the problem in Settings.
+
 ## SQLite backup
 
 1. Confirm the data volume has sufficient free space. ODIN requires at least twice the live database size or 16 MiB, whichever is greater.

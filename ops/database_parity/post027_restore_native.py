@@ -293,6 +293,25 @@ def restore_pre096_power_guard(c):
     migration.legacy.validate(c)
 
 
+def prepare_power_source(c, current_era, version, post_ids):
+    """Build the exact source ledger before seeding the four power histories."""
+    from sqlalchemy import text
+    if current_era >= 99:
+        c.exec_driver_sql('DROP TABLE timelapse_archive_copies')
+        c.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id='python:099-timelapse-archive'"))
+    if version == 95:
+        restore_pre096_power_guard(c)
+    elif version in (96, 97):
+        restore_pre098_power_guard(c)
+    if version < 97:
+        c.exec_driver_sql('DROP TABLE store_order_lines')
+        c.exec_driver_sql('DROP TABLE store_sync_state')
+        c.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id='python:097-store-orders'"))
+    source_ids = set(c.execute(text('SELECT migration_id FROM odin_schema_migrations')).scalars())
+    assert source_ids.intersection(post_ids) == {key for key in post_ids
+                                                if int(key.split(':')[1][:3]) <= version}
+
+
 def stage_power_operation(c, pid):
     from core.power_target_operations import PowerFacts, _stage_operation
     return _stage_operation(c, PowerFacts(pid, f'{pid:064x}', 'a' * 64, f'{pid:064x}', 'manual_on',
@@ -565,7 +584,7 @@ def main():
         timings.start(block, 'identify archive')
         identify = stage.identify_contract
         def identify_future(*a):
-            registry = bootstrap.POST027_MIGRATIONS + (('python:099-future-synthetic', 'core.schema.migrations.099_future'),)
+            registry = bootstrap.POST027_MIGRATIONS + (('python:999-future-synthetic', 'core.schema.migrations.999_future'),)
             with patch.object(bootstrap, 'POST027_MIGRATIONS', registry):
                 return identify(*a)
         routing = patch.object(stage, 'identify_contract', identify_future) if set(ledger060) >= set(post_ids) else nullcontext()
@@ -868,7 +887,7 @@ def main():
         timings.start(block, 'identify archive')
         identify = stage.identify_contract
         def identify_future(*a):
-            registry = bootstrap.POST027_MIGRATIONS + (('python:099-future-synthetic', 'core.schema.migrations.099_future'),)
+            registry = bootstrap.POST027_MIGRATIONS + (('python:999-future-synthetic', 'core.schema.migrations.999_future'),)
             with patch.object(bootstrap, 'POST027_MIGRATIONS', registry):
                 return identify(*a)
         routing = patch.object(stage, 'identify_contract', identify_future) if set(ledger057) >= set(post_ids) else nullcontext()
@@ -930,7 +949,8 @@ def main():
         def dump_released(database, path):
             b._run_pg_tool(['pg_dump','--format=custom','--schema','public','--no-owner','--no-privileges','--no-comments','--file',str(path),'--dbname',server+'/'+database],maintenance,str(credential),root)
         # Exercise both historical guards and attested rows via real data-only import.
-        if current_era == 98:
+        power_cases = []
+        if current_era >= 98:
             for version in (95, 96, 97, 98):
                 power_block = f'released056-power{version}'
                 timings.start(power_block, 'source bootstrap')
@@ -939,13 +959,7 @@ def main():
                 timings.start(power_block, 'seed power history')
                 query = text('SELECT * FROM power_target_operations ORDER BY printer_id')
                 with power_source.begin() as c:
-                    if version == 95:
-                        restore_pre096_power_guard(c)
-                    elif version in (96, 97):
-                        restore_pre098_power_guard(c)
-                    if version < 97:
-                        c.exec_driver_sql('DROP TABLE store_order_lines, store_sync_state')
-                        c.execute(text("DELETE FROM odin_schema_migrations WHERE migration_id='python:097-store-orders'"))
+                    prepare_power_source(c, current_era, version, post_ids)
                     stage_power_history(c)
                     if version == 98:
                         historical_power_rows(c)
@@ -996,6 +1010,8 @@ def main():
                             raise AssertionError('Restored power command allowed replay')
                 restored.dispose()
                 timings.finish()
+                power_cases.append(version)
+        assert power_cases == [95, 96, 97, 98], 'Historical power restore cases did not all run'
 
         archive056 = root/'released056.dump'
         timings.start(block, 'pg_dump')
@@ -1112,6 +1128,10 @@ def main():
             c.execute(text("INSERT INTO timelapse_ownership_anchors(operation_id,timelapse_id,printer_id,filename,owner_state,"
                            "ownership_source,capture_printer_shared) VALUES('roundtrip033',1,1,'roundtrip.mp4','unresolved','capture_unresolved',FALSE)"))
             c.execute(text("INSERT INTO " + TENANCY + "(operation_id,captured_single_tenant) VALUES('roundtrip033',TRUE)"))
+            # Migration 099: keep the receipt, but require verification on the restored mount.
+            c.execute(text("INSERT INTO timelapse_archive_copies(nonce,timelapse_id,digest,byte_count,"
+                           "relative_name,phase,verified_at) VALUES('roundtrip099',990099,:digest,123,"
+                           "'2026/roundtrip.mp4','verified',CURRENT_TIMESTAMP)"), {'digest': 'a'*64})
             # Migration 034: an undispatched alert outbox row (with its job) survives too.
             c.execute(text("INSERT INTO jobs(id,item_name,status) VALUES(990034,'roundtrip034','pending')"))
             c.execute(text("INSERT INTO " + OUTBOX + "(job_id,alert_kind) VALUES(990034,'queue_added')"))
@@ -1188,6 +1208,7 @@ def main():
             c.execute(text("UPDATE system_config SET value='\"after-backup\"' WHERE key='historical_marker'"))
             c.execute(text("DELETE FROM " + DEFERRED))
             c.execute(text("DELETE FROM " + TENANCY))
+            c.execute(text("DELETE FROM timelapse_archive_copies WHERE nonce='roundtrip099'"))
             c.execute(text("DELETE FROM " + OUTBOX))
             for table035 in ('production_stock_additions','production_acceptances','production_recipes'):
                 c.execute(text('DELETE FROM '+table035))
@@ -1201,6 +1222,9 @@ def main():
             assert c.execute(text("SELECT id,title FROM " + DEFERRED)).all() == [('roundtrip032', 'kept')]
             assert c.execute(text("SELECT operation_id,captured_single_tenant FROM " + TENANCY)).all() == [('roundtrip033', True)]
             assert c.execute(text("SELECT job_id,alert_kind,attempts FROM " + OUTBOX)).all() == [(990034, 'queue_added', 0)]
+            assert c.execute(text("SELECT timelapse_id,digest,byte_count,relative_name,phase,verified_at "
+                                  "FROM timelapse_archive_copies WHERE nonce='roundtrip099'")).one() == (
+                990099, 'a'*64, 123, '2026/roundtrip.mp4', 'claimed', None)
             assert c.execute(text("SELECT external_id,density_g_cm3,multi_color_hexes,multi_color_direction,"
                                   "spoolman_filament_id,custom_fields FROM filament_library WHERE id=990046")).one() == (
                 'catalogue-roundtrip', 1.24, ['112233', '445566'], 'coaxial', 990046, {'batch': 'F-42'})

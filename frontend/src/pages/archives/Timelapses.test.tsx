@@ -214,3 +214,9 @@ test('operators see why a recording needs attention without a release action', a
   expect(await screen.findByText(/A frame is missing/)).toBeVisible()
   expect(screen.queryByRole('button', { name: /Release recording/ })).toBeNull()
 })
+
+test('shows the verification date only on archived recordings', async () => {
+  api.list.mockResolvedValue({ timelapses: [row, { ...row, id: 18, archived_at: '2026-11-15T12:00:00Z' }], total: 2 })
+  mount()
+  expect(await screen.findByText(/Copied to archive.*2026/)).toBeInTheDocument()
+})

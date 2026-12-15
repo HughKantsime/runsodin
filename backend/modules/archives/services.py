@@ -49,3 +49,18 @@ def start_filament_sweeper(interval=60):
 def timelapse_frame_storage(db, root):
     from .timelapse_frame_storage import frame_storage
     return frame_storage(db, root)
+
+
+def archive_status(db, root):
+    from .timelapse_archive import status
+    return status(db, root)
+
+
+def configure_archive(db, root, enabled, days):
+    from .timelapse_archive import configure
+    configure(db, root, enabled, days)
+
+
+def timelapse_archive_badges(db, items):
+    from .timelapse_archive import badges
+    return badges(db, items)

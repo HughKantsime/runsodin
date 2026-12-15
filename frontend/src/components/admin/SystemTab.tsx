@@ -9,6 +9,7 @@ import BackupRestore from './BackupRestore'
 import TroubleshootingPanel from './TroubleshootingPanel'
 import DataRetentionSettings from './DataRetentionSettings'
 import TimelapseFrames from './TimelapseFrames'
+import TimelapseArchive from './TimelapseArchive'
 import ReportScheduleManager from './ReportScheduleManager'
 import ChargebackReport from './ChargebackReport'
 import { useLicense } from '../../LicenseContext'
@@ -538,6 +539,7 @@ export default function SystemTab() {
         </div>
       </Card>
       <TimelapseFrames />
+      <TimelapseArchive />
       {/* Data Retention */}
       <Card padding="lg" className="mb-4 md:mb-6">
         <DataRetentionSettings />
