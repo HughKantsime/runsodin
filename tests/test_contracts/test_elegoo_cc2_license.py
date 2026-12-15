@@ -50,14 +50,23 @@ def test_cc2_license_change_after_admission_is_a_clean_refusal(sending, broker, 
     check = Mock(wraps=controls.require_send)
     monkeypatch.setattr(controls, 'require_send', check)
 
+    locked = []
+
     def lock_then_continue(*args, **kwargs):
-        pick(policy_db, [3], [9])
+        # The monitor calls deliver on every tick: change the licence once, when the start is waiting.
+        with controls.engine.connect() as conn:
+            waiting = controls.get(conn, 'cc2_command:59').get('phase') == 'pending'
+        if not locked and (boundary != 'deliver' or waiting):
+            locked.append(check.call_count)
+            pick(policy_db, [3], [9])
         return original(*args, **kwargs)
 
     monkeypatch.setattr(target, method, lock_then_continue)
     ok, reason = sending.send()
     assert len(broker.puts) == 1 and 1020 not in broker.methods()
-    assert check.call_args_list and all(args == call(59, 'N') for args in check.call_args_list)
+    # Admission passes first, except at 'start', where the licence changes before it.
+    assert len(locked) == 1 and (locked[0] == 0) == (boundary == 'start') and check.call_count > locked[0]
+    assert all(args == call(59, 'N') for args in check.call_args_list)
     assert not ok and isinstance(reason, dispatch.NoStartMessage) and 'locked' in reason
     assert sending.claim() is None
     assert policy_db.execute(text('SELECT status, actual_start FROM jobs WHERE id=53')).one() == ('scheduled', None)

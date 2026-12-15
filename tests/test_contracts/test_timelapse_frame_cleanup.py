@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 from importlib import import_module
+from itertools import count
 from types import SimpleNamespace
 
 import pytest
@@ -237,7 +238,9 @@ def test_delete_during_interrupted_removal(encoder, review_db, monkeypatch, boun
     engine, root, tid, _, nonce = value
     # Preparation and retirement share deadlines with their filesystem checks.
     # Exercise the crash boundary independently of time spent waiting on the DB.
-    clock = SimpleNamespace(monotonic=lambda: 100.0)
+    # It still advances a little per reading, so a loop that never ends reaches its deadline.
+    ticks = count()
+    clock = SimpleNamespace(monotonic=lambda: 100.0 + next(ticks) / 10000)
     for module in (timelapse_recovery_evidence, timelapse_digest, timelapse_request_budget,
                    timelapse_staging_fs, timelapse_drain_fs):
         monkeypatch.setattr(module, 'time', clock)

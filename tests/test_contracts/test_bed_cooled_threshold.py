@@ -38,7 +38,8 @@ def test_bed_monitor_uses_the_saved_threshold(review_db, monkeypatch):
     monkeypatch.setattr(alert_dispatch, 'engine', engine)
     monkeypatch.setattr(alert_dispatch, 'dispatch_alert', notify)
     event = Mock()
-    event.wait.return_value = event.is_set.return_value = False
+    event.is_set.return_value = False
+    event.wait.side_effect = [False]  # a second poll fails here instead of looping on the fixed clock
     monkeypatch.setattr(alert_dispatch, 'threading', SimpleNamespace(
         Thread=lambda *, target, **kwargs: SimpleNamespace(start=target), Event=lambda: event))
     alert_dispatch._start_bed_cooled_monitor(9000, 'Cooling printer', attempt)
