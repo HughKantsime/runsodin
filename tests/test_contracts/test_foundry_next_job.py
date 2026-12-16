@@ -1,8 +1,18 @@
 """The job marked for a Foundry printer must agree with the actual automatic sender."""
+from datetime import datetime
+
 import pytest
 from sqlalchemy import event, text
 
+from core.attended_hours import DAYS, set_attended_hours
+from core.farm_time import set_farm_timezone
+from modules.jobs import not_before
+from modules.jobs.completion_summary import next_suggestion
+from modules.jobs.scheduler_job_order import set_job_order
 from modules.printers import dispatch
+from modules.printers.dispatch_loading import preview_jobs
+from modules.printers.models import Printer
+from modules.printers.plate_clear import select_plate_clear
 from tests.test_contracts.test_missing_print_file import MESSAGE, dispatch_case, queue, review_db, window
 
 
@@ -139,8 +149,39 @@ def test_controlled_order_and_visibility_are_separate(pair, tier_license, mark):
     assert [job['id'] for job in floor(client)] == [53]
 
 
+def enable_finish(db, tier_license):
+    tier_license("pro")
+    set_job_order(db, "attended_finish")
+    set_farm_timezone(db, "UTC")
+    set_attended_hours(db, {"enabled": True, "weekly": {day: [["05:00", "22:00"]] for day in DAYS}})
+    db.commit()
+
+
+def test_attended_finish_all_selectors(pair, review_db, tier_license, monkeypatch):
+    _, client, _, sent = pair
+    db = review_db
+    now = datetime(2026, 12, 5, 21)
+    monkeypatch.setattr(not_before, "now_utc", lambda: now)
+    enable_finish(db, tier_license)
+    db.execute(text("UPDATE jobs SET status='pending',priority=3,quantity=1,created_at=:now,"
+                    "duration_hours=CASE id WHEN 53 THEN 2 ELSE 9 END WHERE printer_id=59"), {"now": now})
+    assert next_suggestion(db, db.get(Printer, 59), at=now)["job_id"] == 54
+    db.execute(text("UPDATE jobs SET status='waiting_plate_clear' WHERE printer_id=59"))
+    assert select_plate_clear(db, [59])[0] == {59: 54}
+    db.execute(text("UPDATE jobs SET status='scheduled' WHERE printer_id=59"))
+    db.commit()
+    assert [job["id"] for job in floor(client)] == [54]
+    assert preview_jobs(db.connection(), {59}) == {59: 54}
+    db.rollback()
+    dispatch.attempt_dispatch(59)
+    assert sent == [54]
+
+
 @pytest.mark.parametrize('plate', [False, True])
-def test_whole_floor_read_count_is_constant(pair, plate):
+@pytest.mark.parametrize('attended', [False, True])
+def test_whole_floor_read_count_is_constant(pair, plate, attended, review_db, tier_license):
+    if attended:
+        enable_finish(review_db, tier_license)
     engine, client, _, _ = pair
     def count(start, stop):
         with engine.begin() as conn:
@@ -153,6 +194,9 @@ def test_whole_floor_read_count_is_constant(pair, plate):
                              {'id': pid, 'name': str(pid)})
                 conn.execute(text("INSERT INTO jobs(model_id,item_name,status,printer_id,charged_to_org_id) "
                                   "VALUES(:id,'Part','scheduled',:id,1)"), {'id': pid})
+                if attended:
+                    conn.execute(text("INSERT INTO jobs(model_id,item_name,status,printer_id,charged_to_org_id,quantity,duration_hours) "
+                                      "VALUES(:id,'Other','scheduled',:id,1,1,9)"), {'id': pid})
             if plate:
                 conn.execute(text("UPDATE printers SET wait_for_plate_clear=TRUE WHERE id>=59"))
                 conn.execute(text("INSERT INTO print_jobs(printer_id,job_name,status,started_at,ended_at) "

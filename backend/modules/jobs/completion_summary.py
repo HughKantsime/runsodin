@@ -208,7 +208,7 @@ def eligible(db, job, printer, now=None):
     return True
 
 
-def next_suggestion(db, printer, *, visible=None, at=None, actor=None, include_preview=False):
+def next_suggestion(db, printer, *, visible=None, at=None, actor=None, include_preview=False, order=None):
     from modules.jobs.write_access import can_write_job
     from modules.printers.services import dispatch_unsupported_reason
     unsupported = dispatch_unsupported_reason(printer)
@@ -228,7 +228,8 @@ def next_suggestion(db, printer, *, visible=None, at=None, actor=None, include_p
     candidates = db.query(Job).filter(text(clause)).params(**parameters).filter(Job.status == 'pending', Job.hold.is_(False)).order_by(
         ORM_QUEUE_ORDER).all()
     education_ids = set(db.execute(text('SELECT job_id FROM education_submissions')).scalars())
-    candidates = ordered_jobs(db, candidates, education_ids, now=at)
+    candidates = ordered_jobs(db, candidates, education_ids, now=at, order=order,
+                              bed_clear_minutes=printer.bed_clear_minutes)
     from core import printer_reservations as calendar
     reservations = calendar.windows(db, [printer.id], at).get(printer.id)
     members = calendar.memberships(db, candidates) if reservations else {}

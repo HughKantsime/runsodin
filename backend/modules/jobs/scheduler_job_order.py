@@ -1,8 +1,13 @@
 """Installation-wide ordering of otherwise eligible print jobs."""
-from datetime import timedelta
+from contextlib import nullcontext
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from math import ceil
 from operator import attrgetter
+from typing import Callable, NamedTuple
 
 from sqlalchemy import select, text
+from sqlalchemy.orm import Session
 
 from core.base import DEFAULT_JOB_PRIORITY
 from core.models import SystemConfig
@@ -22,11 +27,19 @@ ORM_QUEUE_ORDER = text(_QUEUE_ORDER.format(job="jobs"))
 
 def get_job_order(db):
     value = db.execute(select(SystemConfig.value).where(SystemConfig.key == KEY)).scalar_one_or_none()
-    return "shortest_first" if value == "shortest_first" else "queue"
+    return value if value in ("shortest_first", "attended_finish") else "queue"
 
 
 def set_job_order(db, mode):
     from sqlalchemy.dialects import postgresql, sqlite
+    if mode == "attended_finish":
+        from fastapi import HTTPException
+        from license_manager import get_license
+        if not get_license().has_feature(mode):
+            if get_job_order(db) == mode:
+                return
+            raise HTTPException(403, "Finish when someone is there requires Pro, Education or Enterprise.",
+                                headers={"X-ODIN-License-Feature": mode})
     dialect = postgresql if db.get_bind().dialect.name == "postgresql" else sqlite
     table = SystemConfig.__table__
     insert = dialect.insert(table).values(key=KEY, value=mode)
@@ -37,25 +50,75 @@ def row_duration(row):
     return known_duration_hours(row.duration_hours, row.build_time_hours, row.quantity)
 
 
-def ordered_jobs(db, rows, education_ids=(), *, now=None, duration=attrgetter("known_duration"), mode=None):
-    """Rows arrive in native queue order, including the database's NULL timestamp order.
+class JobOrder(NamedTuple):
+    mode: str
+    standing: Callable[[datetime, float | None, int | None], float] | None = None
 
-    The stable sort keeps queue position, creation time and ID as the final ties.
-    Education jobs keep their manual queue slots in shortest-first mode.
-    """
+
+def load_job_order(db, now, *, hours=None, zone=None, mode=None):
+    """Resolve once per batch. Keep the saved choice across license and hours changes."""
+    mode = mode or get_job_order(db)
+    if mode != "attended_finish":
+        return JobOrder(mode)
+    from license_manager import get_license
+    from core.attended_hours import get_attended_hours, printer_ready_at
+    from core.farm_time import farm_zone_source
+
+    if not get_license().has_feature(mode):
+        return JobOrder("queue")
+    if hours is None:
+        # Dispatch holds a Connection, while Start next and plate-clear use a Session.
+        with (nullcontext(db) if isinstance(db, Session) else Session(bind=db)) as session:
+            hours = get_attended_hours(session, now=now)
+            zone = farm_zone_source(session)[0]
+    if not hours.get("enabled"):
+        return JobOrder("queue")
+
+    @lru_cache(maxsize=512)
+    def standing(start, duration, clear):
+        if duration is None:
+            return float("inf")
+        try:
+            end = not_before.utc(start).replace(tzinfo=timezone.utc) + timedelta(hours=duration)
+            ready = printer_ready_at(end, hours, zone, bed_clear_minutes=clear)
+        except OverflowError:
+            # A legacy estimate can place the finish beyond datetime's range.
+            return float("inf")
+        # Equal when there is no next window. Known times still precede unknown ones.
+        return ceil((ready - end).total_seconds() / 900) if ready else float("inf")
+
+    return JobOrder(mode, standing)
+
+
+def age_cutoff(now):
+    return not_before.utc(now) - timedelta(hours=48)
+
+
+def age_key(job, cutoff):
+    # No pending-since timestamp: scheduled and held time after this point counts.
+    age_from = max((not_before.utc(t) for t in (job.created_at, job.not_before) if t is not None),
+                   default=None)
+    aged = age_from is not None and age_from < cutoff
+    return not aged, age_from if aged else None
+
+
+def ordered_jobs(db, rows, education_ids=(), *, now=None, duration=attrgetter("known_duration"),
+                 mode=None, order=None, bed_clear_minutes=None):
+    """Stable ties retain native queue order, including the database's NULL timestamp order."""
     queue = education_order(rows, education_ids)
-    if len(queue) < 2 or (mode or get_job_order(db)) == "queue":
+    if len(queue) < 2:
         return queue
-    cutoff = not_before.utc(now or not_before.now_utc()) - timedelta(hours=48)
+    now = now or not_before.now_utc()
+    order = order or load_job_order(db, now, mode=mode)
+    if order.mode == "queue":
+        return queue
+    cutoff = age_cutoff(now)
 
     def key(job):
-        # No pending-since timestamp: scheduled and held time after this point counts.
-        age_from = max((not_before.utc(t) for t in (job.created_at, job.not_before) if t is not None),
-                       default=None)
-        aged = age_from is not None and age_from < cutoff
         hours = duration(job)
         priority = DEFAULT_JOB_PRIORITY if job.priority is None else job.priority
-        return priority, not aged, age_from if aged else None, hours is None, hours
+        rank = order.standing(now, hours, bed_clear_minutes) if order.standing else hours
+        return priority, *age_key(job, cutoff), hours is None, rank
 
     generic = iter(sorted((job for job in queue if job.id not in education_ids), key=key))
     return [job if job.id in education_ids else next(generic) for job in queue]

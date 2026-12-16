@@ -241,10 +241,11 @@ export default function GeneralTab() {
   const canSetReporting = isSuperadmin && !phone
   const queryClient = useQueryClient()
   const lic = useLicense()
+  const canOrderByFinish = lic.hasFeature('attended_finish')
   const [settings, setSettings] = useState({
     spoolman_url: '',
     reporting: 'legacy' as NonNullable<AppConfig['spoolman_usage_reporting']>,
-    jobOrder: 'queue' as 'queue' | 'shortest_first',
+    jobOrder: 'queue' as NonNullable<AppConfig['scheduler_job_order']>,
     gapSeconds: '0',
     blackout_start: '22:30',
     blackout_end: '05:30',
@@ -482,17 +483,29 @@ export default function GeneralTab() {
         <p className="text-sm text-[var(--brand-text-secondary)] mb-4">
           Configure when the scheduler should avoid scheduling prints (e.g., overnight quiet hours).
         </p>
-        <div className="mb-4 max-w-md">
+        <div className="mb-4 min-w-0 max-w-md">
           <label htmlFor="scheduler-job-order" className="block text-sm font-medium mb-1">Job order</label>
           <select id="scheduler-job-order" value={settings.jobOrder} disabled={!isSuperadmin || !configData}
             aria-describedby="scheduler-job-order-help"
-            className="w-full bg-[var(--brand-input-bg)] text-[var(--brand-text-primary)] border border-[var(--brand-card-border)] rounded-md p-2"
-            onChange={e => setSettings(s => ({ ...s, jobOrder: e.target.value === 'shortest_first' ? 'shortest_first' : 'queue' }))}>
+            className="w-full min-w-0 max-w-full text-sm bg-[var(--brand-input-bg)] text-[var(--brand-text-primary)] border border-[var(--brand-card-border)] rounded-md p-2"
+            onChange={e => setSettings(s => ({ ...s, jobOrder: e.target.value as typeof s.jobOrder }))}>
             <option value="queue">Queue order</option>
             <option value="shortest_first">Shortest job first</option>
+            <option value="attended_finish" disabled={!canOrderByFinish}>Finish when someone is there</option>
           </select>
           <p id="scheduler-job-order-help" className="mt-1 text-xs text-[var(--brand-text-secondary)]">
-            Within the same priority, shorter prints go first. Jobs with no known print time go last. A job created more than two days ago goes ahead of shorter ones. Class (Education) jobs keep their own order.
+            {settings.jobOrder === 'attended_finish'
+              ? 'Among jobs with the same priority, ODIN starts the one that leaves the printer standing the least after it finishes. It never delays a start.'
+              : 'Within the same priority, shorter prints go first. Jobs with no known print time go last. A job created more than two days ago goes ahead of shorter ones. Class (Education) jobs keep their own order.'}
+            {!canOrderByFinish && <span className="block mt-1">
+              <a href="https://runsodin.com/pricing" target="_blank" rel="noopener noreferrer" className="underline">{t('license.upgrade')}</a> to use Finish when someone is there.
+              {settings.jobOrder === 'attended_finish' && configData?.attended_hours?.enabled && ' ODIN is using queue order.'}
+            </span>}
+            {settings.jobOrder === 'attended_finish' && configData && !configData.attended_hours?.enabled && (
+              <span className="block mt-1">Attended hours are off. ODIN will use queue order.{' '}
+                <a href="#settings-attended-hours" className="underline">Set attended hours</a>
+              </span>
+            )}
           </p>
         </div>
         <div className="grid grid-cols-2 gap-3 md:gap-4 max-w-md">

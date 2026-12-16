@@ -58,6 +58,7 @@ import { PrintControlsProvider } from '../components/printers/PrintControls'
 import PrintFailureControl from '../components/jobs/PrintFailureControl'
 import PrintLog from '../pages/analytics/PrintLog'
 import Visit from '../pages/printers/Visit'
+import GeneralTab from '../components/admin/GeneralTab'
 import NotificationsTab from '../components/admin/NotificationsTab'
 import OrgManager from '../components/admin/OrgManager'
 import SearchInput from '../components/ui/SearchInput'
@@ -181,6 +182,27 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
   }, 30000)
   afterAll(async () => { await browser?.close() })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); delete document.documentElement.dataset.themeFamily })
+
+  it.each(['classic', 'foundry'])('keeps the attended job order and settings link on screen in %s', async family => {
+    document.documentElement.dataset.themeFamily = family
+    const page = await browser.newPage({ viewport: { width: 375, height: 812 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } })
+      client.setQueryData(['config'], { scheduler_job_order: 'attended_finish', attended_hours: { enabled: false } })
+      mount(<GeneralTab />, client)
+      await screen.findByRole('link', { name: 'Set attended hours' })
+      await page.setContent(`<!doctype html><html data-theme-family="${family}"><meta name="viewport" content="width=device-width"><style>${css}</style><body class="p-4">${document.body.innerHTML}</body></html>`)
+      const field = page.getByRole('combobox', { name: 'Job order' })
+      await field.selectOption('attended_finish')
+      for (const item of [field, page.getByRole('link', { name: 'Set attended hours' })]) {
+        const box = await item.boundingBox()
+        expect(box!.x).toBeGreaterThanOrEqual(0)
+        expect(box!.x + box!.width).toBeLessThanOrEqual(375)
+      }
+      expect(await field.evaluate(el => el.parentElement!.scrollWidth <= el.parentElement!.clientWidth)).toBe(true)
+    } finally { await page.close() }
+  })
 
   it.each(['classic', 'foundry'])('keeps library folder names and Add visible at 375 px in %s', async family => {
     document.documentElement.dataset.themeFamily = family

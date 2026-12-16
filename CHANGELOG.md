@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- On Pro, Education and Enterprise, choose **Finish when someone is there** in Settings → General to reduce the time printers wait for someone to clear them between jobs of the same priority.
 - Choose print files from a mounted folder on the Upload page. ODIN saves a copy so you can still print when the folder is offline.
 - Bambu Lab P3C support is Experimental and for monitoring only. We have not tried it on a real P3C yet.
 - You can now save verified copies of finished timelapses in a separate archive folder. ODIN keeps the originals. Turn it on in Settings → System.

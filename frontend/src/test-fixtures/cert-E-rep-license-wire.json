@@ -39,6 +39,7 @@
       "max_users": null,
       "features": [
         "analytics",
+        "attended_finish",
         "bom",
         "branding",
         "care_counters",

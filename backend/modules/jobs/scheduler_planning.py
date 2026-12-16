@@ -1,4 +1,5 @@
 """Capacity planning and guarded assignment for the scheduler."""
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Tuple
 from sqlalchemy import literal_column, text
@@ -13,6 +14,106 @@ from modules.jobs.occupancy import booking_conflict, lock_booking_printer, sqlit
 
 class LicenseSelectionChanged(RuntimeError):
     """An assigned printer left the license selection before this run committed."""
+
+
+@dataclass
+class _Candidate:
+    job: Job
+    education_context: Optional[dict]
+    approved_printer_id: Optional[int]
+    payload_snapshot: Optional[dict]
+    fit: Optional[dict] = None
+    blocked_windows: dict = field(default_factory=dict)
+    cache: dict = field(default_factory=dict)
+
+
+def _slot_capacity(options, taken_job=None, taken_printer=None):
+    """Maximum simultaneous starts, optionally after removing one job and printer."""
+    owners = {}
+
+    def place(job, seen):
+        for printer in options[job]:
+            if printer == taken_printer or printer in seen:
+                continue
+            seen.add(printer)
+            if printer not in owners or place(owners[printer], seen):
+                owners[printer] = job
+                return True
+        return False
+
+    for job in options:
+        if job != taken_job:
+            place(job, set())
+    return len(owners)
+
+
+def _attended_fits(waiting):
+    """Each job's preferred fit that preserves the most starts at the earliest slot."""
+    fits = [[fit for _, fit, _ in c.cache.values() if fit] for c in waiting]
+    slot = min(f["job_start_slot"] for row in fits for f in row)
+    options = {i: {f["printer_id"]: f for f in row if f["job_start_slot"] == slot} for i, row in enumerate(fits)}
+    capacity = _slot_capacity(options)
+    for i, choices in options.items():
+        for fit in sorted(choices.values(), key=lambda f: f["score"], reverse=True):
+            if 1 + _slot_capacity(options, i, fit["printer_id"]) == capacity:
+                yield i, fit
+                break
+
+
+def _attended_candidates(jobs, education_ids, prepare, find_fit, standing, printer_states, now):
+    """Fill only generic slots, one at a time, against the last accepted assignment."""
+    from modules.jobs.scheduler_job_order import age_cutoff, age_key
+
+    cutoff = age_cutoff(now)
+
+    def rank(job, fit):
+        clear = printer_states[fit["printer_id"]].printer.bed_clear_minutes
+        hours = job.known_duration
+        return (*age_key(job, cutoff), hours is None, standing(fit["start_time"], hours, clear))
+
+    generic = (job for job in jobs if job.id not in education_ids)
+    following = next(generic, None)
+    waiting = []
+    skipped = set()
+
+    def window(priority):
+        nonlocal following
+        for candidate in waiting:
+            yield candidate.job, candidate
+        while following is not None and following.effective_priority == priority:
+            original = following
+            following = next(generic, None)
+            yield original, prepare(original)
+
+    for job in jobs:
+        if job.id in education_ids:
+            candidate = prepare(job)
+            if candidate is not None:
+                find_fit(candidate)
+            yield candidate
+            continue
+        if job.id in skipped:
+            continue
+        ready = []
+        for original, candidate in window(job.effective_priority):
+            if candidate is not None:
+                find_fit(candidate)
+            if candidate is None or not candidate.fit:
+                # Return skips immediately, but consume their own queue positions
+                # so a later skip cannot move an Education job ahead of this slot.
+                skipped.add(original.id)
+                yield candidate
+                continue
+            ready.append(candidate)
+            if len(ready) == 25:
+                break
+        waiting = ready
+        if job.id in skipped or not waiting:
+            continue
+        winner, fit = min(_attended_fits(waiting), key=lambda pair: rank(waiting[pair[0]].job, pair[1]))
+        candidate = waiting.pop(winner)
+        candidate.fit = fit
+        yield candidate
 
 
 class SchedulerPlanning:
@@ -137,7 +238,7 @@ class SchedulerPlanning:
         usage_map = self._booked_capacity(db, printer_states, planning_now, start_date, total_slots, result.errors)
 
         # Get pending jobs to schedule
-        from modules.jobs.scheduler_job_order import ORM_QUEUE_ORDER, ordered_jobs
+        from modules.jobs.scheduler_job_order import ORM_QUEUE_ORDER, load_job_order, ordered_jobs
         pending = db.query(Job).filter(
             Job.status == JobStatus.PENDING,
             Job.hold.is_(False),
@@ -155,7 +256,9 @@ class SchedulerPlanning:
             pending_jobs = pending.all()
         
         education_ids = set(db.execute(text("SELECT job_id FROM education_submissions")).scalars())
-        pending_jobs = ordered_jobs(db, pending_jobs, education_ids)
+        order = load_job_order(db, planning_now, hours=self.config.attended_hours or {}, zone=self.config.attended_timezone)
+        # Attended finishes depend on the actual slot. Preserve native queue ties until the fit search.
+        pending_jobs = ordered_jobs(db, pending_jobs, education_ids, mode="queue" if order.standing else order.mode)
 
         # Use the same selected payload as dispatch: an explicit job file, the
         # model's primary file, then its latest variant. A newer variant must not
@@ -182,19 +285,20 @@ class SchedulerPlanning:
         from core.farm_time import farm_zone
         zone = farm_zone(db) if reservations else None
         members = calendar.memberships(db, pending_jobs) if reservations else {}
-        for job in pending_jobs:
+
+        def prepare(job):
             assigned = db.get(Printer, job.printer_id) if job.printer_id is not None else None
             unsupported = scheduling_refusal(assigned) if assigned is not None else None
             if unsupported:
                 result.skipped_count += 1
                 skipped.append((job.id, 'printer_dispatch_unsupported'))
                 result.errors.append(unsupported)
-                continue
+                return None
             if job.effective_duration is None:
                 result.skipped_count += 1
                 skipped.append((job.id, "unknown_quantity"))
                 result.errors.append(f'Could not schedule job {job.id}: quantity is unknown')
-                continue
+                return None
             education_context = None
             approved_printer_id = None
             if self._is_education_job(db, job.id):
@@ -204,7 +308,7 @@ class SchedulerPlanning:
                     result.errors.append(
                         f"Could not schedule Education job {job.id}: policy unavailable"
                     )
-                    continue
+                    return None
                 education_context = education_policy.scheduler_context(db, job_id=job.id)
                 if not education_context:
                     result.skipped_count += 1
@@ -212,7 +316,7 @@ class SchedulerPlanning:
                     result.errors.append(
                         f"Could not schedule Education job {job.id}: policy context unavailable"
                     )
-                    continue
+                    return None
                 if not education_context.get("authorized"):
                     changed = education_policy.reconcile_schedule_denial(
                         db,
@@ -228,7 +332,7 @@ class SchedulerPlanning:
                     result.errors.append(
                         f"Could not schedule Education job {job.id}: policy denied"
                     )
-                    continue
+                    return None
                 approved_printer_id = int(education_context["approved_printer_id"])
                 compatibility = evaluate_submission_compatibility(
                     db,
@@ -252,7 +356,7 @@ class SchedulerPlanning:
                     result.errors.append(
                         f"Could not schedule Education job {job.id}: {reason}"
                     )
-                    continue
+                    return None
 
             # Generic specific-printer pin, chosen explicitly by a user and kept
             # across resets. A missing/inactive pinned printer leaves the job
@@ -269,7 +373,7 @@ class SchedulerPlanning:
                         result.skipped_count += 1
                         skipped.append((job.id, "upload_binding_mismatch"))
                         result.errors.append(f"Could not schedule job {job.id}: print file is bound to printer {bound}")
-                        continue
+                        return None
                     approved_printer_id = bound
                 if pin is not None:
                     approved_printer_id = pin
@@ -278,21 +382,25 @@ class SchedulerPlanning:
                     skipped.append((job.id, issue))
                     result.errors.append(
                         f"Could not schedule job {job.id}: pinned printer {pin if pin is not None else ''} is unavailable ({issue})")
-                    continue
+                    return None
 
             payload_snapshot = None
             if education_context is None:
-                from core.scheduler_payload_authority import capture, assignment_guard
+                from core.scheduler_payload_authority import capture
                 payload_snapshot = capture(db, job.id)
                 if payload_snapshot is None:
                     result.skipped_count += 1
                     skipped.append((job.id, "current_state_changed"))
                     result.errors.append(f'Could not schedule job {job.id}: payload authority could not be verified')
-                    continue
+                    return None
 
+            return _Candidate(job, education_context, approved_printer_id, payload_snapshot)
+
+        def find_fit(candidate):
+            job = candidate.job
             # The slot search records only windows that rejected an otherwise usable slot.
-            blocked_windows = {}
-            best_fit = self._find_best_fit(
+            candidate.blocked_windows.clear()
+            candidate.fit = self._find_best_fit(
                 job=job,
                 printer_states=printer_states,
                 usage_map=usage_map,
@@ -302,14 +410,28 @@ class SchedulerPlanning:
                 # evaluator above. Its canonical aliases must not be rejected
                 # by the legacy display-model string comparison; keep the pin.
                 required_printer_model=(
-                    None if education_context is not None
+                    None if candidate.education_context is not None
                     else job_model_requirements.get(job.id)
                 ),
-                required_printer_id=approved_printer_id,
-                material_plan=material_plan, reservations=reservations, members=members, blocked_windows=blocked_windows,
-                attended_mask=attended_mask,
+                required_printer_id=candidate.approved_printer_id,
+                material_plan=material_plan, reservations=reservations, members=members, blocked_windows=candidate.blocked_windows,
+                attended_mask=attended_mask, fit_cache=candidate.cache if order.standing else None,
             )
-            
+
+        if order.standing:
+            work = _attended_candidates(pending_jobs, education_ids, prepare, find_fit,
+                                        order.standing, printer_states, planning_now)
+        else:
+            work = map(prepare, pending_jobs)
+        for candidate in work:
+            if candidate is None:
+                continue
+            if not order.standing:
+                find_fit(candidate)
+            job = candidate.job
+            education_context = candidate.education_context
+            approved_printer_id = candidate.approved_printer_id
+            best_fit, blocked_windows = candidate.fit, candidate.blocked_windows
             if best_fit:
                 printer = printer_states[best_fit["printer_id"]].printer
                 # Roll back a refused attempt's row locks. Successful assignments
@@ -365,7 +487,8 @@ class SchedulerPlanning:
                         continue
                 else:
                     from modules.jobs.not_before import sql_cutoff
-                    payload_guard, payload_parameters = assignment_guard(payload_snapshot)
+                    from core.scheduler_payload_authority import assignment_guard
+                    payload_guard, payload_parameters = assignment_guard(candidate.payload_snapshot)
                     from modules.jobs.state_machine import transition_job
                     changed = transition_job(db, job.id, JobStatus.SCHEDULED, "scheduler",
                         extra_fields={"printer_id": best_fit['printer_id'], "scheduled_start": best_fit['start_time'],
