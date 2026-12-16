@@ -6,6 +6,7 @@ All notable changes to O.D.I.N. are documented here.
 
 ### Added
 
+- With automatic sending on, you can now start planned jobs on already idle printers that wait for a clear plate. Someone must have confirmed the plate in the last 12 hours, with uninterrupted monitoring and no prints since. Turn it on in Settings → General.
 - On Pro, Education and Enterprise, turn on **Plan new jobs automatically** in Settings → General to check for waiting jobs every minute. Automatic sending stays a separate choice.
 - On Pro, Education and Enterprise, choose **Finish when someone is there** in Settings → General to reduce the time printers wait for someone to clear them between jobs of the same priority.
 - Choose print files from a mounted folder on the Upload page. ODIN saves a copy so you can still print when the folder is offline.

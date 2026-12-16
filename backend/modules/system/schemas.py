@@ -114,6 +114,7 @@ class ConfigUpdate(BaseModel):
     blackout_end: Optional[str] = None
     blackout_timezone: Optional[str] = None  # IANA name; the quiet-hours clock times are in it
     auto_start_gap_seconds: int = Field(default=0, strict=True, ge=0, le=1800)
+    idle_start: bool = Field(default=False, strict=True)
     scheduler_auto_plan: bool = Field(default=False, strict=True)
     scheduler_job_order: Literal["queue", "shortest_first", "attended_finish"] = "queue"
     scheduler_material_mode: Optional[str] = None

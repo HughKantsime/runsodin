@@ -518,6 +518,9 @@ class Scheduler(SchedulerPlanning):
         if before_commit is not None:
             before_commit()  # after every row lock this run takes; may raise to discard the run
         db.commit()
+        if result.assignments:
+            from modules.printers.services import defer_bookings
+            defer_bookings(db.get_bind(), (a.printer_id for a in result.assignments))
         # Only committed outcomes may suppress later automatic deliveries.
         if automatic:
             # A job left out of this run, such as a held one, keeps its record.

@@ -247,6 +247,7 @@ export default function GeneralTab() {
     spoolman_url: '',
     reporting: 'legacy' as NonNullable<AppConfig['spoolman_usage_reporting']>,
     autoPlan: false,
+    idleStart: false,
     jobOrder: 'queue' as NonNullable<AppConfig['scheduler_job_order']>,
     gapSeconds: '0',
     blackout_start: '22:30',
@@ -268,6 +269,7 @@ export default function GeneralTab() {
         spoolman_url: configData.spoolman_url || '',
         reporting: configData.spoolman_usage_reporting ?? 'legacy',
         autoPlan: configData.scheduler_auto_plan ?? false,
+        idleStart: configData.idle_start ?? false,
         jobOrder: configData.scheduler_job_order ?? 'queue',
         gapSeconds: String(configData.auto_start_gap_seconds ?? 0),
         blackout_start: start,
@@ -322,10 +324,11 @@ export default function GeneralTab() {
   const validGap = settings.gapSeconds !== '' && Number.isInteger(gap) && gap >= 0 && gap <= 1800
   const handleSave = () => {
     if (!validGap) return
-    const { spoolman_url, reporting, blackout_timezone, gapSeconds, jobOrder, autoPlan, ...times } = settings
+    const { spoolman_url, reporting, blackout_timezone, gapSeconds, jobOrder, autoPlan, idleStart, ...times } = settings
     const scheduling = blackout_timezone ? { ...times, blackout_timezone } : times
     saveSettings.mutate({ ...scheduling, ...(spoolmanFromEnv ? {} : { spoolman_url }),
       ...(canSetReporting && reporting !== (configData?.spoolman_usage_reporting ?? 'legacy') ? { spoolman_usage_reporting: reporting } : {}),
+      ...(configData && idleStart !== (configData.idle_start ?? false) ? { idle_start: idleStart } : {}),
       ...(autoPlan !== (configData?.scheduler_auto_plan ?? false) ? { scheduler_auto_plan: autoPlan } : {}),
       ...(jobOrder !== (configData?.scheduler_job_order ?? 'queue') ? { scheduler_job_order: jobOrder } : {}),
       ...(gap !== (configData?.auto_start_gap_seconds ?? 0) ? { auto_start_gap_seconds: gap } : {}) })
@@ -518,10 +521,21 @@ export default function GeneralTab() {
             disabled={!isSuperadmin || !configData || (!canAutoPlan && !settings.autoPlan)}
             onChange={e => setSettings(s => ({ ...s, autoPlan: e.target.checked }))} />
           <p id="scheduler-auto-plan-help" className="mt-1 text-xs text-[var(--brand-text-secondary)]">
-            ODIN checks every minute for waiting jobs and places them as Run Scheduler does. If automatic sending is on, planned jobs can start without anyone pressing a button.
+            ODIN checks every minute for waiting jobs and places them as Run Scheduler does. To start a job on a printer that is already idle without anyone pressing a button, turn on automatic sending and the switch below.
             {!canAutoPlan && <span className="block mt-1">
               <a href="https://runsodin.com/pricing" target="_blank" rel="noopener noreferrer" className="underline">{t('license.upgrade')}</a> to plan jobs automatically.
               {settings.autoPlan && ' Automatic planning is paused.'}
+            </span>}
+          </p>
+        </div>
+        <div className="mb-4 max-w-md">
+          <Switch role="switch" label="Start planned jobs on printers that are already idle" checked={settings.idleStart}
+            aria-describedby="idle-start-help" disabled={!isSuperadmin || !configData || (!configData.auto_dispatch_enabled && !settings.idleStart)}
+            onChange={e => setSettings(s => ({ ...s, idleStart: e.target.checked }))} />
+          <p id="idle-start-help" className="mt-1 text-xs text-[var(--brand-text-secondary)]">
+            Only for printers set to wait for a clear plate, and only when someone confirmed the plate in the last 12 hours and nothing has printed since.
+            {configData?.auto_dispatch_enabled === false && <span className="block mt-1">
+              {settings.idleStart ? 'Automatic sending is off. Idle starts are paused.' : 'Turn on automatic sending first.'}
             </span>}
           </p>
         </div>

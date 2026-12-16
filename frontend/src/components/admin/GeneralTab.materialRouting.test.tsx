@@ -146,3 +146,41 @@ it('links to the upgrade and allows turning off the saved choice after a downgra
   fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
   await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ scheduler_auto_plan: false })))
 })
+
+it('saves idle starts separately from automatic planning', async () => {
+  api.licensed = false
+  api.config = { auto_dispatch_enabled: true }
+  mount()
+  const field = await screen.findByRole('switch', { name: 'Start planned jobs on printers that are already idle' })
+  await waitFor(() => expect(field).toBeEnabled())
+  expect(field).not.toBeChecked()
+  expect(field).toHaveAccessibleDescription(/wait for a clear plate.*last 12 hours.*nothing has printed since/)
+  fireEvent.click(field)
+  fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
+  await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ idle_start: true })))
+  expect(api.update.mock.calls[0][0]).not.toHaveProperty('scheduler_auto_plan')
+})
+
+it('keeps the saved idle start preference when automatic sending is off', async () => {
+  api.config = { auto_dispatch_enabled: false, idle_start: true }
+  mount()
+  const field = await screen.findByRole('switch', { name: 'Start planned jobs on printers that are already idle' })
+  await waitFor(() => expect(field).toBeChecked())
+  expect(field).toBeEnabled()
+  fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
+  await waitFor(() => expect(api.update).toHaveBeenCalled())
+  expect(api.update.mock.calls[0][0]).not.toHaveProperty('idle_start')
+})
+
+it('allows turning off saved idle starts while automatic sending is off', async () => {
+  api.config = { auto_dispatch_enabled: false, idle_start: true }
+  mount()
+  const field = await screen.findByRole('switch', { name: 'Start planned jobs on printers that are already idle' })
+  await waitFor(() => expect(field).toBeChecked())
+  fireEvent.click(field)
+  expect(field).not.toBeChecked()
+  expect(field).toBeDisabled()
+  expect(field).toHaveAccessibleDescription(/Turn on automatic sending first\./)
+  fireEvent.click(screen.getByRole('button', { name: /Save Scheduling Settings/ }))
+  await waitFor(() => expect(api.update).toHaveBeenCalledWith(expect.objectContaining({ idle_start: false })))
+})

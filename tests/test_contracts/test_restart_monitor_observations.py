@@ -152,3 +152,159 @@ def test_polling_monitor_throttle_does_not_delay_state_change(store, protocol, r
     observe_status(engine, 9, status, protocol, owner=owner)
     with engine.connect() as conn:
         assert evidence.live_state(conn, 9, 99) in ('PAUSE', 'PAUSED')
+
+
+def test_monotonic_gap_breaks_a_watch_even_when_wall_time_barely_moves(store, monkeypatch):
+    engine, clock = store
+    ticks = iter([10, 40, 70.001])
+    monkeypatch.setattr(evidence, 'monotonic', lambda: next(ticks))
+    source = evidence.ObservationPublisher()
+
+    def publish():
+        source.publish(engine.begin, 9, 'IDLE', idle_target='printer')
+        with engine.connect() as conn:
+            return evidence.watch_id(conn, 9)
+
+    first = publish()
+    clock[0] += 1
+    assert first and publish() == first
+    clock[0] += 1
+    second = publish()
+    assert second and second != first
+    with engine.connect() as conn:
+        assert not evidence.watched_idle(conn, 9, 'printer', 'IDLE', 101, 102)
+        assert evidence.watched_idle(conn, 9, 'printer', 'IDLE', 102, 102)
+
+
+@pytest.mark.parametrize('field,value', [
+    ('at', 101), ('at', 69), ('at', True), ('since', 101), ('since', True),
+    ('id', None), ('id', ''), ('id', 1), ('target', 'another'),
+])
+def test_bad_or_expired_idle_watch_refuses(store, field, value):
+    import json
+    engine, _ = store
+    report = {'state': 'IDLE', 'at': 100, 'watch': {'id': 'first', 'target': 'printer', 'since': 60}}
+    if field == 'at':
+        report[field] = value
+    else:
+        report['watch'][field] = value
+    with engine.begin() as conn:
+        conn.execute(text('INSERT INTO system_config(key,value) VALUES(:key,:value)'),
+                     {'key': evidence.cache_key(9), 'value': json.dumps(report)})
+        assert not evidence.watched_idle(conn, 9, 'printer', 'IDLE', 90, 100)
+        if field == 'at' and value == 69:
+            assert evidence.live_state(conn, 9, 60) == 'IDLE'  # Other consumers still have 60 seconds.
+
+
+def test_late_interruption_cannot_clobber_a_replacement_monitor(store):
+    engine, clock = store
+    old, new = evidence.ObservationPublisher(), evidence.ObservationPublisher()
+    old.publish(engine.begin, 9, 'IDLE', idle_target='printer')
+    with engine.connect() as conn:
+        previous = evidence.watch_id(conn, 9)
+    clock[0] += 1
+    new.publish(engine.begin, 9, 'IDLE', idle_target='printer')
+    old.interrupt()
+    with engine.connect() as conn:
+        assert evidence.watched_idle(conn, 9, 'printer', 'IDLE', 101, 101)
+        assert not evidence.watched_idle(conn, 9, 'printer', 'IDLE', 101, 101, expected_id=previous)
+
+
+def test_sdcp_disconnect_callback_does_no_database_work_and_reconnect_writes_immediately(store):
+    from modules.printers.monitors.elegoo_monitor import ElegooMonitorThread
+    from modules.printers.monitors.live_state import publisher
+
+    engine, clock = store
+    monitor = ElegooMonitorThread(9, 'Test', 'printer.test')
+    connections = []
+
+    def connect():
+        connections.append(clock[0])
+        return engine.begin()
+
+    source = publisher(monitor, 9)
+    source.publish(connect, 9, 'IDLE', idle_target='printer')
+    monitor.client.on_disconnect()
+    assert connections == [100]
+    clock[0] += 1
+    source.publish(connect, 9, 'IDLE', idle_target='printer')
+    assert connections == [100, 101]
+    with engine.connect() as conn:
+        assert not evidence.watched_idle(conn, 9, 'printer', 'IDLE', 100, 101)
+        assert evidence.watched_idle(conn, 9, 'printer', 'IDLE', 101, 101)
+
+
+def test_interruption_without_database_access_starts_a_new_watch_immediately(store):
+    engine, clock = store
+    source = evidence.ObservationPublisher()
+
+    def connect():
+        if clock[0] == 101:
+            raise RuntimeError('database unavailable')
+        return engine.begin()
+
+    source.publish(connect, 9, 'IDLE', idle_target='printer')
+    clock[0] = 101
+    source.interrupt()
+    clock[0] = 102
+    source.publish(connect, 9, 'IDLE', idle_target='printer')
+    with engine.connect() as conn:
+        assert not evidence.watched_idle(conn, 9, 'printer', 'IDLE', 100, 102)
+        assert evidence.watched_idle(conn, 9, 'printer', 'IDLE', 102, 102)
+
+
+@pytest.mark.parametrize('action', ['stop', 'disconnect', 'failed_poll', 'mqtt_disconnect'])
+def test_watch_interruption_statement_count(store, monkeypatch, action):
+    from contextlib import closing
+    from modules.printers.monitors import live_state, prusalink_monitor
+    from modules.printers.monitors.elegoo_monitor import ElegooMonitorThread
+
+    engine, _ = store
+    owner = (ElegooMonitorThread(9, 'Test', 'printer.test') if action == 'disconnect'
+             else prusalink_monitor.PrusaLinkMonitorThread(9, 'Test', 'printer.test'))
+    source = live_state.publisher(owner, 9)
+    source.publish(engine.begin, 9, 'IDLE', idle_target='printer')
+    statements = []
+    with closing(engine.raw_connection()) as conn:
+        conn.driver_connection.set_trace_callback(lambda sql: statements.append(sql.split()[0]))
+        if action == 'stop':
+            owner.stop()
+        elif action == 'disconnect':
+            owner.client.disconnect()
+        elif action == 'mqtt_disconnect':
+            owner._connection_generation = 2
+            runtime = SimpleNamespace(get_db=lambda: closing(engine.raw_connection()))
+            live_state.reset_mqtt(owner, runtime)
+        else:
+            def fail():
+                owner._running = False
+                raise ConnectionError()
+            monkeypatch.setattr(owner, '_discover_and_save_camera', lambda: None)
+            monkeypatch.setattr(owner.client, 'get_status', fail)
+            monkeypatch.setattr(prusalink_monitor, 'time', SimpleNamespace(sleep=lambda _: None))
+            owner.run()
+            assert owner._consecutive_failures == 1
+        conn.driver_connection.set_trace_callback(None)
+    # MQTT already cleared attention and wrote UNKNOWN before idle starts existed.
+    expected = ['DELETE', 'INSERT'] if action == 'mqtt_disconnect' else []
+    assert [s for s in statements if s not in ('BEGIN', 'COMMIT', 'ROLLBACK')] == expected
+    assert source._watch is None
+
+
+@pytest.mark.parametrize('device_age,expected', [(None, 80), (5, 80), (25, 75)])
+def test_mqtt_watch_counts_time_before_publication(store, monkeypatch, device_age, expected):
+    import json
+    from contextlib import closing
+    from modules.printers.monitors import live_state
+
+    engine, clock = store
+    monkeypatch.setattr(live_state, 'time', evidence.time)
+    runtime = SimpleNamespace(get_db=lambda: closing(engine.raw_connection()))
+    monitor = SimpleNamespace(printer_id=9, _connection_generation=1, _live_mqtt_generation=1)
+    status = SimpleNamespace(mqtt_retained=False, mqtt_received_at=80, report_age_seconds=device_age)
+    live_state.observe_mqtt(monitor, status, {'gcode_state': 'IDLE', 'print_error': 0}, runtime)
+    with engine.connect() as conn:
+        row = json.loads(conn.scalar(text('SELECT value FROM system_config')))
+        assert row['at'] == expected
+        assert evidence.watched_idle(conn, 9, row['watch']['target'], 'IDLE', clock[0], clock[0])
+        assert not evidence.watched_idle(conn, 9, row['watch']['target'], 'IDLE', clock[0], expected + 30.01)

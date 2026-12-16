@@ -184,6 +184,8 @@ def _gate_refusal_message(gate):
     from core.h3c_plate import RackMessage
     if isinstance(refusal.detail, RackMessage):
         return refusal.detail
+    if refusal.code == "idle_start":
+        return refusal.detail
     detail = refusal.detail.removeprefix(refusal.code + ": ")
     if refusal.code == 's1_start_unknown':
         return refusal.code + ': ' + detail
@@ -868,7 +870,7 @@ def _run_admitted_dispatch(job,creds,stored_path,remote_filename,print_options,e
     return True, message if is_kobra_s1(creds) else "Print started"
 
 
-def attempt_dispatch(printer_id: int, *, after_plate_clear=False, replay=False):
+def attempt_dispatch(printer_id: int, *, after_plate_clear=False, replay=False, idle_start=False):
     """Try to dispatch the next scheduled job to this printer.
 
     Called automatically when the printer transitions to idle after a print.
@@ -885,6 +887,8 @@ def attempt_dispatch(printer_id: int, *, after_plate_clear=False, replay=False):
     if after_plate_clear:
         if not (printer_info or {}).get("is_active"):
             return
+        if idle_start and not wait_for_plate:
+            return
         if not wait_for_plate and not replay:
             # A late confirmation task must leave the saved transition for idle replay.
             return False
@@ -898,7 +902,7 @@ def attempt_dispatch(printer_id: int, *, after_plate_clear=False, replay=False):
 
     candidates = _scheduled_candidates(printer_id)
     for index, job in enumerate(candidates):
-        if _is_quiet_hours_now(printer_id=printer_id, after_plate_clear=after_plate_clear):
+        if _is_quiet_hours_now(printer_id=None if idle_start else printer_id, after_plate_clear=after_plate_clear):
             log.info(f"[dispatch] Auto-dispatch paused during quiet hours for printer {printer_id}")
             return False
 
@@ -907,17 +911,25 @@ def attempt_dispatch(printer_id: int, *, after_plate_clear=False, replay=False):
             from modules.printers.plate_clear import automatic_plate_wait
             with engine.connect() as conn:
                 waiting = automatic_plate_wait(conn, printer_id)
+            if waiting and idle_start:
+                return
             if waiting:
                 from modules.printers.quiet_dispatch import save_marker
                 save_marker(printer_id, after_plate_clear=after_plate_clear)
                 return False
 
         log.info(f"[dispatch] Auto-dispatch: printer {printer_id} → job {job['id']} ('{job['item_name']}')")
-        token = _automatic.set("plate_clear" if after_plate_clear else "idle")
+        from modules.printers.idle_start import IdleAttempt
+        attempt = IdleAttempt() if idle_start else None
+        token = _automatic.set(attempt or ("plate_clear" if after_plate_clear else "idle"))
         try:
             success, msg = dispatch_job(printer_id, job["id"])
         finally:
             _automatic.reset(token)
+        if attempt and attempt.reason:
+            # A failed printer check applies to every candidate, including
+            # generic work behind the Education head.
+            return False if attempt.reason == "quiet_hours" else None
         if isinstance(msg, StaggeredStart):
             return False
         if success:
@@ -933,8 +945,9 @@ def attempt_dispatch(printer_id: int, *, after_plate_clear=False, replay=False):
 
     # With no due work left, keep the normal retry for a future start or reservation.
     if _scheduled_candidates(printer_id, deferred=True, now=cutoff):
-        from modules.printers.quiet_dispatch import save_marker
-        save_marker(printer_id, after_plate_clear=after_plate_clear)
+        if not idle_start:  # Keep the original booking marker and its stricter checks.
+            from modules.printers.quiet_dispatch import save_marker
+            save_marker(printer_id, after_plate_clear=after_plate_clear)
         return False
 
 

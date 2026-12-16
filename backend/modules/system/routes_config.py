@@ -1,6 +1,7 @@
 """System config routes — Spoolman URL and blackout hours (/config, /spoolman/test), IP allowlist, retention, quiet hours, MQTT republish, metrics, HMS lookup."""
 
 import asyncio
+from core import auto_start_gap
 from modules.jobs.services import auto_plan, deleting_job_links, JobLinkConflict, get_job_order, set_job_order
 from modules.jobs.services import scheduler_material_mode as get_mode, set_scheduler_material_mode as set_mode
 from sqlalchemy import inspect
@@ -604,8 +605,7 @@ async def lookup_hms(code: str, current_user: dict = Depends(require_role("viewe
 @router.get("/config", tags=["Config"])
 def get_config(current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):
     """Get current configuration."""
-    from core.auto_start_gap import gap_seconds
-    from core.scheduler_settings import auto_dispatch_enabled, get_blackout, get_blackout_timezone
+    from core.scheduler_settings import get_blackout, get_blackout_timezone
     from core.farm_time import farm_zone_source, get_farm_timezone
     from core.attended_hours import get_attended_hours, get_attended_window_summary
     blackout_start, blackout_end = get_blackout(db)
@@ -625,8 +625,7 @@ def get_config(current_user: dict = Depends(require_role("viewer")), db: Session
         **auto_plan.settings(db),
         "scheduler_job_order": get_job_order(db),
         "scheduler_material_mode": get_mode(db),
-        "auto_start_gap_seconds": gap_seconds(db),
-        "auto_dispatch_enabled": auto_dispatch_enabled(),
+        **auto_start_gap.settings(db),
         # null: no admin has set it. The effective zone is what "today" follows and which rule gave it
         # (setting, quiet_hours, server = the TZ environment variable, utc).
         "farm_timezone": get_farm_timezone(db),
@@ -659,9 +658,10 @@ def update_config(config: ConfigUpdate, current_user: dict = Depends(require_sup
         auto_plan.set_enabled(db, config.scheduler_auto_plan)
     if "scheduler_job_order" in config.model_fields_set:
         set_job_order(db, config.scheduler_job_order)
+    if "idle_start" in config.model_fields_set:
+        auto_start_gap.set_idle_start(db, config.idle_start)
     if "auto_start_gap_seconds" in config.model_fields_set:
-        from core.auto_start_gap import set_gap_seconds
-        set_gap_seconds(db, config.auto_start_gap_seconds)
+        auto_start_gap.set_gap_seconds(db, config.auto_start_gap_seconds)
     if config.farm_timezone is not None:
         from core.farm_time import get_farm_timezone, set_farm_timezone
         mode_change["farm_timezone"] = {"from": get_farm_timezone(db), "to": set_farm_timezone(db, config.farm_timezone)}

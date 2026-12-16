@@ -447,3 +447,27 @@ def test_upload_bounds_the_streamed_response_size(octo, gcode, monkeypatch):
     monkeypatch.setattr(adapter_module, '_MAX_BODY', 16)
     octo.routes[UPLOAD] = Reply(200, UPLOAD_OK)
     assert printer().upload_file(str(gcode), 'gear.gcode') is False
+
+
+@pytest.mark.parametrize('action', ['disconnect', 'close', 'error'])
+def test_disconnect_signals_ready_before_a_failing_callback(action):
+    from unittest.mock import Mock
+
+    device = printer()
+    socket = device._ws = Mock()
+    device._connected = True
+    seen = []
+
+    def broken():
+        seen.append((device._connection_ready.is_set(), device._connected))
+        raise RuntimeError('callback failed')
+
+    device.on_disconnect = broken
+    if action == 'close':
+        device._on_close(socket, 1000, '')
+    elif action == 'error':
+        device._on_error(socket, RuntimeError())
+    else:
+        device.disconnect()
+        socket.close.assert_called_once_with()
+    assert seen == [(True, False)]

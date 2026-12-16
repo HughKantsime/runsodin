@@ -578,6 +578,7 @@ def create_app() -> FastAPI:
             try:
                 yield
             finally:
+                quiet_dispatch_task.cancel()
                 planning_task.cancel()
                 await asyncio.gather(planning_task, return_exceptions=True)
                 hook_stop.set()
@@ -596,7 +597,6 @@ def create_app() -> FastAPI:
         offline_task.cancel()
         temperature_task.cancel()
         pause_reminder_task.cancel()
-        quiet_dispatch_task.cancel()
         await asyncio.gather(hook_task, audit_task, maintenance_alert_task, demand_alert_task, shopify_task, offline_task, temperature_task, pause_reminder_task, quiet_dispatch_task, return_exceptions=True)
         app.state.branding_assets.close()
 
