@@ -152,3 +152,102 @@ def test_polling_monitor_throttle_does_not_delay_state_change(store, protocol, r
     observe_status(engine, 9, status, protocol, owner=owner)
     with engine.connect() as conn:
         assert evidence.live_state(conn, 9, 99) in ('PAUSE', 'PAUSED')
+
+
+def test_monotonic_gap_breaks_a_watch_even_when_wall_time_barely_moves(store, monkeypatch):
+    engine, clock = store
+    ticks = iter([10, 40, 70.001])
+    monkeypatch.setattr(evidence, 'monotonic', lambda: next(ticks))
+    source = evidence.ObservationPublisher()
+
+    def publish():
+        source.publish(engine.begin, 9, 'IDLE', idle_target='printer')
+        with engine.connect() as conn:
+            return evidence.watch_id(conn, 9)
+
+    first = publish()
+    clock[0] += 1
+    assert first and publish() == first
+    clock[0] += 1
+    second = publish()
+    assert second and second != first
+    with engine.connect() as conn:
+        assert not evidence.watched_idle(conn, 9, 'printer', 'IDLE', 101, 102)
+        assert evidence.watched_idle(conn, 9, 'printer', 'IDLE', 102, 102)
+
+
+@pytest.mark.parametrize('field,value', [
+    ('at', 101), ('at', 69), ('at', True), ('since', 101), ('since', True),
+    ('id', None), ('id', ''), ('id', 1), ('target', 'another'),
+])
+def test_bad_or_expired_idle_watch_refuses(store, field, value):
+    import json
+    engine, _ = store
+    report = {'state': 'IDLE', 'at': 100, 'watch': {'id': 'first', 'target': 'printer', 'since': 60}}
+    if field == 'at':
+        report[field] = value
+    else:
+        report['watch'][field] = value
+    with engine.begin() as conn:
+        conn.execute(text('INSERT INTO system_config(key,value) VALUES(:key,:value)'),
+                     {'key': evidence.cache_key(9), 'value': json.dumps(report)})
+        assert not evidence.watched_idle(conn, 9, 'printer', 'IDLE', 90, 100)
+        if field == 'at' and value == 69:
+            assert evidence.live_state(conn, 9, 60) == 'IDLE'  # Other consumers still have 60 seconds.
+
+
+def test_late_interruption_cannot_clobber_a_replacement_monitor(store):
+    engine, clock = store
+    old, new = evidence.ObservationPublisher(), evidence.ObservationPublisher()
+    old.publish(engine.begin, 9, 'IDLE', idle_target='printer')
+    with engine.connect() as conn:
+        previous = evidence.watch_id(conn, 9)
+    clock[0] += 1
+    new.publish(engine.begin, 9, 'IDLE', idle_target='printer')
+    old.interrupt()
+    with engine.connect() as conn:
+        assert evidence.watched_idle(conn, 9, 'printer', 'IDLE', 101, 101)
+        assert not evidence.watched_idle(conn, 9, 'printer', 'IDLE', 101, 101, expected_id=previous)
+
+
+def test_sdcp_disconnect_callback_does_no_database_work_and_reconnect_writes_immediately(store):
+    from modules.printers.monitors.elegoo_monitor import ElegooMonitorThread
+    from modules.printers.monitors.live_state import publisher
+
+    engine, clock = store
+    monitor = ElegooMonitorThread(9, 'Test', 'printer.test')
+    connections = []
+
+    def connect():
+        connections.append(clock[0])
+        return engine.begin()
+
+    source = publisher(monitor, 9)
+    source.publish(connect, 9, 'IDLE', idle_target='printer')
+    monitor.client.on_disconnect()
+    assert connections == [100]
+    clock[0] += 1
+    source.publish(connect, 9, 'IDLE', idle_target='printer')
+    assert connections == [100, 101]
+    with engine.connect() as conn:
+        assert not evidence.watched_idle(conn, 9, 'printer', 'IDLE', 100, 101)
+        assert evidence.watched_idle(conn, 9, 'printer', 'IDLE', 101, 101)
+
+
+def test_failed_revocation_does_not_preserve_continuity_or_throttle_recovery(store):
+    engine, clock = store
+    source = evidence.ObservationPublisher()
+
+    def connect():
+        if clock[0] == 101:
+            raise RuntimeError('database unavailable')
+        return engine.begin()
+
+    source.publish(connect, 9, 'IDLE', idle_target='printer')
+    clock[0] = 101
+    source.interrupt()
+    clock[0] = 102
+    source.publish(connect, 9, 'IDLE', idle_target='printer')
+    with engine.connect() as conn:
+        assert not evidence.watched_idle(conn, 9, 'printer', 'IDLE', 100, 102)
+        assert evidence.watched_idle(conn, 9, 'printer', 'IDLE', 102, 102)

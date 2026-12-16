@@ -1,13 +1,14 @@
 """Eligibility for the scheduler's one deferred attempt on an already idle printer."""
 from datetime import datetime, timedelta, timezone
 import logging
+import time
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.auto_start_gap import idle_start_enabled, mark_deferred
 from core.license_monitor import connection_fingerprint
-from core.monitor_observations import IDLE_STATES, watched_idle
+from core.monitor_observations import IDLE_STATES, watch_id, watched_idle
 from core.printer_presence import is_online
 from core.scheduler_settings import auto_dispatch_enabled
 from modules.printers.dispatch_loading import _get_printer_info
@@ -22,10 +23,10 @@ MAX_CLEAR_AGE = timedelta(hours=12)
 _confirmations = {}
 
 
-def remember(printer, actor, at):
+def remember(db, printer, actor, at):
     if (actor.get("_auth_kind") in ("session_jwt", "bearer_jwt")
             and type(actor.get("id")) is int and actor.get("_token_id") is None):
-        _confirmations[printer.id] = (at, _configuration(printer))
+        _confirmations[printer.id] = (at, _configuration(printer), watch_id(db, printer.id))
 
 
 def _configuration(printer):
@@ -68,14 +69,16 @@ def _reason(db, printer_id):
         return "no_confirmation_after_last_print"
     if not timedelta(0) <= now - confirmed <= MAX_CLEAR_AGE:
         return "confirmation_out_of_range"
-    if _confirmations.get(printer_id) != (confirmed, _configuration(printer)):
+    at, configuration, period = _confirmations.get(printer_id, (None, None, None))
+    if at != confirmed or configuration != _configuration(printer):
         return "no_personal_confirmation_this_session"
     info = _get_printer_info(printer_id, connection=db.connection())
     if not info or not info["is_active"] or not info["ip"]:
         return "unknown_printer"
     identity = info.get("api_key") if info["api_type"] == "elegoo" else info.get("serial")
     target = connection_fingerprint(info["api_type"], info["ip"], info["port"], identity)
-    if not watched_idle(db, printer_id, target, printer.gcode_state, confirmed.timestamp(), now.timestamp()):
+    if not period or not watched_idle(db, printer_id, target, printer.gcode_state, confirmed.timestamp(),
+                                      now.timestamp(), expected_id=period):
         return "monitoring_interrupted"
 
 
@@ -109,14 +112,25 @@ def defer_bookings(engine, printer_ids):
             log.warning("Could not queue an idle start for printer %s (%s)", pid, type(exc).__name__)
 
 
-def start_gate(engine, printer_id, previous):
+def start_gate(engine, printer_id, previous, creds):
     """Recheck after a potentially long upload, inside the existing license gate."""
     from modules.printers.dispatch_ams_gate import record_refusal
+    from modules.printers.dispatch_acquisition import bounded_status_is_idle
 
     def checked():
         try:
+            # Bambu's capability gate already acquires a fresh MQTT report
+            # after upload and checks its age again at the command.
+            deadline = time.monotonic() + 10
+            if creds["api_type"] != "bambu" and bounded_status_is_idle(creds, deadline) is not True:
+                log.info("Idle start refused for printer %s (live_read_failed)", printer_id)
+                return record_refusal(checked, "idle_start",
+                                      "ODIN could not confirm the printer is idle. Check the printer and the plate.")
             with engine.connect() as conn:
                 reason = refusal(conn, printer_id, starting=True)
+            if not reason and time.monotonic() >= deadline:
+                log.info("Idle start refused for printer %s (live_read_expired)", printer_id)
+                reason = "The printer check took too long. Check the printer and the plate."
         except Exception as exc:
             log.warning("Idle start check failed (%s)", type(exc).__name__)
             reason = "ODIN could not check the printer. Check the printer and the plate."

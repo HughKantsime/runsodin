@@ -317,7 +317,7 @@ def _dispatch_claimed(job,creds,source_path,remote_filename,payload_sha256,educa
                                 options.s1_gate = before_start
                             if dispatch._automatic.get() == "idle_start":
                                 from modules.printers.idle_start import start_gate as idle_gate
-                                before_start = idle_gate(engine, job["printer_id"], before_start)
+                                before_start = idle_gate(engine, job["printer_id"], before_start, creds)
                             # License admission is last: it runs after every other
                             # check, immediately before the command (B2a; no-op while off).
                             from modules.printers.license_start_gate import create_license_gate

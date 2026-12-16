@@ -3,7 +3,7 @@ import logging
 import time
 
 from core.license_monitor import connection_fingerprint
-from core.monitor_observations import ObservationPublisher, fresh_report
+from core.monitor_observations import MAX_IDLE_REPORT_AGE, ObservationPublisher, fresh_report
 from modules.printers.parsing.elegoo import elegoo_has_state
 
 log = logging.getLogger(__name__)
@@ -35,15 +35,15 @@ def publisher(owner, printer_id):
     return publishers[printer_id]
 
 
-def interrupt(owner):
-    """Revoke the previous report even if writing OFFLINE fails or is throttled."""
+def interrupt(owner, *, revoke=True):
+    """Socket disconnect callbacks use revoke=False to avoid waiting for a database lock."""
     owner._idle_target = None
-    for source in getattr(owner, '_live_state_publishers', {}).values():
-        source.interrupt()
+    for source in tuple(getattr(owner, '_live_state_publishers', {}).values()):
+        source.interrupt(revoke=revoke)
 
 
 def stage_idle(owner, status, protocol):
-    """Fence the previous observation before lifecycle processing or database I/O."""
+    """End a watch on an unusable or non-idle poll before lifecycle processing."""
     from modules.printers.dispatch_readiness import raw_status_is_idle
     raw = _mapping(getattr(status, 'raw_data', None))
     if protocol == 'moonraker':
@@ -67,7 +67,7 @@ def stage_idle(owner, status, protocol):
 
 def reset_mqtt(monitor, runtime, *, clear_attention=True):
     """Caller holds the monitor lock; merged telemetry is never a new seed."""
-    interrupt(monitor)
+    interrupt(monitor, revoke=False)  # The existing UNKNOWN write below replaces the report.
     monitor._phantom_slot_evidence = None
     monitor._display_in_failed_state = False
     monitor._display_print_error = None
@@ -95,15 +95,16 @@ def reset_mqtt(monitor, runtime, *, clear_attention=True):
 
 
 def stage_mqtt(monitor, status, raw):
-    """Remember fresh explicit state for retries without writing any evidence."""
+    """End invalid watches immediately. Stage fresh state for publication after persistence."""
     retained = getattr(status, 'mqtt_retained', None) is True
     age = getattr(status, 'report_age_seconds', None)
     fresh = fresh_report(retained, age)
     received = getattr(status, 'mqtt_received_at', None)
     report_age = time.time() - received if received is not None else age
     # A delta can sustain a fresh explicit seed on this connection only.
-    if (getattr(status, 'mqtt_retained', None) is not False or not fresh_report(False, report_age)
-            or not isinstance(raw, dict) or ('print_error' in raw and
+    if (getattr(status, 'mqtt_retained', None) is not False or not fresh or not fresh_report(False, report_age)
+            or (report_age or 0) > MAX_IDLE_REPORT_AGE or (age or 0) > MAX_IDLE_REPORT_AGE
+            or not isinstance(raw, dict) or not raw or ('print_error' in raw and
             (type(raw['print_error']) is not int or raw['print_error'] != 0))):
         interrupt(monitor)
     elif 'gcode_state' in raw:

@@ -270,5 +270,5 @@ def record_plate_clear(db, printer, actor) -> Optional[datetime]:
         details.update(print_job_id=print_id, job_id=job_id)
     log_audit(db, "printer.plate_clear_confirmed", "printer", printer.id, details)
     from modules.printers.idle_start import remember
-    remember(printer, actor, now)
+    remember(db, printer, actor, now)
     return now

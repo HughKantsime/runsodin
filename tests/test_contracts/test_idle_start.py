@@ -1,5 +1,6 @@
 """A booking on an already clear, idle printer uses normal deferred dispatch."""
 import asyncio
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from threading import Event
@@ -42,26 +43,35 @@ def clear(db, pid=59, user=actor):
     return datetime.fromisoformat(result["plate_clear_confirmed_at"])
 
 
-def prepare(db, pid, owner, user=actor):
+def previous_print(db, pid, state="STANDBY"):
     db.execute(text("UPDATE printers SET wait_for_plate_clear=TRUE,last_seen=CURRENT_TIMESTAMP,"
-                    "gcode_state='STANDBY' WHERE id=:id"), {"id": pid})
+                    "gcode_state=:state WHERE id=:id"), {"id": pid, "state": state})
     db.execute(text("INSERT INTO print_jobs(printer_id,job_name,status,started_at,ended_at) "
                     "VALUES(:id,'Previous','completed','2026-01-01','2026-01-02')"), {"id": pid})
     db.commit()
+
+
+def prepare(db, pid, owner, user=actor):
+    previous_print(db, pid)
     observe(db.get_bind(), owner, pid)
     return clear(db, pid, user)
 
 
-@pytest.fixture
-def farm(review_db, tmp_path, monkeypatch, pro_license):
-    db = review_db
-    engine, _ = configure_dispatch(db, tmp_path, monkeypatch)
+def configure_bookings(db, tmp_path, monkeypatch, protocol="moonraker"):
+    engine, _ = configure_dispatch(db, tmp_path, monkeypatch, protocol=protocol)
     monkeypatch.setenv("AUTO_DISPATCH", "true")
     monkeypatch.setattr(idle_start, "_confirmations", {})
     db.execute(text("UPDATE jobs SET status='pending',target_type='specific',target_filter='59',"
                     "duration_hours=1,quantity=1,hold=(id=54) WHERE id IN (53,54)"))
     gap.set_idle_start(db, True)
     db.commit()
+    return engine
+
+
+@pytest.fixture
+def farm(review_db, tmp_path, monkeypatch, pro_license):
+    db = review_db
+    engine = configure_bookings(db, tmp_path, monkeypatch)
     calls = []
     monkeypatch.setattr(MoonrakerPrinter, "upload_file", lambda *args: True)
     monkeypatch.setattr(MoonrakerPrinter, "start_print", lambda *args: calls.append(args[0].host) or True)
@@ -208,6 +218,140 @@ def test_drop_during_upload_prevents_command(farm, monkeypatch):
 
 
 @sqlite
+@pytest.mark.parametrize("protocol", ["moonraker", "prusalink", "octoprint", "elegoo", "bambu"])
+@pytest.mark.parametrize("change", ["drop", "outside_print", "still_idle"])
+def test_command_requires_a_new_device_read_with_a_fresh_saved_watch(
+        review_db, tmp_path, monkeypatch, pro_license, protocol, change):
+    from contextlib import nullcontext
+    import json
+    from unittest.mock import Mock
+
+    from core.license_monitor import connection_fingerprint
+    from core.monitor_observations import ObservationPublisher, cache_key, watched_idle
+    from modules.printers import dispatch_readiness, support_levels
+    from modules.printers.dispatch_bambu_readiness import fresh_bambu_status_is_idle
+    from modules.printers.adapters.elegoo import ElegooPrinter
+    from modules.printers.adapters.octoprint import OctoPrintPrinter
+    from modules.printers.adapters.prusalink import PrusaLinkPrinter
+    from modules.printers.models import Printer
+    from modules.printers.telemetry import feature_flag
+    from modules.printers.telemetry.bambu import ftp_upload, session
+
+    db = review_db
+    engine = configure_bookings(db, tmp_path, monkeypatch, protocol)
+    if protocol in ("elegoo", "octoprint"):
+        db.execute(text("UPDATE printers SET api_key='board' WHERE id=59"))
+        support_levels.set_experimental_enabled(db, db.get(Printer, 59), True, 3)
+    state = "STANDBY" if protocol == "moonraker" else "IDLE"
+    previous_print(db, 59, state)
+    identity = {"elegoo": "board", "bambu": "SYNTHETICPRINTER"}.get(protocol)
+    target = connection_fingerprint(protocol, "127.0.0.1", 3030 if protocol == "elegoo" else 80, identity)
+    ObservationPublisher().publish(engine.begin, 59, state, idle_target=target)
+    confirmed = clear(db)
+    assert scheduler.run_scheduler(db).scheduled_count == 1
+    assert marker(db)["idle_start"]
+    saved = db.scalar(select(gap.config.c.value).where(gap.config.c.key == cache_key(59)))
+    db.rollback()
+
+    events = []
+    busy = change == "outside_print"
+
+    def upload(*args):
+        events.append("upload")
+        return True
+
+    def command(*args, **kwargs):
+        events.append("command")
+        return True
+
+    def reply():
+        events.append("read")
+        if change == "drop":
+            raise ConnectionError()
+        return json.dumps({
+            "moonraker": {"result": {"status": {"webhooks": {"state": "ready"},
+                          "print_stats": {"state": "printing" if busy else "standby"},
+                          "virtual_sdcard": {"is_active": busy}}}},
+            "prusalink": {"printer": {"state": "PRINTING" if busy else "IDLE"}},
+            "octoprint": {"state": {"flags": {"operational": True, "ready": not busy, "printing": busy}}},
+            "elegoo": {"MainboardID": "board", "Topic": "sdcp/status/board",
+                       "Status": {"CurrentStatus": [1 if busy else 0], "PrintInfo": {"Status": 1 if busy else 0}}},
+        }[protocol])
+
+    def readiness(creds, deadline):
+        if not events:
+            events.append("admission")
+            return True
+        return dispatch_readiness.fresh_http_status_is_idle(creds, deadline)
+
+    def bambu_report(creds, deadline):
+        # The capability gate requests one report before admission and one after upload.
+        after_upload = "upload" in events
+        events.append("read" if after_upload else "preflight")
+        client = Mock()
+        client.subscribe.return_value = (0, 7)
+        client.publish.return_value.rc = 0
+
+        def deliver():
+            client.on_connect(client, None, None, 0)
+            client.on_subscribe(client, None, 7, [0])
+            if after_upload and change == "drop":
+                client.on_disconnect(client, None, None, 128)
+                return
+            packet = {"command": "push_status", "gcode_state": "RUNNING" if after_upload and busy else "IDLE",
+                      "print_error": 0, "nozzle_type": "hardened_steel"}
+            client.on_message(client, None, SimpleNamespace(topic="device/SYNTHETICPRINTER/report", retain=False,
+                                                            payload=json.dumps({"print": packet}).encode()))
+
+        client.loop_start.side_effect = deliver
+        client.disconnect.side_effect = lambda: client.on_disconnect(client, None, None, 0)
+        monkeypatch.setattr("paho.mqtt.client.Client", lambda *a, **kw: client)
+        packet = fresh_bambu_status_is_idle(creds, deadline, return_report=True)
+        return packet if isinstance(packet, dict) else None
+
+    monkeypatch.setattr("core.itar.enforce_host_destination", lambda *a, **kw: None)
+    monkeypatch.setattr(dispatch_acquisition, "bounded_status_is_idle", readiness)
+    monkeypatch.setattr(dispatch_acquisition, "bounded_bambu_report", bambu_report)
+    monkeypatch.setattr("core.itar.enforce_request_destination", lambda url: None)
+    monkeypatch.setattr("core.webhook_utils.pinned_device_destination", lambda url: nullcontext())
+    monkeypatch.setattr("core.webhook_utils.device_connect_ip", lambda host, port: host)
+    response = SimpleNamespace(status_code=200, iter_content=lambda **kw: [reply().encode()])
+    client = SimpleNamespace(get=lambda *a, **kw: nullcontext(response))
+    monkeypatch.setattr(dispatch_readiness.requests, "Session", lambda: nullcontext(client))
+    socket = SimpleNamespace(send=lambda data: None, settimeout=lambda t: None, recv=reply, close=lambda: None)
+    monkeypatch.setattr("websocket.create_connection", lambda *a, **kw: socket)
+    monkeypatch.setattr(feature_flag, "is_v2_enabled", lambda: True)
+    monkeypatch.setattr(ftp_upload, "upload_file", upload)
+    monkeypatch.setattr(session, "run_command", lambda *a, before_command, **kw: before_command() and command())
+    for printer in (MoonrakerPrinter, ElegooPrinter):
+        monkeypatch.setattr(printer, "upload_file", upload)
+        monkeypatch.setattr(printer, "start_print", command)
+    monkeypatch.setattr(ElegooPrinter, "connect", lambda self: True)
+    monkeypatch.setattr(ElegooPrinter, "disconnect", lambda self: None)
+    for printer in (PrusaLinkPrinter, OctoPrintPrinter):
+        monkeypatch.setattr(printer, "upload_and_print", command)
+    try:
+        quiet_dispatch.retry_quiet_dispatches()
+    finally:
+        join_background_threads()
+    expected = ["admission"]
+    if protocol == "bambu":
+        expected.append("preflight")
+    if protocol in ("bambu", "moonraker", "elegoo"):
+        expected.append("upload")
+    expected.append("read")
+    if change == "still_idle":
+        expected.append("command")
+    assert events == expected
+    assert marker(db) is None
+    assert db.scalar(select(gap.config.c.value).where(gap.config.c.key == cache_key(59))) == saved
+    assert watched_idle(db, 59, target, state, confirmed.timestamp(), time.time())
+    if change != "still_idle":
+        assert db.scalar(text("SELECT count(*) FROM printer_dispatch_claims")) == 0
+        assert db.scalar(text("SELECT status FROM jobs WHERE id=53")) == "scheduled"
+
+
+@sqlite
 @pytest.mark.parametrize("name", ["expired", "disabled", "no_wait", "sending_off"])
 def test_quiet_night_replay_never_downgrades_to_an_ordinary_marker(farm, monkeypatch, name):
     plan(farm)
@@ -344,8 +488,8 @@ def test_twelve_hours_inclusive_and_no_gap_in_monitoring(farm, monkeypatch):
     monkeypatch.setattr(evidence, "time", SimpleNamespace(time=lambda: clock.timestamp()))
     monkeypatch.setattr(idle_start, "now_utc", lambda: clock)
     observe(farm.engine, farm.owner)
-    for _ in range(12 * 60):
-        clock += timedelta(minutes=1)
+    for _ in range(12 * 60 * 2):
+        clock += timedelta(seconds=30)
         observe(farm.engine, farm.owner)
     farm.db.execute(text("UPDATE printers SET last_seen=:now WHERE id=59"), {"now": clock})
     farm.db.commit()
@@ -359,7 +503,7 @@ def test_twelve_hours_inclusive_and_no_gap_in_monitoring(farm, monkeypatch):
 @sqlite
 def test_unobserved_interval_cannot_be_repaired_by_one_fresh_report(farm, monkeypatch):
     from core import monitor_observations as evidence
-    now = farm.confirmed + timedelta(seconds=evidence.MAX_REPORT_AGE + 1)
+    now = farm.confirmed + timedelta(seconds=31)
     monkeypatch.setattr(evidence, "time", SimpleNamespace(time=now.timestamp))
     monkeypatch.setattr(idle_start, "now_utc", lambda: now)
     observe(farm.engine, farm.owner)
@@ -404,36 +548,61 @@ def test_non_idle_packet_fences_a_previously_committed_report_even_before_the_ne
 
 
 @sqlite
-def test_separate_monitor_process_cannot_leave_authority_on_exit(review_db):
+def test_separate_monitor_process_shares_only_committed_reports(review_db, tmp_path, monkeypatch, pro_license):
     import subprocess
     import sys
+    from contextlib import contextmanager
     from pathlib import Path
-    from core.monitor_observations import watched_idle
+    from core.license_monitor import connection_fingerprint
+    from core.monitor_observations import cache_key, watched_idle
 
+    engine = configure_bookings(review_db, tmp_path, monkeypatch)
+    previous_print(review_db, 59)
+    target = connection_fingerprint("moonraker", "127.0.0.1", 80, None)
     producer = """
 import sys
+import time
 from sqlalchemy import create_engine
 from core.monitor_observations import ObservationPublisher
 engine = create_engine(sys.argv[1])
 publisher = ObservationPublisher()
-publisher.publish(engine.begin, 9, 'IDLE', idle_target='printer')
-print('ready', flush=True)
-sys.stdin.readline()
+while True:
+    publisher.publish(engine.begin, 59, 'STANDBY', idle_target=sys.argv[2])
+    time.sleep(1)
 """
-    with subprocess.Popen([sys.executable, "-c", producer, str(review_db.get_bind().url)],
-                          cwd=Path(__file__).resolve().parents[2] / "backend",
-                          text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
-        try:
-            assert process.stdout.readline().strip() == "ready"
-            at = idle_start.now_utc().timestamp()
-            # The production Linux container shares /proc. Without that
-            # visibility there is deliberately no cross-process fallback.
-            visible = Path(f"/proc/{process.pid}/fd").is_dir()
-            assert watched_idle(review_db, 9, "printer", "IDLE", at, at) is visible
-        finally:
-            process.communicate("\n", timeout=10)
-    assert process.returncode == 0
-    assert not watched_idle(review_db, 9, "printer", "IDLE", at, at)
+
+    @contextmanager
+    def monitor(previous=None):
+        with subprocess.Popen([sys.executable, "-c", producer, str(engine.url), target],
+                              cwd=Path(__file__).resolve().parents[2] / "backend") as process:
+            try:
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    assert process.poll() is None
+                    with engine.connect() as conn:
+                        row = conn.scalar(select(gap.config.c.value).where(gap.config.c.key == cache_key(59)))
+                    if row and row != previous:
+                        yield row
+                        return
+                    time.sleep(0.02)
+                pytest.fail("Monitor did not commit its first report")
+            finally:
+                process.kill()
+                process.wait(timeout=10)
+
+    with monitor() as first:
+        confirmed = clear(review_db)
+        with engine.connect() as conn:
+            assert idle_start.refusal(conn, 59) is None
+    # Advance the API clock to the exact expiry boundary after a hard kill.
+    with engine.connect() as conn, monkeypatch.context() as patch:
+        assert watched_idle(conn, 59, target, "STANDBY", confirmed.timestamp(), first["at"] + 30)
+        patch.setattr(idle_start, "now_utc", lambda: confirmed + timedelta(seconds=30.001))
+        assert idle_start.refusal(conn, 59)
+    with monitor(first) as second, engine.connect() as conn:
+        assert second["watch"]["since"] > confirmed.timestamp()
+        assert second["watch"]["id"] != first["watch"]["id"]
+        assert idle_start.refusal(conn, 59)
 
 
 @sqlite
@@ -460,7 +629,7 @@ def test_only_a_complete_idle_reading_can_sustain_a_watch(review_db, protocol, r
 
 
 @sqlite
-@pytest.mark.parametrize("loss", ["disconnect", "retained", "pause", "error"])
+@pytest.mark.parametrize("loss", ["disconnect", "retained", "pause", "error", "empty", "delayed"])
 def test_bambu_connection_and_report_fences(review_db, loss):
     from contextlib import closing
     from core.license_monitor import connection_fingerprint
@@ -480,6 +649,11 @@ def test_bambu_connection_and_report_fences(review_db, loss):
         live_state.stage_mqtt(monitor, SimpleNamespace(mqtt_retained=True), {"gcode_state": "IDLE"})
     elif loss == "pause":
         live_state.stage_mqtt(monitor, fresh, {"gcode_state": "PAUSE"})
+    elif loss == "empty":
+        live_state.stage_mqtt(monitor, fresh, {})
+    elif loss == "delayed":
+        live_state.stage_mqtt(monitor, SimpleNamespace(mqtt_retained=False, report_age_seconds=31),
+                              {"gcode_state": "IDLE", "print_error": 0})
     else:
         live_state.stage_mqtt(monitor, fresh, {"print_error": 1})
     assert not watched_idle(review_db, 9, target, "IDLE", at, at)

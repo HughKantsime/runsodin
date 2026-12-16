@@ -142,8 +142,10 @@ def handle_status(self, status, generation, runtime):
     with self._lock:
         if self._connection_retired or (generation is not None and generation != self._connection_generation):
             return
-        raw = status.raw_data.get('print', {})
+        raw = status.raw_data.get('print', {}) if isinstance(status.raw_data, dict) else None
         if not isinstance(raw, dict):
+            from modules.printers.monitors.live_state import interrupt
+            interrupt(self)
             return
         warn_missing_fault_table(getattr(self, 'serial', ''), raw)
         # Keep the live delta seed across a refused commit. Publish only after persistence or throttling.

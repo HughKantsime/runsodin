@@ -328,7 +328,7 @@ export default function GeneralTab() {
     const scheduling = blackout_timezone ? { ...times, blackout_timezone } : times
     saveSettings.mutate({ ...scheduling, ...(spoolmanFromEnv ? {} : { spoolman_url }),
       ...(canSetReporting && reporting !== (configData?.spoolman_usage_reporting ?? 'legacy') ? { spoolman_usage_reporting: reporting } : {}),
-      ...(configData?.auto_dispatch_enabled && idleStart !== (configData.idle_start ?? false) ? { idle_start: idleStart } : {}),
+      ...(configData && idleStart !== (configData.idle_start ?? false) ? { idle_start: idleStart } : {}),
       ...(autoPlan !== (configData?.scheduler_auto_plan ?? false) ? { scheduler_auto_plan: autoPlan } : {}),
       ...(jobOrder !== (configData?.scheduler_job_order ?? 'queue') ? { scheduler_job_order: jobOrder } : {}),
       ...(gap !== (configData?.auto_start_gap_seconds ?? 0) ? { auto_start_gap_seconds: gap } : {}) })
@@ -530,11 +530,13 @@ export default function GeneralTab() {
         </div>
         <div className="mb-4 max-w-md">
           <Switch role="switch" label="Start planned jobs on printers that are already idle" checked={settings.idleStart}
-            aria-describedby="idle-start-help" disabled={!isSuperadmin || !configData?.auto_dispatch_enabled}
+            aria-describedby="idle-start-help" disabled={!isSuperadmin || !configData || (!configData.auto_dispatch_enabled && !settings.idleStart)}
             onChange={e => setSettings(s => ({ ...s, idleStart: e.target.checked }))} />
           <p id="idle-start-help" className="mt-1 text-xs text-[var(--brand-text-secondary)]">
             Only for printers set to wait for a clear plate, and only when someone confirmed the plate in the last 12 hours and nothing has printed since.
-            {configData?.auto_dispatch_enabled === false && <span className="block mt-1">Turn on automatic sending first.</span>}
+            {configData?.auto_dispatch_enabled === false && <span className="block mt-1">
+              {settings.idleStart ? 'Automatic sending is off. Idle starts are paused.' : 'Turn on automatic sending first.'}
+            </span>}
           </p>
         </div>
         <div className="grid grid-cols-2 gap-3 md:gap-4 max-w-md">
