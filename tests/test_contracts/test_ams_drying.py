@@ -118,14 +118,67 @@ def test_printer_that_reports_its_ams_once_keeps_its_humidity_history(inventory,
     assert len(rows) >= 12 and set(rows) == {(0, 3, 'off', 0, None, None)}
 
 
-def test_full_unit_list_sets_the_order_and_drops_a_removed_unit(inventory, offline_store):
+def test_unit_numbers_follow_the_units_that_exist(inventory, offline_store):
     send, _, _ = inventory
-    both = [{'id': '0', 'humidity': '2'}, {'id': '1', 'humidity': '3'}]
-    send({'ams': {'ams': both[1:]}})
-    send({'ams': {'ams': both}}, 2301)
-    assert sorted(r[:2] for r in readings(offline_store)[-2:]) == [(0, 2), (1, 3)]
-    for at in range(2610, 3600, 310):
-        send({'ams': {'ams': both[:1]}}, at)
+    numbers = lambda: {r[0]: int(r[1]) for r in readings(offline_store)[-2:]}
+    units = [{'id': '0', 'humidity': '2'}, {'id': '128', 'humidity': '3', 'dry_time': 200}]
+    send({'ams': {'ams_exist_bits': '11', 'ams': units[1:]}})
+    assert readings(offline_store)[-1][:3] == (1, 3, 'drying')
+    send({'ams': {'ams': units}}, 2301)
+    assert numbers() == {0: 2, 1: 3}
+    # The idle unit stays quiet for an hour while the other one counts down.
+    for at in range(2610, 6300, 310):
+        send({'ams': {'ams': [{'id': '128', 'dry_time': 190}]}}, at)
+        assert numbers() == {0: 2, 1: 3}
     count = len(readings(offline_store))
-    send({'ams': {'ams': both[:1]}}, 3900)
+    send({'ams': {'ams_exist_bits': '1', 'ams': units[:1]}}, 6600)
     assert [r[:2] for r in readings(offline_store)[count:]] == [(0, 2)]
+
+
+def test_detached_ams_stops_writing_its_fault(inventory, offline_store):
+    send, _, _ = inventory
+    send({'fun2': '20', 'ams': {'ams': [{'id': '0', 'info': '63', 'humidity': '2'}]}})
+    count = len(readings(offline_store))
+    for at in (2310, 2620):
+        send({'ams': {'ams': []}}, at)
+    assert len(readings(offline_store)) == count
+
+
+def test_fault_without_climate_readings_is_ended_by_off(inventory, offline_store):
+    send, view, _ = inventory
+    unit = {'id': '0', 'humidity_raw': '0', 'temp': '0.0'}
+    send({'fun2': '20', 'ams': {'ams': [{**unit, 'info': '03'}]}})
+    assert not readings(offline_store)
+    send({'ams': {'ams': [{**unit, 'info': '63'}]}}, 2001)
+    assert view()['ams_drying'][0]['status'] == 'heat_out_of_control'
+    send({'ams': {'ams': [{**unit, 'info': '03'}]}}, 2040)
+    assert 'ams_drying' not in view()
+    count = len(readings(offline_store))
+    send({'ams': {'ams': [{**unit, 'info': '03'}]}}, 2400)
+    assert len(readings(offline_store)) == count
+
+
+def test_same_fault_is_written_at_once_after_a_reconnect():
+    from types import SimpleNamespace
+    from modules.printers.monitors import ams_environment
+    monitor = SimpleNamespace(_state={'fun2': '20'}, printer_id=199, name='x', _last_ams_env=1990)
+    written = []
+
+    class Connection:
+        def __enter__(self): return self
+        def __exit__(self, *exc): return False
+        def execute(self, sql, values=()): written.append(values)
+        def commit(self): pass
+        def rollback(self): pass
+
+    runtime = SimpleNamespace(time=SimpleNamespace(time=lambda: 2000), get_db=Connection,
+                              log=SimpleNamespace(debug=lambda *_: None))
+    fault = {'ams': [{'id': '0', 'info': '63', 'humidity': '2'}]}
+    for expected in (1, 1):
+        ams_environment.observe(monitor, fault, 2000)
+        ams_environment.capture(monitor, runtime, False)
+        assert len(written) == expected
+    monitor._ams_inputs, monitor._ams_dry_status, monitor._ams_dry_changes = {}, {}, {}  # as reset_mqtt does
+    ams_environment.observe(monitor, fault, 2000)
+    ams_environment.capture(monitor, runtime, False)
+    assert len(written) == 2

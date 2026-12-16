@@ -1,8 +1,9 @@
 """AMS environmental samples, called under the existing MQTT monitor lock."""
 from contextlib import nullcontext
 from dataclasses import dataclass
+import re
 
-from modules.printers.monitors.mqtt_telemetry import ams_sensors, parse_ams_sensors
+from modules.printers.monitors.mqtt_telemetry import ams_sensors, parse_ams_drying, parse_ams_sensors
 from modules.printers.printer_models import RACK_LAYOUTS
 
 AMS_ENV_INTERVAL = 300
@@ -19,39 +20,45 @@ class _Sensor:
     fields: dict
 
 
+def _present_units(report):
+    """Plain unit ids named by `ams_exist_bits` (0-3, then 128 and up for AMS HT), or None."""
+    bits = report.get('ams_exist_bits') if isinstance(report, dict) else None
+    if not isinstance(bits, str) or not re.fullmatch('[0-9a-fA-F]{1,8}', bits):
+        return None
+    value = int(bits, 16)
+    return {bit if bit < 4 else 124 + bit for bit in range(12) if value >> bit & 1}
+
+
+def _unit_id(unit, index):
+    value = str(unit.get('id', index))
+    return int(value) if re.fullmatch('[0-9]{1,3}', value) else index
+
+
 def observe(monitor, report, now):
-    """Merge sensor deltas only. Never feed cached trays back into inventory."""
-    inputs = getattr(monitor, '_ams_inputs', {})
-    plain = {str(unit.get('id', index)): index for index, unit in ams_sensors(report, rack=True)}
-    known = {identity for (layout, identity) in inputs if layout is None}
-    if plain and len(plain) >= len(known):
-        # A full list sets the order and drops a unit that is gone.
-        inputs = {k: v for k, v in inputs.items() if k[0] is not None or k[1] in plain}
-        for (layout, identity), sensor in inputs.items():
-            if layout is None:
-                sensor.position = plain[identity]
-    # Some models (A1) report the AMS only when it changes, so silence is not age:
-    # a plain unit is dropped when the others kept reporting without it.
-    newest = now if plain else max((v.seen for (layout, _), v in inputs.items() if layout is None), default=now)
-    inputs = {k: v for k, v in inputs.items()
-              if (newest if k[0] is None else now) - v.seen <= 2 * AMS_ENV_INTERVAL or (k[0] is None and k[1] in plain)}
+    """Merge sensor deltas only. Never feed cached trays back into inventory.
+
+    Some models (A1) report the AMS only when it changes, so silence is not age, and a
+    report may name one unit. A plain unit is numbered by the rank of its id among the
+    units that exist, which is its place in every full report.
+    """
+    inputs = dict(getattr(monitor, '_ams_inputs', {}))
+    present = _present_units(report)
+    if present is None:
+        present = getattr(monitor, '_ams_present', None)
+    monitor._ams_present = present
+    if isinstance(report, dict) and report.get('ams') == []:
+        inputs = {}  # The printer says no AMS is attached.
     # Rack identity can arrive later in get_version.
+    reported = set()
     for layout in (None, *RACK_LAYOUTS.values()):
         for index, unit in ams_sensors(report, rack=True, layout=layout):
+            identity = index if layout else _unit_id(unit, index)
+            if not layout:
+                reported.add(identity)
             update = {k: unit[k] for k in SENSOR_FIELDS.intersection(unit)}
             if not update:
                 continue
-            # Plain telemetry uses the position in the unit list, even for HT
-            # (hardware id 128). A delta may contain just the second unit.
-            identity = str(unit.get('id', index)) if not layout else str(index)
-            key = (layout, identity)
-            if key not in inputs:
-                # A newly attached unit can arrive on its own at list offset 0.
-                occupied = {v.position for (kind, _), v in inputs.items() if kind == layout}
-                while index in occupied:
-                    index += 1
-                inputs[key] = _Sensor(index, now, now, {})
-            sensor = inputs[key]
+            sensor = inputs.setdefault((layout, identity), _Sensor(index, now, now, {}))
             sensor.seen = now
             if 'info' in update or 'dry_time' in update:
                 sensor.status_seen = now
@@ -59,11 +66,21 @@ def observe(monitor, report, now):
             if isinstance(update.get('dry_setting'), dict) and isinstance(setting, dict):
                 update['dry_setting'] = {**setting, **update['dry_setting']}
             sensor.fields.update(update)
+    if present is not None:
+        inputs = {k: v for k, v in inputs.items() if k[0] or k[1] in present or k[1] in reported}
+    existing = sorted((present or set()) | {unit for layout, unit in inputs if not layout})
     monitor._ams_inputs = inputs
     monitor._ams_plain = {}
     monitor._ams_zones = {}
-    for (layout, _), sensor in inputs.items():
-        for sample in parse_ams_sensors([(sensor.position, sensor.fields)], layout, monitor._state.get('fun2')):
+    fun2 = monitor._state.get('fun2')
+    for (layout, unit), sensor in inputs.items():
+        if not layout:
+            sensor.position = existing.index(unit)
+        samples = parse_ams_sensors([(sensor.position, sensor.fields)], layout, fun2)
+        if not samples and (drying := parse_ams_drying(sensor.fields, fun2))['status'] == 'off':
+            # No climate reading. Kept only to end a status that was stored before.
+            samples = [{'humidity': None, 'temperature': None, 'humidity_percent': None, 'drying': drying, 'ends_only': True}]
+        for sample in samples:
             target = monitor._ams_zones if layout else monitor._ams_plain
             target[sensor.position] = (sensor.seen, sample, sensor.status_seen)
 
@@ -77,9 +94,11 @@ def capture(monitor, runtime, rack, connection=None):
     changes = getattr(monitor, '_ams_dry_changes', {})
     entries = []
     for index, (seen, sample, status_seen) in samples.items():
-        if rack and now - seen > 2 * AMS_ENV_INTERVAL:
-            continue
         drying = sample.get('drying', {})
+        if rack and now - seen > 2 * AMS_ENV_INTERVAL and drying.get('status') not in ('error', 'heat_out_of_control'):
+            continue
+        if sample.get('ends_only') and committed.get(index) in (None, 'off'):
+            continue
         # The minutes count down while drying, so a silent countdown is not current.
         # Other states, above all a fault, stay until the printer reports a change or disconnects.
         if drying.get('status') == 'drying' and now - status_seen > 2 * AMS_ENV_INTERVAL:
