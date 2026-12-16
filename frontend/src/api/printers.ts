@@ -260,3 +260,9 @@ export const getAmsEnvironment = (printerId: number, hours = 24, unit: number | 
   return fetchAPI(url)
 }
 export const getAmsCurrent = (printerId: number): Promise<AmsCurrentData> => fetchAPI(`/printers/${printerId}/ams/current`)
+
+export type DryingStart = { temp_c: number; hours: number }
+export const startAmsDrying = (printerId: number, unit: number, settings: DryingStart): Promise<{ message: string }> =>
+  fetchAPI(`/printers/${printerId}/ams/${unit}/drying/start`, { method: 'POST', body: JSON.stringify(settings), quiet: true })
+export const stopAmsDrying = (printerId: number, unit: number): Promise<{ message: string }> =>
+  fetchAPI(`/printers/${printerId}/ams/${unit}/drying/stop`, { method: 'POST', quiet: true })

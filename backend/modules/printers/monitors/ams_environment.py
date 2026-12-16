@@ -3,13 +3,14 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 import re
 
+from modules.printers.ams_drying import dryer_info
 from modules.printers.monitors.mqtt_telemetry import ams_sensors, parse_ams_drying, parse_ams_sensors
 from modules.printers.printer_models import RACK_LAYOUTS
 
 AMS_ENV_INTERVAL = 300
 CHANGE_INTERVAL = 30
 RETRY_INTERVAL = 10
-SENSOR_FIELDS = {'humidity', 'humidity_raw', 'temp', 'zone_slots', 'info', 'dry_time', 'dry_setting'}
+SENSOR_FIELDS = {'humidity', 'humidity_raw', 'temp', 'zone_slots', 'info', 'dry_time', 'dry_setting', 'dry_sf_reason'}
 
 
 @dataclass
@@ -71,11 +72,15 @@ def observe(monitor, report, now):
     existing = sorted((present or set()) | {unit for layout, unit in inputs if not layout})
     monitor._ams_inputs = inputs
     monitor._ams_plain = {}
+    monitor._dryer_hints = {}
     monitor._ams_zones = {}
     fun2 = monitor._state.get('fun2')
     for (layout, unit), sensor in inputs.items():
         if not layout:
             sensor.position = existing.index(unit)
+            # Advisory only. A command must independently confirm every fact after pushall.
+            if hint := dryer_info(unit, sensor.fields, fun2):
+                monitor._dryer_hints[str(sensor.position)] = hint
         samples = parse_ams_sensors([(sensor.position, sensor.fields)], layout, fun2)
         if not samples and (drying := parse_ams_drying(sensor.fields, fun2))['status'] == 'off':
             # No climate reading. Kept only to end a status that was stored before.
@@ -110,13 +115,20 @@ def capture(monitor, runtime, rack, connection=None):
         if regular or (drying.get('status') != committed.get(index)
                        and (index not in changes or now - changes[index] >= CHANGE_INTERVAL)):
             entries.append((index, sample, drying))
-    if not entries and (not regular or rack):
+    hints = getattr(monitor, '_dryer_hints', {})
+    changed = not rack and hints != getattr(monitor, '_saved_dryer_hints', {})
+    if not changed and not entries and (not regular or rack):
         return
     if connection is None and now < getattr(monitor, '_ams_retry_at', 0):
         return
     try:
         with nullcontext(connection) if connection is not None else runtime.get_db() as conn:
             try:
+                if changed:
+                    conn.execute("INSERT INTO system_config(key,value) SELECT 'ams.dryer.' || CAST(id AS TEXT) "
+                                 "|| '.' || CAST(created_at AS TEXT), ? FROM printers WHERE id=? "
+                                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                                 (runtime.json.dumps(hints), monitor.printer_id))
                 for index, sample, drying in entries:
                     conn.execute(
                         "INSERT INTO ams_telemetry (printer_id, ams_unit, humidity, temperature, humidity_percent, "
@@ -141,6 +153,8 @@ def capture(monitor, runtime, rack, connection=None):
         monitor._ams_retry_at = now + RETRY_INTERVAL  # Do not wait on a busy database at every message.
         return
     # Neither a failed insert nor a failed commit consumes the change or its throttle.
+    if changed:
+        monitor._saved_dryer_hints = hints
     for index, _, drying in entries:
         status = drying.get('status')
         if committed.get(index) != status and (index in committed or status not in (None, 'off')):

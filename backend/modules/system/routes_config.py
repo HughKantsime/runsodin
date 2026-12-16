@@ -15,7 +15,7 @@ from pydantic import BaseModel as PydanticBaseModel
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
-from core.system_config_values import config_bool, config_text, write_config_text
+from core.system_config_values import ams_drying_enabled, config_bool, config_text, set_ams_drying, write_config_text
 from starlette.responses import JSONResponse, Response
 
 from core.db import get_db
@@ -600,8 +600,6 @@ async def lookup_hms(code: str, current_user: dict = Depends(require_role("viewe
         log.error(f"HMS code lookup failed: {e}")
         raise HTTPException(500, "Internal server error")
 
-# ============== Config ==============
-
 @router.get("/config", tags=["Config"])
 def get_config(current_user: dict = Depends(require_role("viewer")), db: Session = Depends(get_db)):
     """Get current configuration."""
@@ -626,6 +624,7 @@ def get_config(current_user: dict = Depends(require_role("viewer")), db: Session
         "scheduler_job_order": get_job_order(db),
         "scheduler_material_mode": get_mode(db),
         **auto_start_gap.settings(db),
+        "allow_ams_drying_start": ams_drying_enabled(db),
         # null: no admin has set it. The effective zone is what "today" follows and which rule gave it
         # (setting, quiet_hours, server = the TZ environment variable, utc).
         "farm_timezone": get_farm_timezone(db),
@@ -633,7 +632,6 @@ def get_config(current_user: dict = Depends(require_role("viewer")), db: Session
         "attended_hours": get_attended_hours(db),
         "attended_hours_window": get_attended_window_summary(db),
     }
-
 
 @router.put("/config", tags=["Config"])
 def update_config(config: ConfigUpdate, current_user: dict = Depends(require_superadmin()), db: Session = Depends(get_db)):
@@ -654,6 +652,8 @@ def update_config(config: ConfigUpdate, current_user: dict = Depends(require_sup
         from core.scheduler_settings import set_blackout
         set_blackout(db, config.blackout_start, config.blackout_end, config.blackout_timezone)
     mode_change = {}
+    if "allow_ams_drying_start" in config.model_fields_set:
+        mode_change["allow_ams_drying_start"] = set_ams_drying(db, config.allow_ams_drying_start, current_user)
     if "scheduler_auto_plan" in config.model_fields_set:
         auto_plan.set_enabled(db, config.scheduler_auto_plan)
     if "scheduler_job_order" in config.model_fields_set:

@@ -1,3 +1,4 @@
+import AmsDryingControls from '../components/printers/AmsDryingControls'
 import OIDCGroupSettings from '../components/admin/OIDCGroupSettings'
 import { SelectionForm } from '../components/admin/LicenseSelection'
 import AutomationHooks from '../components/admin/AutomationHooks'
@@ -799,6 +800,33 @@ describe.skipIf(process.env.ODIN_BROWSER_RENDER !== '1')('phone-width rendered l
           expect(await button.isDisabled()).toBe(true)
         }
         expect(await page.getByText('The printer is paused. Wait until the print has finished.').count()).toBe(2)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      }
+    } finally { await page.close() }
+  })
+
+  it.each(['classic', 'foundry'])('%s AMS drying controls fit at 320px', async family => {
+    document.documentElement.dataset.themeFamily = family
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+    client.setQueryData(['ams-current', 3], { units: [
+      { unit: 0, drying_control: { reason: null, filament: 'PETG', temp_c: 65, hours: 12, max_hours: 18 } },
+      { unit: 1, drying_control: { stop: true } },
+    ] })
+    const view = mount(<AmsDryingControls printer={{ id: 3, api_type: 'bambu' } as any} />, client)
+    const page = await browser.newPage({ viewport: { width: 320, height: 640 } })
+    try {
+      await page.route('**/*', route => route.abort())
+      for (const open of [false, true]) {
+        if (open) fireEvent.click(screen.getByText('Dry filament'))
+        await page.setContent(`<!doctype html><html data-theme-family="${family}"><head><meta name="viewport" content="width=device-width"><style>${css}</style></head><body class="p-4">${view.container.innerHTML}</body></html>`)
+        const targets = await page.locator('button:visible, input:visible').all()
+        expect(targets.length).toBe(open ? 5 : 2)
+        for (const target of targets) {
+          const box = (await target.boundingBox())!
+          expect(Math.min(box.height, box.width)).toBeGreaterThanOrEqual(44)
+          expect(box.x).toBeGreaterThanOrEqual(0)
+          expect(box.x + box.width).toBeLessThanOrEqual(320)
+        }
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       }
     } finally { await page.close() }

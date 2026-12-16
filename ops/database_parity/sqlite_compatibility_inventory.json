@@ -2922,7 +2922,15 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 122,
+      "line": 128,
+      "path": "backend/modules/printers/monitors/ams_environment.py",
+      "pattern": "qmark-parameter",
+      "reason": "The monitor DBAPI adapter binds qmark parameters on both providers and core.db_compat supplies the retention cutoff.",
+      "source": "conn.execute(\"INSERT INTO system_config(key,value) SELECT 'ams.dryer.' || CAST(id AS TEXT) \""
+    },
+    {
+      "classification": "dialect-neutral",
+      "line": 134,
       "path": "backend/modules/printers/monitors/ams_environment.py",
       "pattern": "qmark-parameter",
       "reason": "The monitor DBAPI adapter binds qmark parameters on both providers and core.db_compat supplies the retention cutoff.",
@@ -2930,7 +2938,7 @@
     },
     {
       "classification": "dialect-neutral",
-      "line": 128,
+      "line": 140,
       "path": "backend/modules/printers/monitors/ams_environment.py",
       "pattern": "qmark-parameter",
       "reason": "The monitor DBAPI adapter binds qmark parameters on both providers and core.db_compat supplies the retention cutoff.",

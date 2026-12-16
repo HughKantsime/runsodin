@@ -406,9 +406,19 @@ export interface AmsDryingReading {
   filament: string | null;
 }
 
+export type DryingControl = { stop: true } | {
+  stop?: false
+  reason: string | null
+  filament?: string
+  temp_c?: number
+  hours?: number
+  max_hours?: number
+}
+
 export interface AmsCurrentData {
   units: Array<{
     drying?: AmsDryingReading | null;
+    drying_control?: DryingControl;
     recorded_at: string;
     label?: string;
     unit: number;
